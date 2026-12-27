@@ -286,6 +286,215 @@ export function textPropertyArchiveCase(equal, ids, send) {
   });
 }
 
+function propertyRenameDeleteCase(equal, ids, send, save) {
+  const port = textPropertyFixture(ids), core = textPropertyFixture(ids);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("property rename and delete", port.graph);
+  const writer = session.attach("writer");
+  const expose = { kind: "componentPropertyExpose", id: port.label.id, field: "TEXT", name: "Label" };
+  const rename = { kind: "componentPropertyRename", id: port.component.id, name: " Caption " };
+  const remove = { kind: "componentPropertyDelete", id: port.component.id };
+  const read = ({ graph, component, label, icon, inherited, overridden }) => {
+    const definitions = graph.getNode(component.id).componentPropertyDefinitions;
+    const keys = new Map(definitions.map(({ id, type }) => [id, type]));
+    return {
+      definitions: definitions.map(({ name, type, defaultValue }) => [name, type, defaultValue]),
+      references: [label, icon].map(node => graph.getNode(node.id).componentPropertyReferences
+        .map(({ field, propertyId }) => [field, keys.get(propertyId) ?? propertyId])),
+      assignments: [inherited, overridden].map(node => Object.fromEntries(
+        Object.entries(graph.getNode(node.id).componentPropertyAssignments).map(([id, value]) =>
+          [keys.get(id) ?? id, value]))),
+      text: [label, ...[inherited, overridden].map(node => graph.getChildren(node.id)[0])]
+        .map(node => graph.getNode(node.id).text),
+    };
+  };
+  const compare = () => {
+    source.flushComponentSync();
+    equal(read(port), read(core));
+  };
+  const step = (intent, direct) => {
+    const before = read(port), revision = writer.snapshot().revision;
+    equal(send(writer, intent).revision, revision + 1);
+    equal(direct(), true);
+    compare();
+    const after = read(port);
+    send(writer, undo);
+    source.undo.undo();
+    compare();
+    equal(read(port), before);
+    send(writer, redo);
+    source.undo.redo();
+    compare();
+    equal(read(port), after);
+    return after;
+  };
+  try {
+    const { propertyId } = send(writer, expose);
+    const coreId = source.exposeComponentProperty(core.label.id, "TEXT", expose.name);
+    send(writer, { kind: "componentPropertyExpose", id: port.icon.id, name: "Icon" });
+    source.exposeComponentProperty(core.icon.id, "VISIBLE", "Icon");
+    send(writer, { kind: "instancePropertySet", id: port.overridden.id, propertyId, value: "Upgrade" });
+    source.setInstanceComponentProperty(core.overridden.id, coreId, "Upgrade");
+    compare();
+    const unchanged = writer.snapshot(), log = session.log();
+    for (const [intent, reason] of [
+      [{ ...rename, propertyId, name: " " }, "invalid"],
+      [{ ...rename, propertyId, name: " Icon " }, "invalid"],
+      [{ ...rename, propertyId: "missing" }, "invalid"],
+      [{ ...remove, propertyId: "missing" }, "invalid"],
+      [{ ...rename, propertyId, id: port.overridden.id }, "invalid"],
+      [{ ...remove, propertyId, id: port.label.id }, "invalid"],
+      [{ ...remove, propertyId, id: "missing" }, "unknown-layer"],
+      [{ ...rename, propertyId, id: port.protectedComponent.id }, "library-definition"],
+      [{ ...remove, propertyId, id: port.protectedComponent.id }, "library-definition"],
+    ]) equal(writer.apply(writer.request(intent)).reason, reason);
+    equal(writer.snapshot(), unchanged);
+    equal(session.log(), log);
+
+    const renamed = step({ ...rename, propertyId },
+      () => source.renameComponentProperty(core.component.id, coreId, rename.name));
+    equal(renamed.definitions[0], ["Caption", "TEXT", "Button"]);
+    equal(port.graph.getNode(port.component.id).componentPropertyDefinitions[0].id, propertyId);
+    equal(renamed.references[0], [["TEXT", "TEXT"]]);
+    equal(renamed.assignments, [{}, { TEXT: "Upgrade" }]);
+    equal(renamed.text, ["Button", "Button", "Upgrade"]);
+    const beforeNoOp = writer.snapshot(), noOpLog = session.log();
+    send(writer, { ...rename, propertyId });
+    equal(writer.snapshot(), beforeNoOp);
+    equal(session.log(), noOpLog);
+
+    const deleted = step({ ...remove, propertyId },
+      () => source.deleteComponentProperty(core.component.id, coreId));
+    equal(deleted.definitions, [renamed.definitions[1]]);
+    equal(deleted.references, [[], renamed.references[1]]);
+    equal(deleted.assignments, [{}, {}]);
+    equal(writer.apply(writer.request({ ...remove, propertyId })).reason, "invalid");
+
+    function checkReplay(journal, expected, keepsProperty) {
+      const copy = textPropertyFixture(ids);
+      const playback = replay("property mutation replay", journal, undefined, copy.graph);
+      try {
+        equal(read(copy), expected);
+        const definition = copy.graph.getNode(copy.component.id).componentPropertyDefinitions.find(def => def.type === "TEXT");
+        if (keepsProperty) {
+          equal(definition.id !== propertyId, true);
+          equal(copy.graph.getNode(copy.label.id).componentPropertyReferences, [{ propertyId: definition.id, field: "TEXT" }]);
+          equal(copy.graph.getNode(copy.overridden.id).componentPropertyAssignments, { [definition.id]: "Upgrade" });
+        } else equal(definition, undefined);
+        return copy;
+      } finally {
+        playback.session.close();
+      }
+    }
+    const renamedCopy = checkReplay(noOpLog, renamed, true);
+    const deletedCopy = checkReplay(session.log(), deleted, false);
+    if (save) return save(read, [[renamedCopy, renamed], [deletedCopy, deleted]]);
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
+export function propertyRenameDeleteArchiveCase(equal, ids, send) {
+  return propertyRenameDeleteCase(equal, ids, send, async (read, checkpoints) => {
+    const { openArchive } = await import("../../engine/archive.mjs");
+    for (const [fixture, expected] of checkpoints) {
+      const reopened = await openArchive((await figFormat.writeDocument(fixture.graph)).data);
+      try {
+        equal(read({ ...fixture, graph: reopened.graph }), expected);
+      } finally {
+        reopened.close();
+      }
+    }
+    const [[renamed]] = checkpoints;
+    const otherPage = renamed.graph.addPage("Other instances");
+    renamed.graph.reparentNode(renamed.overridden.id, otherPage.id);
+    const { data } = await figFormat.writeDocument(renamed.graph);
+    const reopened = await openArchive(data), reference = await openArchive(data);
+    reference.load(otherPage.id);
+    const source = createEditor({ graph: reference.graph });
+    const session = bindDocument("delete on unopened page", reopened.graph);
+    try {
+      const writer = session.attach("writer");
+      equal(reopened.graph.getNode(renamed.overridden.id), undefined);
+      const { id: propertyId } = reopened.graph.getNode(renamed.component.id).componentPropertyDefinitions
+        .find(def => def.type === "TEXT");
+      equal(reference.graph.getNode(renamed.overridden.id).componentPropertyAssignments, { [propertyId]: "Upgrade" });
+      send(writer, { kind: "componentPropertyDelete", id: renamed.component.id, propertyId });
+      send(writer, { kind: "page", id: otherPage.id });
+      equal(source.deleteComponentProperty(renamed.component.id, propertyId), true);
+      source.flushComponentSync();
+      equal(read({ ...renamed, graph: reopened.graph }), read({ ...renamed, graph: reference.graph }));
+      equal(reopened.graph.getNode(renamed.overridden.id).componentPropertyAssignments, {});
+      const saved = await openArchive((await reopened.save()).data);
+      const savedReference = await openArchive((await figFormat.writeDocument(reference.graph)).data);
+      try {
+        saved.load(otherPage.id);
+        savedReference.load(otherPage.id);
+        equal(read({ ...renamed, graph: saved.graph }), read({ ...renamed, graph: savedReference.graph }));
+        equal(saved.graph.getNode(renamed.overridden.id).componentPropertyAssignments, {});
+      } finally {
+        saved.close();
+        savedReference.close();
+      }
+      send(writer, undo);
+      equal(reopened.graph.getNode(renamed.overridden.id).componentPropertyAssignments, { [propertyId]: "Upgrade" });
+    } finally {
+      session.close();
+      reopened.close();
+      source.dispose();
+      source.releaseGraphResources();
+      reference.close();
+    }
+  });
+}
+
+function propertySetMutationCase(equal, ids, send) {
+  const definitions = [
+    { id: "prop:swap", name: "Icon", type: "INSTANCE_SWAP", defaultValue: "" },
+    { id: "prop:variant", name: "State", type: "VARIANT", defaultValue: "Default", variantOptions: ["Default"] },
+    { id: "prop:slot", name: "Content", type: "SLOT", defaultValue: "" },
+  ];
+  const fixture = () => {
+    const graph = new SceneGraph(ids()), [page] = graph.getPages();
+    const set = graph.createNode("COMPONENT_SET", page.id, { componentPropertyDefinitions: definitions });
+    const variant = graph.createNode("COMPONENT", set.id, { componentPropertyDefinitions: [
+      { id: "prop:text", name: "Local label", type: "TEXT", defaultValue: "Button" },
+    ] });
+    const node = graph.createNode("INSTANCE", variant.id, {
+      componentPropertyReferences: [{ propertyId: "prop:swap", field: "INSTANCE_SWAP" }],
+    });
+    return { graph, set, node };
+  };
+  const port = fixture(), core = fixture();
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("set property rename and delete", port.graph);
+  try {
+    const writer = session.attach("writer");
+    const rename = { kind: "componentPropertyRename", id: port.set.id, propertyId: "prop:swap", name: "Symbol" };
+    const remove = { kind: "componentPropertyDelete", id: port.set.id, propertyId: "prop:swap" };
+    const before = writer.snapshot();
+    equal(source.renameComponentProperty(core.set.id, rename.propertyId, "Local label"), false);
+    for (const intent of [{ ...rename, name: "Local label" }, { ...rename, propertyId: "prop:variant" },
+      { ...remove, propertyId: "prop:slot" }]) equal(writer.apply(writer.request(intent)).reason, "invalid");
+    equal(writer.snapshot(), before);
+    send(writer, rename);
+    equal(source.renameComponentProperty(core.set.id, rename.propertyId, rename.name), true);
+    equal(port.set.componentPropertyDefinitions, core.set.componentPropertyDefinitions);
+    equal(port.node.componentPropertyReferences, core.node.componentPropertyReferences);
+    send(writer, remove);
+    equal(source.deleteComponentProperty(core.set.id, remove.propertyId), true);
+    equal(port.set.componentPropertyDefinitions, core.set.componentPropertyDefinitions);
+    equal(port.node.componentPropertyReferences, []);
+    equal(port.node.componentPropertyReferences, core.node.componentPropertyReferences);
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
 function exposureFixture(ids) {
   const { graph, component, label, inherited, protectedComponent } = textPropertyFixture(ids);
   const page = graph.pageOf(component.id);
@@ -426,6 +635,8 @@ export function nestedExposureCase(equal, ids, send, archive = false) {
 export function componentCases(test, equal, ids, send) {
   test("Boolean visibility authoring matches Core through history and replay", () => visibilityCase(equal, ids, send));
   test("Text property authoring matches Core through history and replay", () => textPropertyCase(equal, ids, send));
+  test("Component property rename and delete match Core through history and replay", () => propertyRenameDeleteCase(equal, ids, send));
+  test("Component set property mutations match Core's types and name scope", () => propertySetMutationCase(equal, ids, send));
   test("Exposed nested instances match Core through history and replay", () => nestedExposureCase(equal, ids, send));
   for (const acrossPages of [false, true]) {
     test(`component propagation ${acrossPages ? "across pages" : "on one page"}`, () => {
