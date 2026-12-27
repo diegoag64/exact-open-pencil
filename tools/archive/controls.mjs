@@ -608,4 +608,66 @@ for (const late of [true, false]) {
   doc.close();
   opened.close();
   console.log("Passed saved path text decorations beside an undone move");
+
+  const stroke = { type: "SOLID", color: { r: 0.1, g: 0.2, b: 0.7, a: 1 }, weight: 2,
+    opacity: 1, visible: true, align: "CENTER" };
+  label.x = 190;
+  label.y = 140;
+  label.pluginData = [{ pluginId: "archive-control", key: "sentinel", value: "original" }];
+  label.derivedTextGlyphs = [{ ...label.derivedTextGlyphs[0], x: -20, y: -10 }];
+  for (const test of ["unstroked move", "stroked opacity", "stroked move"]) {
+    label.strokes = test === "unstroked move" ? [] : [stroke];
+    let bytes = (await figFormat.writeDocument(source)).data;
+    const shape = ({ x, y, width, height, derivedTextGlyphs, textPathBox }) => ({
+      origin: [x, y], size: [width, height], pathBox: textPathBox,
+      localGlyphs: derivedTextGlyphs.map(glyph => [glyph.x, glyph.y]),
+      pageGlyphs: derivedTextGlyphs.map(glyph => [x + glyph.x, y + glyph.y]),
+    });
+    let x = 164, y = 109, opacity = 1;
+    for (const round of [1, 2]) {
+      const opened = await openArchive(bytes);
+      const doc = bindDocument(test, opened.graph);
+      const view = doc.attach("writer");
+      const send = intent => assert.equal(view.apply(view.request({ id, ...intent })).reason, undefined);
+      const layer = opened.graph.getNode(id);
+      const expected = () => ({
+        origin: [x, y], size: [126, 71], pathBox: { x: 26, y: 31, width: 100, height: 40 },
+        localGlyphs: [[6, 21]], pageGlyphs: [[x + 6, y + 21]],
+      });
+      try {
+        assert.equal(layer.strokes.length, label.strokes.length);
+        assert.equal(layer.strokeGeometry.length, 0);
+        assert.deepEqual(shape(layer), expected(), `${test} round ${round}: before edit`);
+        if (test.endsWith("move")) {
+          x += 30;
+          y += 20;
+          send({ kind: "move", x, y });
+        }
+        if (test === "stroked opacity" || round === 2) {
+          opacity -= 0.25;
+          send({ kind: "opacity", value: opacity, gesture: "picker" });
+        }
+        if (test === "stroked move" && round === 2)
+          opened.graph.updateNode(id, { pluginData: [{ ...layer.pluginData[0], value: "updated" }] });
+        assert.deepEqual(shape(layer), expected(), `${test} round ${round}: live`);
+        bytes = (await opened.save()).data;
+        const reopened = await openArchive(bytes);
+        try {
+          const saved = reopened.graph.getNode(id);
+          assert.deepEqual(shape(saved), expected(), `${test} round ${round}: reopened`);
+          assert.equal(saved.opacity, opacity);
+          assert.deepEqual(saved.pluginData.find(entry => entry.pluginId === "archive-control"), {
+            pluginId: "archive-control", key: "sentinel",
+            value: test === "stroked move" && round === 2 ? "updated" : "original",
+          });
+        } finally {
+          reopened.close();
+        }
+      } finally {
+        doc.close();
+        opened.close();
+      }
+    }
+    console.log(`Passed ${test}: two FIG round trips with fixed page and local glyph coordinates`);
+  }
 }

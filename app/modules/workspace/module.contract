@@ -46,6 +46,13 @@ module:
     command flatten() once
     command swapStrokeEndpoints() once
     command reverseOpenPath() once
+    event componentLabels(value: string)
+    event componentCommands(value: string)
+    command componentCreate() once
+    command componentSetCreate() once
+    command instanceCreate() once
+    command instanceReset() once
+    command instanceDetach() once
     command undo(fromPalette: bool) once
     command redo(fromPalette: bool) once
     command saveCopy() once

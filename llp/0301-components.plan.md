@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/archive.mjs`, `engine/components.mjs`, `engine/session.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
+**Governs:** `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
 **Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/fixtures/slots.fig`
 **Related:** LLP 0300, LLP 0209
 
@@ -31,4 +31,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 2 evidence](../evidence/0301.md#step-2-unopened-definitions-and-nested-overrides) shows that instance creation and swapping resolve definitions without visiting their FIG page. The reader loads the requested definition and its dependencies, not the rest of the page. Nested swaps and resets match pinned Core for effective text, variable modes, bound paint and slot content through edit, undo, redo, replay and FIG reopen.
 
-`0301/components` remains `unmeasured`: local library updates and protected-source identity across an archive round trip are not covered. Next: wire the component commands into the FIG workspace, then verify local library updates, stale-update refusal and source identity through reopen.
+[Step 3 evidence](../evidence/0301.md#step-3-fig-workspace-commands) shows that the FIG workspace creates components, variant sets and instances, and swaps, resets and detaches instances. The worker check exercises raster updates across panes, undo and redo, and FIG reopen. The browser probe exercises the Edit menu in Chromium and WebKit.
+
+`0301/components` remains `unmeasured`: local library updates and protected-source identity across an archive round trip are not covered. Next: verify a selective update from a local library, stale-update refusal and source identity through reopen.
