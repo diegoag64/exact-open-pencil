@@ -260,8 +260,9 @@
       "selector": "tests/e2e/canvas/top-level-frame-click.spec.ts::dragging the empty area of a top-level auto layout frame moves it",
       "owner": "0204",
       "expected": "Dragging auto-layout padding moves the frame",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0204.md#move-a-top-level-auto-layout-frame",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
     },
     {
       "id": "viewport.depth.plain",

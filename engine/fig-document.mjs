@@ -305,7 +305,7 @@ function emptyPageFrame(node, scene = graph) {
 }
 
 function movableLayer(node, scene = graph) {
-  return pageLeaf(node) || emptyPageFrame(node, scene);
+  return pageLeaf(node) || movableFrame(node, scene);
 }
 
 function framedPage(page) {
@@ -327,10 +327,10 @@ function supported(page, scene = graph) {
     !layers ||
     layers.some(
       (n, i) =>
-        (!movableLayer(n, scene) && !rectangleFrame(n, scene) &&
+        (!pageLeaf(n) && !emptyPageFrame(n, scene) && !rectangleFrame(n, scene) &&
           (!container(n) ||
-          (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
-          (n.rotation && !(i === 0 && transformedSection(n, scene))))) ||
+            (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
+            (n.rotation && !(i === 0 && transformedSection(n, scene))))) ||
         !supportedBox(n),
     )
   );
@@ -409,6 +409,17 @@ let chapter = 0;
 function simpleFrame(c) {
   return c.type === "FRAME" && !c.isMask && !c.internalOnly &&
     !c.rotation && !c.skew && !c.flipX && !c.flipY;
+}
+
+function supportedCardChildren(children, auto) {
+  return children.every(c => !c.internalOnly && !c.isMask &&
+    (c.type === "RECTANGLE" || (auto && c.type === "TEXT" && !c.skew)));
+}
+
+function movableFrame(node, scene) {
+  return emptyPageFrame(node, scene) || (node?.visible && !node.locked &&
+    node.layoutMode !== "NONE" && simpleFrame(node) && scene.getNode(node.parentId)?.type === "CANVAS" &&
+    supportedCardChildren(scene.getChildren(node.id), true));
 }
 
 function rectangleFrame(node, scene) {
@@ -513,7 +524,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (container(n)) row.frame = true;
     if (["COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(n.type)) row.type = n.type;
     if (n.type === "INSTANCE") row.componentId = n.componentId;
-    if (emptyPageFrame(n)) row.movableFrame = true;
+    if (movableFrame(n, graph)) row.movableFrame = true;
     if (!row.nested && frameTypes.has(n.type) &&
         (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL" || n.layoutMode === "GRID")) {
       row.layoutMode = n.layoutMode;
@@ -576,8 +587,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!sectionDepth && !row.nested && simpleFrame(n) && (n.layoutMode !== "NONE" || row !== rows[0])) {
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
-      if (children.length && children.every(c => !c.internalOnly && !c.isMask &&
-          (c.type === "RECTANGLE" || (auto && c.type === "TEXT" && !c.skew)))) {
+      if (children.length && supportedCardChildren(children, auto)) {
         row.clip = clipsChildren(n);
         row.ownsGaps = auto;
         if (!auto) row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);

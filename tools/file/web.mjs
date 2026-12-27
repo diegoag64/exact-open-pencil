@@ -12380,9 +12380,22 @@ async function roundCard(browser, engine) {
 }
 
 async function clickCards(browser, engine) {
-  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
   tab.setDefaultTimeout(8000);
   try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.cardRows = data.result.rows;
+          });
+        }
+      };
+    });
     await tab.route("**/*", localOnly);
     tab.on("pageerror", error => errors.push(error.message));
     await tab.goto(origin);
@@ -12444,8 +12457,81 @@ async function clickCards(browser, engine) {
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), "");
     }
+
+    const idleCard = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`);
+    const card = id => tab.evaluate(id => {
+      const row = window.cardRows.find(row => row.id === id);
+      return {
+        position: [row.x, row.y], size: [row.width, row.height], ownsGaps: row.ownsGaps,
+        children: row.contents.map(child => ({
+          id: child.id, name: child.name, parent: child.parentId,
+          local: [child.x - row.x, child.y - row.y],
+          world: [child.x, child.y],
+          size: [child.width, child.height],
+        })),
+      };
+    }, id);
+    assert.deepEqual((await card(plain)).position, [400, 100], "plain gap drag leaves the frame at its origin");
+    const initial = await card(auto);
+    assert.deepEqual(initial.position, [100, 100]);
+    assert.equal(initial.ownsGaps, true);
+    assert.deepEqual(initial.children.map(child => [child.parent, child.local]),
+      [[auto, [24, 24]], [auto, [24, 88]]]);
+    const start = await at(200, 300);
+    const destination = await at(260, 340);
+    const pressGap = async () => {
+      await tab.mouse.move(bounds.x + start.x, bounds.y + start.y);
+      await tab.mouse.down();
+      await tab.mouse.move(bounds.x + destination.x, bounds.y + destination.y, { steps: 4 });
+    };
+    await pressGap();
+    await idleCard(0).waitFor();
+    assert.deepEqual(await card(auto), initial, "preview does not edit the document");
+    await canvas.press("Escape");
+    await tab.mouse.up();
+    await idleCard(0).waitFor();
+    assert.deepEqual(await card(auto), initial, "cancelled drag does not move the card");
+    await canvas.press("Escape");
+    await idleCard(0).and(tab.locator('[data-selection=""]')).waitFor();
+
+    await pressGap();
+    await tab.mouse.up();
+    const moved = {
+      ...initial,
+      position: [160, 140],
+      children: initial.children.map(child => ({ ...child, world: [child.world[0] + 60, child.world[1] + 40] })),
+    };
+    const selected = tab.locator(`[data-selection="${auto}"]`);
+    await tab.locator('[data-revision][aria-busy="false"]').and(selected).waitFor();
+    assert.deepEqual((await card(auto)).position, moved.position, "auto-layout gap drag moves the frame");
+    await idleCard(1).and(selected).waitFor();
+    assert.deepEqual(await card(auto), moved);
+    assert.equal(await idleCard(1).getAttribute("data-undo"), "Move");
+    await tab.getByTestId("undo").click();
+    await idleCard(2).and(selected).waitFor();
+    assert.deepEqual(await card(auto), initial);
+    assert.equal(await idleCard(2).getAttribute("data-undo"), "");
+    await tab.getByTestId("redo").click();
+    await idleCard(3).and(selected).waitFor();
+    assert.deepEqual(await card(auto), moved);
+    await tab.screenshot({ path: capture + "/" + engine + "-viewport-depth-move.png" });
+
+    await tab.getByTestId("save").click();
+    const saved = idleCard(3).and(tab.locator('[data-saved="3"]'));
+    const failure = tab.locator("output.error:visible");
+    await saved.or(failure).first().waitFor();
+    assert.ok(await saved.isVisible(), await failure.allTextContents());
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-viewport-depth-move.fig";
+    await (await download).saveAs(copy);
+    await tab.locator('input[accept=".fig"]').setInputFiles(copy);
+    await idleCard(0).waitFor();
+    assert.deepEqual(await card(auto), moved);
+    assert.deepEqual((await card(plain)).position, [400, 100]);
+    console.log("Passed auto-layout gap move, plain gap control, undo/redo and FIG reopen", engine, browser.version());
   } finally {
-    await tab.close();
+    await profile.close();
   }
 }
 
