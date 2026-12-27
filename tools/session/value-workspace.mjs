@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 const [source, work, ...args] = process.argv.slice(2);
 const { values } = parseArgs({ args, options: {
   "write-visual": { type: "string" }, "write-formula-visual": { type: "string" },
+  "write-document-variable-visual": { type: "string" },
 } });
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
@@ -390,6 +391,82 @@ try {
     await dayFormula.scrollIntoViewIfNeeded();
     await tab.screenshot({ path: values["write-formula-visual"] });
   }
+  const search = tab.getByRole("searchbox", { name: "Find document variables" });
+  const picker = tab.getByRole("combobox", { name: "Document variable", exact: true });
+  const choose = async (query, label) => {
+    await search.fill(query);
+    await picker.selectOption({ label });
+    await settled();
+  };
+  await tab.evaluate(() => window.workspace.apply({ kind: "select", ids: [] }));
+  assert.equal(await search.count(), 1, "document-variable search without a selected layer");
+  assert.ok(await search.isVisible());
+  assert.equal(await dayFormula.count(), 0, "no selected-layer value controls without a layer");
+  await search.fill("unmatched variable");
+  assert.ok(await tab.getByText("No matching variables", { exact: true }).isVisible());
+  assert.deepEqual(await picker.locator("option").allTextContents(), ["Selected layer variables"]);
+
+  await choose("theme / computed", "Theme / Computed width");
+  assert.equal(await dayFormula.count(), 1, "unreached variable editor without a selected layer");
+  assert.equal(await dayFormula.inputValue(), "{CardWidth} + 6");
+  const baseDocument = await formulaSnapshot();
+  await typeFormula(dayFormula, "{Computed width} + 1");
+  assert.equal(await dayFormula.inputValue(), "{CardWidth} + 6");
+  assert.deepEqual(await formulaSnapshot(), baseDocument, "refused document variable formula stayed unchanged");
+  await typeFormula(dayFormula, "{CardWidth} + 11");
+  assert.equal((await formulaSnapshot()).width, 35, "editing with no selected layer updates bound width");
+
+  await select("Fixed");
+  assert.deepEqual(await tab.evaluate(() => window.workspace.state.selection), [(await layer("Fixed")).id]);
+  await typeFormula(dayFormula, "{CardWidth} + 16");
+  const editedDocument = await formulaSnapshot();
+  assert.deepEqual([editedDocument.width, editedDocument.pixel, editedDocument.revision],
+    [40, "255,0,0", baseDocument.revision + 2], "editing a variable not reached by Fixed updates its bound layer");
+  await history("undo");
+  assert.equal(await dayFormula.inputValue(), "{CardWidth} + 11");
+  assert.equal((await formulaSnapshot()).width, 35);
+  await history("redo");
+  assert.equal(await dayFormula.inputValue(), "{CardWidth} + 16");
+  assert.equal((await formulaSnapshot()).width, 40);
+
+  await choose("library", "Library / Locked width");
+  assert.ok(await formula("Locked width", "Default", "Library").isDisabled());
+  await choose("theme / dependent", "Theme / Dependent");
+  const documentAlias = tab.getByRole("combobox", { name: "Retarget alias: Theme / Dependent / Day" });
+  await documentAlias.selectOption({ label: "Theme / Alternate" });
+  await settled();
+  assert.equal(await documentAlias.locator("option:checked").textContent(), "Theme / Alternate");
+  await tab.getByRole("button", { name: "Detach alias: Theme / Dependent / Day" }).click();
+  await settled();
+  const documentColor = tab.getByRole("textbox", { name: "Theme / Dependent / Day", exact: true });
+  await documentColor.fill("#112233");
+  await documentColor.blur();
+  await settled();
+  assert.equal(await documentColor.inputValue(), "#112233");
+  await picker.selectOption({ label: "Selected layer variables" });
+  await settled();
+  assert.ok(await tab.getByRole("textbox", { name: "Library / Locked / Default" }).isDisabled());
+  await tab.evaluate(async () => {
+    const { workspace } = window;
+    const { data } = await workspace.ask(workspace.worker,
+      { op: "save", visit: workspace.state.visit, revision: workspace.state.revision });
+    await workspace.open(new File([data], "Document variables reopened.fig"));
+  });
+  assert.equal(await search.inputValue(), "");
+  await choose("dependent", "Theme / Dependent");
+  assert.equal(await documentColor.inputValue(), "#112233");
+  await select("Fixed");
+  await choose("computed width", "Theme / Computed width");
+  const savedDocument = await formulaSnapshot();
+  assert.deepEqual([await dayFormula.inputValue(), savedDocument.width, savedDocument.pixel],
+    ["{CardWidth} + 16", 40, "255,0,0"]);
+  if (values["write-document-variable-visual"]) {
+    await dayFormula.scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: values["write-document-variable-visual"] });
+  }
+  await tab.evaluate(() => window.workspace.open());
+  assert.equal(await search.count(), 0, "no document-variable search when the document has no variables");
+  console.log("Document variable search, unrelated selection, refused formula, literal and alias edits, undo, redo and FIG reopen passed");
   // Without it the worker keeps stale shader effects after an edit moves their input.
   const effectRequests = await tab.evaluate(() => window.effectRequests);
   assert.ok(effectRequests.length && effectRequests.every(Boolean), "value edits request shader effects");
