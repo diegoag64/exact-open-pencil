@@ -55,6 +55,7 @@ import { WorkspaceTransferController } from "./transfer-workspace.mjs";
 import { movableNestedFrame, nestedSizingParent, resizableLayer } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
+import { layerSharedStyles } from "./styles.mjs";
 import { layerVariableBindings, layerVariableValues } from "./variables.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
@@ -322,6 +323,11 @@ function movableLayer(node, scene = graph) {
   return pageLeaf(node) || movableFrame(node, scene);
 }
 
+function canvasDuplicate(node, page) {
+  return node?.parentId === page && node.visible && !node.locked && !node.internalOnly &&
+    !node.isMask && movableLayer(node);
+}
+
 function framedPage(page) {
   const [first] = graph.getChildren(page);
   return container(first) && !wholePageFrame(first);
@@ -561,6 +567,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
     if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
+    if (!row.nested && canvasDuplicate(n, graph.pageOf(n.id))) row.duplicable = true;
     if (!row.nested && frameTypes.has(n.type) && n.visible && !n.locked &&
         graph.getNode(n.parentId)?.type === "CANVAS" && getNodeEditCapability(graph, n.id).editable)
       row.layoutMode = n.layoutMode;
@@ -847,6 +854,7 @@ async function projection(index = chapter, prepared) {
       })) : [];
     state.variableBindings = single ? layerVariableBindings(graph, single) : [];
     state.variableValues = single ? layerVariableValues(graph, single) : [];
+    state.sharedStyles = single ? layerSharedStyles(graph, single) : [];
     state.drawFrames = drawFrames(state.page);
     if (state.selection.length === 1) {
       const node = graph.getNode(state.selection[0]);
@@ -2348,7 +2356,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   let { intent } = message;
   if (
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
-      !["formatText", "editText", "replaceText", "create", "move", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "create", "duplicate", "move", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+    (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
   ) {
