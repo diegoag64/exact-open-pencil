@@ -4,13 +4,13 @@
 **Status:** Active
 **Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
 **Related:** LLP 0301, LLP 0205
-**Governs:** `engine/motion.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `tools/session/motion.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
+**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `tools/session/motion.mjs`, `tools/session/presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0303/motion` | A fixed playback clock produces the same state, sampled frames and slide order across preview and presentation. (Step 3) | — | unmeasured |
+| `0303/motion` | A fixed playback clock produces the same state, sampled frames and slide order across preview and presentation. (Step 4) | — | unmeasured |
 
 ## Implementation
 
@@ -24,7 +24,9 @@ Step 2 added a scrub control for a selected top-level frame with motion. The FIG
 
 Step 3 adds fixed-clock playback to the same web preview, using the frame's autoplay and loop settings without writing document state. Play and Pause share the scrub playhead, and scrubbing stops playback.
 
-Next open step: finish the Step 3 browser proof using the pinned SDK, Bun and Playwright on macOS. The timing logic passed a controlled clock probe; the browser and session checks could not start on the verification VM. Easing variations, presets and trim coverage, interactive states, overlays, transitions, builds, Lottie and DECK remain open.
+Step 4 projects visible, unskipped top-level frames and slides in document order. A read-only presentation controller navigates and seeks that order at a fixed clock. Attached views list slides and sample the chosen slide through the existing motion seek. The standalone Node probe passed with expected failures in both negative controls; the Bun session and SDK browser checks could not start on the verification VM.
+
+Next open step: provision the pinned SDK, Bun, OpenPencil and Playwright on macOS to finish the Step 3 browser proof and run the Step 4 session cases. Then connect presentation navigation to a host and verify fixed-clock pixels and slide order there. Easing variations, presets and trim coverage, interactive states, overlays, transitions, builds, Lottie and authored DECK remain open.
 
 ## Verification
 
@@ -34,3 +36,4 @@ Next open step: finish the Step 3 browser proof using the pinned SDK, Bun and Pl
 - [Step 1: fixed-clock timeline seek](../evidence/0303.md)
 - [Step 2: web workspace timeline scrub](../evidence/0303.md#step-2-web-workspace-timeline-scrub)
 - [Step 3: fixed-clock web playback](../evidence/0303.md#step-3-fixed-clock-web-playback)
+- [Step 4: fixed-clock slide order and navigation](../evidence/0303.md#step-4-fixed-clock-slide-order-and-navigation)

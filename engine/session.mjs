@@ -24,6 +24,7 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
 import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
+import { motionTimeline } from "@open-pencil/scene-graph/motion";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
@@ -40,6 +41,7 @@ import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@op
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController } from "./vector.mjs";
 import { sampleMotion } from "./motion.mjs";
+import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
 
@@ -1847,6 +1849,23 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (specWork) return refuse("spec-busy");
         const result = sampleMotion(graph, view.page, frameId, time, resizesText);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
+      },
+      presentationSlides() {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        return { ...header(), slides: presentationSlides(graph, view.page, { timeline: motionTimeline }) };
+      },
+      samplePresentation(slideIndex, time) {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        if (!Number.isFinite(slideIndex)) return refuse("invalid");
+        const slides = presentationSlides(graph, view.page, { timeline: motionTimeline });
+        if (!slides.length) return refuse("no-slides");
+        const index = Math.min(Math.max(0, Math.trunc(slideIndex)), slides.length - 1);
+        const result = sampleMotion(graph, view.page, slides[index].id, time, resizesText);
+        return result.reason ? refuse(result.reason) : {
+          ...header(), slideIndex: index, slideNumber: index + 1, slideCount: slides.length, ...result,
+        };
       },
       exportDesignTokens() {
         return !active() ? refuse("detached") : specWork ? refuse("spec-busy") : exportDesignTokens(graph);
