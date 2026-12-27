@@ -16,12 +16,12 @@ from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, ch
 
 
 def package(work, out, test, scoped_files=False, automation=False, vectors=False, board_specs=False,
-            negative_control=False, automation_projection_control=False):
+            negative_control=False, automation_projection_control=False, automation_reopen_control=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
     assets = module / "Resources/Engine.bundle"
-    bundle(work, assets, test, "mac-host.mjs", "engine.js")
+    bundle(work, assets, test, "mac-host.mjs", "engine.js", constant_credential=automation_reopen_control)
     web.bundle_web_helpers(app / "modules/workspace/web")
     for cursor in ("hand", "hand-grab", "zoom-in", "zoom-out"):
         shutil.copy(SOURCE / "packages/vue/src/shared/assets/cursors" / (cursor + ".svg"), assets)
@@ -356,11 +356,14 @@ def verify_scoped_file_races(product, capture):
         assert (folder / "scoped-files-restored.png").stat().st_size > 0
 
 
-def verify_automation(product, folder, negative_control, projection_control):
+def verify_automation(product, folder, negative_control, projection_control, reopen_control):
     (folder / "welcome.done").touch()
-    trial = ("automation-projection-control" if projection_control else
+    subprocess.run([runtime(), "-e", (ROOT / "tools/automation/fixture.mjs").read_text()], cwd=SOURCE, check=True,
+                   env={**os.environ, "AUTOMATION_FIXTURE": str(folder / "draft.fig")})
+    trial = ("automation-reopen-control" if reopen_control else
+             "automation-projection-control" if projection_control else
              "automation-negative-control" if negative_control else "automation")
-    script = "wait:10000" if negative_control or projection_control else "wait:12000;press:close-discard;wait:4500"
+    script = "wait:10000" if negative_control or projection_control else "wait:12000;press:close-discard;wait:10000"
     output = launch(product, folder, trial, script, "light")
     assert "automation workspace passed" in output, next(
         (line for line in output.splitlines() if line.startswith("automation workspace failed")), output)
@@ -3342,6 +3345,7 @@ if __name__ == "__main__":
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
     mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
     mode.add_argument("--automation-projection-control", action="store_true", help="drop the reparent workspace refresh")
+    mode.add_argument("--automation-reopen-control", action="store_true", help="mint the same credential after reopen")
     mode.add_argument("--transfer", action="store_true", help="run background canvas and File Open drop tests")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
@@ -3351,7 +3355,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     FOREGROUND = args.foreground or args.check_panel
     out = args.build
-    automation = args.automation or args.automation_negative_control or args.automation_projection_control
+    automation = (args.automation or args.automation_negative_control or args.automation_projection_control
+                  or args.automation_reopen_control)
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -3365,14 +3370,16 @@ if __name__ == "__main__":
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
-                          automation_projection_control=args.automation_projection_control)
+                          automation_projection_control=args.automation_projection_control,
+                          automation_reopen_control=args.automation_reopen_control)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
             if args.scoped_files:
                 verify_scoped_files(product, folder)
             elif automation:
-                verify_automation(product, folder, args.automation_negative_control, args.automation_projection_control)
+                verify_automation(product, folder, args.automation_negative_control, args.automation_projection_control,
+                                  args.automation_reopen_control)
             elif args.paint:
                 verify_paint(product, folder)
             elif args.authoring:
