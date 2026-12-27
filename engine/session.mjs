@@ -21,6 +21,7 @@ import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
+import { modeError, needsTextMeasurer, resolveOnPage, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 
@@ -145,7 +146,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
+const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "variableMode", "variableValue", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -729,6 +730,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       }
       case "delete":
         return live(page, id) ? null : "unknown-layer";
+      case "variableMode":
+        return modeError(graph, page, intent);
+      case "variableValue":
+        return variableDefinition(graph, intent).reason ?? null;
       case "layout": {
         if (!live(page, id)) return "unknown-layer";
         const { type, layoutMode, layoutWrap } = graph.getNode(id);
@@ -834,6 +839,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     return kind === "move" || kind === "batch";
   }
 
+  const variableEntries = new WeakSet();
+
   // Only the same view, visit and editing session may continue typing
   // in an emptied label. Any intervening document edit forgets its style.
   let emptied;
@@ -841,6 +848,27 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     if (emptied && intent.kind === "replaceText" && intent.id === emptied.id &&
         intent.textSession === emptied.session && view.token === emptied.owner && view.visit === emptied.visit)
       return emptied.style;
+  }
+
+  function updateRevision(view, previous, oldest) {
+    if (oldest && history.stacks.undo.length > 1 && !history.stacks.undo.includes(oldest))
+      floor = oldest.id;
+    revision++;
+    const old = new Map(previous.map(r => [r.id, r]));
+    const current = rows(view.page);
+    const changed = current.filter(r => {
+      const prior = old.get(r.id);
+      old.delete(r.id);
+      return !prior || Object.keys(r).length !== Object.keys(prior).length ||
+        Object.keys(r).some(k => k === "guides"
+          ? JSON.stringify(r.guides) !== JSON.stringify(prior.guides)
+          : r[k] !== prior[k]);
+    });
+    delta = { page: view.page, changed, removed: [...old.keys()], order: current.map(r => r.id) };
+    for (const other of views.values()) {
+      other.selection = other.selection.filter(id => selectable(other.page, id));
+      other.draft = null;
+    }
   }
 
   function execute(view, intent, textBudget) {
@@ -887,6 +915,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
+    if (unchangedVariable(graph, intent)) return metadata(view);
+    const lays = kind === "variableMode" || kind === "variableValue" ||
+      (kind === "undo" && variableEntries.has(history.peekUndo())) ||
+      (kind === "redo" && variableEntries.has(history.peekRedo()));
+    if (lays && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
     let layoutChange;
     if (kind === "layout") {
       const node = graph.getNode(id);
@@ -1045,6 +1078,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         );
         break;
       }
+      case "variableMode":
+        setMode(editor, history, intent);
+        break;
+      case "variableValue":
+        setValue(editor, intent);
+        break;
       case "setShaderEffect":
         editor.setShaderEffect([id], intent.index, intent.preset);
         break;
@@ -1061,31 +1100,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       if ((kind === "move" || kind === "batch") && history.peekUndo()) {
         moveOwners.set(history.peekUndo(), view.token);
       }
-      if (
-        kind !== "undo" &&
-        kind !== "redo" &&
-        oldest &&
-        history.stacks.undo.length > 1 &&
-        oldest !== history.stacks.undo[0]
-      )
-        floor = oldest.id;
-      revision++;
+      if (kind === "variableMode" || kind === "variableValue") variableEntries.add(history.peekUndo());
       emptied = removed;
-      const old = new Map(previous.map((r) => [r.id, r]));
-      const current = rows(page);
-      const changed = current.filter((r) => {
-        const prior = old.get(r.id);
-        old.delete(r.id);
-        return !prior || Object.keys(r).length !== Object.keys(prior).length ||
-          Object.keys(r).some(k => k === "guides"
-            ? JSON.stringify(r.guides) !== JSON.stringify(prior.guides)
-            : r[k] !== prior[k]);
-      });
-      delta = { page, changed, removed: [...old.keys()], order: current.map((r) => r.id) };
-      for (const other of views.values()) {
-        other.selection = other.selection.filter(id => selectable(other.page, id));
-        other.draft = null;
-      }
+      updateRevision(view, previous, kind === "undo" || kind === "redo" ? null : oldest);
     }
     journal.push({ view: view.token, intent, created });
     return { ...metadata(view), created };
@@ -1150,6 +1167,22 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     return {
       request,
       apply: message => apply(view, message),
+      recordTransfer({ revision: expected, page, visit }, label, edit) {
+        if (!active() || access !== "edit" || saving || expected !== revision ||
+            page !== view.page || visit !== view.visit) throw Error("Transfer target changed");
+        const before = cursor(), oldest = history.stacks.undo[0], previous = rows(page);
+        editor.state.currentPageId = page;
+        editor.select(view.selection);
+        graph.withBufferedEvents(() => editor.recordEdit({ label, selection: "restore" }, () => {
+          editor.select(edit());
+        }));
+        if (cursor() === before) return null;
+        view.selection = [...editor.state.selectedIds];
+        sequence++;
+        emptied = picker = typing = null;
+        updateRevision(view, previous, oldest);
+        return cursor();
+      },
       previewStyle(id, textSession) {
         if (!active() || !key(textSession)) return;
         return structuredClone(insertionStyle(view, { kind: "replaceText", id, textSession }));
@@ -1190,6 +1223,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         }
       },
       snapshot: () => (active() ? snapshot(view) : refuse("detached")),
+      resolveVariable(nodeId, variableId) {
+        if (!active()) return refuse("detached");
+        const result = resolveOnPage(graph, view.page, nodeId, variableId);
+        return result.reason ? refuse(result.reason) : { ...header(), ...result };
+      },
       // The layer itself, or the closest one around it that can be selected.
       selectable(id) {
         const seen = new Set();

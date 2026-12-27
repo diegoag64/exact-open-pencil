@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { PassThrough } from "node:stream";
 import { promisify } from "node:util";
 import {
   AUTOMATION_INVENTORY, createAutomationHost, createBrowserBridgeAdapter, createCliAdapter,
   createMcpAdapter, createSdkAdapter, listAdapters, listTools,
 } from "../../engine/automation.mjs";
+import { serveMcpStdio } from "../../engine/automation-stdio.mjs";
 import { startMcpHttpServer } from "../../engine/automation-transport.mjs";
 
 const control = process.argv[2] === "--negative-control";
@@ -20,6 +22,15 @@ try {
       !/open-pencil\/(kiwi|core)/.test(error.message)) throw error;
   engine = await import("./session-double.mjs");
   console.log("Session: protocol double (pinned OpenPencil packages unavailable)");
+}
+let mcpClient;
+try {
+  mcpClient = {
+    ...await import("@modelcontextprotocol/client"),
+    ...await import("@modelcontextprotocol/client/stdio"),
+  };
+} catch (error) {
+  if (!["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"].includes(error.code)) throw error;
 }
 
 const origin = "http://localhost:1234", foreignOrigin = "http://localhost:5678";
@@ -127,6 +138,55 @@ async function subprocess(credential, ...args) {
   }
   assert.equal(result.stderr, "");
   return { exitCode, json: JSON.parse(result.stdout) };
+}
+
+const handshake = rpc("initialize", {
+  protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "witness", version: "1" },
+}, "init");
+const lineOf = message => typeof message === "string" ? message : JSON.stringify(message);
+const content = value => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
+const stdioError = (id, code, data) => ({ jsonrpc: "2.0", id, error: { code, message: data, data: { code: data } } });
+
+function replies(text) {
+  return text.split("\n").filter(Boolean).map(line => JSON.parse(line));
+}
+
+async function stdioExchange(f, credential, messages) {
+  const adapter = createMcpAdapter(f.host, "stdio", { credential });
+  const input = new PassThrough(), output = new PassThrough();
+  let text = "";
+  output.setEncoding("utf8").on("data", chunk => { text += chunk; });
+  const served = serveMcpStdio({
+    request: (method, params) => adapter.request(f.doc, method, params), input, output,
+  });
+  const bytes = Buffer.from(messages.map(message => lineOf(message) + "\n").join(""));
+  const size = bytes.length < 10000 ? 7 : 4096;
+  for (let at = 0; at < bytes.length; at += size) input.write(bytes.subarray(at, at + size));
+  input.end();
+  await served;
+  return replies(text);
+}
+
+function stdioProcess(credential, args, messages) {
+  return new Promise((done, fail) => {
+    const child = spawn("node", ["engine/automation-stdio.mjs", ...args], {
+      timeout: 15000, env: { ...process.env, OPENPENCIL_AUTOMATION_CREDENTIAL: credential },
+    });
+    let stdout = "", stderr = "";
+    child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    child.on("error", fail);
+    child.on("close", exitCode => done({ exitCode, stderr, replies: replies(stdout) }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(messages.map(message => lineOf(message) + "\n").join(""));
+  });
+}
+
+async function stdioReplies(...args) {
+  const { exitCode, stderr, replies } = await stdioProcess(...args);
+  assert.equal(stderr, "");
+  assert.equal(exitCode, 0);
+  return replies;
 }
 
 function matchSession(reply, snapshot) {
@@ -240,6 +300,140 @@ test("wrong origin cannot mutate through the live HTTP transport", () => using({
   assert.deepEqual(await f.state(), before);
 })));
 
+test("wrong origin cannot mutate through the stdio MCP bridge", () => using({}, f => withHttp(f, async url => {
+  const before = await f.state();
+  const sent = await stdioReplies("edit", ["--url", url, "--origin", foreignOrigin], [create]);
+  const after = await f.state();
+  assert.equal(after.views[0].result.rows.length, before.views[0].result.rows.length,
+    "unauthorized stdio origin changed node count");
+  assert.deepEqual(after, before);
+  assert.deepEqual(sent, [stdioError(create.id, -32000, "wrong_origin")]);
+})));
+
+test("stdio MCP lifecycle, discovery and dispatch use the owner's scoped session", () => using({}, async f => {
+  const before = await f.state();
+  const [ready, pong, listed] = await stdioExchange(f, "edit", [
+    handshake, { jsonrpc: "2.0", method: "notifications/initialized" },
+    rpc("ping", undefined, 1), rpc("tools/list", { _meta: { progressToken: 1 } }, 2),
+  ]);
+  assert.deepEqual(ready, { jsonrpc: "2.0", id: "init", result: {
+    protocolVersion: "2025-06-18", capabilities: { tools: {} },
+    serverInfo: { name: "openpencil-automation", version: "0.1.0" },
+  } });
+  assert.deepEqual(pong, { jsonrpc: "2.0", id: 1, result: {} });
+  assert.equal(listed.id, 2);
+  assert.equal(hashDiscovery(listed.result), discoveryHash);
+  const [fallback] = await stdioExchange(f, "edit", [
+    { ...handshake, params: { ...handshake.params, protocolVersion: "1999-01-01" } },
+  ]);
+  assert.equal(fallback.result.protocolVersion, "2025-11-25");
+  assert.deepEqual(await f.state(), before);
+
+  const named = { ...shape, name: "Wïtness 名" };
+  const [made] = await stdioExchange(f, "edit", [rpc(create.method, { name: "create", arguments: named })]);
+  const current = await success(f.writer.call(f.doc, "inspect"));
+  assert.equal(made.id, create.id);
+  assert.equal(made.result.isError, undefined);
+  matchSession(JSON.parse(made.result.content[0].text), current);
+  assert.equal(current.revision, before.views[0].result.revision + 1);
+  assert.equal(current.rows[0].name, named.name);
+  const [undone, again] = await stdioExchange(f, "edit", [
+    rpc("tools/call", { name: "undo" }, 3), rpc("tools/call", { name: "undo" }, 4),
+  ]);
+  assert.deepEqual(JSON.parse(undone.result.content[0].text).rows, []);
+  assert.deepEqual(again, { jsonrpc: "2.0", id: 4, result: { ...content({ error: "empty-history" }), isError: true } });
+}));
+
+test("stdio MCP refusals and malformed messages have no side effects", () => using({}, async f => {
+  const before = await f.state();
+  assert.deepEqual(await stdioExchange(f, "read", [create]), [stdioError(create.id, -32000, "forbidden")]);
+  assert.deepEqual(await stdioExchange(f, "unknown", [create, rpc("tools/list", {}, 1)]),
+    [stdioError(create.id, -32000, "invalid_credential"), stdioError(1, -32000, "invalid_credential")]);
+  const { id, ...notification } = create;
+  assert.deepEqual(await stdioExchange(f, "edit", [
+    notification, { jsonrpc: "2.0", id: 9, result: {} }, "",
+    "{", [create], { ...create, jsonrpc: "1.0" }, { ...create, id: null },
+    rpc("resources/list", {}, 5), rpc("tools/call", {}, 6), rpc("tools/call", [], 7),
+    rpc("initialize", {}, 8), " ".repeat(1024 * 1024 + 1) + JSON.stringify(create), rpc("ping", {}, 10),
+  ]), [
+    stdioError(null, -32700, "invalid_json"), stdioError(null, -32600, "invalid_request"),
+    stdioError(id, -32600, "invalid_request"), stdioError(null, -32600, "invalid_request"),
+    stdioError(5, -32601, "method_not_found"), stdioError(6, -32602, "invalid_usage"),
+    stdioError(7, -32602, "invalid_usage"), stdioError(8, -32602, "invalid_usage"),
+    stdioError(null, -32600, "request_too_large"), { jsonrpc: "2.0", id: 10, result: {} },
+  ]);
+  assert.deepEqual(await f.state(), before);
+}));
+
+test("stdio MCP accepts batches only after negotiating 2025-03-26", () => using({}, async f => {
+  const negotiate = version => ({ ...handshake, params: { ...handshake.params, protocolVersion: version } });
+  const [, rejected] = await stdioExchange(f, "edit", [negotiate("2025-06-18"), [create]]);
+  assert.deepEqual(rejected, stdioError(null, -32600, "invalid_request"));
+
+  const before = await f.state();
+  const { id, ...notification } = create;
+  const [, empty, mixed, pong, ...rest] = await stdioExchange(f, "edit", [
+    negotiate("2025-03-26"), [], [notification, { jsonrpc: "2.0", id: 9, result: {} }, 1, negotiate("2025-06-18")],
+    rpc("ping", {}, 2), [notification],
+  ]);
+  assert.deepEqual(empty, stdioError(null, -32600, "invalid_request"));
+  assert.deepEqual(mixed,
+    [stdioError(null, -32600, "invalid_request"), stdioError("init", -32600, "invalid_request")]);
+  assert.deepEqual(pong, { jsonrpc: "2.0", id: 2, result: {} });
+  assert.deepEqual(rest, []);
+  assert.deepEqual(await f.state(), before);
+
+  const [, batch] = await stdioExchange(f, "edit", [
+    negotiate("2025-03-26"), [create, rpc("ping", {}, 3)],
+  ]);
+  assert.deepEqual(batch.map(entry => entry.id), [create.id, 3]);
+  assert.deepEqual((await f.state()).views[0].result.rows.map(row => row.name), [shape.name]);
+}));
+
+test("stdio MCP reports argument errors of known tools as tool results", () => using({}, async f => {
+  const before = await f.state();
+  const call = (params, id) => rpc("tools/call", params, id);
+  assert.deepEqual(await stdioExchange(f, "edit", [
+    call({ name: "create", arguments: { ...shape, width: 0 } }, 1), call({ name: "create" }, 2),
+    call({ name: "missing", arguments: {} }, 3), call({ name: "create", arguments: [] }, 4),
+    call({ name: "create", arguments: shape, extra: true }, 5),
+  ]), [
+    { jsonrpc: "2.0", id: 1, result: { ...content({ error: "invalid_usage" }), isError: true } },
+    { jsonrpc: "2.0", id: 2, result: { ...content({ error: "invalid_usage" }), isError: true } },
+    stdioError(3, -32602, "invalid_usage"), stdioError(4, -32602, "invalid_usage"),
+    stdioError(5, -32602, "invalid_usage"),
+  ]);
+  assert.deepEqual(await f.state(), before);
+}));
+
+test("stdio MCP subprocess bridges discovery and edits to the live session", () => using({}, async f => {
+  const before = await f.state();
+  let live;
+  await withHttp(f, async url => {
+    live = ["--url", url, "--origin", origin];
+    assert.deepEqual(await stdioReplies("bad", live, [create]),
+      [stdioError(create.id, -32000, "invalid_credential")]);
+    assert.deepEqual(await stdioReplies("read", live, [create]), [stdioError(create.id, -32000, "forbidden")]);
+    for (const [credential, args] of [["", live], ["edit", [...live, "tools"]],
+      ["edit", ["--url", "http://example.com/mcp", "--origin", origin]], ["edit", []]]) {
+      const refused = await stdioProcess(credential, args, [create]);
+      assert.equal(refused.exitCode, 2);
+      assert.deepEqual(refused.replies, []);
+      assert.match(refused.stderr, /^invalid_usage/);
+    }
+    assert.deepEqual(await f.state(), before);
+    const [, listed, made] = await stdioReplies("edit", live, [handshake, rpc("tools/list", undefined, 1), create]);
+    assert.equal(hashDiscovery(listed.result), discoveryHash);
+    const current = await success(f.writer.call(f.doc, "inspect"));
+    matchSession(JSON.parse(made.result.content[0].text), current);
+    assert.equal(current.revision, before.views[0].result.revision + 1);
+    assert.equal(current.rows[0].name, shape.name);
+  });
+  const after = await f.state();
+  assert.deepEqual(await stdioReplies("edit", live, [create]), [stdioError(create.id, -32603, "transport_error")]);
+  assert.deepEqual(await f.state(), after);
+}));
+
 test("live HTTP discovery and edits share the Step 1 contract with SDK", () => using({}, f => withHttp(f, async url => {
   const before = await f.state();
   const discovery = await http(url, rpc("tools/list", undefined, 7), { auth: "Bearer   edit" });
@@ -324,7 +518,38 @@ if (realSession) {
     assert.deepEqual(await subprocess("", "--local", "call", "undo"),
       { exitCode: 1, json: denied("empty-history") });
   });
-} else console.log("SKIP local CLI subprocess: pinned OpenPencil packages unavailable");
+  test("stdio MCP subprocess keeps one blank local document for its lifetime", async () => {
+    const [listed, made, seen] = await stdioReplies("", ["--local"], [
+      rpc("tools/list", {}, 1), create, rpc("tools/call", { name: "inspect" }, 2),
+    ]);
+    assert.equal(hashDiscovery(listed.result), discoveryHash);
+    const created = JSON.parse(made.result.content[0].text);
+    matchSession(JSON.parse(seen.result.content[0].text), created);
+    assert.equal(created.docId, "local");
+    assert.equal(created.rows[0].name, shape.name);
+  });
+} else console.log("SKIP local CLI and stdio subprocesses: pinned OpenPencil packages unavailable");
+
+if (mcpClient) {
+  test("reference MCP client initializes, lists and calls over stdio", () => using({}, f => withHttp(f, async url => {
+    const transport = new mcpClient.StdioClientTransport({
+      command: "node", args: ["engine/automation-stdio.mjs", "--url", url, "--origin", origin],
+      env: { PATH: process.env.PATH, OPENPENCIL_AUTOMATION_CREDENTIAL: "edit" },
+    });
+    const client = new mcpClient.Client({ name: "witness", version: "1" });
+    try {
+      await client.connect(transport);
+      const { tools } = await client.listTools();
+      assert.deepEqual(tools.map(tool => tool.name), listTools().map(tool => tool.name));
+      const made = await client.callTool({ name: "create", arguments: shape });
+      matchSession(JSON.parse(made.content[0].text), await success(f.writer.call(f.doc, "inspect")));
+      const refused = await client.callTool({ name: "redo", arguments: {} });
+      assert.equal(refused.isError, true);
+    } finally {
+      await client.close();
+    }
+  })));
+} else console.log("SKIP reference MCP client: pinned OpenPencil packages unavailable");
 
 test("denials leave revision, nodes, selection and history untouched", () => using({}, async f => {
   const { created: id } = await success(f.writer.call(f.doc, "create", shape));

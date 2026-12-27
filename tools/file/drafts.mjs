@@ -190,6 +190,7 @@ async function check(engine) {
 
     await discard();
     await until(0, "Discard removes the draft");
+    assert.equal(await tabs().count(), 0, engine + ": Discard closes the restored tab");
     await restart();
     await page.waitForTimeout(1500);
     assert.equal(await tabs().count(), 0);
