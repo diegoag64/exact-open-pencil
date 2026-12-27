@@ -2127,13 +2127,92 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return structuredClone({ nodes, comments: readComments(graph) });
   }
 
-  function bindRoomDocument({ onEdit, onClose, seed }) {
+  function assertCanJoinRoom(seed) {
     assertReadable();
     if (closed || roomBinding) throw new Error("document cannot join another room");
     const first = graph.getNode(firstPage);
     if (!seed && (revision || graph.nodes.size !== 2 || first?.name !== "Page 1" ||
         graph.images.size || graph.variables.size || readComments(graph).length || graph.figSchemaDeflated))
       throw new Error("joining a room needs a fresh document");
+  }
+
+  // Peers' changes are no undo step here, but they invalidate drafts and may remove pages.
+  function adoptRoomChanges() {
+    const pages = new Set(graph.getPages().map(page => page.id));
+    firstPage = graph.getPages()[0].id;
+    if (!pages.has(editor.state.currentPageId)) editor.state.currentPageId = firstPage;
+    revision++;
+    delta = null;
+    picker = typing = moveGesture = emptied = null;
+    for (const view of views.values()) {
+      if (!pages.has(view.page)) {
+        view.page = firstPage;
+        view.visit++;
+      }
+      view.selection = view.selection.filter(id => selectable(view.page, id));
+      view.draft = null;
+    }
+  }
+
+  function setRoomComment(thread) {
+    assertReadable();
+    const comments = readComments(graph);
+    const existing = comments.findIndex(comment => comment.id === thread.id);
+    if (existing < 0) comments.push(thread);
+    else if (isEqual(comments[existing], thread)) return;
+    else comments[existing] = thread;
+    graph.runOutsideEdits(() => writeComments(graph, comments));
+    commentEdits++;
+    revision++;
+    delta = null;
+    roomBinding.onEdit(LOCAL_ORIGIN);
+  }
+
+  // The pinned room follows the Core editor itself; this is what it needs of one.
+  function bindCollabEditor({ seed, isReadOnly, onEdit, onClose }) {
+    assertCanJoinRoom(seed);
+    const binding = { onEdit, onClose };
+    roomBinding = binding;
+    const active = () => {
+      if (roomBinding !== binding) throw new Error("room document detached");
+    };
+    return {
+      editor: {
+        get graph() { return graph; },
+        isReadOnly,
+        onEditorEvent: editor.onEditorEvent,
+        requestRender: editor.requestRender,
+        refreshVariables: scope => editor.refreshVariables(scope),
+        refreshDocumentSettings: () => editor.refreshDocumentSettings(),
+        adoptChanges: apply => apply(),
+        get currentPageId() { return editor.state.currentPageId; },
+        switchPage: async id => { editor.state.currentPageId = id; },
+        // Sessions have no document name to share.
+        documentName: "",
+        setDocumentName() {},
+        onDocumentRenamed: () => () => {},
+      },
+      // A shared file must hold every page before peers can see it.
+      loadPages() {
+        active();
+        for (const page of graph.getPages()) loadPage(page.id);
+      },
+      adopt() {
+        active();
+        adoptRoomChanges();
+      },
+      setComment(thread) {
+        active();
+        setRoomComment(thread);
+      },
+      close() {
+        if (roomBinding === binding) roomBinding = undefined;
+      },
+    };
+  }
+
+  function bindRoomDocument({ onEdit, onClose, seed }) {
+    assertCanJoinRoom(seed);
     let reordered = new Set();
     const unsubscribe = graph.onNodeEvents({
       reordered(id) {
@@ -2185,33 +2264,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             if (id !== graph.rootId && !incoming.has(id)) graph.deleteNode(id);
           if (!isEqual(readComments(graph), comments)) writeComments(graph, comments);
         })));
-        firstPage = graph.getPages()[0].id;
-        if (!graph.getNode(editor.state.currentPageId)) editor.state.currentPageId = firstPage;
-        revision++;
-        delta = null;
-        picker = typing = moveGesture = emptied = null;
-        for (const view of views.values()) {
-          if (!graph.getNode(view.page)) {
-            view.page = firstPage;
-            view.visit++;
-          }
-          view.selection = view.selection.filter(id => selectable(view.page, id));
-          view.draft = null;
-        }
+        adoptRoomChanges();
       },
       setComment(thread) {
         active();
-        assertReadable();
-        const comments = readComments(graph);
-        const existing = comments.findIndex(comment => comment.id === thread.id);
-        if (existing < 0) comments.push(thread);
-        else if (isEqual(comments[existing], thread)) return;
-        else comments[existing] = thread;
-        graph.runOutsideEdits(() => writeComments(graph, comments));
-        commentEdits++;
-        revision++;
-        delta = null;
-        binding.onEdit(LOCAL_ORIGIN);
+        setRoomComment(thread);
       },
       close() {
         if (roomBinding !== binding) return;
@@ -2224,6 +2281,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   return {
     attach,
     bindRoomDocument,
+    bindCollabEditor,
     noteShaderFrameAlias(id, image, next) {
       if (!shaderFrameAliases.has(id)) shaderFrameAliases.set(id, new Map());
       const aliases = shaderFrameAliases.get(id);

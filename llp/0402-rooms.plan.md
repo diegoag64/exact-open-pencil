@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/rooms.mjs`, `tools/rooms.py`, `tools/rooms/`
+**Governs:** `engine/rooms.mjs`, `engine/room-voice.mjs`, `engine/yjs-room.mjs`, `tools/rooms.py`, `tools/rooms/`
 **Source:** `packages/collab/src/graph-sync.ts`, `packages/collab/src/shared-tree`, `src/app/collab/transport/trystero.ts`, `packages/docs/user-guide/collaboration.md`, `src/app/comments`, `packages/collab/tests`, `tests/integration/collab`, `tests/e2e/collab`, `tests/e2e/comments`
 **Related:** LLP 0202, LLP 0301
 
@@ -10,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0402/rooms` | A reference peer and an Exact peer converge after disconnection without sharing transient history or private media. (Step 3) | — | unmeasured |
+| `0402/rooms` | A reference peer and an Exact peer converge after disconnection without sharing transient history or private media. (Step 3) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -41,6 +41,16 @@ and rejecting stale FIG page loads before they mutate the document. This
 uses the existing room links and local relay. It does not test workspace
 controls, native microphone prompts, or peer audio.
 
-Next (Step 3): connect the pinned Yjs adapter to a reference peer through a
-local relay and run the convergence, resource and detached-save checks.
-`0402/rooms` remains `unmeasured`. Cloud and S3 remain deferred to LLP 0403.
+[Step 3 evidence](../evidence/0402.md#step-3-pinned-yjs-interoperability)
+covers a real Exact document session and a pinned Core editor in one pinned
+`@open-pencil/collab` room. They converged after disconnected reorder,
+instance, delete-parent, image, variable and comment edits with reversed and
+duplicated delivery. Undo, presence and microphone tracks stayed local, and
+the saved copy ignored later peer edits. The relay runs in process: network
+transports, the app as a peer and any room UI are not measured.
+
+Next open step: move the Step 2 workflows (following, backgrounding, stale
+page loads and document comment actions) onto `engine/yjs-room.mjs` and
+retire the private protocol in `engine/rooms.mjs`, so Exact has one room.
+The plan stays Active until then and until LLP 0202 and LLP 0301 complete.
+Cloud and S3 remain deferred to LLP 0403.
