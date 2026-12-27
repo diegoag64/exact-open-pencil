@@ -37,4 +37,6 @@
 
 [Step 7 evidence](../evidence/0302.md#step-7-move-delete-and-restore-a-connected-shape) verifies that moving a connected shape, deleting it and undoing the delete give the same node bounds, connector bounds, bindings and route in OpenPencil and AppKit. AppKit now places a clicked sticky note by its corner, stores no pointer position on a bound connector end and moves board nodes on the board grid.
 
-`0302/boards-specs` remains `unmeasured` for the full property. The next step is what follows drawing on a board: OpenPencil opens a new shape or sticky note for typing and keeps the connector tool after a connector; AppKit does neither, and does not size a sticky note by dragging. Markdown editing, the generated spec tree and bounds, and FIG/JAM reopen still need a side-by-side comparison.
+[Step 8 evidence](../evidence/0302.md#step-8-type-after-drawing-on-a-board) compares typing into a new shape or sticky note, click and drag sizes, selection after Escape, and the active tool and selection after drawing a connector and pressing V.
+
+`0302/boards-specs` remains `unmeasured`. Next, edit the same Markdown block in OpenPencil and AppKit and compare source, generated tree and bounds before and after undo and FIG reopen. JAM reopen, broken references and unsafe links still need a side-by-side comparison.

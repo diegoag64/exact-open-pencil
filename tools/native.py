@@ -3164,7 +3164,8 @@ def verify_board_specs(product, folder, visual_out):
     for name in ("0302-macos-board.png", "0302-macos-spec.png",
                  "0302-macos-design-r.png", "0302-macos-board-r.png",
                  "0302-macos-connected.png", "0302-macos-moved.png",
-                 "0302-macos-deleted.png", "0302-macos-restored.png"):
+                 "0302-macos-deleted.png", "0302-macos-restored.png",
+                 "0302-macos-post-draw.png"):
         capture = folder / name
         assert capture.is_file(), f"Missing {name}"
         if visual_out:

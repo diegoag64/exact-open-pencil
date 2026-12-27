@@ -74,7 +74,7 @@ import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
 import { documentVariableCatalog, documentVariableValue, layerVariableBindings, layerVariableValues, preserveRenderVariableModes } from "./variables.mjs";
 import { vectorArtworkChildren } from "./vector.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, selectedTextTarget, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -806,7 +806,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       row.width = n.width;
       row.height = n.height;
     }
-    if (!row.nested && row.type) {
+    if (!row.nested && row.type && !generatedLeaves.has(n.type)) {
       const page = graph.pageOf(n.id);
       const targets = [];
       const collect = parent => {
@@ -1161,8 +1161,9 @@ async function projection(index = chapter, prepared) {
         state.imageCropWindow = imageCropWindow(graph, node, index);
       }
     }
-    if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page, graph)) {
-      state.textTarget = state.selection[0];
+    const textTarget = selectedTextTarget(graph, state.selection, state.page);
+    if (textTarget) {
+      state.textTarget = textTarget;
       const node = graph.getNode(state.textTarget);
       state.textLink = textLinkAt(node, 0);
       Object.assign(state, await caseAt(node, 0));
@@ -2848,8 +2849,9 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   if (["selectText", "draftText", "draftPoint", "draftMove"].includes(message.op)) {
     const node = graph.getNode(message.id);
-    if (chapters || current.selection.length !== 1 || current.selection[0] !== message.id ||
-        !(editableLabel(node, current.page, graph) || replaceablePath(node, current.page))) throw Error("Invalid text selection");
+    if (chapters || (selectedTextTarget(graph, current.selection, current.page) !== message.id &&
+        !(current.selection.length === 1 && current.selection[0] === message.id && replaceablePath(node, current.page))))
+      throw Error("Invalid text selection");
     if (node.textPathData && message.op !== "selectText" &&
         (!validPathText(message.text) || message.changes !== undefined ||
           message.lengthPreview !== undefined || message.colorPreview !== undefined)) throw Error("Invalid text draft");
@@ -2880,6 +2882,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         else moveText(editor, node.text, message.position, true);
         const [a, c, tx, b, d, ty] = node.parentId === current.page
           ? getNodeLocalMatrix(node, { x: 0, y: 0 }) : getWorldMatrix(node, graph);
+        const owner = current.selection[0] === node.parentId ? graph.getNode(node.parentId) : null;
         // Replacing the whole buffer after a partial edit must not flatten
         // existing style runs, paragraph overrides or CRLF offsets.
         const plain = !node.styleRuns.length && !node.textParagraphs.length && !node.text.includes("\r");
@@ -2889,7 +2892,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         return { text: node.text, plain, direction: node.textDirection,
           textLink: textLinkAt(node, offset), caseStyle: await caseAt(node, offset, start, Math.max(editor.caretIndex, anchorIndex)),
           offset: editor.caretIndex, anchor: anchorIndex,
-          ...selectionInk(editor, node, pointCaret), axes: node.parentId === current.page
+          ...selectionInk(editor, node, pointCaret), axes: owner
+            ? [a, b, c, d, tx - owner.x, ty - owner.y] : node.parentId === current.page
             ? [a, b, c, d, tx, ty] : [a, b, c, d, 0, 0] };
       } finally {
         editor.stop();
