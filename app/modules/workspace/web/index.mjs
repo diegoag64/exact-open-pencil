@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -766,6 +766,65 @@ function drawSelectionOutlines(ctx, outlines, scale, single) {
   ctx.restore();
 }
 
+const resizeHandles = [
+  ["nw", 0, 0], ["n", 0.5, 0], ["ne", 1, 0], ["e", 1, 0.5],
+  ["se", 1, 1], ["s", 0.5, 1], ["sw", 0, 1], ["w", 0, 0.5],
+];
+const resizeReach = 7.5;
+
+function drawResizeHandles(ctx, box, scale) {
+  if (!hasTransformHandles(box.width * scale, box.height * scale)) return;
+  const unit = 1 / scale;
+  for (const [, fx, fy] of resizeHandles) {
+    const x = box.x + fx * box.width, y = box.y + fy * box.height;
+    ctx.fillStyle = selectionColor;
+    ctx.fillRect(x - 4 * unit, y - 4 * unit, 8 * unit, 8 * unit);
+    ctx.fillStyle = "white";
+    ctx.fillRect(x - 3 * unit, y - 3 * unit, 6 * unit, 6 * unit);
+  }
+}
+
+function hitResizeHandle(row, pane, offsetX, offsetY) {
+  const { width, height } = row;
+  const { left, top, scale } = pane;
+  if (!hasTransformHandles(width * scale, height * scale)) return;
+  let closest, distance = resizeReach;
+  for (const [handle, fx, fy] of resizeHandles) {
+    const next = Math.hypot(offsetX - left - (row.x + fx * width) * scale,
+      offsetY - top - (row.y + fy * height) * scale);
+    if (next <= distance) {
+      closest = handle;
+      distance = next;
+    }
+  }
+  return closest;
+}
+
+function resizeBounds({ row, handle }, dx, dy, shift) {
+  const west = handle.includes("w"), north = handle.includes("n");
+  const across = west || handle.includes("e"), down = north || handle.includes("s");
+  let width = row.width + (across ? (west ? -dx : dx) : 0);
+  let height = row.height + (down ? (north ? -dy : dy) : 0);
+  const aspect = row.resizeAspect ?? (shift ? row.width / row.height : null);
+  if (aspect) {
+    const sign = value => Math.sign(value || 1);
+    if (!down || (across && Math.abs(width) >= Math.abs(height) * aspect)) {
+      width = sign(width) * Math.max(Math.abs(width), 1, aspect);
+      height = (down ? sign(height) : 1) * Math.abs(width) / aspect;
+    } else {
+      height = sign(height) * Math.max(Math.abs(height), 1, 1 / aspect);
+      width = (across ? sign(width) : 1) * Math.abs(height) * aspect;
+    }
+  }
+  const x = west ? row.x + row.width - width : across ? row.x : row.x + (row.width - width) / 2;
+  const y = north ? row.y + row.height - height : down ? row.y : row.y + (row.height - height) / 2;
+  return { x: x + Math.min(0, width), y: y + Math.min(0, height),
+    width: Math.max(1, Math.abs(width)), height: Math.max(1, Math.abs(height)) };
+}
+
+const resizeCursor = handle => ({ n: "ns", s: "ns", e: "ew", w: "ew",
+  nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw" })[handle] + "-resize";
+
 // The size label follows the selected layer but keeps its screen dimensions.
 function drawSelectionSize(ctx, outlines, zoom, ratio) {
   if (!outlines.length) return;
@@ -1024,6 +1083,23 @@ class DocumentFailure extends Error {
   }
 }
 
+function variableInputText(type, value) {
+  if (type === "FLOAT") return String(Number(value.toPrecision(7)));
+  if (type !== "COLOR") return value;
+  const hex = "#" + colorToHexRaw(value).toUpperCase();
+  const alpha = Math.round(value.a * 255);
+  return alpha === 255 ? hex : hex + alpha.toString(16).padStart(2, "0").toUpperCase();
+}
+
+// The value an input holds, or nothing when it does not spell one.
+function variableInputValue(type, input) {
+  if (type === "BOOLEAN") return input.checked;
+  if (type === "STRING") return input.value;
+  if (type === "FLOAT") return input.value.trim() === "" ? undefined : Number(input.value);
+  const text = input.value.trim().replace(/^#/, "");
+  return /^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(text) ? parseColor("#" + text) : undefined;
+}
+
 class Workspace {
   constructor({ element, events }) {
     this.events = events;
@@ -1151,10 +1227,15 @@ class Workspace {
           <div class="library-panel" id="library-panel" hidden>
             <h3 class="library-heading"></h3>
             <div class="library-list"></div>
-            <button type="button" id="library-check" disabled></button>
+            <div class="library-actions">
+              <button type="button" id="library-publish" disabled></button>
+              <button type="button" id="library-check" disabled></button>
+            </div>
             <input type="file" id="library-file" accept=".fig" hidden>
             <div class="library-preview" hidden>
               <div class="library-preview-status"></div>
+              <h4 class="library-assets-heading"></h4>
+              <div class="library-assets"></div>
               <div class="library-changes"></div>
               <div class="library-actions">
                 <button type="button" id="library-apply" disabled></button>
@@ -1200,6 +1281,13 @@ class Workspace {
           </div>
           <div class="fields variable-modes" hidden></div>
           <div class="fields variable-bindings" hidden></div>
+          <div class="fields vector-inspector" hidden>
+            ${["start", "end", "all"].map(end => `<label hidden><span></span><select data-end="${end}" disabled></select></label>`).join("")}
+            <button type="button" hidden disabled></button>
+            <label hidden><span></span><select data-vertex disabled></select></label>
+            <label hidden><span></span><input type="number" min="0" step="1" disabled></label>
+          </div>
+          <div class="fields variable-values" hidden></div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
             <button type="button" data-property="remove-text-link" hidden>
@@ -1487,18 +1575,42 @@ class Workspace {
     this.bindIconPicker();
     this.libraryPanel = this.find("#library-panel");
     this.libraryList = this.find(".library-list");
+    this.libraryPublishButton = this.find("#library-publish");
     this.libraryCheckButton = this.find("#library-check");
     this.libraryFile = this.find("#library-file");
     this.libraryPreviewBox = this.find(".library-preview");
     this.libraryPreviewStatus = this.find(".library-preview-status");
+    this.libraryAssets = this.find(".library-assets");
     this.libraryChanges = this.find(".library-changes");
     this.libraryApplyButton = this.find("#library-apply");
     this.libraryCancelButton = this.find("#library-cancel");
     this.libraryPreview = null;
+    this.libraryPublishButton.onclick = () => {
+      const tab = this.tabs.get(this.active);
+      if (!tab?.worker || !this.state || this.state.tour || this.busy) return;
+      const { revision, visit } = this.state;
+      this.run(async () => {
+        const labels = libraryLabels[this.language];
+        let file;
+        try {
+          file = await this.ask(tab.worker, { op: "publishLibrary", revision, visit });
+        } catch (error) {
+          throw error.message === "empty-library" ? Error(labels.empty) : error;
+        }
+        if (this.closed || this.tabs.get(this.active) !== tab) return;
+        const url = URL.createObjectURL(new Blob([file.data], { type: "application/octet-stream" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = tab.filename.replace(/\.fig$/i, "") + "-library.fig";
+        try { link.click(); }
+        finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+        this.notice(`${labels.published} ${file.manifest.name}`);
+      });
+    };
     let libraryChoice;
     this.libraryCheckButton.onclick = () => {
       const tab = this.tabs.get(this.active);
-      if (!this.state?.libraries?.length || !tab?.worker || this.busy) return;
+      if (!tab?.worker || !this.state || this.state.tour || this.busy) return;
       const { revision, visit } = this.state;
       libraryChoice = { tab, worker: tab.worker, revision, visit };
       this.libraryFile.click();
@@ -1530,7 +1642,7 @@ class Workspace {
         const selected = new Set(library.changes
           .filter(change => change.updatable && change.kind !== "unchanged")
           .map(change => change.key));
-        this.libraryPreview = { tab, worker, revision: this.state.revision, summary: library, selected, urls: [] };
+        this.libraryPreview = { tab, worker, revision, visit, summary: library, selected, urls: [] };
         this.inspectLibrary();
       });
     };
@@ -2544,6 +2656,50 @@ class Workspace {
       if (variableId !== choice.boundVariableId)
         this.apply({ kind: "variableBinding", id: row.id, field, variableId });
     };
+    this.vectorInspector = this.find(".vector-inspector");
+    this.vectorCaps = [...this.vectorInspector.querySelectorAll("[data-end]")];
+    this.vectorSwap = this.vectorInspector.querySelector("button");
+    this.vectorVertex = this.vectorInspector.querySelector("[data-vertex]");
+    this.vectorRadius = this.vectorInspector.querySelector("input");
+    for (const menu of this.vectorCaps) menu.onchange = () => {
+      if (!menu.disabled && !menu.selectedOptions[0]?.disabled)
+        this.command("setStrokeEndpoint", { end: menu.dataset.end, cap: menu.value });
+    };
+    this.vectorSwap.onclick = () => this.command("swapStrokeEndpoints");
+    this.vectorVertex.onchange = () => this.inspectVector();
+    const radius = this.vectorRadius;
+    radius.onfocus = () => { this.vectorRadiusDraft = this.vectorRadiusContext(); };
+    radius.onkeydown = event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") this.vectorRadiusDraft = null;
+      radius.blur();
+    };
+    radius.onblur = () => {
+      const edit = this.vectorRadiusDraft;
+      this.vectorRadiusDraft = null;
+      const vertexIndex = Number(this.vectorVertex.value), value = radius.valueAsNumber;
+      const vertex = this.state?.vectorVertices?.find(vertex => vertex.index === vertexIndex);
+      if (!this.busy && edit && edit === this.vectorRadiusContext() && vertex &&
+          Number.isFinite(value) && value >= 0 && value !== vertex.cornerRadius)
+        this.command("setVertexCornerRadius", { vertexIndex, radius: value });
+      this.inspectVector();
+    };
+    this.variableValueGroup = this.find(".variable-values");
+    this.variableValueGroup.oninput = ({ target }) => { this.valueDraft = target; };
+    this.variableValueGroup.onfocusout = ({ target }) => { if (this.valueDraft === target) this.valueDraft = null; };
+    this.variableValueGroup.onchange = ({ target }) => {
+      this.valueDraft = null;
+      const { variableId, modeId } = target.dataset;
+      const variable = this.state.variableValues?.find(entry => entry.id === variableId);
+      const mode = variable?.modes.find(entry => entry.id === modeId);
+      const value = mode && !target.disabled ? variableInputValue(variable.type, target) : undefined;
+      if (value === undefined) return this.inspectVariableValues();
+      const intent = { kind: "variableValue", id: variableId, modeId, value };
+      if (this.editing) this.pendingEdits.push({ variableValue: intent });
+      else this.apply(intent);
+    };
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -2739,7 +2895,7 @@ class Workspace {
       const { canvas, pointer, mapPane } = this.drag;
       const capture = mapPane?.map ?? canvas;
       if (mapPane?.overview) delete mapPane.overview.grab;
-      if (this.drag.pan || this.drag.guideAxis) canvas.style.cursor = "";
+      if (this.drag.pan || this.drag.guideAxis || this.drag.resizeDraft) canvas.style.cursor = "";
       this.drag.zoomTool?.cancel();
       this.drag = null;
       if (pointer !== undefined && capture.hasPointerCapture(pointer)) capture.releasePointerCapture(pointer);
@@ -3877,9 +4033,11 @@ class Workspace {
     this.retainingLabel = !!retained;
     let followUp, failure;
     this.busy = true;
+    this.inspectVector();
     this.find(".asset-export").disabled = true;
     this.replaceImageButton.disabled = true;
     this.iconButton.disabled = true;
+    this.libraryPublishButton.disabled = true;
     this.libraryCheckButton.disabled = true;
     this.libraryApplyButton.disabled = true;
     this.cropImageButton.disabled = true;
@@ -4319,6 +4477,8 @@ class Workspace {
     this.labelLayout();
     this.inspectVariableModes();
     this.inspectVariableBindings();
+    this.inspectVector();
+    this.inspectVariableValues();
     if (!this.state) this.find("#page").textContent = this.panelText.pages;
     this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
@@ -4372,6 +4532,8 @@ class Workspace {
     this.find("#instance-swap span").textContent = componentLabels[code].split("|")[5];
     const libText = libraryLabels[code];
     this.find(".library-heading").textContent = libText.heading;
+    this.find(".library-assets-heading").textContent = libText.assets;
+    this.libraryPublishButton.textContent = libText.publish;
     this.libraryCheckButton.textContent = libText.check;
     this.libraryApplyButton.textContent = libText.update;
     this.libraryCancelButton.textContent = libText.cancel;
@@ -5029,7 +5191,7 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || message.op === "open" ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -5359,7 +5521,11 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, alignment } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, alignment, variableValue } = this.pendingEdits.shift();
+        if (variableValue) {
+          await this.applyOnce(variableValue);
+          continue;
+        }
         if (alignment) {
           const intent = flexAlignmentIntent(this.selected(), alignment);
           if (intent) await this.applyOnce(intent);
@@ -5641,6 +5807,10 @@ class Workspace {
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane ||
         ((this.penDraft || this.drag?.pencilDraft) && this.state?.revision !== state.revision))) this.cancelMove();
+    const resize = this.drag?.resizeDraft;
+    if (resize && (resize.page !== state.page || resize.visit !== state.visit ||
+        resize.revision !== state.revision || this.state.activePane !== state.activePane ||
+        state.selection.length !== 1 || state.selection[0] !== resize.row.id)) this.cancelMove();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -5848,7 +6018,9 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography];
+    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
+      // A checkbox commits as it is clicked.
+      ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
   }
   alignmentTabStop(group, button = group.querySelector('[aria-pressed="true"]') ?? group.firstElementChild) {
     for (const choice of group.children) choice.tabIndex = choice === button ? 0 : -1;
@@ -6244,6 +6416,108 @@ class Workspace {
       select.disabled = this.busy;
     });
   }
+  vectorRadiusContext() {
+    const state = this.state;
+    return state?.vectorVertices?.length ? JSON.stringify([this.active, state.page, state.visit,
+      state.revision, state.activePane, state.selection[0], this.vectorVertex.value]) : null;
+  }
+  inspectVector() {
+    const state = this.state?.tour ? null : this.state;
+    const endpoints = state?.vectorEndpoints;
+    const vertices = state?.vectorVertices ?? [];
+    const language = this.language ?? "en";
+    const labels = vectorInspectorLabels[language].split("|");
+    const caps = ["MIXED", "NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
+      "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"];
+    this.vectorInspector.hidden = !endpoints && !vertices.length;
+    for (const [i, menu] of this.vectorCaps.entries()) {
+      const { end } = menu.dataset;
+      const value = end === "all" ? endpoints?.cap : endpoints?.[end];
+      menu.parentElement.hidden = value == null;
+      menu.disabled = this.busy || value == null;
+      menu.parentElement.firstElementChild.textContent = labels[i];
+      menu.setAttribute("aria-label", labels[i]);
+      if (value == null) continue;
+      if (menu.dataset.language !== language || menu.options[0]?.disabled !== (value === "MIXED")) {
+        menu.dataset.language = language;
+        menu.replaceChildren(...caps.flatMap((cap, i) => {
+          if (cap === "MIXED" && value !== cap) return [];
+          const option = new Option(labels[5 + i], cap);
+          option.disabled = cap === "MIXED";
+          return [option];
+        }));
+      }
+      menu.value = value;
+    }
+    this.vectorSwap.textContent = vectorLabels[language].split("|")[7];
+    this.vectorSwap.hidden = endpoints?.kind !== "pair";
+    this.vectorSwap.disabled = this.busy || !endpoints?.canSwap;
+    const menu = this.vectorVertex;
+    const target = vertices.length ? JSON.stringify([this.active, state.page, state.selection[0]]) : "";
+    const index = target === menu.dataset.target && menu.value !== "" ? Number(menu.value) : 0;
+    if (menu.dataset.target !== target || menu.dataset.language !== language || menu.options.length !== vertices.length) {
+      menu.dataset.target = target;
+      menu.dataset.language = language;
+      const number = new Intl.NumberFormat(language);
+      menu.replaceChildren(...vertices.map(({ index }) => new Option(number.format(index + 1), index)));
+    }
+    const vertex = vertices.find(vertex => vertex.index === index) ?? vertices[0];
+    menu.value = vertex?.index ?? "";
+    this.vectorVertex.parentElement.firstElementChild.textContent = labels[3];
+    this.vectorVertex.setAttribute("aria-label", labels[3]);
+    this.vectorRadius.parentElement.firstElementChild.textContent = labels[4];
+    for (const field of [menu, this.vectorRadius]) {
+      field.parentElement.hidden = !vertex;
+      field.disabled = this.busy || !vertex;
+    }
+    if (!this.vectorRadiusDraft || this.vectorRadiusDraft !== this.vectorRadiusContext())
+      this.vectorRadius.value = vertex?.cornerRadius ?? "";
+  }
+  inspectVariableValues(row = this.selected()) {
+    const group = this.variableValueGroup;
+    const choices = (row ? this.state?.variableValues ?? [] : []).flatMap(variable =>
+      variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type]) })));
+    group.hidden = !choices.length;
+    if (group.children.length !== choices.length ||
+        choices.some(({ key }, index) => group.children[index].dataset.key !== key)) {
+      group.replaceChildren(...choices.map(({ variable, mode, key }) => {
+        const label = document.createElement("label");
+        label.dataset.key = key;
+        const name = document.createElement("span");
+        name.dir = "auto";
+        // A one-line input would drop a string's line breaks.
+        const input = document.createElement(variable.type === "STRING" ? "textarea" : "input");
+        if (variable.type === "BOOLEAN") input.type = "checkbox";
+        else if (variable.type === "FLOAT") {
+          input.type = "number";
+          input.step = "any";
+        }
+        input.dir = variable.type === "STRING" ? "auto" : "ltr";
+        input.dataset.variableId = variable.id;
+        input.dataset.modeId = mode.id;
+        label.append(name, input);
+        return label;
+      }));
+    }
+    choices.forEach(({ variable, mode }, index) => {
+      const [name, input] = group.children[index].children;
+      name.textContent = [variable.collectionName, variable.name, mode.name].join(" / ");
+      const literal = mode.value !== null;
+      // An alias or formula is shown by what it reads; its target has its own inputs.
+      input.disabled = (this.busy && !this.editing) || variable.readOnly || !literal;
+      if (!input.disabled && this.valueDraft === input) return;
+      const pending = this.pendingEdits.findLast(edit =>
+        edit.variableValue?.id === variable.id && edit.variableValue.modeId === mode.id);
+      const value = pending ? pending.variableValue.value : mode.value;
+      if (variable.type === "BOOLEAN") {
+        input.checked = value === true;
+        input.indeterminate = !literal;
+      } else {
+        input.placeholder = literal ? "" : "= " + mode.references.join(", ");
+        input.value = literal ? variableInputText(variable.type, value) : "";
+      }
+    });
+  }
   inspect() {
     this.inspectExport();
     this.inspectLink();
@@ -6273,6 +6547,8 @@ class Workspace {
     this.layoutMode.value = mode?.layout.value ?? row?.layoutMode ?? "";
     this.inspectVariableModes(row);
     this.inspectVariableBindings(row);
+    this.inspectVector();
+    this.inspectVariableValues(row);
     this.layoutWrap.hidden = row?.layoutWrap == null;
     this.layoutWrap.disabled = this.layoutWrap.hidden || (this.busy && !this.editing);
     const wrap = this.pendingEdits.findLast(edit => edit.layout?.field === "layoutWrap" && edit.layout.id === row?.id);
@@ -6724,7 +7000,14 @@ class Workspace {
       for (const r of range.rects) ctx.fillRect(r.x, r.y, r.width, r.height);
       ctx.restore();
     }
+    const resize = this.drag?.canvas === canvas && this.drag.resizeDraft?.box;
+    if (resize && outlines.length === 1) {
+      outlines = [{ x: resize.x, y: resize.y, row: { ...outlines[0].row, ...resize } }];
+    }
     drawSelectionOutlines(ctx, outlines, displayScale, selection.length === 1);
+    if (!this.state.tour && !this.textSelection && (!this.drag || resize) &&
+        index === (this.state.activePane ?? 0) && selection.length === 1 &&
+        outlines[0]?.row.resizable) drawResizeHandles(ctx, outlines[0].row, displayScale);
     if (!this.state.tour && selection.length && !(this.drag?.canvas === canvas && this.drag.boxIds)) {
       // A hidden member affects dimensions, never the painted outlines.
       let members = outlines;
@@ -7858,6 +8141,24 @@ class Workspace {
             snapToPixels: !this.pixelSnapOff, parent, x, y } };
         return;
       }
+      if (!e.button && e.pointerType === "mouse" && !e.metaKey && !e.ctrlKey && !e.altKey &&
+          !this.busy && !this.textSelection && index === (this.state.activePane ?? 0) && pane.scale >= minZoom) {
+        const row = this.state.selection.length === 1 && this.selected();
+        const handle = row?.resizable && hitResizeHandle(row, pane, e.offsetX, e.offsetY);
+        if (handle) {
+          e.preventDefault();
+          c.focus();
+          if (this.busy) return;
+          c.setPointerCapture(e.pointerId);
+          c.style.cursor = resizeCursor(handle);
+          const { page, visit, revision } = this.state;
+          const { left, top, scale } = pane;
+          this.drag = { canvas: c, pointer: e.pointerId, pressView: { left, top, scale },
+            startX: e.clientX, startY: e.clientY,
+            resizeDraft: { row, handle, tab: this.active, worker: this.worker, page, visit, revision } };
+          return;
+        }
+      }
       if (this.tabs.get(this.active)?.selectedGuide) {
         delete this.tabs.get(this.active).selectedGuide;
         this.paint();
@@ -7968,7 +8269,8 @@ class Workspace {
       const field = this.draft?.field;
       const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
       const focused = this.host.shadowRoot.activeElement;
-      const commitsOnBlur = focused === this.linkInput || this.layoutFields.some(entry => entry.input === focused);
+      const commitsOnBlur = focused === this.linkInput || this.variableValueGroup.contains(focused) ||
+        this.layoutFields.some(entry => entry.input === focused);
       c.focus();
       if (commitsOnBlur && this.editing) {
         // Preserve the click that ended the edit.
@@ -8026,6 +8328,14 @@ class Workspace {
       drag.shapeDraft.box = shapeBounds({ ...drag.shapeDraft.point, shiftKey }, drag);
       this.paintPane(pane, index);
     };
+    const resizeDraftBounds = (drag, x, y, shift) => resizeBounds(drag.resizeDraft,
+      (x - drag.startX) / drag.pressView.scale, (y - drag.startY) / drag.pressView.scale, shift);
+    const updateResizeConstraint = shift => {
+      const drag = this.drag;
+      if (drag?.canvas !== c || !drag.resizeDraft?.point) return;
+      drag.resizeDraft.box = resizeDraftBounds(drag, ...drag.resizeDraft.point, shift);
+      this.paintPane(pane, index);
+    };
     c.onpointermove = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       const pen = this.penDraft;
@@ -8071,6 +8381,12 @@ class Workspace {
         return this.hoverLayer(index, e);
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.resizeDraft) {
+        const { resizeDraft } = this.drag;
+        resizeDraft.point = [e.clientX, e.clientY];
+        resizeDraft.box = resizeDraftBounds(this.drag, ...resizeDraft.point, e.shiftKey);
+        return this.paintPane(pane, index);
+      }
       if (this.drag.shapeDraft) {
         this.drag.shapeDraft.point = { offsetX: e.offsetX, offsetY: e.offsetY };
         this.drag.shapeDraft.box = shapeBounds(e, this.drag);
@@ -8172,6 +8488,19 @@ class Workspace {
           return this.apply({ kind: "vector", op: "pencilCommit", points: pencilDraft.points,
             straight: pencilDraft.straight });
         return;
+      }
+      if (this.drag.resizeDraft) {
+        const drag = this.drag, { pressView, resizeDraft } = drag;
+        const box = resizeDraftBounds(drag, e.clientX, e.clientY, e.shiftKey);
+        this.cancelMove();
+        if (e.clientX === drag.startX && e.clientY === drag.startY ||
+            this.busy || this.active !== resizeDraft.tab || this.worker !== resizeDraft.worker ||
+            index !== (this.state.activePane ?? 0) || this.state.page !== resizeDraft.page ||
+            this.state.visit !== resizeDraft.visit || this.state.revision !== resizeDraft.revision ||
+            this.state.selection.length !== 1 || this.state.selection[0] !== resizeDraft.row.id ||
+            pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
+            Object.entries(box).every(([key, value]) => resizeDraft.row[key] === value)) return;
+        return this.apply({ kind: "resize", id: resizeDraft.row.id, ...box });
       }
       if (this.drag.shapeDraft) {
         const { shapeDraft, pressView } = this.drag;
@@ -8275,7 +8604,10 @@ class Workspace {
     };
     c.onkeyup = e => {
       if (e.key === "Alt") zoomAlt(false);
-      if (e.key === "Shift") updateDrawConstraint(e.shiftKey);
+      if (e.key === "Shift") {
+        updateDrawConstraint(e.shiftKey);
+        updateResizeConstraint(e.shiftKey);
+      }
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
@@ -8351,7 +8683,10 @@ class Workspace {
         return this.clearTextSelection();
       }
       if (e.key === "Alt") zoomAlt(true);
-      if (e.key === "Shift") updateDrawConstraint(e.shiftKey);
+      if (e.key === "Shift") {
+        updateDrawConstraint(e.shiftKey);
+        updateResizeConstraint(e.shiftKey);
+      }
       if (e.key === "Escape" && !e.isComposing && this.drag) {
         if (this.drag.penAnchor || this.drag.pencilDraft) e.preventDefault();
         return cancelPreview();
@@ -8543,16 +8878,18 @@ class Workspace {
       this.libraryPreview = null;
     }
     this.libraryPreviewBox.hidden = true;
+    this.libraryAssets.replaceChildren();
     this.libraryChanges.replaceChildren();
   }
   inspectLibrary() {
     const libraries = this.state?.libraries ?? [];
-    this.libraryPanel.hidden = !libraries.length;
-    if (!libraries.length) {
+    this.libraryPanel.hidden = !this.state || this.state.tour;
+    if (this.libraryPanel.hidden) {
       this.clearLibraryPreview();
       return;
     }
     const labels = libraryLabels[this.language];
+    this.libraryPublishButton.disabled = this.busy;
     this.libraryCheckButton.disabled = this.busy;
     this.libraryList.replaceChildren(...libraries.map(library => {
       const row = document.createElement("div");
@@ -8586,7 +8923,7 @@ class Workspace {
     }));
     const preview = this.libraryPreview;
     if (preview && (preview.tab !== this.tabs.get(this.active) || preview.worker !== this.worker ||
-        preview.revision !== this.state.revision)) {
+        preview.revision !== this.state.revision || preview.visit !== this.state.visit)) {
       this.clearLibraryPreview();
       return;
     }
@@ -8599,12 +8936,32 @@ class Workspace {
     const { summary } = preview;
     this.libraryPreviewBox.hidden = false;
     this.libraryPreviewStatus.textContent = !summary.bound
-      ? labels.notBound
+      ? `${summary.name} · ${labels.notBound}`
       : !summary.enabled
         ? labels.disconnected
         : summary.stale
           ? labels.upToDate
           : summary.name;
+    this.libraryAssets.replaceChildren(...summary.assets.map(asset => {
+      const row = document.createElement("div");
+      row.className = "library-row";
+      row.dataset.libraryAsset = asset.assetKey;
+      const name = document.createElement("span");
+      name.textContent = asset.name;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = labels.insert;
+      button.disabled = this.busy || !asset.insertable;
+      if (asset.blocked) button.title = asset.blocked === "library-disconnected" ? labels.disconnected : labels.otherRevision;
+      button.onclick = () => {
+        if (this.busy || this.libraryPreview !== preview || !asset.insertable) return;
+        const { libraryId, revisionId } = summary;
+        this.apply({ kind: "libraryInsert", libraryId, revisionId, assetKey: asset.assetKey });
+      };
+      row.append(name, button);
+      return row;
+    }));
+    if (!summary.assets.length) this.libraryAssets.textContent = labels.noAssets;
     this.libraryChanges.replaceChildren(...summary.changes.map(change => {
       const card = document.createElement("div");
       card.className = "library-change";

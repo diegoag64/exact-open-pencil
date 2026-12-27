@@ -27642,6 +27642,48 @@ async function updateLibrary(browser, engine) {
     assert.deepEqual(await sizes(), [[120, 48], [64, 32]]);
     console.log("Passed workspace Libraries: open, preview, selective update, undo/redo, disconnect and FIG reopen",
       engine, browser.version());
+
+    await choose(tab.getByTestId("open"), "open-fig-file", "library-plain.fig");
+    await ready(0);
+    const publish = panel.getByRole("button", { name: "Publish local library" });
+    await publish.click();
+    await expect(tab.locator("output.error")).toHaveText("This document has no publishable library assets.");
+    await tab.locator("button[data-layer]").filter({ hasText: "Plain" }).click();
+    await tab.getByTestId("edit-menu").click();
+    await tab.getByTestId("edit-componentCreate").click();
+    await ready(1);
+    const published = tab.waitForEvent("download");
+    await publish.click();
+    const publication = engine + "-published-library.fig";
+    const file = await published;
+    assert.equal(file.suggestedFilename(), "library-plain-library.fig");
+    await file.saveAs(capture + "/" + publication);
+    await expect(tab.locator("output")).toHaveText("Published local library: library-plain");
+    await ready(1);
+
+    const consumer = engine + "-unbound-consumer.fig";
+    await writeFile(capture + "/" + consumer, await readFile(capture + "/library-plain.fig"));
+    await choose(tab.getByTestId("open"), "open-fig-file", consumer);
+    await ready(0);
+    await choose(check, "library-file", publication);
+    await expect(panel.getByRole("heading", { name: "Assets" })).toBeVisible();
+    const insert = panel.locator("[data-library-asset]").filter({ hasText: "Plain" })
+      .getByRole("button", { name: "Insert" });
+    await expect(insert).toBeEnabled();
+    if (engine === "chromium") await panel.screenshot({ path: capture + "/chromium-library-assets.png" });
+    await insert.click();
+    await ready(1);
+    const instances = () => tab.evaluate(() => window.libraryProjection
+      .filter(row => row.type === "INSTANCE").map(({ width, height }) => [width, height]));
+    assert.deepEqual(await instances(), [[48, 48]]);
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    assert.deepEqual(await instances(), []);
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    assert.deepEqual(await instances(), [[48, 48]]);
+    console.log("Passed workspace local FIG library publishing, browsing, insertion and undo/redo",
+      engine, browser.version());
   } finally {
     await profile.close();
   }
@@ -27759,6 +27801,54 @@ async function drawVectors(browser, engine) {
     await command("flatten");
     await ready(7);
     assert.equal((await vectors()).at(-1).op, "flatten");
+
+    await canvas.press("p");
+    await click(380, 230);
+    await click(450, 175);
+    await click(520, 230);
+    await canvas.press("Enter");
+    await ready(8);
+    const startCap = tab.getByLabel("Start cap", { exact: true });
+    const endCap = tab.getByLabel("End cap", { exact: true });
+    const swap = tab.getByRole("button", { name: "Swap start and end points", exact: true });
+    const vertex = tab.getByLabel("Vertex", { exact: true });
+    const radius = tab.getByLabel("Vertex radius", { exact: true });
+    await startCap.waitFor({ timeout: 3000 });
+    assert.equal(await swap.isDisabled(), true);
+    await startCap.selectOption("ROUND");
+    await ready(9);
+    assert.equal((await vectors()).at(-1).end, "start");
+    await endCap.selectOption("ARROW_EQUILATERAL");
+    await ready(10);
+    assert.equal((await vectors()).at(-1).end, "end");
+    await swap.click();
+    await ready(11);
+    assert.equal((await vectors()).at(-1).op, "swapStrokeEndpoints");
+    assert.equal(await startCap.inputValue(), "ARROW_EQUILATERAL");
+    assert.equal(await endCap.inputValue(), "ROUND");
+    await vertex.selectOption({ value: "1" });
+    assert.equal(await vertex.inputValue(), "1");
+    await radius.fill("-1");
+    await radius.press("Enter");
+    assert.equal(await radius.inputValue(), "0");
+    assert.equal((await vectors()).at(-1).op, "swapStrokeEndpoints");
+    const unrounded = await pixels();
+    await radius.fill("12");
+    await radius.press("Enter");
+    await ready(12);
+    assert.deepEqual(Object.entries((await vectors()).at(-1)).filter(([name]) => name !== "id")
+      .sort(), Object.entries({ kind: "vector", op: "setVertexCornerRadius", vertexIndex: 1, radius: 12 }).sort());
+    const rounded = await pixels();
+    assert.notEqual(rounded, unrounded, "Vertex radius did not change the canvas");
+    await tab.getByTestId("undo").click();
+    await ready(13);
+    assert.equal(await radius.inputValue(), "0");
+    assert.equal(await pixels(), unrounded);
+    await tab.getByTestId("redo").click();
+    await ready(14);
+    assert.equal(await radius.inputValue(), "12");
+    assert.equal(await pixels(), rounded);
+    await tab.screenshot({ path: capture + "/" + engine + "-vector-inspector.png" });
     console.log("Passed canvas vector authoring", engine, browser.version());
   } finally {
     await tab.close();
@@ -29839,6 +29929,142 @@ async function drawAdditionalShapes(browser, engine) {
   }
 }
 
+async function shiftResize(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.resizeRows = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    const action = id => tab.getByTestId(id).click();
+    await action("welcome-skip");
+    await action("home-new-design");
+    const canvas = tab.getByLabel("Drawing");
+    const idle = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`);
+    const point = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const m = c.getContext("2d").getTransform(), rect = c.getBoundingClientRect();
+      return [rect.left + (m.e + x * m.a) / devicePixelRatio,
+        rect.top + (m.f + y * m.d) / devicePixelRatio];
+    }, [x, y]);
+    const move = async (x, y) => tab.mouse.move(...await point(x, y));
+    const drag = async (x, y, dx, dy) => {
+      await move(x, y);
+      await tab.mouse.down();
+      await move(x + dx, y + dy);
+    };
+    const pixels = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const ctx = c.getContext("2d"), m = ctx.getTransform();
+      const px = Math.round(m.e + x * m.a), py = Math.round(m.f + y * m.d);
+      return [Array.from(ctx.getImageData(px, py, 1, 1).data),
+        Array.from(ctx.getImageData(px + 3, py + 3, 1, 1).data)];
+    }, [x, y]);
+    const handle = async (x, y) => assert.deepEqual(await pixels(x, y),
+      [[255, 255, 255, 255], [59, 130, 245, 255]], `transform handle at (${x}, ${y})`);
+    const row = () => tab.evaluate(() => window.resizeRows[0]);
+    const bounds = async expected => {
+      const { x, y, width, height, resizeAspect } = await row();
+      assert.deepEqual([x, y, width, height], expected, "committed resize bounds");
+      assert.equal(resizeAspect, undefined, "Shift must not persist an aspect-ratio lock");
+    };
+    const original = [200, 150, 200, 100], free = [200, 150, 260, 140];
+    const corner = [200, 150, 280, 140], edge = [200, 125, 300, 150];
+    await idle(0).waitFor();
+    await canvas.press("r");
+    await drag(200, 150, 200, 100);
+    await tab.mouse.up();
+    await idle(1).waitFor();
+    await bounds(original);
+    const selection = (await row()).id;
+    for (const [x, y] of [[200, 150], [300, 150], [400, 150], [400, 200],
+      [400, 250], [300, 250], [200, 250], [200, 200]]) await handle(x, y);
+
+    await drag(400, 250, 60, 40);
+    await tab.mouse.up();
+    await idle(2).waitFor();
+    await bounds(free);
+    assert.equal(await idle(2).getAttribute("data-undo"), "Resize");
+    await action("undo");
+    await idle(3).waitFor();
+    await bounds(original);
+    assert.equal(await idle(3).getAttribute("data-undo"), "Create rectangle");
+
+    await drag(400, 250, 60, 40);
+    await handle(460, 290);
+    await tab.keyboard.down("Shift");
+    await handle(480, 290);
+    await tab.keyboard.up("Shift");
+    await handle(460, 290);
+    await tab.keyboard.down("Shift");
+    await bounds(original);
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    await idle(4).waitFor();
+    await bounds(corner);
+    assert.equal(await idle(4).getAttribute("data-selection"), selection);
+    await action("undo");
+    await idle(5).waitFor();
+    await bounds(original);
+
+    await tab.keyboard.down("Shift");
+    await drag(400, 200, 100, 0);
+    await handle(500, 200);
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    await idle(5).waitFor();
+    await bounds(original);
+    await handle(400, 200);
+    assert.equal(await idle(5).getAttribute("data-redo"), "Resize");
+    await tab.keyboard.down("Shift");
+    await drag(400, 200, 100, 0);
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    await idle(6).waitFor();
+    await bounds(edge);
+    await action("undo");
+    await idle(7).waitFor();
+    await bounds(original);
+    await action("redo");
+    await idle(8).waitFor();
+    await bounds(edge);
+    await handle(500, 200);
+    const png = capture + "/" + engine + "-shift-resize.png";
+    await tab.screenshot({ path: png });
+
+    await action("save");
+    await idle(8).and(tab.locator('[data-saved="8"]')).waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-shift-resize.fig";
+    await (await download).saveAs(copy);
+    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await idle(0).waitFor();
+    await bounds(edge);
+    await tab.locator(`[data-layer="${(await row()).id}"]`).click();
+    await idle(0).and(tab.locator(`[data-selection="${(await row()).id}"]`)).waitFor();
+    await handle(500, 200);
+    if (engine === "chromium" && process.env.PENCIL_SHIFT_RESIZE_PNG)
+      await writeFile(process.env.PENCIL_SHIFT_RESIZE_PNG, await readFile(png));
+    console.log("Passed Shift resize handles, free/corner/edge geometry, cancellation, undo/redo and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 const paintOnly = process.argv[6] === "--paint";
 const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
@@ -29888,8 +30114,11 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
           await authorComponents(client, engine);
           await updateLibrary(client, engine);
           await drawVectors(client, engine);
-          await drawRectangle(client, engine);
-          await drawAdditionalShapes(client, engine);
+          if (process.env.PENCIL_SHIFT_RESIZE !== "1") {
+            await drawRectangle(client, engine);
+            await drawAdditionalShapes(client, engine);
+          }
+          await shiftResize(client, engine);
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);

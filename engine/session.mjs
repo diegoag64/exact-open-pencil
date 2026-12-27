@@ -35,9 +35,11 @@ import {
   componentEdits, componentError, editComponent, editLibrary, libraryEdits, libraryIntent, planLibraryEdit,
   remapComponent, unchangedComponent,
 } from "./components.mjs";
+import { boardEdits, boardError, boardListShorthand, editBoard, remapBoard, trackConnectorRouting } from "./boards.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController } from "./vector.mjs";
+import { sampleMotion } from "./motion.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 
 const uuid = () => crypto.randomUUID();
@@ -61,6 +63,14 @@ function plainFrameAncestry(graph, parentId, page) {
 export function movableNestedFrame(graph, node, page) {
   if (!node || !plainFrame(node) || graph.getNode(node.parentId)?.type !== "FRAME") return false;
   return graph.closest(node.id, frame => !plainFrame(frame))?.id === page;
+}
+
+const resizeShapes = new Set(["RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "FRAME", "SECTION"]);
+export function resizableLayer(node, page) {
+  return node && node.parentId === page && node.visible && !node.locked && !node.internalOnly && !node.isMask &&
+    resizeShapes.has(node.type) && node.layoutMode === "NONE" && !node.childIds.length && !isTransformed(node) &&
+    !node.vectorNetwork && !node.fillGeometry.length && !node.strokeGeometry.length &&
+    node.width > 0 && node.height > 0;
 }
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
@@ -193,7 +203,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -595,6 +605,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
+  let flushConnectors = trackConnectorRouting(editor);
   let vector = createVectorController(editor);
   const firstPage = editor.state.currentPageId;
   let history = editor.undo;
@@ -697,6 +708,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   function metadata(view) {
     return {
       ...header(),
+      documentKind: graph.documentKind,
       page: view.page,
       guides: structuredClone(graph.getNode(view.page).guides),
       visit: view.visit,
@@ -713,8 +725,29 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function snapshot(view) {
-    return { ...metadata(view), rows: rows(view.page),
+    const state = { ...metadata(view), rows: rows(view.page),
       typingRecorded: typing?.view === view.token ? history.peekUndo()?.coalesceKey === typing.key : undefined };
+    if (view.access === "edit" && view.selection.length && view.selection.every(id => {
+      const node = graph.getNode(id);
+      return vectorTarget(view.page, id) && getNodeEditCapability(graph, node.id).editable;
+    })) {
+      const endpoints = vector.inspectStrokeEndpoints(view.selection);
+      if (endpoints?.kind === "pair") state.vectorEndpoints = {
+        ...endpoints, start: endpoints.start ?? "MIXED", end: endpoints.end ?? "MIXED",
+      };
+      else if (endpoints) state.vectorEndpoints = { ...endpoints, cap: endpoints.cap ?? "MIXED" };
+      const node = view.selection.length === 1 ? graph.getNode(view.selection[0]) : null;
+      if (node?.type === "VECTOR" && node.vectorNetwork?.vertices.length)
+        state.vectorVertices = node.vectorNetwork.vertices.map(({ cornerRadius }, index) => ({
+          index, cornerRadius: cornerRadius ?? 0,
+        }));
+    }
+    return state;
+  }
+
+  function vectorTarget(page, id) {
+    const node = graph.getNode(id);
+    return node?.parentId === page && !node.locked && !node.internalOnly && !node.isMask;
   }
 
   function guideOwner(page, id) {
@@ -737,7 +770,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!booleanLabels.has(operation)) return "invalid";
         break;
       case "setStrokeEndpoint":
-        if ((end !== "start" && end !== "end") || !endpointCaps.has(cap)) return "invalid";
+        if (!["start", "end", "all"].includes(end) || !endpointCaps.has(cap)) return "invalid";
         break;
       case "flatten":
       case "swapStrokeEndpoints":
@@ -753,10 +786,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
         !Array.from(ids).every(key)) return "invalid";
-    return ids.every(id => {
-      const node = graph.getNode(id);
-      return node?.parentId === page && !node.locked && !node.internalOnly && !node.isMask;
-    }) ? null : "unknown-layer";
+    return ids.every(id => vectorTarget(page, id)) ? null : "unknown-layer";
   }
 
   // Validate the whole batch before touching history. Batches group absolute
@@ -808,6 +838,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return Array.isArray(intent.ids) && intent.ids.every(id => selectable(page, id)) ? null : "unknown-layer";
       case "camera":
         return finite(x, y, zoom) && zoom > 0 ? null : "invalid";
+      case "boardListShorthand": {
+        const node = graph.getNode(id);
+        if (!editableLabel(node, page)) return "unknown-layer";
+        const { reason } = getNodeEditCapability(graph, id);
+        return reason ?? (validOffsets(node.text, intent.caret, intent.caret) ? null : "invalid");
+      }
       case "formatText":
       case "editText":
       case "replaceText": {
@@ -851,6 +887,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       }
       case "move":
         return moveError(page, id) ?? (finite(x, y) ? null : "invalid");
+      case "resize": {
+        const node = graph.getNode(id), { width, height } = intent;
+        if (node?.parentId === page && node.locked) return "locked";
+        if (!resizableLayer(node, page)) return "unknown-layer";
+        return finite(x, y, width, height) && width > 0 && height > 0 ? null : "invalid";
+      }
       case "reparent": {
         if (!key(id) || !key(intent.parentId)) return "invalid";
         if (intent.index !== undefined && (!Number.isInteger(intent.index) || intent.index < 0)) return "invalid";
@@ -961,6 +1003,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "redo":
         return history.canRedo ? null : "empty-history";
       default:
+        if (boardEdits.has(kind)) return boardError(graph, page, intent, selection);
         return collectionEdits.has(kind) ? collectionError(graph, intent) : "invalid";
     }
   }
@@ -1076,6 +1119,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
 
   function updateRevision(view, previous, oldest) {
     editor.flushComponentSync();
+    flushConnectors();
     if (oldest && history.stacks.undo.length > 1 && !history.stacks.undo.includes(oldest))
       floor = oldest.id;
     revision++;
@@ -1141,7 +1185,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       }
       case "setStrokeEndpoint":
-        result = vector.setStrokeEndpoint(ids, end, cap);
+        result = end === "all" ? vector.setAllStrokeEndpoints(ids, cap) : vector.setStrokeEndpoint(ids, end, cap);
         break;
       case "swapStrokeEndpoints":
         result = vector.swapStrokeEndpoints(ids);
@@ -1198,6 +1242,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const settingEdit = kind === "exportSetting" && planExportSettingEdit(graph, exportSettings(view), intent);
     const error = library ? library.reason : settingEdit ? settingEdit.reason : validate(page, intent, view.selection);
     if (error) return refuse(error);
+    const listEdit = kind === "boardListShorthand" && graph.documentKind === "board"
+      ? boardListShorthand(graph.getNode(id), intent.caret) : null;
+    if (kind === "boardListShorthand" && !listEdit) return metadata(view);
     if (library?.unchanged) return metadata(view);
     if (settingEdit) {
       for (const [id] of settingEdit.changes) {
@@ -1222,6 +1269,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
+    if (kind === "resize") {
+      const node = graph.getNode(id);
+      if (node.x === x && node.y === y && node.width === intent.width && node.height === intent.height)
+        return metadata(view);
+    }
     if (kind === "reparent") {
       const node = graph.getNode(id);
       const siblings = graph.getNode(intent.parentId).childIds;
@@ -1353,6 +1405,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         });
         break;
       }
+      case "boardListShorthand":
+        editor.recordEdit({ label: "Turn into list" }, () => graph.updateNode(id, listEdit.changes));
+        break;
       case "formatText": {
         let title = "Toggle " + intent.toggle;
         if (intent.toggle === "fontAxis") title = typeof intent.input.value === "number"
@@ -1407,6 +1462,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (cursor() !== before) moveMarks.set(history.peekUndo(), introduced);
         break;
       }
+      case "resize":
+        editor.updateNodeWithUndo(id, { x, y, width: intent.width, height: intent.height }, "Resize");
+        break;
       case "reparent": {
         const siblings = graph.getNode(intent.parentId).childIds;
         const without = siblings.filter(cid => cid !== id);
@@ -1470,7 +1528,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       default:
         if (componentEdits.has(kind)) created = editComponent(editor, page, intent);
-        else if (library) editLibrary(editor, intent, library);
+        else if (library) created = editLibrary(editor, page, intent, library);
+        else if (boardEdits.has(kind)) created = editBoard(editor, page, intent, view.selection);
         else if (collectionEdits.has(kind)) created = editCollection(editor, intent);
     }
     view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
@@ -1486,7 +1545,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId } : { created };
     journal.push({ view: view.token, intent, ...creation,
       ...(imported && { imported: importedTokenIds(graph, imported) }) });
-    return { ...metadata(view), ...creation, ...imported };
+    return { ...metadata(view), ...creation, ...imported, ...(listEdit && { caret: listEdit.caret }) };
   }
 
   function apply(view, request, textBudget, renderContext) {
@@ -1629,6 +1688,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         const result = resolveOnPage(graph, view.page, nodeId, variableId);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
       },
+      sampleMotion(frameId, time) {
+        if (!active()) return refuse("detached");
+        const result = sampleMotion(graph, view.page, frameId, time, resizesText);
+        return result.reason ? refuse(result.reason) : { ...header(), ...result };
+      },
       exportDesignTokens() {
         return active() ? exportDesignTokens(graph) : refuse("detached");
       },
@@ -1751,7 +1815,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       journal.length = 0;
       editor.dispose();
       editor.releaseGraphResources();
-      graph = editor = vector = history = delta = saving = null;
+      graph = editor = flushConnectors = vector = history = delta = saving = null;
     },
   };
 }
@@ -1766,6 +1830,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
     views = new Map();
   function remap(intent, handle) {
     if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
+    if (boardEdits.has(intent.kind)) return remapBoard(intent, ids);
     if (intent.kind === "select" || (intent.kind === "setShaderPaint" && intent.ids !== undefined))
       return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     if (intent.kind === "exportSetting") {
@@ -1775,7 +1840,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
         : { ...target, nodeIds: target.nodeIds.map(id => ids.get(id) ?? id) } };
     }
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
+    if (["delete", "opacity", "move", "resize", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "create" && Object.hasOwn(intent, "parentId"))

@@ -1,6 +1,7 @@
 """Compare variable and style text reflow in the FIG worker with pinned Core."""
 import argparse
 from pathlib import Path
+import shutil
 from shutil import copytree
 import subprocess
 import sys
@@ -8,7 +9,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
 from run import LEDGER, ROOT, SOURCE, WORK, runtime
-from file import bundle
+from file import bundle, bundle_web_helpers
 
 
 def main():
@@ -19,6 +20,7 @@ def main():
     control.add_argument("--base-admission", action="store_true", help="admit variable/style intents without installing the measurer")
     control.add_argument("--modes", action="store_true", help="check selected-layer modes, raster and FIG round trip")
     control.add_argument("--bindings", action="store_true", help="check selected-layer bindings, raster, geometry and FIG round trip")
+    control.add_argument("--values", action="store_true", help="edit variable values in the web workspace through undo and reopen")
     args = parser.parse_args()
     bun = runtime()
     print("OpenPencil", LEDGER["source"], "· Bun", LEDGER["bun"], flush=True)
@@ -43,17 +45,26 @@ def main():
 
             with patch("file.shutil.copytree", side_effect=copy_engine):
                 bundle(work, work / "assets", False, "fig-worker.mjs", "worker.js")
+        elif args.values:
+            copytree(ROOT / "app/modules/workspace/web", work / "site")
+            bundle_web_helpers(work / "site")
+            bundle(work, work / "site/engine", False, "fig-worker.mjs", "worker.js")
         else:
             bundle(work, work / "assets", False, "fig-worker.mjs", "worker.js")
         scripts = ROOT / "tools/session"
         reference = "binding-fixture.mjs" if args.bindings else "mode-fixture.mjs" if args.modes else "worker-reference.mjs"
         probe = "binding-worker.mjs" if args.bindings else "mode-worker.mjs" if args.modes else "variable-worker.mjs"
+        if args.values:
+            reference, probe = "value-fixture.mjs", "value-workspace.mjs"
         subprocess.run([bun, "-e", (scripts / reference).read_text(), str(work)], cwd=SOURCE, check=True)
         command = ["node", scripts / probe, SOURCE, work]
         if args.write_visual:
             command.extend(["--write-visual", args.write_visual.resolve()])
         if args.base_admission:
             command.append("--base-admission")
+        if args.values:
+            for name in ("values.fig", "effects.fig"):
+                shutil.copyfile(work / name, work / "site" / name)
         subprocess.run(command, check=True)
 
 

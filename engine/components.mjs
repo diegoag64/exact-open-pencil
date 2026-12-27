@@ -2,8 +2,9 @@ import { getNodeEditCapability } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { populateFigInternalPages } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
 import {
-  deserializeLibraryRevision, heldAssetHashes, libraryDefinitionSource, libraryDependencyRoots,
-  libraryIdentityForComponent, serializeLibraryRevision, serializedLibraryRevisionSchema, updateLibraryDefinitions,
+  deserializeLibraryRevision, heldAssetHashes, isLibraryComponentAsset, libraryDefinitionSource, libraryDependencyRoots,
+  libraryIdentityForComponent, materializeLibraryAsset, serializeLibraryRevision, serializedLibraryRevisionSchema,
+  updateLibraryDefinitions,
 } from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import {
@@ -17,13 +18,13 @@ export const componentEdits = new Set([
   "componentCreate", "componentSetCreate", "instanceCreate", "instanceDetach", "instanceReset", "instanceSwap",
 ]);
 
-export const libraryEdits = new Set(["libraryUpdate", "libraryDisconnect"]);
+export const libraryEdits = new Set(["libraryUpdate", "libraryDisconnect", "libraryInsert"]);
 
 export function libraryIntent(intent) {
   if (!libraryEdits.has(intent?.type ?? intent?.kind)) return intent;
   const { revision } = intent;
   const kind = intent.type ?? intent.kind;
-  if (kind !== "libraryUpdate" || !(revision?.graph instanceof SceneGraph)) return { ...intent, kind };
+  if (kind === "libraryDisconnect" || !(revision?.graph instanceof SceneGraph)) return { ...intent, kind };
   try {
     return { ...intent, kind, revision: serializeLibraryRevision(revision) };
   } catch {
@@ -85,22 +86,32 @@ export function projectLibraries(graph) {
   });
 }
 
+function libraryInsertBlocked(binding, revisionId) {
+  if (binding?.enabled === false) return "library-disconnected";
+  if (binding && binding.revisionId !== revisionId) return "stale-library-update";
+  return null;
+}
+
 export function inspectLibraryRevision(graph, revision) {
-  const { libraryId, name, revisionId, assets } = revision.manifest;
+  const { libraryId, name, revisionId, assets: publishedAssets } = revision.manifest;
   const binding = graph.enabledLibraries.get(libraryId);
+  const blocked = libraryInsertBlocked(binding, revisionId);
+  const assets = publishedAssets.filter(isLibraryComponentAsset).map(({ key, name, type }) => ({
+    assetKey: key, name, kind: type, insertable: !blocked, blocked,
+  }));
   if (binding) {
     try {
       populateFigInternalPages(graph);
     } catch {
       return {
         libraryId, name, revisionId, bound: true, enabled: binding.enabled !== false,
-        currentRevisionId: binding.revisionId, expectedRevisionId: binding.revisionId, stale: true, changes: [],
+        currentRevisionId: binding.revisionId, expectedRevisionId: binding.revisionId, stale: true, assets, changes: [],
       };
     }
   }
   const definitions = binding ? libraryDefinitions(graph, libraryId) : [];
   const heldHash = binding ? heldAssetHashes(graph, libraryId) : () => undefined;
-  const latestByKey = new Map(assets.map(asset => [asset.key, asset]));
+  const latestByKey = new Map(publishedAssets.map(asset => [asset.key, asset]));
   const { counts, previewIds } = binding ? libraryInstanceStats(graph, libraryId) : { counts: new Map(), previewIds: new Map() };
   const changes = definitions.map(node => {
     const { assetKey, revisionId: currentRevisionId } = node.librarySource.identity;
@@ -144,11 +155,42 @@ export function inspectLibraryRevision(graph, revision) {
     currentRevisionId: binding?.revisionId ?? null,
     expectedRevisionId: binding?.revisionId ?? null,
     stale,
+    assets,
     changes,
   };
 }
 
-export function planLibraryEdit(graph, { kind, libraryId, revision, assetKeys, expectedRevisionId }) {
+function planLibraryInsert(graph, { libraryId, revision, assetKey, x, y }) {
+  if (!((x === undefined && y === undefined) || (Number.isFinite(x) && Number.isFinite(y))))
+    return { reason: "invalid" };
+  if (!v.is(serializedLibraryRevisionSchema, revision) || revision.manifest.libraryId !== libraryId)
+    return { reason: "invalid-library-revision" };
+  const { manifest } = revision;
+  const blocked = libraryInsertBlocked(graph.enabledLibraries.get(manifest.libraryId), manifest.revisionId);
+  if (blocked) return { reason: blocked };
+  const asset = manifest.assets.find(asset => asset.key === assetKey);
+  if (!asset || !isLibraryComponentAsset(asset)) return { reason: "unknown-library-asset" };
+  let source;
+  try {
+    source = deserializeLibraryRevision(revision);
+    const root = source.graph.getNode(asset.sourceId);
+    if (root?.type !== asset.type || (root.type === "COMPONENT_SET" &&
+        !source.graph.getChildren(root.id).some(node => node.type === "COMPONENT")))
+      return { reason: "invalid-library-revision" };
+  } catch {
+    return { reason: "invalid-library-revision" };
+  }
+  try {
+    populateFigInternalPages(graph);
+  } catch {
+    return { reason: "page-load" };
+  }
+  return { source };
+}
+
+export function planLibraryEdit(graph, intent) {
+  const { kind, libraryId, revision, assetKeys, expectedRevisionId } = intent;
+  if (kind === "libraryInsert") return planLibraryInsert(graph, intent);
   const binding = graph.enabledLibraries.get(libraryId);
   if (!binding) return { reason: "unknown-library" };
   if (kind === "libraryDisconnect") return { unchanged: binding.enabled === false };
@@ -212,7 +254,15 @@ export function planLibraryEdit(graph, { kind, libraryId, revision, assetKeys, e
   }
 }
 
-export function editLibrary(editor, { kind, libraryId }, { source, keys }) {
+export function editLibrary(editor, page, { kind, libraryId, assetKey, x, y }, { source, keys }) {
+  if (kind === "libraryInsert") {
+    return editor.recordEdit({ label: "Insert library asset", selection: "restore" }, () => {
+      const { componentId } = editor.updateEnabledLibraries(() => materializeLibraryAsset(editor.graph, source, assetKey));
+      const id = editor.createInstanceFromComponent(componentId, x, y, page);
+      if (!id) throw Error("Cannot insert library asset");
+      return id;
+    });
+  }
   const disconnect = kind === "libraryDisconnect";
   editor.recordEdit({ label: disconnect ? "Disconnect library" : "Update library assets", selection: "keep" },
     () => editor.updateEnabledLibraries(bindings => {

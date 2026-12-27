@@ -286,6 +286,10 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitStarLabel(star)
     if let labels = module.forProperty("vectorLabels")?.forProperty(code), labels.isString {
       try? emitVectorLabels(labels.toString())
+      if let inspector = module.forProperty("vectorInspectorLabels")?.forProperty(code), inspector.isString,
+         let swap = labels.toString().split(separator: "|").dropFirst(7).first {
+        board.configureVectorInspector(inspector.toString().components(separatedBy: "|"), swap: String(swap), locale: code)
+      }
     }
     try? emitUndoLabel(undo)
     try? emitRedoLabel(redo)

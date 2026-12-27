@@ -671,6 +671,17 @@ struct FontIssue: Decodable, Equatable {
   let layers: Int
 }
 
+struct VectorEndpoints: Decodable {
+  let kind: String
+  let start, end, cap: String?
+  let canSwap: Bool?
+}
+
+struct VectorVertex: Decodable {
+  let index: Int
+  let cornerRadius: Double
+}
+
 struct Snapshot: Decodable {
   struct TextLink: Decodable { let type, value: String }
   struct Paragraph: Decodable { let listType: String }
@@ -760,6 +771,8 @@ struct Snapshot: Decodable {
   let paneCameras: [PaneCamera?]?
   let paneSelections: [[String]]?
   let selection: [String]
+  let vectorEndpoints: VectorEndpoints?
+  let vectorVertices: [VectorVertex]?
   let rows: [Layer]
   let drawFrames: [DrawFrame]?
   let images: [Raster]
