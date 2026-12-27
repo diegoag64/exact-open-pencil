@@ -53,6 +53,25 @@ function presentationDocument(ids) {
   return { graph, page, frame, last };
 }
 
+function notesDocument(ids, deck) {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  if (deck) graph.documentKind = "slides";
+  const grid = deck && graph.createNode("SLIDE_GRID", page.id, { width: 400, height: 300 });
+  const row = deck && graph.createNode("SLIDE_ROW", grid.id, { width: 400, height: 300 });
+  const parent = row || page;
+  const slide = graph.createNode("SLIDE", parent.id, {
+    name: "Speaker", width: 200, height: 100,
+    slide: { ...defaultSlideSettings(), notes: "Original cue\nSecond line",
+      transition: { ...defaultSlideTransition(), style: "PUSH_FROM_RIGHT", duration: 1,
+        timing: { type: "AFTER_DELAY", delay: 2 } } },
+  });
+  const other = graph.createNode("SLIDE", parent.id, {
+    name: "Other slide", width: 200, height: 100, slide: { ...defaultSlideSettings(), skipped: true, notes: "Unchanged" },
+  });
+  return { graph, page, slide, other };
+}
+
 export function slideBuildDocument(ids) {
   const graph = new SceneGraph(ids?.());
   const [page] = graph.getPages();
@@ -74,6 +93,51 @@ export function slideBuildDocument(ids) {
 }
 
 export function motionCases(test, equal, ids, send) {
+  test("speaker notes edits validate access, target, revision and visit and reverse cleanly", () => {
+    const { graph, page, slide, other } = notesDocument(ids, true);
+    const shape = graph.createNode("RECTANGLE", page.id, { width: 100, height: 100 });
+    const alternate = graph.addPage("Elsewhere");
+    const session = bindDocument("speaker notes", graph);
+    const writer = session.attach("writer"), reader = session.attach("reader", "read"), mover = session.attach("mover", "move");
+    const original = structuredClone(slide.slide), otherSettings = structuredClone(other.slide);
+    const edit = { kind: "slideNotes", id: slide.id, notes: "Edited\n第二行" };
+    const reason = (view, intent) => view.apply(view.request(intent)).reason;
+    equal(reason(writer, { ...edit, notes: null }), "invalid");
+    equal(reason(writer, { ...edit, id: 3 }), "invalid");
+    equal(reason(writer, { ...edit, id: "missing" }), "unknown-layer");
+    equal(reason(writer, { ...edit, id: shape.id }), "unknown-layer");
+    equal(reason(reader, edit), "forbidden");
+    equal(reason(mover, edit), "forbidden");
+    const detached = reader.request(edit);
+    reader.detach();
+    equal(reader.apply(detached).reason, "detached");
+    const oldVisit = writer.request(edit);
+    send(writer, { kind: "page", id: alternate.id });
+    equal(reason(writer, edit), "unknown-layer");
+    send(writer, { kind: "page", id: page.id });
+    equal(writer.apply(oldVisit).reason, "stale");
+    equal(writer.snapshot().dirty, false);
+    const staleRevision = writer.request(edit);
+    const edited = send(writer, edit);
+    equal([edited.revision, edited.dirty], [1, true]);
+    equal(writer.apply(staleRevision).reason, "stale");
+    equal(writer.presentationSlides().slides[0].notes, edit.notes);
+    equal(graph.getNode(slide.id).slide, { ...original, notes: edit.notes });
+    equal(graph.getNode(other.id).slide, otherSettings);
+    equal(send(writer, edit).revision, edited.revision);
+    const undone = send(writer, { kind: "undo" });
+    equal([undone.revision, undone.dirty, writer.presentationSlides().slides[0].notes], [2, false, original.notes]);
+    const redone = send(writer, { kind: "redo" });
+    equal([redone.revision, redone.dirty, writer.presentationSlides().slides[0].notes], [3, true, edit.notes]);
+    equal(session.beginSave().complete(true), true);
+    equal(writer.snapshot().dirty, false);
+    equal(send(writer, { ...edit, notes: "" }).dirty, true);
+    equal(writer.presentationSlides().slides[0].notes, undefined);
+    equal(graph.getNode(slide.id).slide, { ...original, notes: "" });
+    equal(send(writer, { kind: "undo" }).dirty, false);
+    equal(writer.presentationSlides().slides[0].notes, edit.notes);
+  });
+
   test("motion seek samples transforms and alpha at start, midpoint and end", () => {
     const { graph, frame, grows, pushed } = animatedDocument(ids);
     const view = bindDocument("motion", graph).attach("reader", "read");
@@ -416,6 +480,38 @@ export async function motionArchiveCase(equal, ids) {
     equal(view.snapshot().dirty, false);
   } finally {
     archive.close();
+  }
+  for (const deck of [false, true]) {
+    const { graph } = notesDocument(ids, deck);
+    const source = await openArchive((await figFormat.writeDocument(graph)).data);
+    try {
+      const session = bindDocument("notes archive", source.graph);
+      const view = session.attach("writer");
+      const { id } = view.presentationSlides().slides[0];
+      const original = structuredClone(source.graph.getNode(id).slide);
+      const notes = "Saved cue\n第二行";
+      const apply = intent => {
+        const result = view.apply(view.request(intent));
+        equal(result.reason, undefined);
+        return result;
+      };
+      equal(apply({ kind: "slideNotes", id, notes }).dirty, true);
+      const saved = await openArchive((await source.save()).data);
+      try {
+        const reopened = bindDocument("reopened notes", saved.graph).attach("reader", "read");
+        const [slide] = reopened.presentationSlides().slides;
+        equal(slide.notes, notes);
+        equal(saved.graph.getNode(slide.id).slide, { ...original, notes });
+        equal(saved.graph.documentKind, source.graph.documentKind);
+      } finally {
+        saved.close();
+      }
+      equal(apply({ kind: "undo" }).dirty, false);
+      equal(source.graph.getNode(id).slide, original);
+      equal(view.presentationSlides().slides[0].notes, original.notes);
+    } finally {
+      source.close();
+    }
   }
 }
 

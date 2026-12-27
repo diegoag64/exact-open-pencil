@@ -20,6 +20,7 @@ const mutations = {
   notes: ["this.presentationNotes.hidden = !notes;", "this.presentationNotes.hidden = true;"],
   "transition-display": ["const displayedIndex = pres?.transition?.slideIndex ?? pres?.slideIndex;",
     "const displayedIndex = pres?.slideIndex;"],
+  "notes-edit": ['this.apply({ kind: "slideNotes", id, notes })', 'this.apply({ kind: "slideNotes", id, notes: "" })'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
@@ -82,11 +83,18 @@ const clock = {
 };
 function element() {
   return { dataset: {}, attrs: {}, textContent: "", children: [], classList: { toggle: noOp, remove: noOp },
+    replaceChildren(...children) { this.children = children; },
     setAttribute(name, value) { this.attrs[name] = value; }, querySelector: () => null, focus() { focused = this; } };
 }
+globalThis.Option = class {
+  constructor(text, value) { Object.assign(this, { text, value }); }
+};
 const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".restore-panels bdi", ".inspector",
   "#page", ".layers", "toggle", ".presentation-prev", ".presentation-next", ".presentation-slide",
-  ".presentation-play", ".presentation-notes", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form"]
+  ".presentation-play", ".presentation-notes", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form",
+  ".slide-notes-editor", ".slide-notes-editor select", ".slide-notes-editor textarea",
+  ".slide-notes-editor label:first-child", ".slide-notes-editor label:first-child span",
+  ".slide-notes-editor label:last-child span"]
   .map(key => [key, element()]));
 const find = key => els.get(key);
 const notes = find(".presentation-notes");
@@ -144,16 +152,16 @@ for (const language of Object.keys(presentationLabels)) {
 ws.language = "en";
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
-async function reply(index, time, { error, stale, staleBuild, motion = false, buildClock } = {}) {
+async function reply(index, time, { error, stale, staleBuild, motion = false, buildClock, revision = 7 } = {}) {
   assert.equal(requests.length, 1, "at most one fixed-clock request is in flight");
   const { worker: target, message } = requests.shift();
   const { onlineFonts, fontList, ...sample } = message;
   const identity = motion ? { frameId: slides[index].id } : { slideIndex: index };
   assert.deepEqual(sample, { op: motion ? "scrubMotion" : "samplePresentation", ...identity,
-    revision: 7, visit: 2, activePane: 0, time, ...(buildClock && { buildClock }),
+    revision, visit: 2, activePane: 0, time, ...(buildClock && { buildClock }),
     viewport: { x: -15, y: -10, scale: 2, width: 640, height: 480 } });
   const result = { ...identity, slideId: stale ? "wrong" : slides[index].id, slideNumber: index + 1, slideCount: slides.length,
-    time, revision: 7, visit: 2, ...(buildClock && { buildClock: staleBuild ? { ...buildClock, time: -1 } : buildClock }),
+    time, revision, visit: 2, ...(buildClock && { buildClock: staleBuild ? { ...buildClock, time: -1 } : buildClock }),
     data: new Uint8Array([1]) };
   target.onmessage({ data: error ? { error } : { result } });
   await settle();
@@ -806,3 +814,50 @@ assert.equal(timers.size, 0);
 assert.equal(requests.length, 0, "showing notes sends no additional worker messages");
 assert.deepEqual(noted, beforeNotes, "showing notes does not mutate the document projection");
 console.log("PASS localized read-only notes through timed transitions, navigation and Escape without edits");
+
+const editor = find(".slide-notes-editor"), picker = find(".slide-notes-editor select");
+const field = find(".slide-notes-editor textarea");
+const editableSlides = slides.slice(0, 2).map((slide, index) => ({ ...slide, name: ["Blue", "Green"][index], notesEditable: true }));
+const editBefore = projection(editableSlides);
+ws.update(editBefore);
+assert.equal(editor.hidden, false, "speaker notes editor is visible outside presentation");
+assert.equal(picker.value, "blue");
+assert.equal(field.attrs["aria-label"], "Speaker notes");
+assert.equal(field.value, openingNotes);
+picker.value = "green";
+picker.onchange();
+assert.equal(field.value, "");
+picker.value = "blue";
+picker.onchange();
+const edits = [];
+ws.clearNudge = noOp;
+ws.pendingEdits = [];
+ws.run = async work => work();
+ws.applyOnce = async intent => {
+  edits.push(intent);
+  await settle();
+  const nextSlides = intent.kind === "undo" ? editableSlides :
+    editableSlides.map(slide => slide.id === intent.id ? { ...slide, notes: intent.notes } : slide);
+  ws.update({ ...projection(nextSlides), revision: 7 + edits.length });
+};
+const editedNotes = "Edited cue\n第二行";
+field.value = editedNotes;
+await Promise.all([field.onchange(), toggle.onclick()]);
+assert.deepEqual(edits, [{ kind: "slideNotes", id: "blue", notes: editedNotes }], "notes editor forwards the edited value");
+assert.equal(editor.hidden, true);
+shownNotes(editedNotes);
+await reply(0, 0, { revision: 8 });
+field.value = "Cannot edit during playback";
+await field.onchange();
+assert.equal(edits.length, 1);
+toggle.onclick();
+await ws.apply({ kind: "undo" });
+assert.equal(field.value, openingNotes);
+toggle.onclick();
+shownNotes(openingNotes);
+await reply(0, 0, { revision: 9 });
+toggle.onclick();
+ws.update({ ...editBefore, page: "next", selection: ["green"] });
+assert.equal(picker.value, "green");
+assert.equal(field.value, "");
+console.log("PASS inspector notes editor submits through applyOnce, hides during playback and refreshes on undo and page change");
