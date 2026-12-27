@@ -80,6 +80,16 @@ if (canvasPadding || ["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "1
     y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
+if (canvasPadding === "right") {
+  for (const [name, x, width] of [["Top priority", 212, 36], ["Right priority", 268, 40]]) {
+    const overlap = graph.createNode("FRAME", page.id, {
+      name, x, y: 16, width, height: 60, layoutMode: "VERTICAL",
+      primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
+      paddingTop: 52, paddingRight: 20, fills: fill(0.4, 0.35, 0.5),
+    });
+    graph.createNode("RECTANGLE", overlap.id, { width: 8, height: 4, fills: fill(0.7, 0.6, 0.8) });
+  }
+}
 if (crossGap) {
   for (const [index, name] of ["Unwrapped", "Single line"].entries()) {
     const other = graph.createNode("FRAME", page.id, {
@@ -234,7 +244,21 @@ if (gridReopen) {
     editor.undo[action]();
     trace.push(boxes());
   }
-  await Bun.write(join(work, "canvas-padding.json"), JSON.stringify({ start, value, marks, preview }));
+  const overlaps = [];
+  if (canvasPadding === "right") {
+    const { autoLayoutValueField, resolveAutoLayoutHover } =
+      await import("./packages/vue/src/shared/input/auto-layout/hover.ts");
+    for (const frame of reference.getChildren(reference.getPages()[0].id)) {
+      if (!frame.name.endsWith(" priority")) continue;
+      const tick = paddingTick(frame, "right");
+      const mark = { x: frame.x + tick.x, y: frame.y + tick.y };
+      editor.select([frame.id]);
+      const hover = resolveAutoLayoutHover(mark.x, mark.y, editor);
+      overlaps.push({ id: frame.id, name: frame.name, mark, start: frame.paddingRight,
+        field: hover && autoLayoutValueField(hover) });
+    }
+  }
+  await Bun.write(join(work, "canvas-padding.json"), JSON.stringify({ start, value, marks, preview, overlaps }));
 } else if (canvasGap) {
   const field = crossGap ? "counterAxisSpacing" : "itemSpacing";
   const start = reference.getNode(id)[field];

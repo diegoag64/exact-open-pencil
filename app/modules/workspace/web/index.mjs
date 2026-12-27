@@ -730,16 +730,28 @@ function strokeLine(ctx, x, y, endX, endY) {
 }
 
 const canvasSpacingTickHalf = 12;
+const paddingPriorityTickReach = 8;
+const paddingPriorityBandReach = 20;
 
 function canvasSpacingMarks(row) {
   return [...(row.canvasGaps ?? []), ...(row.canvasPadding ?? [])];
 }
 
-function hitCanvasSpacing(marks, x, y, scale) {
-  return marks.find(({ rect, tick, horizontal }) =>
+function hitCanvasSpacing(row, x, y, scale) {
+  const hits = ({ rect, tick, horizontal }) =>
     x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height &&
     Math.abs(x - tick.x) * scale <= (horizontal ? 8 : canvasSpacingTickHalf) &&
-    Math.abs(y - tick.y) * scale <= (horizontal ? canvasSpacingTickHalf : 8));
+    Math.abs(y - tick.y) * scale <= (horizontal ? canvasSpacingTickHalf : 8);
+  const mark = canvasSpacingMarks(row).find(hits);
+  if (mark?.field !== "paddingTop") return mark;
+  const right = row.canvasPadding.find(candidate => candidate.field === "paddingRight" && hits(candidate));
+  if (!right) return mark;
+  const { width, height, paddingTop, paddingRight } = row;
+  const near = (tx, ty) => Math.abs(x - tx) <= paddingPriorityTickReach && Math.abs(y - ty) <= paddingPriorityTickReach;
+  if (near(width / 2, paddingTop / 2) || y <= Math.min(paddingTop, paddingPriorityBandReach)) return mark;
+  if (near(width - paddingRight / 2, height / 2) || width - x <= Math.min(paddingRight, paddingPriorityBandReach))
+    return right;
+  return mark;
 }
 
 function drawCanvasSpacing(ctx, row, marks, tick, value, scale) {
@@ -9485,7 +9497,7 @@ class Workspace {
       const x = (e.offsetX - pane.left) / pane.scale - row.x;
       const y = (e.offsetY - pane.top) / pane.scale - row.y;
       if (x >= 0 && y >= 0 && x <= row.width && y <= row.height)
-        return { row, mark: hitCanvasSpacing(canvasSpacingMarks(row), x, y, pane.scale) };
+        return { row, mark: hitCanvasSpacing(row, x, y, pane.scale) };
     };
     const currentSpacing = draft => !this.closed && this.active === draft.tab && this.worker === draft.worker &&
       index === (this.state.activePane ?? 0) && this.state.page === draft.page &&

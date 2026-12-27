@@ -231,7 +231,7 @@ try {
   }, id);
   const edits = () => page.evaluate(() => window.workspaceIntents.filter(intent => intent.kind !== "select"));
   if (canvasPadding) {
-    const { start, value, marks, preview } = JSON.parse(await readFile(join(work, "canvas-padding.json"), "utf8"));
+    const { start, value, marks, preview, overlaps } = JSON.parse(await readFile(join(work, "canvas-padding.json"), "utf8"));
     const [root] = expected[0];
     const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
     const right = canvasPadding === "right";
@@ -342,6 +342,31 @@ try {
     await page.mouse.move(at.x, at.y);
     assert.equal(await tick(siblingMark), false,
       "Non-flex sibling exposed a canvas padding handle");
+    if (right) {
+      assert.deepEqual(overlaps.map(({ field }) => field), ["paddingTop", "paddingRight"]);
+      let revision = 6;
+      for (const { id, name, mark, start, field } of overlaps) {
+        const layer = page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
+        await layer.click();
+        await expect(layer).toHaveAttribute("aria-pressed", "true");
+        await idle(revision);
+        const row = await page.evaluate(id => window.workspaceRows.find(row => row.id === id), id);
+        assert.equal(row.canvasPadding?.length, 2, name + ": both padding marks must be projected");
+        const from = await point(mark);
+        assert.equal(from.scale, 1, name + ": test requires 100% zoom");
+        const rightWins = field === "paddingRight";
+        await page.mouse.move(from.x, from.y);
+        await expect(canvas, name + ": differs from pinned padding priority")
+          .toHaveCSS("cursor", rightWins ? "ew-resize" : "ns-resize");
+        const before = await edits();
+        await page.mouse.down();
+        await move(from, 6);
+        await page.mouse.up();
+        await idle(revision += Number(rightWins));
+        assert.deepEqual(await edits(), rightWins ? [...before, { kind: "layout", id, field, value: start + 6 }] : before);
+      }
+      console.log("Passed overlapping canvas padding priority against pinned OpenPencil");
+    }
     assert.deepEqual(errors, []);
     console.log("Passed workspace canvas " + canvasPadding + " padding, isolated preview and one-step history · Chromium " + browser.version());
   } else if (canvasGap) {
