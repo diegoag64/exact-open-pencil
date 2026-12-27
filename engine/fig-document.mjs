@@ -22,6 +22,7 @@ import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-grap
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
 import { instanceMainComponent } from "@open-pencil/scene-graph/instances";
+import { slotPropertyId } from "@open-pencil/scene-graph/slots";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { connectorSublayers } from "@open-pencil/scene-graph/connectors";
@@ -395,11 +396,24 @@ function projectComponentProperties(node) {
   const instance = node.type === "INSTANCE";
   const definitions = instance ? componentPropertyDefinitions(graph, node) : node.componentPropertyDefinitions;
   const main = instance ? instanceMainComponent(graph, node) : undefined;
+  const frames = new Map();
+  function findSlotFrames(parent) {
+    for (const child of graph.getChildren(parent.id)) {
+      const propertyId = slotPropertyId(child);
+      if (propertyId) {
+        if (!frames.has(propertyId)) frames.set(propertyId, []);
+        frames.get(propertyId).push(child.id);
+      }
+      if (child.type !== "INSTANCE") findSlotFrames(child);
+    }
+  }
+  if (definitions.some(def => def.type === "SLOT")) findSlotFrames(node);
   const supportedDefinitions = definitions.filter(def =>
-    def.type === "BOOLEAN" || def.type === "TEXT" || def.type === "INSTANCE_SWAP" || def.type === "VARIANT")
-    .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue,
+    def.type === "BOOLEAN" || def.type === "TEXT" || def.type === "INSTANCE_SWAP" || def.type === "VARIANT" || def.type === "SLOT")
+    .map(({ id, name, type, defaultValue, description, preferredValues, slotSettings }) => ({ id, name, type, defaultValue,
       // A FIG can keep a property's values only on the variants.
-      ...(type === "VARIANT" && { variantOptions: variantPropertyValues(graph, instance ? main?.parentId : node.id, id) }) }));
+      ...(type === "VARIANT" && { variantOptions: variantPropertyValues(graph, instance ? main?.parentId : node.id, id) }),
+      ...(type === "SLOT" && { description, preferredValues: preferredValues ?? [], slotSettings, frameIds: frames.get(id) ?? [] }) }));
   const properties = { componentPropertyDefinitions: supportedDefinitions };
   if (instance) {
     // A variant instance shows its component's values, not an assignment.
@@ -2293,7 +2307,7 @@ async function applyComponent(request, current, intent) {
     const result = draft.apply(draft.request(intent));
     if (result.reason) return result;
     if (!supported(preview.getNode(page), preview)) throw new UnsupportedPage();
-    const node = preview.closest(result.created ?? intent.id,
+    const node = preview.closest(result.created ?? intent.id ?? targets[0],
       layer => layer.parentId === page);
     if (node) {
       if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))

@@ -7,7 +7,7 @@ import { extname, join } from "node:path";
 const [source, assets] = process.argv.slice(2);
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const types = { ".js": "text/javascript", ".wasm": "application/wasm", ".ttf": "font/ttf",
-  ".woff2": "font/woff2", ".fig": "application/octet-stream" };
+  ".woff2": "font/woff2", ".fig": "application/octet-stream", ".json": "application/json" };
 const server = createServer(async (req, res) => {
   if (req.url === "/") return res.setHeader("content-type", "text/html").end("<!doctype html>");
   try {
@@ -480,9 +480,10 @@ try {
       const nestedExposure = await probeNestedExposure();
       const boundText = await probeBoundText();
       const variants = await probeVariants();
+      const slots = await probeSlots();
       return { empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
         swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing,
-        visibility, textProperty, mutation, nestedExposure, boundText, variants };
+        visibility, textProperty, mutation, nestedExposure, boundText, variants, slots };
     } finally {
       worker?.terminate();
     }
@@ -564,6 +565,83 @@ try {
       return { initial, main, occurrence, undoOccurrence, undoMain, redoMain, redoOccurrence,
         unboundOffered, boundTextContents, reopened, draftIsIsolated, draftRevision, beforeRevision, draftOffset: draftPoint.offset,
         draftRaster: draftImage && await digest(draftImage.data), png: [...rasters.get(root(1).id)] };
+    }
+
+    async function probeSlots() {
+      const rasters = new Map();
+      const updateRasters = () => {
+        for (const id of state.clearedImages) rasters.delete(id);
+        for (const { id, data } of state.images) rasters.set(id, data);
+      };
+      const act = async (kind, fields) => {
+        await apply(kind, fields);
+        updateRasters();
+      };
+      const open = async data => {
+        start();
+        rasters.clear();
+        await send("open", { name: "Slots.fig", data });
+        updateRasters();
+      };
+      const ids = await (await fetch("/slot-targets.json")).json();
+      await open(new Uint8Array(await (await fetch("/slots.fig")).arrayBuffer()));
+      const root = name => state.rows.find(row => row.name === name).id;
+      const card = root("Card");
+      const read = async name => {
+        const id = root(name);
+        await act("select", { ids: [id] });
+        const image = rasters.get(id);
+        return {
+          definitions: state.componentPropertyDefinitions,
+          assigned: Object.keys(state.componentPropertyAssignments ?? {}),
+          raster: [...new Uint8Array(await crypto.subtle.digest("SHA-256", image))]
+            .map(byte => byte.toString(16).padStart(2, "0")).join(""),
+        };
+      };
+      const initial = await read("Card");
+      const owned = await read("Card occurrence");
+      const accent = initial.definitions.find(def => def.name === "Accent").id;
+      await act("slotCreate", { id: ids.Body });
+      const converted = await read("Card");
+      const body = converted.definitions.find(def => def.name === "Body").id;
+      await act("select", { ids: [ids.B, ids.A] });
+      await act("slotCreate");
+      const wrapped = await read("Card");
+      await act("undo");
+      const undoneWrap = await read("Card");
+      await act("redo");
+      const redoneWrap = await read("Card");
+      const patch = { name: "Card content", description: "Default content", preferredValues: ["preferred-card"],
+        slotSettings: { minChildren: 1, maxChildren: 3, allowPreferredValuesOnly: true } };
+      await act("slotUpdate", { id: card, propertyId: body, patch });
+      const updated = await read("Card");
+      const beforeRefusals = state.revision;
+      const refusals = [];
+      for (const intent of [
+        { kind: "slotCreate", id: card },
+        { kind: "slotCreate", id: "missing" },
+        { kind: "slotUpdate", id: card, propertyId: body, patch: { name: "bad\0name" } },
+        { kind: "slotUpdate", id: card, propertyId: body, patch: { slotSettings: { maxChildren: 0 } } },
+        { kind: "slotRemove", id: card, propertyId: "missing" },
+      ]) refusals.push((await ask("apply", { intent })).error);
+      const unchangedRevision = (await send("refreshImages")).revision === beforeRefusals;
+      const beforeRemove = await read("Card occurrence");
+      await act("slotRemove", { id: card, propertyId: accent });
+      const removed = await read("Card occurrence");
+      await act("undo");
+      const undoneRemove = await read("Card occurrence");
+      await act("redo");
+      const redoneRemove = await read("Card occurrence");
+      const saved = await send("save");
+      await open(saved.data);
+      const reopened = await read("Card");
+      const reopenedOccurrence = await read("Card occurrence");
+      const png = [...rasters.get(root("Card occurrence"))];
+      await send("nextPage");
+      updateRasters();
+      const previouslyUnopened = await read("Card occurrence");
+      return { ids, initial, owned, converted, wrapped, undoneWrap, redoneWrap, updated,
+        refusals, unchangedRevision, beforeRemove, removed, undoneRemove, redoneRemove, reopened, reopenedOccurrence, previouslyUnopened, png };
     }
 
     async function probeVariants() {
@@ -969,6 +1047,46 @@ try {
     const file = join(process.env.STEP13_CAPTURE_DIR, "0301-variant-override.png");
     await writeFile(file, Uint8Array.from(variant.png));
     console.log("Reopened and switched overridden instance raster:", file);
+  }
+  const slots = trace.slots;
+  const names = ({ definitions }) => definitions.map(({ name }) => name);
+  assert.deepEqual(names(slots.initial), ["Accent"]);
+  assert.deepEqual(names(slots.converted), ["Accent", "Body"]);
+  assert.deepEqual(slots.converted.definitions[1].frameIds, [slots.ids.Body]);
+  assert.deepEqual(names(slots.wrapped), ["Accent", "Body", "Slot"]);
+  assert.equal(slots.wrapped.definitions[2].frameIds.length, 1);
+  assert.notEqual(slots.wrapped.raster, slots.converted.raster);
+  assert.deepEqual(slots.undoneWrap, slots.converted);
+  assert.deepEqual(slots.redoneWrap, slots.wrapped);
+  assert.deepEqual(slots.updated.definitions[1], {
+    ...slots.converted.definitions[1], name: "Card content", description: "Default content",
+    preferredValues: ["preferred-card"],
+    slotSettings: { minChildren: 1, maxChildren: 3, allowPreferredValuesOnly: true,
+      displayEmptyByDefault: false, stretchChildOnInsert: false },
+  });
+  assert.deepEqual(slots.refusals, ["invalid", "unknown-layer", "invalid", "invalid", "invalid"]);
+  assert.equal(slots.unchangedRevision, true);
+  assert.deepEqual(names(slots.removed), ["Card content", "Slot"]);
+  assert.deepEqual(slots.removed.assigned, []);
+  assert.notEqual(slots.removed.raster, slots.undoneRemove.raster);
+  assert.deepEqual(slots.undoneRemove.assigned, slots.owned.assigned);
+  assert.deepEqual(slots.undoneRemove, slots.beforeRemove);
+  assert.deepEqual(slots.redoneRemove, slots.removed);
+  const savedFields = ({ definitions }) => definitions.map(({ id, frameIds, ...fields }) => ({
+    ...fields, boundFrames: frameIds.length,
+  }));
+  assert.deepEqual(savedFields(slots.reopened), savedFields(slots.updated).slice(1));
+  assert.deepEqual(savedFields(slots.reopenedOccurrence), savedFields(slots.removed));
+  assert.notEqual(slots.reopenedOccurrence.raster, slots.undoneRemove.raster);
+  assert.deepEqual(slots.previouslyUnopened.assigned, []);
+  assert.equal(slots.previouslyUnopened.raster, slots.reopenedOccurrence.raster);
+  console.log("Slot authoring and removal after FIG reopen:", JSON.stringify({
+    slots: savedFields(slots.reopened), beforeRemoval: slots.undoneRemove.raster, afterRemoval: slots.removed.raster,
+  }));
+  if (process.env.STEP14_CAPTURE_DIR) {
+    const file = join(process.env.STEP14_CAPTURE_DIR, "0301-slot-authoring.png");
+    await writeFile(file, Uint8Array.from(slots.png));
+    console.log("Reopened slot authoring raster:", file);
   }
   const nested = trace.nestedExposure;
   assert.deepEqual(nested.emptyDefinition, []);
