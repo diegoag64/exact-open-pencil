@@ -385,7 +385,9 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 
 [File shortcuts](../evidence/0201.md#file-shortcuts) covers Cmd+N, T, O, S, W and comma, Ctrl+Tab in both directions, and the Mac File menu.
 
-[Save As](../evidence/0201.md#save-as) adds the localized command and Cmd/Ctrl+Shift+S without changing Save Copy. The browser probe passes. On macOS arm64, Swift compilation of `LocalWorkspace` exited on signal 9 with both `main` and the changed app sources under the same witness harness. Next, package the witness on a macOS host that can complete the build and run `verify_file_shortcuts`. The next independent command-surface check is Help → OpenPencil Documentation. Step 3 remains unmeasured.
+[Save As](../evidence/0201.md#save-as) adds the localized command and Cmd/Ctrl+Shift+S without changing Save Copy. The browser probe passes. On macOS arm64, Swift compilation of `LocalWorkspace` exited on signal 9 with both `main` and the changed app sources under the same witness harness. Next, package the witness on a macOS host that can complete the build and run `verify_file_shortcuts`. Step 3 remains unmeasured.
+
+[Help links](../evidence/0201.md#help-links) adds OpenPencil documentation, Community on Discord and OpenPencil on GitHub to Help and Commands. Browser checks and a signed Mac build with a stubbed URL opener pass. The `tools/native.py` witness did not build: `swift-frontend` reached about 100 GB compiling `LocalWorkspace` and was killed on a 16 GB host. Next, run `verify_menu_keys` and `verify_file_shortcuts` on a host that can build the witness. The remaining pinned Help entries are What’s New, Check for Updates, Report a Problem, Diagnostics and Support OpenPencil. The next independent command-surface check is Help → Report a Problem, which the pinned source sends to a GitHub issue form when the build does not send reports.
 
 [Rulers, layout guides and pixel grid](../evidence/0201.md#rulers-layout-guides-and-pixel-grid) covers their View menu and Commands entries on both hosts.
 

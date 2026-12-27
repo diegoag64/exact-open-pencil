@@ -667,7 +667,7 @@ def verify_menu_keys(product, folder):
     for name, script, focus in [
         ("empty", start + forward, "edit-select-all"),
         ("view", start + forward * 2, "zoom-100"),
-        ("help", start + forward * 4, "help-shortcuts"),
+        ("help", start + forward * 4, "help-docs"),
         ("edit", "wait:2600;press:insert;wait:800;press:view-menu;wait:500;" + back, "edit-undo"),
     ]:
         trial = "menu-keys-" + name

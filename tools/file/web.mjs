@@ -363,7 +363,7 @@ async function inspectorCommands(tab, engine) {
   await focused(y);
   await tab.keyboard.press("Control+k");
   await search.waitFor();
-  await tab.keyboard.type("help");
+  await tab.keyboard.type("hotkeys");
   await tab.keyboard.press("Enter");
   await byId("shortcuts-done").waitFor();
   await focused(byId("shortcuts-done"));
@@ -1798,9 +1798,9 @@ async function menuKeys(browser, engine) {
       await tab.keyboard.press(forward);
       await focused("zoom-100");
       await tab.keyboard.press(forward);
-      await focused("help-shortcuts");
+      await focused("help-docs");
       await tab.keyboard.press(forward);
-      await focused("help-shortcuts");
+      await focused("help-docs");
       await tab.keyboard.press("Escape");
       await focused("help-menu");
       await byId("insert").click();
@@ -1834,7 +1834,7 @@ async function tourCommand(browser, engine) {
     const x = tab.getByRole("spinbutton", { name: "X", exact: true });
     await x.fill("77");
     await byId("help-menu").press("Enter");
-    await tab.keyboard.press("ArrowUp");
+    for (let i = 0; i < 3; i++) await tab.keyboard.press("ArrowUp");
     await tab.locator('[data-testid="open-tour"]:focus').waitFor();
     assert.equal(await byId("open-tour").innerText(), "Open the Tour");
     await tab.keyboard.press("Enter");
@@ -1876,7 +1876,59 @@ async function helpMenu(browser, engine) {
       await byId("welcome-skip").click();
       await byId("home-new-design").click();
       await tab.locator("canvas:focus").waitFor();
+      const opened = [];
+      await tab.context().route(url => url.origin !== origin, route => {
+        opened.push(route.request().url());
+        return route.fulfill({ body: "" });
+      });
+      const links = locale === "en" ? [
+        ["help-docs", "OpenPencil documentation", "manual", "https://openpencil.dev/getting-started"],
+        ["help-community", "Community on Discord", "chat", "https://discord.gg/4wXc9fuZfm"],
+        ["help-github", "OpenPencil on GitHub", "repository", "https://github.com/open-pencil/open-pencil"]
+      ] : [
+        ["help-docs", "وثائق OpenPencil", "manual", "https://openpencil.dev/getting-started"],
+        ["help-community", "المجتمع على Discord", "chat", "https://discord.gg/4wXc9fuZfm"],
+        ["help-github", "OpenPencil على GitHub", "repository", "https://github.com/open-pencil/open-pencil"]
+      ];
+      const follow = async (url, activate) => {
+        const [popup] = await Promise.all([tab.context().waitForEvent("page"), activate()]);
+        await popup.waitForURL(url);
+        assert.equal(await popup.evaluate(() => window.opener), null);
+        await popup.close();
+      };
       await opener.press("Enter");
+      await focused("help-docs");
+      assert.deepEqual(await byId("help-actions").locator("[data-testid]").evaluateAll(nodes =>
+        nodes.map(node => node.dataset.testid).filter(id => (id.startsWith("help-") && id !== "help-scroll") || id === "open-tour")),
+      ["help-docs", "help-shortcuts", "open-tour", "help-community", "help-github"]);
+      await tab.screenshot({ path: capture + "/" + engine + "-help-links-" + locale + ".png" });
+      await tab.keyboard.press("Escape");
+      for (const [id, label, keyword, url] of links) {
+        await opener.click();
+        assert.equal(await byId(id).innerText(), label);
+        await follow(url, () => byId(id).click());
+        await focused("help-menu");
+        assert.equal(await byId("help-actions").isVisible(), false);
+        await tab.keyboard.press("Control+k");
+        await byId("command-search").fill(keyword);
+        await follow(url, () => byId("palette-" + id).click());
+        await byId("palette").waitFor({ state: "hidden" });
+        await focused("help-menu");
+      }
+      await opener.press("Enter");
+      await focused("help-docs");
+      await follow(links[0][3], () => tab.keyboard.press("Enter"));
+      await focused("help-menu");
+      await tab.keyboard.press("Control+k");
+      await byId("command-search").fill("help");
+      await byId("palette-new-design").waitFor({ state: "detached" });
+      await byId("palette-help-docs").waitFor();
+      assert.equal(await tab.getByRole("listbox").getByText(locale === "en" ? "Help" : "مساعدة", { exact: true }).count(), 1);
+      await tab.screenshot({ path: capture + "/" + engine + "-help-palette-" + locale + ".png" });
+      await tab.keyboard.press("Escape");
+      await opener.press("Enter");
+      await focused("help-docs");
+      await tab.keyboard.press("ArrowDown");
       await focused("help-shortcuts");
       const title = await byId("help-shortcuts").innerText();
       await tab.keyboard.press("Enter");
@@ -1894,8 +1946,9 @@ async function helpMenu(browser, engine) {
       await focused("command-search");
       await tab.keyboard.press("Escape");
       await focused("help-menu");
+      assert.equal(opened.length, links.length * 2 + 1, opened.join("\n"));
     } finally {
-      await tab.close();
+      await tab.context().close();
     }
   }
 }
@@ -4089,7 +4142,7 @@ async function toggleCommand(browser, engine) {
     await restore.waitFor();
     await tab.locator("canvas:focus").waitFor();
     await tab.keyboard.press("Control+k");
-    await search.fill("o");
+    await search.fill("ui");
     await item.waitFor();
     const active = () => search.getAttribute("aria-activedescendant");
     for (let i = 0; i < 12 && await active() !== "choice-toggle-ui"; i++) await search.press("ArrowDown");
@@ -26295,18 +26348,18 @@ async function shortPalette() {
   await page.setViewportSize({ width: 1800, height: 440 });
   await click("commands");
   await search.press("ArrowUp");
-  await checkSelection("select-inverse");
+  await checkSelection("select-all");
   await search.press("Escape");
   await click("commands");
   await page.screenshot({ path: capture + "/short-palette.png" });
   await checkSelection("new-design");
   await search.press("ArrowUp");
-  await checkSelection("select-inverse");
+  await checkSelection("select-all");
   await search.press("o");
   await checkSelection("open");
   await page.screenshot({ path: capture + "/filtered-palette.png" });
   await search.press("ArrowUp");
-  await checkSelection("help-shortcuts");
+  await checkSelection("help-docs");
   await search.press("Backspace");
   await checkSelection("new-design");
   await search.fill("missing");
@@ -26532,7 +26585,8 @@ const commandHints = [
   ["Zoom to previous frame", "Shift + N"], ["Zoom to next frame", "N"],
   ["Previous page", "Page Up"], ["Next page", "Page Down"],
   ["Toggle UI", "Cmd + Backslash"], ["Rulers", "Shift + R"], ["Layout guides", "Shift + G"],
-  ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard shortcuts"],
+  ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["OpenPencil documentation"],
+  ["Keyboard shortcuts"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -26592,8 +26646,8 @@ async function checkRanking(tab, engine) {
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
     ["new", [0, 1]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
-    ["zoon", []], ["splti", [26, 27]], ["hotkys", [28]], ["help", [28]], ["select", [6, 7, 11, 12, 15]],
-    ["o", [2, 3, 5, 9, 10, 16, 17, 20, 22, 24, 27, 28]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 15]],
+    ["o", [2, 3, 5, 9, 10, 16, 17, 20, 32, 29, 31, 28]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
