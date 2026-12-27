@@ -3513,7 +3513,7 @@ class Workspace {
       throw failure;
     });
   }
-  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point }) {
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
     const contents = channel && Promise.withResolvers();
@@ -3539,6 +3539,7 @@ class Workspace {
     return this.run(async () => {
       this.transferring = tab;
       await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
+        nodeId, crop, bytes, mimeType, resetCrop,
         revision: this.state.revision, pane: this.state.activePane });
     }).finally(() => {
       this.transferring = null;

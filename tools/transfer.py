@@ -9,12 +9,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
 from run import ROOT, SOURCE, WORK, check_revision, pinned_bun
 
 args = sys.argv[1:]
-if args not in ([], ["--negative-control"]):
-    sys.exit("usage: tools/transfer.py [--negative-control]")
+media_web = len(args) == 2 and args[0] == "--media-web"
+if args not in ([], ["--negative-control"]) and not media_web:
+    sys.exit("usage: tools/transfer.py [--negative-control | --media-web PROOF.png]")
 
 WORK.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     work = Path(tmp)
+    if media_web:
+        from file import bundle
+
+        dist = work / "dist"
+        bundle(work, dist, False, "fig-worker.mjs", "worker.js", restore_bindings=False)
+        sys.exit(subprocess.run(["node", "tools/transfer/media-web.mjs", dist, args[1]], cwd=ROOT).returncode)
     for folder in ("engine", "tools/transfer"):
         shutil.copytree(ROOT / folder, work / folder)
     result = subprocess.run(["node", "tools/transfer/suite.mjs", *args], cwd=work)
