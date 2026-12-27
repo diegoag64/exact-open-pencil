@@ -45,6 +45,16 @@ identity do not carry over. A draft is checked only for a FIG signature before
 it is stored; opening it is the full parse. The reference lists recovery copies
 on Home instead of opening them; that list is not ported.
 
+[Step 2 browser drop, download, quota and eviction](../evidence/0202.md#step-2-browser-drop-download-quota-and-eviction):
+browser drafts write name metadata only after validated draft bytes persist,
+recovery ignores malformed keys and prunes unowned orphan names, browser copies
+validate FIG headers and use strict IndexedDB durability, and evicted IndexedDB
+copies are pruned from recents and the copy shelf when reopened. Headless
+Chromium and WebKit replay covers dropping a `.fig` file, editing and restoring
+its draft across restart, out-of-space Save Copy keeping dirty state and draft,
+retrying Save Copy, downloading and reopening the saved FIG ZIP, and pruning an
+evicted recent copy.
+
 [Step 4 macOS scoped files](../evidence/0202.md#step-4-macos-scoped-files):
 keep selected URLs in the native host and route Save Copy and Discard through
 the shared storage and autosave controller. Save Copy only creates a new

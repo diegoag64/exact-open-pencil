@@ -659,7 +659,7 @@ component App:
   action updateSplit(value: bool):
     splitEnabled = value
   derive editorAvailable = !browsing && historyState != "tour"
-  state fileLabels = "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy|Open the Tour|Save as…|OpenPencil documentation|Community on Discord|OpenPencil on GitHub|Report a problem…"
+  state fileLabels = "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy|Open the Tour|Save as…|OpenPencil documentation|Community on Discord|OpenPencil on GitHub|Report a problem…|What’s new"
   action setFileLabels(value: string):
     fileLabels = value
   state reportContext = ""
@@ -825,6 +825,8 @@ component App:
     if catalog.filter(item => item.enabled).map(item => item.id).includes(id):
       if id == "help-docs":
         openURL("https://openpencil.dev/getting-started")
+      elif id == "help-whats-new":
+        openURL("https://github.com/open-pencil/open-pencil/releases/tag/v0.19.0-beta.2")
       elif id == "help-community":
         openURL("https://discord.gg/4wXc9fuZfm")
       elif id == "help-github":
@@ -902,12 +904,13 @@ component App:
   derive helpCommands = [
     EditorCommand(id="help-docs", group="Help", label=part(fileLabels, 10), keys="", enabled=editorAvailable),
     helpCommand,
+    EditorCommand(id="help-whats-new", group="Help", label=part(fileLabels, 14), keys="", enabled=editorAvailable),
     EditorCommand(id="open-tour", group="Help", label=part(fileLabels, 8), keys="", enabled=editorAvailable),
     EditorCommand(id="report-problem", group="Help", label=part(fileLabels, 13), keys="", enabled=editorAvailable),
     EditorCommand(id="help-community", group="Help", label=part(fileLabels, 11), keys="", enabled=editorAvailable),
     EditorCommand(id="help-github", group="Help", label=part(fileLabels, 12), keys="", enabled=editorAvailable)
   ]
-  derive helpLinks = ["help-docs", "report-problem", "help-community", "help-github"]
+  derive helpLinks = ["help-docs", "help-whats-new", "report-problem", "help-community", "help-github"]
   derive enabledHelp = helpCommands.filter(item => item.enabled).map(item => item.id)
   derive themeCommands = [
     EditorCommand(id="theme-light", group="View", label=`${part(themeLabels, 0)} · ${part(themeLabels, 2)}`, keys="", enabled=editorAvailable),

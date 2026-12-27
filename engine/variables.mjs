@@ -31,7 +31,7 @@ const literals = {
 };
 
 // Whether a layer or page belongs to the page the view shows.
-function onPage(graph, page, id) {
+export function onPage(graph, page, id) {
   const seen = new Set();
   let node = graph.getNode(id);
   while (node && !node.internalOnly && !seen.has(node.id)) {

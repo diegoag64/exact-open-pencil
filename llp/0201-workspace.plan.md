@@ -389,7 +389,9 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 
 [Help links](../evidence/0201.md#help-links) adds OpenPencil documentation, Community on Discord and OpenPencil on GitHub to Help and Commands. Browser checks and a signed Mac build with a stubbed URL opener pass. The `tools/native.py` witness did not build: `swift-frontend` reached about 100 GB compiling `LocalWorkspace` and was killed on a 16 GB host. Run `verify_menu_keys` and `verify_file_shortcuts` on a host that can build the witness.
 
-[Report a problem](../evidence/0201.md#report-a-problem) adds the pinned no-reports fallback to Help and Commands. `python3 tools/file.py --help-menu` checks the prefilled GitHub form, keyboard focus and localization. The next independent Help step is What’s New; Check for Updates, Diagnostics and Support OpenPencil also remain open.
+[Report a problem](../evidence/0201.md#report-a-problem) adds the pinned no-reports fallback to Help and Commands. `python3 tools/file.py --help-menu` checks the prefilled GitHub form, keyboard focus and localization.
+
+[What’s New](../evidence/0201.md#whats-new) opens the pinned OpenPencil release notes from Help and Commands. The locale comparison and Chromium and WebKit probes pass; native activation has not been verified. The next independent step is Check for Updates… (in the application menu on macOS and Help on other platforms in the reference). Diagnostics and Support OpenPencil also remain open.
 
 [Rulers, layout guides and pixel grid](../evidence/0201.md#rulers-layout-guides-and-pixel-grid) covers their View menu and Commands entries on both hosts.
 
