@@ -547,14 +547,14 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
   const boxes = [], targets = [];
   for (const row of page.rows) {
     if (!ids.has(row.id) && (row.hidden || drag.selected?.has(row.id))) continue;
-    const origin = row.id === drag.id ? drag.origin : row;
+    const origin = !drag.group && row.id === drag.id ? drag.origin : row;
     const box = row.bounds ?? row;
     const node = { id: row.id, x: box.x, y: box.y, width: box.width, height: box.height,
       rotation: 0, skew: 0, flipX: false, flipY: false };
     if (ids.has(row.id)) {
       if (drag.duplicate) targets.push({ ...node });
-      node.x += origin.x - row.x + dx;
-      node.y += origin.y - row.y + dy;
+      node.x += origin.x - row.x + dx + positionOffset(row, drag.position, "x");
+      node.y += origin.y - row.y + dy + positionOffset(row, drag.position, "y");
       boxes.push(node);
     } else targets.push(node);
   }
@@ -650,7 +650,8 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
   let copy;
   for (const row of candidates) {
     const { x, y } = moving?.group?.has(row.id)
-      ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
+      ? { x: row.x + (moving.dx ?? 0) + positionOffset(row, moving.position, "x"),
+          y: row.y + (moving.dy ?? 0) + positionOffset(row, moving.position, "y") }
       : moving?.id === row.id ? moving : row;
     const raster = draft?.ready && (draft.rasterId ?? draft.id) === row.id ? draft.raster : images.get(row.id);
     if (moving?.duplicate && moving.id === row.id && (x !== row.x || y !== row.y)) {
@@ -712,6 +713,44 @@ function strokeLine(ctx, x, y, endX, endY) {
   ctx.moveTo(x, y);
   ctx.lineTo(endX, endY);
   ctx.stroke();
+}
+
+const canvasGapTickHalf = 12;
+
+function hitCanvasGap(row, x, y, scale) {
+  const horizontal = row.layoutMode === "HORIZONTAL";
+  return row.canvasGaps.find(({ rect, tick }) =>
+    x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height &&
+    Math.abs(x - tick.x) * scale <= (horizontal ? 8 : canvasGapTickHalf) &&
+    Math.abs(y - tick.y) * scale <= (horizontal ? canvasGapTickHalf : 8));
+}
+
+function drawCanvasGaps(ctx, row, gaps, tick, value, scale) {
+  const horizontal = row.layoutMode === "HORIZONTAL";
+  ctx.save();
+  ctx.strokeStyle = "#ff52ad";
+  ctx.lineWidth = 1.5 / scale;
+  for (const gap of gaps) {
+    const x = row.x + gap.tick.x, y = row.y + gap.tick.y;
+    const half = Math.min(canvasGapTickHalf / scale, (horizontal ? gap.rect.height : gap.rect.width) / 2);
+    if (horizontal) strokeLine(ctx, x, y - half, x, y + half);
+    else strokeLine(ctx, x - half, y, x + half, y);
+  }
+  if (tick) {
+    const x = row.x + tick.x + 18 / scale, y = row.y + tick.y - 18 / scale;
+    const text = String(Math.round(value));
+    ctx.font = `${11 / scale}px system-ui`;
+    const width = ctx.measureText(text).width + 9 / scale;
+    ctx.fillStyle = "#e245af";
+    ctx.beginPath();
+    ctx.roundRect(x - width / 2, y - 8.25 / scale, width, 16.5 / scale, 2.5 / scale);
+    ctx.fill();
+    ctx.fillStyle = "white";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x, y);
+  }
+  ctx.restore();
 }
 
 function flowPlacement(parent, source, dx, dy, x, y) {
@@ -1094,9 +1133,14 @@ function drawPixelGrid(ctx, step, left, top, page) {
 
 // Top-level inspector edits translate the displayed bounding box.
 // Keep the exact stored coordinate if its rounded text didn't change.
-function coordinate(row, axis, value) {
+function coordinate(row, axis, value, preserveRounded = true) {
   if (!row?.panel || !Number.isFinite(value)) return value;
-  return row.panel[axis] === value ? row[axis] : value + row.panel["d" + axis];
+  return preserveRounded && row.panel[axis] === value ? row[axis] : value + row.panel["d" + axis];
+}
+
+function positionOffset(row, position, axis) {
+  return position?.axis === axis && row.positionable && position.ids.includes(row.id)
+    ? coordinate(row, axis, position.value, position.ids.length === 1) - row[axis] : 0;
 }
 
 const layoutKey = "open-pencil:editor-layout";
@@ -2995,26 +3039,35 @@ class Workspace {
     }
     this.fields.forEach((field, index) => {
       const axis = index ? "y" : "x";
-      field.onblur = () => { if (this.draft?.field === field) this.draft = null; };
+      field.onfocus = () => {
+        if (!this.state) return;
+        const { page, visit, activePane, selection } = this.state;
+        this.draft = { field, axis, tab: this.active, page, visit, activePane, ids: [...selection],
+          start: field.valueAsNumber };
+      };
       // The first edit has no history until blur. Keep Undo clickable
       // while that move is pending so the click can queue behind it.
       field.oninput = () => {
-        const row = this.selected();
-        const value = coordinate(row, axis, field.valueAsNumber);
-        this.draft = { field, id: row?.id };
-        this.publishHistory(row && Number.isFinite(value) && value !== (index ? row.y : row.x));
+        if (this.draft?.field === field) this.draft.changed = true;
+        this.publishHistory(!!this.positionEdit(field));
       };
-      field.onchange = () => {
+      field.onkeydown = event => {
+        if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") this.draft = null;
+        field.blur();
+      };
+      field.onblur = () => {
+        const position = this.positionEdit(field);
         this.draft = null;
-        const row = this.selected();
-        const value = coordinate(row, axis, field.valueAsNumber);
-        if (!row || !Number.isFinite(value)) return this.inspect();
+        if (!position || field.disabled) return this.inspect();
         if (this.editing) {
-          this.pendingEdits.push({ id: row.id, axis, value });
-          return;
+          this.pendingEdits.push({ position });
+          return this.inspect();
         }
         if (this.busy) return this.inspect();
-        this.apply({ kind: "move", id: row.id, x: row.x, y: row.y, [axis]: value });
+        this.apply(position.intent);
       };
     });
     this.find(".copies").onchange = () =>
@@ -3091,7 +3144,8 @@ class Workspace {
       const { canvas, pointer, mapPane } = this.drag;
       const capture = mapPane?.map ?? canvas;
       if (mapPane?.overview) delete mapPane.overview.grab;
-      if (this.drag.pan || this.drag.guideAxis || this.drag.resizeDraft) canvas.style.cursor = "";
+      if (this.drag.pan || this.drag.guideAxis || this.drag.resizeDraft || this.drag.canvasGap) canvas.style.cursor = "";
+      this.drag.canvasGap?.preview?.raster?.bitmap.close();
       this.drag.zoomTool?.cancel();
       this.drag = null;
       if (pointer !== undefined && capture.hasPointerCapture(pointer)) capture.releasePointerCapture(pointer);
@@ -4300,6 +4354,7 @@ class Workspace {
       if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
     } finally {
       if (retained && (failure || !retained.next)) delete retained.pendingPaint;
+      if (failure && this.drag?.position) this.cancelMove();
       this.formatDestination = null;
       this.activeFormat = null;
       this.pendingEdits.length = 0;
@@ -5422,7 +5477,7 @@ class Workspace {
         else resolve(data.result);
       };
       worker.onerror = () => reject(Error("Document worker failed"));
-      if (navigator.gpu && (pageSwitch || message.op === "open" ||
+      if (navigator.gpu && (pageSwitch || message.op === "open" || message.op === "draftCanvasGap" ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
@@ -5482,14 +5537,16 @@ class Workspace {
     const changed = this.active !== id;
     if (changed) {
       this.clearNudge();
+      this.draft = null;
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
-      if (this.drawTool) this.cancelMove();
+      if (this.drawTool || this.drag?.canvasGap) this.cancelMove();
       this.find(".spec-source").close();
       this.endMotionScrub(false);
       this.endPresentation(false);
       this.clearTextSelection(false);
+      if (this.hover?.gap) this.panes[this.hover.index].canvas.style.cursor = "";
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
       this.closeFileMenu();
@@ -5781,7 +5838,7 @@ class Workspace {
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
         const edit = this.pendingEdits.shift();
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, gridTrackCount, alignment, variableValue, detachAlias, browseVariable, nudge } = edit;
+        const { id, history, fromPalette, move, position, selection, guide, tick, format, layout, gridTrackCount, alignment, variableValue, detachAlias, browseVariable, nudge } = edit;
         if (nudge) {
           await this.applyNudge(edit);
           continue;
@@ -5835,11 +5892,10 @@ class Workspace {
           }
           continue;
         }
-        const row = this.selected();
-        if (move) {
+        if (position) {
+          if (this.currentPosition(position.draft)) await this.applyOnce(position.intent);
+        } else if (move) {
           if (this.state.selection.includes(id)) await this.applyOnce(move);
-        } else if (row?.id === id && row[axis] !== value) {
-          await this.applyOnce({ kind: "move", id, x: row.x, y: row.y, [axis]: value });
         }
       }
     // Nobody asked for the redraw after fonts arrive. Keep commands given meanwhile.
@@ -5926,6 +5982,10 @@ class Workspace {
     if (request?.op === "previousPage" || request?.op === "nextPage") this.cancelWheel();
     this.activeFormat = null;
     if (intent === this.pendingMove?.move) this.pendingMove = null;
+    if (intent?.kind === "positionSelection") {
+      if (this.drag?.position === intent) delete this.drag.position;
+      if (this.pendingMove?.position === intent) delete this.pendingMove.position;
+    }
     // A new or transferred guide is appended. A move within its owner
     // retains the same index, even if its coordinate did not change.
     // Hiding then showing guides while the worker is busy also clears selection.
@@ -6107,17 +6167,23 @@ class Workspace {
     if (reorder && (reorder.page !== state.page || reorder.visit !== state.visit ||
         reorder.revision !== state.revision || this.state.activePane !== state.activePane ||
         state.selection.length !== 1 || state.selection[0] !== this.drag.id)) this.cancelMove();
+    const gap = this.drag?.canvasGap;
+    if (gap && (gap.page !== state.page || gap.visit !== state.visit ||
+        gap.revision !== state.revision || this.state.activePane !== state.activePane ||
+        state.selection.length !== 1 || state.selection[0] !== gap.row.id)) this.cancelMove();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
     this.trackDraft(this.active);
     this.previews.updated(this.active);
+    if (this.hover?.gap) this.panes[this.hover.index].canvas.style.cursor = "";
     this.hover = null;
     if (this.state?.page !== state.page || this.state?.revision !== state.revision ||
         this.state?.activePane !== state.activePane || this.state?.visit !== state.visit)
       this.hoverPoint = null;
     this.panes.forEach(releaseTiles);
     this.state = state;
+    if (this.draft && !this.currentPosition(this.draft)) this.draft = null;
     this.syncModeTools();
     this.events.emit("boardMode", state.documentKind === "board");
     if (this.motionScrub && !this.currentMotion(this.motionScrub)) this.endMotionScrub(false);
@@ -6331,6 +6397,19 @@ class Workspace {
     const id = this.state.selection[0];
     const rows = this.state.rows;
     return findLayer(rows, id);
+  }
+  currentPosition(draft) {
+    const state = this.state;
+    return draft && state && draft.tab === this.active && draft.page === state.page &&
+      draft.visit === state.visit && draft.activePane === state.activePane &&
+      draft.ids.length === state.selection.length && draft.ids.every((id, i) => id === state.selection[i]);
+  }
+  positionEdit(field) {
+    const draft = this.draft;
+    if (!field || draft?.field !== field || !this.currentPosition(draft)) return;
+    const value = field.valueAsNumber;
+    if (!draft.changed || !Number.isFinite(value) || (draft.ids.length === 1 && value === draft.start)) return;
+    return { draft, intent: { kind: "positionSelection", ids: draft.ids, axis: draft.axis, value } };
   }
   publishHistory(draft = false) {
     if (!this.state || this.closed) return;
@@ -7274,7 +7353,8 @@ class Workspace {
       this.instanceSwap.replaceChildren(...options);
     }
     this.inspectLibrary();
-    this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined) ||
+    this.publishHistory(!!this.positionEdit(this.draft?.field) ||
+      this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined) ||
       this.gridTrackValue(row) !== undefined);
     this.updateSelectionName(row);
     this.layoutMode.parentElement.hidden = row?.layoutMode == null;
@@ -7310,13 +7390,19 @@ class Workspace {
       }
     }
     this.labelLayout(row);
+    const positioned = this.state?.selection.map(id => findLayer(this.state.rows, id)).filter(Boolean) ?? [];
     this.fields.forEach((field, index) => {
-      field.disabled = (this.busy && !this.editing) || !row || row.nested || (row.frame && !row.movableFrame);
-      if (!field.disabled && this.draft?.field === field && this.draft.id === row.id) return;
+      field.disabled = (this.busy && !this.editing) || !positioned.some(row => row.positionable);
+      if (!field.disabled && this.draft?.field === field && this.currentPosition(this.draft)) return;
       const axis = index ? "y" : "x";
-      const pending = this.pendingEdits.findLast(move => move.axis === axis && move.id === row?.id);
-      field.value = pending ? pending.value - (row?.panel?.["d" + axis] ?? 0)
-        : row?.panel?.[axis] ?? row?.[axis] ?? "";
+      const pending = this.pendingEdits.findLast(({ position }) =>
+        position?.intent.axis === axis && this.currentPosition(position.draft));
+      const values = positioned.map(row => row.positionable && pending
+        ? pending.intent.value : row.panel?.[axis] ?? row[axis]);
+      const mixed = values.some(value => value !== values[0]);
+      field.toggleAttribute("data-mixed", mixed);
+      field.placeholder = mixed ? spacingLabels[this.language][3] : "";
+      field.value = mixed ? "" : values[0] ?? "";
     });
   }
 
@@ -7978,9 +8064,10 @@ class Workspace {
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
     const style = this.styleDraft?.ready ? this.styleDraft : this.styleCommitPreview;
-    const draft = style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
+    const canvasGap = this.drag?.canvas === canvas && this.drag.canvasGap;
+    const draft = canvasGap?.preview ?? (style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
       style.label === this.textSelection && canvas === this.activeCanvas()
-      ? style : this.textSelection?.canvas === canvas ? this.textSelection : null;
+      ? style : this.textSelection?.canvas === canvas ? this.textSelection : null);
     let outlines = [];
     let sample = this.presentation ?? this.motionScrub;
     if (sample?.activePane === index) {
@@ -8079,8 +8166,8 @@ class Workspace {
         for (const row of page.rows.flatMap(layerRows)) {
           if (!missing.delete(row.id)) continue;
           const moves = moving?.group?.has(row.id);
-          members.push({ x: row.x + (moves ? moving.dx ?? 0 : 0),
-            y: row.y + (moves ? moving.dy ?? 0 : 0), row });
+          members.push({ x: row.x + (moves ? (moving.dx ?? 0) + positionOffset(row, moving.position, "x") : 0),
+            y: row.y + (moves ? (moving.dy ?? 0) + positionOffset(row, moving.position, "y") : 0), row });
         }
       }
       if (members.length === selection.length) drawSelectionSize(ctx, members, displayScale, ratio);
@@ -8138,6 +8225,15 @@ class Workspace {
       else strokeLine(ctx, start, position, start + length, position);
       ctx.restore();
     }
+    const gapHover = this.hover?.index === index && this.hover.gapRow && this.hover;
+    if (canvasGap) {
+      const { row, mark, preview } = canvasGap;
+      drawCanvasGaps(ctx, row, preview?.gaps ?? row.canvasGaps,
+        preview ? preview.tick ?? mark.tick : mark.tick, preview?.value ?? row.itemSpacing, displayScale);
+    } else if (gapHover && !this.drag) {
+      const { gapRow, gap } = gapHover;
+      drawCanvasGaps(ctx, gapRow, gapRow.canvasGaps, gap?.tick, gapRow.itemSpacing, displayScale);
+    }
     const vector = this.penDraft ?? this.drag?.pencilDraft;
     if (vector?.index === index) drawVectorDraft(ctx, vector, ratio);
     const shapeDraft = this.drag?.shapeDraft;
@@ -8177,16 +8273,19 @@ class Workspace {
       ctx.restore();
     }
   }
-  hoverLayer(index, event) {
-    const row = this.canvasHit(index, event);
+  hoverLayer(index, event, gap) {
+    const row = !gap?.mark && this.canvasHit(index, event);
     const selected = this.state.paneSelections?.[index] ?? this.state.selection;
     const show = row && (!row.frame || row.movableFrame || row.ownsGaps || (row.nested && row.contents) ||
       (row.hasPaint && (event.metaKey || event.ctrlKey))) &&
       !selected.includes(row.id);
-    if (!show || this.hover?.index !== index || this.hover.row !== row) {
+    const hovered = show ? row : undefined;
+    if ((!hovered && !gap) || this.hover?.index !== index || this.hover.row !== hovered ||
+        this.hover.gapRow !== gap?.row || this.hover.gap !== gap?.mark) {
       this.clearHover();
-      if (show) {
-        this.hover = { index, row };
+      if (hovered || gap) {
+        this.hover = { index, row: hovered, gapRow: gap?.row, gap: gap?.mark };
+        if (gap?.mark) this.panes[index].canvas.style.cursor = gap.row.layoutMode === "HORIZONTAL" ? "ew-resize" : "ns-resize";
         this.paintPane(this.panes[index], index);
       }
     }
@@ -8196,6 +8295,7 @@ class Workspace {
     this.hoverPoint = null;
     if (!this.hover) return;
     const { index } = this.hover;
+    if (this.hover.gap) this.panes[index].canvas.style.cursor = "";
     this.hover = null;
     if (!this.closed && this.state) this.paintPane(this.panes[index], index);
   }
@@ -9069,6 +9169,61 @@ class Workspace {
       if (this.editing) this.pendingEdits.push({ tick });
       else return this.apply(tick);
     };
+    const gapTarget = e => {
+      if (e.pointerType !== "mouse" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+          this.busy || this.drawTool || this.textSelection || index !== (this.state.activePane ?? 0) ||
+          pane.scale < minZoom) return;
+      const row = this.selected();
+      if (!row?.canvasGaps?.length || row.primaryAxisAlign === "SPACE_BETWEEN") return;
+      const x = (e.offsetX - pane.left) / pane.scale - row.x;
+      const y = (e.offsetY - pane.top) / pane.scale - row.y;
+      if (x >= 0 && y >= 0 && x <= row.width && y <= row.height)
+        return { row, mark: hitCanvasGap(row, x, y, pane.scale) };
+    };
+    const currentGap = draft => !this.closed && this.active === draft.tab && this.worker === draft.worker &&
+      index === (this.state.activePane ?? 0) && this.state.page === draft.page &&
+      this.state.visit === draft.visit && this.state.revision === draft.revision && this.selected()?.id === draft.row.id;
+    const gapValue = (draft, e) => {
+      const { row, horizontal, start, scale } = draft;
+      const delta = (horizontal ? e.clientX : e.clientY) - start;
+      if (!draft.started && Math.abs(delta) <= 2) return row.itemSpacing;
+      draft.started = true;
+      return Math.max(0, row.itemSpacing + Math.round(delta / scale * (horizontal && row.layoutRTL ? -1 : 1)));
+    };
+    const scrubGap = async (draft, value) => {
+      draft.value = value;
+      if (draft.drawing) return;
+      const live = () => this.drag?.canvasGap === draft && currentGap(draft);
+      draft.drawing = true;
+      try {
+        while (live() && draft.sampled !== draft.value) {
+          const sample = draft.sampled = draft.value;
+          const { row, worker, revision, visit } = draft;
+          if (sample === row.itemSpacing) {
+            draft.preview?.raster?.bitmap.close();
+            draft.preview = null;
+          } else {
+            const { id } = row;
+            const result = await this.ask(worker, { op: "draftCanvasGap", id, value: sample,
+              index: draft.mark.index, revision, visit });
+            if (!live() || draft.value !== sample) continue;
+            const raster = (await this.decode(result)).get(id);
+            if (!live() || draft.value !== sample) {
+              raster?.bitmap.close();
+              continue;
+            }
+            draft.preview?.raster?.bitmap.close();
+            draft.preview = { ready: true, id, raster, box: result.box, gaps: result.gaps, tick: result.tick, value: sample };
+          }
+          this.paintPane(pane, index);
+        }
+      } catch (error) {
+        if (live() && draft.sampled === draft.value) this.notice(error.message, true);
+      } finally {
+        draft.drawing = false;
+        if (live() && draft.sampled !== draft.value) void scrubGap(draft, draft.value);
+      }
+    };
     c.onpointerdown = (e) => {
       this.endMotionScrub();
       if (this.presentation) {
@@ -9273,6 +9428,20 @@ class Workspace {
           return;
         }
       }
+      const gap = gapTarget(e);
+      if (gap?.mark) {
+        c.focus({ preventScroll: true });
+        if (this.busy || this.selected()?.id !== gap.row.id) return;
+        e.preventDefault();
+        c.setPointerCapture(e.pointerId);
+        const { page, visit, revision } = this.state;
+        const horizontal = gap.row.layoutMode === "HORIZONTAL";
+        c.style.cursor = horizontal ? "ew-resize" : "ns-resize";
+        this.drag = { canvas: c, pointer: e.pointerId, canvasGap: { ...gap, page, visit, revision,
+          worker: this.worker, tab: this.active, horizontal, scale: pane.scale,
+          start: horizontal ? e.clientX : e.clientY, sampled: gap.row.itemSpacing } };
+        return this.paintPane(pane, index);
+      }
       if (this.tabs.get(this.active)?.selectedGuide) {
         delete this.tabs.get(this.active).selectedGuide;
         this.paint();
@@ -9330,11 +9499,9 @@ class Workspace {
       if (!hit && canMarquee && (!this.busy || canQueueFocus())) {
         // Preserve the focused view until release, as for a pan preview.
         e.preventDefault();
-        const draft = this.draft;
-        const value = coordinate(this.selected(), draft?.field === this.fields[0] ? "x" : "y", draft?.field.valueAsNumber);
+        const position = this.positionEdit(this.draft?.field)?.intent;
         this.activeCanvas().focus();
-        const edit = this.editing && Number.isFinite(value)
-          ? { id: draft.id, axis: draft.field === this.fields[0] ? "x" : "y", value } : null;
+        const edit = this.editing ? position : null;
         c.setPointerCapture(e.pointerId);
         const { left, top, scale } = pane;
         this.drag = { canvas: c, pointer: e.pointerId,
@@ -9380,14 +9547,25 @@ class Workspace {
       if (this.busy) return;
       // Focusing the canvas can submit an inspector coordinate. Start
       // the drag from that coordinate even if the worker has yet to reply.
-      const field = this.draft?.field;
-      const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
+      const position = this.positionEdit(this.draft?.field)?.intent;
+      const value = position?.ids.length === 1 && position.ids[0] === hit?.id
+        ? coordinate(hit, position.axis, position.value) : NaN;
       const focused = this.host.shadowRoot.activeElement;
       const commitsOnBlur = focused === this.linkInput || this.variableValueGroup.contains(focused) ||
         (this.gridTrackDraft && focused === this.gridTrackDraft.input) ||
-        this.layoutFields.some(entry => entry.input === focused);
+        this.layoutFields.some(entry => entry.input === focused) || position?.ids.length > 1;
       c.focus();
       if (commitsOnBlur && this.editing) {
+        if (position?.ids.length > 1 && e.pointerType === "mouse" && !e.shiftKey &&
+            hit?.positionable && prior.includes(hit.id)) {
+          const page = this.state.panePages?.[index] ?? this.state;
+          if (!prior.some(id => parentOf(page.rows, id)) &&
+              !page.rows.some(row => row.frame && !row.locked && !row.movableFrame && prior.includes(row.id))) {
+            beginMove(e, hit, false);
+            this.drag.position = position;
+            return;
+          }
+        }
         // Preserve the click that ended the edit.
         const ids = hit && e.shiftKey && e.pointerType === "mouse" && !hit.locked
           ? prior.includes(hit.id) ? prior.filter(id => id !== hit.id) : [...prior, hit.id]
@@ -9396,7 +9574,7 @@ class Workspace {
         return;
       }
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
-      const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
+      const origin = this.busy ? { ...hit, [position.axis]: value } : hit;
       if (!this.busy && e.pointerType === "mouse" && !e.altKey && !e.ctrlKey && !e.metaKey &&
           hit?.childOrderIndex !== undefined && pressIds.length === 1) {
         const rows = (this.state.panePages?.[index] ?? this.state).rows;
@@ -9555,9 +9733,15 @@ class Workspace {
           return this.paintPane(pane, index);
         }
         delete c.dataset.guideAxis;
-        return this.hoverLayer(index, e);
+        const gap = gapTarget(e);
+        const resize = gap?.row.resizable && hitResizeHandle(gap.row, pane, e.offsetX, e.offsetY);
+        return this.hoverLayer(index, e, resize ? undefined : gap);
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.canvasGap) {
+        const draft = this.drag.canvasGap;
+        return scrubGap(draft, gapValue(draft, e));
+      }
       if (this.drag.resizeDraft) {
         const { resizeDraft } = this.drag;
         resizeDraft.point = [e.clientX, e.clientY];
@@ -9598,8 +9782,7 @@ class Workspace {
         this.drag.boxIds = (this.drag.scope ?? page.rows).filter(item => {
           if (item.hidden || item.locked) return false;
           const box = item.bounds ?? item;
-          const row = edit?.id === item.id
-            ? { ...box, [edit.axis]: box[edit.axis] + (edit.value - item[edit.axis]) } : box;
+          const row = edit ? { ...box, [edit.axis]: box[edit.axis] + positionOffset(item, edit, edit.axis) } : box;
           if (!this.drag.scope && item.frame && !item.emptyFrame)
             return row.x >= x && row.y >= y && row.x + row.width <= x + width && row.y + row.height <= y + height;
           return row.x < x + width && row.x + row.width > x && row.y < y + height && row.y + row.height > y;
@@ -9635,6 +9818,14 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.canvasGap) {
+        const draft = this.drag.canvasGap;
+        const value = gapValue(draft, e);
+        this.cancelMove();
+        if (!this.busy && currentGap(draft) && value !== draft.row.itemSpacing)
+          return this.apply({ kind: "layout", id: draft.row.id, field: "itemSpacing", value });
+        return;
+      }
       if (this.drag.penAnchor) {
         this.drag = null;
         return;
@@ -9750,7 +9941,7 @@ class Workspace {
       if (this.drag.movePoint && this.drag.duplicate !== e.altKey) {
         updateMove(this.drag, { ...this.drag.movePoint, altKey: e.altKey, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey });
       }
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate } = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate, position } = this.drag;
       const duplicate = canDuplicate && e.altKey;
       this.drag = null;
       if (removeOnClick && !dragStarted) {
@@ -9785,7 +9976,7 @@ class Workspace {
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
-          this.pendingMove = { move, id, x, y, group, dx, dy, duplicate };
+          this.pendingMove = { move, id, x, y, group, dx, dy, duplicate, position };
           this.queuedMove = true;
           this.pendingEdits.push({ id, move });
         } else if (this.state.selection.includes(id)) this.apply(move);
@@ -9897,7 +10088,7 @@ class Workspace {
         updateResizeConstraint(e.shiftKey);
       }
       if (e.key === "Escape" && !e.isComposing && this.drag) {
-        if (this.drag.penAnchor || this.drag.pencilDraft) e.preventDefault();
+        if (this.drag.penAnchor || this.drag.pencilDraft || this.drag.canvasGap) e.preventDefault();
         return cancelPreview();
       }
       if (e.key === "Escape" && !e.isComposing && this.drawTool) {
