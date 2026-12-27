@@ -21,8 +21,18 @@
 
 3. Perform one creation via each adapter and compare graph, events and errors. Snapshot tool discovery, CLI JSON and exit codes. Reject wrong origins, invalid credentials and cross-tab mutations. Verify a tool batch undoes once. Recheck later domain tools at 0502.
 
+9. Extend the Step 3 comparison to the 0204 layer edits: typed and nested creation, resize, duplicate and indexed reparent. Compare graph geometry and child order across the five concrete transports. Verify cycle refusal and undo/redo.
+
+10. Exercise those edits through the live web and macOS workspaces. Check workspace projections after reparent and undo independently of automation replies, and verify that the parked document stays unchanged. Suppress reparent refresh in each probe to verify that it detects stale state.
+
+11. Restore local CLI and stdio MCP startup under Node with the pinned OpenPencil packages. Rerun the unfiltered real-engine Step 3 suite and verify that bypassing the Node import fix reproduces the startup failure.
+
 ## Proof
 
-[Evidence](../evidence/0400.md) records the pinned source inventory, the Step 1 session adapter checks and the Step 2 transport probes. Step 6 wires browser automation into the live web workspace's trusted tab lifecycle and Contract consent dialog. Headless Chromium verified targeted permissions across two live workspace tabs. Step 7 verified the Step 3 rectangle creation, refusal, discovery, CLI JSON and one-step batch undo checks through the five concrete surfaces with the real session engine. Step 8 verified the native macOS live route with a background two-document consent, create and refusal probe. The full `0400/automation` claim remains unmeasured.
+[Evidence](../evidence/0400.md) records the pinned source inventory, the Step 1 session adapter checks and the Step 2 transport probes. Step 6 wires browser automation into the live web workspace's trusted tab lifecycle and Contract consent dialog. Headless Chromium verified targeted permissions across two live workspace tabs. Step 7 verified the Step 3 rectangle creation, refusal, discovery, CLI JSON and one-step batch undo checks through the five concrete surfaces with the real session engine. Step 8 verified the native macOS live route with a background two-document consent, create and refusal probe. Step 9 adds broader 0204 editing to the shared registry and the five-surface comparison. The full `0400/automation` claim remains unmeasured.
 
-Next: extend the adapter comparison to broader layer editing after 0204; recheck later domain tools at 0502. Cloud pairing, hosted MCP and Cloud OAuth remain deferred to 0403.
+[Step 10 evidence](../evidence/0400.md#step-10-delivery-live-workspace-layer-projection) records the passing Chromium and background macOS probes, their stale-projection controls, and the fix for the web revision notice.
+
+[Step 11 evidence](../evidence/0400.md#step-11-delivery-node-local-automation) records 37 passes with zero cases filtered out, including both Node `--local` subprocesses and the reference MCP client.
+
+Next: extend the live web and macOS witnesses to reopen a closed document and verify that its old target and credential cannot edit the new incarnation. Check that the reopened document stays unchanged on refusal and that a fresh grant can edit it. Recheck later domain tools at 0502. Cloud pairing, hosted MCP and Cloud OAuth remain deferred to 0403.

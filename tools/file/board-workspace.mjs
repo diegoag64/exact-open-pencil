@@ -179,9 +179,21 @@ try {
   await page.keyboard.type("Board item");
   await page.keyboard.press("Escape");
   await idle();
+  const thin = await page.evaluate(async () => {
+    await workspace.apply({ kind: "shapeWithTextCreate", x: 256, y: 416, width: 112, height: 0 });
+    return workspace.selected();
+  });
+  assert.equal(thin.type, "SHAPE_WITH_TEXT");
+  assert.deepEqual(box(thin), [256, 416, 112, 0]);
+  const savedTab = await page.evaluate(() => workspace.active);
   await reopen(".jam");
+  assert.notEqual(await page.evaluate(() => workspace.active), savedTab, "JAM must reopen in a new tab");
   const board = await snapshot();
   assert.equal(board.documentKind, "board");
+  const reopenedThin = board.rows.find(row => row.id === thin.id);
+  assert.equal(reopenedThin?.type, thin.type);
+  assert.deepEqual(box(reopenedThin), box(thin));
+  console.log("Web engine JAM reopen preserves thin shape bounds");
   assert.ok(board.rows.some(row => row.type === "CONNECTOR" && row.connector.start.nodeId));
   assert.ok(board.rows.some(row => row.type === "TEXT" && row.name === "Board item"));
   if (process.env.BOARD_SCREENSHOT) await page.screenshot({ path: process.env.BOARD_SCREENSHOT });

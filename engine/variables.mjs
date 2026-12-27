@@ -241,7 +241,10 @@ export function layerVariableBindings(graph, node) {
     const variables = types ? live
       .filter(variable => types.includes(variable.type))
       .map(({ id, name, collectionId }) => ({ id, name, collectionName: collections.get(collectionId) ?? "" })) : [];
-    if (variables.length || boundVariableId !== null) bindings.push({ field, boundVariableId, variables });
+    // Characters can hold a binding the layer does not, even to a deleted variable.
+    if (variables.length || boundVariableId !== null ||
+        node.styleRuns?.some(run => run.style.boundVariables?.[field] !== undefined))
+      bindings.push({ field, boundVariableId, variables });
   }
   return bindings;
 }

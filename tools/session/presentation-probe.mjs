@@ -71,6 +71,45 @@ slides[0].name = "Changed";
 assert.deepEqual(presentationSlides(graph, "page"), expected);
 console.log("PASS ordered slides, skip/visibility filters, timeline defaults and cloned records");
 
+let createWithNotes = createPresentationSession;
+let projectWithNotes = presentationSlides;
+if (negative === "--negative-control=notes") {
+  const source = await readFile(new URL("../../engine/presentation.mjs", import.meta.url), "utf8");
+  const withoutNotes = source.replace("...(notes && { notes })", "");
+  assert.notEqual(withoutNotes, source, "notes negative control must change the projection");
+  ({ createPresentationSession: createWithNotes, presentationSlides: projectWithNotes } =
+    await import("data:text/javascript," + encodeURIComponent(withoutNotes)));
+}
+const notedDeckNodes = {
+  ...deckNodes,
+  right: { ...deckNodes.right, slide: { notes: "Opening\nSpeaker cue" }, notes: "Not the DECK notes" },
+  left: { ...deckNodes.left, slide: { notes: "" }, notes: "Do not replace empty DECK notes" },
+};
+const notedDeck = { getNode: id => notedDeckNodes[id] };
+const notedDeckBefore = structuredClone(notedDeckNodes);
+const [opening, emptyNotes, absentNotes] = projectWithNotes(notedDeck, "page", { deckOnly: true });
+assert.equal(opening.notes, "Opening\nSpeaker cue", "DECK speaker notes must be projected");
+assert(!Object.hasOwn(emptyNotes, "notes"), "empty notes must be omitted");
+assert(!Object.hasOwn(absentNotes, "notes"), "absent notes must be omitted");
+const noteNodes = {
+  ...nodes,
+  intro: { ...nodes.intro, notes: "Top-level cue" },
+  last: { ...nodes.last, notes: { text: "Not a string" } },
+};
+const [topLevel, invalid] = projectWithNotes({ getNode: id => noteNodes[id] }, "page");
+assert.equal(topLevel.notes, "Top-level cue", "top-level speaker notes must be projected");
+assert(!Object.hasOwn(invalid, "notes"), "non-string notes must be omitted");
+const notedPlayer = createWithNotes(notedDeck, "page");
+notedPlayer.slides()[0].notes = "Changed";
+const notedState = notedPlayer.start();
+assert.equal(notedState.slide.notes, opening.notes);
+notedState.slide.notes = "Changed";
+assert.equal(notedPlayer.state().slide.notes, opening.notes);
+assert(!Object.hasOwn(notedPlayer.next().slide, "notes"));
+assert.equal(notedPlayer.close().slide, null);
+assert.deepEqual(notedDeckNodes, notedDeckBefore);
+console.log("PASS DECK and top-level speaker notes, omitted empty or invalid values and cloned session records");
+
 let create = createPresentationSession;
 if (negative === "--negative-control=clamp") {
   const source = await readFile(new URL("../../engine/presentation.mjs", import.meta.url), "utf8");
@@ -135,3 +174,64 @@ const noSampler = create(graph, "page");
 noSampler.start();
 assert.equal(noSampler.seek(1).sample, null);
 console.log("PASS empty/inactive/invalid refusals, sampler error preserves time, optional sampler");
+
+let { sampleDeckTransition } = await import("../../engine/presentation.mjs");
+assert.equal(typeof sampleDeckTransition, "function", "fixed-clock deck transition sampler");
+if (["--negative-control=transition-owner", "--negative-control=transition-clock"].includes(negative)) {
+  const source = await readFile(new URL("../../engine/presentation.mjs", import.meta.url), "utf8");
+  const broken = negative === "--negative-control=transition-owner"
+    ? source.replace("resolve(graph.getNode(from.id))", "resolve(graph.getNode(to.id))")
+    : source.replace("frames(transition, at)", "frames(transition, 0)");
+  assert.notEqual(broken, source, "negative control must change the transition sampler");
+  ({ sampleDeckTransition } = await import("data:text/javascript," + encodeURIComponent(broken)));
+}
+
+deckNodes.right.slide = { transition: { style: "DISSOLVE", seconds: 2 } };
+deckNodes.skipped.slide.transition = { style: "NONE", seconds: 4 };
+deckNodes.left.slide = { transition: { style: "SLIDE_OUT_TO_LEFT", seconds: 1 } };
+const transitionBefore = JSON.stringify(deckNodes);
+const still = { x: 0, y: 0, opacity: 1, dim: 0 };
+const evaluators = {
+  resolve: node => node.slide?.transition,
+  frames: ({ style }, time) => style === "DISSOLVE"
+    ? { from: still, to: { ...still, opacity: time / 2 }, above: "to" }
+    : { from: { ...still, x: time }, to: still, above: "from" },
+};
+const sampleTransition = (from, time) => sampleDeckTransition(deck, "page", from, time, evaluators);
+for (const [time, opacity] of [[0, 0], [1, 0.5]]) {
+  const sample = sampleTransition("right", time);
+  assert.deepEqual([sample.fromSlideId, sample.toSlideId, sample.slideIndex, sample.slideNumber, sample.slideCount],
+    ["right", "left", 1, 2, 3], "transition skips the intervening slide");
+  assert.equal(sample.duration, 2, "outgoing slide owns the transition");
+  assert.equal(sample.time, time);
+  assert.deepEqual(sample.slides, [
+    { id: "right", frame: still }, { id: "left", frame: { ...still, opacity } },
+  ], "transition frames at " + time + " s");
+}
+for (const time of [2, 9]) {
+  const sample = sampleTransition("right", time);
+  assert.equal(sample.time, 2);
+  assert.deepEqual(sample.slides, [{ id: "left", frame: still }]);
+}
+assert.deepEqual(sampleTransition("left", 0.5).slides, [
+  { id: "earlier", frame: still }, { id: "left", frame: { ...still, x: 0.5 } },
+], "the next row is used and outgoing can be drawn above incoming");
+console.log("PASS held transition start, midpoint, completion, draw order and outgoing slide ownership across deck rows");
+
+for (const bad of [-1, NaN, Infinity, -Infinity, "0", null])
+  assert.deepEqual(sampleTransition("right", bad), { reason: "invalid" });
+assert.deepEqual(sampleTransition("earlier", 0), { reason: "no-next-slide" });
+assert.deepEqual(sampleTransition("skipped", 0), { reason: "unknown-slide" });
+assert.deepEqual(sampleDeckTransition(deck, "missing", "right", 0, evaluators), { reason: "no-slides" });
+assert.deepEqual(sampleDeckTransition(graph, "page", "intro", 0, evaluators), { reason: "no-slides" });
+assert.equal(JSON.stringify(deckNodes), transitionBefore, "transition sampling does not mutate the graph");
+for (const transition of [undefined, { style: "NONE", seconds: 2 }, { style: "DISSOLVE", seconds: 0 }]) {
+  deckNodes.right.slide = { transition };
+  const sample = sampleDeckTransition(deck, "page", "right", 1, {
+    ...evaluators, frames: () => assert.fail("instant cuts must not evaluate frames"),
+  });
+  assert.equal(sample.duration, 0);
+  assert.equal(sample.time, 0);
+  assert.deepEqual(sample.slides, [{ id: "left", frame: still }]);
+}
+console.log("PASS absent, NONE and zero-duration cuts; invalid, final, skipped and empty refusals; graph non-mutation");
