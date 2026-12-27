@@ -4328,7 +4328,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard message["op"] as? String == "automationCall" else {
       return try await target.automationRequest(message)
     }
-    guard pendingClose?.id != tabId, automationCalls.insert(tabId).inserted else {
+    guard !busy, pendingClose?.id != tabId, automationCalls.insert(tabId).inserted else {
       return ["ok": false, "error": ["code": "busy"]]
     }
     defer { automationCalls.remove(tabId) }
