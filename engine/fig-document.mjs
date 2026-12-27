@@ -608,6 +608,12 @@ function canvasPaddingMarks(node) {
     rect: { x: 0, y: 0, width: node.width, height: top },
     tick: { x: node.width / 2, y: top / 2 },
   });
+  const bottom = Math.min(node.paddingBottom, node.height);
+  if (bottom > 0) marks.push({
+    field: "paddingBottom", horizontal: false, direction: -1, index: 0,
+    rect: { x: 0, y: node.height - bottom, width: node.width, height: bottom },
+    tick: { x: node.width / 2, y: node.height - bottom / 2 },
+  });
   const right = Math.min(node.paddingRight, node.width);
   if (right > 0) marks.push({
     field: "paddingRight", horizontal: true, direction: -1, index: 0,
@@ -1837,6 +1843,7 @@ function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, pa
       const marks = [...canvasGapMarks(frame, preview), ...canvasPaddingMarks(frame)];
       const tick = marks.find(mark => mark.field === field && mark.index === index)?.tick ??
         (field === "paddingTop" ? { x: width / 2, y: 0 }
+          : field === "paddingBottom" ? { x: width / 2, y: height }
           : field === "paddingRight" ? { x: width, y: height / 2 }
           : field === "itemSpacing" ? gapTick(frame, preview, index)
           : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
