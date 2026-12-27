@@ -31373,7 +31373,7 @@ async function transformedPlacement(browser, engine) {
       await action("welcome-skip");
       const open = tab.waitForEvent("filechooser");
       await action("home-open");
-      await (await open).setFiles(capture + "/transformed-placement.fig");
+      await (await open).setFiles(capture + (method === "edge" ? "/transformed-edge.fig" : "/transformed-placement.fig"));
       const board = tab.locator("[data-revision][aria-busy]");
       const idle = (revision, selected) => board.and(tab.locator(
         `[data-revision="${revision}"][aria-busy="false"][data-selection="${selected}"]`)).waitFor();
@@ -31408,6 +31408,29 @@ async function transformedPlacement(browser, engine) {
         return b > 180 && g > 65 && g < 145 && r < 80 && a === 255;
       }, y);
       await idle(0, "");
+      if (method === "edge") {
+        // A section does not need its frames' contents inside it to hit them.
+        const rows = () => tab.evaluate(() => window.placementRows[0].parts.map(frame =>
+          [frame.name, frame.contents.map(row => [row.name, row.panel.x, row.panel.y])]));
+        const start = await rows();
+        const blue = await tab.evaluate(() => window.placementRows[0].parts[0].contents[0].id);
+        await layer(blue).click();
+        await idle(0, blue);
+        const x = tab.locator(".coordinates input").first();
+        await x.fill("590");
+        await x.press("Enter");
+        await idle(1, blue);
+        const moved = [["Level Frame", [["Blue", 590, 30]]], start[1]];
+        assert.deepEqual(await rows(), moved, engine + " move past the section edge keeps the subtree");
+        await tab.mouse.click(...await point(400, 400));
+        await idle(1, "");
+        await tab.mouse.click(...await point(665, 120));
+        await idle(1, blue);
+        await action("undo");
+        await idle(2, blue);
+        assert.deepEqual(await rows(), start, engine + " undo restores the layer inside the section");
+        return;
+      }
       const tree = () => tab.evaluate(() => window.placementRows[0].parts[0]);
       const frame = await tree();
       const ids = frame.contents.map(row => row.id);
@@ -31510,6 +31533,7 @@ async function transformedPlacement(browser, engine) {
       await profile.close();
     }
   };
+  await route("edge");
   await route("single");
   const canvas = await route("canvas");
   assert.deepEqual(await route("layers"), canvas, engine + " Layers placement equals canvas");

@@ -1875,7 +1875,8 @@ async function checkNestedPlacement(current, intent) {
     if (result.reason) throw Error(result.reason);
     if (!result.revision) return;
     const leading = graph.getNode(current.rows[0]?.id);
-    if (leading && roots.has(leading.id)) {
+    // Section hit testing does not need a frame to contain its layers.
+    if (leading && leading.type !== "SECTION" && roots.has(leading.id)) {
       const next = preview.getNode(leading.id);
       for (const child of graph.getChildren(leading.id)) {
         if (!child.clipsContent && containedFrame(graph, child, 2, leading, child.x, child.y) &&

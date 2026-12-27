@@ -623,6 +623,21 @@ for (const [name, x, y, width, height, [r, g, b]] of [
 }
 await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-placement.fig",
   (await figFormat.writeDocument(graph)).data);
+const edge = new SceneGraph(), edgePage = edge.getPages()[0].id;
+const edgeSection = edge.createNode("SECTION", edgePage, { name: "Edge Section", x: 40, y: 50,
+  width: 600, height: 420 }).id;
+for (const [name, child, props] of [
+  ["Level Frame", "Blue", { x: 20, y: 20, width: 440, height: 100, clipsContent: false,
+    fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true }] }],
+  ["Turned Frame", "Green", { x: 200, y: 220, width: 140, height: 100, rotation: 90, fills: [] }],
+]) {
+  const frame = edge.createNode("FRAME", edgeSection, { name, ...props }).id;
+  const [r, g, b] = rects[child === "Blue" ? 0 : 1][5];
+  edge.createNode("RECTANGLE", frame, { name: child, x: 40, y: 30, width: 50, height: 40,
+    fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+}
+await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-edge.fig",
+  (await figFormat.writeDocument(edge)).data);
 """], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_CAPTURE": str(capture)})
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
             else "--paint-content-redraw" if content_redraw
