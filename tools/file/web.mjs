@@ -20673,7 +20673,7 @@ async function fontNoticeParents(browser, engine) {
     await tab.keyboard.press("Shift+Enter");
     await expect("Board");
     await tab.keyboard.press("Escape");
-    await selected.waitFor({ state: "hidden" });
+    await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
     await clickMono();
     await expect("Board");
     console.log(engine, "font notice selected Mono, Card, Board without changing the document or pointer hits");
