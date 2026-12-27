@@ -14,12 +14,12 @@ import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 import {
-  componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase,
+  boundTextCase, componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase,
   nestedExposureCase, propertyRenameDeleteArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
 } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
 import { specArchiveCase, specExchangeCase, specParityCase, specRefusalCase } from "./specs.mjs";
-import { motionArchiveCase, motionCases } from "./motion.mjs";
+import { motionArchiveCase, motionCases, motionVariantsArchiveCase } from "./motion.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -4325,7 +4325,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 153 : 142;
+const expected = typeof WorkerGlobalScope === "undefined" ? 159 : 146;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
@@ -4339,10 +4339,14 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("spec rebuild preserves imported FIG provenance and exports Markdown, DESIGN.md, and bundles");
   await motionArchiveCase(equal, ids);
   passed.push("motion samples survive FIG save and reopen");
+  await motionVariantsArchiveCase(equal, ids);
+  passed.push("held presets and stroke trims survive FIG save and reopen");
   await visibilityArchiveCase(equal, ids, send);
   passed.push("Boolean visibility definitions, bindings and overrides survive FIG reopen");
   await textPropertyArchiveCase(equal, ids, send);
   passed.push("Text property definitions, bindings and overrides survive FIG reopen");
+  await boundTextCase(equal, ids, send, true);
+  passed.push("Direct bound-text edits survive FIG reopen");
   await propertyRenameDeleteArchiveCase(equal, ids, send);
   passed.push("Component property rename and delete survive FIG reopen");
   await nestedExposureCase(equal, ids, send, true);
@@ -4350,4 +4354,4 @@ if (typeof WorkerGlobalScope === "undefined") {
 }
 if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
-else console.log("Bun", passed);
+else console.log("Bun", { passed: passed.length }, passed);
