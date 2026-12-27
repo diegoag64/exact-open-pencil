@@ -492,7 +492,10 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       row.paddingRight = n.paddingRight;
       row.paddingBottom = n.paddingBottom;
       row.paddingLeft = n.paddingLeft;
-      if (n.layoutMode !== "GRID") {
+      if (n.layoutMode === "GRID") {
+        row.gridColumnGap = n.gridColumnGap;
+        row.gridRowGap = n.gridRowGap;
+      } else {
         row.itemSpacing = n.itemSpacing;
         row.primaryAxisAlign = n.primaryAxisAlign;
         row.counterAxisAlign = n.counterAxisAlign;
