@@ -1,6 +1,7 @@
 // Shared styles for the document session. Applying and detaching follow the
 // reference editor's style picker. Creating, updating and removing go through
 // pinned Core's plugin API.
+import { getNodeEditCapability } from "@open-pencil/core";
 import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { createDefaultSourceMetadata } from "@open-pencil/scene-graph/node-defaults";
@@ -12,7 +13,7 @@ import { shaderOfEffect, shaderOfPaint } from "@open-pencil/scene-graph/shaders"
 import { isEqual } from "es-toolkit/predicate";
 import { bindingVariableError, onPage, textBindingType, writeProperties } from "./variables.mjs";
 
-export const styleEdits = new Set(["styleCreate", "styleUpdate", "styleApply", "styleBinding", "styleRemove"]);
+export const styleEdits = new Set(["styleCreate", "styleUpdate", "styleApply", "styleApplyRange", "styleBinding", "styleRemove"]);
 
 const framed = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 const supports = {
@@ -140,6 +141,14 @@ export function styleError(graph, intent, onPage) {
   if (!onPage(id)) return "unknown-layer";
   if (!Object.hasOwn(supports, styleKind)) return "invalid";
   const node = graph.getNode(id);
+  if (kind === "styleApplyRange") {
+    const { start, end } = intent;
+    if (node.type !== "TEXT" || node.textPathData || (styleKind !== "text" && styleKind !== "fill") ||
+        !Number.isInteger(start) || !Number.isInteger(end) ||
+        start < 0 || start >= end || end > node.text.length) return "invalid";
+    const { reason } = getNodeEditCapability(graph, id);
+    if (reason) return reason;
+  }
   if (!supports[styleKind](node)) return "unknown-field";
   // A layer lets go of its style even after the style is gone.
   if (styleId === null) return null;
@@ -206,6 +215,16 @@ export function editStyle(editor, history, page, intent) {
   if (kind === "styleApply") {
     const verb = styleId === null ? "Detach" : "Apply";
     editor.updateNodeWithUndo(id, applyPatch(graph, intent), `${verb} ${intent.styleKind} style`);
+    return;
+  }
+  if (kind === "styleApplyRange") {
+    const { start, end, styleKind } = intent;
+    const label = `${styleId === null ? "Detach" : "Apply"} ${styleKind} style to range`;
+    writeProperties(editor, page, label, figma => {
+      const text = figma.getNodeById(id);
+      if (styleKind === "text") text.setRangeTextStyleId(start, end, styleId ?? "");
+      else text.setRangeFillStyleId(start, end, styleId ?? "");
+    });
     return;
   }
   if (kind === "styleUpdate") {

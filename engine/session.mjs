@@ -30,7 +30,7 @@ import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pen
 import { motionTimeline } from "@open-pencil/scene-graph/motion";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
-import { slotScope } from "@open-pencil/scene-graph/slots";
+import { slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
@@ -727,6 +727,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
+    if (slotOwner(graph, node)?.parentId === page &&
+      !graph.closest(id, layer => layer.internalOnly)) return true;
     if (editableLabel(node, page, graph)) return true;
     if (["GROUP", "VECTOR", "TEXT"].includes(node.type) && !node.isMask && vectorArtworkParent(page, node)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
@@ -1072,6 +1074,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "variantValueRename":
       case "variantValueRemove":
       case "variantValueSet":
+      case "slotCreate":
+      case "slotUpdate":
+      case "slotRemove":
         try {
           return componentError(graph, page, intent, selection);
         } catch {
@@ -1088,6 +1093,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
+      case "styleApplyRange":
       case "styleBinding":
       case "styleRemove":
         return styleError(graph, intent, target => onPage(graph, page, target));
@@ -1454,7 +1460,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
     const importsTokens = kind === "designTokensImport";
     const mayReshapePath = kind === "variableValue" || kind === "variableMode" || importsTokens;
-    if (kind === "styleBinding" || kind === "styleRemove" || kind === "componentPropertyDelete" || mayReshapePath) {
+    if (kind === "styleBinding" || kind === "styleRemove" || kind === "componentPropertyDelete" || kind === "slotRemove" || mayReshapePath) {
       try {
         let populated = populateAllFigPages(graph);
         if (kind === "styleRemove") {
@@ -1718,6 +1724,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
+      case "styleApplyRange":
       case "styleBinding":
       case "styleRemove":
         created = editStyle(editor, history, page, intent);
@@ -1761,7 +1768,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       emptied = removed;
       updateRevision(view, previous, kind === "undo" || kind === "redo" ? null : oldest);
     }
-    const creation = kind === "variableCollectionAdd"
+    const creation = kind === "slotCreate" ? created : kind === "variableCollectionAdd"
       ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId }
       : kind === "componentPropertyExpose" || kind === "variantPropertyAdd" ? { propertyId: created } : { created };
     journal.push({ view: view.token, intent, ...creation,
@@ -1942,13 +1949,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
       },
       snapshot: () => (!active() ? refuse("detached") : specWork ? refuse("spec-busy") : snapshot(view)),
-      async exportCurrent(expectedTarget) {
+      async exportCurrent(expectedTarget, format) {
         if (!active()) throw Error("detached");
         return readDocumentState(async () => {
           const { target, settings } = exportSettings(view);
           if (expectedTarget !== undefined && !isEqual(target, expectedTarget)) throw Error("stale");
+          if (format !== undefined && (format !== "SVG" || target.scope !== "selection" || target.nodeIds.length !== 1))
+            throw Error("SVG export requires one selected layer");
           const at = { revision, visit: view.visit };
-          const file = await exportAssets(graph, target, settings);
+          const file = await exportAssets(graph, target, format === "SVG" ? [{ format: "svg" }] : settings);
           if (active() && at.revision === revision && at.visit === view.visit &&
               isEqual(target, exportSettings(view).target)) {
             view.exportResult = { ...at, target, warnings: structuredClone(file.warnings) };
@@ -2133,7 +2142,9 @@ function* replaySteps(session, log, graph) {
     if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
     if (boardEdits.has(intent.kind)) return remapBoard(intent, ids);
     if (asyncSpecEdits.has(intent.kind)) return remapSpec(intent, ids);
-    if (intent.kind === "select" || (intent.kind === "setShaderPaint" && intent.ids !== undefined))
+    if (intent.kind === "select")
+      return { ...intent, ids: intent.ids.map(id => ids.get(id) ?? id) };
+    if (intent.kind === "setShaderPaint" && intent.ids !== undefined)
       return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     if (intent.kind === "exportSetting") {
       const { target } = intent;
