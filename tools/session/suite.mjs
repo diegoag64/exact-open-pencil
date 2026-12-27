@@ -1620,6 +1620,49 @@ test("paint.shader.stroke-weight", () => {
   }
 });
 
+test("paint.shader.previous-paint", () => {
+  const graph = new SceneGraph();
+  const page = graph.getPages()[0];
+  const red = { r: 1, g: 0, b: 0, a: 1 };
+  const blue = { r: 0, g: 0, b: 1, a: 1 };
+  const green = { r: 0, g: 1, b: 0, a: 1 };
+  const solid = { type: "SOLID", color: red, opacity: 1, visible: true };
+  const gradient = {
+    type: "GRADIENT_LINEAR", color: blue, opacity: 1, visible: true,
+    gradientStops: [{ position: 0, color: blue }, { position: 1, color: green }],
+    gradientTransform: { m00: 0, m01: 1, m02: 0, m10: -1, m11: 0, m12: 1 },
+  };
+  const cards = [solid, gradient].map(fill =>
+    graph.createNode("RECTANGLE", page.id, { fills: [fill] }).id);
+  const doc = bindDocument("shader-previous-paint", graph);
+  try {
+    const view = doc.attach("canvas");
+    const fills = () => cards.map(id => {
+      const node = graph.getNode(id);
+      const [paint] = node.fills;
+      return { paint, preset: shaderOfPaint(node, paint)?.preset ?? null };
+    });
+    const before = fills();
+    const aurora = { components: [{ type: "Aurora" }] };
+    const swirl = { components: [{ type: "Swirl" }] };
+    const set = preset => send(view, { kind: "setShaderPaint", ids: cards, list: "fills", index: 0, preset });
+    set(aurora);
+    const applied = fills();
+    equal(applied.map(({ paint, preset }) => [paint.type, preset]), [["IMAGE", aurora], ["IMAGE", aurora]]);
+    equal(applied.map(({ paint }) => paint.color), [red, blue]);
+    equal([applied[1].paint.gradientStops, applied[1].paint.gradientTransform],
+      [gradient.gradientStops, gradient.gradientTransform]);
+    set(swirl);
+    equal(fills(), applied.map(({ paint }) => ({ paint, preset: swirl })));
+    send(view, undo);
+    equal(fills(), applied);
+    send(view, undo);
+    equal(fills(), before);
+  } finally {
+    doc.close();
+  }
+});
+
 test("paint.shader.effect-undo", () => {
   const graph = new SceneGraph();
   const shadow = { type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 1 },
@@ -3539,6 +3582,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 100) throw Error(`incomplete session suite: ${passed.length} of 100`);
+if (passed.length !== 101) throw Error(`incomplete session suite: ${passed.length} of 101`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
