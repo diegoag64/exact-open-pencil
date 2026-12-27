@@ -248,6 +248,16 @@ assertCardStructure(workspaceSVG);
 assert.deepEqual(workspacePackage.warnings, result.warnings);
 assert.deepEqual(workspacePackage.warningSummary, [{ fileName: "Export proof.svg", layers: ["Export proof"] }]);
 assert.deepEqual(view.snapshot().exportSettings.warnings, workspacePackage.warnings);
+const beforeOneOff = view.snapshot();
+const oneOff = await view.exportCurrent(cardTarget, "SVG");
+assert.equal(oneOff.fileName, "Export proof.svg");
+assert.equal(oneOff.mimeType, "image/svg+xml");
+assertCardStructure(oneOff);
+assert.deepEqual(oneOff.warningSummary, workspacePackage.warningSummary);
+const afterOneOff = view.snapshot();
+for (const key of ["revision", "dirty", "undo", "redo", "exportSettings"])
+  assert.deepEqual(afterOneOff[key], beforeOneOff[key], key);
+await assert.rejects(view.exportCurrent({ scope: "selection", nodeIds: [first.id] }, "SVG"), /stale/);
 assert.equal(edit("remove", { index }).exportSettings.settings.length, index);
 assert.deepEqual(view.snapshot().exportSettings.warnings, []);
 assert.equal(apply({ kind: "undo" }).exportSettings.settings[index].format, "svg");
@@ -259,6 +269,7 @@ const reopenedCard = reopenedExport.getChildren(reopenedPage.id).find(node => no
 assert.equal(projectExportSettings(reopenedExport, reopenedPage.id).settings[0].format, "svg");
 assert.equal(projectExportSettings(reopenedExport, reopenedPage.id, [reopenedCard.id]).settings[index].format, "svg");
 assert.equal(apply({ kind: "select", ids: [] }).exportSettings.target.scope, "page");
+await assert.rejects(view.exportCurrent(view.snapshot().exportSettings.target, "SVG"), /one selected layer/);
 assert.equal(apply(add).reason, "stale");
 assert.equal(apply({ kind: "page", id: second.id }).exportSettings.settings.length, 0);
 await assert.rejects(view.exportCurrent(), /No supported export setting/);
