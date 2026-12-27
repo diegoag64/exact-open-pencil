@@ -62,7 +62,7 @@ import { keepFonts } from "./kept-fonts.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLayer } from "./session.mjs";
+import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLayer, selectionTranslation } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
@@ -2686,20 +2686,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     intent = { ...intent, revision: discoveredLibraries.get(`${intent.libraryId}\0${intent.revisionId}`) ?? null };
   }
   if (intent.kind === "translateSelection") {
-    const { ids, dx, dy, gesture } = intent;
-    const nudge = Object.hasOwn(intent, "gesture");
-    if (nudge && (typeof gesture !== "string" || !gesture.length)) throw Error("Invalid selection move");
-    const movable = current.selection.filter(id => nudge
-      ? canNudge(graph.getNode(id), current.page) : !graph.getNode(id)?.locked);
-    if (!Array.isArray(ids) || !ids.length || ids.length !== movable.length ||
-        !ids.every((id, i) => id === movable[i]) || !Number.isFinite(dx) || !Number.isFinite(dy))
-      throw Error("Invalid selection move");
-    const items = ids.map(id => {
-      const node = graph.getNode(id);
-      if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
-      return { kind: "move", id, x: node.x + dx, y: node.y + dy };
-    });
-    intent = { kind: "batch", items, ...(nudge && { gesture }) };
+    intent = selectionTranslation(graph, current, intent, canNudge, movableLayer);
   }
   const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
   const layoutRoot = !layoutTarget ? null : intent.kind === "layout" && intent.field === "childOrder"

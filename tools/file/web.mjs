@@ -30631,6 +30631,147 @@ async function mixedPosition(browser, engine) {
   }
 }
 
+async function equivalentPlacement(browser, engine) {
+  const negative = process.env.PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE === "1";
+  const route = async method => {
+    const profile = await browser.browserType().launchPersistentContext("", {
+      locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+    });
+    try {
+      await profile.addInitScript(() => {
+        window.Worker = class extends Worker {
+          constructor(...args) {
+            super(...args);
+            this.addEventListener("message", ({ data }) => {
+              if (data.result?.rows) window.placementRows = data.result.rows;
+            });
+          }
+        };
+      });
+      await profile.route("**/*", localOnly);
+      const tab = profile.pages()[0] ?? await profile.newPage();
+      tab.setDefaultTimeout(8000);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      const action = id => tab.getByTestId(id).click();
+      await action("welcome-skip");
+      const open = tab.waitForEvent("filechooser");
+      await action("home-open");
+      await (await open).setFiles(capture + "/placement.fig");
+      const board = tab.locator("[data-revision][aria-busy]");
+      const selection = (...ids) => ids.join(",");
+      const idle = (revision, selected) => board.and(tab.locator(
+        `[data-revision="${revision}"][aria-busy="false"][data-selection="${selected}"]`)).waitFor();
+      const rows = () => tab.evaluate(() => window.placementRows);
+      const canvas = tab.getByLabel("Drawing");
+      const field = tab.locator(".coordinates input").nth(1);
+      const layer = id => tab.locator(`button[data-layer="${id}"]`);
+      const buttons = tab.locator("button[data-layer]");
+      const point = (x, y) => canvas.evaluate((c, [x, y]) => {
+        const p = c.getContext("2d").getTransform().transformPoint({ x, y });
+        const rect = c.getBoundingClientRect();
+        return [rect.left + p.x / devicePixelRatio, rect.top + p.y / devicePixelRatio];
+      }, [x, y]);
+      const guide = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { x, y } = ctx.getTransform().transformPoint({ x: 205, y: 170 });
+        const pixels = ctx.getImageData(Math.floor(x), Math.floor(y) - 2, 18, 5).data;
+        for (let i = 0; i < pixels.length; i += 4)
+          if (pixels[i] > 230 && pixels[i + 1] < 30 && pixels[i + 2] > 120 && pixels[i + 2] < 165 &&
+              pixels[i + 3] > 40) return true;
+        return false;
+      });
+      await idle(0, "");
+      const ids = (await rows()).map(row => row.id);
+      const [blue, green, target] = ids, selected = selection(blue, green);
+      const check = async (revision, chosen, y, history) => {
+        await idle(revision, chosen);
+        const boxes = (await rows()).map(({ id, name, x, y, width, height }) => [id, name, x, y, width, height]);
+        const order = await buttons.evaluateAll(nodes => nodes.map(node => [node.dataset.layer, node.dataset.depth]));
+        const pressed = await buttons.evaluateAll(nodes => nodes.filter(node => node.getAttribute("aria-pressed") === "true")
+          .map(node => node.dataset.layer));
+        const steps = await board.evaluate(node => [!!node.dataset.undo, !!node.dataset.redo]);
+        assert.deepEqual(boxes, [[blue, "Blue", 120, y, 66, 67], [green, "Green", 260, y, 114, 73],
+          [target, "Snap Target", 430, 170, 90, 95]], engine + " " + method + " exact bounds and sibling order");
+        assert.deepEqual(order, ids.map(id => [id, "0"]), engine + " Layers order");
+        assert.deepEqual(pressed, ids.filter(id => chosen.split(",").includes(id)), engine + " Layers selection");
+        assert.equal(await board.getAttribute("data-children"), ids.join(","));
+        assert.deepEqual(steps, history, engine + " " + method + " history boundary");
+        return { boxes, order, selection: await board.getAttribute("data-selection"), steps };
+      };
+      const empty = [false, false], done = [true, false];
+      await check(0, "", 150, empty);
+      let revision = 1;
+      if (method === "layers") {
+        await layer(blue).click();
+        await check(0, blue, 150, empty);
+        await layer(green).click({ modifiers: ["Meta"] });
+        await check(0, selected, 150, empty);
+        await layer(green).click({ modifiers: ["Meta"] });
+        await check(0, blue, 150, empty);
+        await layer(blue).dispatchEvent("click", { ctrlKey: true });
+        await check(0, "", 150, empty);
+        await layer(blue).click();
+        await check(0, blue, 150, empty);
+        await layer(target).click({ modifiers: ["Shift"] });
+        await check(0, selection(...ids), 150, empty);
+        await layer(green).click({ modifiers: ["Shift"] });
+        await check(0, selected, 150, empty);
+        await tab.mouse.click(...await point(148, 180));
+        await check(0, selected, 150, empty);
+        await tab.keyboard.press("Shift+ArrowDown");
+        await tab.keyboard.press("Shift+ArrowDown");
+        revision = 2;
+      } else {
+        await tab.mouse.click(...await point(148, 180));
+        await idle(0, blue);
+        await tab.keyboard.down("Shift");
+        await tab.mouse.click(...await point(302, 180));
+        await tab.keyboard.up("Shift");
+        await check(0, selected, 150, empty);
+        if (method === "canvas") {
+          assert.equal(await guide(), false, engine + " no snap line before dragging");
+          await tab.mouse.move(...await point(148, 180));
+          await tab.mouse.down();
+          await tab.mouse.move(...await point(148, 198));
+          assert.equal(await guide(), true, engine + " live magenta snap line at Y 170");
+          await check(0, selected, 150, empty);
+          await tab.mouse.up();
+          await idle(1, selected);
+          assert.equal(await guide(), false, engine + " no snap line after release");
+        } else {
+          assert.equal(await field.inputValue(), "150", engine + " shared Properties Y");
+          await field.fill("170");
+          await field.press("Enter");
+        }
+      }
+      const settled = await check(revision, selected, negative ? 171 : 170, done);
+      await action("undo");
+      const undone = await check(revision + 1, selected, 150, [false, true]);
+      await action("redo");
+      const redone = await check(revision + 2, selected, 170, done);
+      assert.deepEqual(redone, settled, engine + " " + method + " redo restores the exact result");
+      if (method === "layers" && engine === "chromium" && process.env.PENCIL_EQUIVALENT_PLACEMENT_PNG)
+        await tab.screenshot({ path: process.env.PENCIL_EQUIVALENT_PLACEMENT_PNG });
+      await action("save");
+      await board.and(tab.locator(`[data-saved="${revision + 2}"]`)).waitFor();
+      const download = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      const copy = `${capture}/${engine}-placement-${method}.fig`;
+      await (await download).saveAs(copy);
+      await tab.locator("#open-fig-file").setInputFiles(copy);
+      const reopened = await check(0, "", 170, empty);
+      return { settled, undone, redone, reopened };
+    } finally {
+      await profile.close();
+    }
+  };
+  const canvas = await route("canvas");
+  assert.deepEqual(await route("layers"), canvas, engine + " Layers placement equals canvas");
+  assert.deepEqual(await route("properties"), canvas, engine + " Properties placement equals canvas");
+  console.log("Passed equivalent canvas, Layers and Properties placement, snap line preview, one-step undo/redo and FIG reopen",
+    engine, browser.version());
+}
+
 async function sectionCollapse(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
@@ -30815,6 +30956,8 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (copyStaleOnly) await paintCopyStale(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
+        else if (authoringOnly && (process.env.PENCIL_EQUIVALENT_PLACEMENT === "1" ||
+            process.env.PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE === "1")) await equivalentPlacement(client, engine);
         else if (authoringOnly && process.env.PENCIL_MIXED_POSITION === "1") await mixedPosition(client, engine);
         else if (authoringOnly && process.env.PENCIL_SECTION_COLLAPSE === "1") await sectionCollapse(client, engine);
         else if (authoringOnly) {
@@ -30836,6 +30979,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
           if (!nudgeOnly && process.env.PENCIL_SHIFT_RESIZE !== "1" && process.env.PENCIL_ALT_DUPLICATE !== "1") {
             await sectionCollapse(client, engine);
             await mixedPosition(client, engine);
+            await equivalentPlacement(client, engine);
           }
         }
         else await viewportTests(client, engine);

@@ -18,7 +18,7 @@
 
 ## Verification
 
-3. Replay a nested frame move, parent reversal, Shift resize, Alt duplicate, repeated nudge, section collapse and a mixed selection numeric edit. Compare bounds, tree order, snap lines, selection and undo depth. Reject a cycle and locked edit without a delta.
+3. Replay a nested frame move, parent reversal, Shift resize, Alt duplicate, repeated nudge, section collapse, a mixed selection numeric edit and equivalent multi-layer placement. Compare bounds, tree order, snap lines, selection and undo depth. Reject a cycle and locked edit without a delta.
 
 ## Proof
 
@@ -56,7 +56,9 @@
 
 **Step 17:** [Mixed-selection X/Y edits](../evidence/0204.md#edit-mixed-selection-positions) passed in the session suite and scoped Chromium and WebKit replays. Enter and blur set an absolute panel coordinate on eligible unlocked layers in one undo step. Escape, invalid input and locked-only edits leave no document delta. Selection, layer order and FIG reopen preserve the expected result.
 
-Next, compare an equivalent multi-layer placement through canvas, Layers and Properties from the same fixture, including snap lines and history. The full authoring property remains unmeasured.
+**Step 18:** [Equivalent multi-layer placement](../evidence/0204.md#compare-equivalent-multi-layer-placement) passed in the session suite and scoped Chromium and WebKit replays. A canvas drag with an object snap, a Layers selection followed by coalesced keyboard nudges, and a shared Properties Y edit settle at the same exact bounds and preserve selection and order. Each route takes one undo step; FIG Save Copy and reopen retain the settled bounds and order.
+
+Next, compare equivalent placement of nested siblings, where the canvas uses world coordinates and Properties uses parent-local coordinates. The full authoring property remains unmeasured.
 
 On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
 

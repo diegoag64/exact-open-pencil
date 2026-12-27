@@ -7,7 +7,7 @@ import { sharedStyleDetachPatch, sharedStylePatch } from "@open-pencil/scene-gra
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { createShaderPaint, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
-import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
+import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay, selectionTranslation } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
 import { receive } from "../../engine/projection.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
@@ -386,6 +386,49 @@ test("absolute selection position is one step and skips locked layers", () => {
   send(view, redo);
   check(mixed, 3, [[0, 14], [0, 14], [48, 20]]);
   doc.close();
+});
+
+test("canvas translation, keyboard placement and Properties position have equivalent history", () => {
+  const placement = route => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const add = (x, y) => graph.createNode("RECTANGLE", page.id, { x, y, width: 50, height: 40 }).id;
+    const a = add(120, 150), b = add(260, 150), target = add(430, 170);
+    const selected = [a, b];
+    const doc = bindDocument("placement", graph);
+    const view = doc.attach("canvas");
+    const project = () => {
+      const { rows, selection, undo, redo } = view.snapshot();
+      return { boxes: rows.map(({ id, parentId, x, y, width, height }) => [id, parentId, x, y, width, height]),
+        selection, history: [!!undo, !!redo] };
+    };
+    const movable = node => node?.type === "RECTANGLE";
+    const translate = (dy, gesture) => send(view, selectionTranslation(graph, view.snapshot(),
+      { kind: "translateSelection", ids: selected, dx: 0, dy, ...(gesture && { gesture }) },
+      node => movable(node) && !node.locked, movable));
+    send(view, select(...selected));
+    const boxes = y => [[a, page.id, 120, y, 50, 40], [b, page.id, 260, y, 50, 40],
+      [target, page.id, 430, 170, 50, 40]];
+    equal(project(), { boxes: boxes(150), selection: selected, history: [false, false] });
+    if (route === "canvas") translate(20);
+    else if (route === "layers") {
+      translate(10, "placement");
+      translate(10, "placement");
+    } else send(view, { kind: "positionSelection", ids: selected, axis: "y", value: 170 });
+    const settled = project();
+    equal(settled, { boxes: boxes(170), selection: selected, history: [true, false] });
+    send(view, undo);
+    const undone = project();
+    equal(undone, { boxes: boxes(150), selection: selected, history: [false, true] });
+    send(view, redo);
+    const redone = project();
+    equal(redone, settled);
+    doc.close();
+    return [settled, undone, redone];
+  };
+  const canvas = placement("canvas");
+  equal(placement("layers"), canvas);
+  equal(placement("properties"), canvas);
 });
 
 test("locked nudge batches do not change the graph and an opposite nudge drops the history step", () => {
@@ -4449,7 +4492,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 122 : 121;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 123 : 122;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -4460,7 +4503,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 165 : 151;
+const expected = typeof WorkerGlobalScope === "undefined" ? 166 : 152;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
