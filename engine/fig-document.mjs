@@ -441,9 +441,10 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (sectionDepth && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
     if (!row.nested && frameTypes.has(n.type) &&
-        (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL")) {
+        (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL" || n.layoutMode === "GRID")) {
       row.layoutMode = n.layoutMode;
-      row.itemSpacing = n.itemSpacing;
+      row.paddingTop = n.paddingTop;
+      if (n.layoutMode !== "GRID") row.itemSpacing = n.itemSpacing;
     }
     // Frame padding uses rectangular hits even outside a painted corner.
     // Keep the drawing path separate from rectangle hit geometry.
