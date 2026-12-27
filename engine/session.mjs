@@ -35,6 +35,7 @@ import {
   componentEdits, componentError, editComponent, editLibrary, libraryEdits, libraryIntent, planLibraryEdit,
   remapComponent, unchangedComponent,
 } from "./components.mjs";
+import { boardEdits, boardError, editBoard, remapBoard, trackConnectorRouting } from "./boards.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController } from "./vector.mjs";
@@ -185,7 +186,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -587,6 +588,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
+  let flushConnectors = trackConnectorRouting(editor);
   let vector = createVectorController(editor);
   const firstPage = editor.state.currentPageId;
   let history = editor.undo;
@@ -689,6 +691,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   function metadata(view) {
     return {
       ...header(),
+      documentKind: graph.documentKind,
       page: view.page,
       guides: structuredClone(graph.getNode(view.page).guides),
       visit: view.visit,
@@ -949,6 +952,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "redo":
         return history.canRedo ? null : "empty-history";
       default:
+        if (boardEdits.has(kind)) return boardError(graph, page, intent, selection);
         return collectionEdits.has(kind) ? collectionError(graph, intent) : "invalid";
     }
   }
@@ -1065,6 +1069,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
 
   function updateRevision(view, previous, oldest) {
     editor.flushComponentSync();
+    flushConnectors();
     if (oldest && history.stacks.undo.length > 1 && !history.stacks.undo.includes(oldest))
       floor = oldest.id;
     revision++;
@@ -1459,6 +1464,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       default:
         if (componentEdits.has(kind)) created = editComponent(editor, page, intent);
         else if (library) editLibrary(editor, intent, library);
+        else if (boardEdits.has(kind)) created = editBoard(editor, page, intent, view.selection);
         else if (collectionEdits.has(kind)) created = editCollection(editor, intent);
     }
     view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
@@ -1739,7 +1745,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       journal.length = 0;
       editor.dispose();
       editor.releaseGraphResources();
-      graph = editor = vector = history = delta = saving = null;
+      graph = editor = flushConnectors = vector = history = delta = saving = null;
     },
   };
 }
@@ -1754,6 +1760,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
     views = new Map();
   function remap(intent, handle) {
     if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
+    if (boardEdits.has(intent.kind)) return remapBoard(intent, ids);
     if (intent.kind === "select" || (intent.kind === "setShaderPaint" && intent.ids !== undefined))
       return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     if (intent.kind === "exportSetting") {
