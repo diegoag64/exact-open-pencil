@@ -3720,10 +3720,13 @@ class Workspace {
     const fields = [...form.querySelectorAll("input")];
     const [apply, cancel] = form.querySelectorAll("button");
     const cropValue = () => {
-      if (!this.imageCropChoice || fields.some(field => !field.validity.valid) ||
-          fields.every(field => field.valueAsNumber === Number(field.defaultValue))) return;
+      if (!this.imageCropChoice || fields.some(field => !field.validity.valid)) return;
+      const unchanged = fields.map(field => field.valueAsNumber === Number(field.defaultValue));
+      if (unchanged.every(Boolean)) return;
       const [left, top, wide, high] = fields.map(field => field.valueAsNumber);
-      if (left + wide > 100 || top + high > 100) return;
+      const figEdgeTolerance = 100 * 2 ** -24;
+      if (left + wide > 100 + (unchanged[0] && unchanged[2] ? figEdgeTolerance : 0) ||
+          top + high > 100 + (unchanged[1] && unchanged[3] ? figEdgeTolerance : 0)) return;
       const x = left / 100, y = top / 100;
       const width = Math.min(wide / 100, 1 - x), height = Math.min(high / 100, 1 - y);
       if (Math.fround(width) > 0 && Math.fround(height) > 0) return { x, y, width, height };

@@ -258,8 +258,33 @@ try {
     await page.keyboard.press(mod + "+Shift+z");
     assert.equal((await snapshot(5)).undo, "Crop image");
     assert.deepEqual(await pixelCounts(), rightOnly);
+
+    await crop.click();
+    await left.fill("20");
+    await width.fill("80");
+    await apply.click();
+    await snapshot(6);
+    await page.getByTestId("save").click();
+    await expect(board).toHaveAttribute("data-saved", "6");
+    const pending = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Download FIG" }).click();
+    const bytes = await readFile(await (await pending).path());
+    const name = "Edge crop.fig";
+    assert.equal((await drop([{ name, bytes: bytes.toString("base64") }])).accepted, true);
+    await page.locator("#workspace-tabs").getByRole("button", { name: /^Edge crop\.fig/ }).waitFor();
+    await snapshot(0);
+    const imageRow = page.locator("[data-layer]").filter({ hasText: "Probe.png" });
+    await select(await imageRow.getAttribute("data-layer"));
+    await crop.click();
+    assert.ok(Number(await left.inputValue()) + Number(await width.inputValue()) > 100,
+      "The FIG round trip must reproduce edge overflow");
+    const height = page.getByRole("spinbutton", { name: "Height (%)", exact: true });
+    await height.fill("90");
+    assert.equal(await apply.isEnabled(), true, "An unchanged FIG-rounded axis must not block a crop on the other axis");
+    await apply.click();
+    assert.equal((await snapshot(1)).undo, "Crop image");
     assert.deepEqual(errors, []);
-    console.log("PASS shipped Chromium canvas: crop pixels, invalid bounds, cancel, selection change and one-step undo/redo");
+    console.log("PASS shipped Chromium canvas: crop pixels, invalid bounds, cancel, selection change, one-step undo/redo and FIG round-trip edge");
   }
 
   async function verifyReplacement() {
