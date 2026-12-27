@@ -10,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableAliasLabels, variableBindingLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1388,6 +1388,11 @@ class Workspace {
             <button type="button" hidden disabled></button>
             <label hidden><span></span><select data-vertex disabled></select></label>
             <label hidden><span></span><input type="number" min="0" step="1" disabled></label>
+          </div>
+          <div class="variable-browser" hidden>
+            <label><span></span><input type="search" dir="auto" autocomplete="off" spellcheck="false"></label>
+            <label><span></span><select dir="auto"></select></label>
+            <small role="status"></small>
           </div>
           <div class="fields variable-values" hidden></div>
           <select class="variable-formula-menu" hidden></select>
@@ -2836,6 +2841,20 @@ class Workspace {
           Number.isFinite(value) && value >= 0 && value !== vertex.cornerRadius)
         this.command("setVertexCornerRadius", { vertexIndex, radius: value });
       this.inspectVector();
+    };
+    this.variableBrowser = this.find(".variable-browser");
+    this.variableSearch = this.variableBrowser.querySelector("input");
+    this.variablePicker = this.variableBrowser.querySelector("select");
+    this.variableSearch.oninput = ({ target }) => {
+      const tab = this.tabs.get(this.active);
+      if (!tab?.worker) return;
+      tab.variableQuery = target.value;
+      this.inspectVariableBrowser();
+    };
+    this.variablePicker.onchange = ({ target }) => {
+      const id = target.value || null;
+      if (this.editing) this.pendingEdits.push({ browseVariable: { id } });
+      else this.apply(null, { op: "browseVariable", id, revision: this.state.revision });
     };
     this.variableValueGroup = this.find(".variable-values");
     this.variableValueGroup.oninput = ({ target }) => {
@@ -5761,9 +5780,13 @@ class Workspace {
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
         const edit = this.pendingEdits.shift();
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, gridTrackCount, alignment, variableValue, detachAlias, nudge } = edit;
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, gridTrackCount, alignment, variableValue, detachAlias, browseVariable, nudge } = edit;
         if (nudge) {
           await this.applyNudge(edit);
+          continue;
+        }
+        if (browseVariable) {
+          await this.applyOnce(null, { op: "browseVariable", id: browseVariable.id, revision: this.state.revision });
           continue;
         }
         if (variableValue) {
@@ -5911,7 +5934,7 @@ class Workspace {
       const guides = from ? state.rows.find(row => row.id === from)?.guides : state.guides;
       const index = intent.kind === "moveGuide" && intent.from === from ? intent.index : guides.length - 1;
       tab.selectedGuide = { from, index, revision: state.revision };
-    } else if (!keepGuide && (intent || !["zoomPane", "zoomSelection"].includes(request?.op) || state.activePane !== this.state.activePane)) {
+    } else if (!keepGuide && (intent || !["zoomPane", "zoomSelection", "browseVariable"].includes(request?.op) || state.activePane !== this.state.activePane)) {
       delete tab.selectedGuide;
     }
     if (preview && preview === this.styleCommitPreview) {
@@ -6390,6 +6413,7 @@ class Workspace {
   }
   get inspectorInputs() {
     return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
+      this.variableSearch,
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
   }
@@ -6931,7 +6955,8 @@ class Workspace {
       this.vectorRadius.value = vertex?.cornerRadius ?? "";
   }
   variableValueIntent(id, modeId, readValue) {
-    const variable = this.state?.variableValues?.find(entry => entry.id === id);
+    const browsed = this.state?.browsedVariable;
+    const variable = browsed?.id === id ? browsed : this.state?.variableValues?.find(entry => entry.id === id);
     const mode = variable?.modes.find(entry => entry.id === modeId);
     if (!mode || variable.readOnly) return;
     const value = readValue ? readValue(variable, mode) : mode.alias?.detachValue;
@@ -6944,12 +6969,46 @@ class Workspace {
     if (this.editing) this.pendingEdits.push({ variableValue: intent, detachAlias: !readValue });
     else this.apply(intent);
   }
-  inspectVariableValues(row = this.selected()) {
+  inspectVariableBrowser() {
+    const [search, picker, layer, empty] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
+    const catalog = this.state?.variableCatalog ?? [];
+    this.variableBrowser.hidden = !catalog.length;
+    if (!catalog.length) return;
+    this.variableSearch.previousElementSibling.textContent = search;
+    this.variablePicker.previousElementSibling.textContent = picker;
+    const query = this.tabs.get(this.active)?.variableQuery ?? "";
+    if (this.variableSearch.value !== query) this.variableSearch.value = query;
+    const normalize = text => text.normalize().toLocaleLowerCase(this.language);
+    const term = normalize(query.trim());
+    const current = this.pendingEdits.findLast(edit => edit.browseVariable)?.browseVariable;
+    const selected = (current ? current.id : this.state.browsedVariable?.id) ?? "";
+    const options = [[layer, ""]];
+    let found = false;
+    for (const { id, name, collectionName } of catalog) {
+      const label = [collectionName, name].join(" / ");
+      const match = normalize(label).includes(term);
+      if (match) found = true;
+      if (match || id === selected) options.push([label, id]);
+    }
+    const status = found ? "" : empty;
+    if (this.variableBrowser.lastElementChild.textContent !== status)
+      this.variableBrowser.lastElementChild.textContent = status;
+    const key = JSON.stringify(options);
+    if (this.variablePicker.dataset.options !== key) {
+      this.variablePicker.dataset.options = key;
+      this.variablePicker.replaceChildren(...options.map(([label, id]) => new Option(label, id)));
+    }
+    this.variablePicker.value = selected;
+    this.variablePicker.disabled = this.busy && !this.editing;
+  }
+  inspectVariableValues() {
+    this.inspectVariableBrowser();
     const group = this.variableValueGroup;
     const [retarget, detach] = variableAliasLabels[this.language] ?? variableAliasLabels.en;
     const [formulaLabel, editFormula] = variableFormulaLabels[this.language] ?? variableFormulaLabels.en;
     const [, , unavailable] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
-    const choices = (row ? this.state?.variableValues ?? [] : []).flatMap(variable =>
+    const browsed = this.state?.browsedVariable;
+    const choices = (browsed ? [browsed] : this.state?.variableValues ?? []).flatMap(variable =>
       variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type, !!mode.alias]) })));
     group.hidden = !choices.length;
     if (group.children.length !== choices.length ||
@@ -7177,7 +7236,7 @@ class Workspace {
     this.inspectVariableModes(row);
     this.inspectVariableBindings(row);
     this.inspectVector();
-    this.inspectVariableValues(row);
+    this.inspectVariableValues();
     this.inspectSharedStyles(row);
     this.layoutWrap.hidden = row?.layoutWrap == null;
     this.layoutWrap.disabled = this.layoutWrap.hidden || (this.busy && !this.editing);

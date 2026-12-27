@@ -63,7 +63,7 @@ import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLaye
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
-import { layerVariableBindings, layerVariableValues } from "./variables.mjs";
+import { documentVariableCatalog, documentVariableValue, layerVariableBindings, layerVariableValues } from "./variables.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
@@ -412,6 +412,7 @@ function projectNestedInstances(node) {
 
 const discoveredLibraries = new Map();
 let lastPublication, documentName;
+let browsedVariableId = null;
 
 async function open({ name, data, recovered, documentKind = "design" }) {
   if (session || !/\.(fig|jam)$/i.test(name)) throw Error("Choose a .fig or .jam document");
@@ -950,7 +951,12 @@ async function projection(index = chapter, prepared) {
         effectiveModeId: graph.getNodeVariableModeId(single.id, id),
       })) : [];
     state.variableBindings = single ? layerVariableBindings(graph, single) : [];
-    state.variableValues = single ? layerVariableValues(graph, single) : [];
+    state.variableValues = single ? layerVariableValues(graph, single, state.variableBindings) : [];
+    state.variableCatalog = documentVariableCatalog(graph);
+    state.browsedVariable = browsedVariableId === null ? null :
+      state.variableValues.find(variable => variable.id === browsedVariableId) ??
+      documentVariableValue(graph, browsedVariableId) ?? null;
+    browsedVariableId = state.browsedVariable?.id ?? null;
     state.sharedStyles = single ? layerSharedStyles(graph, single) : [];
     state.drawFrames = drawFrames(state.page);
     if (state.selection.length === 1) {
@@ -2359,6 +2365,12 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "browseVariable") {
+    if (message.id !== null && !documentVariableCatalog(graph).some(variable => variable.id === message.id))
+      throw Error("unknown-variable");
+    browsedVariableId = message.id;
+    return projection();
+  }
   if (message.op === "export") return view.exportCurrent(message.target);
   if (message.op === "transfer") return transfer(message, current, nativeTransfer, rasterizer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
