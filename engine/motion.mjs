@@ -1,8 +1,10 @@
-import { animatedLayersAt, motionTimeline } from "@open-pencil/scene-graph/motion";
-import { layerAtRest, layerFrameAt, timedBuild } from "@open-pencil/scene-graph/slides";
-import { resolveMotion } from "@open-pencil/scene-graph/variables";
+import { timelinePosition } from "@open-pencil/core/present";
+import { animatedLayersAt, animatesUnder, motionTimeline } from "@open-pencil/scene-graph/motion";
+import { layerAtRest, layerFrameAt, resolveSlideTransition, slideBuild, timedBuild, transitionFrames } from "@open-pencil/scene-graph/slides";
+import { easingPosition, easingSeconds, resolveMotion } from "@open-pencil/scene-graph/variables";
 import { getTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { withMotionLayout } from "../node_modules/@open-pencil/core/dist/layout/motion.js";
+import { sampleDeckTransition } from "./presentation.mjs";
 
 // The animated fields for which Core lays a copy of the frame out again.
 const layoutFields = ["width", "height", "itemSpacing", "counterAxisSpacing", "paddingLeft", "paddingTop",
@@ -12,8 +14,13 @@ const layoutFields = ["width", "height", "itemSpacing", "counterAxisSpacing", "p
 // held to the timeline rather than looped, and the document is only read.
 export function sampleMotion(graph, page, frameId, time, resizesText) {
   const frame = graph.getNode(frameId);
-  if (frame?.parentId !== page) return { reason: "unknown-layer" };
+  if (!frame || frame.parentId !== page) return { reason: "unknown-layer" };
+  return sampleFrameMotion(graph, frame, time, resizesText);
+}
+
+export function sampleFrameMotion(graph, frame, time, resizesText) {
   if (!Number.isFinite(time)) return { reason: "invalid" };
+  const frameId = frame.id;
   const { duration } = motionTimeline(frame);
   const at = Math.min(Math.max(time, 0), duration);
   const animated = animatedLayersAt(graph, frameId, at);
@@ -47,4 +54,50 @@ export function sampleSlideBuild(graph, slideId, input) {
     return { id, ...frame };
   }));
   return { clicks, clickCount, time: at, layers };
+}
+
+export function resolvePresentationTransition(graph, slide) {
+  const transition = resolveSlideTransition(graph, slide);
+  return transition && { ...transition, seconds: easingSeconds(transition.easing, transition.duration) };
+}
+
+// At departure, elapsed is time since the outgoing slide appeared and played
+// counts settled build steps, including its automatic first step, if played.
+export function sampleSlideTransition(graph, page, fromSlideId, time, resizesText, options = {}) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) return { reason: "invalid" };
+  const { outgoingElapsed = 0, outgoingBuildPlayed, outgoingTimelineTime, outgoingTimelinePlaying = false } = options;
+  if (!Number.isFinite(outgoingElapsed) || outgoingElapsed < 0 ||
+      (outgoingTimelineTime !== undefined && (!Number.isFinite(outgoingTimelineTime) || outgoingTimelineTime < 0)) ||
+      typeof outgoingTimelinePlaying !== "boolean" ||
+      (outgoingBuildPlayed !== undefined && (!Number.isSafeInteger(outgoingBuildPlayed) || outgoingBuildPlayed < 0)))
+    return { reason: "invalid" };
+  const sample = sampleDeckTransition(graph, page, fromSlideId, time, {
+    resolve: slide => resolvePresentationTransition(graph, slide),
+    frames: ({ style, easing, duration }, at) => transitionFrames(style, easingPosition(easing, at, duration)),
+  });
+  if (sample.reason) return sample;
+  const outgoingBuild = slideBuild(graph, fromSlideId);
+  const played = outgoingBuildPlayed ?? outgoingBuild.length;
+  if (played > outgoingBuild.length) return { reason: "invalid" };
+  const motion = [], layers = [];
+  function addOverlays(id, build, played, elapsed, timelineTime) {
+    if (!Number.isFinite(elapsed)) return { reason: "invalid" };
+    if (animatesUnder(graph, id)) {
+      const frame = graph.getNode(id);
+      const timeline = motionTimeline(frame);
+      const at = timelineTime === undefined ? timelinePosition(timeline, elapsed) : outgoingTimelinePlaying
+        ? timelinePosition({ ...timeline, autoplay: true }, timelineTime + sample.time) : timelineTime;
+      const held = sampleFrameMotion(graph, frame, at, resizesText);
+      if (held.reason) return held;
+      for (const layer of held.layers) motion.push(layer);
+    }
+    for (const [index, step] of build.entries())
+      for (const { id, animation } of step.layers) layers.push({ id, ...layerAtRest(animation, index < played) });
+  }
+  if (sample.time < sample.duration) {
+    const outgoing = addOverlays(fromSlideId, outgoingBuild, played, outgoingElapsed + sample.time, outgoingTimelineTime);
+    if (outgoing) return outgoing;
+  }
+  const incoming = addOverlays(sample.toSlideId, slideBuild(graph, sample.toSlideId), 0, 0);
+  return incoming ?? { ...sample, motion, layers };
 }

@@ -1,4 +1,6 @@
 """Exercise LLP 0208 vector editing and FIG/SVG exchange in a disposable checkout."""
+import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,35 +10,47 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
 from run import LEDGER, ROOT, SOURCE, WORK, runtime
 
-args = sys.argv[1:]
-visual_out = None
-negative_control = False
-replay = False
+def capture_hosts(work, capture):
+    from file import FIXTURE, PIN, SDK, build
+    from native import launch, package
 
-i = 0
-while i < len(args):
-    arg = args[i]
-    if arg == "--negative-control":
-        negative_control = True
-        i += 1
-    elif arg == "--replay":
-        replay = True
-        i += 1
-    elif arg == "--visual-out":
-        if i + 1 >= len(args):
-            sys.exit("usage: tools/vector.py [--replay] [--negative-control] [--visual-out PATH]")
-        visual_out = Path(args[i + 1]).resolve()
-        i += 2
-    else:
-        sys.exit("usage: tools/vector.py [--replay] [--negative-control] [--visual-out PATH]")
+    if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
+        sys.exit("Wrong SDK")
+    os.environ["EXACT_ROOT"] = str(SDK)
+    web = work / "web"
+    web.mkdir()
+    dist = web / "dist"
+    build(web, dist, True)
+    subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
+                    "--vector-host-replay"], check=True)
+    native = work / "native"
+    native.mkdir()
+    product = package(native, native / "product", True, vectors=True)
+    for source in sorted(capture.glob("*.fig")):
+        folder = capture / "macos" / source.stem
+        folder.mkdir(parents=True)
+        (folder / "welcome.done").touch()
+        shutil.copyfile(source, folder / "input.fig")
+        result = launch(product, folder, "vector-host-replay", "wait:6500", "light")
+        assert "Captured macOS FIG and SVG" in result, result
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--replay", action="store_true")
+mode.add_argument("--host-replay", action="store_true")
+parser.add_argument("--negative-control", action="store_true")
+parser.add_argument("--visual-out", type=Path)
+args = parser.parse_args()
 
 command = [runtime()]
 print("OpenPencil", LEDGER["source"], "Bun", LEDGER["bun"], flush=True)
 
 suite_args = []
-if negative_control:
+if args.negative_control:
     suite_args.append("--negative-control")
-if visual_out is not None:
+if args.visual_out is not None:
+    visual_out = args.visual_out.resolve()
     visual_out.parent.mkdir(parents=True, exist_ok=True)
     suite_args.extend(["--visual-out", str(visual_out)])
 
@@ -50,6 +64,12 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     (work / "engine/node_modules").mkdir()
     (work / "engine/node_modules/parse5").symlink_to(SOURCE / "packages/dom-css/node_modules/parse5",
                                                      target_is_directory=True)
-    script = "tools/vector/replay.mjs" if replay else "tools/vector/suite.mjs"
+    script = "tools/vector/replay.mjs" if args.replay or args.host_replay else "tools/vector/suite.mjs"
+    if args.host_replay:
+        capture = work / "exchange"
+        capture.mkdir()
+        subprocess.run([*command, script, "--host-fixtures", str(capture)], cwd=work, check=True)
+        capture_hosts(work, capture)
+        suite_args.extend(["--host-outputs", str(capture)])
     result = subprocess.run([*command, script, *suite_args], cwd=work)
 sys.exit(result.returncode)

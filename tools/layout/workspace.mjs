@@ -20,12 +20,14 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "grid-tracks": { type: "boolean" }, "suppress-grid-track-paint": { type: "boolean" },
     reorder: { type: "boolean" }, "suppress-reorder-paint": { type: "boolean" },
     "canvas-reorder": { type: "string" }, "suppress-canvas-reorder-paint": { type: "boolean" },
-    "canvas-gap": { type: "string" }, "suppress-canvas-gap-paint": { type: "boolean" },
+    "canvas-gap": { type: "string" }, "canvas-counter-gap": { type: "string" },
+    "suppress-canvas-gap-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const canvasReorder = values["canvas-reorder"];
-const canvasGap = values["canvas-gap"];
+const crossGap = values["canvas-counter-gap"];
+const canvasGap = values["canvas-gap"] || crossGap;
 const reorder = values.reorder || canvasReorder;
 const expected = JSON.parse(await readFile(join(work, "expected.json"), "utf8"));
 const gridOracle = join(work, "grid-expected.json");
@@ -207,9 +209,10 @@ try {
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
   if (canvasGap) {
-    const { start, value, marks, preview } = JSON.parse(await readFile(join(work, "canvas-gap.json"), "utf8"));
+    const { start, value, marks, preview, rotatedTick, overflowTick } = JSON.parse(await readFile(join(work, "canvas-gap.json"), "utf8"));
     const [root] = expected[0];
-    const horizontal = canvasGap === "rtl-row" || canvasGap === "wrapped-row" || canvasGap === "mixed-row";
+    const horizontal = crossGap ? crossGap === "wrapped-column"
+      : canvasGap === "rtl-row" || canvasGap === "wrapped-row" || canvasGap === "mixed-row";
     const mixed = canvasGap === "mixed-row";
     const direction = canvasGap === "rtl-row" || mixed ? -1 : 1;
     const field = page.getByRole("spinbutton", { name: horizontal ? "Horizontal gap" : "Vertical gap", exact: true });
@@ -231,7 +234,7 @@ try {
     }, id);
     const projected = boxes => mixed ? boxes.slice(0, 1) : boxes;
     const edits = () => page.evaluate(() => window.workspaceIntents.filter(intent => intent.kind !== "select"));
-    const command = n => ({ kind: "layout", id: root.id, field: "itemSpacing", value: n });
+    const command = n => ({ kind: "layout", id: root.id, field: crossGap ? "counterAxisSpacing" : "itemSpacing", value: n });
     const move = async (from, change) => {
       const delta = change * from.scale * direction;
       await page.mouse.move(from.x + (horizontal ? delta : 0), from.y + (horizontal ? 0 : delta), { steps: 8 });
@@ -245,11 +248,61 @@ try {
     const original = await point(marks[0]);
     await page.mouse.move(original.x, original.y);
     assert.equal(await tick(marks[0]), false, canvasGap + ": unselected frame exposed a gap handle");
+    if (rotatedTick) {
+      const layer = page.locator(".layers button").filter({ hasText: /^Rotated child$/ });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+      await idle(0);
+      const at = await point(rotatedTick);
+      await page.mouse.move(at.x, at.y);
+      await expect(canvas, "Rotated child: missing counter-axis gap handle").toHaveCSS("cursor", "ns-resize");
+      await expect.poll(() => tick(rotatedTick)).toBe(true);
+      await page.mouse.down();
+      await move(at, 12);
+      await expect.poll(() => tick({ x: rotatedTick.x, y: rotatedTick.y + 6 })).toBe(true);
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await idle(0);
+      assert.deepEqual(await edits(), [], "Rotated child: Escape committed a gap edit");
+    }
+    if (overflowTick) {
+      const layer = page.locator(".layers button").filter({ hasText: /^Overflowing lines$/ });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+      await idle(0);
+      const row = await page.evaluate(() => window.workspaceRows.find(row => row.name === "Overflowing lines"));
+      const at = await point({ x: row.x + row.width / 2, y: row.y + row.height / 2 });
+      await page.mouse.move(at.x, at.y);
+      assert.equal(await tick(overflowTick), false, "Overflowing lines: drew an unreachable counter-axis gap handle");
+      assert.ok(!row.canvasGaps?.some(mark => mark.field === "counterAxisSpacing"),
+        "Overflowing lines: published an unreachable counter-axis gap handle");
+    }
+    if (crossGap) {
+      for (const name of ["Unwrapped", "Single line", "Sibling"]) {
+        await page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") }).click();
+        const row = await page.evaluate(name => window.workspaceRows.find(row => row.name === name), name);
+        const mark = { x: row.x + row.width / 2, y: row.y + row.height / 2 };
+        const at = await point(mark);
+        await page.mouse.move(at.x, at.y);
+        assert.equal(await tick(mark), false, name + ": exposed a counter-axis gap handle");
+        await expect(canvas).not.toHaveCSS("cursor", /^(ew|ns)-resize$/);
+        await page.mouse.down();
+        await move(at, 12);
+        await page.keyboard.press("Escape");
+        await page.mouse.up();
+        await idle(0);
+        assert.deepEqual(await edits(), [], name + ": sent an edit");
+      }
+    }
     await column.click();
     await check(canvasGap + " open", 0, start);
     const from = await point(marks[0]);
     await page.mouse.move(from.x, from.y);
-    assert.equal(await tick(marks[0]), true, canvasGap + ": missing Core gap handle");
+    assert.equal(await tick(marks[0]), true, canvasGap + (crossGap ? ": missing counter-axis gap handle" : ": missing Core gap handle"));
+    if (crossGap) {
+      await page.mouse.move(from.x + (horizontal ? 0 : 10), from.y + (horizontal ? 10 : 0));
+      await expect(canvas).toHaveCSS("cursor", horizontal ? "ew-resize" : "ns-resize");
+    }
     if (canvasGap === "column") {
       const [, blue] = picked(expected[0]);
       const edge = { x: blue.x + 1, y: blue.y + blue.height / 2 };
@@ -335,7 +388,8 @@ try {
     }
     assert.deepEqual(await edits(), [command(value), command(0), { kind: "undo" }, { kind: "undo" },
       { kind: "redo" }, { kind: "redo" }]);
-    console.log("Passed workspace canvas primary gap for " + canvasGap + " · Chromium " + browser.version());
+    console.log("Passed workspace canvas " + (crossGap ? "counter-axis" : "primary") + " gap for " +
+      canvasGap + " · Chromium " + browser.version());
   } else if (reorder) {
     const [root, , blue] = expected[0];
     const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });

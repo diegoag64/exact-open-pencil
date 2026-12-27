@@ -10,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -24,7 +24,7 @@ const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageCropFields = ["x", "y", "width", "height"];
 const boardTools = ["SHAPE_WITH_TEXT", "STICKY", "CONNECTOR", "SECTION", "TEXT"];
 const drawingTools = new Set([...boardTools, "RECTANGLE", "ELLIPSE", "LINE", "FRAME", "POLYGON", "STAR", "PEN", "PENCIL", "SPEC"]);
-const workspaceFile = /\.(fig|jam)$/i;
+const workspaceFile = /\.(fig|jam|deck)$/i;
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -718,19 +718,18 @@ function strokeLine(ctx, x, y, endX, endY) {
 const canvasGapTickHalf = 12;
 
 function hitCanvasGap(row, x, y, scale) {
-  const horizontal = row.layoutMode === "HORIZONTAL";
-  return row.canvasGaps.find(({ rect, tick }) =>
+  return row.canvasGaps.find(({ rect, tick, horizontal }) =>
     x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height &&
     Math.abs(x - tick.x) * scale <= (horizontal ? 8 : canvasGapTickHalf) &&
     Math.abs(y - tick.y) * scale <= (horizontal ? canvasGapTickHalf : 8));
 }
 
 function drawCanvasGaps(ctx, row, gaps, tick, value, scale) {
-  const horizontal = row.layoutMode === "HORIZONTAL";
   ctx.save();
   ctx.strokeStyle = "#ff52ad";
   ctx.lineWidth = 1.5 / scale;
   for (const gap of gaps) {
+    const { horizontal } = gap;
     const x = row.x + gap.tick.x, y = row.y + gap.tick.y;
     const half = Math.min(canvasGapTickHalf / scale, (horizontal ? gap.rect.height : gap.rect.width) / 2);
     if (horizontal) strokeLine(ctx, x, y - half, x, y + half);
@@ -1365,6 +1364,15 @@ class Workspace {
           <div class="fields" id="instance-swap" hidden>
             <label><span></span><select disabled></select></label>
           </div>
+          <div id="visibility-properties" role="region" aria-labelledby="visibility-properties-heading" hidden>
+            <h3 id="visibility-properties-heading"></h3>
+            <div class="visibility-values"></div>
+            <form class="visibility-create" hidden>
+              <label><span></span><select required></select></label>
+              <label><span></span><input type="text" dir="auto" autocomplete="off" required></label>
+              <button type="submit" disabled></button>
+            </form>
+          </div>
           <div class="library-panel" id="library-panel" hidden>
             <h3 class="library-heading"></h3>
             <div class="library-list"></div>
@@ -1541,7 +1549,7 @@ class Workspace {
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
           <select class="copies" hidden></select><a class="download-copy" hidden></a>
-          <input type="file" id="open-fig-file" accept=".fig,.jam" hidden>
+          <input type="file" id="open-fig-file" accept=".fig,.jam,.deck" hidden>
         </aside>
       </div>`;
     this.find = (q) => root.querySelector(q);
@@ -1763,6 +1771,17 @@ class Workspace {
         this.apply({ kind: "instanceSwap", id: selection[0], componentId });
     };
     this.bindIconPicker();
+    this.visibilityPanel = this.find("#visibility-properties");
+    this.visibilityForm = this.find(".visibility-create");
+    const source = this.visibilityForm.querySelector("select");
+    const name = this.visibilityForm.querySelector("input");
+    name.oninput = source.onchange = () => this.inspectVisibilityProperties();
+    this.visibilityForm.onsubmit = event => {
+      event.preventDefault();
+      const sources = this.state?.componentVisibility?.sources;
+      if (!this.busy && name.value.trim() && sources?.some(({ id }) => id === source.value))
+        this.apply({ kind: "componentPropertyExpose", id: source.value, field: "VISIBLE", name: name.value });
+    };
     this.libraryPanel = this.find("#library-panel");
     this.libraryList = this.find(".library-list");
     this.libraryPublishButton = this.find("#library-publish");
@@ -2092,7 +2111,7 @@ class Workspace {
         }
       };
       control.onblur = event => {
-        if (root.activeElement === control || this.typography.includes(event.relatedTarget)) return;
+        if (root.activeElement === control || this.isLabelFormatControl(event.relatedTarget)) return;
         const label = this.textSelection;
         if (label && event.relatedTarget !== label.input) this.finishLabelInput();
       };
@@ -3545,7 +3564,9 @@ class Workspace {
     };
     input.addEventListener("compositionend", e => selection.endComposition(e.data));
     input.onselectionchange = () => {
-      if (this.textSelection === selection && selection.changed && !input.hasAttribute("aria-invalid")) this.previewLabel(selection);
+      if (this.textSelection !== selection) return;
+      if (selection.changed && !input.hasAttribute("aria-invalid")) this.previewLabel(selection);
+      this.inspectSharedStyles();
     };
     input.onkeyup = e => {
       if (e.key === "Enter") delete selection.decorationEnter;
@@ -3644,7 +3665,7 @@ class Workspace {
       }
     };
     input.onblur = event => {
-      if (!selection.linking && !this.typography.includes(event.relatedTarget)) this.finishLabelInput();
+      if (!selection.linking && !this.isLabelFormatControl(event.relatedTarget)) this.finishLabelInput();
     };
     this.host.shadowRoot.append(input);
     input.focus({ preventScroll: true });
@@ -4049,7 +4070,7 @@ class Workspace {
     const saved = intent.changes ?? [{ start: 0, end: label.text.length, text }];
     if (label.rich) {
       label.rich.saving = saved;
-      splitLabelTyping(label);
+      splitLabelTyping(label, !!this.formatDestination);
     } else label.replacing = saved[0];
     try {
       await this.applyOnce(intent);
@@ -4232,10 +4253,13 @@ class Workspace {
           }
           continue;
         }
+        if (toggle === "sharedStyle" && input.kind === "styleApplyRange" && label.text !== value) continue;
         const revision = this.state.revision;
         const direction = this.labelDirection(label);
         try {
-          const intent = { kind: "formatText", id: label.id, toggle, start, end, input };
+          const intent = toggle === "sharedStyle"
+            ? input.kind === "styleApplyRange" ? { ...input, start, end } : input
+            : { kind: "formatText", id: label.id, toggle, start, end, input };
           if (preview) preview.intent = intent;
           await this.applyOnce(intent);
         } finally {
@@ -4299,6 +4323,7 @@ class Workspace {
     selection.input.onblur = null;
     selection.input.remove();
     this.inspectLink();
+    this.inspectSharedStyles();
     if (focused && repaint && !this.closed) selection.canvas.focus({ preventScroll: true });
     selection.raster?.bitmap.close();
     if (repaint) this.paint();
@@ -4321,6 +4346,7 @@ class Workspace {
     this.libraryCheckButton.disabled = true;
     this.libraryApplyButton.disabled = true;
     this.cropImageButton.disabled = true;
+    this.inspectVisibilityProperties();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
@@ -4830,6 +4856,7 @@ class Workspace {
     this.libraryCheckButton.textContent = libText.check;
     this.libraryApplyButton.textContent = libText.update;
     this.libraryCancelButton.textContent = libText.cancel;
+    this.inspectVisibilityProperties();
     this.inspectLibrary();
     for (const button of this.mobileHistory) {
       button.title = editLabels[code][button.dataset.action];
@@ -6017,7 +6044,8 @@ class Workspace {
     const tab = this.tabs.get(id);
     const background = id !== this.active;
     // A language switch while the worker serializes must not rename this copy.
-    const extension = tab.state.documentKind === "board" ? ".jam" : ".fig";
+    const extension = /\.deck$/i.test(tab.filename) || tab.state.documentKind === "slides" ? ".deck"
+      : tab.state.documentKind === "board" ? ".jam" : ".fig";
     const name = tab.filename.replace(workspaceFile, "") + savePanelLabels(this.language).suffix + extension;
     const { revision, data } = await this.ask(tab.worker, {
       op: "save",
@@ -6117,7 +6145,8 @@ class Workspace {
   }
   labelCopyDownload() {
     const link = this.find(".download-copy");
-    link.textContent = this.copyText.download.replace("FIG", /\.jam$/i.test(link.download) ? "JAM" : "FIG");
+    const format = link.download?.match(workspaceFile)?.[1].toUpperCase() ?? "FIG";
+    link.textContent = this.copyText.download.replace("FIG", format);
   }
   showFontIssues() {
     const issues = this.state?.fontIssues ?? [];
@@ -7281,6 +7310,14 @@ class Workspace {
     menu.setAttribute("aria-label", editFormula);
     menu.replaceChildren(...formulaOptions);
   }
+  isLabelFormatControl(control) {
+    return this.typography.includes(control) ||
+      !!(control?.matches("select[data-style-kind]") && this.sharedStyleGroup.contains(control));
+  }
+  hasSharedStyleRange(label, kind) {
+    return label?.changed && (kind === "text" || kind === "fill") &&
+      label.input.selectionStart < label.input.selectionEnd;
+  }
   inspectSharedStyles(row = this.selected()) {
     const group = this.sharedStyleGroup;
     const choices = row ? this.state.sharedStyles ?? [] : [];
@@ -7300,12 +7337,36 @@ class Workspace {
         entry.dataset.styleKind = kind;
         const label = document.createElement("label"), select = document.createElement("select");
         select.dataset.styleKind = kind;
+        select.onpointerdown = () => {
+          if (this.textSelection) select.focus({ preventScroll: true });
+        };
+        select.onkeydown = event => {
+          if (event.key === "Escape" && this.textSelection) {
+            event.stopPropagation();
+            this.textSelection.input.focus({ preventScroll: true });
+          }
+        };
+        select.onblur = event => {
+          const draft = this.textSelection;
+          if (draft && this.host.shadowRoot.activeElement !== select &&
+              event.relatedTarget !== draft.input && !this.isLabelFormatControl(event.relatedTarget)) this.finishLabelInput();
+        };
         select.onchange = () => {
           const choice = this.state.sharedStyles.find(style => style.kind === kind);
           const styleId = select.value || null;
-          if (this.busy || !choice || (styleId !== null && !choice.styles.some(style => style.id === styleId)))
+          const draft = this.textSelection?.id === row.id ? this.textSelection : null;
+          const range = this.hasSharedStyleRange(draft, kind);
+          if (this.busy || !choice || draft?.preedit || draft?.point || draft?.linking ||
+              (styleId !== null && !choice.styles.some(style => style.id === styleId)))
             return this.inspectSharedStyles();
-          if (styleId !== choice.styleId) this.apply({ kind: "styleApply", id: row.id, styleKind: kind, styleId });
+          if (!range && styleId === choice.styleId) return;
+          const intent = { kind: range ? "styleApplyRange" : "styleApply", id: row.id, styleKind: kind, styleId };
+          if (draft?.changed) {
+            if (!this.canFormatLabel(draft)) return this.inspectSharedStyles();
+            this.formatDestination = select;
+            return this.formatLabel(draft, "sharedStyle", undefined, intent);
+          }
+          this.apply(intent);
         };
         label.append(document.createElement("span"), select);
         entry.append(label);
@@ -7343,7 +7404,10 @@ class Workspace {
       const [text, select] = label.children;
       text.textContent = kindLabels[kind];
       const options = [{ id: "", name: none }, ...styles];
-      if (styleId !== null && !styles.some(style => style.id === styleId))
+      const draft = this.textSelection?.id === row.id ? this.textSelection : null;
+      const range = this.hasSharedStyleRange(draft, kind);
+      if (range) options.unshift({ id: "__range__", name: "—", disabled: true });
+      else if (styleId !== null && !styles.some(style => style.id === styleId))
         options.push({ id: styleId, name: missing ? unavailable : currentName, disabled: true });
       if (select.options.length !== options.length ||
           options.some(({ id, name, disabled }, i) => select.options[i].value !== id ||
@@ -7353,8 +7417,9 @@ class Workspace {
           option.disabled = !!disabled;
           return option;
         }));
-      select.value = styleId ?? "";
-      select.disabled = this.busy;
+      if (range) select.selectedIndex = 0;
+      else select.value = styleId ?? "";
+      select.disabled = this.busy && !(this.retainingLabel && select === this.formatDestination);
       if (!form) return;
       const [name, create, update] = form.children;
       name.setAttribute("aria-label", nameLabel);
@@ -7386,6 +7451,7 @@ class Workspace {
       options[0].disabled = true;
       this.instanceSwap.replaceChildren(...options);
     }
+    this.inspectVisibilityProperties();
     this.inspectLibrary();
     this.publishHistory(!!this.positionEdit(this.draft?.field) ||
       this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined) ||
@@ -7868,6 +7934,17 @@ class Workspace {
     this.presentationNext.onclick = () => this.stepPresentation(1);
     this.presentationPlay.onclick = () => {
       const pres = this.presentation;
+      if (pres?.transition) {
+        const transition = pres.transition;
+        if (transition.time >= transition.duration) return;
+        transition.playing = !transition.playing;
+        transition.startedAt = null;
+        pres.seek++;
+        this.stopPresentationPlayback(pres);
+        this.syncPresentationControl();
+        this.requestPresentation(pres);
+        return;
+      }
       if (!pres || !pres.slide.duration) return;
       if (pres.startedAt === null) this.startPresentationPlayback(pres);
       else {
@@ -7879,6 +7956,7 @@ class Workspace {
       const pres = this.presentation;
       const time = this.presentationRange.valueAsNumber;
       if (!pres || !Number.isFinite(time)) return;
+      if (pres.transition) this.cancelPresentationTransition(pres);
       this.stopPresentationPlayback(pres);
       pres.time = Math.min(Math.max(time, 0), pres.slide.duration);
       pres.seek++;
@@ -7908,14 +7986,15 @@ class Workspace {
     this.presentationBar.querySelector("label span").textContent = time;
     this.presentationPrev.textContent = prev;
     this.presentationNext.textContent = next;
-    this.presentationPrev.setAttribute("aria-disabled", String(!pres || (pres.buildStartedAt === null &&
+    this.presentationPrev.setAttribute("aria-disabled", String(!pres || (!pres.transition && pres.buildStartedAt === null &&
       pres.slideIndex === 0 && !pres.buildClicks)));
     this.presentationNext.setAttribute("aria-disabled", String(!pres || (pres.buildStartedAt === null && pres.slideIndex === slides.length - 1 &&
       pres.buildClicks + 1 >= (pres.slide.buildDurations?.length ?? 0))));
     const indicator = pres ? `${slide} ${(pres.slideIndex + 1).toLocaleString(language)} / ${slides.length.toLocaleString(language)}` : "";
     if (this.presentationSlide.textContent !== indicator) this.presentationSlide.textContent = indicator;
-    this.presentationPlay.textContent = pres && pres.startedAt !== null ? pause : play;
-    this.presentationPlay.disabled = this.presentationRange.disabled = !pres?.slide.duration;
+    this.presentationPlay.textContent = (pres?.transition ? pres.transition.playing : pres && pres.startedAt !== null) ? pause : play;
+    this.presentationPlay.disabled = pres?.transition ? pres.transition.time >= pres.transition.duration : !pres?.slide.duration;
+    this.presentationRange.disabled = !pres?.slide.duration;
     this.presentationRange.max = pres?.slide.duration ?? 0;
     this.presentationRange.value = pres?.time ?? 0;
   }
@@ -7941,18 +8020,22 @@ class Workspace {
     this.goToPresentationSlide(0);
     this.presentationBar.focus();
   }
-  goToPresentationSlide(index, completeBuild = false) {
+  goToPresentationSlide(index, completeBuild = false, keepBitmap = false) {
     const pres = this.presentation;
     if (!pres) return;
     const { slides } = this.state.presentationSlides;
     const slideIndex = Math.min(Math.max(index, 0), slides.length - 1);
     if (slideIndex === pres.slideIndex) return;
+    pres.transition = null;
     pres.buildStartedAt = null;
     this.stopPresentationPlayback(pres);
-    pres.bitmap?.close();
-    pres.bitmap = null;
+    if (!keepBitmap) {
+      pres.bitmap?.close();
+      pres.bitmap = null;
+    }
     delete this.presentationBar.dataset.slide;
     delete this.presentationBar.dataset.time;
+    delete this.presentationBar.dataset.transitionTime;
     pres.slideIndex = slideIndex;
     pres.slide = slides[slideIndex];
     pres.time = 0;
@@ -7969,6 +8052,15 @@ class Workspace {
   stepPresentation(delta) {
     const pres = this.presentation;
     if (!pres || !this.currentPresentation(pres)) return;
+    if (pres.transition) {
+      if (delta > 0) this.goToPresentationSlide(pres.transition.slideIndex);
+      else if (this.cancelPresentationTransition(pres)) this.startPresentationPlayback(pres);
+      else {
+        this.syncPresentationControl();
+        this.requestPresentation(pres);
+      }
+      return;
+    }
     const count = pres.slide.buildDurations?.length ?? 0;
     const clicks = pres.buildClicks + delta;
     if (clicks >= 0 && clicks < count) {
@@ -7976,6 +8068,12 @@ class Workspace {
     } else {
       const target = pres.slideIndex + delta;
       if (target >= 0 && target < this.state.presentationSlides.slides.length) {
+        const transition = pres.slide.transition;
+        if (delta > 0 && transition && transition.type !== "NONE" &&
+            Number.isFinite(transition.duration) && transition.duration > 0) {
+          this.startPresentationTransition(pres, target, transition.duration);
+          return;
+        }
         this.goToPresentationSlide(target, delta < 0);
         return;
       }
@@ -7985,6 +8083,32 @@ class Workspace {
     this.syncPresentationControl();
     this.schedulePresentationFrame(pres);
     this.requestPresentation(pres);
+  }
+  startPresentationTransition(pres, slideIndex, duration) {
+    const outgoingTimelinePlaying = pres.startedAt !== null;
+    if (pres.buildStartedAt !== null) this.setPresentationBuild(pres, pres.buildClicks, false);
+    this.stopPresentationPlayback(pres);
+    pres.transition = {
+      slideIndex, toSlideId: this.state.presentationSlides.slides[slideIndex].id,
+      duration, time: 0, startedAt: null, playing: true,
+      options: { outgoingTimelineTime: pres.time, outgoingTimelinePlaying },
+    };
+    pres.seek++;
+    this.syncPresentationControl();
+    this.requestPresentation(pres);
+  }
+  cancelPresentationTransition(pres) {
+    const { outgoingTimelinePlaying } = pres.transition.options;
+    pres.transition = null;
+    this.stopPresentationPlayback(pres);
+    pres.seek++;
+    pres.bitmap?.close();
+    pres.bitmap = null;
+    delete this.presentationBar.dataset.slide;
+    delete this.presentationBar.dataset.time;
+    delete this.presentationBar.dataset.transitionTime;
+    this.paint();
+    return outgoingTimelinePlaying;
   }
   setPresentationBuild(pres, clicks, play) {
     const duration = pres.slide.buildDurations?.[clicks] ?? 0;
@@ -8008,11 +8132,23 @@ class Workspace {
   }
   schedulePresentationFrame(pres) {
     if (pres.frame !== null) return;
-    if (pres.startedAt === null && pres.buildStartedAt === null) return;
+    if (pres.startedAt === null && pres.buildStartedAt === null && pres.transition?.startedAt == null) return;
     pres.frame = requestAnimationFrame(() => {
       pres.frame = null;
       if (!this.currentPresentation(pres)) return;
       const now = performance.now();
+      const transition = pres.transition;
+      if (transition) {
+        transition.time = Math.min(Math.max(0, (now - transition.startedAt) / 1000), transition.duration);
+        if (transition.time === transition.duration) {
+          transition.startedAt = null;
+          transition.playing = false;
+          this.syncPresentationControl();
+        }
+        this.schedulePresentationFrame(pres);
+        this.requestPresentation(pres);
+        return;
+      }
       if (pres.startedAt !== null) {
         const { duration, loop } = pres.slide;
         const elapsed = Math.max(0, (now - pres.startedAt) / 1000);
@@ -8047,36 +8183,55 @@ class Workspace {
     const pres = this.presentation;
     if (!pres) return;
     this.presentation = null;
+    pres.transition = null;
     pres.buildStartedAt = null;
     this.stopPresentationPlayback(pres);
     pres.bitmap?.close();
     delete this.presentationBar.dataset.slide;
     delete this.presentationBar.dataset.time;
+    delete this.presentationBar.dataset.transitionTime;
     this.syncPresentationControl();
     if (repaint) this.paint();
   }
   async requestPresentation(pres) {
-    const { time, seek, viewport, slide, slideIndex, revision, visit, activePane, worker, buildTime, buildClicks } = pres;
+    const { time, seek, viewport, slide, slideIndex, revision, visit, activePane, worker, buildTime, buildClicks, transition } = pres;
     const buildClock = slide?.buildDurations ? { clicks: buildClicks, time: buildTime } : undefined;
     if (worker.motionPending || !this.currentPresentation(pres)) return;
+    const transitionTime = transition?.time;
     worker.motionPending = true;
     const currentSample = () => this.currentPresentation(pres) && pres.seek === seek &&
       (pres.startedAt !== null || pres.time === time) &&
-      (pres.buildStartedAt !== null || pres.buildTime === buildTime);
+      (pres.buildStartedAt !== null || pres.buildTime === buildTime) &&
+      (!transition || transition.startedAt !== null || transition.time === transitionTime);
     try {
-      const result = await this.ask(worker, {
-        op: "samplePresentation", slideIndex, revision, visit, activePane, time, viewport, ...(buildClock && { buildClock }),
-      });
+      const result = await this.ask(worker, transition ? {
+        op: "samplePresentationTransition", fromSlideId: slide.id, time: transitionTime, options: transition.options,
+        revision, visit, activePane, viewport,
+      } : { op: "samplePresentation", slideIndex, revision, visit, activePane, time, viewport, ...(buildClock && { buildClock }) });
       if (!currentSample()) return;
-      if (result.slideIndex !== slideIndex || result.slideId !== slide.id ||
-          result.revision !== revision || result.visit !== visit || result.time !== time ||
-          result.buildClock?.clicks !== buildClock?.clicks || result.buildClock?.time !== buildClock?.time)
+      if (result.revision !== revision || result.visit !== visit || (transition
+        ? result.fromSlideId !== slide.id || result.toSlideId !== transition.toSlideId ||
+          result.slideIndex !== transition.slideIndex || result.time !== transitionTime ||
+          result.duration !== transition.duration || result.completed !== (transitionTime === transition.duration)
+        : result.slideIndex !== slideIndex || result.slideId !== slide.id || result.time !== time ||
+          result.buildClock?.clicks !== buildClock?.clicks || result.buildClock?.time !== buildClock?.time))
         throw Error("Stale presentation sample");
       const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
       if (!currentSample()) return bitmap.close();
       pres.bitmap?.close();
       pres.bitmap = bitmap;
-      this.presentationBar.dataset.slide = result.slideNumber;
+      if (transition && result.completed) {
+        this.goToPresentationSlide(transition.slideIndex, false, true);
+        return;
+      }
+      if (transition) {
+        this.presentationBar.dataset.transitionTime = transitionTime;
+        if (transition.playing && transition.startedAt === null) {
+          transition.startedAt = performance.now() - transitionTime * 1000;
+          this.schedulePresentationFrame(pres);
+        }
+      }
+      this.presentationBar.dataset.slide = transition ? slideIndex + 1 : result.slideNumber;
       this.presentationBar.dataset.time = time;
       this.paint();
     } catch (error) {
@@ -8086,13 +8241,14 @@ class Workspace {
       }
     } finally {
       worker.motionPending = false;
-      this.resumeMotionSampling(worker, pres, seek, time, buildTime);
+      this.resumeMotionSampling(worker, pres, seek, time, buildTime, transitionTime);
     }
   }
-  resumeMotionSampling(worker, sampled, seek, time, buildTime) {
+  resumeMotionSampling(worker, sampled, seek, time, buildTime, transitionTime) {
     const current = this.presentation ?? this.motionScrub;
     if (current?.worker !== worker ||
-        (current === sampled && current.seek === seek && current.time === time && current.buildTime === buildTime)) return;
+        (current === sampled && current.seek === seek && current.time === time && current.buildTime === buildTime &&
+          current.transition?.time === transitionTime)) return;
     if (this.presentation) this.requestPresentation(current);
     else this.requestMotion(current);
   }
@@ -8343,10 +8499,10 @@ class Workspace {
     if (canvasGap) {
       const { row, mark, preview } = canvasGap;
       drawCanvasGaps(ctx, row, preview?.gaps ?? row.canvasGaps,
-        preview ? preview.tick ?? mark.tick : mark.tick, preview?.value ?? row.itemSpacing, displayScale);
+        preview ? preview.tick ?? mark.tick : mark.tick, preview?.value ?? row[mark.field], displayScale);
     } else if (gapHover && !this.drag) {
       const { gapRow, gap } = gapHover;
-      drawCanvasGaps(ctx, gapRow, gapRow.canvasGaps, gap?.tick, gapRow.itemSpacing, displayScale);
+      drawCanvasGaps(ctx, gapRow, gapRow.canvasGaps, gap?.tick, gap && gapRow[gap.field], displayScale);
     }
     const vector = this.penDraft ?? this.drag?.pencilDraft;
     if (vector?.index === index) drawVectorDraft(ctx, vector, ratio);
@@ -8399,7 +8555,7 @@ class Workspace {
       this.clearHover();
       if (hovered || gap) {
         this.hover = { index, row: hovered, gapRow: gap?.row, gap: gap?.mark };
-        if (gap?.mark) this.panes[index].canvas.style.cursor = gap.row.layoutMode === "HORIZONTAL" ? "ew-resize" : "ns-resize";
+        if (gap?.mark) this.panes[index].canvas.style.cursor = gap.mark.horizontal ? "ew-resize" : "ns-resize";
         this.paintPane(this.panes[index], index);
       }
     }
@@ -9288,7 +9444,7 @@ class Workspace {
           this.busy || this.drawTool || this.textSelection || index !== (this.state.activePane ?? 0) ||
           pane.scale < minZoom) return;
       const row = this.selected();
-      if (!row?.canvasGaps?.length || row.primaryAxisAlign === "SPACE_BETWEEN") return;
+      if (!row?.canvasGaps?.length) return;
       const x = (e.offsetX - pane.left) / pane.scale - row.x;
       const y = (e.offsetY - pane.top) / pane.scale - row.y;
       if (x >= 0 && y >= 0 && x <= row.width && y <= row.height)
@@ -9298,11 +9454,11 @@ class Workspace {
       index === (this.state.activePane ?? 0) && this.state.page === draft.page &&
       this.state.visit === draft.visit && this.state.revision === draft.revision && this.selected()?.id === draft.row.id;
     const gapValue = (draft, e) => {
-      const { row, horizontal, start, scale } = draft;
+      const { row, mark: { field, horizontal, direction }, start, scale } = draft;
       const delta = (horizontal ? e.clientX : e.clientY) - start;
-      if (!draft.started && Math.abs(delta) <= 2) return row.itemSpacing;
+      if (!draft.started && Math.abs(delta) <= 2) return row[field];
       draft.started = true;
-      return Math.max(0, row.itemSpacing + Math.round(delta / scale * (horizontal && row.layoutRTL ? -1 : 1)));
+      return Math.max(0, row[field] + Math.round(delta / scale * direction));
     };
     const scrubGap = async (draft, value) => {
       draft.value = value;
@@ -9312,14 +9468,14 @@ class Workspace {
       try {
         while (live() && draft.sampled !== draft.value) {
           const sample = draft.sampled = draft.value;
-          const { row, worker, revision, visit } = draft;
-          if (sample === row.itemSpacing) {
+          const { row, mark: { field, index }, worker, revision, visit } = draft;
+          if (sample === row[field]) {
             draft.preview?.raster?.bitmap.close();
             draft.preview = null;
           } else {
             const { id } = row;
-            const result = await this.ask(worker, { op: "draftCanvasGap", id, value: sample,
-              index: draft.mark.index, revision, visit });
+            const result = await this.ask(worker, { op: "draftCanvasGap", id, field, index, value: sample,
+              revision, visit });
             if (!live() || draft.value !== sample) continue;
             const raster = (await this.decode(result)).get(id);
             if (!live() || draft.value !== sample) {
@@ -9549,11 +9705,11 @@ class Workspace {
         e.preventDefault();
         c.setPointerCapture(e.pointerId);
         const { page, visit, revision } = this.state;
-        const horizontal = gap.row.layoutMode === "HORIZONTAL";
+        const { horizontal, field } = gap.mark;
         c.style.cursor = horizontal ? "ew-resize" : "ns-resize";
         this.drag = { canvas: c, pointer: e.pointerId, canvasGap: { ...gap, page, visit, revision,
-          worker: this.worker, tab: this.active, horizontal, scale: pane.scale,
-          start: horizontal ? e.clientX : e.clientY, sampled: gap.row.itemSpacing } };
+          worker: this.worker, tab: this.active, scale: pane.scale,
+          start: horizontal ? e.clientX : e.clientY, sampled: gap.row[field] } };
         return this.paintPane(pane, index);
       }
       if (this.tabs.get(this.active)?.selectedGuide) {
@@ -9935,9 +10091,10 @@ class Workspace {
       if (this.drag.canvasGap) {
         const draft = this.drag.canvasGap;
         const value = gapValue(draft, e);
+        const { field } = draft.mark;
         this.cancelMove();
-        if (!this.busy && currentGap(draft) && value !== draft.row.itemSpacing)
-          return this.apply({ kind: "layout", id: draft.row.id, field: "itemSpacing", value });
+        if (!this.busy && currentGap(draft) && value !== draft.row[field])
+          return this.apply({ kind: "layout", id: draft.row.id, field, value });
         return;
       }
       if (this.drag.penAnchor) {
@@ -10413,6 +10570,70 @@ class Workspace {
     this.libraryPreviewBox.hidden = true;
     this.libraryAssets.replaceChildren();
     this.libraryChanges.replaceChildren();
+  }
+  inspectVisibilityProperties() {
+    const panel = this.visibilityPanel;
+    const view = this.state?.componentVisibility;
+    panel.hidden = !view;
+    if (!view) {
+      this.visibilitySelection = null;
+      return;
+    }
+    const [heading, values, form] = panel.children;
+    const [title, layer, choose, nameLabel, create, defaultLabel, inherited, overridden] =
+      visibilityPropertyLabels[this.language];
+    const instance = view.kind === "instancePropertySet";
+    heading.textContent = title;
+    if (values.children.length !== view.properties.length ||
+        view.properties.some(({ id }, i) => values.children[i].dataset.propertyId !== id)) {
+      values.replaceChildren(...view.properties.map(({ id }) => {
+        const label = document.createElement("label");
+        const input = document.createElement("input");
+        const description = document.createElement("span");
+        const name = document.createElement("bdi");
+        const status = document.createElement("small");
+        label.dataset.propertyId = id;
+        input.type = "checkbox";
+        description.append(name, status);
+        label.append(input, description);
+        return label;
+      }));
+    }
+    view.properties.forEach(({ id, name, checked, overridden: assigned, disabled }, i) => {
+      const [input, description] = values.children[i].children;
+      description.firstElementChild.textContent = name;
+      description.lastElementChild.textContent = instance ? (assigned ? overridden : inherited) : defaultLabel;
+      input.checked = checked;
+      input.disabled = disabled;
+      input.setAttribute("aria-disabled", String(disabled || this.busy));
+      input.onchange = () => {
+        const value = String(input.checked);
+        input.checked = checked;
+        if (!this.busy) this.apply({ kind: view.kind, id: view.id, propertyId: id, value });
+      };
+    });
+    const [layerField, nameField, button] = form.children;
+    const [layerText, source] = layerField.children;
+    const [nameText, name] = nameField.children;
+    const selection = [this.active, view.id];
+    const changed = selection.some((value, i) => value !== this.visibilitySelection?.[i]);
+    if (changed || source.options.length !== view.sources.length + 1 ||
+        view.sources.some(({ id, name }, i) => source.options[i + 1].value !== id || source.options[i + 1].text !== name)) {
+      const previous = changed ? "" : source.value;
+      const prompt = new Option(choose, "");
+      prompt.disabled = true;
+      source.replaceChildren(prompt, ...view.sources.map(({ id, name }) => new Option(name, id)));
+      source.value = view.sources.some(({ id }) => id === previous) ? previous : view.sources.length === 1 ? view.sources[0].id : "";
+      if (changed || (previous && source.value !== previous)) name.value = "";
+    }
+    this.visibilitySelection = selection;
+    source.options[0].text = choose;
+    form.hidden = !view.sources.length;
+    layerText.textContent = layer;
+    nameText.textContent = nameLabel;
+    button.textContent = create;
+    source.disabled = name.disabled = this.busy || form.hidden;
+    button.disabled = source.disabled || !source.value || !name.value.trim();
   }
   inspectLibrary() {
     const libraries = this.state?.libraries ?? [];

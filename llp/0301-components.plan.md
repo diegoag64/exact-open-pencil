@@ -55,4 +55,8 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 14 evidence](../evidence/0301.md#step-14-author-component-slots) shows that the session and FIG worker convert frames into slots, wrap sibling layers, update slot definitions and remove them. Removal clears assignments even on unopened pages; undo restores owned and explicitly empty content. Core parity, replay, refusals, FIG reopen and Chromium worker raster checks pass.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next: verify the Step 7 publishing, browsing and insertion workflow and the Step 12 direct text edit in the workspace with the pinned Exact SDK. The Step 8–11 property controls, Step 13 variant controls and Step 14 slot controls are not wired into the workspace, and native workspace parity remains unverified.
+[Step 15 evidence](../evidence/0301.md#step-15-verify-local-library-and-bound-text-workspace-flows) verifies local FIG library publication, browsing and insertion (Step 7) and direct bound-text editing (Step 12) in Chromium and WebKit with the pinned Exact SDK. The direct edit check covers default and instance propagation, explicit overrides, an uncommitted draft, undo and redo, and FIG reopen.
+
+[Step 16 evidence](../evidence/0301.md#step-16-author-boolean-visibility-in-the-workspace) verifies the Step 8 Boolean visibility inspector in Chromium and WebKit: create and link a property, change its default, toggle an instance override, undo and redo, and reopen the saved FIG. The existing Reset instance command preserves explicit property assignments.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: wire and verify the Step 9 text definition property controls in the workspace. Step 10–11 property controls, Step 13 variant controls and Step 14 slot controls remain unwired, and native workspace parity remains unverified.

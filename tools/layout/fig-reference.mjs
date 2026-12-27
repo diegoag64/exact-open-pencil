@@ -4,6 +4,7 @@ import { headlessRenderNodes } from "@open-pencil/core/io/formats/raster";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { flowGaps } from "./packages/core/src/layout/spacing-marks.ts";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { getNodeWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { stillContentKey } from "@open-pencil/scene-graph/paints";
 import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
@@ -19,7 +20,8 @@ const gridMode = step === "14";
 const flexWrap = step === "15";
 const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
-const canvasGap = step === "20";
+const crossGap = step === "21";
+const canvasGap = step === "20" || crossGap;
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -34,6 +36,9 @@ const frame = graph.createNode("FRAME", page.id, {
   ...(["rtl-row", "mixed-row"].includes(canvasMode) ? { layoutMode: "HORIZONTAL", layoutDirection: "RTL", width: 170 } : {}),
   ...(canvasMode === "wrapped-row" ? { layoutMode: "HORIZONTAL", layoutWrap: "WRAP", counterAxisSpacing: 8 } : {}),
   ...(canvasGap && canvasMode === "wrapped-row" ? { width: 170 } : {}),
+  ...(crossGap && canvasMode === "wrapped-column" ? {
+    width: 170, height: 52, layoutWrap: "WRAP", counterAxisSpacing: 8,
+  } : {}),
   ...(flexWrap ? {
     name: "Row", width: 120, height: 112, layoutMode: "HORIZONTAL", layoutWrap: "NO_WRAP",
     primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "MIN",
@@ -53,7 +58,8 @@ if (reorder || canvasGap) graph.createNode(canvasMode === "mixed-row" ? "ELLIPSE
   fills: fill(0.65, 0.35, 0.65),
 });
 graph.createNode("RECTANGLE", frame.id, {
-  name: "Orange", width: flexWrap ? 56 : 68, height: flexWrap ? 22 : 16, fills: fill(1, 0.5, 0),
+  name: "Orange", width: flexWrap ? 56 : crossGap && canvasMode === "wrapped-row" ? 116 : 68,
+  height: flexWrap ? 22 : crossGap ? 20 : 16, fills: fill(1, 0.5, 0),
   ...(gridMode ? { x: 38, y: 76 } : {}),
 });
 if (gridGaps || gridTracks) {
@@ -62,16 +68,41 @@ if (gridGaps || gridTracks) {
   graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
   graph.createNode("FRAME", page.id, { name: "Flex", x: 224, y: 16, width: 40, height: 44, layoutMode: "HORIZONTAL" });
 }
-if (canvasGap && canvasMode === "wrapped-row") graph.createNode("RECTANGLE", frame.id, {
+if (step === "20" && canvasMode === "wrapped-row") graph.createNode("RECTANGLE", frame.id, {
   name: "Second line", width: 52, height: 20, fills: fill(0.65, 0.35, 0.65),
 });
-if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"].includes(step)) {
+if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || ["rtl-row", "mixed-row"].includes(canvasMode) ||
-      (canvasGap && canvasMode === "wrapped-row") ? 256 : 148,
+      crossGap || (canvasGap && canvasMode === "wrapped-row") ? 256 : 148,
     y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
+if (crossGap) {
+  for (const [index, name] of ["Unwrapped", "Single line"].entries()) {
+    const other = graph.createNode("FRAME", page.id, {
+      name, x: 224, y: 80 + 56 * index, width: 112, height: 48, layoutMode: "HORIZONTAL",
+      layoutWrap: index ? "WRAP" : "NO_WRAP", itemSpacing: 4, counterAxisSpacing: 8,
+      fills: fill(0.25, 0.3, 0.35),
+    });
+    for (let child = 0; child < 2; child++)
+      graph.createNode("RECTANGLE", other.id, { width: 32, height: 16, fills: fill(0.5, 0.5, 0.5) });
+  }
+  if (canvasMode === "wrapped-row") {
+    const rotated = graph.createNode("FRAME", page.id, {
+      name: "Rotated child", x: 224, y: 192, width: 170, height: 72, layoutMode: "HORIZONTAL",
+      layoutWrap: "WRAP", paddingLeft: 12, itemSpacing: 4, counterAxisSpacing: 8, fills: fill(0.25, 0.3, 0.35),
+    });
+    graph.createNode("RECTANGLE", rotated.id, { width: 52, height: 20, fills: fill(0.5, 0.5, 0.5) });
+    graph.createNode("RECTANGLE", rotated.id, { width: 20, height: 116, rotation: 90, fills: fill(0.5, 0.5, 0.5) });
+    const overflow = graph.createNode("FRAME", page.id, {
+      name: "Overflowing lines", x: 224, y: 280, width: 48, height: 16, layoutMode: "HORIZONTAL",
+      layoutWrap: "WRAP", itemSpacing: 4, counterAxisSpacing: 8, fills: fill(0.25, 0.3, 0.35),
+    });
+    for (let child = 0; child < 2; child++)
+      graph.createNode("RECTANGLE", overflow.id, { width: 32, height: 16, fills: fill(0.5, 0.5, 0.5) });
+  }
+}
 if (flexWrap) {
   graph.createNode("FRAME", page.id, { name: "Grid", x: 168, y: 16, width: 64, height: 48, layoutMode: "GRID" });
   graph.createNode("FRAME", page.id, { name: "Plain", x: 168, y: 80, width: 64, height: 48, layoutMode: "NONE" });
@@ -177,9 +208,16 @@ if (gridReopen) {
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
 } else if (canvasGap) {
-  const start = reference.getNode(id).itemSpacing;
+  const field = crossGap ? "counterAxisSpacing" : "itemSpacing";
+  const start = reference.getNode(id)[field];
   const tick = () => {
     const root = reference.getNode(id);
+    if (crossGap) {
+      const [, , blue, , orange] = boxes();
+      return canvasMode === "wrapped-row"
+        ? { x: root.x + (root.paddingLeft + root.width - root.paddingRight) / 2, y: (blue.y + blue.height + orange.y) / 2 }
+        : { x: (blue.x + blue.width + orange.x) / 2, y: root.y + (root.paddingTop + root.height - root.paddingBottom) / 2 };
+    }
     const mark = flowGaps(root, reference)[0]?.tick;
     if (!mark) throw Error("Missing reference gap tick");
     return { x: root.x + mark.x, y: root.y + mark.y };
@@ -187,23 +225,38 @@ if (gridReopen) {
   const marks = [tick()];
   const value = 20;
   const draft = editor.beginNodePreview("Update gap");
-  draft.update(id, { itemSpacing: value });
+  draft.update(id, { [field]: value });
   const preview = boxes();
   marks.push(tick());
   draft.cancel();
   const commit = editor.beginNodePreview("Update gap");
-  commit.update(id, { itemSpacing: value });
+  commit.update(id, { [field]: value });
   commit.commit();
   trace.push(boxes());
   const zero = editor.beginNodePreview("Update gap");
-  zero.update(id, { itemSpacing: 0 });
+  zero.update(id, { [field]: 0 });
   trace.push(boxes());
   zero.commit();
   for (const action of ["undo", "undo", "redo", "redo"]) {
     editor.undo[action]();
     trace.push(boxes());
   }
-  await Bun.write(join(work, "canvas-gap.json"), JSON.stringify({ start, value, marks, preview }));
+  const rotated = reference.getChildren(initial.parentId).find(node => node.name === "Rotated child");
+  let rotatedTick;
+  if (rotated) {
+    const [first, second] = reference.getChildren(rotated.id).map(getNodeWorldBounds);
+    rotatedTick = { x: rotated.x + (rotated.paddingLeft + rotated.width) / 2,
+      y: rotated.y + (first.y + first.height + second.y) / 2 };
+  }
+  const overflow = reference.getChildren(initial.parentId).find(node => node.name === "Overflowing lines");
+  let overflowTick;
+  if (overflow) {
+    const [first, second] = reference.getChildren(overflow.id);
+    const middle = (first.y + first.height + second.y) / 2;
+    if (middle <= overflow.height) throw Error("Expected a counter-axis tick outside the frame");
+    overflowTick = { x: overflow.x + overflow.width / 2, y: overflow.y + middle };
+  }
+  await Bun.write(join(work, "canvas-gap.json"), JSON.stringify({ start, value, marks, preview, rotatedTick, overflowTick }));
 } else if (reorder) {
   const [, , blue] = trace[0];
   if (canvasMode) {

@@ -9,7 +9,7 @@ import { withTextBaselineMeasurer, withTextMeasurer } from "../node_modules/@ope
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
-import { axisSizing, counterAxisSpacingOf, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
+import { axisSizing, counterAxisSpacingOf, flowChildren, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
@@ -40,7 +40,7 @@ import { readIcon } from "@open-pencil/scene-graph/icons";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { populateAllFigPages } from "@open-pencil/core/io/formats/fig";
 import { flowGaps, gapTick, layOutPreparedText } from "@open-pencil/core/layout";
-import { placeSlide } from "@open-pencil/core/present";
+import { drawPresentation, placeSlide } from "@open-pencil/core/present";
 import {
   createLibraryUpdatePreview, findLibraryDefinition, publishLibraryInDocument, readPublishedLibraryRevision,
   readSourceLibraryPublication, serializeLibraryRevision, validateLibraryRevision, writeSourceLibraryPublication,
@@ -53,14 +53,16 @@ import { setHTMLEngineLocator } from "@open-pencil/html-engine/styles";
 import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
-import { boardEdits, boardProfile } from "./boards.mjs";
+import { boardEdits, boardProfile, supportedShapeWithTextSize } from "./boards.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
-  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, switchedVariant, unchangedComponent,
+  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, projectVisibilityProperties, switchedVariant, unchangedComponent,
 } from "./components.mjs";
 import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
+import { resolvePresentationTransition } from "./motion.mjs";
+import { presentationSlides } from "./presentation.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
@@ -68,7 +70,7 @@ import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLaye
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
-import { documentVariableCatalog, documentVariableValue, layerVariableBindings, layerVariableValues } from "./variables.mjs";
+import { documentVariableCatalog, documentVariableValue, layerVariableBindings, layerVariableValues, preserveRenderVariableModes } from "./variables.mjs";
 import { vectorArtworkChildren } from "./vector.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
@@ -370,7 +372,10 @@ function motionTarget(state) {
 }
 
 function supportedBox(n) {
+  if (n.type === "SLIDE_GRID")
+    return [n.width, n.height].every(size => Number.isFinite(size) && size >= 0);
   if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
+  if (n.type === "SHAPE_WITH_TEXT") return supportedShapeWithTextSize(n.width, n.height);
   if (vectorLayer(n) || n.type === "GROUP" || n.type === "CONNECTOR") return n.width >= 0 && n.height >= 0 &&
     fitsRaster(Math.max(1, n.width), Math.max(1, n.height));
   return n.width > 0 && n.height > 0 && ((n.width <= 4096 && n.height <= 4096) ||
@@ -383,7 +388,7 @@ function supported(page, scene = graph) {
     !layers ||
     layers.some(
       (n, i) =>
-        (!pageLeaf(n) && !(n.type === "GROUP" && vectorArtworkChildren(scene, n)) &&
+        (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !(n.type === "GROUP" && vectorArtworkChildren(scene, n)) &&
           !wholePageFrame(n, scene) && !rectangleFrame(n, scene) &&
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
@@ -451,12 +456,12 @@ let lastPublication, documentName;
 let browsedVariableId = null;
 
 async function open({ name, data, recovered, documentKind = "design" }) {
-  if (session || !/\.(fig|jam)$/i.test(name)) throw Error("Choose a .fig or .jam document");
+  if (session || !/\.(fig|jam|deck)$/i.test(name)) throw Error("Choose a .fig, .jam or .deck document");
   discoveredLibraries.clear();
   lastPublication = null;
   archive = data === undefined ? null : await openArchive(data);
   graph = archive ? archive.graph : createDocumentGraph(documentKind, "light");
-  documentName = name.replace(/\.(fig|jam)$/i, "");
+  documentName = name.replace(/\.(fig|jam|deck)$/i, "");
   const [page] = graph.getPages();
   if (!supported(page)) {
     throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, slides, components, component sets, instances and supported section pages");
@@ -536,7 +541,55 @@ function supportedCardChildren(children, auto, nestedFrames = false) {
 
 function canvasGapFrame(node, page) {
   return node && node.parentId === page && node.visible && !node.locked && simpleFrame(node) &&
-    (node.layoutMode === "HORIZONTAL" || node.layoutMode === "VERTICAL") && node.primaryAxisAlign !== "SPACE_BETWEEN";
+    (node.layoutMode === "HORIZONTAL" || node.layoutMode === "VERTICAL");
+}
+
+function counterGapMarks(node, scene) {
+  if (node.layoutWrap !== "WRAP" || node.counterAxisAlignContent === "SPACE_BETWEEN") return [];
+  const row = node.layoutMode === "HORIZONTAL";
+  const alongStart = row ? node.paddingLeft : node.paddingTop;
+  const alongEnd = row ? node.width - node.paddingRight : node.height - node.paddingBottom;
+  if (alongEnd <= alongStart) return [];
+  const lines = [];
+  for (const child of flowChildren(scene, node)) {
+    const bounds = child.rotation || child.skew ? getNodeWorldBounds(child) : child;
+    const start = row ? bounds.y : bounds.x;
+    const end = start + (row ? bounds.height : bounds.width);
+    const line = lines.at(-1);
+    if (line && start < line.end && end > line.start) {
+      line.start = Math.min(start, line.start);
+      line.end = Math.max(end, line.end);
+    } else lines.push({ start, end });
+  }
+  const alongMiddle = (alongStart + alongEnd) / 2;
+  return lines.slice(1).map((next, index) => {
+    const previous = lines[index];
+    const direction = next.start < previous.start ? -1 : 1;
+    const start = direction === 1 ? previous.end : next.end;
+    const end = direction === 1 ? next.start : previous.start;
+    const middle = (start + end) / 2;
+    return {
+      field: "counterAxisSpacing", horizontal: !row, direction, index,
+      rect: row ? { x: alongStart, y: start, width: alongEnd - alongStart, height: end - start }
+        : { x: start, y: alongStart, width: end - start, height: alongEnd - alongStart },
+      tick: row ? { x: alongMiddle, y: middle } : { x: middle, y: alongMiddle },
+    };
+  });
+}
+
+function canvasGapMarks(node, scene) {
+  const horizontal = node.layoutMode === "HORIZONTAL";
+  const rtl = horizontal && resolveNodeLayoutDirection(node, resolveNodeLayoutDirection(scene.getNode(node.parentId))) === "RTL";
+  const marks = node.primaryAxisAlign === "SPACE_BETWEEN" ? [] : flowGaps(node, scene)
+    .map(gap => ({ ...gap, field: "itemSpacing", horizontal, direction: rtl ? -1 : 1 }));
+  if (node.layoutWrap === "WRAP" && counterAxisSpacingOf(node) > 0) {
+    for (const mark of counterGapMarks(node, scene)) {
+      const { x, y } = mark.tick;
+      if ((mark.horizontal ? mark.rect.width : mark.rect.height) > 0 &&
+          x >= 0 && x <= node.width && y >= 0 && y <= node.height) marks.push(mark);
+    }
+  }
+  return marks;
 }
 
 function movableFrame(node, scene) {
@@ -696,7 +749,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         row.layoutWrap = n.layoutWrap;
         if (n.layoutWrap === "WRAP") row.counterAxisSpacing = counterAxisSpacingOf(n);
         if (canvasGapFrame(n, n.parentId)) {
-          row.canvasGaps = flowGaps(n, graph);
+          row.canvasGaps = canvasGapMarks(n, graph);
           if (n.layoutMode === "HORIZONTAL")
             row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(graph.getNode(n.parentId))) === "RTL";
         }
@@ -1008,12 +1061,15 @@ async function projection(index = chapter, prepared) {
     state.motionTarget = motionTarget(state);
     const presentation = view.presentationSlides();
     if (!presentation.reason) state.presentationSlides = { ...presentation, slides: presentation.slides.map(slide => {
+      const node = graph.getNode(slide.id);
+      const transition = graph.getNode(node.parentId)?.type === "SLIDE_ROW" && resolvePresentationTransition(graph, node);
       const steps = timedBuild(graph, slide.id);
       const durations = steps.map(({ seconds, layers }) =>
         layers.at(-1)?.seconds === 0 && Number.isFinite(seconds)
           ? Math.max(seconds + Number.EPSILON * seconds, Number.MIN_VALUE) : seconds);
       if (steps[0]?.onClick) durations.unshift(0);
       return { ...slide, duration: animatesUnder(graph, slide.id) ? slide.duration : 0,
+        ...(transition && { transition: { type: transition.style, duration: transition.seconds } }),
         ...(durations.length && { buildDurations: durations }) };
     }) };
     const selected = state.selection.map(id => graph.getNode(id));
@@ -1024,6 +1080,7 @@ async function projection(index = chapter, prepared) {
     if (single?.type === "COMPONENT" || single?.type === "COMPONENT_SET" || single?.type === "INSTANCE") {
       Object.assign(state, projectComponentProperties(single), projectNestedInstances(single));
     }
+    state.componentVisibility = projectVisibilityProperties(graph, state.page, single, state);
     state.componentCommands = [
       ...(editable && single?.type !== "COMPONENT" ? ["componentCreate"] : []),
       ...(editable && selected.length >= 2 && selected.every(node => node.type === "COMPONENT") ? ["componentSetCreate"] : []),
@@ -1690,6 +1747,11 @@ async function render(rows, scene = graph) {
       withTextInkMeasurer(text => measureInk(renderer, text), () => {
         const bounds = rasterBounds(scene, node);
         // Keep unpainted layers selectable without an empty PNG.
+        // The deck can still present individual slides when its combined grid cannot fit.
+        if (node.type === "SLIDE_GRID" && (!bounds || !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))) {
+          clearedImages.push(row.id);
+          return;
+        }
         if (!bounds && (pageLeaf(node) || container(node) || (node.type === "GROUP" && vectorArtworkChildren(scene, node)))) {
           // The host may still hold the layer's previous painted image.
           clearedImages.push(row.id);
@@ -1723,20 +1785,25 @@ async function withLayoutTrial(root, page, intent, inspect) {
   }
 }
 
-function draftCanvasGap(current, { id, index, value }, rasterizer) {
+function draftCanvasGap(current, { id, field, index, value }, rasterizer) {
   const node = graph.getNode(id);
   if (chapters || current.selection.length !== 1 || current.selection[0] !== id ||
       !canvasGapFrame(node, current.page) || !getNodeEditCapability(graph, id).editable ||
-      !flowGaps(node, graph).some(gap => gap.index === index) || !Number.isFinite(Math.fround(value)) ||
+      !canvasGapMarks(node, graph).some(gap => gap.field === field && gap.index === index) ||
+      !Number.isFinite(Math.fround(value)) ||
       !Number.isFinite(value) || value < 0) throw Error("Invalid canvas gap draft");
-  const intent = { kind: "layout", id, field: "itemSpacing", value };
+  const intent = { kind: "layout", id, field, value };
   return withLayoutTrial(node, current.page, intent, async (preview, frame, trial) => {
     const posters = new Map(preview.images);
     try {
       await drawEffectFrames(preview, trial, current.page, rasterizer);
       const { images } = await render([{ id, x: frame.x, y: frame.y }], preview);
       const { width, height } = frame;
-      return { images, box: { width, height }, gaps: flowGaps(frame, preview), tick: gapTick(frame, preview, index) };
+      const gaps = canvasGapMarks(frame, preview);
+      const tick = gaps.find(gap => gap.field === field && gap.index === index)?.tick ??
+        (field === "itemSpacing" ? gapTick(frame, preview, index)
+          : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
+      return { images, box: { width, height }, gaps, tick };
     } finally {
       // The headless renderer is shared with the live graph, but the trial's posters are not.
       const changed = [...preview.images].filter(([key, bytes]) => posters.get(key) !== bytes);
@@ -2387,15 +2454,33 @@ async function inspectLocalLibrary(data) {
 export const automationSession = () => chapters ? null : session;
 export const canRunAutomation = () => !ticket;
 
-async function renderMotionSample(state, viewport, takeSample, slideId) {
-  const { x, y, width, height, scale } = viewport ?? {};
+function motionViewport(viewport = {}) {
+  const { x, y, width, height, scale } = viewport;
   if (![x, y, scale].every(Number.isFinite) || scale <= 0 ||
       !Number.isInteger(width) || !Number.isInteger(height) || !fitsRaster(width, height))
     throw Error("Invalid motion viewport");
+  return viewport;
+}
 
-  const { graph: scene } = extractExportGraph(graph,
-    slideId ? { scope: "selection", nodeIds: [slideId] } : { scope: "page", pageId: state.page });
-  if (slideId) prepareSelectionRenderGraph(graph, scene, state.page, [slideId]);
+function isolatedDeckSlides(pageId, ids) {
+  const { graph: scene } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
+  // Slides retain their inherited modes, but not their row's layout and clipping.
+  scene.getNode(pageId).childIds = ids;
+  for (const id of ids) {
+    const slide = scene.getNode(id);
+    preserveRenderVariableModes(graph, scene, slide);
+    slide.parentId = pageId;
+  }
+  scene.clearAbsPosCache();
+  return scene;
+}
+
+async function renderMotionSample(state, viewport, takeSample, slideId) {
+  const { x, y, width, height, scale } = motionViewport(viewport ?? undefined);
+  const nestedSlide = slideId && graph.getNode(slideId).type === "SLIDE" && graph.getNode(slideId).parentId !== state.page;
+  const scene = nestedSlide ? isolatedDeckSlides(state.page, [slideId]) : extractExportGraph(graph,
+    slideId ? { scope: "selection", nodeIds: [slideId] } : { scope: "page", pageId: state.page }).graph;
+  if (slideId && !nestedSlide) prepareSelectionRenderGraph(graph, scene, state.page, [slideId]);
   return withHeadlessExport(async (renderer, ck) => {
     const ids = scene.getNode(state.page).childIds;
     await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
@@ -2458,15 +2543,69 @@ async function samplePresentation(state, { slideIndex, time, buildClock, viewpor
     ...(sample.build && { buildClock: { clicks: sample.build.clicks, time: sample.build.time } }) };
 }
 
+function renderPresentationTransition(renderer, ck, scene, sample, width, height) {
+  const surface = ck.MakeSurface(width, height);
+  if (!surface) throw Error("Cannot render presentation transition");
+  const saved = { surface: renderer.surface, viewportWidth: renderer.viewportWidth, viewportHeight: renderer.viewportHeight,
+    dpr: renderer.dpr, documentSurface: renderer.documentSurface, documentColorSpace: renderer.documentColorSpace };
+  const detailScale = renderer.images.detailScale;
+  Object.assign(renderer, { surface, viewportWidth: width, viewportHeight: height, dpr: 1, documentSurface: null });
+  try {
+    const indexed = layers => new Map(layers.map(({ id, ...layer }) => [id, layer]));
+    drawPresentation(renderer, scene, {
+      slides: sample.slides, motion: indexed(sample.motion), layers: indexed(sample.layers),
+    });
+    const image = surface.makeImageSnapshot();
+    try {
+      const data = image.encodeToBytes(ck.ImageFormat.PNG, 100);
+      if (!data) throw Error("Cannot render presentation transition");
+      return data;
+    } finally {
+      image.delete();
+    }
+  } finally {
+    renderer.documentSurface?.surface.dispose();
+    Object.assign(renderer, saved);
+    renderer.images.detailScale = detailScale;
+    surface.dispose();
+  }
+}
+
+async function samplePresentationTransition(state, { fromSlideId, time, options, viewport, activePane }) {
+  if (activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
+      typeof fromSlideId !== "string" || !Number.isFinite(time) || time < 0) throw Error("Invalid presentation target");
+  const { width, height } = motionViewport(viewport ?? undefined);
+  const slides = presentationSlides(graph, state.page, { deckOnly: true });
+  if (!slides.length) throw Error("no-slides");
+  const index = slides.findIndex(({ id }) => id === fromSlideId);
+  if (index < 0) throw Error("unknown-slide");
+  const to = slides[index + 1];
+  if (!to) throw Error("no-next-slide");
+  const ids = [fromSlideId, to.id];
+  const scene = isolatedDeckSlides(state.page, ids);
+  return withHeadlessExport(async (renderer, ck) => {
+    await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
+    renderer.syncFontGeneration();
+    const sample = withTextMeasurer((node, maxWidth) => renderer.measureTextNode(node, maxWidth),
+      () => withTextBaselineMeasurer(node => renderer.measureTextBaseline(node),
+        () => view.samplePresentationTransition(fromSlideId, time, options)));
+    if (sample.reason) throw Error(sample.reason);
+    const { toSlideId, slideIndex, slideNumber, slideCount, time: at, duration, revision } = sample;
+    const data = renderPresentationTransition(renderer, ck, scene, sample, width, height);
+    return { fromSlideId, toSlideId, slideIndex, slideNumber, slideCount, time: at, duration,
+      completed: at === duration, revision, visit: state.visit, data };
+  });
+}
+
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
-  if (message.op === "scrubMotion" || message.op === "samplePresentation") {
-    const presenting = message.op === "samplePresentation";
-    if (!view || chapters) throw Error(presenting ? "No presentation view" : "No motion view");
+  if (["scrubMotion", "samplePresentation", "samplePresentationTransition"].includes(message.op)) {
+    if (!view || chapters) throw Error(message.op === "scrubMotion" ? "No motion view" : "No presentation view");
     const current = view.snapshot();
     if (current.reason) throw Error(current.reason);
     if (message.revision !== current.revision) throw Error("Revision changed");
     if (message.visit !== current.visit) throw Error("Page changed");
-    return presenting ? samplePresentation(current, message) : scrubMotion(current, message);
+    if (message.op === "samplePresentationTransition") return samplePresentationTransition(current, message);
+    return message.op === "samplePresentation" ? samplePresentation(current, message) : scrubMotion(current, message);
   }
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();

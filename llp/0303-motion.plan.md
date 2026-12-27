@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
+**Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/scene-graph/src/slides`, `packages/fig/src/node-change/slides`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
 **Related:** LLP 0301, LLP 0205
 **Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `tools/session/motion.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
 
@@ -34,7 +34,13 @@ Step 7 adds read-only build samples to top-level presentation slides. The build 
 
 Step 8 connects top-level slide builds to the web presenter. Automatic steps play on entry; Next plays pending click steps before advancing and settles an interrupted step. Previous undoes the last click step or enters the previous slide with its build complete. Chromium verified the rendered build pixels, pointer and keyboard navigation, restoration of the editing canvas and unchanged saved FIG layers.
 
-Next open step: present slides inside an imported DECK in deck order. Interactive states, overlays, transitions, Lottie, DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 9 admits imported DECKs to the web workspace and presents the slides in the first grid's row and child order, omitting skipped slides. The Node probes verify deck order and workspace navigation; the real-file browser and session checks are blocked on the verification host's missing runtimes.
+
+Step 10 adds read-only, held-clock sampling from an imported DECK slide to the next presented slide. It uses the outgoing slide's transition and returns ordered frames and build and timeline overlays. The standalone Node probes passed; the Core comparison and imported-file browser checks remain blocked on this host. This does not play transitions in the web presenter.
+
+Step 11 connects forward DECK transitions to the web presenter. The worker draws Core's clipped slide frames and transient overlays in order; the presenter starts at zero, keeps the outgoing playhead and settled builds, and enters the incoming slide on completion. The standalone Node probe verifies fixed clocks, instant cuts, interruption and stale-reply handling without document edits. The real DECK rendering and archive checks are still blocked on the verification host's missing runtimes.
+
+Next open step: run the DECK session and browser checks with the pinned runtimes, including the retained midpoint capture and saved-copy comparison. Interactive states, overlays, Lottie, DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -49,3 +55,6 @@ Next open step: present slides inside an imported DECK in deck order. Interactiv
 - [Step 6: held-clock easing, presets and stroke trim](../evidence/0303.md#step-6)
 - [Step 7: held-clock slide builds](../evidence/0303.md#step-7-held-clock-slide-builds)
 - [Step 8: web presenter build playback](../evidence/0303.md#step-8-web-presenter-build-playback)
+- [Step 9: imported DECK order](../evidence/0303.md#step-9-imported-deck-order)
+- [Step 10: held-clock imported slide transitions](../evidence/0303.md#step-10-held-clock-imported-slide-transitions)
+- [Step 11: forward DECK transitions in the web presenter](../evidence/0303.md#step-11-forward-deck-transitions-in-the-web-presenter)

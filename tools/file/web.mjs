@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 
 import { fontsource, split } from "./fontsource.mjs";
@@ -2238,7 +2238,7 @@ async function dropFiles(browser, engine) {
     assert.equal(await output.textContent(), failed);
     await send("body", [text]);
     await output.filter({ hasText: "Unsupported file" }).waitFor();
-    assert.equal(await output.textContent(), "Unsupported file. Choose a .fig document. \u2068notes.txt\u2069");
+    assert.equal(await output.textContent(), "Unsupported file. Choose a .fig, .jam, or .deck document. \u2068notes.txt\u2069");
     assert.equal(await tabs.count(), 4);
     // Drops during a failing save open, and still say that the save failed.
     for (const file of [good("fifth.fig"), text]) {
@@ -2263,7 +2263,7 @@ async function dropFiles(browser, engine) {
       else await tabs.nth(4).waitFor();
       await tab.locator('[data-page][aria-busy="false"]').waitFor();
       assert.match(await output.textContent(), file === text
-        ? /Write cancelled Unsupported file\. Choose a \.fig document\. \u2068notes\.txt\u2069$/ : /Write cancelled$/);
+        ? /Write cancelled Unsupported file\. Choose a \.fig, \.jam, or \.deck document\. \u2068notes\.txt\u2069$/ : /Write cancelled$/);
     }
     if (engine === "chromium") {
       const client = await context.newCDPSession(tab);
@@ -27711,6 +27711,237 @@ async function updateLibrary(browser, engine) {
   }
 }
 
+async function editVisibilityProperty(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const open = async file => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const select = async name => {
+      const layer = tab.locator(".layers button[data-layer]").filter({ hasText: new RegExp("^" + name + "$") });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+    };
+    const panel = tab.getByRole("region", { name: "Visibility properties" });
+    const create = panel.getByRole("button", { name: "Create visibility property" });
+    const layer = panel.getByRole("combobox", { name: "Layer" });
+    const propertyName = panel.getByRole("textbox", { name: "Property name" });
+    const toggle = panel.getByRole("checkbox", { name: /^Show badge/ });
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getChildren(graph.getPages()[0].id);
+      const byName = name => roots.find(node => node.name === name);
+      const set = byName("Badge variants");
+      const [variant] = graph.getChildren(set.id);
+      const instances = ["Inheriting instance", "Overridden instance"].map(byName);
+      const badge = node => graph.getChildren(node.id).find(child => child.name === "Badge");
+      const property = set.componentPropertyDefinitions.find(def => def.name === "Show badge");
+      return {
+        definitions: set.componentPropertyDefinitions.filter(def => def.type === "BOOLEAN")
+          .map(({ name, defaultValue }) => [name, defaultValue]),
+        linked: !!property && badge(variant).componentPropertyReferences.some(ref =>
+          ref.field === "VISIBLE" && ref.propertyId === property.id),
+        assignments: instances.map(instance => instance.componentPropertyAssignments[property?.id] ?? null),
+        visible: [variant, ...instances].map(node => badge(node).visible),
+      };
+    });
+    const check = async (value, override, visible, phase) => assert.deepEqual(await snapshot(), {
+      definitions: value === null ? [] : [["Show badge", value]], linked: value !== null,
+      assignments: [null, override], visible,
+    }, engine + " " + phase);
+    await open("component-visibility.fig");
+    await select("Unrelated layer");
+    await expect(panel).toBeHidden();
+    await check(null, null, [true, true, true], "no bindings before creation");
+    await select("Badge variants");
+    await expect(panel).toBeVisible();
+    await expect(layer.locator("option").filter({ hasText: "Accent" })).toHaveCount(0);
+    await expect(create).toBeDisabled();
+    await layer.selectOption({ label: "Default / Badge" });
+    await propertyName.fill("  ");
+    await expect(create).toBeDisabled();
+    await propertyName.fill("Show badge");
+    await propertyName.press("Enter");
+    await ready(1);
+    await check("true", null, [true, true, true], "created and linked Boolean");
+    await expect(toggle).toBeChecked();
+    await expect(layer.locator("option").filter({ hasText: "Badge" })).toHaveCount(0);
+    await propertyName.fill("Show badge");
+    await create.click();
+    await tab.locator("output.error").waitFor();
+    await ready(1);
+    await check("true", null, [true, true, true], "duplicate refused");
+
+    await select("Overridden instance");
+    await expect(toggle).toBeChecked();
+    await toggle.press("Space");
+    await ready(2);
+    await expect(toggle).toBeFocused();
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    await check("true", "false", [true, true, false], "instance override");
+    await select("Badge variants");
+    await toggle.click();
+    await ready(3);
+    await check("false", "false", [false, false, false], "default off");
+    await select("Inheriting instance");
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Inherited", { exact: true })).toBeVisible();
+    for (const [command, revision, value, override, visible] of [
+      ["undo", 4, "true", "false", [true, true, false]], ["undo", 5, "true", null, [true, true, true]],
+      ["redo", 6, "true", "false", [true, true, false]], ["redo", 7, "false", "false", [false, false, false]],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(value, override, visible, command + " at revision " + revision);
+    }
+    await select("Badge variants");
+    await toggle.click();
+    await ready(8);
+    await check("true", "false", [true, true, false], "default on preserves override");
+    await select("Overridden instance");
+    await expect(toggle).not.toBeChecked();
+    if (engine === "chromium" && process.env.PENCIL_VISIBILITY_PROPERTIES_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_VISIBILITY_PROPERTIES_PNG });
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="8"][aria-busy="false"]').waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-visibility-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await open(copy);
+    await check("true", "false", [true, true, false], "FIG reopen");
+    await select("Overridden instance");
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    await tab.getByTestId("edit-menu").click();
+    await tab.getByTestId("edit-instanceReset").click();
+    await ready(1);
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    await check("true", "false", [true, true, false], "instance reset preserves the explicit property assignment");
+    console.log("Passed workspace Boolean visibility creation, default, override, undo/redo, FIG reopen and reset semantics",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
+async function editBoundText(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const openFile = async (button, file) => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId(button).click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const canvas = tab.getByLabel("Drawing");
+    const input = tab.locator("textarea.label-input");
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getChildren(graph.getPages()[0].id);
+      const names = ["Bound component", "Inheriting instance", "Overridden instance", "Other inheriting instance"];
+      const [main, ...instances] = names.map(name => roots.find(node => node.name === name));
+      const property = main.componentPropertyDefinitions.find(def => def.name === "Caption" && def.type === "TEXT");
+      return {
+        defaultValue: property.defaultValue,
+        assignments: instances.map(node => node.componentPropertyAssignments?.[property.id] ?? null),
+        texts: [main, ...instances].map(node => {
+          const children = graph.getChildren(node.id);
+          return ["Title", "Caption"].map(name => children.find(child => child.name === name).text);
+        }),
+      };
+    });
+    const check = async (expected, phase) => assert.deepEqual(await snapshot(), expected, engine + " " + phase);
+    const start = async x => {
+      const point = await canvas.evaluate((c, x) => {
+        const rect = c.getBoundingClientRect(), m = c.getContext("2d").getTransform();
+        const p = m.transformPoint({ x, y: 93 });
+        return [rect.left + p.x * rect.width / c.width, rect.top + p.y * rect.height / c.height];
+      }, x);
+      await tab.mouse.dblclick(...point);
+      await expect(input).toHaveAttribute("aria-label", "Title");
+      await expect(input).toBeFocused();
+    };
+    const initial = {
+      defaultValue: "Buy", assignments: [null, "Upgrade", null],
+      texts: [["Buy", "Buy"], ["Buy", "Buy"], ["Upgrade", "Upgrade"], ["Buy", "Buy"]],
+    };
+    const main = {
+      defaultValue: "Buy now", assignments: [null, "Upgrade", null],
+      texts: [["Buy now", "Buy now"], ["Buy now", "Buy now"], ["Upgrade", "Upgrade"], ["Buy now", "Buy now"]],
+    };
+    const occurrence = {
+      ...main, assignments: ["Later", "Upgrade", null],
+      texts: [main.texts[0], ["Later", "Later"], ...main.texts.slice(2)],
+    };
+    await openFile("home-open", "bound-text.fig");
+    await check(initial, "initial bindings");
+    await start(36);
+    await input.fill("Do not save");
+    await expect(input).toHaveValue("Do not save");
+    await ready(0);
+    await check(initial, "uncommitted draft must not change bound text or the default");
+    await input.fill("Buy now");
+    await input.press("Escape");
+    await ready(1);
+    await check(main, "main-component edit must propagate to linked and inheriting layers");
+
+    await start(176);
+    await input.fill("Later");
+    await input.press("Escape");
+    await ready(2);
+    await check(occurrence, "instance edit must be isolated");
+    await tab.screenshot({ path: capture + "/" + engine + "-bound-text.png" });
+    for (const [command, revision, expected] of [
+      ["undo", 3, main], ["undo", 4, initial], ["redo", 5, main], ["redo", 6, occurrence],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(expected, command + " at revision " + revision);
+    }
+
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="6"][aria-busy="false"]').waitFor()
+      .catch(async error => { throw Error(`Bound text save: ${await tab.locator("output").textContent()}`, { cause: error }); });
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-bound-text-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await openFile("home-open", copy);
+    await expect(tab.getByTestId("document")).toContainText(copy);
+    await check(occurrence, "FIG reopen");
+    console.log("Passed workspace direct bound-text editing, draft isolation, undo/redo and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function placeSvgVectors(browser, engine) {
   const markup = '<svg id="Pasted mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">' +
     '<g id="Badge"><path id="Triangle" fill="#1279b0" d="M10 65L50 10L90 65Z"/></g></svg>';
@@ -30931,6 +31162,53 @@ async function sectionCollapse(browser, engine) {
   }
 }
 
+async function captureVectorOutputs(client, engine) {
+  for (const file of (await readdir(capture)).filter(name => name.endsWith(".fig")).sort()) {
+    const folder = capture + "/" + engine + "/" + file.slice(0, -4);
+    await mkdir(folder, { recursive: true });
+    const options = { locale: "en", viewport: { width: 1200, height: 800 } };
+    // WebKit's ephemeral store cannot persist File objects for Save Copy.
+    const profile = engine === "webkit"
+      ? await client.browserType().launchPersistentContext(folder + "/profile", options)
+      : await client.newContext(options);
+    try {
+      const tab = await profile.newPage();
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await tab.getByTestId("welcome-skip").click();
+      const open = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await open).setFiles(capture + "/" + file);
+      const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+      await idle.waitFor();
+      await tab.getByTestId("save").click();
+      await expect(idle).toHaveAttribute("data-saved", "0");
+      const fig = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      await (await fig).saveAs(folder + "/output.fig");
+
+      const layer = tab.locator(".layers button[data-layer]").first();
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+      const panel = tab.locator(".asset-export");
+      await panel.getByRole("button", { name: "Add export" }).click();
+      const format = panel.getByRole("combobox", { name: "Export format" });
+      await format.selectOption("svg");
+      await expect(format).toHaveValue("svg");
+      const svg = tab.waitForEvent("download");
+      await panel.getByRole("button", { name: "Export", exact: true }).click();
+      const download = await svg;
+      assert.match(download.suggestedFilename(), /\.svg$/);
+      await download.saveAs(folder + "/output.svg");
+      console.log(`Captured ${engine} FIG and SVG: ${file}`);
+    } finally {
+      await profile.close();
+    }
+  }
+}
+
+const vectorHostReplay = process.argv[6] === "--vector-host-replay";
 const paintOnly = process.argv[6] === "--paint";
 const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
@@ -30952,12 +31230,13 @@ const helpOnly = process.argv[6] === "--help-menu";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly ||
     multiFillOnly || strokeWeightOnly || previousPaintOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
-    authoringOnly || viewportOnly || helpOnly) {
+    authoringOnly || viewportOnly || helpOnly || vectorHostReplay) {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        if (helpOnly) {
+        if (vectorHostReplay) await captureVectorOutputs(client, engine);
+        else if (helpOnly) {
           await helpMenu(client, engine);
           await menuKeys(client, engine);
           await tourCommand(client, engine);
@@ -30983,8 +31262,10 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (authoringOnly) {
           const nudgeOnly = process.env.PENCIL_REPEATED_NUDGE === "1";
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
+            await editVisibilityProperty(client, engine);
             await authorComponents(client, engine);
             await updateLibrary(client, engine);
+            await editBoundText(client, engine);
             await drawVectors(client, engine);
             await placeSvgVectors(client, engine);
             if (process.env.PENCIL_SHIFT_RESIZE !== "1") {
@@ -31005,7 +31286,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        if (!authoringOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
+        if (!authoringOnly && !vectorHostReplay) console.log(effectUndoOnly ? "Passed paint effect-undo" :
           fillUndoOnly ? "Passed paint fill-undo" :
           presetRedrawOnly ? "Passed paint preset-redraw" :
           multiFillOnly ? "Passed paint multi-fill" :

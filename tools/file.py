@@ -485,9 +485,13 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
     placement_only = any(os.environ.get(scope) == "1" for scope in
                          ("PENCIL_EQUIVALENT_PLACEMENT", "PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE"))
     if authoring and not (position_only or placement_only):
+        subprocess.run([bun, "-e", (ROOT / "tools/file/component-visibility.mjs").read_text(),
+                        str(capture / "component-visibility.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
                         str(capture / "library-consumer.fig"), str(capture / "library-v2.fig"),
                         str(capture / "library-plain.fig")], cwd=SOURCE, check=True)
+        subprocess.run([bun, "-e", (ROOT / "tools/session/component-text.mjs").read_text(),
+                        "", str(capture / "bound-text.fig")], cwd=SOURCE, check=True)
         vector_inspector_fixture(bun, capture / "vector-inspector.fig")
     if not (viewport or focused):
         caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
@@ -677,6 +681,10 @@ if __name__ == "__main__":
                 shutil.copyfile(capture / "presentation.png", os.environ["PRESENTATION_SCREENSHOT"])
             if "PRESENTATION_BUILD_SCREENSHOT" in os.environ:
                 shutil.copyfile(capture / "presentation-build.png", os.environ["PRESENTATION_BUILD_SCREENSHOT"])
+            if "PRESENTATION_DECK_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "presentation-deck.png", os.environ["PRESENTATION_DECK_SCREENSHOT"])
+            if "PRESENTATION_TRANSITION_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "presentation-deck-transition.png", os.environ["PRESENTATION_TRANSITION_SCREENSHOT"])
         elif automation:
             capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
             print("Capture", capture, flush=True)
