@@ -376,7 +376,9 @@ try {
   const original = { type: "IMAGE", imageHash: computeImageHash(oversized), imageScaleMode: "FILL",
     color, opacity: 1, visible: true };
   const solid = { type: "SOLID", color, opacity: 1, visible: true };
-  graph.createNode("RECTANGLE", page.id, { width: 80, height: 60, fills: [solid, original] });
+  graph.createNode("RECTANGLE", page.id, {
+    width: 80, height: 60, fills: [solid, { ...original, visible: false }, original],
+  });
   graph.images.set(original.imageHash, oversized);
   const initial = await figFormat.writeDocument(graph);
   const archive = await openArchive(initial.data);
@@ -396,7 +398,7 @@ try {
   const matrix = { m00: 0.75, m01: 0, m02: 0.25, m10: 0, m11: 0.5, m12: 0.125 };
   const readFills = () => archive.graph.getNode(nodeId).fills;
   const originalFills = structuredClone(readFills());
-  const fill = () => readFills()[1];
+  const fill = () => readFills()[2];
   const edit = (kind, fields) => assert.equal(view.apply(view.request({ kind, ...fields })).reason, undefined);
   const replace = (options = {}, hooks) =>
     controller.replaceImageAsset({ doc: doc(hooks), nodeId, bytes: replacement, mimeType, ...options });
@@ -429,7 +431,9 @@ try {
     assert.equal(view.snapshot().undo, "Crop image");
     assert.equal(view.snapshot().revision, before.revision + 1);
     assert.deepEqual(view.snapshot().selection, before.selection);
-    assert.deepEqual(fill(), { ...originalFills[1], imageScaleMode: "CROP", imageTransform: matrix });
+    assert.deepEqual(readFills(), [
+      ...originalFills.slice(0, 2), { ...originalFills[2], imageScaleMode: "CROP", imageTransform: matrix },
+    ], "Crop must skip the hidden image fill");
     edit("undo");
     assert.deepEqual(readFills(), originalFills);
     edit("redo");
@@ -440,7 +444,9 @@ try {
     const nextHash = computeImageHash(replacement);
     assert.ok(undoGroupId);
     assert.equal(view.snapshot().undo, "Replace image");
-    assert.deepEqual(readFills(), [originalFills[0], { ...cropped, imageHash: nextHash }]);
+    assert.deepEqual(readFills(), [
+      ...originalFills.slice(0, 2), { ...cropped, imageHash: nextHash },
+    ], "Replacement must skip the hidden image fill");
     assert.throws(() => store.read(handleId), { code: "HANDLE_RELEASED" });
     assert.deepEqual(archive.graph.images.get(nextHash), replacement);
     edit("undo");
@@ -449,7 +455,7 @@ try {
     assert.deepEqual(fill(), { ...cropped, imageHash: nextHash });
     const saved = await archive.save();
     const reopened = await openArchive(saved.data);
-    const restored = reopened.graph.getChildren(reopened.graph.getPages()[0].id)[0].fills[1];
+    const restored = reopened.graph.getChildren(reopened.graph.getPages()[0].id)[0].fills[2];
     assert.equal(restored.imageHash, nextHash);
     assert.equal(restored.imageScaleMode, "CROP");
     assert.deepEqual(restored.imageTransform, matrix);
@@ -460,6 +466,7 @@ try {
     edit("undo");
     assert.deepEqual(fill(), { ...cropped, imageHash: nextHash });
     console.log("PASS FIG media: crop a 4097px embedded image; reject importing it; one-step undo/redo and FIG reopen");
+    console.log("PASS FIG media: crop and replacement skip a hidden first image fill");
   } finally {
     controller.dispose();
     session.close();

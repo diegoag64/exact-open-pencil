@@ -17,6 +17,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { inflateSync } from "fflate";
 import { preflight } from "./archive.mjs";
 import { checkSize, decodeFigmaHtmlPayload, wrapFigmaClipboardHtml } from "./transfer-format.mjs";
+import { visibleImageFillIndex } from "./transfer-media.mjs";
 import { TransferError } from "./transfer.mjs";
 
 const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
@@ -223,7 +224,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
 export function editableImageFillIndex(graph, node, page) {
   if (!node || graph.pageOf(node.id) !== page || overrideTarget(graph, node) ||
       graph.closest(node.id, ancestor => ancestor.locked || ancestor.internalOnly || ancestor.isMask)) return;
-  return node.fills.findIndex(fill => fill.type === "IMAGE");
+  return visibleImageFillIndex(node.fills);
 }
 
 export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage }) {
