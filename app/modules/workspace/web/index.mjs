@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { gapLabels, paddingLabels } from "./locale.mjs";
+import { gapLabels, imageReplacementLabels, paddingLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -17,7 +17,9 @@ import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRg
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { bindWebWorkspace, captureWebTransfer, writeWebSelection } from "./transfer.mjs";
+import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, writeWebSelection } from "./transfer.mjs";
+
+const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -1025,6 +1027,8 @@ class Workspace {
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
+          <button type="button" id="replace-image" hidden disabled></button>
+          <input type="file" id="replacement-image" accept="${replacementImageTypes.join(",")}" hidden>
           <div class="fields flex-gap" data-layout-field="itemSpacing" hidden>
             <label><span></span><input type="number" step="any" min="0" disabled></label>
           </div>
@@ -1305,7 +1309,47 @@ class Workspace {
         selection.canvas.focus({ preventScroll: true });
       }
     };
-    this.file = this.find('[type="file"]');
+    this.file = this.find('[accept=".fig"]');
+    this.replaceImageButton = this.find("#replace-image");
+    const replacement = this.find("#replacement-image");
+    let imageChoice;
+    this.replaceImageButton.onclick = () => {
+      const tab = this.tabs.get(this.active);
+      if (!this.state?.imageTarget || !tab?.worker || this.busy) return;
+      const { imageTarget, page, activePane, visit, revision } = this.state;
+      imageChoice = { tab, worker: tab.worker, nodeId: imageTarget, page, activePane, visit, revision };
+      replacement.click();
+    };
+    replacement.oncancel = () => { imageChoice = undefined; };
+    replacement.onchange = async () => {
+      const file = replacement.files[0];
+      replacement.value = "";
+      const choice = imageChoice;
+      if (!file || !choice) {
+        imageChoice = undefined;
+        return;
+      }
+      const { tab, worker, nodeId, page, activePane, visit, revision } = choice;
+      const isCurrent = () => !this.closed && !this.busy && this.tabs.get(this.active) === tab &&
+        this.worker === worker && this.state?.imageTarget === nodeId && this.state.page === page &&
+        this.state.activePane === activePane && this.state.visit === visit && this.state.revision === revision;
+      if (!isCurrent()) {
+        imageChoice = undefined;
+        return;
+      }
+      const mimeType = file.type;
+      let bytes;
+      try {
+        if (replacementImageTypes.includes(mimeType) && file.size && file.size <= DEFAULT_MAX_PAYLOAD_BYTES)
+          bytes = new Uint8Array(await file.arrayBuffer());
+      } catch { /* An unreadable file is handled like an invalid image. */ }
+      if (imageChoice !== choice) return;
+      imageChoice = undefined;
+      if (!isCurrent()) return;
+      if (!bytes) return this.notice(imageReplacementLabels[this.language][1], true);
+      this.activeCanvas().focus({ preventScroll: true });
+      await this.canvasTransfer("replaceImage", { doc: tab, nodeId, bytes, mimeType, resetCrop: false });
+    };
     this.boxOptions = this.find(".text-box-options");
     this.axisGroup = this.find(".font-axes");
     this.textLengths = this.find(".text-lengths");
@@ -3441,6 +3485,7 @@ class Workspace {
     this.retainingLabel = !!retained;
     let followUp, failure;
     this.busy = true;
+    this.replaceImageButton.disabled = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
@@ -3560,9 +3605,14 @@ class Workspace {
     }
     return this.run(async () => {
       this.transferring = tab;
-      await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
-        nodeId, crop, bytes, mimeType, resetCrop,
-        revision: this.state.revision, pane: this.state.activePane });
+      try {
+        await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
+          nodeId, crop, bytes, mimeType, resetCrop,
+          revision: this.state.revision, pane: this.state.activePane });
+      } catch (error) {
+        if (action !== "replaceImage") throw error;
+        throw Error(imageReplacementLabels[this.language][1]);
+      }
     }).finally(() => {
       this.transferring = null;
       if (!channel) return;
@@ -3602,6 +3652,7 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    this.replaceImageButton.textContent = imageReplacementLabels[code][0];
     const [warning, support, dismiss] = gamutLabels[code];
     this.gamut.querySelector("span").textContent = warning;
     this.gamut.querySelector("a").textContent = support;
@@ -4364,6 +4415,7 @@ class Workspace {
       };
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || message.op === "open" ||
+          (message.op === "transfer" && message.action === "replaceImage") ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
@@ -5426,6 +5478,8 @@ class Workspace {
   }
   inspect() {
     this.inspectLink();
+    this.replaceImageButton.hidden = !this.state?.imageTarget;
+    this.replaceImageButton.disabled = this.replaceImageButton.hidden || this.busy;
     const row = this.selected();
     this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
     this.updateSelectionName(row);
