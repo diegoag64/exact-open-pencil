@@ -2,7 +2,7 @@
 // acknowledges a save. Views receive closures scoped to a single attachment.
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
-import { createEditor } from "@open-pencil/core";
+import { createEditor, getNodeEditCapability } from "@open-pencil/core";
 import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
@@ -25,6 +25,7 @@ import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, modeError, needsTextMeasurer,
   onPage, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
+import { componentEdits, componentError, editComponent, remapComponent, unchangedComponent } from "./components.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 import { drawableFill } from "./shader-fills.mjs";
@@ -156,7 +157,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -570,7 +571,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     delta = null;
   const cursor = () => history.peekUndo()?.id ?? floor;
   const rows = (page) => graph.getChildren(page).map(row);
-  const live = (page, id) => graph.getNode(id)?.parentId === page;
+  function liveError(page, id) {
+    if (graph.getNode(id)?.parentId !== page) return "unknown-layer";
+    return getNodeEditCapability(graph, id).reason ?? null;
+  }
   // A frame child can be selected without becoming a top-level edit target.
   // Its parent still owns the raster and the document delta.
   function selectable(page, id) {
@@ -642,7 +646,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
 
   // Validate the whole batch before touching history. Batches group absolute
   // positions, so a malformed inner move cannot leave a partially applied edit.
-  function validate(page, intent, depth = 0) {
+  function validate(page, intent, selection, depth = 0) {
     if (!intent || typeof intent !== "object" || depth > 16) return "invalid";
     const { kind, id, x, y, width, height, name, zoom, value, items } = intent;
     if (depth && kind !== "move" && kind !== "batch") return "invalid";
@@ -725,18 +729,16 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return null;
       }
       case "move":
-        if (!live(page, id)) return "unknown-layer";
-        return finite(x, y) ? null : "invalid";
+        return liveError(page, id) ?? (finite(x, y) ? null : "invalid");
       case "batch":
         if (!Array.isArray(items) || !items.length) return "invalid";
         for (const item of items) {
-          const error = validate(page, item, depth + 1);
+          const error = validate(page, item, selection, depth + 1);
           if (error) return error;
         }
         return null;
       case "opacity":
-        if (!live(page, id)) return "unknown-layer";
-        return finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid";
+        return liveError(page, id) ?? (finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid");
       case "setShaderPaint":
       case "setShaderEffect":
       case "setShaderEffects": {
@@ -760,7 +762,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           ? null : "invalid";
       }
       case "delete":
-        return live(page, id) ? null : "unknown-layer";
+        return liveError(page, id);
+      case "componentCreate":
+      case "componentSetCreate":
+      case "instanceCreate":
+      case "instanceDetach":
+      case "instanceReset":
+      case "instanceSwap":
+        return componentError(graph, page, intent, selection);
       case "variableMode":
         return modeError(graph, page, intent);
       case "variableValue":
@@ -773,7 +782,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleBinding":
         return styleError(graph, intent, target => onPage(graph, page, target));
       case "layout": {
-        if (!live(page, id)) return "unknown-layer";
+        const error = liveError(page, id);
+        if (error) return error;
         const { type, layoutMode, layoutWrap } = graph.getNode(id);
         const { field } = intent;
         if (!frameTypes.has(type)) return "invalid";
@@ -901,6 +911,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function updateRevision(view, previous, oldest) {
+    editor.flushComponentSync();
     if (oldest && history.stacks.undo.length > 1 && !history.stacks.undo.includes(oldest))
       floor = oldest.id;
     revision++;
@@ -948,7 +959,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       // Keep only metadata in the retry cache. Sync pulls the new page's rows.
       return metadata(view);
     }
-    const error = validate(page, intent);
+    const error = validate(page, intent, view.selection);
     if (error) return refuse(error);
     // Core's low-level updater records edited fields even for an unchanged value.
     if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
@@ -965,11 +976,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
+    if (componentEdits.has(kind) && unchangedComponent(graph, intent, view.selection)) return metadata(view);
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
     if (kind === "styleBinding") {
       try {
         if (populateAllFigPages(graph)) {
-          const error = validate(page, intent);
+          const error = validate(page, intent, view.selection);
           if (error) return refuse(error);
         }
       } catch {
@@ -1173,7 +1185,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         replayHistory(kind);
         break;
       default:
-        if (collectionEdits.has(kind)) created = editCollection(editor, intent);
+        if (componentEdits.has(kind)) created = editComponent(editor, page, intent);
+        else if (collectionEdits.has(kind)) created = editCollection(editor, intent);
     }
     view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
     if (cursor() !== before) {
@@ -1331,7 +1344,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       },
       beginDrag(layer, baseRevision = revision, visit = view.visit) {
         if (baseRevision !== revision || visit !== view.visit || !active() ||
-            access === "read" || !live(view.page, layer))
+            access === "read" || liveError(view.page, layer))
           return null;
         const draft = { intent: null };
         view.draft = draft;
@@ -1440,6 +1453,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId))
     ids = new Map(),
     views = new Map();
   function remap(intent) {
+    if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
     // A batch can reference the same object more than once.
     if (["delete", "opacity", "move", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };

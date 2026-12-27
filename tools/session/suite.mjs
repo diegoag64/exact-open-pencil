@@ -13,6 +13,7 @@ import { receive } from "../../engine/projection.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
+import { componentArchiveCase, componentCases } from "./components.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -3462,6 +3463,12 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 98) throw Error(`incomplete session suite: ${passed.length} of 98`);
+componentCases(test, equal, ids, send);
+const expected = typeof WorkerGlobalScope === "undefined" ? 103 : 102;
+if (typeof WorkerGlobalScope === "undefined") {
+  await componentArchiveCase(equal, ids, send);
+  passed.push("component swaps and overrides survive FIG save and reopen");
+}
+if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
