@@ -82,7 +82,8 @@ def main():
                 build(work, work / "dist", True, edit_content=args.step == "13")
             if args.step in ("19", "20"):
                 flag = "--canvas-reorder" if args.step == "19" else "--canvas-gap"
-                for mode in ("column", "rtl-row", "wrapped-row"):
+                modes = ("column", "rtl-row", "wrapped-row")
+                for mode in (*modes, "mixed-row") if args.step == "20" else modes:
                     case = work / mode
                     case.mkdir()
                     (case / "dist").symlink_to(work / "dist")

@@ -195,7 +195,8 @@ try {
     const { start, value, marks, preview } = JSON.parse(await readFile(join(work, "canvas-gap.json"), "utf8"));
     const [root] = expected[0];
     const horizontal = canvasGap !== "column";
-    const direction = canvasGap === "rtl-row" ? -1 : 1;
+    const mixed = canvasGap === "mixed-row";
+    const direction = canvasGap === "rtl-row" || mixed ? -1 : 1;
     const field = page.getByRole("spinbutton", { name: horizontal ? "Horizontal gap" : "Vertical gap", exact: true });
     const point = ({ x, y }) => canvas.evaluate((c, { x, y }) => {
       const { left, top } = c.getBoundingClientRect(), { a, e, f } = c.getContext("2d").getTransform();
@@ -211,8 +212,9 @@ try {
     const picked = boxes => [boxes[0], ...["Blue", "Orange"].map(name => boxes.find(box => box.name === name))];
     const worker = id => page.evaluate(id => {
       const row = window.workspaceRows.find(row => row.id === id);
-      return [row, ...row.contents].map(({ id, name, x, y, width, height }) => ({ id, name, x, y, width, height }));
+      return [row, ...(row.contents ?? [])].map(({ id, name, x, y, width, height }) => ({ id, name, x, y, width, height }));
     }, id);
+    const projected = boxes => mixed ? boxes.slice(0, 1) : boxes;
     const edits = () => page.evaluate(() => window.workspaceIntents.filter(intent => intent.kind !== "select"));
     const command = n => ({ kind: "layout", id: root.id, field: "itemSpacing", value: n });
     const move = async (from, change) => {
@@ -222,7 +224,7 @@ try {
     const check = async (stage, revision, spacing) => {
       await idle(revision);
       await expect(field).toHaveValue(String(spacing));
-      assert.deepEqual(await worker(root.id), expected[revision], stage + ": worker geometry and order");
+      assert.deepEqual(await worker(root.id), projected(expected[revision]), stage + ": worker geometry and order");
       await checkPixels(stage, revision, picked(expected[revision]));
     };
     const original = await point(marks[0]);
@@ -270,7 +272,7 @@ try {
     await expect.poll(() => tick(marks[1])).toBe(true);
     await checkPixels(canvasGap + " drag preview", 0, picked(preview));
     await idle(0);
-    assert.deepEqual(await worker(root.id), expected[0], canvasGap + ": preview changed the worker projection");
+    assert.deepEqual(await worker(root.id), projected(expected[0]), canvasGap + ": preview changed the worker projection");
     assert.deepEqual(await edits(), [], canvasGap + ": preview sent an edit");
     await expect(field).toHaveValue(String(start));
     if (visual) await page.screenshot({ path: visual });

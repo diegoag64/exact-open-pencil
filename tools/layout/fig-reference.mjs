@@ -30,7 +30,7 @@ const frame = graph.createNode("FRAME", page.id, {
   ...(step === "9" ? { paddingRight: 12 } : {}),
   ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
-  ...(canvasMode === "rtl-row" ? { layoutMode: "HORIZONTAL", layoutDirection: "RTL", width: 170 } : {}),
+  ...(["rtl-row", "mixed-row"].includes(canvasMode) ? { layoutMode: "HORIZONTAL", layoutDirection: "RTL", width: 170 } : {}),
   ...(canvasMode === "wrapped-row" ? { layoutMode: "HORIZONTAL", layoutWrap: "WRAP", counterAxisSpacing: 8 } : {}),
   ...(canvasGap && canvasMode === "wrapped-row" ? { width: 170 } : {}),
   ...(flexWrap ? {
@@ -47,8 +47,8 @@ if (!gridGaps && !gridTracks) graph.createNode("RECTANGLE", frame.id, {
   name: "Blue", width: flexWrap ? 56 : 52, height: flexWrap ? 22 : 20, fills: fill(0, 0.5, 1),
   ...(gridMode ? { x: 24, y: 28 } : {}),
 });
-if (reorder || canvasGap) graph.createNode("RECTANGLE", frame.id, {
-  name: "Absolute", layoutPositioning: "ABSOLUTE", x: canvasMode === "rtl-row" ? 5 : 86, y: 14, width: 8, height: 8,
+if (reorder || canvasGap) graph.createNode(canvasMode === "mixed-row" ? "ELLIPSE" : "RECTANGLE", frame.id, {
+  name: "Absolute", layoutPositioning: "ABSOLUTE", x: ["rtl-row", "mixed-row"].includes(canvasMode) ? 5 : 86, y: 14, width: 8, height: 8,
   fills: fill(0.65, 0.35, 0.65),
 });
 graph.createNode("RECTANGLE", frame.id, {
@@ -66,7 +66,7 @@ if (canvasGap && canvasMode === "wrapped-row") graph.createNode("RECTANGLE", fra
 });
 if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
-    name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || canvasMode === "rtl-row" ||
+    name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || ["rtl-row", "mixed-row"].includes(canvasMode) ||
       (canvasGap && canvasMode === "wrapped-row") ? 256 : 148,
     y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });

@@ -656,6 +656,11 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         row.counterAxisAlign = n.counterAxisAlign;
         row.layoutWrap = n.layoutWrap;
         if (n.layoutWrap === "WRAP") row.counterAxisSpacing = counterAxisSpacingOf(n);
+        if (canvasGapFrame(n, n.parentId)) {
+          row.canvasGaps = flowGaps(n, graph);
+          if (n.layoutMode === "HORIZONTAL")
+            row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(graph.getNode(n.parentId))) === "RTL";
+        }
       }
     }
     if (!row.nested && !coverage && resizableLayer(n, graph.pageOf(n.id))) {
@@ -718,12 +723,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
           !c.strokes.some(paintShows) && c.x >= 0 && c.y >= 0 &&
           c.x + c.width <= n.width && c.y + c.height <= n.height));
         row.firstOnTop = auto && n.itemReverseZIndex;
-        if (row.layoutMode === "HORIZONTAL") {
-          const page = graph.getNode(n.parentId);
-          row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(page)) === "RTL";
-        }
-        if (row.layoutMode && canvasGapFrame(n, n.parentId))
-          row.canvasGaps = flowGaps(n, graph);
+        if (row.layoutMode === "HORIZONTAL" && row.layoutRTL === undefined)
+          row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(graph.getNode(n.parentId))) === "RTL";
         row.contents = children.map(c => ({
           id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: !c.visible,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
