@@ -35,15 +35,15 @@
 
 3. Compare the visual suites at 1× and 2×, zoom boundaries, sRGB and Display P3. Force a late tile after page switch and a font or image arriving mid-pan. Check pixels, no handles in export, no missing tiles at settlement and no leaking GPU resources.
 
-Next on web: isolate the `selectLabelText` failure below so the full paint probe can reach the shader checks.
+The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe passes on arm64 macOS in headless Chromium and WebKit, including the shader checks. Chromium has no WebGPU adapter there and skips the live GPU checks. Earlier runs stopped at `selectLabelText`, `styledLabelKeys` or `labelPaintArea`. The `styledLabelKeys` timeout did not recur and its cause is unknown.
 
-The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe on macOS stopped in Chromium at `selectLabelText` before reaching the shader checks. A scratch run of the same test on the base revision reproduced the failure. Earlier runs stopped at `styledLabelKeys` and `labelPaintArea`.
-
-The multi-fill run of the full background probe stopped earlier at `styledLabelKeys` waiting for the focused label textarea. The focused multi-fill probe passed in both browsers. To distinguish a host timing issue from a regression, run the same `styledLabelKeys` interaction in isolation on the base and the multi-fill revision.
+Next: reproduce the macOS packaging failure below.
 
 The background `python3 tools/parity/scratch.py run python3 tools/native.py --paint` probe passed the Exact checks and tests, but `exact build macos` stopped before launch when the `LocalWorkspace` Swift compilation was killed by signal 9. Reproduce packaging without concurrent browser activity and record the compiler process's resource use before attributing the kill to a cause.
 
 ## Proof
+
+[Run the full web paint probe through the shader checks](../evidence/0205.md#run-the-full-web-paint-probe-through-the-shader-checks) records the failing cases, their causes, a negative control and the skipped checks.
 
 [Keep the paint a shader replaces](../evidence/0205.md#keep-the-paint-a-shader-replaces) checks original paint fields on stored shader images and restores both fills with one Undo.
 

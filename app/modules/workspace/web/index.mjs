@@ -1609,7 +1609,7 @@ class Workspace {
       if (!this.shownPaint) return;
       for (const slider of this.modelSliders) slider.edit = null;
       this.areaPoint = null;
-      this.areaHue = paintHSB(this.shownPaint).h;
+      this.hue.value = this.areaHue = paintHSB(this.shownPaint).h;
       this.syncArea(this.shownPaint);
       picker.showPopover({ source: trigger });
       this.syncPickerProfile(this.shownPaint);

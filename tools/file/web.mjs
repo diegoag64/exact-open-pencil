@@ -14872,7 +14872,7 @@ async function paintRetryOutlined(browser, engine) {
     const pending = tab.waitForEvent("download");
     await tab.getByRole("link", { name: "Download FIG" }).click();
     await (await pending).saveAs(capture + "/overlap-" + saved + ".fig");
-  }, { install: () => {
+  }, { persistent: true, install: () => {
     Object.defineProperty(navigator, "gpu", { value: {} });
     window.Worker = class extends Worker {
       constructor(...args) {
@@ -18780,6 +18780,12 @@ async function selectLabelText(browser, engine) {
       for (let i = 0; i < data.length; i += 4) if (data[i+2] - data[i] > 50) count++;
       return count;
     }, fixture === "turned");
+    // Without a text edit, Copy on a focused canvas belongs to the layer
+    // transfer. It may claim the event but must not offer the label's text.
+    const noLabelText = async () => {
+      assert(!await copy());
+      await tab.locator('[aria-busy="false"]').waitFor();
+    };
     const initial = await blue();
     await canvas.dblclick({ position });
     await selected.waitFor();
@@ -18798,7 +18804,7 @@ async function selectLabelText(browser, engine) {
     });
     await selected.waitFor();
     assert.equal(await blue(), initial);
-    assert.equal(await copy(), null);
+    await noLabelText();
     await canvas.press("Enter");
     await selected.waitFor();
     assert.equal(await copy(), expected);
@@ -18808,7 +18814,7 @@ async function selectLabelText(browser, engine) {
     await canvas.screenshot({ path: capture + "/" + engine + "-" + fixture + "-selected.png" });
     await tab.keyboard.press("Escape");
     await selected.waitFor();
-    assert.equal(await copy(), null);
+    await noLabelText();
     assert.equal(await blue(), initial);
     await canvas.press("Enter");
     await selected.waitFor();
@@ -18834,16 +18840,16 @@ async function selectLabelText(browser, engine) {
       await rectangle.waitFor();
       await tab.keyboard.press("Control+Shift+Tab");
       await selected.waitFor();
-      assert.equal(await copy(), null);
+      await noLabelText();
       await canvas.press("Enter");
       await selected.waitFor();
       assert.equal(await copy(), expected);
       await tab.keyboard.press("Control+Tab");
       await rectangle.waitFor();
-      assert.equal(await copy(), null);
+      await noLabelText();
       await tab.keyboard.press("Control+Shift+Tab");
       await selected.waitFor();
-      assert.equal(await copy(), null);
+      await noLabelText();
     }
     await canvas.press("Escape");
     await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
@@ -18929,7 +18935,9 @@ async function labelClipboard(browser, engine) {
     });
     const originalImage = await pixels();
     const pasted = "A\u0301 😀\nNext";
-    assert.equal(await clipboard("paste", pasted), null);
+    // Until the label opens, canvas clipboard commands move layers, not its text.
+    assert(!await clipboard("copy"));
+    await wait(0);
     await canvas.press("Enter");
     await wait(0);
     assert.equal(await clipboard("paste"), null);
@@ -18939,7 +18947,8 @@ async function labelClipboard(browser, engine) {
     const pastedImage = await pixels();
     assert.notEqual(pastedImage, originalImage);
     await canvas.screenshot({ path: capture + "/" + engine + "-pasted.png" });
-    assert.equal(await clipboard("cut"), null);
+    assert(!await clipboard("copy"));
+    await wait(1);
     await canvas.press("Enter");
     await wait(1);
     assert.equal(await clipboard("cut"), pasted);
@@ -21571,23 +21580,21 @@ async function labelPaintArea(browser, engine) {
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
     await tab.keyboard.press("Escape");
     await input.waitFor({ state: "detached" });
-    await hex.fill("00FFFF");
-    await hex.press("Enter");
-    await ready(13);
+    assert.equal(await hex.inputValue(), "00FFFF");
     await trigger.click();
     await area.press("Shift+PageDown");
-    await ready(14);
+    await ready(13);
     assert.equal(await hex.inputValue(), "000000");
     assert.equal(await area.getAttribute("aria-valuenow"), "100");
     await area.press("Shift+PageUp");
-    await ready(15);
+    await ready(14);
     assert.equal(await hex.inputValue(), "00FFFF");
     await hex.fill("000");
     await hex.press("Enter");
-    await ready(16);
+    await ready(15);
     assert.equal(await area.getAttribute("aria-valuenow"), "0");
     await area.press("Shift+PageUp");
-    await ready(17);
+    await ready(16);
     assert.equal(await hex.inputValue(), "FFFFFF");
     console.log(engine, "saturation and brightness, hue through gray and saturation through black, held Escape, range drag and keyboard steps");
   });
@@ -21829,7 +21836,7 @@ async function labelPaintPicker(browser, engine) {
     if (await design.getAttribute("aria-expanded") !== "true") await design.click();
     await trigger.click();
     await dialog.waitFor();
-    await tab.getByTestId("color-format-select").focus();
+    await tab.getByRole("combobox", { name: "RGB / HSL / HSB" }).focus();
     await tab.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await design.getAttribute("aria-expanded"), "true");
