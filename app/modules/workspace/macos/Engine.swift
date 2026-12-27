@@ -3,6 +3,20 @@ import CoreText
 import WebKit
 import UniformTypeIdentifiers
 
+func polygonalPath(in box: CGRect, pointCount: Int, innerRadius: CGFloat? = nil) -> CGPath {
+  let path = CGMutablePath()
+  let count = innerRadius == nil ? pointCount : pointCount * 2
+  for index in 0..<count {
+    let angle = 2 * CGFloat.pi * CGFloat(index) / CGFloat(count) - .pi / 2
+    let radius = index.isMultiple(of: 2) ? 1 : (innerRadius ?? 1)
+    let point = CGPoint(x: box.midX + box.width / 2 * radius * cos(angle),
+                        y: box.midY + box.height / 2 * radius * sin(angle))
+    if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
+  }
+  path.closeSubpath()
+  return path
+}
+
 struct CanvasGuide: Decodable {
   let axis: String
   let position: CGFloat
@@ -37,6 +51,7 @@ struct Layer: Decodable {
   let p3Blend: String?
   let guides: [CanvasGuide]?
   let id, name: String
+  let parentId: String?
   let hidden, unpainted, locked, textBox, editableText: Bool?
   let boxHit: Bool?
   struct LetterPath: Decodable {
@@ -77,6 +92,8 @@ struct Layer: Decodable {
 
   struct Outline: Decodable {
     let type: String?
+    let pointCount: Int?
+    let starInnerRadius: CGFloat?
     let cornerRadius: CGFloat
     let smoothPath: [[CGFloat]]?
     let topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius: CGFloat
@@ -104,6 +121,9 @@ struct Layer: Decodable {
     }
     if outline?.type == "ELLIPSE", circleStart == nil, savedCircle == nil {
       return CGPath(ellipseIn: localBox, transform: nil)
+    }
+    if let outline, let count = outline.pointCount, outline.type == "POLYGON" || outline.type == "STAR" {
+      return polygonalPath(in: localBox, pointCount: count, innerRadius: outline.starInnerRadius)
     }
     guard let o = hoverOutline ?? outline, let steps = o.smoothPath else { return roundedPath }
     let path = CGMutablePath()
@@ -306,9 +326,8 @@ struct Layer: Decodable {
     if let circleStart {
       return !outline.fills.isEmpty && circleHit(local, start: circleStart, pad: pad) ? self : nil
     }
-    if outline.type == "ELLIPSE" {
-      guard !outline.fills.isEmpty, inBounds(point, pad) else { return nil }
-      let path = CGPath(ellipseIn: localBox, transform: nil)
+    if outline.type == "ELLIPSE" || outline.type == "POLYGON" || outline.type == "STAR" {
+      guard !outline.fills.isEmpty, inBounds(point, pad), let path = hoverPath else { return nil }
       return path.contains(local) || (pad > 0 &&
         path.copy(strokingWithWidth: 2 * pad, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(local)) ? self : nil
     }
@@ -613,6 +632,28 @@ struct PagePaint: Decodable {
   }
 }
 
+struct DrawFrame: Decodable {
+  let id: String?
+  let transform: [CGFloat]
+  let width, height: CGFloat
+  let clip: Bool
+  let children: [DrawFrame]
+
+  static func target(in frames: [DrawFrame], at point: CGPoint) -> (id: String, transform: CGAffineTransform)? {
+    for frame in frames.reversed() {
+      let axes = frame.transform
+      guard axes.count == 6 else { continue }
+      let transform = CGAffineTransform(a: axes[0], b: axes[1], c: axes[2], d: axes[3], tx: axes[4], ty: axes[5])
+      let local = point.applying(transform.inverted())
+      let inside = local.x >= 0 && local.y >= 0 && local.x <= frame.width && local.y <= frame.height
+      if frame.clip && !inside { continue }
+      if let child = target(in: frame.children, at: point) { return child }
+      if inside, let id = frame.id { return (id, transform) }
+    }
+    return nil
+  }
+}
+
 struct PanePage: Decodable {
   let page: String
   let guides: [CanvasGuide]?
@@ -708,6 +749,7 @@ struct Snapshot: Decodable {
     (panePages?[index].rows ?? rows).filter { $0.hidden != true }
   }
   let metrics: [String: Int]?
+  let doc, incarnation: String
   let revision, nodes: Int
   let dirty, framed, tour: Bool
   let page, pageName: String
@@ -717,6 +759,7 @@ struct Snapshot: Decodable {
   let paneSelections: [[String]]?
   let selection: [String]
   let rows: [Layer]
+  let drawFrames: [DrawFrame]?
   let images: [Raster]
   let clearedImages: [String]
   let undo, redo: String?
@@ -1041,16 +1084,44 @@ struct CanvasTransferReply: Decodable {
   }
 }
 
+@MainActor private final class AutomationMessages: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageHandler {
+  weak var engine: Engine?
+
+  private func trusted(_ message: WKScriptMessage) -> Bool {
+    message.frameInfo.isMainFrame && message.frameInfo.request.url?.absoluteString == "pencil://local/index.html"
+  }
+
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                             replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
+    guard trusted(message), let body = message.body as? [String: Any], let engine else {
+      replyHandler(["approved": false], nil)
+      return
+    }
+    engine.automationConsent(body) { replyHandler($0, nil) }
+  }
+
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    if trusted(message) { engine?.onAutomationChanged?() }
+  }
+}
+
 @MainActor final class Engine: NSObject, WKNavigationDelegate {
   private let web: WKWebView
   private let assets = Assets()
   let scopedFiles = ScopedFileBridge()
   private let transferClipboard = CanvasPasteboard()
   private var ready: CheckedContinuation<Void, Error>?
+  var onAutomationConsent: (@MainActor ([String: Any], @escaping ([String: Any]) -> Void) -> Void)?
+  var onAutomationChanged: (@MainActor () -> Void)?
+  private var automationReply: (([String: Any]) -> Void)?
+  private var automationClosed = false
 
   override init() {
     let transferClipboard = self.transferClipboard
     let config = WKWebViewConfiguration()
+    let automation = AutomationMessages()
+    config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "automationConsent")
+    config.userContentController.add(automation, name: "automationChanged")
     config.userContentController.addScriptMessageHandler(FontStore(), contentWorld: .page, name: "fontStore")
     config.userContentController.addScriptMessageHandler(scopedFiles, contentWorld: .page, name: "scopedFiles")
     config.userContentController.addScriptMessageHandler(transferClipboard, contentWorld: .page, name: "transferClipboard")
@@ -1058,6 +1129,7 @@ struct CanvasTransferReply: Decodable {
     config.setURLSchemeHandler(assets, forURLScheme: "pencil")
     web = WKWebView(frame: .zero, configuration: config)
     super.init()
+    automation.engine = self
     web.navigationDelegate = self
   }
 
@@ -1085,6 +1157,7 @@ struct CanvasTransferReply: Decodable {
     self.webView(webView, didFail: navigation, withError: error)
   }
   func close() {
+    closeAutomation()
     scopedFiles.close()
     transferClipboard.writer = nil
     ready?.resume(throwing: CancellationError())
@@ -1092,6 +1165,43 @@ struct CanvasTransferReply: Decodable {
     web.navigationDelegate = nil
     web.stopLoading()
     assets.stopDownloads()
+  }
+
+  fileprivate func automationConsent(_ body: [String: Any], reply: @escaping ([String: Any]) -> Void) {
+    guard !automationClosed, automationReply == nil, let onAutomationConsent else {
+      reply(["approved": false])
+      return
+    }
+    automationReply = reply
+    onAutomationConsent(body) { [weak self] decision in self?.replyToAutomation(decision) }
+  }
+
+  private func replyToAutomation(_ decision: [String: Any]) {
+    let reply = automationReply
+    automationReply = nil
+    reply?(decision)
+  }
+
+  func automationRequest(_ message: [String: Any]) async throws -> [String: Any] {
+    guard !automationClosed else { return ["ok": false, "error": ["code": "transport_error"]] }
+    let result = try await web.callAsyncJavaScript("""
+      await window.loaded;
+      return JSON.stringify(await window.automationExchange(message));
+      """, arguments: ["message": message], in: nil, contentWorld: .page)
+    guard let json = result as? String,
+          let reply = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
+      throw Failure("Invalid automation reply")
+    }
+    return reply
+  }
+
+  func closeAutomation() {
+    guard !automationClosed else { return }
+    automationClosed = true
+    onAutomationConsent = nil
+    onAutomationChanged = nil
+    replyToAutomation(["approved": false])
+    web.evaluateJavaScript("window.automationExchange?.({ op: 'automationClose' })", completionHandler: nil)
   }
 
   func cancelTransfer(_ id: String) {
