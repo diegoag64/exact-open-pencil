@@ -22,6 +22,7 @@ import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
+import { connectorSublayers } from "@open-pencil/scene-graph/connectors";
 import { createStillPaint, paintShows, patternSourceIds, stillFramePixels } from "@open-pencil/scene-graph/paints";
 import { OPEN_PENCIL_PLUGIN_DATA, readPluginData, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints, shaderEffectChain, shaderEffectImages, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
@@ -48,6 +49,8 @@ import { setHTMLEngineLocator } from "@open-pencil/html-engine/styles";
 import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
+import { boardEdits, boardProfile } from "./boards.mjs";
+import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
   componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, unchangedComponent,
 } from "./components.mjs";
@@ -61,7 +64,7 @@ import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLaye
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
-import { layerVariableBindings, layerVariableValues } from "./variables.mjs";
+import { documentVariableCatalog, documentVariableValue, layerVariableBindings, layerVariableValues } from "./variables.mjs";
 import { vectorArtworkChildren } from "./vector.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
@@ -218,6 +221,7 @@ const rasterFields = new Set([
 let nextId = 1;
 function insertShape(editor, page, intent) {
   const { shape = "RECTANGLE", parentId = page, name, x, y, width, height } = intent;
+  if (shape === "TEXT") return editor.createShape(shape, x, y, width, height, parentId, name);
   let id;
   if (FIXED_TEST_IDS) {
     do {
@@ -310,9 +314,11 @@ function simplePolygonalShape(node) {
 // text and author as part of one raster, with no child editing.
 // Path lettering needs the saved glyphs. Core places them relative to
 // the path box, which can differ from the enclosing selection box.
+const generatedLeaves = new Set(["STICKY", "SHAPE_WITH_TEXT", "CONNECTOR", "SPEC"]);
+
 function pageLeaf(node) {
   return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || simplePolygonalShape(node) || vectorLayer(node) ||
-    (node?.type === "STICKY" && !node.isMask && !node.internalOnly && !node.skew) ||
+    (generatedLeaves.has(node?.type) && !node.isMask && !node.internalOnly && !node.skew) ||
     (node?.type === "TEXT" && !node.isMask && !node.internalOnly &&
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
 }
@@ -357,7 +363,7 @@ function motionTarget(state) {
 
 function supportedBox(n) {
   if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
-  if (vectorLayer(n) || n.type === "GROUP") return n.width >= 0 && n.height >= 0 &&
+  if (vectorLayer(n) || n.type === "GROUP" || n.type === "CONNECTOR") return n.width >= 0 && n.height >= 0 &&
     fitsRaster(Math.max(1, n.width), Math.max(1, n.height));
   return n.width > 0 && n.height > 0 && ((n.width <= 4096 && n.height <= 4096) ||
     (container(n) && fitsRaster(n.width, n.height)));
@@ -410,14 +416,15 @@ function projectNestedInstances(node) {
 
 const discoveredLibraries = new Map();
 let lastPublication, documentName;
+let browsedVariableId = null;
 
-async function open({ name, data, recovered }) {
-  if (session || !name.toLowerCase().endsWith(".fig")) throw Error("Choose a .fig document");
+async function open({ name, data, recovered, documentKind = "design" }) {
+  if (session || !/\.(fig|jam)$/i.test(name)) throw Error("Choose a .fig or .jam document");
   discoveredLibraries.clear();
   lastPublication = null;
   archive = data === undefined ? null : await openArchive(data);
-  graph = archive ? archive.graph : createDocumentGraph("design", "light");
-  documentName = name.replace(/\.fig$/i, "");
+  graph = archive ? archive.graph : createDocumentGraph(documentKind, "light");
+  documentName = name.replace(/\.(fig|jam)$/i, "");
   const [page] = graph.getPages();
   if (!supported(page)) {
     throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, components, component sets, instances and supported section pages");
@@ -614,7 +621,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (sectionDepth && !n.visible) row.hidden = true;
     if (container(n) && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
-    if (["COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(n.type)) row.type = n.type;
+    row.type = n.type;
     if (n.type === "INSTANCE") row.componentId = n.componentId;
     if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
@@ -668,6 +675,32 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!row.nested && (frameTypes.has(n.type) || n.type === "STICKY") && n.layoutMode !== "NONE") {
       row.width = n.width;
       row.height = n.height;
+    }
+    if (!row.nested && row.type) {
+      const page = graph.pageOf(n.id);
+      const targets = [];
+      const collect = parent => {
+        const children = graph.getChildren(parent.id);
+        if (parent.itemReverseZIndex) children.reverse();
+        for (const child of children) {
+          if (editableLabel(child, page, graph) && !child.text.includes("\r")) {
+            const [a, c, x, b, d, y] = getWorldMatrix(child, graph);
+            targets.push({ id: child.id, name: child.name, parentId: child.parentId, nested: true,
+              editableText: true, textBox: true, x, y, width: child.width, height: child.height,
+              axes: [a, b, c, d, 0, 0], bounds: getAxisAlignedWorldBounds(child, graph) });
+          } else if (child.childIds.length && child.visible && !child.locked && !child.internalOnly && !child.isMask) {
+            collect(child);
+          }
+        }
+      };
+      if (n.visible && !n.locked && !n.internalOnly && !n.isMask) collect(n);
+      if (targets.length) {
+        row.contents = targets;
+        row.boundTextContents = true;
+        row.clip = clipsChildren(n);
+        row.ownsGaps = true;
+        continue;
+      }
     }
     const world = transformed || (n.type === "SECTION" && transformedSection(n));
     if (world) {
@@ -796,7 +829,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       continue;
     }
     const polygonal = simplePolygonalShape(n) && graph.getNode(n.parentId)?.type === "CANVAS";
-    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse && !line && !polygonal) continue;
+    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && !generatedLeaves.has(n.type) && !circle && !ellipse && !line && !polygonal) continue;
     if (!world && (line || n.rotation || n.skew || ((circle || ellipse || polygonal || n.type === "TEXT") && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
@@ -813,7 +846,25 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       if (graph.getNode(n.parentId)?.type === "CANVAS" && editableLabel(n, n.parentId) && !n.text.includes("\r")) row.editableText = true;
       continue;
     }
-    if (n.type === "STICKY") {
+    if (generatedLeaves.has(n.type)) {
+      if (n.type === "SPEC") row.spec = true;
+      if (n.type === "CONNECTOR") {
+        row.connector = { start: n.connectorStart, end: n.connectorEnd };
+        const { line, labelBackground } = connectorSublayers(graph, n) ?? {};
+        if (labelBackground?.visible) row.connector.label = getAxisAlignedWorldBounds(labelBackground, graph);
+        const network = line?.vectorNetwork;
+        if (network) {
+          const [a, c, tx, b, d, ty] = getWorldMatrix(line, graph);
+          const point = (x, y) => `${a * x + c * y + tx} ${b * x + d * y + ty}`;
+          row.connector.path = network.segments.map(({ start, end, tangentStart, tangentEnd }) => {
+            const from = network.vertices[start], to = network.vertices[end];
+            return `M${point(from.x, from.y)}C${point(from.x + tangentStart.x, from.y + tangentStart.y)} ` +
+              `${point(to.x + tangentEnd.x, to.y + tangentEnd.y)} ${point(to.x, to.y)}`;
+          }).join("");
+          row.connector.weight = line.strokes[0]?.weight ?? line.strokeWeight;
+        }
+        continue;
+      }
       row.boxHit = true;
       row.hoverOutline = { ...outlineShape(n), fills: [], strokes: [] };
       continue;
@@ -911,6 +962,7 @@ async function projection(index = chapter, prepared) {
     clearedImages.push(...extra.clearedImages);
   }
   if (!chapters) {
+    state.toolProfile = boardProfile(state.documentKind);
     state.motionTarget = motionTarget(state);
     const presentation = view.presentationSlides();
     if (!presentation.reason) state.presentationSlides = { ...presentation, slides: presentation.slides.map(slide =>
@@ -919,6 +971,7 @@ async function projection(index = chapter, prepared) {
     const editable = selected.length && selected.every(node => node?.parentId === state.page &&
       !node.locked && !node.internalOnly && getNodeEditCapability(graph, node.id).editable);
     const single = selected.length === 1 ? selected[0] : undefined;
+    if (editable && single?.type === "SPEC") state.specTarget = single.id;
     if (single?.type === "COMPONENT" || single?.type === "COMPONENT_SET" || single?.type === "INSTANCE") {
       Object.assign(state, projectComponentProperties(single), projectNestedInstances(single));
     }
@@ -944,7 +997,12 @@ async function projection(index = chapter, prepared) {
         effectiveModeId: graph.getNodeVariableModeId(single.id, id),
       })) : [];
     state.variableBindings = single ? layerVariableBindings(graph, single) : [];
-    state.variableValues = single ? layerVariableValues(graph, single) : [];
+    state.variableValues = single ? layerVariableValues(graph, single, state.variableBindings) : [];
+    state.variableCatalog = documentVariableCatalog(graph);
+    state.browsedVariable = browsedVariableId === null ? null :
+      state.variableValues.find(variable => variable.id === browsedVariableId) ??
+      documentVariableValue(graph, browsedVariableId) ?? null;
+    browsedVariableId = state.browsedVariable?.id ?? null;
     state.sharedStyles = single ? layerSharedStyles(graph, single) : [];
     state.drawFrames = drawFrames(state.page);
     if (state.selection.length === 1) {
@@ -955,7 +1013,7 @@ async function projection(index = chapter, prepared) {
         state.imageCropWindow = imageCropWindow(graph, node, index);
       }
     }
-    if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page)) {
+    if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page, graph)) {
       state.textTarget = state.selection[0];
       const node = graph.getNode(state.textTarget);
       state.textLink = textLinkAt(node, 0);
@@ -1300,7 +1358,9 @@ async function drawPageFrames(page, rasterizer, { changedTextIds = [], onProgres
 // selection before the session changes history or the original archive.
 async function prepareReplacement(renderer, intent, insertionStyle, decoration) {
   const { id, start, end, text, kind, changes } = intent;
-  const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [id] });
+  const page = graph.pageOf(id);
+  const owner = graph.closest(id, node => node.parentId === page);
+  const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [owner.id] });
   const original = preview.getNode(id);
   const ordered = kind === "editText";
   if (ordered && changedText(original.text, changes) !== text) throw Error("Invalid text draft");
@@ -1339,9 +1399,9 @@ async function prepareReplacement(renderer, intent, insertionStyle, decoration) 
   // The editor measures overflowing lines even on fixed boxes. Core uses
   // this height for the offscreen surfaces that draw shadows.
   if (label.textAutoResize === "NONE" && (changed || decoration)) preview.updateNode(id, { derivedTextHeight: renderer.measureTextNode(label, label.width)?.height || null });
-  const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => alignedInk(exportBounds(preview, [id])));
+  const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => alignedInk(exportBounds(preview, [owner.id])));
   if (bounds && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY)) return null;
-  return { preview, bounds, label };
+  return { preview, bounds, label, owner };
 }
 
 function prepareDraft(renderer, node, { text, changes, textSession, lengthPreview, colorPreview, start, end }) {
@@ -1477,10 +1537,9 @@ async function draftLabel(node, request) {
   if (!validTextInput(text) || !Number.isInteger(start) || !Number.isInteger(end) ||
       start < 0 || end < start || end > text.length) throw Error("Invalid text draft");
   return withHeadlessExport(async (renderer, kit) => {
-    const id = node.id;
     const prepared = await prepareDraft(renderer, node, request);
     if (!prepared) throw Error("text-too-large");
-    const { preview, bounds, label } = prepared;
+    const { preview, bounds, label, owner } = prepared;
     const editor = new TextEditor(kit);
     editor.setRenderer(renderer);
     try {
@@ -1501,12 +1560,13 @@ async function draftLabel(node, request) {
       const textLink = textLinkAt(label, offset);
       const caseStyle = await caseAt(label, offset, start, end);
       const box = { width: label.width, height: label.height };
-      if (isTransformed(label)) Object.assign(box, projectedBox(label, preview, label));
-      if (!bounds) return { box, ...ink, textLink, caseStyle, images: [] };
+      if (label.id === owner.id && isTransformed(label)) Object.assign(box, projectedBox(label, preview, label));
+      if (!bounds) return { box, ...ink, textLink, caseStyle, rasterId: owner.id, images: [] };
       const data = withTextInkMeasurer(text => measureInk(renderer, text),
-        () => renderLabel(kit, renderer, [id], bounds, preview));
+        () => renderLabel(kit, renderer, [owner.id], bounds, preview));
       if (!data) throw Error("Cannot render text draft");
-      return { box, ...ink, textLink, caseStyle, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
+      return { box, ...ink, textLink, caseStyle, rasterId: owner.id,
+        images: [{ id: owner.id, data, dx: bounds.minX - owner.x, dy: bounds.minY - owner.y }] };
     } finally {
       editor.stop();
     }
@@ -1943,7 +2003,8 @@ function measurePathHit(quads, local) {
 // have different metrics when their original font is unavailable.
 async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   const node = graph.getNode(id);
-  if (node?.type !== "TEXT" || node.parentId !== page || !pageLeaf(node) || !node.visible || node.locked ||
+  const topLevelText = node?.type === "TEXT" && node.parentId === page && pageLeaf(node) && node.visible && !node.locked;
+  if ((!topLevelText && !editableLabel(node, page, graph)) ||
       !Number.isFinite(x) || !Number.isFinite(y)) throw Error("Invalid text point");
   return withHeadlessExport(async (renderer, kit) => {
     let label = node, source = graph;
@@ -2333,7 +2394,9 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   if (message.op === "open" || message.op === "new") {
     if (message.op === "open" && !message.data) throw Error("Missing FIG data");
-    await open(message.op === "new" ? { name: "Untitled.fig" } : message);
+    await open(message.op === "new"
+      ? message.documentKind === "board" ? { name: "Untitled.jam", documentKind: "board" } : { name: "Untitled.fig" }
+      : message);
     if (message.op === "open") await drawPageFrames(view.snapshot().page, rasterizer);
     return projection();
   }
@@ -2351,6 +2414,12 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "browseVariable") {
+    if (message.id !== null && !documentVariableCatalog(graph).some(variable => variable.id === message.id))
+      throw Error("unknown-variable");
+    browsedVariableId = message.id;
+    return projection();
+  }
   if (message.op === "export") return view.exportCurrent(message.target);
   if (message.op === "transfer") return transfer(message, current, nativeTransfer, rasterizer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
@@ -2368,7 +2437,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   if (["selectText", "draftText", "draftPoint", "draftMove"].includes(message.op)) {
     const node = graph.getNode(message.id);
     if (chapters || current.selection.length !== 1 || current.selection[0] !== message.id ||
-        !(editableLabel(node, current.page) || replaceablePath(node, current.page))) throw Error("Invalid text selection");
+        !(editableLabel(node, current.page, graph) || replaceablePath(node, current.page))) throw Error("Invalid text selection");
     if (node.textPathData && message.op !== "selectText" &&
         (!validPathText(message.text) || message.changes !== undefined ||
           message.lengthPreview !== undefined || message.colorPreview !== undefined)) throw Error("Invalid text draft");
@@ -2397,7 +2466,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
           }
         } else if (message.position === undefined) editor.selectAll();
         else moveText(editor, node.text, message.position, true);
-        const [a, c, tx, b, d, ty] = getNodeLocalMatrix(node, { x: 0, y: 0 });
+        const [a, c, tx, b, d, ty] = node.parentId === current.page
+          ? getNodeLocalMatrix(node, { x: 0, y: 0 }) : getWorldMatrix(node, graph);
         // Replacing the whole buffer after a partial edit must not flatten
         // existing style runs, paragraph overrides or CRLF offsets.
         const plain = !node.styleRuns.length && !node.textParagraphs.length && !node.text.includes("\r");
@@ -2407,13 +2477,21 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         return { text: node.text, plain, direction: node.textDirection,
           textLink: textLinkAt(node, offset), caseStyle: await caseAt(node, offset, start, Math.max(editor.caretIndex, anchorIndex)),
           offset: editor.caretIndex, anchor: anchorIndex,
-          ...selectionInk(editor, node, pointCaret), axes: [a, b, c, d, tx, ty] };
+          ...selectionInk(editor, node, pointCaret), axes: node.parentId === current.page
+            ? [a, b, c, d, tx, ty] : [a, b, c, d, 0, 0] };
       } finally {
         editor.stop();
       }
     });
   }
   if (message.op === "textPoint") return textPoint(message, current.page);
+  if (message.op === "readSpec") {
+    const node = graph.getNode(message.id);
+    if (chapters || current.documentKind !== "design" || current.selection.length !== 1 || current.selection[0] !== node?.id ||
+        node.type !== "SPEC" || node.parentId !== current.page || node.locked || node.internalOnly ||
+        !getNodeEditCapability(graph, node.id).editable) throw Error("Unsupported spec");
+    return { markdown: await readSpec(graph, node.id) };
+  }
   if (message.op === "refreshImages") return projection();
   if (message.op === "publishLibrary") {
     if (!session || chapters) throw Error("Unsupported action");
@@ -2522,6 +2600,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   let { intent } = message;
   if (
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
+      !boardEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
+      !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
       !["formatText", "editText", "replaceText", "create", "duplicate", "move", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
@@ -2565,6 +2645,24 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       if (intent.kind === "resize" && !supportedBox(preview.getNode(intent.id))) throw new UnsupportedPage();
       await withHeadlessExport(async renderer => {
         const node = preview.getNode(layoutRoot.id);
+        await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
+        await renderer.prepareForExport(preview, node.parentId, [node.id]);
+        withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
+      });
+    } finally {
+      trial.close();
+    }
+  }
+  if (intent.kind === "connectorCreate") {
+    const { graph: preview } = extractExportGraph(graph, { scope: "page", pageId: current.page });
+    const trial = bindDocument(crypto.randomUUID(), preview);
+    try {
+      const draft = trial.attach("canvas");
+      visit(draft, current.page);
+      const result = draft.apply(draft.request(intent));
+      if (result.reason) throw Error(result.reason);
+      const node = preview.getNode(result.created);
+      await withHeadlessExport(async renderer => {
         await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
         await renderer.prepareForExport(preview, node.parentId, [node.id]);
         withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
@@ -2655,7 +2753,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
           ? await withHeadlessExport(async (renderer, ck) => applyVector({ renderer, ck }))
           : applyVector()
         : componentEdits.has(intent.kind) || intent.kind === "libraryInsert" ? await applyComponent(request, current, intent)
-          : laysVariables ? await applyVariables(request) : view.apply(request);
+          : asyncSpecEdits.has(intent.kind) ? await view.applySpec(request)
+            : laysVariables ? await applyVariables(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);
   } finally {
     if (release) release();
