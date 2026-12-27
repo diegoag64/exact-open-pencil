@@ -8,7 +8,7 @@ import { withTextBaselineMeasurer, withTextMeasurer } from "../node_modules/@ope
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
-import { axisSizing, counterAxisSpacingOf } from "@open-pencil/scene-graph/layout";
+import { axisSizing, counterAxisSpacingOf, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
@@ -19,6 +19,7 @@ import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/c
 import { detectTextDirection } from "@open-pencil/scene-graph/text/direction";
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
+import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { createStillPaint, paintShows, patternSourceIds, stillFramePixels } from "@open-pencil/scene-graph/paints";
@@ -32,10 +33,12 @@ import { createDocumentGraph, getNodeEditCapability, sampleSceneColor, sampleSce
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { readIcon } from "@open-pencil/scene-graph/icons";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
+import { populateAllFigPages } from "@open-pencil/core/io/formats/fig";
 import { layOutPreparedText } from "@open-pencil/core/layout";
 import { placeSlide } from "@open-pencil/core/present";
 import {
-  createLibraryUpdatePreview, readPublishedLibraryRevision, serializeLibraryRevision,
+  createLibraryUpdatePreview, findLibraryDefinition, publishLibraryInDocument, readPublishedLibraryRevision,
+  readSourceLibraryPublication, serializeLibraryRevision, validateLibraryRevision, writeSourceLibraryPublication,
 } from "@open-pencil/core/library";
 import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
@@ -45,7 +48,7 @@ import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentF
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import {
-  componentEdits, componentError, inspectLibraryRevision, libraryEdits, projectLibraries, unchangedComponent,
+  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, unchangedComponent,
 } from "./components.mjs";
 import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -53,10 +56,11 @@ import { keepFonts } from "./kept-fonts.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { movableNestedFrame } from "./session.mjs";
+import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLayer } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
-import { layerVariableBindings } from "./variables.mjs";
+import { layerSharedStyles } from "./styles.mjs";
+import { layerVariableBindings, layerVariableValues } from "./variables.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
@@ -323,6 +327,17 @@ function movableLayer(node, scene = graph) {
   return pageLeaf(node) || movableFrame(node, scene);
 }
 
+function canNudge(node, page) {
+  return node?.parentId === page
+    ? !node.locked && !node.internalOnly && !node.isMask && movableLayer(node)
+    : movableNestedFrame(graph, node, page);
+}
+
+function canvasDuplicate(node, page) {
+  return node?.parentId === page && node.visible && !node.locked && !node.internalOnly &&
+    !node.isMask && movableLayer(node);
+}
+
 function framedPage(page) {
   const [first] = graph.getChildren(page);
   return container(first) && !wholePageFrame(first);
@@ -360,13 +375,44 @@ function supported(page, scene = graph) {
   );
 }
 
+function projectComponentProperties(node) {
+  const instance = node.type === "INSTANCE";
+  const definitions = instance ? componentPropertyDefinitions(graph, node) : node.componentPropertyDefinitions;
+  const supportedDefinitions = definitions.filter(def => def.type === "BOOLEAN" || def.type === "TEXT")
+    .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
+  const properties = { componentPropertyDefinitions: supportedDefinitions };
+  if (instance) {
+    properties.componentPropertyAssignments = Object.fromEntries(supportedDefinitions
+      .filter(({ id }) => Object.hasOwn(node.componentPropertyAssignments, id))
+      .map(({ id }) => [id, node.componentPropertyAssignments[id]]));
+  }
+  return properties;
+}
+
+function projectNestedInstances(node) {
+  const project = (instance, isExposedInstance) => ({
+    id: instance.id, name: instance.name, isExposedInstance, ...projectComponentProperties(instance),
+  });
+  if (node.type === "INSTANCE") {
+    return {
+      isExposedInstance: node.isExposedInstance,
+      exposedInstances: exposedInstances(graph, node).map(instance => project(instance, true)),
+    };
+  }
+  const candidates = exposableInstances(graph, node.id).map(instance => project(instance, instance.isExposedInstance));
+  return { exposableInstances: candidates, exposedInstances: candidates.filter(instance => instance.isExposedInstance) };
+}
+
 const discoveredLibraries = new Map();
+let lastPublication, documentName;
 
 async function open({ name, data, recovered }) {
   if (session || !name.toLowerCase().endsWith(".fig")) throw Error("Choose a .fig document");
   discoveredLibraries.clear();
+  lastPublication = null;
   archive = data === undefined ? null : await openArchive(data);
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
+  documentName = name.replace(/\.fig$/i, "");
   const [page] = graph.getPages();
   if (!supported(page)) {
     throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, components, component sets, instances and supported section pages");
@@ -438,9 +484,10 @@ function simpleFrame(c) {
     !c.rotation && !c.skew && !c.flipX && !c.flipY;
 }
 
-function supportedCardChildren(children, auto) {
+function supportedCardChildren(children, auto, nestedFrames = false) {
   return children.every(c => !c.internalOnly && !c.isMask &&
-    (c.type === "RECTANGLE" || (auto && c.type === "TEXT" && !c.skew)));
+    (c.type === "RECTANGLE" || (auto && ((c.type === "TEXT" && !c.skew) ||
+      (nestedFrames && simpleFrame(c))))));
 }
 
 function movableFrame(node, scene) {
@@ -536,6 +583,17 @@ function projectedBox(n, graph, row) {
   return { axes, sizeAnchor, bounds };
 }
 
+function projectSizing(row, node) {
+  const canFill = !!row.nested && !!nestedSizingParent(graph, node, graph.pageOf(node.id));
+  const mode = canFill ? node.layoutMode : row.layoutMode;
+  const canHug = mode != null && mode !== "NONE";
+  if (!canFill && !canHug) return;
+  row.canFill = canFill;
+  row.canHug = canHug;
+  row.widthSizing = axisSizing(graph, node, "HORIZONTAL");
+  row.heightSizing = axisSizing(graph, node, "VERTICAL");
+}
+
 function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, frameDepth = 0, root = null, ox = 0, oy = 0) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
@@ -556,12 +614,18 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
     if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
+    if (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL") row.flexLayout = true;
+    if (canNudge(n, graph.pageOf(n.id))) row.nudgable = true;
+    if (!row.nested && canvasDuplicate(n, graph.pageOf(n.id))) row.duplicable = true;
     if (!row.nested && frameTypes.has(n.type) && n.visible && !n.locked &&
         graph.getNode(n.parentId)?.type === "CANVAS" && getNodeEditCapability(graph, n.id).editable)
       row.layoutMode = n.layoutMode;
+    if (row.nested) {
+      const parent = childOrderParent(graph, n, graph.pageOf(n.id));
+      if (parent) row.childOrderIndex = parent.childIds.indexOf(n.id);
+    }
+    projectSizing(row, n);
     if (row.layoutMode != null && row.layoutMode !== "NONE") {
-      row.widthSizing = axisSizing(graph, n, "HORIZONTAL");
-      row.heightSizing = axisSizing(graph, n, "VERTICAL");
       row.paddingTop = n.paddingTop;
       row.paddingRight = n.paddingRight;
       row.paddingBottom = n.paddingBottom;
@@ -569,12 +633,25 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       if (n.layoutMode === "GRID") {
         row.gridColumnGap = n.gridColumnGap;
         row.gridRowGap = n.gridRowGap;
+        if (!n.internalOnly && !n.isMask) {
+          row.gridTemplateColumns = n.gridTemplateColumns;
+          row.gridTemplateRows = n.gridTemplateRows;
+          row.gridTrackBounds = { count: MAX_GRID_TRACKS, value: MAX_LAYOUT_LENGTH };
+        }
       } else {
         row.itemSpacing = n.itemSpacing;
         row.primaryAxisAlign = n.primaryAxisAlign;
         row.counterAxisAlign = n.counterAxisAlign;
         row.layoutWrap = n.layoutWrap;
         if (n.layoutWrap === "WRAP") row.counterAxisSpacing = counterAxisSpacingOf(n);
+      }
+    }
+    if (!row.nested && !coverage && resizableLayer(n, graph.pageOf(n.id))) {
+      row.resizable = true;
+      const lockedRatio = n.targetAspectRatio;
+      if (lockedRatio?.x > 0 && lockedRatio.y > 0) {
+        const aspect = lockedRatio.x / lockedRatio.y;
+        if (Number.isFinite(aspect) && aspect > 0) row.resizeAspect = aspect;
       }
     }
     // Frame padding uses rectangular hits even outside a painted corner.
@@ -620,7 +697,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!sectionDepth && !row.nested && simpleFrame(n) && (n.layoutMode !== "NONE" || row !== rows[0])) {
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
-      if (children.length && supportedCardChildren(children, auto)) {
+      if (children.length && supportedCardChildren(children, auto, true)) {
         row.clip = clipsChildren(n);
         row.ownsGaps = auto;
         if (!auto) row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
@@ -810,12 +887,15 @@ async function projection(index = chapter, prepared) {
   if (!chapters) {
     state.motionTarget = motionTarget(state);
     const presentation = view.presentationSlides();
-    state.presentationSlides = { ...presentation, slides: presentation.slides.map(slide =>
+    if (!presentation.reason) state.presentationSlides = { ...presentation, slides: presentation.slides.map(slide =>
       animatesUnder(graph, slide.id) ? slide : { ...slide, duration: 0 }) };
     const selected = state.selection.map(id => graph.getNode(id));
     const editable = selected.length && selected.every(node => node?.parentId === state.page &&
       !node.locked && !node.internalOnly && getNodeEditCapability(graph, node.id).editable);
     const single = selected.length === 1 ? selected[0] : undefined;
+    if (single?.type === "COMPONENT" || single?.type === "COMPONENT_SET" || single?.type === "INSTANCE") {
+      Object.assign(state, projectComponentProperties(single), projectNestedInstances(single));
+    }
     state.componentCommands = [
       ...(editable && single?.type !== "COMPONENT" ? ["componentCreate"] : []),
       ...(editable && selected.length >= 2 && selected.every(node => node.type === "COMPONENT") ? ["componentSetCreate"] : []),
@@ -838,6 +918,8 @@ async function projection(index = chapter, prepared) {
         effectiveModeId: graph.getNodeVariableModeId(single.id, id),
       })) : [];
     state.variableBindings = single ? layerVariableBindings(graph, single) : [];
+    state.variableValues = single ? layerVariableValues(graph, single) : [];
+    state.sharedStyles = single ? layerSharedStyles(graph, single) : [];
     state.drawFrames = drawFrames(state.page);
     if (state.selection.length === 1) {
       const node = graph.getNode(state.selection[0]);
@@ -1534,6 +1616,7 @@ function pickRows(rows, ids) {
     const [a, c, x, b, d, y] = getWorldMatrix(n, graph);
     const row = { id, parentId: n.parentId, name: n.name, nested: true, locked: n.locked,
       x, y, width: n.width, height: n.height };
+    projectSizing(row, n);
     if (n.parentId !== owner.id && graph.getNode(n.parentId)?.type === "FRAME")
       row.selectionParent = n.parentId;
     if (n.type === "TEXT") {
@@ -1888,6 +1971,29 @@ async function serialize() {
   return (await writeExportSettingsFig(graph, write)).data;
 }
 
+async function publishLocalLibrary() {
+  // A publication is a download, not an overwrite or a save acknowledgement.
+  const file = await openArchive(await serialize());
+  try {
+    populateAllFigPages(file.graph);
+    const previous = lastPublication ?? readSourceLibraryPublication(file.graph);
+    if (lastPublication) writeSourceLibraryPublication(file.graph, lastPublication);
+    const revision = await publishLibraryInDocument(file.graph, {
+      libraryId: previous?.libraryId ?? crypto.randomUUID(),
+      name: previous?.name ?? (documentName.trim() || "Untitled"),
+    });
+    const { manifest } = revision;
+    if (!manifest.assets.length) throw Error("empty-library");
+    await validateLibraryRevision(revision);
+    const { data } = await writeExportSettingsFig(file.graph, file.save);
+    const { libraryId, revisionId, name } = manifest;
+    lastPublication = { libraryId, revisionId, name };
+    return { data, manifest };
+  } finally {
+    file.close();
+  }
+}
+
 export function nativeDocumentStorage() {
   if (!session || chapters) return null;
   return { session, snapshot: serialize, projection, state: () => view.snapshot() };
@@ -2004,12 +2110,22 @@ async function applyVariables(request) {
 
 async function applyComponent(request, current, intent) {
   const { page, selection } = current;
-  const reason = componentError(graph, page, intent, selection);
-  if (reason || unchangedComponent(graph, intent, selection)) return view.apply(request);
+  const inserting = intent.kind === "libraryInsert";
+  let definition;
+  if (inserting) {
+    const { reason, source } = planLibraryEdit(graph, intent);
+    if (reason) return { reason };
+    definition = findLibraryDefinition(graph, intent.libraryId, intent.assetKey, source.manifest.revisionId);
+  } else if (componentError(graph, page, intent, selection) || unchangedComponent(graph, intent, selection)) {
+    return view.apply(request);
+  }
   // Wrapping distant layers or swapping to a larger definition must not
   // commit a document that the workspace cannot render or reopen.
   const targets = intent.ids ?? (intent.id ? [intent.id] : selection);
-  const ids = [page, ...targets, ...(intent.componentId ? [intent.componentId] : [])];
+  // A property can change one nested instance, but its raster contains the whole page child.
+  const owner = intent.kind === "instancePropertySet" && graph.closest(intent.id, node => node.parentId === page);
+  const componentId = definition?.id ?? intent.componentId;
+  const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : [])];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   const trial = bindDocument(crypto.randomUUID(), preview);
   try {
@@ -2050,11 +2166,11 @@ async function inspectLocalLibrary(data) {
   }
   if (!revision) throw Error("not-a-library");
   const summary = inspectLibraryRevision(graph, revision);
+  const cacheKey = `${summary.libraryId}\0${summary.revisionId}`;
+  if (discoveredLibraries.size >= 16 && !discoveredLibraries.has(cacheKey))
+    discoveredLibraries.delete(discoveredLibraries.keys().next().value);
+  discoveredLibraries.set(cacheKey, serializeLibraryRevision(revision));
   if (summary.bound && summary.enabled && !summary.stale) {
-    const cacheKey = `${summary.libraryId}\0${summary.revisionId}`;
-    if (discoveredLibraries.size >= 16 && !discoveredLibraries.has(cacheKey))
-      discoveredLibraries.delete(discoveredLibraries.keys().next().value);
-    discoveredLibraries.set(cacheKey, serializeLibraryRevision(revision));
     for (const change of summary.changes) {
       if (!change.updatable || change.kind === "unchanged" || !change.previewInstanceId) continue;
       try {
@@ -2145,7 +2261,8 @@ async function scrubMotion(state, { frameId, time, viewport, activePane }) {
 async function samplePresentation(state, { slideIndex, time, viewport, activePane }) {
   if (activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
       !Number.isInteger(slideIndex) || !Number.isFinite(time)) throw Error("Invalid presentation target");
-  const { slides } = view.presentationSlides();
+  const { slides, reason } = view.presentationSlides();
+  if (reason) throw Error(reason);
   const slide = slides[Math.min(Math.max(slideIndex, 0), slides.length - 1)];
   if (!slide) throw Error("no-slides");
   const { sample, data } = await renderMotionSample(state, viewport,
@@ -2159,6 +2276,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     const presenting = message.op === "samplePresentation";
     if (!view || chapters) throw Error(presenting ? "No presentation view" : "No motion view");
     const current = view.snapshot();
+    if (current.reason) throw Error(current.reason);
     if (message.revision !== current.revision) throw Error("Revision changed");
     if (message.visit !== current.visit) throw Error("Page changed");
     return presenting ? samplePresentation(current, message) : scrubMotion(current, message);
@@ -2271,6 +2389,10 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   if (message.op === "textPoint") return textPoint(message, current.page);
   if (message.op === "refreshImages") return projection();
+  if (message.op === "publishLibrary") {
+    if (!session || chapters) throw Error("Unsupported action");
+    return publishLocalLibrary();
+  }
   if (message.op === "inspectLibrary") {
     if (!session || chapters) throw Error("Unsupported action");
     if (!message.data) throw Error("Missing FIG data");
@@ -2374,38 +2496,49 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   let { intent } = message;
   if (
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
-      !["formatText", "editText", "replaceText", "create", "move", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "create", "duplicate", "move", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+    (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
   ) {
     throw Error("Unsupported action");
   }
-  if (intent.kind === "libraryUpdate" && intent.revision === undefined && typeof intent.revisionId === "string") {
+  if ((intent.kind === "libraryUpdate" || intent.kind === "libraryInsert") &&
+      intent.revision === undefined && typeof intent.revisionId === "string") {
     intent = { ...intent, revision: discoveredLibraries.get(`${intent.libraryId}\0${intent.revisionId}`) ?? null };
   }
   if (intent.kind === "translateSelection") {
-    const { ids, dx, dy } = intent;
-    const movable = current.selection.filter(id => !graph.getNode(id)?.locked);
+    const { ids, dx, dy, gesture } = intent;
+    const nudge = Object.hasOwn(intent, "gesture");
+    if (nudge && (typeof gesture !== "string" || !gesture.length)) throw Error("Invalid selection move");
+    const movable = current.selection.filter(id => nudge
+      ? canNudge(graph.getNode(id), current.page) : !graph.getNode(id)?.locked);
     if (!Array.isArray(ids) || !ids.length || ids.length !== movable.length ||
         !ids.every((id, i) => id === movable[i]) || !Number.isFinite(dx) || !Number.isFinite(dy))
       throw Error("Invalid selection move");
     const items = ids.map(id => {
       const node = graph.getNode(id);
-      if (!movableLayer(node) || node.locked) throw Error("Unsupported layer");
+      if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
       return { kind: "move", id, x: node.x + dx, y: node.y + dy };
     });
-    intent = { kind: "batch", items };
+    intent = { kind: "batch", items, ...(nudge && { gesture }) };
   }
-  if (intent.kind === "layout" && graph.getNode(intent.id)?.parentId === current.page) {
-    const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [intent.id] });
+  const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
+  const layoutRoot = !layoutTarget ? null : intent.kind === "layout" && intent.field === "childOrder"
+    ? childOrderParent(graph, layoutTarget, current.page)
+    : layoutTarget.parentId === current.page ? layoutTarget
+    : ["widthSizing", "heightSizing"].includes(intent.field) && nestedSizingParent(graph, layoutTarget, current.page);
+  if (layoutRoot) {
+    const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [layoutRoot.id] });
     const trial = bindDocument(crypto.randomUUID(), preview);
     try {
       const draft = trial.attach("canvas");
       visit(draft, current.page);
       const result = draft.apply(draft.request(intent));
       if (result.reason) throw Error(result.reason);
+      if (intent.kind === "resize" && !supportedBox(preview.getNode(intent.id))) throw new UnsupportedPage();
       await withHeadlessExport(async renderer => {
-        const node = preview.getNode(intent.id);
+        const node = preview.getNode(layoutRoot.id);
         await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
         await renderer.prepareForExport(preview, node.parentId, [node.id]);
         withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
@@ -2444,7 +2577,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   // Watch the committed graph only, never a draft or a placement edit.
   const redraw = new Map();
   const laysVariables = view.laysVariables(intent.kind);
-  const layoutOrHistory = laysVariables || componentEdits.has(intent.kind) || libraryEdits.has(intent.kind) || ["layout", "undo", "redo"].includes(intent.kind);
+  const layoutOrHistory = laysVariables || componentEdits.has(intent.kind) || libraryEdits.has(intent.kind) || ["layout", "resize", "undo", "redo"].includes(intent.kind);
   const paintList = intent.kind === "setShaderPaint" ? intent.list : null;
   const paintEdit = paintList === "fills" || paintList === "strokes";
   const redrawLists = paintEdit ? [paintList] : ["fills", "strokes"];
@@ -2473,8 +2606,9 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     const textEffect = rasterizer.effectInput && textChanged && shaderEffectChain(node);
     const changedGeometry = layoutOrHistory &&
       ("width" in changes || "height" in changes || "x" in changes || "y" in changes);
+    const changedLook = layoutOrHistory && Object.keys(changes).some(key => key === "visible" || rasterFields.has(key));
     const changedEffectInput = rasterizer.effectInput &&
-      ("fills" in changes || "strokes" in changes || "effects" in changes || "pluginData" in changes || changedGeometry || textChanged) &&
+      ("fills" in changes || "strokes" in changes || "effects" in changes || "pluginData" in changes || changedGeometry || changedLook || textChanged) &&
       graph.closest(id, layer => !!shaderEffectChain(layer));
     const changedPaint = (paintEdit || layoutOrHistory) && redrawLists.some(list =>
       (list in changes || "pluginData" in changes || "width" in changes || "height" in changes) &&
@@ -2494,7 +2628,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         ? intent.op === "flatten"
           ? await withHeadlessExport(async (renderer, ck) => applyVector({ renderer, ck }))
           : applyVector()
-        : componentEdits.has(intent.kind) ? await applyComponent(request, current, intent)
+        : componentEdits.has(intent.kind) || intent.kind === "libraryInsert" ? await applyComponent(request, current, intent)
           : laysVariables ? await applyVariables(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);
   } finally {

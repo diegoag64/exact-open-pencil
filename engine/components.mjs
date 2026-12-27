@@ -1,11 +1,16 @@
 import { getNodeEditCapability } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
+import {
+  componentAuthoringContext, componentPropertyNameExists, componentPropertySources,
+} from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
 import { populateFigInternalPages } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
 import {
-  deserializeLibraryRevision, heldAssetHashes, libraryDefinitionSource, libraryDependencyRoots,
-  libraryIdentityForComponent, serializeLibraryRevision, serializedLibraryRevisionSchema, updateLibraryDefinitions,
+  deserializeLibraryRevision, heldAssetHashes, isLibraryComponentAsset, libraryDefinitionSource, libraryDependencyRoots,
+  libraryIdentityForComponent, materializeLibraryAsset, serializeLibraryRevision, serializedLibraryRevisionSchema,
+  updateLibraryDefinitions,
 } from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { componentPropertyDefinitions, exposedInstances, instanceExposureIssue } from "@open-pencil/scene-graph/components";
 import {
   instanceLayerId, instanceMainComponent, isInstanceLayerId, parseInstanceLayerId,
 } from "@open-pencil/scene-graph/instances";
@@ -15,15 +20,20 @@ import { resolveFigComponent } from "./archive.mjs";
 
 export const componentEdits = new Set([
   "componentCreate", "componentSetCreate", "instanceCreate", "instanceDetach", "instanceReset", "instanceSwap",
+  "componentPropertyExpose", "componentPropertyDefault", "instancePropertySet", "instanceExposureSet",
 ]);
 
-export const libraryEdits = new Set(["libraryUpdate", "libraryDisconnect"]);
+const propertyEdits = new Set(["componentPropertyExpose", "componentPropertyDefault", "instancePropertySet", "instanceExposureSet"]);
+const propertyFields = new Set(["VISIBLE", "TEXT"]);
+const propertyTypes = new Set(["BOOLEAN", "TEXT"]);
+
+export const libraryEdits = new Set(["libraryUpdate", "libraryDisconnect", "libraryInsert"]);
 
 export function libraryIntent(intent) {
   if (!libraryEdits.has(intent?.type ?? intent?.kind)) return intent;
   const { revision } = intent;
   const kind = intent.type ?? intent.kind;
-  if (kind !== "libraryUpdate" || !(revision?.graph instanceof SceneGraph)) return { ...intent, kind };
+  if (kind === "libraryDisconnect" || !(revision?.graph instanceof SceneGraph)) return { ...intent, kind };
   try {
     return { ...intent, kind, revision: serializeLibraryRevision(revision) };
   } catch {
@@ -85,22 +95,32 @@ export function projectLibraries(graph) {
   });
 }
 
+function libraryInsertBlocked(binding, revisionId) {
+  if (binding?.enabled === false) return "library-disconnected";
+  if (binding && binding.revisionId !== revisionId) return "stale-library-update";
+  return null;
+}
+
 export function inspectLibraryRevision(graph, revision) {
-  const { libraryId, name, revisionId, assets } = revision.manifest;
+  const { libraryId, name, revisionId, assets: publishedAssets } = revision.manifest;
   const binding = graph.enabledLibraries.get(libraryId);
+  const blocked = libraryInsertBlocked(binding, revisionId);
+  const assets = publishedAssets.filter(isLibraryComponentAsset).map(({ key, name, type }) => ({
+    assetKey: key, name, kind: type, insertable: !blocked, blocked,
+  }));
   if (binding) {
     try {
       populateFigInternalPages(graph);
     } catch {
       return {
         libraryId, name, revisionId, bound: true, enabled: binding.enabled !== false,
-        currentRevisionId: binding.revisionId, expectedRevisionId: binding.revisionId, stale: true, changes: [],
+        currentRevisionId: binding.revisionId, expectedRevisionId: binding.revisionId, stale: true, assets, changes: [],
       };
     }
   }
   const definitions = binding ? libraryDefinitions(graph, libraryId) : [];
   const heldHash = binding ? heldAssetHashes(graph, libraryId) : () => undefined;
-  const latestByKey = new Map(assets.map(asset => [asset.key, asset]));
+  const latestByKey = new Map(publishedAssets.map(asset => [asset.key, asset]));
   const { counts, previewIds } = binding ? libraryInstanceStats(graph, libraryId) : { counts: new Map(), previewIds: new Map() };
   const changes = definitions.map(node => {
     const { assetKey, revisionId: currentRevisionId } = node.librarySource.identity;
@@ -144,11 +164,42 @@ export function inspectLibraryRevision(graph, revision) {
     currentRevisionId: binding?.revisionId ?? null,
     expectedRevisionId: binding?.revisionId ?? null,
     stale,
+    assets,
     changes,
   };
 }
 
-export function planLibraryEdit(graph, { kind, libraryId, revision, assetKeys, expectedRevisionId }) {
+function planLibraryInsert(graph, { libraryId, revision, assetKey, x, y }) {
+  if (!((x === undefined && y === undefined) || (Number.isFinite(x) && Number.isFinite(y))))
+    return { reason: "invalid" };
+  if (!v.is(serializedLibraryRevisionSchema, revision) || revision.manifest.libraryId !== libraryId)
+    return { reason: "invalid-library-revision" };
+  const { manifest } = revision;
+  const blocked = libraryInsertBlocked(graph.enabledLibraries.get(manifest.libraryId), manifest.revisionId);
+  if (blocked) return { reason: blocked };
+  const asset = manifest.assets.find(asset => asset.key === assetKey);
+  if (!asset || !isLibraryComponentAsset(asset)) return { reason: "unknown-library-asset" };
+  let source;
+  try {
+    source = deserializeLibraryRevision(revision);
+    const root = source.graph.getNode(asset.sourceId);
+    if (root?.type !== asset.type || (root.type === "COMPONENT_SET" &&
+        !source.graph.getChildren(root.id).some(node => node.type === "COMPONENT")))
+      return { reason: "invalid-library-revision" };
+  } catch {
+    return { reason: "invalid-library-revision" };
+  }
+  try {
+    populateFigInternalPages(graph);
+  } catch {
+    return { reason: "page-load" };
+  }
+  return { source };
+}
+
+export function planLibraryEdit(graph, intent) {
+  const { kind, libraryId, revision, assetKeys, expectedRevisionId } = intent;
+  if (kind === "libraryInsert") return planLibraryInsert(graph, intent);
   const binding = graph.enabledLibraries.get(libraryId);
   if (!binding) return { reason: "unknown-library" };
   if (kind === "libraryDisconnect") return { unchanged: binding.enabled === false };
@@ -212,7 +263,15 @@ export function planLibraryEdit(graph, { kind, libraryId, revision, assetKeys, e
   }
 }
 
-export function editLibrary(editor, { kind, libraryId }, { source, keys }) {
+export function editLibrary(editor, page, { kind, libraryId, assetKey, x, y }, { source, keys }) {
+  if (kind === "libraryInsert") {
+    return editor.recordEdit({ label: "Insert library asset", selection: "restore" }, () => {
+      const { componentId } = editor.updateEnabledLibraries(() => materializeLibraryAsset(editor.graph, source, assetKey));
+      const id = editor.createInstanceFromComponent(componentId, x, y, page);
+      if (!id) throw Error("Cannot insert library asset");
+      return id;
+    });
+  }
   const disconnect = kind === "libraryDisconnect";
   editor.recordEdit({ label: disconnect ? "Disconnect library" : "Update library assets", selection: "keep" },
     () => editor.updateEnabledLibraries(bindings => {
@@ -221,8 +280,52 @@ export function editLibrary(editor, { kind, libraryId }, { source, keys }) {
     }));
 }
 
+function propertyError(graph, page, { kind, id, field = "VISIBLE", name, propertyId, value, exposed }) {
+  const node = typeof id === "string" && graph.getNode(id);
+  if (!node || id === page || node.internalOnly || graph.pageOf(id) !== page) return "unknown-layer";
+  const capability = getNodeEditCapability(graph, id);
+  if (!capability.editable) return capability.reason;
+  if (graph.closest(id, layer => layer.locked || layer.internalOnly)) return "invalid";
+  if (kind === "componentPropertyExpose") {
+    const context = componentAuthoringContext(graph, id);
+    if (!propertyFields.has(field) || !context?.fields.includes(field) || typeof name !== "string" || !name.trim()) return "invalid";
+    const owner = getNodeEditCapability(graph, context.owner.id);
+    if (!owner.editable) return owner.reason;
+    return componentPropertyNameExists(graph, context.owner, name.trim()) ? "invalid" : null;
+  }
+  if (kind === "instanceExposureSet") {
+    if (node.type !== "INSTANCE" || typeof exposed !== "boolean") return "invalid";
+    resolveFigComponent(graph, node.componentId);
+    const issue = instanceExposureIssue(graph, node);
+    return issue && (exposed || issue !== "nothing-to-expose") ? "invalid" : null;
+  }
+  if (typeof propertyId !== "string" || typeof value !== "string") return "invalid";
+  if (kind === "componentPropertyDefault") {
+    if (node.type !== "COMPONENT" && node.type !== "COMPONENT_SET") return "invalid";
+    const def = node.componentPropertyDefinitions.find(item => item.id === propertyId && propertyTypes.has(item.type));
+    if (!def || (def.type === "BOOLEAN" && value !== "true" && value !== "false")) return "invalid";
+    for (const { node: source, field: sourceField } of componentPropertySources(graph, id, propertyId)) {
+      if (sourceField === "TEXT" && source.type !== "TEXT") return "invalid";
+      const capability = getNodeEditCapability(graph, source.id);
+      if (!capability.editable) return capability.reason;
+    }
+    return null;
+  }
+  if (node.type !== "INSTANCE") return "invalid";
+  if (node.parentId !== page) {
+    const owner = graph.closest(node.parentId, layer => layer.type === "INSTANCE");
+    if (!owner) return "invalid";
+    resolveFigComponent(graph, owner.componentId);
+    if (!exposedInstances(graph, owner).includes(node)) return "invalid";
+  }
+  resolveFigComponent(graph, node.componentId);
+  const def = componentPropertyDefinitions(graph, node).find(item => item.id === propertyId && propertyTypes.has(item.type));
+  return def && (def.type !== "BOOLEAN" || value === "true" || value === "false") ? null : "invalid";
+}
+
 export function componentError(graph, page, intent, selection) {
   const { kind, id, componentId, x, y } = intent;
+  if (propertyEdits.has(kind)) return propertyError(graph, page, intent);
   if (kind === "instanceCreate") {
     if (!((x === undefined && y === undefined) || (Number.isFinite(x) && Number.isFinite(y)))) return "invalid";
     return resolveFigComponent(graph, componentId)?.type === "COMPONENT" ? null : "unknown-component";
@@ -257,12 +360,29 @@ export function unchangedComponent(graph, intent, selection) {
     const ids = intent.ids ?? selection;
     return ids.length === 1 && graph.getNode(ids[0]).type === "COMPONENT";
   }
+  if (intent.kind === "componentPropertyDefault")
+    return graph.getNode(intent.id).componentPropertyDefinitions.find(def => def.id === intent.propertyId)?.defaultValue === intent.value;
+  if (intent.kind === "instancePropertySet")
+    return graph.getNode(intent.id).componentPropertyAssignments[intent.propertyId] === intent.value;
+  if (intent.kind === "instanceExposureSet")
+    return graph.getNode(intent.id).isExposedInstance === intent.exposed;
   return intent.kind === "instanceSwap" && graph.getNode(intent.id).componentId === intent.componentId;
 }
 
 export function editComponent(editor, page, intent) {
   const { kind, id, componentId, x, y } = intent;
   switch (kind) {
+    case "componentPropertyExpose":
+      return editor.exposeComponentProperty(id, intent.field ?? "VISIBLE", intent.name);
+    case "componentPropertyDefault":
+      editor.setComponentPropertyDefault(id, intent.propertyId, intent.value);
+      break;
+    case "instancePropertySet":
+      editor.setInstanceComponentProperty(id, intent.propertyId, intent.value);
+      break;
+    case "instanceExposureSet":
+      editor.setInstanceExposed(id, intent.exposed);
+      break;
     case "componentCreate":
     case "componentSetCreate": {
       const create = kind === "componentCreate";
@@ -298,7 +418,7 @@ export function editComponent(editor, page, intent) {
 
 export function remapComponent(intent, ids) {
   const next = { ...intent };
-  for (const field of ["id", "componentId"]) {
+  for (const field of ["id", "componentId", "propertyId"]) {
     const id = next[field];
     if (ids.has(id)) next[field] = ids.get(id);
     else if (field === "id" && typeof id === "string") {
