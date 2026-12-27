@@ -259,6 +259,42 @@ test("a newer adjacent reorder wins over an older reparent of the moved sibling"
   compareDocuments(host, guest, a, b);
 }));
 
+test("rekeying tied siblings does not override a concurrent move to another frame", () => using(f => {
+  const { a, b, relay, graphA, graphB } = f;
+  const page = a.snapshot().page;
+  const frame = edit(a, { ...shape, shape: "FRAME", name: "Destination" }).created;
+  const child = edit(a, { ...shape, parentId: frame, name: "Existing child" }).created;
+  const dragged = edit(a, { ...shape, name: "Dragged" }).created;
+  const host = f.host(), guest = f.guest();
+  const key = (room, id) => room.snapshot().nodes.find(node => node.id === id).orderKey;
+  host.disconnect();
+  guest.disconnect();
+  const left = edit(a, { ...shape, name: "Left anchor" }).created;
+  const right = edit(b, { ...shape, name: "Right anchor" }).created;
+  replay(relay, host, guest);
+  assert.equal(key(host, left), key(host, right));
+  assert.deepEqual(graphA.getNode(page).childIds, [frame, dragged, left, right]);
+  compareDocuments(host, guest, a, b);
+
+  host.disconnect();
+  guest.disconnect();
+  edit(b, { kind: "reparent", id: right, parentId: frame, index: 0 });
+  const frameKey = key(guest, right);
+  edit(a, move(left, 72));
+  const oldKey = key(host, right);
+  edit(a, { kind: "reparent", id: dragged, parentId: page, index: 2 });
+  assert.deepEqual(graphA.getNode(page).childIds, [frame, left, dragged, right]);
+  assert.notEqual(key(host, right), oldKey);
+  replay(relay, host, guest);
+
+  for (const graph of [graphA, graphB]) {
+    assert.deepEqual(graph.getNode(page).childIds, [frame, left, dragged]);
+    assert.deepEqual(graph.getNode(frame).childIds, [right, child]);
+  }
+  assert.equal(key(host, right), frameKey);
+  compareDocuments(host, guest, a, b);
+}));
+
 test("concurrent frame moves break only the losing edge within the cycle", () => using(f => {
   const { a, b, relay, graphA, graphB } = f;
   const page = a.snapshot().page;

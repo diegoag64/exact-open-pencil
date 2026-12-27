@@ -52,11 +52,13 @@ function newer(previous, next) {
     (next.clock === previous.clock && compare(next.peer, previous.peer) > 0);
 }
 
+const orderOf = node => node.orders.get(node.placement.value.parentId).value;
+
 function project(nodes, comments) {
   const live = new Map([...nodes].filter(([, node]) => node.exists?.value && node.placement));
   const ordered = [...live].sort(([a], [b]) => compare(a, b));
   const pages = ordered.filter(([, node]) => node.exists.value === "CANVAS")
-    .sort(([a, x], [b, y]) => x.placement.value.orderKey - y.placement.value.orderKey || compare(a, b));
+    .sort(([a, x], [b, y]) => orderOf(x) - orderOf(y) || compare(a, b));
   if (!pages.length) return null;
   const parents = new Map();
   const fallback = node => {
@@ -91,7 +93,7 @@ function project(nodes, comments) {
   for (const [id, node] of ordered) {
     const parentId = parents.get(id);
     const siblings = children.get(parentId) ?? [];
-    siblings.push({ id, type: node.exists.value, parentId, orderKey: node.placement.value.orderKey,
+    siblings.push({ id, type: node.exists.value, parentId, orderKey: orderOf(node),
       fields: Object.fromEntries([...node.fields].sort(([a], [b]) => compare(a, b))
         .map(([key, field]) => [key, field.value])) });
     children.set(parentId, siblings);
@@ -138,7 +140,7 @@ function captureOrder(next, old, entries, reordered) {
     let start = 0, left;
     for (const end of [...anchors.reverse(), siblings.length]) {
       const anchor = siblings[end];
-      const right = anchor && entries.get(anchor.id).placement.value.orderKey;
+      const right = anchor && orderOf(entries.get(anchor.id));
       let key = left;
       for (let i = start; i < end; i++) {
         const offset = i - start + 1;
@@ -172,7 +174,7 @@ export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, s
   let previous = { nodes: [], comments: [] };
 
   const wire = () => ({ kind: "document", nodes: [...nodes].map(([id, node]) =>
-    [id, { ...node, fields: [...node.fields] }]), comments: [...comments] });
+    [id, { ...node, orders: [...node.orders], fields: [...node.fields] }]), comments: [...comments] });
   const announce = target => {
     if (ready) transport.send(wire(), target);
     if (presence !== null) transport.send({ kind: "presence", version: presenceVersion, value: presence }, target);
@@ -195,14 +197,15 @@ export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, s
     for (const node of next.nodes) {
       const prior = old.get(node.id);
       old.delete(node.id);
-      const entry = nodes.get(node.id) ?? { fields: new Map() };
+      const entry = nodes.get(node.id) ?? { orders: new Map(), fields: new Map() };
       const orderKey = keys.get(node.id);
-      if (equal(prior, node) && orderKey === entry.placement.value.orderKey) continue;
+      if (equal(prior, node) && orderKey === orderOf(entry)) continue;
       if (prior?.type !== node.type) entry.exists = stamp(node.type);
       const { pageId, parentId } = node;
-      if (!prior || prior.pageId !== pageId || prior.parentId !== parentId || entry.placement.value.orderKey !== orderKey ||
-          (reordered.has(node.id) && prior.orderKey !== node.orderKey))
-        entry.placement = stamp({ pageId, parentId, orderKey });
+      const moved = !prior || prior.parentId !== parentId || (reordered.has(node.id) && prior.orderKey !== node.orderKey);
+      const orderParent = moved ? parentId : entry.placement.value.parentId;
+      if (moved || prior.pageId !== pageId) entry.placement = stamp({ pageId, parentId: orderParent });
+      if (moved || orderKey !== orderOf(entry)) entry.orders.set(orderParent, stamp(orderKey));
       for (const key of new Set([...Object.keys(prior?.fields ?? {}), ...Object.keys(node.fields)])) {
         if (!prior || !equal(prior.fields[key], node.fields[key])) entry.fields.set(key, stamp(node.fields[key]));
       }
@@ -238,9 +241,10 @@ export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, s
       return entry;
     };
     for (const [id, remote] of message.nodes) {
-      const node = nodes.get(id) ?? { fields: new Map() };
+      const node = nodes.get(id) ?? { orders: new Map(), fields: new Map() };
       node.exists = merge(node.exists, remote.exists);
       node.placement = merge(node.placement, remote.placement);
+      for (const [parent, order] of remote.orders) node.orders.set(parent, merge(node.orders.get(parent), order));
       for (const [key, field] of remote.fields) node.fields.set(key, merge(node.fields.get(key), field));
       nodes.set(id, node);
     }
