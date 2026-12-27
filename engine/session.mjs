@@ -21,7 +21,8 @@ import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
-import { modeError, needsTextMeasurer, resolveOnPage, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
+import { collectionEdits, collectionError, editCollection, modeError, needsTextMeasurer, resolveOnPage,
+  setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 
@@ -146,7 +147,8 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "variableMode", "variableValue", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
+const variableEdits = new Set(["variableMode", "variableValue", ...collectionEdits]);
+const edits = new Set([...textEdits, ...variableEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -756,7 +758,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "redo":
         return history.canRedo ? null : "empty-history";
       default:
-        return "invalid";
+        return collectionEdits.has(kind) ? collectionError(graph, intent) : "invalid";
     }
   }
 
@@ -895,7 +897,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     if (unchangedVariable(graph, intent)) return metadata(view);
-    const lays = kind === "variableMode" || kind === "variableValue" ||
+    const lays = variableEdits.has(kind) ||
       (kind === "undo" && variableEntries.has(history.peekUndo())) ||
       (kind === "redo" && variableEntries.has(history.peekRedo()));
     if (lays && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
@@ -1073,13 +1075,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "redo":
         replayHistory(kind);
         break;
+      default:
+        if (collectionEdits.has(kind)) created = editCollection(editor, intent);
     }
     view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
     if (cursor() !== before) {
       if ((kind === "move" || kind === "batch") && history.peekUndo()) {
         moveOwners.set(history.peekUndo(), view.token);
       }
-      if (kind === "variableMode" || kind === "variableValue") variableEntries.add(history.peekUndo());
+      if (variableEdits.has(kind)) variableEntries.add(history.peekUndo());
       if (
         kind !== "undo" &&
         kind !== "redo" &&
@@ -1106,8 +1110,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         other.draft = null;
       }
     }
-    journal.push({ view: view.token, intent, created });
-    return { ...metadata(view), created };
+    const creation = kind === "variableCollectionAdd"
+      ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId } : { created };
+    journal.push({ view: view.token, intent, ...creation });
+    return { ...metadata(view), ...creation };
   }
 
   function apply(view, request, textBudget) {
@@ -1335,10 +1341,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
   };
 }
 
-// Rebuild the same logical trace with fresh document, attachment and layer IDs.
+// Rebuild the same logical trace with fresh document, attachment and graph IDs.
 // This is an internal journal of accepted commands, never imported file data.
-export function replay(doc, log, generateId) {
-  const session = openDocument(doc, generateId);
+export function replay(doc, log, generateId, graph = new SceneGraph(generateId)) {
+  const session = bindDocument(doc, graph);
   let save;
   const handles = new Map(),
     ids = new Map(),
@@ -1350,6 +1356,13 @@ export function replay(doc, log, generateId) {
     }
     if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     if (intent.kind === "batch") return { ...intent, items: intent.items.map(remap) };
+    if (variableEdits.has(intent.kind)) {
+      const next = { ...intent };
+      for (const field of ["id", "collectionId", "modeId"]) {
+        if (ids.has(next[field])) next[field] = ids.get(next[field]);
+      }
+      return next;
+    }
     return intent;
   }
   try {
@@ -1373,6 +1386,7 @@ export function replay(doc, log, generateId) {
         const result = handle.apply(handle.request(remap(entry.intent)));
         if (result.reason) throw new Error(result.reason);
         if (entry.created) ids.set(entry.created, result.created);
+        if (entry.defaultModeId) ids.set(entry.defaultModeId, result.defaultModeId);
       }
     }
     // In-flight I/O belongs to the original incarnation. Keep the last confirmed checkpoint.

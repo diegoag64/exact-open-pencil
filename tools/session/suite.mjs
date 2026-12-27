@@ -1,8 +1,10 @@
 import { exportCanvasGuides, importCanvasGuides } from "@open-pencil/fig/node-change";
 import { fontManager, getStyleAt } from "@open-pencil/core/text";
 import { createEditor } from "@open-pencil/core";
+import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { shaderOfEffect } from "@open-pencil/scene-graph/shaders";
+import { isEqual } from "es-toolkit/predicate";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
 import { receive } from "../../engine/projection.mjs";
@@ -2058,8 +2060,8 @@ test("replay resolves guides from their creation order", () => {
 });
 
 // Two collections: a theme with two modes aliasing single-mode primitives.
-function variables() {
-  const graph = new SceneGraph(ids());
+function variables(generateId = ids()) {
+  const graph = new SceneGraph(generateId);
   const [page] = graph.getPages();
   const collection = (id, ...modes) => graph.addCollection({
     id, name: id, variableIds: [], defaultModeId: modes[0],
@@ -2252,6 +2254,136 @@ test("mode edits are scoped to the page, access and attachment", () => {
   equal(view.resolveVariable(leaf, "size").reason, "detached");
 });
 
+test("collection and mode edits match Core through undo and redo", () => {
+  const port = variables(), reference = variables();
+  for (const { graph, leaf } of [port, reference])
+    graph.updateNode(leaf, { boundVariables: { width: "size", "fills/0/color": "accent" } });
+  const source = createEditor({ graph: reference.graph });
+  const doc = bindDocument("collections", port.graph);
+  const view = doc.attach("writer");
+  const state = (graph) => [[...graph.variableCollections], [...graph.variables],
+    graph.getNode(port.leaf).boundVariables, graph.getNode(port.leaf).width,
+    graph.getNode(port.leaf).variableModes, graph.resolveVariableForNode(port.leaf, "size")];
+  const check = () => {
+    const actual = state(port.graph), expected = state(reference.graph);
+    if (!isEqual(actual, expected)) equal(actual, expected);
+    equal([view.snapshot().undo, view.snapshot().redo], [source.undo.undoLabel, source.undo.redoLabel]);
+  };
+  let edits = 0;
+  const both = (intent, action) => {
+    const result = send(view, intent);
+    equal(result.created, action());
+    check();
+    edits++;
+    return result.created;
+  };
+  const collectionId = both({ kind: "variableCollectionAdd" }, () => {
+    const id = reference.graph.nextNodeId();
+    const modeId = reference.graph.nextNodeId(new Set([id]));
+    source.addCollection({ id, name: "New collection", modes: [{ modeId, name: "Mode 1" }],
+      defaultModeId: modeId, variableIds: [] });
+    return id;
+  });
+  both({ kind: "variableCollectionRename", collectionId, name: "  Local  " },
+    () => source.renameCollection(collectionId, "Local"));
+  const mode = (kind, fields = {}) => ({ kind: "variableCollectionMode" + kind, collectionId: "theme", ...fields });
+  both(mode("Add"), () => source.addMode("theme"));
+  const copy = both(mode("Duplicate", { modeId: "dark" }), () => source.duplicateMode("theme", "dark"));
+  both(mode("Rename", { modeId: copy, name: "  Dusk  " }), () => source.renameMode("theme", copy, "Dusk"));
+  both(mode("Default", { modeId: copy }), () => source.setDefaultMode("theme", copy));
+  equal(view.resolveVariable(port.leaf, "size").value, 60);
+  both(mode("Remove", { modeId: copy }), () => source.removeMode("theme", copy));
+  equal(view.resolveVariable(port.leaf, "size").value, 40);
+  both({ kind: "variableCollectionRemove", collectionId: "primitives" }, () => source.removeCollection("primitives"));
+  equal(port.graph.getLiveCollections().some(({ id }) => id === "primitives"), false);
+  equal(port.graph.variables.get("red").deleted, true);
+  equal(port.graph.getNode(port.leaf).boundVariables, { width: "size", "fills/0/color": "accent" });
+  equal(view.resolveVariable(port.leaf, "accent").value, port.red);
+  reject(view, { kind: "variableCollectionRemove", collectionId: "primitives" }, "unknown-collection");
+  for (let i = 0; i < edits; i++) {
+    send(view, undo);
+    source.undo.undo();
+    check();
+  }
+  equal(view.snapshot().dirty, false);
+  for (let i = 0; i < edits; i++) {
+    send(view, redo);
+    source.undo.redo();
+    check();
+  }
+  doc.close();
+});
+
+test("collection edits refuse invalid or restricted targets and leave no empty steps", () => {
+  const { graph } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  const doc = bindDocument("restricted collections", graph);
+  const view = doc.attach("writer"), mover = doc.attach("mover", "move"), reader = doc.attach("reader", "read");
+  const edit = (kind, fields = {}) => ({ kind: "variableCollection" + kind, collectionId: "primitives", ...fields });
+  const before = view.snapshot();
+  for (const access of [reader, mover]) reject(access, edit("Add"), "forbidden");
+  for (const [kind, fields] of [
+    ["Rename", { name: "Local" }], ["Remove", {}], ["ModeAdd", {}], ["ModeRename", { modeId: "light", name: "Day" }],
+    ["ModeDuplicate", { modeId: "light" }], ["ModeDefault", { modeId: "light" }], ["ModeRemove", { modeId: "light" }],
+  ]) {
+    reject(view, edit(kind, { ...fields, collectionId: "theme" }), "read-only");
+    reject(view, edit(kind, { ...fields, collectionId: "missing" }), "unknown-collection");
+  }
+  for (const kind of ["ModeRename", "ModeDuplicate", "ModeDefault", "ModeRemove"])
+    reject(view, edit(kind, { modeId: "missing", name: "Name" }), "unknown-mode");
+  for (const kind of ["Add", "Rename", "ModeAdd", "ModeRename"])
+    for (const name of ["  ", null, 3, "a\0b"])
+      reject(view, edit(kind, { name, modeId: "base" }), "invalid");
+  reject(view, edit("ModeRemove", { modeId: "base" }), "last-mode");
+  send(view, edit("Rename", { name: " primitives " }));
+  send(view, edit("ModeRename", { name: " base ", modeId: "base" }));
+  send(view, edit("ModeDefault", { modeId: "base" }));
+  equal(view.snapshot(), before);
+  const added = send(view, edit("ModeAdd", { name: "  New mode  " })).created;
+  equal(graph.variableCollections.get("primitives").modes.at(-1), { modeId: added, name: "New mode" });
+  const collectionId = send(view, edit("Add", { name: "  New local  " })).created;
+  equal(graph.variableCollections.get(collectionId).name, "New local");
+  doc.close();
+});
+
+test("collection edits and their history require a text measurer", () => {
+  const { graph, page } = variables();
+  graph.createNode("TEXT", page, { text: "Sample", textAutoResize: "HEIGHT" });
+  const doc = bindDocument("collection measurement", graph);
+  const view = doc.attach("writer");
+  const edit = { kind: "variableCollectionModeDefault", collectionId: "theme", modeId: "dark" };
+  const measured = (intent) => withTextMeasurer(
+    node => ({ width: node.width, height: node.height }), () => send(view, intent));
+  reject(view, edit, "unmeasured-text");
+  equal(measured(edit).revision, 1);
+  reject(view, undo, "unmeasured-text");
+  equal(measured(undo).revision, 2);
+  reject(view, redo, "unmeasured-text");
+  equal(measured(redo).revision, 3);
+  doc.close();
+});
+
+test("collection and mode journal replays with fresh IDs", () => {
+  const { graph } = variables();
+  const doc = bindDocument("collection journal", graph);
+  const view = doc.attach("writer");
+  const { created: collectionId, defaultModeId } = send(view, { kind: "variableCollectionAdd" });
+  const modeId = send(view, { kind: "variableCollectionModeAdd", collectionId }).created;
+  send(view, { kind: "variableCollectionModeDefault", collectionId, modeId });
+  send(view, { kind: "variableCollectionModeDefault", collectionId, modeId: defaultModeId });
+  const added = send(view, { kind: "variableCollectionModeAdd", collectionId: "theme" }).created;
+  send(view, setValue("size", added, 75));
+  const copy = variables(ids(4900)).graph;
+  const playback = replay("collection journal copy", doc.log(), undefined, copy);
+  const copiedMode = copy.variableCollections.get("theme").modes.at(-1).modeId;
+  equal(copiedMode === added, false);
+  equal(copy.variables.get("size").valuesByMode[copiedMode], 75);
+  equal(playback.views.get("writer").snapshot().undo, "Update variable value");
+  equal(playback.views.get("writer").snapshot().revision, 6);
+  playback.session.close();
+  doc.close();
+});
+
 test("FIG guide identities stay distinct after transfer", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -2391,6 +2523,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("resizing modes measure the whole layer and undo dimensions");
 }
 
-if (passed.length !== 69) throw Error("incomplete session suite");
+if (passed.length !== 73) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
