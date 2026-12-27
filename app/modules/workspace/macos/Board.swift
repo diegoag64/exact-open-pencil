@@ -817,7 +817,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     var endpoint: [String: Any] = ["position": ["x": world.x, "y": world.y]]
     if pane.bounds.contains(point),
        let hit = state.layerHit(in: index, at: world, scale: pane.scale, deep: true, skipConnectors: true) {
-      endpoint["nodeId"] = hit.id
+      endpoint = ["nodeId": hit.id]
     }
     return endpoint
   }
@@ -7409,7 +7409,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             window?.makeFirstResponder(self) == true, let shape = drawTool, !busy else { return }
       selectedGuide = nil
       if shape == .sticky || shape == .spec {
-        let point = pane.unproject(p)
+        var point = pane.unproject(p)
+        if shape == .sticky {
+          // A click puts the note's corner there; stickyCreate takes its centre.
+          let step = snapToPixels ? state.toolProfile?.snapGrid ?? 1 : nil
+          if let step {
+            point = CGPoint(x: floor(point.x / step + 0.5) * step, y: floor(point.y / step + 0.5) * step)
+          }
+          point = CGPoint(x: point.x + 120, y: point.y + 120)
+        }
         cancelOperation(nil)
         apply(["kind": shape == .sticky ? "stickyCreate" : "specCreate", "x": point.x, "y": point.y])
         return
@@ -7836,7 +7844,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           snapLines.append(contentsOf: matches.values)
           return delta
         }
-        return snapToPixels ? floor(anchors[0] + 0.5) - anchors[0] : 0
+        let step = state?.toolProfile?.snapGrid ?? 1
+        return snapToPixels ? floor(anchors[0] / step + 0.5) * step - anchors[0] : 0
       }
       dx += correction("x", [box.minX, box.midX, box.maxX])
       dy += correction("y", [box.minY, box.midY, box.maxY])
