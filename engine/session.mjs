@@ -1935,6 +1935,20 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return {
       request,
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
+      undoStep: () => active() ? history.peekUndo()?.id : undefined,
+      undoState: id => active() ? history.stateOf(id) : null,
+      undoSteps(ids) {
+        if (!active() || specWork || saving || !ids.length ||
+            !ids.every((id, index) => {
+              const step = history.peekUndo(ids.length - 1 - index);
+              return step && step.id === id && (access === "edit" || moveOwners.get(step) === view.token);
+            })) return false;
+        for (const id of ids.toReversed()) {
+          if (history.peekUndo()?.id !== id || apply(view, request({ kind: "undo" })).reason)
+            return false;
+        }
+        return true;
+      },
       applySpec: message => applySpec(view, message),
       laysVariables,
       recordTransfer({ revision: expected, page, visit }, label, edit) {
