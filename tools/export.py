@@ -11,20 +11,24 @@ from file import bundle, bundle_web_helpers
 
 args = sys.argv[1:]
 workspace_out = []
-if len(args) == 2 and args[0] in ("--visual-out", "--jsx-out"):
+if len(args) == 2 and args[0] in ("--visual-out", "--jsx-out", "--code-out"):
     output = Path(args[1]).resolve()
     args = [args[0], str(output)]
-elif len(args) == 2 and args[0] in ("--workspace-out", "--pptx-workspace-out", "--html-deck-out", "--lottie-workspace-out"):
+elif len(args) == 2 and args[0] in ("--workspace-out", "--pptx-workspace-out", "--html-deck-out", "--lottie-workspace-out",
+                                   "--drawio-workspace-out"):
     workspace_out = [args[0], str(Path(args[1]).resolve())]
     args = []
 elif args in (["--pptx-negative-control"], ["--html-negative-control"], ["--html-asset-negative-control"],
               ["--lottie-negative-control"]):
     workspace_out, args = args, []
-elif args not in ([], ["--negative-control"], ["--pdf-negative-control"], ["--jsx-negative-control"]):
+elif args not in ([], ["--negative-control"], ["--pdf-negative-control"], ["--jsx-negative-control"],
+                  ["--code-negative-control"], ["--drawio-negative-control"]):
     sys.exit("usage: tools/export.py [--negative-control | --pdf-negative-control | --pptx-negative-control | "
              "--html-negative-control | --html-asset-negative-control | --lottie-negative-control | --jsx-negative-control | "
+             "--code-negative-control | --drawio-negative-control | "
              "--visual-out PROOF.png | --workspace-out PROOF.png | --pptx-workspace-out PROOF.png | "
-             "--html-deck-out PROOF.png | --lottie-workspace-out PROOF.png | --jsx-out PROOF.png]")
+             "--html-deck-out PROOF.png | --lottie-workspace-out PROOF.png | --jsx-out PROOF.png | "
+             "--code-out PROOF.png | --drawio-workspace-out PROOF.png]")
 
 bun = runtime()
 print("OpenPencil", LEDGER["source"], "Bun", LEDGER["bun"], flush=True)

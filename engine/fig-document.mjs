@@ -3,6 +3,7 @@ import { fontVerticalMetricsSync, shapedAdvancesSync } from "../node_modules/@op
 import { alignedInk, measureInk } from "./text-ink.mjs";
 import { pathTextEditChanges } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { renderShaderEffectInput } from "../node_modules/@open-pencil/core/dist/editor/shaders/input.js";
+import { variantPropertyValues } from "../node_modules/@open-pencil/core/dist/editor/components/variants/saved.js";
 import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/layout/text/auto-resize.js";
 import { withTextBaselineMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
@@ -20,6 +21,8 @@ import { detectTextDirection, resolveNodeLayoutDirection } from "@open-pencil/sc
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
+import { instanceMainComponent } from "@open-pencil/scene-graph/instances";
+import { slotPropertyId } from "@open-pencil/scene-graph/slots";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { connectorSublayers } from "@open-pencil/scene-graph/connectors";
@@ -36,7 +39,7 @@ import { getPageColor } from "@open-pencil/core/figma-api";
 import { readIcon } from "@open-pencil/scene-graph/icons";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { populateAllFigPages } from "@open-pencil/core/io/formats/fig";
-import { layOutPreparedText } from "@open-pencil/core/layout";
+import { flowGaps, gapTick, layOutPreparedText } from "@open-pencil/core/layout";
 import { placeSlide } from "@open-pencil/core/present";
 import {
   createLibraryUpdatePreview, findLibraryDefinition, publishLibraryInDocument, readPublishedLibraryRevision,
@@ -53,7 +56,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { boardEdits, boardProfile } from "./boards.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
-  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, unchangedComponent,
+  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, switchedVariant, unchangedComponent,
 } from "./components.mjs";
 import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -337,6 +340,10 @@ function movableLayer(node, scene = graph) {
   return pageLeaf(node) || movableFrame(node, scene);
 }
 
+function positionableLayer(node, page) {
+  return node?.parentId === page && !node.internalOnly && !node.isMask && movableLayer(node);
+}
+
 function canNudge(node, page) {
   return node?.parentId === page
     ? !node.locked && !node.internalOnly && !node.isMask && movableLayer(node)
@@ -389,14 +396,38 @@ function supported(page, scene = graph) {
 function projectComponentProperties(node) {
   const instance = node.type === "INSTANCE";
   const definitions = instance ? componentPropertyDefinitions(graph, node) : node.componentPropertyDefinitions;
+  const main = instance ? instanceMainComponent(graph, node) : undefined;
+  const frames = new Map();
+  function findSlotFrames(parent) {
+    for (const child of graph.getChildren(parent.id)) {
+      const propertyId = slotPropertyId(child);
+      if (propertyId) {
+        if (!frames.has(propertyId)) frames.set(propertyId, []);
+        frames.get(propertyId).push(child.id);
+      }
+      if (child.type !== "INSTANCE") findSlotFrames(child);
+    }
+  }
+  if (definitions.some(def => def.type === "SLOT")) findSlotFrames(node);
   const supportedDefinitions = definitions.filter(def =>
-    def.type === "BOOLEAN" || def.type === "TEXT" || def.type === "INSTANCE_SWAP")
-    .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
+    def.type === "BOOLEAN" || def.type === "TEXT" || def.type === "INSTANCE_SWAP" || def.type === "VARIANT" || def.type === "SLOT")
+    .map(({ id, name, type, defaultValue, description, preferredValues, slotSettings }) => ({ id, name, type, defaultValue,
+      // A FIG can keep a property's values only on the variants.
+      ...(type === "VARIANT" && { variantOptions: variantPropertyValues(graph, instance ? main?.parentId : node.id, id) }),
+      ...(type === "SLOT" && { description, preferredValues: preferredValues ?? [], slotSettings, frameIds: frames.get(id) ?? [] }) }));
   const properties = { componentPropertyDefinitions: supportedDefinitions };
   if (instance) {
-    properties.componentPropertyAssignments = Object.fromEntries(supportedDefinitions
-      .filter(({ id }) => Object.hasOwn(node.componentPropertyAssignments, id))
-      .map(({ id }) => [id, node.componentPropertyAssignments[id]]));
+    // A variant instance shows its component's values, not an assignment.
+    const values = main?.componentPropertyValues;
+    properties.componentPropertyAssignments = Object.fromEntries(supportedDefinitions.flatMap(({ id, name, type }) => {
+      const source = type === "VARIANT" ? values : node.componentPropertyAssignments;
+      const key = type === "VARIANT" ? name : id;
+      return source && Object.hasOwn(source, key) ? [[id, source[key]]] : [];
+    }));
+  } else if (node.type === "COMPONENT_SET") {
+    // Variants are not selectable layers, so their values are edited from the set.
+    properties.componentVariants = graph.getChildren(node.id).filter(child => child.type === "COMPONENT")
+      .map(({ id, componentPropertyValues }) => ({ id, componentPropertyValues }));
   }
   return properties;
 }
@@ -481,7 +512,7 @@ async function open({ name, data, recovered, documentKind = "design" }) {
   graph.emitter.on("node:reordered", (id, parent, index, previous) => changeParent(id, previous, parent));
   await fonts();
   session = bindDocument(crypto.randomUUID(), graph, insertShape, recovered || archive?.repaired,
-    ({ shape = "RECTANGLE", width, height }) => shape !== "RECTANGLE" || fitsRaster(width, height));
+    ({ shape = "RECTANGLE", width, height }) => shape !== "RECTANGLE" || fitsRaster(width, height), positionableLayer);
   view = session.attach("canvas");
 }
 
@@ -501,6 +532,11 @@ function supportedCardChildren(children, auto, nestedFrames = false) {
   return children.every(c => !c.internalOnly && !c.isMask &&
     (c.type === "RECTANGLE" || (auto && ((c.type === "TEXT" && !c.skew) ||
       (nestedFrames && simpleFrame(c))))));
+}
+
+function canvasGapFrame(node, page) {
+  return node && node.parentId === page && node.visible && !node.locked && simpleFrame(node) &&
+    (node.layoutMode === "HORIZONTAL" || node.layoutMode === "VERTICAL") && node.primaryAxisAlign !== "SPACE_BETWEEN";
 }
 
 function movableFrame(node, scene) {
@@ -617,6 +653,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       row.p3Blend = n.blendMode;
     const { x, y } = panelPosition(n, graph);
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };
+    if (!n.locked && !row.nested && positionableLayer(n, graph.pageOf(n.id)) &&
+        getNodeEditCapability(graph, n.id).editable) row.positionable = true;
     // A leading frame owns guide navigation. On section pages expose
     // each simple section for read-only navigation.
     if (sectionDepth && !n.visible) row.hidden = true;
@@ -657,6 +695,11 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         row.counterAxisAlign = n.counterAxisAlign;
         row.layoutWrap = n.layoutWrap;
         if (n.layoutWrap === "WRAP") row.counterAxisSpacing = counterAxisSpacingOf(n);
+        if (canvasGapFrame(n, n.parentId)) {
+          row.canvasGaps = flowGaps(n, graph);
+          if (n.layoutMode === "HORIZONTAL")
+            row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(graph.getNode(n.parentId))) === "RTL";
+        }
       }
     }
     if (!row.nested && !coverage && resizableLayer(n, graph.pageOf(n.id))) {
@@ -761,10 +804,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
           !c.strokes.some(paintShows) && c.x >= 0 && c.y >= 0 &&
           c.x + c.width <= n.width && c.y + c.height <= n.height));
         row.firstOnTop = auto && n.itemReverseZIndex;
-        if (row.layoutMode === "HORIZONTAL") {
-          const page = graph.getNode(n.parentId);
-          row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(page)) === "RTL";
-        }
+        if (row.layoutMode === "HORIZONTAL" && row.layoutRTL === undefined)
+          row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(graph.getNode(n.parentId))) === "RTL";
         row.contents = children.map(c => ({
           id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: !c.visible,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
@@ -1067,26 +1108,26 @@ function partPaints(node) {
     ...node.styleRuns.flatMap(run => run.style.fills ?? [])];
 }
 
-function drawablePaints(node) {
+function drawablePaints(scene, node) {
   return [...node.fills, ...node.strokes, ...partPaints(node)].every(paint => !paint.visible ||
     paint.type === "SOLID" || paint.type.startsWith("GRADIENT_") ||
-    (paint.type === "IMAGE" && graph.images.has(paint.imageHash)));
+    (paint.type === "IMAGE" && scene.images.has(paint.imageHash)));
 }
 
 // The effect draws everything inside a frame or group in one picture. Only
 // layers on the page can be edited, so that picture stays current.
-function drawableContents(node, texts) {
+function drawableContents(scene, node, texts) {
   const queue = [...node.childIds];
   if (node.type === "TEXT") texts.push(node);
   for (let i = 0; i < queue.length; i++) {
-    const child = graph.getNode(queue[i]);
+    const child = scene.getNode(queue[i]);
     if (i >= 256 || !child) return false;
     if (!child.visible) continue;
     // Core cuts the frame to a group's children drawn in black. A luminance
     // mask in black hides them all.
     if (child.isMask && child.maskType === "LUMINANCE") return false;
     if (!(effectShapes.has(child.type) ? !child.childIds.length : effectGroups.has(child.type)) ||
-        child.effects.some(effect => effect.visible && effect.type === "SHADER") || !drawablePaints(child)) return false;
+        child.effects.some(effect => effect.visible && effect.type === "SHADER") || !drawablePaints(scene, child)) return false;
     if (child.type === "TEXT") texts.push(child);
     queue.push(...child.childIds);
   }
@@ -1099,10 +1140,10 @@ function drawableContents(node, texts) {
 // The bundled emoji font only has widths. Core draws emoji from a canvas, or
 // leaves them blank in a browser without one.
 const emoji = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u20e3\ufe0f]/u;
-async function textsReady(texts, renderer) {
-  const loaded = [...graph.getAllNodes()].filter(node => node.type === "TEXT");
+async function textsReady(scene, texts, renderer) {
+  const loaded = [...scene.getAllNodes()].filter(node => node.type === "TEXT");
   if (loaded.some(({ text }) => textHasFallbackScript(text))) return false;
-  await prepareGraphFonts(graph, loaded.map(({ id }) => id));
+  await prepareGraphFonts(scene, loaded.map(({ id }) => id));
   // A fixed box or saved outlines can stand in for a face we lack.
   const settled = node => {
     const readiness = renderer.nodeFontReadiness(node);
@@ -1112,15 +1153,15 @@ async function textsReady(texts, renderer) {
   // A saved frame can show a font or character this app does not have.
   return loaded.every(settled) &&
     texts.every(node => (typeof OffscreenCanvas !== "undefined" || !emoji.test(node.text)) && renderer.nodeFontReadiness(node) === "ready") &&
-    documentFontStatus(graph, texts.map(({ id }) => id)).faces.every(({ status }) => status === "available");
+    documentFontStatus(scene, texts.map(({ id }) => id)).faces.every(({ status }) => status === "available");
 }
 
 // Core draws effect inputs before calling the rasterizer. Bound that work
 // up front. Other pages still get input-free procedural fills.
-function canDrawEffects(page, texts) {
+function canDrawEffects(scene, page, texts) {
   let count = 0;
-  for (const node of graph.getAllNodes()) {
-    if (!node.effects.some(effect => effect.type === "SHADER") || !graph.isDescendant(node.id, page)) continue;
+  for (const node of scene.getAllNodes()) {
+    if (!node.effects.some(effect => effect.type === "SHADER") || !scene.isDescendant(node.id, page)) continue;
     const chain = shaderEffectChain(node);
     if (!chain) continue;
     // Effects sharing an image share one set of settings, so the file cannot
@@ -1130,12 +1171,12 @@ function canDrawEffects(page, texts) {
     const own = [...node.fills, ...node.strokes], paints = own.filter(paint => paint.visible);
     // A paint with an effect's image can be a photo that shared its bytes. A
     // private alias of that poster must still keep its saved frame.
-    const posters = new Set([...images].map(image => graph.images.get(image)).filter(Boolean));
+    const posters = new Set([...images].map(image => scene.images.get(image)).filter(Boolean));
     if ([...own, ...partPaints(node)].some(paint => paint.type === "IMAGE" &&
-        (images.has(paint.imageHash) || posters.has(graph.images.get(paint.imageHash))))) return false;
+        (images.has(paint.imageHash) || posters.has(scene.images.get(paint.imageHash))))) return false;
     if (!(effectShapes.has(node.type) ? !node.childIds.length && paints.length : effectGroups.has(node.type)) ||
         ++count > 16 || images.size !== shaders.length || paints.length > 8 ||
-        !drawablePaints(node) || !drawableContents(node, texts) ||
+        !drawablePaints(scene, node) || !drawableContents(scene, node, texts) ||
         shaders.some(effect => effect.visible && !shaderOfEffect(node, effect)) ||
         !drawableEffects(chain.preset)) return false;
   }
@@ -1329,37 +1370,40 @@ async function drawPageFrames(page, rasterizer, { changedTextIds = [], onProgres
     // Fills need no layer pixels. Draw them first, since an effect over a fill
     // that could not be drawn would replace its saved frame with a blank one.
     await session.drawPageFrames(page, rasterizer, { onProgress });
-    const texts = [];
-    if (!rasterizer.effectInput || !canDrawEffects(page, texts)) return;
-    await withHeadlessExport(async (renderer, ck) => {
-      for (const image of dirtyFrames) renderer.forgetImage(image);
-      dirtyFrames.clear();
-      if (!await textsReady(texts, renderer)) return;
-      await renderer.prepareForExport(graph, page, graph.getNode(page).childIds);
-      const previous = new Map(changedTextIds.flatMap(id => {
-        const node = graph.getNode(id);
-        const image = node && shaderEffectChain(node)?.shader.image;
-        return image ? [[id, graph.images.get(image)]] : [];
-      }));
-      // Attaching runs layout synchronously. Keep substituted text out of
-      // Core's retry queue, which can reflow it when another weight loads.
-      const measure = (node, width) => renderer.nodeFontReadiness(node) === "substituted"
-        ? { width: node.width, height: node.height }
-        : renderer.measureTextNode(node, width);
-      await session.drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress });
-      for (const [id, before] of previous) {
-        const node = graph.getNode(id);
-        const chain = node && shaderEffectChain(node);
-        if (!chain || graph.images.get(chain.shader.image) !== before) continue;
-        // Core kept the old frame. Store the current input under a private
-        // key without marking it drawn, so the next attempt can run the shader.
-        const bytes = renderShaderEffectInput(renderer, graph, id, stillFramePixels(node));
-        if (bytes) storeTextFallback(node, chain.shader, bytes);
-      }
-    });
+    await drawEffectFrames(graph, session, page, rasterizer, { changedTextIds, onProgress });
   } finally {
     release();
   }
+}
+
+async function drawEffectFrames(scene, owner, page, rasterizer, { changedTextIds = [], onProgress } = {}) {
+  const texts = [];
+  if (!rasterizer?.effectInput || !canDrawEffects(scene, page, texts)) return;
+  await withHeadlessExport(async (renderer, ck) => {
+    for (const image of dirtyFrames) renderer.forgetImage(image);
+    dirtyFrames.clear();
+    if (!await textsReady(scene, texts, renderer)) return;
+    await renderer.prepareForExport(scene, page, scene.getNode(page).childIds);
+    const previous = new Map(changedTextIds.flatMap(id => {
+      const node = scene.getNode(id);
+      const image = node && shaderEffectChain(node)?.shader.image;
+      return image ? [[id, scene.images.get(image)]] : [];
+    }));
+    // Keep substituted text out of Core's retry queue when attaching the renderer.
+    const measure = (node, width) => renderer.nodeFontReadiness(node) === "substituted"
+      ? { width: node.width, height: node.height }
+      : renderer.measureTextNode(node, width);
+    await owner.drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress });
+    for (const [id, before] of previous) {
+      const node = scene.getNode(id);
+      const chain = node && shaderEffectChain(node);
+      if (!chain || scene.images.get(chain.shader.image) !== before) continue;
+      // Core kept the old frame. Store the current input under a private
+      // key without marking it drawn, so the next attempt can run the shader.
+      const bytes = renderShaderEffectInput(renderer, scene, id, stillFramePixels(node));
+      if (bytes) storeTextFallback(node, chain.shader, bytes);
+    }
+  });
 }
 
 // Fixed boxes can still overflow. Measure the proposed text in an isolated
@@ -1663,6 +1707,44 @@ async function render(rows, scene = graph) {
     });
   }
   return { images, clearedImages };
+}
+
+async function withLayoutTrial(root, page, intent, inspect) {
+  const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [root.id] });
+  const trial = bindDocument(crypto.randomUUID(), preview);
+  try {
+    const draft = trial.attach("canvas");
+    visit(draft, page);
+    const result = draft.apply(draft.request(intent));
+    if (result.reason) throw Error(result.reason);
+    return await inspect(preview, preview.getNode(root.id), trial);
+  } finally {
+    trial.close();
+  }
+}
+
+function draftCanvasGap(current, { id, index, value }, rasterizer) {
+  const node = graph.getNode(id);
+  if (chapters || current.selection.length !== 1 || current.selection[0] !== id ||
+      !canvasGapFrame(node, current.page) || !getNodeEditCapability(graph, id).editable ||
+      !flowGaps(node, graph).some(gap => gap.index === index) || !Number.isFinite(Math.fround(value)) ||
+      !Number.isFinite(value) || value < 0) throw Error("Invalid canvas gap draft");
+  const intent = { kind: "layout", id, field: "itemSpacing", value };
+  return withLayoutTrial(node, current.page, intent, async (preview, frame, trial) => {
+    const posters = new Map(preview.images);
+    try {
+      await drawEffectFrames(preview, trial, current.page, rasterizer);
+      const { images } = await render([{ id, x: frame.x, y: frame.y }], preview);
+      const { width, height } = frame;
+      return { images, box: { width, height }, gaps: flowGaps(frame, preview), tick: gapTick(frame, preview, index) };
+    } finally {
+      // The headless renderer is shared with the live graph, but the trial's posters are not.
+      const changed = [...preview.images].filter(([key, bytes]) => posters.get(key) !== bytes);
+      if (changed.length) await withHeadlessExport(async renderer => {
+        for (const [key] of changed) renderer.forgetImage(key);
+      });
+    }
+  });
 }
 
 function rasterBounds(scene, node) {
@@ -2178,7 +2260,7 @@ async function transfer(message, state, native, rasterizer) {
   }
 }
 
-async function applyVariables(request) {
+async function applyVariableOrStyleEdit(request) {
   return withHeadlessExport(async renderer => {
     const textIds = [...graph.getAllNodes()].filter(node => node.type === "TEXT").map(node => node.id);
     const options = { treatUnknownCoverageAsMissing: true };
@@ -2192,8 +2274,8 @@ async function applyVariables(request) {
     };
     const result = withTextMeasurer(measure, () => view.apply(request));
     if (!result.reason && pending.size) {
-      // The edit itself can introduce a new face or script, like a text style
-      // or a string token. Retry only the text measured before its fonts were ready.
+      // Edits can introduce faces or scripts or load unopened pages. Retry only
+      // the text measured before its fonts were ready.
       await prepareGraphFonts(graph, [...pending], options);
       renderer.syncFontGeneration();
       withTextMeasurer((node, width) => renderer.measureTextNode(node, width), () =>
@@ -2219,7 +2301,10 @@ async function applyComponent(request, current, intent) {
   const targets = intent.ids ?? (intent.id ? [intent.id] : selection);
   // A property can change one nested instance, but its raster contains the whole page child.
   const owner = intent.kind === "instancePropertySet" && graph.closest(intent.id, node => node.parentId === page);
-  const componentId = definition?.id ?? intent.componentId;
+  // Variant switches and values validate against the whole set.
+  const variant = inserting ? undefined : switchedVariant(graph, intent);
+  const set = intent.kind === "variantValueSet" ? graph.getNode(intent.id).parentId : variant?.parentId;
+  const componentId = definition?.id ?? set ?? intent.componentId;
   const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : [])];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   const trial = bindDocument(crypto.randomUUID(), preview);
@@ -2230,7 +2315,7 @@ async function applyComponent(request, current, intent) {
     const result = draft.apply(draft.request(intent));
     if (result.reason) return result;
     if (!supported(preview.getNode(page), preview)) throw new UnsupportedPage();
-    const node = preview.closest(result.created ?? intent.id,
+    const node = preview.closest(result.created ?? intent.id ?? targets[0],
       layer => layer.parentId === page);
     if (node) {
       if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))
@@ -2429,13 +2514,14 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "draftCanvasGap") return draftCanvasGap(current, message, rasterizer);
   if (message.op === "browseVariable") {
     if (message.id !== null && !documentVariableCatalog(graph).some(variable => variable.id === message.id))
       throw Error("unknown-variable");
     browsedVariableId = message.id;
     return projection();
   }
-  if (message.op === "export") return view.exportCurrent(message.target);
+  if (message.op === "export") return view.exportCurrent(message.target, message.format);
   if (message.op === "transfer") return transfer(message, current, nativeTransfer, rasterizer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
     const { x, y, scale, page } = message;
@@ -2617,7 +2703,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
       !boardEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
       !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
-      !["formatText", "editText", "replaceText", "create", "duplicate", "move", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
@@ -2650,23 +2736,14 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     : layoutTarget.parentId === current.page ? layoutTarget
     : ["widthSizing", "heightSizing"].includes(intent.field) && nestedSizingParent(graph, layoutTarget, current.page);
   if (layoutRoot) {
-    const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [layoutRoot.id] });
-    const trial = bindDocument(crypto.randomUUID(), preview);
-    try {
-      const draft = trial.attach("canvas");
-      visit(draft, current.page);
-      const result = draft.apply(draft.request(intent));
-      if (result.reason) throw Error(result.reason);
+    await withLayoutTrial(layoutRoot, current.page, intent, async (preview, node) => {
       if (intent.kind === "resize" && !supportedBox(preview.getNode(intent.id))) throw new UnsupportedPage();
       await withHeadlessExport(async renderer => {
-        const node = preview.getNode(layoutRoot.id);
         await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
         await renderer.prepareForExport(preview, node.parentId, [node.id]);
         withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
       });
-    } finally {
-      trial.close();
-    }
+    });
   }
   if (intent.kind === "connectorCreate") {
     const { graph: preview } = extractExportGraph(graph, { scope: "page", pageId: current.page });
@@ -2769,7 +2846,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
           : applyVector()
         : componentEdits.has(intent.kind) || intent.kind === "libraryInsert" ? await applyComponent(request, current, intent)
           : asyncSpecEdits.has(intent.kind) ? await view.applySpec(request)
-            : laysVariables ? await applyVariables(request) : view.apply(request);
+            : laysVariables ? await applyVariableOrStyleEdit(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);
   } finally {
     if (release) release();
