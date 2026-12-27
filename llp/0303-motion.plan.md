@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
 **Related:** LLP 0301, LLP 0205
-**Governs:** `engine/motion.mjs`, `tools/session/motion.mjs`
+**Governs:** `engine/motion.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `tools/session/motion.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
 
 ## Properties
 
@@ -18,9 +18,11 @@
 2. Implement DECK creation and editing, grid, filmstrip, reorder, skipped slides, size, notes, presentation, speaker window and keyboard routes. Persist authored tracks and slide settings independently of current playback.
 
 ## Progress
-Step 1 is partly done. A session view's `sampleMotion(frameId, time)` reads a top-level frame on its page at a fixed time, using Core's track evaluation and motion layout. It returns the time, the duration and each animated or moved layer. As with Core's timeline playhead, time is held to the timeline and never loops; the presentation player loops its own elapsed clock. The call changes no document, history or id state. It refuses a frame whose animated layout would estimate auto-resizing text without a text measurer. No workspace host calls it yet.
+Step 1 added the read-only session seek, `sampleMotion(frameId, time)`. It samples a top-level frame using Core's track evaluator and motion layout, clamps the clock without looping, and refuses layout-dependent text samples without a measurer.
 
-Next open step: draw a sample in the web workspace behind a host message and a scrub control, with a text measurer, leaving saved layers unchanged. Playback (autoplay and loop), easing variations, presets and trim coverage, interactive states, overlays, transitions, builds and Lottie remain open.
+Step 2 added a scrub control for a selected top-level frame with motion. The FIG worker samples with the renderer's text measurer and draws transient pixels instead of changing document layers. The Chromium probe checks three clocks and compares saved layers before and after.
+
+Next open step: add fixed-clock playback for the same web preview, covering autoplay and loop without writing document state. Easing variations, presets and trim coverage, interactive states, overlays, transitions, builds, Lottie and DECK remain open.
 
 ## Verification
 
@@ -28,3 +30,4 @@ Next open step: draw a sample in the web workspace behind a host message and a s
 
 ## Proof
 - [Step 1: fixed-clock timeline seek](../evidence/0303.md)
+- [Step 2: web workspace timeline scrub](../evidence/0303.md#step-2-web-workspace-timeline-scrub)

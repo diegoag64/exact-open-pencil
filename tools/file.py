@@ -538,6 +538,8 @@ if __name__ == "__main__":
     mode = args.add_mutually_exclusive_group()
     mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
     mode.add_argument("--authoring", action="store_true", help="check shape, component and library authoring on Chromium and WebKit")
+    mode.add_argument("--motion", action="store_true", help="check web workspace motion scrubbing")
+    mode.add_argument("--motion-negative-control", action="store_true", help="run the frozen-clock motion control")
     mode.add_argument("--help-menu", action="store_true", help="run only Help and menu keyboard tests on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
@@ -579,6 +581,17 @@ if __name__ == "__main__":
               automation=automation)
         if out:
             print(dist)
+        elif options.motion or options.motion_negative_control:
+            capture = work / "motion"
+            capture.mkdir()
+            fixture = (ROOT / "tools/file/motion-fixture.mjs").read_text()
+            env = {**os.environ, "MOTION_CAPTURE": str(capture)}
+            subprocess.run([bun, "-e", fixture], cwd=SOURCE, env=env, check=True)
+            subprocess.run(["node", ROOT / "tools/file/motion.mjs", SOURCE, dist, capture,
+                            *(["--negative-control"] if options.motion_negative_control else [])], check=True)
+            subprocess.run([bun, "-e", fixture, "--", "compare"], cwd=SOURCE, env=env, check=True)
+            if "MOTION_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "midpoint.png", os.environ["MOTION_SCREENSHOT"])
         elif automation:
             capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
             print("Capture", capture, flush=True)
