@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { copyLabels, documentErrors, motionScrubLabels, presentationLabels } from "../../app/modules/workspace/web/locale.mjs";
 import { presentationSlides } from "../../engine/presentation.mjs";
+import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 
 const negative = process.argv[2];
 assert([undefined, "--negative-control=clamp", "--negative-control=mutation", "--negative-control=build"].includes(negative));
@@ -338,6 +339,16 @@ const deckNodes = {
 };
 const deckWorker = worker();
 const deckFile = { name: "Roadmap.DECK", async arrayBuffer() { return new ArrayBuffer(1); } };
+const transfer = new WorkspaceTransferController({ provider: {
+  extractDropFiles() { assert.fail("a DECK dropped on the canvas must not be decoded as media"); },
+} });
+const dropped = await transfer.drop({
+  doc: { id: "canvas" }, pageId: "page", dataTransfer: { files: [deckFile] },
+});
+assert.deepEqual(dropped.deferredDocuments, [deckFile]);
+assert.equal(dropped.deferredDocuments[0], deckFile);
+assert.deepEqual(dropped.inserted, []);
+transfer.dispose();
 const openRequests = [];
 const deckWorkspace = Object.assign(Object.create(Object.getPrototypeOf(ws)), {
   tabs: new Map(), decode: async () => new Map(), activate() {},
@@ -349,7 +360,7 @@ const deckWorkspace = Object.assign(Object.create(Object.getPrototypeOf(ws)), {
 });
 globalThis.document = { baseURI: "https://workspace.invalid/" };
 globalThis.Worker = class { constructor() { return deckWorker; } };
-await deckWorkspace.open(deckFile);
+await deckWorkspace.open(dropped.deferredDocuments[0]);
 assert.deepEqual(openRequests, [{ op: "open", name: "Roadmap.DECK", data: new ArrayBuffer(1) }]);
 const [deckTab] = deckWorkspace.tabs.values();
 slides = deckTab.state.presentationSlides.slides;
@@ -366,7 +377,7 @@ key("PageUp");
 assert.equal(ws.presentation.slide.id, "green");
 await reply(1, 0);
 toggle.onclick();
-console.log("PASS .deck opens through the web workspace and presents slides in deck order");
+console.log("PASS .deck canvas drops open through the web workspace and present slides in deck order");
 
 const copyLink = {};
 deckWorkspace.find = () => copyLink;
