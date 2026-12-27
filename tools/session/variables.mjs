@@ -1,10 +1,14 @@
 // Session variable intents against pinned Core on the reference's own FIG
 // fixtures, through undo, save and reopen.
 import { readFileSync } from "node:fs";
-import { createEditor } from "@open-pencil/core";
+import { createEditor, executeAtomicTool } from "@open-pencil/core";
+import { FigmaAPI } from "@open-pencil/core/figma-api";
+import { fontManager } from "@open-pencil/core/text";
+import { characterStyles } from "../../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { openArchive } from "../../engine/archive.mjs";
 import { bindDocument } from "../../engine/session.mjs";
+import { layerVariableValues } from "../../engine/variables.mjs";
 
 function equal(actual, expected, label = "") {
   const [a, b] = [actual, expected].map((value) => JSON.stringify(value, (_, v) =>
@@ -46,6 +50,8 @@ const changed = (before, after) => among(before, after).filter((layer, i) =>
 
 async function run(name, setup, edit) {
   const port = await open(name), reference = await open(name);
+  for (const archive of [port, reference])
+    for (const page of archive.graph.getPages()) await archive.load(page.id);
   setup(port.graph);
   setup(reference.graph);
   const source = createEditor({ graph: reference.graph });
@@ -69,6 +75,7 @@ async function run(name, setup, edit) {
   const computed = edit({ graph: port.graph, view, both });
   const edited = state(port.graph);
   const reopened = await openArchive((await port.save()).data);
+  for (const page of reopened.graph.getPages()) await reopened.load(page.id);
   // Saving can load layers into the graph, so the reference saves too.
   await reference.save();
   equal(state(reopened.graph).variables, edited.variables, "reopened values");
@@ -96,6 +103,7 @@ async function run(name, setup, edit) {
   computed.reflowedAfterUndo = changed(original, restored);
   equal(view.snapshot().dirty, false, "dirty");
   const undone = await openArchive((await port.save()).data);
+  for (const page of undone.graph.getPages()) await undone.load(page.id);
   equal(state(undone.graph).variables, original.variables, "reopened undo");
   equal(links(state(undone.graph)), links(original), "reopened undo links");
   for (const item of [session, port, reference, reopened, undone]) item.close();
@@ -111,10 +119,19 @@ function addLocal(graph) {
     valuesByMode: { "900:2": { aliasId: "1:14" } }, description: "", hiddenFromPublishing: false });
 }
 
-await run("gold-preview", addLocal, ({ graph, view, both }) => {
+await run("gold-preview", graph => {
+  addLocal(graph);
+  const [page] = graph.getPages();
+  const frame = graph.getChildren(page.id).find(node => node.childIds.length);
+  const fill = graph.createNode("RECTANGLE", frame.id, {
+    fills: [{ type: "SOLID", color: graph.resolveVariable("1:11"), opacity: 1, visible: true }] }, "900:4");
+  graph.bindVariable(fill.id, "fills/0/color", "900:3");
+}, ({ graph, view, both }) => {
   const [page] = graph.getPages();
   const frame = graph.getChildren(page.id).find((node) => node.childIds.length);
   const theme = "1:8", primary = "1:14", blue = "1:11", fuchsia = "1:12", amber = "1:13", local = "900:3";
+  const fill = graph.getChildren(frame.id).find(node => node.boundVariables["fills/0/color"] === local);
+  const alias = () => layerVariableValues(graph, fill).find(variable => variable.id === local).modes[0].alias;
   const seen = () => [page.id, frame.id].map((id) => view.resolveVariable(id, local).value);
   const color = (id) => graph.resolveVariable(id);
   const before = seen();
@@ -124,6 +141,12 @@ await run("gold-preview", addLocal, ({ graph, view, both }) => {
   equal(seen(), [color(fuchsia), color(amber)], "nested modes");
   both(setValue(local, "900:2", { aliasId: blue }));
   equal(seen(), [color(blue), color(blue)], "first alias");
+  equal(alias()?.id, blue, "projected retarget");
+  const { detachValue } = alias();
+  equal(detachValue, color(blue), "resolved detach value");
+  both(setValue(local, "900:2", detachValue));
+  equal(seen(), [color(blue), color(blue)], "detached alias keeps its resolved value");
+  equal(alias(), undefined, "detached mode no longer projects an alias");
   both(setValue(local, "900:2", { expression: "COMPOSE_COLOR", color: { aliasId: primary }, opacity: 50 }));
   equal(seen(), [fuchsia, amber].map((id) => ({ ...color(id), a: 0.5 })), "second alias");
   reject(view, setValue(primary, "292051:0", { aliasId: blue }), "read-only");
@@ -142,6 +165,306 @@ await run("variable-override-precedence", () => {}, ({ graph, view, both }) => {
   reject(view, setValue(label, collection.defaultModeId, { aliasId: label }), "cycle");
   return { before, after: texts() };
 });
+
+// Each bindable field kind, on layers added to a fixture, survives save and reopen.
+{
+  const port = await open("variable-override-precedence"), reference = await open("variable-override-precedence");
+  const paint = { type: "SOLID", visible: true, opacity: 1, color: { r: 0, g: 1, b: 0, a: 1 } };
+  const setup = (graph) => {
+    const [page] = graph.getPages();
+    graph.addCollection({ id: "900:1", name: "Local", defaultModeId: "900:2",
+      modes: [{ modeId: "900:2", name: "Mode 1" }], variableIds: [] });
+    for (const [id, type, value] of [["900:3", "FLOAT", 24], ["900:4", "COLOR", { r: 1, g: 0, b: 0, a: 1 }],
+      ["900:5", "STRING", "Bound"], ["900:6", "BOOLEAN", true], ["900:7", "STRING", "Inter"]])
+      graph.addVariable({ id, name: id, type, collectionId: "900:1", valuesByMode: { "900:2": value },
+        description: "", hiddenFromPublishing: false });
+    const frame = graph.createNode("FRAME", page.id, { id: "900:10", name: "bound frame", width: 100, height: 100,
+      layoutMode: "HORIZONTAL", fills: [paint], strokes: [{ ...paint, weight: 1, align: "INSIDE" }],
+      effects: [{ type: "DROP_SHADOW", visible: true, color: { r: 0, g: 0, b: 0, a: 0.25 },
+        offset: { x: 0, y: 2 }, radius: 4, spread: 0, blendMode: "NORMAL" }] });
+    const label = graph.createNode("TEXT", frame.id, { id: "900:11", name: "bound label", text: "Sample",
+      textAutoResize: "NONE", width: 80, height: 20 });
+    const component = graph.createNode("COMPONENT", page.id, { id: "900:12", name: "bound component",
+      width: 40, height: 40 });
+    graph.createNode("RECTANGLE", component.id, { id: "900:13", name: "bound child", width: 20, height: 20,
+      fills: [paint] });
+    const instance = graph.createInstance(component.id, page.id, { id: "900:14" });
+    return [frame.id, label.id, graph.getChildren(instance.id)[0].id];
+  };
+  const [frame, label, copy] = setup(port.graph);
+  equal(setup(reference.graph), [frame, label, copy], "ids");
+  const source = createEditor({ graph: reference.graph });
+  const session = bindDocument("bindings", port.graph);
+  const view = session.attach("writer");
+  const fields = {
+    [frame]: {
+      "900:3": ["width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight", "opacity",
+        "topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius", "borderTopWeight",
+        "borderBottomWeight", "borderLeftWeight", "borderRightWeight", "paddingLeft", "paddingRight",
+        "paddingTop", "paddingBottom", "itemSpacing", "counterAxisSpacing", "gridRowGap", "gridColumnGap",
+        "strokeWeight", "cornerRadius", "x", "y", "rotation", "effects/0/radius", "effects/0/spread",
+        "effects/0/offsetX", "effects/0/offsetY"],
+      "900:4": ["fills/0/color", "strokes/0/color", "effects/0/color"],
+      "900:6": ["visible"],
+    },
+    [label]: { "900:3": ["fontSize", "letterSpacing", "lineHeight"], "900:5": ["text"], "900:7": ["fontFamily"] },
+    [copy]: { "900:3": ["width"], "900:4": ["fills/0/color"] },
+  };
+  const bound = (graph) => [frame, label, copy].map((id) => graph.getNode(id).boundVariables);
+  let edits = 0;
+  for (const [id, byVariable] of Object.entries(fields))
+    for (const [variableId, names] of Object.entries(byVariable))
+      for (const field of names) {
+        send(view, { kind: "variableBinding", id, field, variableId });
+        measured(() => source.bindVariable(id, field, variableId));
+        equal(state(port.graph), state(reference.graph), "bind " + field);
+        edits++;
+      }
+  const expected = structuredClone(bound(port.graph));
+  const reopened = await openArchive((await port.save()).data);
+  equal(bound(reopened.graph), expected, "reopened bindings");
+  for (let i = 0; i < edits; i++) send(view, { kind: "undo" });
+  equal(bound(port.graph), [{}, {}, {}], "undone bindings");
+  const undone = await openArchive((await port.save()).data);
+  equal(bound(undone.graph), [{}, {}, {}], "reopened undone bindings");
+  for (const item of [session, port, reference, reopened, undone]) item.close();
+  console.log("bindings", JSON.stringify({ edits }));
+}
+
+// Shared styles made by the session stay linked through save and reopen, and an
+// update reaches a user on a page that has not been opened.
+{
+  const paint = (r) => [{ type: "SOLID", visible: true, opacity: 1, color: { r, g: 0, b: 0, a: 1 } }];
+  const loadAll = async (port) => {
+    for (const page of port.graph.getPages()) await port.load(page.id);
+    const layer = (name) => [...port.graph.getAllNodes()].find((node) => node.name === name);
+    const style = port.graph.getAllNodes().filter((node) => node.name === "Brand").toArray();
+    return { near: layer("near"), far: layer("far"), styles: style };
+  };
+  const linked = ({ near, far, styles }, red) => {
+    equal(styles.length, 1, "style kept");
+    for (const node of [near, far]) {
+      equal(node.fillStyleId, styles[0].source.id, "linked " + node.name);
+      equal(node.fills[0].color.r, red, "painted " + node.name);
+    }
+  };
+  const port = await open("gold-preview");
+  const [near, far] = ["near", "far"].map((name) => {
+    const page = port.graph.addPage(name + " page");
+    return [page.id, port.graph.createNode("RECTANGLE", page.id, { name, fills: paint(1) }).id];
+  });
+  let session = bindDocument("styles", port.graph);
+  let view = session.attach("writer");
+  send(view, { kind: "page", id: near[0] });
+  const made = measured(() => view.apply(view.request(
+    { kind: "styleCreate", id: near[1], styleType: "FILL", name: "Brand" }))).created;
+  for (const [page, id] of [near, far]) {
+    send(view, { kind: "page", id: page });
+    send(view, { kind: "styleApply", id, styleKind: "fill", styleId: made });
+  }
+  const saved = (await port.save()).data;
+  session.close();
+  const reopened = await openArchive(saved);
+  const page = reopened.graph.getPages().find((page) => page.name === "near page").id;
+  await reopened.load(page);
+  equal(reopened.pending(reopened.graph.getPages().find((page) => page.name === "far page").id), true, "unopened");
+  const [source] = reopened.graph.getChildren(page);
+  const styleId = source.fillStyleId;
+  reopened.graph.updateNode(source.id, { fills: paint(0.25) });
+  session = bindDocument("styles", reopened.graph);
+  view = session.attach("writer");
+  send(view, { kind: "page", id: page });
+  send(view, { kind: "styleUpdate", styleId, id: source.id });
+  const updated = await openArchive((await reopened.save()).data);
+  linked(await loadAll(updated), 0.25);
+  send(view, { kind: "undo" });
+  const undone = await openArchive((await reopened.save()).data);
+  linked(await loadAll(undone), 1);
+  for (const item of [session, port, reopened, updated, undone]) item.close();
+  console.log("styles", JSON.stringify({ updatedOnUnopenedPage: true }));
+}
+
+// Independent plugin edits and archive round trips for a range and its shared style.
+{
+  const name = "Text binding witness";
+  const seed = await open("gold-preview");
+  let port, reference;
+  function setup(graph) {
+    const [page] = graph.getPages();
+    const figma = new FigmaAPI(graph);
+    figma.currentPage = figma.getNodeById(page.id);
+    graph.addCollection({ id: "900:1", name, defaultModeId: "900:2",
+      modes: [{ modeId: "900:2", name: "Day" }, { modeId: "900:3", name: "Night" }], variableIds: [] });
+    graph.addVariable({ id: "900:4", name: "Type size", type: "FLOAT", collectionId: "900:1",
+      valuesByMode: { "900:2": 24, "900:3": 32 }, description: "", hiddenFromPublishing: false });
+    const make = (suffix, extra) => graph.createNode("TEXT", page.id, {
+      name: name + suffix, text: "abc def", fontFamily: "Inter", fontSize: 14, textAutoResize: "NONE", ...extra,
+    });
+    const layer = make(" layer", { variableModes: { "900:1": "900:3" } }), range = make(" range");
+    const later = graph.addPage(name + " page");
+    const far = graph.createNode("TEXT", later.id, {
+      name: name + " far", text: "far", fontFamily: "Inter", fontSize: 14, textAutoResize: "NONE",
+    });
+    const style = figma.createTextStyle();
+    style.name = name;
+    style.fontSize = 14;
+    figma.getNodeById(layer.id).textStyleId = style.id;
+    figma.getNodeById(range.id).setRangeTextStyleId(0, 3, style.id);
+    figma.getNodeById(far.id).textStyleId = style.id;
+  }
+  const named = (graph, suffix) => [...graph.getAllNodes()].find(node => node.name === name + suffix);
+  function target(graph) {
+    const figma = new FigmaAPI(graph);
+    figma.currentPage = figma.getNodeById(graph.getPages()[0].id);
+    const range = named(graph, " range");
+    return { range, style: figma.getStyleById(named(graph, "").source.id), figma };
+  }
+  const isLoaded = fontManager.isStyleLoaded;
+  fontManager.isStyleLoaded = family => family === "Inter";
+  try {
+    setup(seed.graph);
+    const { data } = await seed.save();
+    port = await openArchive(data);
+    reference = await openArchive(data);
+    const late = port.graph.getPages().find(page => page.name === name + " page").id;
+    equal(port.pending(late), true, "text style user initially unopened");
+    for (const page of reference.graph.getPages()) await reference.load(page.id);
+    const exact = target(port.graph), source = target(reference.graph);
+    const editor = createEditor({ graph: reference.graph });
+    const session = bindDocument(name, port.graph), view = session.attach("writer");
+    const state = (graph) => {
+      const [style, layer, range, far] = ["", " layer", " range", " far"].map(suffix => named(graph, suffix));
+      return {
+        style: [style.fontSize, style.boundVariables.fontSize ?? null],
+        layer: [layer.fontSize, layer.textStyleId === style.source.id],
+        far: far && [far.fontSize, far.textStyleId === style.source.id],
+        range: [0, 4, 6].map(i => {
+          const [current] = characterStyles(range, i, i + 1);
+          return [current.fontSize, current.textStyleId === style.source.id, current.boundVariables?.fontSize ?? null];
+        }),
+      };
+    };
+    const both = (intent, execute) => {
+      send(view, intent);
+      measured(() => executeAtomicTool(editor, source.figma, {
+        name, execution: { kind: "sync", mutation: "properties" }, execute,
+      }, {}));
+      const actual = state(port.graph), expected = state(reference.graph);
+      equal(actual.far ? actual : { ...actual, far: undefined },
+        actual.far ? expected : { ...expected, far: undefined }, intent.kind);
+    };
+    const original = state(reference.graph);
+    const variable = { id: "900:4" };
+    both({ kind: "variableBinding", id: exact.range.id, start: 4, end: 6, field: "fontSize", variableId: variable.id },
+      () => source.figma.getNodeById(source.range.id).setRangeBoundVariable(4, 6, "fontSize", variable));
+    both({ kind: "styleBinding", styleId: exact.style.id, field: "fontSize", variableId: variable.id },
+      () => source.style.setBoundVariable("fontSize", variable));
+    const bound = state(port.graph);
+    equal(bound, {
+      style: [24, "900:4"], layer: [32, true],
+      far: [24, true],
+      range: [[24, true, null], [24, false, "900:4"], [14, false, null]],
+    }, "edited witnesses");
+    const roundTrip = async expected => {
+      const saved = [];
+      for (const archive of [port, reference]) {
+        const reopened = await openArchive((await archive.save()).data);
+        await reopened.load(late);
+        saved.push(state(reopened.graph));
+        reopened.close();
+      }
+      equal(saved, [expected, expected], "reopened like Core");
+    };
+    await roundTrip(bound);
+    for (let i = 0; i < 2; i++) {
+      send(view, { kind: "undo" });
+      measured(() => editor.undo.undo());
+      equal(state(port.graph), state(reference.graph), "undo like Core");
+    }
+    await roundTrip(original);
+    session.close();
+    console.log("text bindings", JSON.stringify({ bound, undoEdits: 2, reopenedLikeCore: true }));
+  } finally {
+    fontManager.isStyleLoaded = isLoaded;
+    seed.close();
+    port?.close();
+    reference?.close();
+  }
+}
+
+// A value edit or token import can reach baked path lettering on an unopened page.
+{
+  const seed = await open("circle-text");
+  let port;
+  try {
+    const path = [...seed.graph.getAllNodes()].find(node => node.textPathData && node.derivedTextGlyphs?.length);
+    const late = seed.graph.addPage("Unopened lettering").id;
+    seed.graph.reparentNode(path.id, late);
+    seed.graph.addCollection({
+      id: "900:1", name: "Lettering", defaultModeId: "900:2", variableIds: [],
+      modes: [{ modeId: "900:2", name: "Default" }],
+    });
+    seed.graph.addVariable({
+      id: "900:3", collectionId: "900:1", name: "Size", type: "FLOAT",
+      valuesByMode: { "900:2": path.fontSize }, description: "", hiddenFromPublishing: false,
+    });
+    seed.graph.updateNode(path.id, { boundVariables: { ...path.boundVariables, fontSize: "900:3" } });
+    const { data } = await seed.save();
+    port = await openArchive(data);
+    equal(port.pending(late), true, "path lettering page initially unopened");
+    const doc = bindDocument("unopened lettering", port.graph);
+    try {
+      const view = doc.attach("writer");
+      const before = view.snapshot();
+      const intent = setValue("900:3", "900:2", path.fontSize + 8);
+      reject(view, intent, "invalid");
+      equal(view.snapshot(), before, "refusal leaves the current view and history unchanged");
+      const lettering = graph => {
+        const { fontSize, textPathData, derivedTextGlyphs, boundVariables } = graph.getNode(path.id);
+        return { fontSize, textPathData, derivedTextGlyphs, boundVariables };
+      };
+      const original = await openArchive(data);
+      try {
+        await original.load(late);
+        await port.load(late);
+        const expected = lettering(original.graph);
+        equal(!!expected.textPathData && !!expected.derivedTextGlyphs?.length, true, "FIG holds baked lettering");
+        equal(expected.boundVariables.fontSize, "900:3", "FIG holds the shaping binding");
+        equal(lettering(port.graph), expected, "untouched lettering after the refusal");
+        equal(port.graph.variables.get("900:3").valuesByMode["900:2"], expected.fontSize, "unchanged value");
+        console.log("Unopened FIG page: variableValue refused; path and", expected.derivedTextGlyphs.length,
+          "baked glyphs preserved with value, revision and history unchanged");
+      } finally {
+        original.close();
+      }
+    } finally {
+      doc.close();
+    }
+    const tokens = await openArchive(data);
+    const tokenDoc = bindDocument("unopened lettering tokens", tokens.graph);
+    try {
+      const view = tokenDoc.attach("writer");
+      const before = view.snapshot();
+      equal(tokens.pending(late), true, "token import begins before the path page loads");
+      reject(view, { kind: "designTokensImport", files: [{
+        path: "Lettering/Default.tokens.json",
+        text: JSON.stringify({ Size: { $type: "number", $value: path.fontSize + 8 } }),
+      }] }, "invalid");
+      equal(tokens.pending(late), false, "token import inspected the unopened path page");
+      const lettering = tokens.graph.getNode(path.id), expected = port.graph.getNode(path.id);
+      equal([lettering.textPathData, lettering.derivedTextGlyphs], [expected.textPathData, expected.derivedTextGlyphs]);
+      equal(tokens.graph.variables.get("900:3").valuesByMode["900:2"], expected.fontSize, "unchanged value");
+      equal(view.snapshot(), before, "token refusal leaves the current view and history unchanged");
+      console.log("Unopened FIG page: designTokensImport refused; baked glyphs, value, revision and history preserved");
+    } finally {
+      tokenDoc.close();
+      tokens.close();
+    }
+  } finally {
+    port?.close();
+    seed.close();
+  }
+}
 
 // A deleted collection keeps its variables and aliases; nothing flattens them.
 {

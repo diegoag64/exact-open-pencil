@@ -1,7 +1,8 @@
 # LLP 0301: Author components, variants and libraries
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
+**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-exposure.mjs`, `tools/session/component-library.mjs`, `tools/session/component-text.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
 **Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/fixtures/slots.fig`
 **Related:** LLP 0300, LLP 0209
 
@@ -23,3 +24,27 @@
 ## Follow-up from page visits
 
 Before accepting components in the FIG worker, test propagation across panes. During [0201 review](../evidence/0201.md#page-visits), setting a component’s opacity to 0.5 left a loaded instance at 1 until a later turn, with no new session revision or sequence. A view syncing in between can retain stale rows. The same delay affected undo and redo and reproduced on a single page before navigation. Compare snapshots with incremental updates after Core settles, on the same page and across pages.
+
+## Proof
+
+[Step 1 evidence](../evidence/0301.md) shows that the session flushes Core component propagation before projecting revisions. Snapshots and incremental updates reflect edits, undo and redo on the same page and across pages. The session uses Core to create components and sets, create instances, and swap, reset or detach instances. The checks cover one-step undo and redo, journal replay, protected-definition refusals and a FIG round trip.
+
+[Step 2 evidence](../evidence/0301.md#step-2-unopened-definitions-and-nested-overrides) shows that instance creation and swapping resolve definitions without visiting their FIG page. The reader loads the requested definition and its dependencies, not the rest of the page. Nested swaps and resets match pinned Core for effective text, variable modes, bound paint and slot content through edit, undo, redo, replay and FIG reopen.
+
+[Step 3 evidence](../evidence/0301.md#step-3-fig-workspace-commands) shows that the FIG workspace creates components, variant sets and instances, and swaps, resets and detaches instances. The worker check exercises raster updates across panes, undo and redo, and FIG reopen. The browser probe exercises the Edit menu in Chromium and WebKit.
+
+[Step 4 evidence](../evidence/0301.md#step-4-selective-local-library-updates) shows that one session edit updates a selected asset from a local FIG publication, preserves nested overrides and unselected assets and resources, and retains protected source identity through FIG reopen. The session disconnects without deleting held copies and refuses stale or disconnected updates without advancing the document revision.
+
+[Step 5 evidence](../evidence/0301.md#step-5-workspace-local-fig-library-discovery-preview-selective-update-and-disconnect) shows that the FIG worker projects linked local libraries, inspects local published `.fig` files to produce change summaries and synced before/after PNG previews, applies selective asset updates and library disconnect with undo/redo and FIG reopen persistence, and wires the Libraries inspector panel in the web workspace.
+
+[Step 6 evidence](../evidence/0301.md#step-6-verify-the-web-workspace-libraries-panel) shows that ordinary Open and Check library file use separate pickers and that Chromium and WebKit accept a selective local FIG library update through the inspector, with undo, redo, disconnect and FIG reopen.
+
+[Step 7 evidence](../evidence/0301.md#step-7-publish-browse-and-insert-local-fig-libraries) verifies the FIG worker publication and insertion flow, including unopened pages, republishing, revision and disconnect refusals, one-step undo and redo, and definition reuse after reopen.
+
+[Step 8 evidence](../evidence/0301.md#step-8-author-boolean-visibility-properties) shows that the session and FIG worker can create and link a Boolean visibility property, edit its default and override it on an instance. History, replay, refusal and FIG reopen checks pass; a Chromium worker raster distinguishes inheriting and overriding instances.
+
+[Step 9 evidence](../evidence/0301.md#step-9-author-text-definition-properties) extends property authoring to `TEXT` definitions: exposing a text layer's `TEXT` field, editing the default value while preserving explicit instance overrides, and overriding text on an instance. Session, Core parity, history, replay, refusal, Chromium worker raster and FIG reopen checks pass.
+
+[Step 10 evidence](../evidence/0301.md#step-10-expose-nested-instances) shows that the session exposes a nested instance on a definition and edits its text property from an outer occurrence without changing the definition. Hiding and re-exposing the nested instance preserves its assignment. Core parity, history, replay, refusals, Chromium worker raster and FIG reopen checks pass.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: author property rename and delete, verifying the effect on references and instance assignments through history and FIG reopen. Direct bound-text editing synchronization, variant editing and slot authoring remain open. Run the Step 7 workspace authoring probe with the pinned Exact SDK to verify publishing, browsing and insertion in Chromium and WebKit. The Step 8–10 property controls are not wired into the workspace, and native workspace parity remains unverified.

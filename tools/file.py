@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -31,7 +32,9 @@ def bundle_web_helpers(folder):
                     "--outfile=" + str(folder / "transfer.mjs")],
                    cwd=ROOT / "engine", check=True,
                    input=(b'export { bindWebWorkspace } from "./transfer-workspace.mjs";'
-                          b'export { captureWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'))
+                          b'export { DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";'
+                          b'export { captureWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'
+                          b'export { iconPreviewUrl, searchIcons } from "./transfer-media.mjs";'))
     # This browser-only module has no Vue dependency. Load it on demand.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
                     "packages/vue/src/canvas/surface/shader/rasterizer.ts",
@@ -58,6 +61,7 @@ def bundle_web_helpers(folder):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "hits.mjs")], cwd=SOURCE, check=True,
                    input=(b'export { hitsShape, strokeReach } from "./packages/scene-graph/src/outline/hit.ts";'
+                          b'export { polygonVertices } from "./packages/scene-graph/src/geometry.ts";'
                           b'export { traceSmoothRect } from "./packages/scene-graph/src/paths/smooth-corners.ts";'
                           b'export { svgPathSink } from "./packages/scene-graph/src/paths/sink.ts";'
                           b'export { nodeCornerRadii } from "./packages/scene-graph/src/corners.ts";'
@@ -110,24 +114,47 @@ def palette_notices(folder):
     shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
 
 
-def build(work, dist, fixed, *, effect_undo=False, settle_frame=False):
+def build(work, dist, fixed, *, effect_undo=False, fill_undo=False, settle_frame=False, edit_content=False, automation=False):
     app = shutil.copytree(ROOT / "app", work / "app")
-    if effect_undo or settle_frame:
-        with (app / "modules/workspace/web/index.mjs").open("a") as module:
+    if effect_undo or fill_undo or settle_frame or edit_content:
+        workspace = app / "modules/workspace/web/index.mjs"
+        if edit_content:
+            source = workspace.read_text()
+            anchor = 'message.op === "apply" && ["formatText",'
+            if source.count(anchor) != 1:
+                raise ValueError("Missing effect input hook in workspace")
+            workspace.write_text(source.replace(anchor, 'message.op === "apply" && ["testEditContent", "formatText",'))
+        content_hook = ('    window.testEditContent = (id, changes) => this.apply({ kind: "testEditContent", id, changes });\n'
+                        if edit_content else "")
+        fill_hook = '    window.testSetShaderPaint = intent => this.apply(intent);\n' if fill_undo else ""
+        with workspace.open("a") as module:
             module.write('\nroster["drawing-view"].view = class extends Workspace {\n'
                          '  constructor(...args) {\n'
                          '    super(...args);\n'
                          '    window.testSetShaderEffect = intent => this.apply(intent);\n'
+                         f"{content_hook}"
+                         f"{fill_hook}"
                          '  }\n'
                          '};\n')
     bundle_web_helpers(app / "modules/workspace/web")
+    if automation:
+        with (app / "modules/workspace/web/index.mjs").open("a") as module:
+            module.write("""
+roster["drawing-view"].view = class extends Workspace {
+  constructor(...args) {
+    super(...args);
+    window.testAttachAutomation = (id, port, options) => this.attachAutomationPort(id, port, options);
+  }
+};
+""")
     if dist.exists():
         sys.exit("Choose a new output directory")
     for command in [["check", "app.contract"], ["check", "web"], ["test"],
                     ["--static-web", "build", ".", "--out", dist]]:
         subprocess.run([CLI, *command], cwd=app, check=True)
     engine = dist / "engine"
-    bundle(work, engine, fixed, "fig-worker.mjs", "worker.js", settle_frame=settle_frame)
+    bundle(work, engine, fixed, "fig-worker.mjs", "worker.js", settle_frame=settle_frame,
+           edit_content=edit_content)
     scene = SOURCE / "packages/scene-graph/node_modules"
     shutil.copyfile(scene / "image-size/LICENSE", engine / "image-size-LICENSE.txt")
     shutil.copyfile(scene / "valibot/LICENSE.md", engine / "valibot-LICENSE.md")
@@ -180,52 +207,82 @@ def restore_fig_bindings(script):
     # Map only that replay back to graph indexes, preserving unmodeled
     # records, native Figma shaders and the normal new-effect writer.
     source = script.read_text()
-    anchor = """function bindKiwiEffects(context, node2, effects2, keepUnresolved = !1) {
-  let alias = (variableId) => variableAlias(context.graph, variableId, context.varIdToGuid), indexes = modeledEffectIndexes(effects2);"""
-    if source.count(anchor) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
+    anchors = list(re.finditer(
+        r"function bindKiwiEffects\((context\d*), node2, effects2, (keepUnresolved\d*) = !1\) \{\n"
+        r"  let alias = \(variableId\) => variableAlias\(\1\.graph, variableId, \1\.varIdToGuid\), indexes = modeledEffectIndexes\(effects2\);",
+        source))
+    if len(anchors) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
         raise ValueError("Check Fig's saved effect binding indexes")
+    anchor = anchors[0][0]
     source = source.replace(anchor, anchor + """
-  if (keepUnresolved && node2.effects.some(effect => effect.type === "SHADER" && effect.shader)) {
+  if (KEEP_UNRESOLVED && node2.effects.some(effect => effect.type === "SHADER" && effect.shader)) {
     const positions = node2.effects.flatMap((effect, i) =>
       effect.type === "SHADER" && effect.shader && !isFigmaShaderEffect(effect) ? [] : [i]);
     indexes = indexes.map(i => i === null ? null : positions[i] ?? null);
-  }""")
+  }""".replace("KEEP_UNRESOLVED", anchors[0][2]))
     # Fig shifts variable IDs when inserting baked effects, but leaves
     # their multipliers at the raw record positions. Shift both maps
     # together in the same update, including for lazily loaded pages.
     shifts = {
-        "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables;":
+        re.escape("let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables;"):
             "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables, scales = node2.variableBindingScales;",
-        "boundVariables2 = withEffectBindingsShifted(boundVariables2, at3);":
-            "boundVariables2 = withEffectBindingsShifted(boundVariables2, at3); scales = withEffectBindingsShifted(scales, at3);",
+        r"boundVariables2 = withEffectBindingsShifted\(boundVariables2, (at\d*)\);":
+            r"\g<0> scales = withEffectBindingsShifted(scales, \1);",
         # The stand-in owns the opacity expression while the original
         # layer is hidden. Restore its conversion along with the alias.
-        "let frameOpacity = frame3?.boundVariables.opacity;":
+        re.escape("let frameOpacity = frame3?.boundVariables.opacity;"):
             """let frameOpacity = frame3?.boundVariables.opacity;
     let frameScale = frame3?.variableBindingScales.opacity;
     if (frameOpacity && frameScale !== undefined) scales = { ...scales, opacity: frameScale };""",
         # The original layer may already have a plain alias. If the
         # frame owns the expression, take its resolved opacity as well.
-        "...node2.boundVariables.opacity ? {} : { opacity },":
-            "...node2.boundVariables.opacity && !frameOpacity ? {} : { opacity },",
+        r"\.\.\.node2\.boundVariables\.opacity \? \{\} : \{ (?:opacity: )?(opacity\d*) \},":
+            r"...node2.boundVariables.opacity && !frameOpacity ? {} : { opacity: \1 },",
         # Fig stores the percentage conversion in scales.opacity, which
         # also includes the expression multiplier. Apply it once in the
         # layout pass so ordinary layers and shader frames agree.
-        "let updates = resolvedNumericBindingUpdate(field, effectiveValue);":
-            """let updates = field === "opacity" && scales.opacity !== undefined
-        ? { opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }
-        : resolvedNumericBindingUpdate(field, effectiveValue);""",
-        "effects: effects2,\n      boundVariables: boundVariables2,":
+        re.escape("effects: effects2,\n      boundVariables: boundVariables2,"):
             "effects: effects2,\n      boundVariables: boundVariables2, variableBindingScales: scales,",
     }
     for lookup, replacement in shifts.items():
-        if source.count(lookup) != 1:
+        source, count = re.subn(lookup, replacement, source)
+        if count != 1:
             raise ValueError("Check Fig's restored variable bindings: " + lookup)
-        source = source.replace(lookup, replacement)
+    source, count = re.subn(
+        r"let updates = resolvedNumericBindingUpdate\((field\d*), effectiveValue\);",
+        r'''let updates = \1 === "opacity" && scales.opacity !== undefined
+        ? { opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }
+        : resolvedNumericBindingUpdate(\1, effectiveValue);''', source)
+    if count != 1:
+        raise ValueError("Check Fig's restored numeric variable bindings")
     script.write_text(source)
 
 
-def bundle(work, engine, fixed, entry, output, *, settle_frame=False):
+def install_content_edit(engine):
+    for filename, edits in (
+        ("fig-document.mjs", [
+            ('!["formatText", "editText",', '!["testEditContent", "formatText", "editText",'),
+        ]),
+        ("session.mjs", [
+            ('const edits = new Set([', 'const edits = new Set(["testEditContent", '),
+            ('    switch (kind) {\n      case "removeGuide":',
+             '    switch (kind) {\n      case "testEditContent":\n'
+             '        return graph.pageOf(id) === page ? null : "unknown-layer";\n      case "removeGuide":'),
+            ('    switch (kind) {\n      case "select":',
+             '    switch (kind) {\n      case "testEditContent":\n'
+             '        editor.updateNodeWithUndo(id, intent.changes);\n        break;\n      case "select":'),
+        ]),
+    ):
+        path = engine / filename
+        source = path.read_text()
+        for anchor, replacement in edits:
+            if source.count(anchor) != 1:
+                raise ValueError("Missing live content edit hook in " + filename)
+            source = source.replace(anchor, replacement)
+        path.write_text(source)
+
+
+def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_content=False, restore_bindings=True):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
     if fixed:
@@ -234,8 +291,9 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False):
         with (work / "engine/fig-document.mjs").open("a") as module:
             module.write("\nself.viewportTestGraph = () => graph;\n")
             if entry == "fig-worker.mjs":
-                module.write('import { shaderOfEffect as testShader } from "@open-pencil/scene-graph/shaders";\n'
+                module.write('import { shaderOfEffect as testShader, shaderOfPaint as testShaderPaint } from "@open-pencil/scene-graph/shaders";\n'
                              'self.testShaderOfEffect = testShader;\n'
+                             'self.testShaderOfPaint = testShaderPaint;\n'
                              'self.testDrawPageFrames = (...args) => session.drawPageFrames(...args);\n'
                              'self.testPathFont = data => fontManager.markLoaded("Path Arabic", "Regular", data);\n')
             elif entry == "mac-host.mjs":
@@ -250,6 +308,8 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False):
                 "    testSettleShaderFrames: () => editor.settleShaderFrames(),\n"))
             with (work / "engine/fig-document.mjs").open("a") as module:
                 module.write("self.testSettleShaderFrames = () => session.testSettleShaderFrames();\n")
+        if edit_content:
+            install_content_edit(work / "engine")
     demo = "public/demo.fig"
     check_asset(SOURCE / demo, LEDGER["sha256"][demo])
     shutil.copyfile(SOURCE / demo, work / "engine/demo.fig")
@@ -275,7 +335,8 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False):
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
         "--outfile=" + str(engine / output), "--log-level=error"
     ], cwd=work, check=True)
-    restore_fig_bindings(engine / output)
+    if restore_bindings:
+        restore_fig_bindings(engine / output)
     if entry == "mac-host.mjs":
         # Core uses no characters for a whole pack. Its default subset list
         # omits the scripts being requested. Supply script hints only for
@@ -286,7 +347,7 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False):
         # miss try the pack key too, still filtering files by the actual text.
         # Never accept a partial download as a prepared pack.
         edits = {
-            "async loadFromProvider({ family, style, provider, characters, reach }, signal) {": """
+            r"async loadFromProvider\(\{ family, (style(?:: style\d+)?), provider, characters, reach \}, signal\) \{": r"""
       async loadFromProvider(request, signal) {
         const pack = !!self.loadingFallbackPack;
         const found = await this.loadSubset(request, signal, pack);
@@ -294,13 +355,17 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False):
             !self.fallbackFamilies.has(request.family)) return found;
         return this.loadSubset(request, signal, true);
       }
-      async loadSubset({ family, style, provider, characters, reach }, signal, pack) {""",
+      async loadSubset({ family, \1, provider, characters, reach }, signal, pack) {""",
             "subsets: webFontSubsetsForText(characters),":
                 'subsets: webFontSubsetsForText(pack ? "中あ한ا" : characters),',
             'reach === "stored" && !buffers.every(isArrayBuffer)':
                 '(pack || reach === "stored") && !buffers.every(isArrayBuffer)',
         }
-        for lookup, replacement in edits.items():
+        lookup, replacement = next(iter(edits.items()))
+        source, count = re.subn(lookup, replacement, source)
+        if count != 1:
+            raise ValueError("Check Core's fallback pack lookup: " + lookup)
+        for lookup, replacement in list(edits.items())[1:]:
             if source.count(lookup) != 1:
                 raise ValueError("Check Core's fallback pack lookup: " + lookup)
             source = source.replace(lookup, replacement)
@@ -393,37 +458,80 @@ def verify_aurora_photo(capture):
             print(name, "Aurora photo bytes preserved:", len(png))
 
 
+def vector_inspector_fixture(bun, path):
+    subprocess.run([bun, "-e", (ROOT / "tools/file/vector-inspector.mjs").read_text(), path],
+                   cwd=SOURCE, check=True)
+
+
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
-           cancellation=False, effect_undo=False, split_effects=False, hidden_effects=False,
-           settle_frame=False, authoring=False):
-    focused = prepare_page or cancellation or effect_undo or split_effects or hidden_effects or settle_frame or authoring
+           cancellation=False, effect_undo=False, fill_undo=False, preset_redraw=False, multi_fill=False, stroke_weight=False,
+           previous_paint=False, split_effects=False, hidden_effects=False,
+           settle_frame=False, content_redraw=False, copy_image=False, copy_stale=False, authoring=False, help_menu=False,
+           drafts=False, drafts_negative=False):
+    focused = (prepare_page or cancellation or effect_undo or fill_undo or preset_redraw or multi_fill or
+               stroke_weight or previous_paint or split_effects or hidden_effects or
+               settle_frame or content_redraw or copy_image or copy_stale or authoring or help_menu or drafts or drafts_negative)
     if (viewport or paint or focused) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
     capture = Path(tempfile.mkdtemp(prefix="file-", dir=WORK))
     print("Capture", capture, flush=True)
+    if drafts or drafts_negative:
+        subprocess.run(["node", ROOT / "tools/file/drafts.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
+                        *(["--negative-control"] if drafts_negative else [])], check=True)
+        check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
+        return capture
+    if authoring:
+        subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
+                        str(capture / "library-consumer.fig"), str(capture / "library-v2.fig"),
+                        str(capture / "library-plain.fig")], cwd=SOURCE, check=True)
+        vector_inspector_fixture(bun, capture / "vector-inspector.fig")
     if not (viewport or focused):
         caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
         check_asset(SOURCE / caps, LEDGER["sha256"][caps])
         if native is None:
             subprocess.run([bun, str(ROOT / "tools/file/chunks.mjs")], cwd=capture, check=True)
         boolean_matrix(bun, capture)
-    if not (viewport or authoring):
+    if not (viewport or authoring or help_menu):
         subprocess.run([bun, "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "PAINT": str(capture / "overlap"),
                                                "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
-    if not (paint or focused):
+    if help_menu or not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/locale.mjs").read_text()], cwd=SOURCE, check=True,
                        env={**os.environ, "LANGUAGE_OPTIONS": str(capture / "languages.json"),
                             "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
+    if not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
-    mode = ("--paint-settle-frame" if settle_frame else "--paint-hidden-effects" if hidden_effects
+    if authoring and (os.environ.get("PENCIL_REPEATED_NUDGE") == "1" or
+                      all(os.environ.get(scope) != "1" for scope in ("PENCIL_ALT_DUPLICATE", "PENCIL_SHIFT_RESIZE"))):
+        subprocess.run([bun, "-e", """
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { figFormat } from "@open-pencil/core/io";
+const graph = new SceneGraph(), page = graph.getPages()[0].id;
+for (const [name, x, locked] of [["Nudge", 160, false], ["Locked", 380, true]]) {
+  graph.createNode("RECTANGLE", page, {
+    name, x, y: 150, width: 90, height: 70, locked,
+    fills: [{ type: "SOLID", color: { r: 0.2, g: 0.4, b: 0.8, a: 1 }, opacity: 1, visible: true }],
+  });
+}
+await Bun.write(process.env.NUDGE_FIXTURE, (await figFormat.writeDocument(graph)).data);
+"""], cwd=SOURCE, check=True, env={**os.environ, "NUDGE_FIXTURE": str(capture / "nudge.fig")})
+    mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
+            else "--paint-content-redraw" if content_redraw
+            else "--paint-settle-frame" if settle_frame
+            else "--paint-hidden-effects" if hidden_effects
             else "--paint-split-effects" if split_effects
+            else "--paint-preset-redraw" if preset_redraw
+            else "--paint-multi-fill" if multi_fill
+            else "--paint-stroke-weight" if stroke_weight
+            else "--paint-previous-paint" if previous_paint
+            else "--paint-fill-undo" if fill_undo
             else "--paint-effect-undo" if effect_undo
             else "--paint-cancellation" if cancellation
             else "--paint-prepare-page" if prepare_page else "--paint" if paint
-            else "--viewport" if viewport else "--authoring" if authoring else native)
+            else "--viewport" if viewport else "--authoring" if authoring
+            else "--help-menu" if help_menu else native)
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
                     *([mode] if mode else [])], check=True)
     if not mode:
@@ -449,15 +557,30 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser()
     mode = args.add_mutually_exclusive_group()
     mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
-    mode.add_argument("--authoring", action="store_true", help="run only shape drawing tests on Chromium and WebKit")
+    mode.add_argument("--authoring", action="store_true", help="check shape, component and library authoring on Chromium and WebKit")
+    mode.add_argument("--motion", action="store_true", help="check web workspace motion scrubbing")
+    mode.add_argument("--motion-negative-control", action="store_true", help="run the frozen-clock motion control")
+    mode.add_argument("--help-menu", action="store_true", help="run only Help and menu keyboard tests on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
     mode.add_argument("--paint-effect-undo", action="store_true", help="check shader effect edits and undo on Chromium and WebKit")
+    mode.add_argument("--paint-fill-undo", action="store_true", help="check shader fill edits and undo on Chromium and WebKit")
+    mode.add_argument("--paint-preset-redraw", action="store_true", help="check shader fill redraw after layout resize and preset undo")
+    mode.add_argument("--paint-multi-fill", action="store_true", help="check a single shader fill edit across several layers and undo")
+    mode.add_argument("--paint-stroke-weight", action="store_true", help="check centered shader stroke width, canvas clipping and undo")
+    mode.add_argument("--paint-previous-paint", action="store_true", help="check the original colour and gradient retained by shader fills")
     mode.add_argument("--paint-split-effects", action="store_true", help="check shader effect splitting and removal on Chromium and WebKit")
     mode.add_argument("--paint-hidden-effects", action="store_true", help="check hidden shader effect splitting on Chromium and WebKit")
     mode.add_argument("--paint-settle-frame", action="store_true", help="check settlement during a shader effect edit on Chromium and WebKit")
+    mode.add_argument("--paint-content-redraw", action="store_true", help="check live child-fill shader redraw on Chromium and WebKit")
+    mode.add_argument("--paint-copy-image", action="store_true", help="check shader frame ownership after a layer copy changes on Chromium and WebKit")
+    mode.add_argument("--paint-copy-stale", action="store_true", help="check shader frame ownership when copying before a redraw on Chromium and WebKit")
+    mode.add_argument("--drafts", action="store_true", help="check browser drafts, drop, download, quota and recent eviction on Chromium and WebKit")
+    mode.add_argument("--drafts-negative-control", action="store_true", help="run the browser drafts negative control")
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
+    mode.add_argument("--automation", action="store_true", help="verify browser automation in live workspace tabs")
+    mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
     options = args.parse_args()
     out = options.build
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
@@ -468,13 +591,50 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         work = Path(tmp)
         dist = out.resolve() if out else work / "dist"
+        automation = options.automation or options.automation_negative_control
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
-              or options.paint_hidden_effects, settle_frame=options.paint or options.paint_settle_frame)
+              or options.paint_hidden_effects, fill_undo=options.paint_fill_undo or options.paint_preset_redraw
+              or options.paint_multi_fill or options.paint_stroke_weight or options.paint_previous_paint,
+              settle_frame=options.paint or options.paint_settle_frame,
+              edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image
+              or options.paint_copy_stale,
+              automation=automation)
         if out:
             print(dist)
+        elif options.motion or options.motion_negative_control:
+            capture = work / "motion"
+            capture.mkdir()
+            fixture = (ROOT / "tools/file/motion-fixture.mjs").read_text()
+            env = {**os.environ, "MOTION_CAPTURE": str(capture)}
+            subprocess.run([bun, "-e", fixture], cwd=SOURCE, env=env, check=True)
+            subprocess.run(["node", ROOT / "tools/file/motion.mjs", SOURCE, dist, capture,
+                            *(["--negative-control"] if options.motion_negative_control else [])], check=True)
+            subprocess.run([bun, "-e", fixture, "--", "compare"], cwd=SOURCE, env=env, check=True)
+            if "MOTION_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "midpoint.png", os.environ["MOTION_SCREENSHOT"])
+            if "MOTION_PLAYBACK_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "playback.png", os.environ["MOTION_PLAYBACK_SCREENSHOT"])
+        elif automation:
+            capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
+            print("Capture", capture, flush=True)
+            if not options.automation_negative_control:
+                subprocess.run([bun, "-e", (ROOT / "tools/automation/fixture.mjs").read_text()],
+                               cwd=SOURCE, check=True,
+                               env={**os.environ, "AUTOMATION_FIXTURE": str(capture / "draft.fig")})
+            result = subprocess.run(["node", ROOT / "tools/automation/workspace.mjs", SOURCE, dist, capture,
+                                     *(["--negative-control"] if options.automation_negative_control else [])])
+            screenshot = capture / "automation-consent.png"
+            if not options.automation_negative_control and screenshot.exists() and "AUTOMATION_SCREENSHOT" in os.environ:
+                shutil.copyfile(screenshot, os.environ["AUTOMATION_SCREENSHOT"])
+            sys.exit(result.returncode)
         else:
             verify(dist, bun, viewport=options.viewport, paint=options.paint,
                    prepare_page=options.paint_prepare_page, cancellation=options.paint_cancellation,
-                   effect_undo=options.paint_effect_undo, split_effects=options.paint_split_effects,
+                   effect_undo=options.paint_effect_undo, fill_undo=options.paint_fill_undo,
+                   preset_redraw=options.paint_preset_redraw, multi_fill=options.paint_multi_fill,
+                   stroke_weight=options.paint_stroke_weight, previous_paint=options.paint_previous_paint,
+                   split_effects=options.paint_split_effects,
                    hidden_effects=options.paint_hidden_effects, settle_frame=options.paint_settle_frame,
-                   authoring=options.authoring)
+                   content_redraw=options.paint_content_redraw, copy_image=options.paint_copy_image,
+                   copy_stale=options.paint_copy_stale, authoring=options.authoring, help_menu=options.help_menu,
+                   drafts=options.drafts, drafts_negative=options.drafts_negative_control)

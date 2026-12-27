@@ -26,8 +26,34 @@
 
 [Ellipse drawing](../evidence/0204.md#draw-an-ellipse) adds another Step 1 slice: draw a top-level ellipse with O and constrain it to a circle with Shift. The session and both web browser probes pass.
 
-[Directed line drawing](../evidence/0204.md#draw-a-directed-line) covers L, pixel-snapped input, 45° Shift snapping, segment hit testing and one-step undo on the web. The next open Step 1 slice is top-level Frame creation with F.
+[Directed line drawing](../evidence/0204.md#draw-a-directed-line) covers L, pixel-snapped input, 45° Shift snapping, segment hit testing and one-step undo on the web.
 
-[Square constraint and pixel snapping](../evidence/0204.md#constrain-and-snap-rectangle-drawing) covers one Step 2 slice. Next in Step 2, replay `viewport.depth.move` and compare the selected frame and its children before and after the auto-layout gap drag. The full authoring property remains unmeasured.
+[Top-level Frame drawing](../evidence/0204.md#draw-a-top-level-frame) covers F, stationary Shift constraint, selection, Layers reselection, canvas movement and one-step creation undo on the web.
 
-The background macOS Rectangle, Ellipse and Line witnesses remain unverified. On macOS 26.6.2 arm64, `python3 tools/parity/scratch.py run python3 tools/native.py --authoring` again reached the Swift compile, which was killed by signal 9 (`exact build macos` exit 4). Run the same command alone on a higher-memory Mac to distinguish host resource pressure from a reproducible Swift compiler failure.
+[Top-level Section drawing](../evidence/0204.md#draw-a-top-level-section) covers Shift+S, plain-S non-arming, light-theme section defaults, stationary Shift constraint, selection, Layers reselection, canvas movement and one-step creation undo on the web.
+
+[Top-level Polygon drawing](../evidence/0204.md#draw-a-top-level-polygon) covers toolbar and Edit menu activation, triangle defaults and hit testing, stationary Shift constraint, selection, Layers reselection, canvas movement and FIG reopen on the web.
+
+**Step 8:** [Top-level Star drawing](../evidence/0204.md#draw-a-top-level-star) adds the five-point Star to the toolbar and Edit menu. Both browsers passed authoring and FIG reopen, and the scoped background macOS witness passed Star creation and concave hit testing.
+
+**Step 9:** [Rectangle drawing inside a frame](../evidence/0204.md#draw-a-rectangle-inside-a-frame) keeps the frame chosen at pointer-down, even when release crosses its edge. The session, both web browsers and the scoped background macOS witness verified parent-local coordinates and parentage. Both browsers reopened the saved FIG. Nested moves remain out of scope.
+
+**Step 10:** [Moving a top-level auto-layout frame](../evidence/0204.md#move-a-top-level-auto-layout-frame) matches `viewport.depth.move` in scoped Chromium and WebKit runs. The frame remains selected, its children retain their local positions, and undo, redo and FIG reopen preserve the expected geometry. Plain-frame gaps still behave as background.
+
+[Square constraint and pixel snapping](../evidence/0204.md#constrain-and-snap-rectangle-drawing) covers another Step 2 slice.
+
+**Step 11:** [Moving a nested frame](../evidence/0204.md#move-a-nested-frame) passed in the session suite and scoped Chromium and WebKit replays. The frame moves within its parent without changing sibling order or child-local geometry. Escape and an ineligible hit leave no edit; undo, redo and FIG reopen preserve the expected geometry. Exact's macOS checks and signed development build passed, but native pointer behavior was not replayed.
+
+**Step 12:** [Parent reversal](../evidence/0204.md#reverse-parent-frames) passed in the session suite and scoped Chromium and WebKit replays. Dragging layers in the indented web Layers tree reverses `Grid` and `Cell` inside `Board` while preserving world bounds, sibling order, selection, undo/redo and FIG reopen. Cycle attempts (before and after reversal), locked layers/targets, non-containers, invalid indices and Escape leave no delta. Exact's app contract, web, macOS and test checks passed; native macOS layer-tree reparenting was not implemented or replayed.
+
+**Step 13:** [Shift resize](../evidence/0204.md#resize-with-shift) passed in the session suite and in Chromium and WebKit. Eight canvas handles preview free and constrained bounds, including Shift changes during a drag. Escape leaves the document unchanged; the committed resize takes one undo step and survives FIG reopen without setting an aspect-ratio lock. Native macOS handles were not implemented or replayed.
+
+**Step 14:** [Alt-drag duplicate](../evidence/0204.md#duplicate-with-alt-drag) passed in the session suite and in Chromium and WebKit. A single eligible top-level layer previews a copy that can snap to the stationary original. The committed copy retains its parent, stacks above the other siblings, becomes selected and takes one undo step. Duplicating a main component creates a linked instance. Plain drag still moves; Escape and a stationary Alt click create no copy. FIG Save Copy and reopen preserve both layers and their order.
+
+**Step 15:** [Repeated nudge](../evidence/0204.md#nudge-with-arrow-keys) passed in the session suite and in Chromium and WebKit. Arrow moves eligible selected layers one unit and Shift+Arrow moves them ten. Presses received while the worker is busy are queued, and each run takes one undo step. A 300 ms pause starts a new run. Locked selections leave no edit. Undo, redo and FIG Save Copy and reopen preserve the expected bounds and layer order.
+
+Next, replay section collapse. The full authoring property remains unmeasured.
+
+On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
+
+The background macOS Polygon and Star witnesses passed in separate scoped disposable checkouts. The full `python3 tools/parity/scratch.py run python3 tools/native.py --authoring` build was killed by signal 9 compiling LocalWorkspace (`exact build macos` exit 4) on macOS 26.6.2 arm64. The Rectangle, Ellipse, Line, Frame and Section witnesses remain unverified. Retry the full command on a higher-memory Mac.

@@ -99,7 +99,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let files = module.forProperty("fileLabels")?.forProperty(code), files.isString,
           let views = module.forProperty("viewLabels")?.forProperty(code), views.isString,
           let edits = module.forProperty("editLabels")?.forProperty(code)?.toDictionary() as? [String: String],
-          let rectangle = edits["rectangle"], let undo = edits["undo"], let redo = edits["redo"],
+          let rectangle = edits["rectangle"], let polygon = edits["polygon"], let star = edits["star"],
+          let undo = edits["undo"], let redo = edits["redo"],
           let selectAll = edits["selectAll"], let selectInverse = edits["selectInverse"],
           let actions = module.forProperty("homeActions")?.forProperty(code)?.toDictionary() as? [String: String],
           let newDesign = actions["newDesign"], let open = actions["open"], let close = actions["close"],
@@ -281,6 +282,15 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitToggleAvailable(true)
     try? emitViewLabels(views.toString())
     try? emitRectangleLabel(rectangle)
+    try? emitPolygonLabel(polygon)
+    try? emitStarLabel(star)
+    if let labels = module.forProperty("vectorLabels")?.forProperty(code), labels.isString {
+      try? emitVectorLabels(labels.toString())
+      if let inspector = module.forProperty("vectorInspectorLabels")?.forProperty(code), inspector.isString,
+         let swap = labels.toString().split(separator: "|").dropFirst(7).first {
+        board.configureVectorInspector(inspector.toString().components(separatedBy: "|"), swap: String(swap), locale: code)
+      }
+    }
     try? emitUndoLabel(undo)
     try? emitRedoLabel(redo)
     try? emitSelectLabels("\(selectAll)|\(selectInverse)")
@@ -313,6 +323,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.motionChanged = { [weak self] value in try? self?.emitMotion(value) }
     NotificationCenter.default.addObserver(self, selector: #selector(refreshCache), name: FontStore.changed, object: nil)
     board.onlineFontsChanged = { [weak self] value in try? self?.emitOnlineFonts(value) }
+    board.onAutomationConsent = { [weak self] value in try? self?.emitAutomationConsent(value) }
     board.mirrorChanged = { [weak self] value in try? self?.emitMirror(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
     board.focusToolbar = { [weak self] id in try? self?.emitToolbarFocus(id) }
@@ -325,6 +336,14 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.canvasAids = { [weak self] value in try? self?.emitCanvasAids(value) }
     board.runShortcut = { [weak self] id in try? self?.emitShortcut(id) }
     board.minimapChanged = { [weak self] shown in try? self?.emitMinimapShown(shown) }
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    var report = URLComponents()
+    report.queryItems = [
+      URLQueryItem(name: "platform", value: "Not sure"),
+      URLQueryItem(name: "version", value: version.map { "\($0) (Exact port)" } ?? "Exact port"),
+      URLQueryItem(name: "logs", value: "Host: desktop app\nOS: macos \(ProcessInfo.processInfo.operatingSystemVersionString)")
+    ]
+    if let query = report.percentEncodedQuery { try? emitReportContext("&" + query) }
     board.startRecents()
     board.picker = { [weak self] id, focusTab in
       try? self?.emitPicker(id)
@@ -424,6 +443,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         }
       case .closeInactive(let key): board.closeInactive(key)
       case .resolveClose(let choice): board.resolveClose(choice)
+      case .resolveAutomationConsent(let choice): board.resolveAutomationConsent(choice)
       case .tour: board.tour()
       case .nextChapter: board.chapter(forward: true)
       case .previousChapter: board.chapter(forward: false)
@@ -445,6 +465,18 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .splitRight: board.split(down: false)
       case .splitDown: board.split(down: true)
       case .rectangle: board.insert()
+      case .polygon: board.armPolygon()
+      case .star: board.armStar()
+      case .pen: board.armVector(.pen)
+      case .pencil: board.armVector(.pencil)
+      case .booleanUnion: board.vectorBoolean("UNION")
+      case .booleanSubtract: board.vectorBoolean("SUBTRACT")
+      case .booleanIntersect: board.vectorBoolean("INTERSECT")
+      case .booleanExclude: board.vectorBoolean("EXCLUDE")
+      case .flatten: board.vectorCommand("flatten")
+      case .swapStrokeEndpoints: board.vectorCommand("swapStrokeEndpoints")
+      case .reverseOpenPath: board.vectorCommand("reverseOpenPath")
+      case .componentCreate, .componentSetCreate, .instanceCreate, .instanceReset, .instanceDetach: break
       case .undo(let fromPalette): board.history("undo", fromPalette: fromPalette)
       case .redo(let fromPalette): board.history("redo", fromPalette: fromPalette)
       case .saveCopy: board.saveCopy()
