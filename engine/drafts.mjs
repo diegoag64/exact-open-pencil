@@ -127,6 +127,8 @@ export function documentDrafts({
         if (!held) continue;
         try {
           if (await provider.get(key("draft", id)) === null) await provider.remove(stored);
+        } catch {
+          // Best-effort cleanup must not block restoring readable drafts.
         } finally {
           held();
         }

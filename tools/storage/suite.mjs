@@ -1022,12 +1022,29 @@ sessionTest("recover ignores malformed keys and prunes unowned orphan names", as
   await provider.put(record("name", "ghost"), bytes("Ghost.fig"));
   await provider.put(record("draft", "real"), fig(7));
   await provider.put(record("name", "real"), bytes("Real.fig"));
-  const found = await documentDrafts({ provider: connect(), locks }).recover();
+  const first = documentDrafts({ provider: connect(), locks });
+  const found = await first.recover();
   assert.equal(found.length, 1);
   assert.equal(found[0].id, "real");
   assert.equal(found[0].name, "Real.fig");
   checkBytes(found[0].bytes, fig(7));
   assert.equal(await connect().get(record("name", "ghost")), null);
+  first.dispose();
+  await wait(0);
+
+  await provider.put(record("name", "stuck"), bytes("Stuck.fig"));
+  const base = connect();
+  const blocked = {
+    ...base,
+    async remove(id) {
+      if (id === record("name", "stuck")) throw new Error("remove blocked");
+      return base.remove(id);
+    },
+  };
+  const recovered = await documentDrafts({ provider: blocked, locks }).recover();
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].id, "real");
+  checkBytes(recovered[0].bytes, fig(7));
 });
 
 const cases = tests.filter(({ name, session }) => mode === "--negative-control"
