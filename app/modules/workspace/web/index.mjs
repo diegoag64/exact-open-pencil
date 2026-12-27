@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { flexAlignmentLabels, gapLabels, paddingLabels } from "./locale.mjs";
+import { flexAlignmentLabels, gapLabels, paddingLabels, sizingLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1035,6 +1035,14 @@ class Workspace {
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
+          <div class="fields layout-sizing" hidden>
+            ${["widthSizing", "heightSizing"].map(field => `<label><span></span>
+              <select data-sizing-field="${field}" disabled>
+                <option value="FIXED"></option><option value="HUG"></option>
+                <option value="RELATIVE" disabled hidden></option>
+              </select>
+            </label>`).join("")}
+          </div>
           <div class="flex-alignment fields" hidden>
             <div class="flex-align-grid" role="group" dir="ltr"></div>
             <div>
@@ -2123,6 +2131,9 @@ class Workspace {
     this.layoutFields = [...root.querySelectorAll("[data-layout-field]")].map(group => ({
       group, input: group.querySelector("input"), field: group.dataset.layoutField, draft: null,
     }));
+    this.layoutSizing = this.find(".layout-sizing");
+    this.sizingMenus = [...this.layoutSizing.querySelectorAll("select")];
+    for (const menu of this.sizingMenus) menu.onchange = () => this.setLayoutSizing(menu);
     this.individualPadding = false;
     this.paddingToggle = this.find(".padding-toggle");
     this.paddingToggle.onclick = () => {
@@ -3490,6 +3501,7 @@ class Workspace {
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
+      for (const menu of this.sizingMenus) menu.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
       this.autoGap.disabled = true;
@@ -5091,7 +5103,7 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography];
+    return [...this.fields, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography];
   }
   alignmentTabStop(group, button = group.querySelector('[aria-pressed="true"]') ?? group.firstElementChild) {
     for (const choice of group.children) choice.tabIndex = choice === button ? 0 : -1;
@@ -5344,6 +5356,11 @@ class Workspace {
     const gap = gapLabels[this.language] ?? gapLabels.en;
     const padding = paddingLabels[this.language] ?? paddingLabels.en;
     const [alignment, auto, ...positions] = flexAlignmentLabels[this.language] ?? flexAlignmentLabels.en;
+    const [width, height, ...modes] = sizingLabels[this.language] ?? sizingLabels.en;
+    for (const [index, menu] of this.sizingMenus.entries()) {
+      menu.previousElementSibling.textContent = index ? height : width;
+      for (const [option, label] of modes.entries()) menu.options[option].textContent = label;
+    }
     for (const { input, field } of this.layoutFields) {
       input.previousElementSibling.textContent = field === "itemSpacing" ? gap[row?.layoutMode] ?? "" : padding[field];
     }
@@ -5353,6 +5370,25 @@ class Workspace {
     this.autoGap.setAttribute("aria-label", (gap[row?.layoutMode] ?? "") + ": " + auto);
     for (const [index, button] of this.flexAlignButtons.entries())
       button.setAttribute("aria-label", positions[Math.floor(index / 3)] + ", " + positions[3 + index % 3]);
+  }
+  setLayoutSizing(menu) {
+    const row = this.selected();
+    const field = menu.dataset.sizingField, value = menu.value;
+    if (menu.disabled || row?.[field] == null || (value !== "FIXED" && value !== "HUG")) return;
+    const layout = { kind: "layout", id: row.id, field, value };
+    if (this.editing) this.pendingEdits.push({ layout });
+    else if (row[field] !== value) this.apply(layout);
+  }
+  inspectLayoutSizing(row) {
+    this.layoutSizing.hidden = row?.widthSizing == null;
+    for (const menu of this.sizingMenus) {
+      menu.disabled = this.layoutSizing.hidden || (this.busy && !this.editing);
+      const field = menu.dataset.sizingField;
+      const pending = this.pendingEdits.findLast(edit => edit.layout?.field === field && edit.layout.id === row?.id);
+      const value = pending?.layout.value ?? row?.[field] ?? "";
+      menu.options[2].hidden = value !== "RELATIVE";
+      menu.value = value;
+    }
   }
   setFlexAlignment(choice) {
     const row = this.selected();
@@ -5388,6 +5424,7 @@ class Workspace {
     const row = this.selected();
     this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
     this.updateSelectionName(row);
+    this.inspectLayoutSizing(row);
     const automatic = this.inspectFlexAlignment(row);
     const paired = !this.individualPadding &&
       layoutFieldValue(row, "paddingHorizontal") != null && layoutFieldValue(row, "paddingVertical") != null;

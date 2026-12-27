@@ -22,16 +22,25 @@ const frame = graph.createNode("FRAME", page.id, {
 });
 graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
 graph.createNode("RECTANGLE", frame.id, { name: "Orange", width: 68, height: 16, fills: fill(1, 0.5, 0) });
-if (["5", "7", "8", "9", "10"].includes(step)) {
+if (["5", "7", "8", "9", "10", "11"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
-if (step === "10") {
-  graph.createNode("FRAME", page.id, { name: "Grid", x: 212, y: 16, width: 88, height: 80, layoutMode: "GRID" });
+if (step === "10" || step === "11") {
+  if (step === "10") {
+    graph.createNode("FRAME", page.id, { name: "Grid", x: 212, y: 16, width: 88, height: 80, layoutMode: "GRID" });
+  }
   const row = graph.createNode("FRAME", page.id, { name: "Row", x: 324, y: 16, width: 100, height: 80,
-    layoutMode: "HORIZONTAL", layoutWrap: "WRAP", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED" });
+    layoutMode: "HORIZONTAL", layoutWrap: "WRAP", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
+    ...(step === "11" ? { primaryAxisSizing: "HUG", fills: fill(0.68, 0.38, 0.6) } : {}) });
   graph.createNode("RECTANGLE", row.id, { width: 24, height: 20, fills: fill(0, 0, 1) });
+}
+if (step === "11") {
+  graph.createNode("FRAME", page.id, { name: "Plain frame", x: 148, y: 80, width: 48, height: 40, fills: fill(0.9, 0.6, 0.5) });
+  graph.createNode("FRAME", page.id, { name: "Relative frame", x: 212, y: 120, width: 88, height: 40,
+    layoutMode: "HORIZONTAL", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
+    relativeWidth: { percent: 50, basis: "VIEWPORT" }, fills: fill(0.55, 0.72, 0.28) });
 }
 computeAllLayouts(graph);
 const { data } = await figFormat.writeDocument(graph);
@@ -81,8 +90,11 @@ const boxes = () => {
 };
 computeAllLayouts(reference);
 const trace = [boxes()];
-if (["8", "9", "10"].includes(step)) {
-  const changes = step === "10"
+if (["8", "9", "10", "11"].includes(step)) {
+  const changes = step === "11"
+    ? [{ counterAxisSizing: "HUG" }, { primaryAxisSizing: "HUG" },
+       { counterAxisSizing: "FIXED" }, { primaryAxisSizing: "FIXED" }]
+    : step === "10"
     ? [{ primaryAxisAlign: "MAX", counterAxisAlign: "CENTER" },
        { primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "CENTER" },
        { primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "MAX" }]
