@@ -157,7 +157,7 @@ extension Board {
   }
 
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
-    if trial == "small-caps-save" || trial == "small-caps-edit" {
+    if ["small-caps-save", "small-caps-edit", "small-caps-range"].contains(trial) {
       completion(folder.appendingPathComponent("saved.fig"))
       return
     }
@@ -211,7 +211,7 @@ extension Board {
     }
     let name = trial.hasPrefix("rtl-close-") ? "Design-تصميم-42.fig" :
       (["restart", "firstUndo"].contains(trial) ? "copy.fig" : "gold-preview.fig")
-    let source = ["small-caps-reopen", "small-caps-edit-reopen"].contains(trial)
+    let source = ["small-caps-reopen", "small-caps-edit-reopen", "small-caps-range-reopen"].contains(trial)
       ? folder.deletingLastPathComponent().appendingPathComponent("saved.fig") : folder.appendingPathComponent(name)
     open(source)
     if trial == "close-real-panel" { return }
@@ -3711,6 +3711,10 @@ extension Board {
           try await testSmallCapsEdit(reopen: trial == "small-caps-edit-reopen")
           return
         }
+        if trial == "small-caps-range" || trial == "small-caps-range-reopen" {
+          try await testSmallCapsRange(reopen: trial == "small-caps-range-reopen")
+          return
+        }
         if ["paint-roots", "paint-modes", "small-caps-save", "small-caps-reopen"].contains(trial)
             || trial.hasPrefix("online-fonts") {
           let modes = trial != "paint-roots"
@@ -7162,6 +7166,57 @@ extension Board {
     print("small caps draft, commit, undo and redo captured")
   }
 
+  private func testSmallCapsRange(reopen: Bool) async throws {
+    guard let window, let engine, let rows = state?.rows, rows.count == 5
+      else { throw Failure("Small caps range fixture") }
+    let id = rows[0].id
+    @MainActor func check(_ stage: String, revision: Int, dirty: Bool) async throws {
+      try await settle()
+      let label: [String] = try await engine.request(["op": "testLabelCase", "id": id])
+      guard state?.revision == revision, state?.dirty == dirty, label == ["abc", "ORIGINAL"],
+            selectedText == nil
+        else { throw Failure("Small caps range \(stage): revision \(state?.revision ?? -1), label \(label)") }
+      let target = reopen ? folder : folder.appendingPathComponent(stage)
+      if !reopen { try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false) }
+      try capturePaint(in: target)
+      print("small caps range", stage, revision, dirty, label)
+    }
+    if reopen {
+      try await check("reopen", revision: 0, dirty: false)
+      print("small caps copy reopened")
+      return
+    }
+
+    try await check("open", revision: 0, dirty: false)
+    apply(["kind": "select", "ids": [id]])
+    try await settle()
+    guard window.makeFirstResponder(self) else { throw Failure("Small caps range focus") }
+    openLabel(id, in: state?.activePane ?? 0)
+    requestLabelSelection(id, engine: engine, edit: .move("start", false))
+    requestLabelSelection(id, engine: engine, edit: .move("right", false))
+    requestLabelSelection(id, engine: engine, edit: .move("right", true))
+    try await settle()
+    guard selectedText?.start == 1, selectedText?.end == 2, selectedText?.selectedString == "b",
+          !caseMenu.isHidden, caseMenu.isEnabled, caseMenu.item(at: 4)?.isEnabled == true,
+          caseMenu.indexOfSelectedItem == 0
+      else { throw Failure("Small caps range selection and menu") }
+    caseMenu.selectItem(at: 4)
+    _ = caseMenu.sendAction(caseMenu.action, to: caseMenu.target)
+    try await settle()
+    guard selectedText?.selectedString == "b", selectedText?.caseStyle?.textCase == "SMALL_CAPS",
+          window.firstResponder === self, caseMenu.indexOfSelectedItem == 4
+      else { throw Failure("Small caps range action") }
+    keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)!)
+    try await check("commit", revision: 1, dirty: true)
+    history("undo")
+    try await check("undo", revision: 2, dirty: false)
+    history("redo")
+    try await check("redo", revision: 3, dirty: true)
+    print("small caps range commit, undo and redo captured")
+  }
+
   private func testPaintCycles() async throws {
     let images = NSHashTable<NSImage>.weakObjects()
     let engines = NSHashTable<Engine>.weakObjects()
@@ -8588,8 +8643,8 @@ extension Board {
     }
     Task { @MainActor in
       do {
-        if trial == "small-caps-save" || trial == "small-caps-edit" {
-          let revision = trial == "small-caps-edit" ? 3 : 1
+        if ["small-caps-save", "small-caps-edit", "small-caps-range"].contains(trial) {
+          let revision = trial == "small-caps-save" ? 1 : 3
           guard state?.revision == revision, state?.dirty == true else { throw Failure("Small caps edit before Save Copy") }
           saveCopy()
           try await settle()
