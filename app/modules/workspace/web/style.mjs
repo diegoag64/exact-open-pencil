@@ -253,6 +253,11 @@ button:disabled {cursor:default;color:var(--muted)}
 .layout-sizing {margin-top:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .layout-mode {display:block;margin-top:8px}
 .layout-mode select {width:100%}
+.grid-track-heading {display:flex;align-items:center;justify-content:space-between;margin-block:8px 4px}
+.grid-track-list {display:grid;gap:4px}
+.grid-track {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1.5fr) auto;align-items:center;gap:4px}
+.grid-track select {grid-column:3;text-overflow:ellipsis}
+.grid-track select:enabled {color:var(--surface)}
 :is(.layout-mode,.layout-sizing) select {display:block;margin-top:4px;text-overflow:ellipsis}
 :is(.layout-mode,.layout-sizing) select:enabled {color:var(--surface)}
 .flex-alignment {display:flex;flex-wrap:wrap;margin:12px 0 8px;align-items:start}

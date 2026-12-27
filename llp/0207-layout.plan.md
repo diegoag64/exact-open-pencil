@@ -47,13 +47,17 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 16. Wire width and height Fill/Fixed controls for visible, unlocked, in-flow children of an eligible top-level flex or grid container. Offer Hug for a child that is itself an auto-layout container. Route each change through the document session as one Core undo step, checking the owning frame's raster bounds. Compare settled worker boxes and canvas pixels with Core through each edit, Undo and Redo.
 
-**Next:** Wire the grid track controls for a single eligible top-level grid and compare reflow and history with Core. Deeper nested layers, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+17. Wire localized column and row track controls for a single eligible top-level grid container. Add, remove and change FR, Fixed and Auto tracks through the layout intent, one Core undo step per edit. Compare the projected templates, settled boxes and canvas pixels with Core through each edit, Undo and Redo.
+
+**Next:** Wire in-flow child reordering for a single eligible top-level flex container and compare the child order, reflow and history with Core. Deeper nested layers, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 17 evidence](../evidence/0207.md#step-17-workspace-grid-track-controls) covers the track inspector, reflow and history.
 
 [Step 16 evidence](../evidence/0207.md#step-16-workspace-child-fill-and-fixed-sizing) covers child sizing and the comparison with pinned Core.
 
