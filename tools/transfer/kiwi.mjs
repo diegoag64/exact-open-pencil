@@ -534,6 +534,8 @@ async function existingPageOrder() {
     [["RECTANGLE", "FRAME"], "SECTION", ["SECTION", "RECTANGLE", "FRAME"], 0],
     [["RECTANGLE", "FRAME"], "EMPTY_SECTION", ["RECTANGLE", "FRAME", "EMPTY_SECTION"], 2],
     [["RECTANGLE"], "EMPTY_SECTION", ["RECTANGLE", "EMPTY_SECTION"], 1],
+    [["COMPONENT_SET", "RECTANGLE", "SECTION"], "RECTANGLE", ["COMPONENT_SET", "RECTANGLE", "SECTION", "RECTANGLE"], 1],
+    [["COMPONENT_SET", "RECTANGLE"], "SECTION", ["COMPONENT_SET", "RECTANGLE", "SECTION"], 1],
     [["FRAME", "RECTANGLE"], "SECTION", ["FRAME", "RECTANGLE", "SECTION"], 0, true],
   ]) {
     const source = scene([pasted]), target = scene(existing);

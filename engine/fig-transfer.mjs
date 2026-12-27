@@ -30,6 +30,7 @@ import { TransferError } from "./transfer.mjs";
 
 const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
 const types = new Set(["RECTANGLE", "TEXT", ...containers]);
+const pageContainers = new Set([...containers, "COMPONENT_SET"]);
 const variableTypes = new Set(["VARIABLE", "VARIABLE_SET"]);
 const numeric = ["width", "height", "opacity", "rotation", "cornerRadius", "fontSize", "fontWeight"];
 const flags = ["visible", "locked", "flipX", "flipY", "clipsContent", "italic", "autoRename"];
@@ -344,7 +345,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
   const ensureActive = () => {
     if (signal?.aborted || handleStore.disposed) throw new TransferError("CANCELLED");
   };
-  const framing = node => containers.has(node.type) && !isWholeLayer?.(node);
+  const framing = node => pageContainers.has(node.type) && !isWholeLayer?.(node);
   // As the page validator does: only a section that does not stand alone needs a container first.
   const needsFramedPage = node => node.type === "SECTION" && !isWholeLayer?.(node);
   const validateRemove = ids => {
@@ -366,13 +367,13 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       }
     }
     const remaining = graph.getChildren(page).filter(node => !selected.has(node.id));
-    if (!containers.has(remaining[0]?.type) && remaining.some(needsFramedPage))
+    if (!pageContainers.has(remaining[0]?.type) && remaining.some(needsFramedPage))
       throw unsupported();
     return roots;
   };
   const preservePageOrder = inserted => {
     const layers = graph.getChildren(page);
-    if (containers.has(layers[0]?.type)) return;
+    if (pageContainers.has(layers[0]?.type)) return;
     const added = new Set(inserted);
     // A pasted frame leads a page that had none; otherwise move only what the validator requires.
     const lead = layers.find(layers.some(node => !added.has(node.id) && framing(node))
