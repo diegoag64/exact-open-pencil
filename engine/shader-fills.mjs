@@ -1,4 +1,4 @@
-import { drawableComponents, edges, layerEffects, spaces } from "./layer-effects.mjs";
+import { drawableComponents, edges, layerEffects, spaces, validPreset } from "./layer-effects.mjs";
 
 // Shader fills the port draws, and the settings it passes on. Each gave the same
 // pixels in repeated runs, at both ends of every setting, without loading
@@ -424,6 +424,8 @@ export const shaderFills = {
 // A fill starts with one of these. Others, or layer effects, can go on top.
 const stacked = { ...layerEffects, ...shaderFills };
 
-export function drawableFill({ components }) {
+export function drawableFill(preset) {
+  if (!validPreset(preset)) return false;
+  const { components } = preset;
   return drawableComponents(shaderFills, components.slice(0, 1)) && drawableComponents(stacked, components);
 }

@@ -3,6 +3,17 @@ import CoreText
 import WebKit
 import UniformTypeIdentifiers
 
+func trianglePath(in box: CGRect) -> CGPath {
+  let inset = (2 - sqrt(CGFloat(3))) * box.width / 4
+  let base = box.minY + box.height * 0.75
+  let path = CGMutablePath()
+  path.move(to: CGPoint(x: box.midX, y: box.minY))
+  path.addLine(to: CGPoint(x: box.maxX - inset, y: base))
+  path.addLine(to: CGPoint(x: box.minX + inset, y: base))
+  path.closeSubpath()
+  return path
+}
+
 struct CanvasGuide: Decodable {
   let axis: String
   let position: CGFloat
@@ -104,6 +115,9 @@ struct Layer: Decodable {
     }
     if outline?.type == "ELLIPSE", circleStart == nil, savedCircle == nil {
       return CGPath(ellipseIn: localBox, transform: nil)
+    }
+    if outline?.type == "POLYGON" {
+      return trianglePath(in: localBox)
     }
     guard let o = hoverOutline ?? outline, let steps = o.smoothPath else { return roundedPath }
     let path = CGMutablePath()
@@ -306,9 +320,9 @@ struct Layer: Decodable {
     if let circleStart {
       return !outline.fills.isEmpty && circleHit(local, start: circleStart, pad: pad) ? self : nil
     }
-    if outline.type == "ELLIPSE" {
+    if outline.type == "ELLIPSE" || outline.type == "POLYGON" {
       guard !outline.fills.isEmpty, inBounds(point, pad) else { return nil }
-      let path = CGPath(ellipseIn: localBox, transform: nil)
+      let path = outline.type == "POLYGON" ? trianglePath(in: localBox) : CGPath(ellipseIn: localBox, transform: nil)
       return path.contains(local) || (pad > 0 &&
         path.copy(strokingWithWidth: 2 * pad, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(local)) ? self : nil
     }
