@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `tools/session/boards.mjs`, `tools/session/suite.mjs`
+**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `engine/specs.mjs`, `tools/session/boards.mjs`, `tools/session/specs.mjs`, `tools/session/suite.mjs`
 **Source:** `packages/scene-graph/src/figjam`, `packages/core/src/editor/connectors`, `packages/core/src/specs`, `packages/comark/src`, `tests/e2e/canvas/board`, `tests/e2e/tools/spec`, `packages/core/tests/specs`
 **Related:** LLP 0200, LLP 0207, LLP 0208
 
@@ -27,4 +27,8 @@
 
 [Board shorthand evidence](../evidence/0302.md#step-2-slice-board-typed-list-shorthands) verifies the session conversion after a typed space, separate undo/redo, replay, and JAM save/reopen.
 
-`0302/boards-specs` remains `unmeasured`. Next (Step 2): implement Markdown spec block editing and generated children, preserve source metadata across rebuilds, and verify Markdown, DESIGN.md, and Comark bundle exchange. Workspace toolbar, shortcut and text-input wiring, plus the end-to-end mode comparison and broken-reference and unsafe-link checks, are still open.
+[Step 3 evidence](../evidence/0302.md#step-3-markdown-spec-source-and-exchange) verifies whole-source spec placement and rebuild against Core, transaction isolation, journal replay, FIG provenance and reopen, token references and tables, unsafe links, and Markdown, DESIGN.md and Comark bundle exchange.
+
+[Step 4 evidence](../evidence/0302.md#step-4-web-workspace) verifies mode-specific tools and graph edits, typed list shorthand, Markdown editing and history, and FIG/JAM save and reopen in the web workspace on macOS.
+
+`0302/boards-specs` remains `unmeasured` for the full property. Next (Step 5): wire the native workspace and compare the same workflows against the reference through real host input, including generated bounds, connector routes, and the spec tree.

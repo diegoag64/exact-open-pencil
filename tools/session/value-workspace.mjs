@@ -6,7 +6,9 @@ import { extname, join } from "node:path";
 import { parseArgs } from "node:util";
 
 const [source, work, ...args] = process.argv.slice(2);
-const { values } = parseArgs({ args, options: { "write-visual": { type: "string" } } });
+const { values } = parseArgs({ args, options: {
+  "write-visual": { type: "string" }, "write-formula-visual": { type: "string" },
+} });
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
   ".ttf": "font/ttf", ".woff2": "font/woff2", ".fig": "application/octet-stream" };
@@ -61,13 +63,13 @@ try {
     const { id } = await layer(name);
     await tab.evaluate(id => window.workspace.apply({ kind: "select", ids: [id] }), id);
   }
-  const field = async (variable, mode) => {
+  const field = async (variable, mode, control = "input,textarea,select") => {
     const key = await tab.evaluate(([variable, mode]) => {
       const entry = window.workspace.state.variableValues?.find(entry => entry.name === variable);
       return entry && [entry.id, entry.modes.find(entry => entry.name === mode).id];
     }, [variable, mode]);
     assert.ok(key, `no value input for ${variable}`);
-    return tab.locator(`.variable-values [data-variable-id="${key[0]}"][data-mode-id="${key[1]}"]`);
+    return tab.locator(`.variable-values :is(${control}):not(.variable-formula)[data-variable-id="${key[0]}"][data-mode-id="${key[1]}"]`);
   };
   async function type(variable, mode, value) {
     const input = await field(variable, mode);
@@ -91,6 +93,24 @@ try {
   const history = async kind => {
     await tab.evaluate(kind => window.workspace.apply({ kind }), kind);
   };
+  const formula = (name, mode, collection = "Theme") =>
+    tab.getByRole("textbox", { name: `Formula: ${collection} / ${name} / ${mode}`, exact: true });
+  const formulaSnapshot = () => tab.evaluate(() => {
+    const { workspace } = window;
+    const { rows, revision, dirty, undo, redo } = workspace.state;
+    const frame = rows.find(row => row.name === "Parent");
+    const { bitmap } = workspace.tabs.get(workspace.active).images.get(frame.id);
+    const canvas = new OffscreenCanvas(120, 120);
+    const context = canvas.getContext("2d");
+    context.drawImage(bitmap, 0, 0, 120, 120);
+    const pixel = [...context.getImageData(94, 50, 1, 1).data].slice(0, 3).join(",");
+    return { width: frame.parts.find(row => row.name === "Formula").width, pixel, revision, dirty, undo, redo };
+  });
+  async function typeFormula(input, source) {
+    await input.fill(source);
+    await input.blur();
+    await settled();
+  }
   const report = (label, state) => console.log(`${label}: revision ${state.revision}, Child ${state.child} ` +
     `(width ${state.childWidth}), Sibling ${state.sibling}, Label width ${Math.round(state.labelWidth)}`);
 
@@ -100,7 +120,8 @@ try {
   assert.deepEqual(labels, ["Accent", "CardWidth", "Shown", "Brand"].flatMap(name =>
     ["Day", "Night"].map(mode => `Theme / ${name} / ${mode}`)));
   const alias = await field("Accent", "Night");
-  assert.deepEqual([await alias.isDisabled(), await alias.getAttribute("placeholder")], [true, "= Brand"]);
+  assert.equal(await (await field("Accent", "Night", "select")).count(), 1, "alias retarget control");
+  assert.equal(await alias.locator("option:checked").textContent(), "Theme / Brand");
   assert.equal(await (await field("Brand", "Night")).inputValue(), "#0000FF");
   const start = await snapshot();
   assert.deepEqual([start.child, start.sibling, start.childWidth], ["0,0,255", "0,0,255", 32]);
@@ -145,7 +166,6 @@ try {
   const wide = await snapshot();
   assert.deepEqual([wide.childWidth, wide.wide], [56, "0,255,0"]);
   report("CardWidth Night 56", wide);
-  if (values["write-visual"]) await tab.screenshot({ path: values["write-visual"] });
   await (await field("Shown", "Night")).click();
   await settled();
   const hidden = await snapshot();
@@ -216,6 +236,160 @@ try {
   await select("Label");
   assert.equal(await (await field("Title", "Day")).inputValue(), "Longer\ntitle");
   report("Saved and reopened", reopened);
+
+  await select("Library alias");
+  assert.equal(await (await field("Locked alias", "Default", "select")).isDisabled(), true);
+  assert.equal(await (await field("Locked alias", "Default", "button")).isDisabled(), true);
+  await select("Unresolved");
+  assert.equal(await (await field("Broken", "Day", "button")).isDisabled(), true);
+  assert.equal(await (await field("Broken", "Day", "select")).isEnabled(), true);
+
+  await select("Child");
+  const night = await field("Accent", "Night", "select");
+  const candidates = await night.locator("option:enabled").allTextContents();
+  assert.ok(candidates.includes("Theme / Alternate"));
+  assert.ok(!candidates.some(name => ["Theme / Accent", "Theme / Dependent", "Theme / CardWidth"].includes(name)),
+    "exclude self, a variable that points back in another mode, and mismatched types");
+  await night.selectOption({ label: "Theme / Alternate" });
+  await settled();
+  const retargeted = await snapshot();
+  assert.deepEqual([retargeted.child, retargeted.sibling, retargeted.revision], ["0,255,255", "0,255,0", 1]);
+  report("Retargeted Accent Night to Alternate", retargeted);
+  await history("undo");
+  assert.equal((await snapshot()).child, "0,255,0");
+  assert.equal(await night.locator("option:checked").textContent(), "Theme / Brand");
+  await history("redo");
+  assert.equal((await snapshot()).child, retargeted.child);
+  assert.equal(await night.locator("option:checked").textContent(), "Theme / Alternate");
+
+  await (await field("Accent", "Day", "button")).click();
+  await settled();
+  const detached = await snapshot();
+  assert.equal(detached.child, retargeted.child, "detaching Day does not change the Night canvas");
+  assert.equal(await (await field("Accent", "Day", "input")).inputValue(), "#FFFF00", "detach stores the Day literal");
+  await history("undo");
+  assert.equal(await (await field("Accent", "Day", "select")).locator("option:checked").textContent(), "Theme / Brand");
+  await history("redo");
+  assert.equal(await (await field("Accent", "Day", "input")).inputValue(), "#FFFF00");
+  if (values["write-visual"]) await tab.screenshot({ path: values["write-visual"] });
+  await select("Sibling");
+  await type("Brand", "Day", "#ff0000");
+  await tab.evaluate(() => {
+    const { workspace } = window;
+    return workspace.apply({ kind: "variableMode", id: workspace.state.rows.find(row => row.name === "Parent").id,
+      collectionId: "910:1", modeId: "910:2" });
+  });
+  const day = await snapshot();
+  assert.deepEqual([day.child, day.sibling], ["255,255,0", "255,0,0"]);
+  report("Detached Accent Day remains yellow after Brand Day changes and the canvas switches to Day", day);
+  await tab.evaluate(async () => {
+    const { workspace } = window;
+    const { data } = await workspace.ask(workspace.worker,
+      { op: "save", visit: workspace.state.visit, revision: workspace.state.revision });
+    await workspace.open(new File([data], "Aliases reopened.fig"));
+  });
+  await select("Child");
+  const aliasesReopened = await snapshot();
+  assert.deepEqual([aliasesReopened.child, aliasesReopened.sibling,
+    await (await field("Accent", "Day", "input")).inputValue(),
+    await (await field("Accent", "Night", "select")).locator("option:checked").textContent()],
+    ["255,255,0", "255,0,0", "#FFFF00", "Theme / Alternate"], "alias changes survive FIG reopen");
+  console.log("Alias retarget and detach survived undo, redo and FIG reopen; library and invalid targets stayed unavailable");
+  await (await field("Accent", "Night", "select")).evaluate(select => {
+    const detach = select.nextElementSibling;
+    select.value = [...select.options].find(option => option.text === "Theme / Brand").value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    detach.click();
+  });
+  await settled();
+  assert.equal(await (await field("Accent", "Night", "input")).inputValue(), "#00FF00",
+    "queued detach sees the newly retargeted alias");
+  console.log("A detach queued behind retargeting used the newly selected target");
+
+  await select("Formula");
+  const dayFormula = formula("Computed width", "Day");
+  assert.equal(await dayFormula.count(), 1, "formula edit control");
+  const originalSource = await dayFormula.inputValue();
+  assert.equal(originalSource, "{CardWidth} - 8");
+  assert.equal(await (await field("CardWidth", "Day")).inputValue(), "24", "formula operand is reachable");
+  const beforeFormula = await formulaSnapshot();
+  assert.deepEqual([beforeFormula.width, beforeFormula.pixel], [16, "255,255,255"]);
+  for (const invalid of ["", "1 +", "{Computed width} + 1", "true and false", "{No such variable} + 1", "1e308 * 1e308"]) {
+    await typeFormula(dayFormula, invalid);
+    assert.equal(await tab.locator("output.error").textContent(), "The formula could not be applied.");
+    assert.equal(await dayFormula.inputValue(), originalSource);
+    assert.deepEqual(await formulaSnapshot(), beforeFormula, `refused formula: ${JSON.stringify(invalid)}`);
+  }
+  console.log("Empty, malformed, cyclic, wrong-type, missing-reference and non-finite formulas left revision, history, width and pixels unchanged");
+  await dayFormula.fill("{CardWidth} + 6");
+  await dayFormula.press("Enter");
+  await settled();
+  const editedFormula = await formulaSnapshot();
+  assert.deepEqual([editedFormula.width, editedFormula.pixel, editedFormula.revision],
+    [30, "255,0,0", beforeFormula.revision + 1]);
+  await history("undo");
+  assert.deepEqual([(await formulaSnapshot()).width, (await formulaSnapshot()).pixel, await dayFormula.inputValue()],
+    [16, "255,255,255", originalSource]);
+  await history("redo");
+  assert.deepEqual([(await formulaSnapshot()).width, (await formulaSnapshot()).pixel, await dayFormula.inputValue()],
+    [30, "255,0,0", "{CardWidth} + 6"]);
+
+  const nightFormula = formula("Computed width", "Night");
+  await tab.getByRole("combobox", { name: "Edit formula", exact: true })
+    .selectOption({ label: "Theme / Computed width / Night" });
+  assert.equal(await nightFormula.inputValue(), "20");
+  await typeFormula(nightFormula, "{CardWidth} + 4");
+  assert.equal(await nightFormula.inputValue(), "{CardWidth} + 4");
+  assert.equal((await formulaSnapshot()).width, 30, "editing Night leaves visible Day mode unchanged");
+  await typeFormula(nightFormula, "22");
+  assert.equal(await nightFormula.count(), 0);
+  assert.equal(await (await field("Computed width", "Night", "input")).inputValue(), "22");
+  await history("undo");
+  assert.equal(await nightFormula.inputValue(), "{CardWidth} + 4");
+  const beforeQueue = await formulaSnapshot();
+  await dayFormula.evaluate(day => {
+    const night = day.parentElement.nextElementSibling.querySelector(".variable-formula");
+    for (const [input, value] of [[day, "1 +"], [night, "{CardWidth} + 5"]]) {
+      input.value = value;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+  await settled();
+  assert.deepEqual([await dayFormula.inputValue(), await nightFormula.inputValue(), (await formulaSnapshot()).revision],
+    ["{CardWidth} + 6", "{CardWidth} + 5", beforeQueue.revision + 1], "a refused formula does not discard the next queued edit");
+  console.log("A refused formula did not discard the next queued edit");
+  await history("undo");
+  assert.equal(await nightFormula.inputValue(), "{CardWidth} + 4");
+  await select("Library alias");
+  assert.equal(await formula("Locked width", "Default", "Library").isDisabled(), true);
+  const lockedFormula = await formulaSnapshot();
+  await assert.rejects(tab.evaluate(() => {
+    const { workspace } = window;
+    const { id, modes: [{ id: modeId }] } = workspace.state.variableValues.find(variable => variable.name === "Locked width");
+    return workspace.ask(workspace.worker, {
+      op: "apply", visit: workspace.state.visit, revision: workspace.state.revision,
+      requestId: crypto.randomUUID(),
+      intent: { kind: "variableValue", id, modeId, value: { formulaSource: "10 + 1" } },
+    });
+  }), /read-only/);
+  assert.deepEqual(await formulaSnapshot(), lockedFormula);
+  console.log("A literal became a formula and back; the library formula stayed disabled");
+  await tab.evaluate(async () => {
+    const { workspace } = window;
+    const { data } = await workspace.ask(workspace.worker,
+      { op: "save", visit: workspace.state.visit, revision: workspace.state.revision });
+    await workspace.open(new File([data], "Formulas reopened.fig"));
+  });
+  await select("Formula");
+  const reopenedFormula = await formulaSnapshot();
+  assert.deepEqual([reopenedFormula.width, reopenedFormula.pixel, reopenedFormula.revision,
+    await dayFormula.inputValue(), await nightFormula.inputValue()],
+    [30, "255,0,0", 0, "{CardWidth} + 6", "{CardWidth} + 4"]);
+  console.log("Formula edits survived undo, redo and FIG reopen: width 16 → 30, sampled pixel white → red");
+  if (values["write-formula-visual"]) {
+    await dayFormula.scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: values["write-formula-visual"] });
+  }
   // Without it the worker keeps stale shader effects after an edit moves their input.
   const effectRequests = await tab.evaluate(() => window.effectRequests);
   assert.ok(effectRequests.length && effectRequests.every(Boolean), "value edits request shader effects");

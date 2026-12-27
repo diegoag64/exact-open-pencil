@@ -120,6 +120,8 @@ module:
     event reportContext(value: string)
     event viewLabels(value: string)
     event rectangleLabel(value: string)
+    event boardMode(value: bool)
+    event homeBoardLabel(value: string)
     event polygonLabel(value: string)
     event starLabel(value: string)
     event undoLabel(value: string)
@@ -148,6 +150,7 @@ module:
     event toolbarFocus(value: string)
     command newTab() once
     command newDesign() once
+    command newBoard() once
     command reopen(token: string) once
     command forget(token: string) once
     event welcome(value: string)

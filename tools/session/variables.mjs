@@ -8,6 +8,7 @@ import { characterStyles } from "../../node_modules/@open-pencil/core/dist/text/
 import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { openArchive } from "../../engine/archive.mjs";
 import { bindDocument } from "../../engine/session.mjs";
+import { layerVariableValues } from "../../engine/variables.mjs";
 
 function equal(actual, expected, label = "") {
   const [a, b] = [actual, expected].map((value) => JSON.stringify(value, (_, v) =>
@@ -118,10 +119,19 @@ function addLocal(graph) {
     valuesByMode: { "900:2": { aliasId: "1:14" } }, description: "", hiddenFromPublishing: false });
 }
 
-await run("gold-preview", addLocal, ({ graph, view, both }) => {
+await run("gold-preview", graph => {
+  addLocal(graph);
+  const [page] = graph.getPages();
+  const frame = graph.getChildren(page.id).find(node => node.childIds.length);
+  const fill = graph.createNode("RECTANGLE", frame.id, {
+    fills: [{ type: "SOLID", color: graph.resolveVariable("1:11"), opacity: 1, visible: true }] }, "900:4");
+  graph.bindVariable(fill.id, "fills/0/color", "900:3");
+}, ({ graph, view, both }) => {
   const [page] = graph.getPages();
   const frame = graph.getChildren(page.id).find((node) => node.childIds.length);
   const theme = "1:8", primary = "1:14", blue = "1:11", fuchsia = "1:12", amber = "1:13", local = "900:3";
+  const fill = graph.getChildren(frame.id).find(node => node.boundVariables["fills/0/color"] === local);
+  const alias = () => layerVariableValues(graph, fill).find(variable => variable.id === local).modes[0].alias;
   const seen = () => [page.id, frame.id].map((id) => view.resolveVariable(id, local).value);
   const color = (id) => graph.resolveVariable(id);
   const before = seen();
@@ -131,6 +141,12 @@ await run("gold-preview", addLocal, ({ graph, view, both }) => {
   equal(seen(), [color(fuchsia), color(amber)], "nested modes");
   both(setValue(local, "900:2", { aliasId: blue }));
   equal(seen(), [color(blue), color(blue)], "first alias");
+  equal(alias()?.id, blue, "projected retarget");
+  const { detachValue } = alias();
+  equal(detachValue, color(blue), "resolved detach value");
+  both(setValue(local, "900:2", detachValue));
+  equal(seen(), [color(blue), color(blue)], "detached alias keeps its resolved value");
+  equal(alias(), undefined, "detached mode no longer projects an alias");
   both(setValue(local, "900:2", { expression: "COMPOSE_COLOR", color: { aliasId: primary }, opacity: 50 }));
   equal(seen(), [fuchsia, amber].map((id) => ({ ...color(id), a: 0.5 })), "second alias");
   reject(view, setValue(primary, "292051:0", { aliasId: blue }), "read-only");

@@ -81,6 +81,6 @@ pinned export command, compiles the projects and renders their motion. The
 source's HTML layer code is static; HTML with motion is the `html` adapter's
 page from step 6. The workspace has no Code panel or control for any of these.
 
-Next open step in item 2: test the spec, native and interchange adapters from
-earlier plans. Item 3's mid-export cancellation is also open. The full property
+Next open step in item 2: test the native and interchange adapters from
+earlier plans; LLP 0302 Step 3 added spec and Markdown export checks. Item 3's mid-export cancellation is also open. The full property
 remains unmeasured.

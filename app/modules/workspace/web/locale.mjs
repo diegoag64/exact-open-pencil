@@ -507,6 +507,51 @@ export const variableBindingLabels = {
   }],
 };
 
+export const variableAliasLabels = {
+  "en": ["Retarget alias", "Detach alias"],
+  "ar": ["تغيير مرجع الاسم المستعار", "فصل الاسم المستعار"],
+  "de": ["Aliasziel ändern", "Alias lösen"],
+  "es": ["Cambiar destino del alias", "Desvincular alias"],
+  "fr": ["Changer la cible de l’alias", "Détacher l’alias"],
+  "it": ["Cambia destinazione alias", "Scollega alias"],
+  "ja": ["エイリアスの参照先を変更", "エイリアスを解除"],
+  "ko": ["별칭 대상 변경", "별칭 분리"],
+  "pl": ["Zmień cel aliasu", "Odłącz alias"],
+  "pt-BR": ["Alterar destino do alias", "Desvincular alias"],
+  "ru": ["Изменить цель псевдонима", "Отсоединить псевдоним"],
+  "zh-CN": ["更改别名目标", "解除别名"],
+};
+
+export const variableFormulaLabels = {
+  "en": ["Formula", "Edit formula", "The formula could not be applied."],
+  "ar": ["الصيغة", "تحرير الصيغة", "تعذر تطبيق الصيغة."],
+  "de": ["Formel", "Formel bearbeiten", "Die Formel konnte nicht angewendet werden."],
+  "es": ["Fórmula", "Editar fórmula", "No se pudo aplicar la fórmula."],
+  "fr": ["Formule", "Modifier la formule", "Impossible d’appliquer la formule."],
+  "it": ["Formula", "Modifica formula", "Impossibile applicare la formula."],
+  "ja": ["数式", "数式を編集", "数式を適用できませんでした。"],
+  "ko": ["수식", "수식 편집", "수식을 적용할 수 없습니다."],
+  "pl": ["Formuła", "Edytuj formułę", "Nie można zastosować formuły."],
+  "pt-BR": ["Fórmula", "Editar fórmula", "Não foi possível aplicar a fórmula."],
+  "ru": ["Формула", "Изменить формулу", "Не удалось применить формулу."],
+  "zh-CN": ["公式", "编辑公式", "无法应用公式。"],
+};
+
+export const sharedStyleLabels = {
+  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Fill", "Stroke", "Text", "Effect", "Grid"],
+  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
+  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
+  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
+  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
+  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
+  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "塗り", "線", "テキスト", "効果", "グリッド"],
+  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "채우기", "선", "텍스트", "효과", "그리드"],
+  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
+  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
+  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
+  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "填充", "描边", "文本", "效果", "网格"],
+};
+
 export const flexAlignmentLabels = {
   "en": ["Alignment", "Auto", "Align top", "Align center vertically", "Align bottom", "Align left", "Align center horizontally", "Align right"],
   "ar": ["المحاذاة", "تلقائي", "محاذاة للأعلى", "توسيط عمودي", "محاذاة للأسفل", "محاذاة لليسار", "توسيط أفقي", "محاذاة لليمين"],
@@ -565,6 +610,21 @@ export const sizingLabels = {
   "pt-BR": ["Largura", "Altura", "Fixo", "Ajustar", "Relativo", "Preencher"],
   "ru": ["Ширина", "Высота", "Фиксированный", "По содержимому", "Относительный", "Заполнить"],
   "zh-CN": ["宽度", "高度", "固定", "适应内容", "相对", "填充"],
+};
+
+export const gridTrackLabels = {
+  "en": ["Columns", "Rows", "Add column", "Add row", "Remove column", "Remove row", "Fill (fr)", "Fixed (px)", "Auto"],
+  "ar": ["الأعمدة", "الصفوف", "إضافة عمود", "إضافة صف", "إزالة العمود", "إزالة الصف", "ملء (fr)", "ثابت (px)", "تلقائي"],
+  "de": ["Spalten", "Zeilen", "Spalte hinzufügen", "Zeile hinzufügen", "Spalte entfernen", "Zeile entfernen", "Füllen (fr)", "Fest (px)", "Automatisch"],
+  "es": ["Columnas", "Filas", "Añadir columna", "Añadir fila", "Quitar columna", "Quitar fila", "Rellenar (fr)", "Fijo (px)", "Auto"],
+  "fr": ["Colonnes", "Lignes", "Ajouter une colonne", "Ajouter une ligne", "Supprimer la colonne", "Supprimer la ligne", "Remplir (fr)", "Fixe (px)", "Auto"],
+  "it": ["Colonne", "Righe", "Aggiungi colonna", "Aggiungi riga", "Rimuovi colonna", "Rimuovi riga", "Riempi (fr)", "Fisso (px)", "Auto"],
+  "ja": ["列", "行", "列を追加", "行を追加", "列を削除", "行を削除", "満たす (fr)", "固定 (px)", "自動"],
+  "ko": ["열", "행", "열 추가", "행 추가", "열 제거", "행 제거", "채우기 (fr)", "고정 (px)", "자동"],
+  "pl": ["Kolumny", "Wiersze", "Dodaj kolumnę", "Dodaj wiersz", "Usuń kolumnę", "Usuń wiersz", "Wypełnij (fr)", "Stały (px)", "Auto"],
+  "pt-BR": ["Colunas", "Linhas", "Adicionar coluna", "Adicionar linha", "Remover coluna", "Remover linha", "Preencher (fr)", "Fixo (px)", "Automático"],
+  "ru": ["Столбцы", "Строки", "Добавить столбец", "Добавить строку", "Удалить столбец", "Удалить строку", "Заполнить (fr)", "Фиксированный (px)", "Авто"],
+  "zh-CN": ["列", "行", "添加列", "添加行", "移除列", "移除行", "填充 (fr)", "固定 (px)", "自动"],
 };
 
 export const paddingLabels = {
@@ -1575,6 +1635,36 @@ export function fontNotice(code, issues) {
   };
 }
 
+export const motionScrubLabels = {
+  en: ["Scrub motion", "End motion preview", "Time (s)", "Play motion", "Pause motion"],
+  ar: ["معاينة الحركة", "إنهاء معاينة الحركة", "الوقت (ث)", "تشغيل الحركة", "إيقاف الحركة مؤقتًا"],
+  de: ["Bewegung prüfen", "Bewegungsvorschau beenden", "Zeit (s)", "Bewegung abspielen", "Bewegung pausieren"],
+  es: ["Explorar movimiento", "Cerrar vista previa de movimiento", "Tiempo (s)", "Reproducir movimiento", "Pausar movimiento"],
+  fr: ["Parcourir l’animation", "Fermer l’aperçu de l’animation", "Temps (s)", "Lire l’animation", "Mettre l’animation en pause"],
+  it: ["Esplora animazione", "Chiudi anteprima animazione", "Tempo (s)", "Riproduci animazione", "Metti in pausa l’animazione"],
+  ja: ["モーションをスクラブ", "モーションのプレビューを終了", "時間（秒）", "モーションを再生", "モーションを一時停止"],
+  ko: ["모션 탐색", "모션 미리보기 종료", "시간(초)", "모션 재생", "모션 일시 정지"],
+  pl: ["Przewiń animację", "Zakończ podgląd animacji", "Czas (s)", "Odtwórz animację", "Wstrzymaj animację"],
+  "pt-BR": ["Percorrer animação", "Encerrar prévia da animação", "Tempo (s)", "Reproduzir animação", "Pausar animação"],
+  ru: ["Прокрутить анимацию", "Закрыть предпросмотр анимации", "Время (с)", "Воспроизвести анимацию", "Приостановить анимацию"],
+  "zh-CN": ["拖动查看动画", "结束动画预览", "时间（秒）", "播放动画", "暂停动画"],
+};
+
+export const presentationLabels = {
+  en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause"],
+  ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت"],
+  de: ["Präsentieren", "Präsentation schließen", "Vorherige Folie", "Nächste Folie", "Folie", "Zeit (s)", "Abspielen", "Pausieren"],
+  es: ["Presentar", "Cerrar presentación", "Diapositiva anterior", "Diapositiva siguiente", "Diapositiva", "Tiempo (s)", "Reproducir", "Pausar"],
+  fr: ["Présenter", "Fermer la présentation", "Diapositive précédente", "Diapositive suivante", "Diapositive", "Temps (s)", "Lire", "Mettre en pause"],
+  it: ["Presenta", "Chiudi presentazione", "Diapositiva precedente", "Diapositiva successiva", "Diapositiva", "Tempo (s)", "Riproduci", "Metti in pausa"],
+  ja: ["プレゼンテーション", "プレゼンテーションを閉じる", "前のスライド", "次のスライド", "スライド", "時間（秒）", "再生", "一時停止"],
+  ko: ["프레젠테이션", "프레젠테이션 닫기", "이전 슬라이드", "다음 슬라이드", "슬라이드", "시간(초)", "재생", "일시 정지"],
+  pl: ["Prezentuj", "Zamknij prezentację", "Poprzedni slajd", "Następny slajd", "Slajd", "Czas (s)", "Odtwórz", "Wstrzymaj"],
+  "pt-BR": ["Apresentar", "Fechar apresentação", "Slide anterior", "Próximo slide", "Slide", "Tempo (s)", "Reproduzir", "Pausar"],
+  ru: ["Показать презентацию", "Закрыть презентацию", "Предыдущий слайд", "Следующий слайд", "Слайд", "Время (с)", "Воспроизвести", "Приостановить"],
+  "zh-CN": ["演示", "关闭演示", "上一张幻灯片", "下一张幻灯片", "幻灯片", "时间（秒）", "播放", "暂停"],
+};
+
 export const motionLabels = {
   "en": "Animations|Follow system|Off",
   "ar": "الحركات|اتباع النظام|إيقاف",
@@ -1658,6 +1748,27 @@ export const editLabels = {
   "pt-BR": { rectangle: "Retângulo", polygon: "Polígono", star: "Estrela", undo: "Desfazer", redo: "Refazer", selectAll: "Selecionar tudo", selectInverse: "Inverter seleção" },
   "ru": { rectangle: "Прямоугольник", polygon: "Многоугольник", star: "Звезда", undo: "Отменить", redo: "Повторить", selectAll: "Выделить всё", selectInverse: "Инвертировать выделение" },
   "zh-CN": { rectangle: "矩形", polygon: "多边形", star: "星形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
+};
+
+export const newBoardLabels = {
+  en: "New board", ar: "لوحة جديدة", de: "Neues Board", es: "Nuevo tablero",
+  fr: "Nouveau tableau", it: "Nuova lavagna", ja: "新規ボード", ko: "새 보드",
+  pl: "Nowa tablica", "pt-BR": "Novo quadro", ru: "Новая доска", "zh-CN": "新建白板",
+};
+
+export const boardWorkspaceLabels = {
+  "en": ["Canvas tools", "Shape", "Sticky note", "Connector", "Section", "Text", "Spec", "Edit Markdown", "Cancel", "Apply"],
+  "ar": ["أدوات اللوحة", "شكل", "ملاحظة لاصقة", "موصّل", "قسم", "نص", "مواصفات", "تحرير Markdown", "إلغاء", "تطبيق"],
+  "de": ["Zeichenwerkzeuge", "Form", "Haftnotiz", "Verbinder", "Abschnitt", "Text", "Spezifikation", "Markdown bearbeiten", "Abbrechen", "Anwenden"],
+  "es": ["Herramientas del lienzo", "Forma", "Nota adhesiva", "Conector", "Sección", "Texto", "Especificación", "Editar Markdown", "Cancelar", "Aplicar"],
+  "fr": ["Outils du canevas", "Forme", "Note adhésive", "Connecteur", "Section", "Texte", "Spécification", "Modifier le Markdown", "Annuler", "Appliquer"],
+  "it": ["Strumenti dell’area di disegno", "Forma", "Nota adesiva", "Connettore", "Sezione", "Testo", "Specifica", "Modifica Markdown", "Annulla", "Applica"],
+  "ja": ["キャンバスツール", "図形", "付箋", "コネクター", "セクション", "テキスト", "仕様", "Markdown を編集", "キャンセル", "適用"],
+  "ko": ["캔버스 도구", "도형", "스티커 메모", "커넥터", "섹션", "텍스트", "명세", "Markdown 편집", "취소", "적용"],
+  "pl": ["Narzędzia obszaru roboczego", "Kształt", "Notatka", "Łącznik", "Sekcja", "Tekst", "Specyfikacja", "Edytuj Markdown", "Anuluj", "Zastosuj"],
+  "pt-BR": ["Ferramentas da tela", "Forma", "Nota adesiva", "Conector", "Seção", "Texto", "Especificação", "Editar Markdown", "Cancelar", "Aplicar"],
+  "ru": ["Инструменты холста", "Фигура", "Стикер", "Соединитель", "Раздел", "Текст", "Спецификация", "Редактировать Markdown", "Отмена", "Применить"],
+  "zh-CN": ["画布工具", "形状", "便签", "连接线", "分区", "文本", "规格", "编辑 Markdown", "取消", "应用"],
 };
 
 export const vectorLabels = {

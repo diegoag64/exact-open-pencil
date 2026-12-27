@@ -449,6 +449,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .previousChapter: board.chapter(forward: false)
       case .newTab: board.newTab()
       case .newDesign: board.newDesign()
+      case .newBoard: break
       case .reopen(let token): board.reopen(token)
       case .forget(let token): board.forget(token)
       case .choose: board.choose()
