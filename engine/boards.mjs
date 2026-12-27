@@ -5,11 +5,13 @@ import {
   getNodeEditCapability,
   resolveEditorProfile,
 } from "@open-pencil/core";
+import { adjustRunsForDelete } from "@open-pencil/core/text";
 import { boundEndpoint, connectorsAffectedBy, createConnector, freeEndpoint, layoutConnector } from "@open-pencil/scene-graph/connectors";
 import { generatedFrameOwner } from "@open-pencil/scene-graph/generated";
 import { FIGJAM_COLOR_NAMES, FIGJAM_TEXT_SIZES, figJamColor } from "@open-pencil/scene-graph/figjam";
 import { SHAPE_WITH_TEXT_SIZE } from "@open-pencil/scene-graph/generated";
 import { isShapeWithTextType } from "@open-pencil/scene-graph/shape-with-text";
+import { paragraphIndexAt, paragraphStylesAfterEdit, paragraphStylesInRange, withListType } from "@open-pencil/scene-graph/text";
 
 const colorNames = new Set(FIGJAM_COLOR_NAMES);
 const textSizes = new Set(Object.keys(FIGJAM_TEXT_SIZES));
@@ -20,6 +22,10 @@ const magnets = new Set(["AUTO", "TOP", "RIGHT", "BOTTOM", "LEFT", "CENTER", "NO
 const caps = new Set([
   "NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED",
+]);
+const listShorthands = new Map([
+  ["- ", "UNORDERED"], ["* ", "UNORDERED"], ["1. ", "ORDERED"],
+  ["[] ", "CHECKLIST"], ["[ ] ", "CHECKLIST"], ["[x] ", "CHECKLIST"],
 ]);
 
 const finite = (...values) => values.every(Number.isFinite);
@@ -37,7 +43,30 @@ export const boardEdits = new Set([
   "shapeWithTextTextSize",
   "boardColor", "sectionLineStyle", "sectionLineColor",
   "connectorCreate", "connectorStyle",
+  "boardListShorthand",
 ]);
+
+export function boardListShorthand(node, caret) {
+  const { text, textParagraphs, styleRuns } = node;
+  const start = text.lastIndexOf("\n", caret - 1) + 1;
+  const typed = text.slice(start, caret);
+  const listType = listShorthands.get(typed);
+  const from = textParagraphs[paragraphIndexAt(text, start)]?.listType ?? "NONE";
+  if (!listType || (from !== "NONE" && !(from === "UNORDERED" && listType === "CHECKLIST"))) return null;
+  const shown = text.slice(0, start) + text.slice(caret);
+  const kept = paragraphStylesAfterEdit(textParagraphs, text, start, caret, "");
+  return {
+    caret: start,
+    changes: {
+      text: shown,
+      styleRuns: adjustRunsForDelete(styleRuns, start, caret - start),
+      textParagraphs: paragraphStylesInRange(kept, shown, start, start, style => {
+        const next = withListType(style, listType);
+        return typed === "[x] " ? { ...next, checked: true } : next;
+      }),
+    },
+  };
+}
 
 export function boardProfile(documentKind = "design") {
   const profile = resolveEditorProfile({
