@@ -139,6 +139,16 @@ function clipboardChunks(binary) {
   return chunks;
 }
 
+async function checkClipboardExpansion(binary, maxBytes, signal) {
+  try {
+    await preflight(binary, maxBytes, signal);
+  } catch (error) {
+    if (signal?.aborted) throw new TransferError("CANCELLED");
+    if (error.message === "FIG expansion budget exceeded") throw new TransferError("PAYLOAD_TOO_LARGE");
+    throw bad();
+  }
+}
+
 async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetColorSpace) {
   const kiwi = figFileKind(binary) === "design";
   if (!kiwi && meta.dataType !== "scene") throw unsupported();
@@ -147,7 +157,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
   let fragment;
   try {
     const [schema, data] = clipboardChunks(binary);
-    await preflight(binary, maxBytes, signal);
+    await checkClipboardExpansion(binary, maxBytes, signal);
     signal?.throwIfAborted();
     const { decodeMessage } = compileSchema(decodeBinarySchema(inflateSync(schema)));
     const buffer = new ByteBuffer(await decompressFigKiwiDataAsync(data));
@@ -176,7 +186,6 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
   } catch (error) {
     if (signal?.aborted) throw new TransferError("CANCELLED");
     if (error instanceof TransferError) throw error;
-    if (error.message === "FIG expansion budget exceeded") throw new TransferError("PAYLOAD_TOO_LARGE");
     throw bad();
   }
   const { graph, rootIds, dependencyPageIds } = fragment;
@@ -314,6 +323,8 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         ...meta, fileKey: clipboardFileKey, portSource: { doc: id, page },
       }, binary });
       checkSize(clipboard.length, maxBytes);
+      await checkClipboardExpansion(binary, maxBytes, signal);
+      ensureActive();
       return clipboard;
     },
     async sameClipboard(before, after) {

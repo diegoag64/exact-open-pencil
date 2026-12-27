@@ -10,13 +10,13 @@ import { convertColor } from "@open-pencil/scene-graph/color";
 import { computeImageHash } from "@open-pencil/scene-graph/images";
 import { createInstance, getLayerOverride, instanceLayerSource, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
 import { OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
-import { buildFigKiwi, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
-import { deflateSync } from "fflate";
+import { buildFigKiwi, decompressFigKiwiData, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
+import { deflateSync, inflateSync } from "fflate";
 import { bindDocument } from "../../engine/session.mjs";
 import { openArchive } from "../../engine/archive.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { decodeFigmaHtmlPayload, wrapFigmaClipboardHtml } from "../../engine/transfer-format.mjs";
-import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
+import { BrowserTransferProvider, encodeTransferDocument } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 
 const png = Uint8Array.from(Buffer.from(
@@ -304,9 +304,14 @@ try {
   }
   console.log("PASS reopened FIG components and hidden definitions copy with saved default metadata");
 
-  for (let i = 0; i < 48; i++) assert.ok(createInstance(fixture, component.id, holder.id, { x: 5, y: 8 }));
+  const extraInstances = 128;
+  for (let i = 0; i < extraInstances; i++)
+    assert.ok(createInstance(fixture, component.id, holder.id, { x: 5, y: 8 }));
   await controller.copy({ ...sourceOptions, selectionIds: [holder.id] });
-  const maxBytes = written.figmaHtml.length + 64;
+  const sharedBinary = decodeFigmaHtmlPayload(written.figmaHtml).binary;
+  const [sharedSchema, sharedData] = parseFigKiwiChunks(sharedBinary);
+  const maxBytes = Math.max(written.figmaHtml.length,
+    inflateSync(sharedSchema).length + decompressFigKiwiData(sharedData).length) + 64;
   const shared = new WorkspaceTransferController({ provider, maxBytes });
   const cutSession = bindDocument("shared-photos", fixture);
   const cutView = cutSession.attach("canvas");
@@ -318,6 +323,8 @@ try {
     pageId: page.id, selectionIds: [holder.id],
   });
   try {
+    const cutNodes = cutOptions().doc.nodes.filter(node => fixture.isWithin(node.id, holder.id));
+    assert.throws(() => encodeTransferDocument({ nodes: cutNodes }, { maxBytes }), { code: "PAYLOAD_TOO_LARGE" });
     await shared.copy(cutOptions());
     assert.ok(written.figmaHtml.length <= maxBytes);
     const normalWrite = provider.writeTransfer;
@@ -335,12 +342,26 @@ try {
     assert.ok((await shared.cut(cutOptions())).undoGroupId);
     assert.equal(fixture.getNode(holder.id), undefined);
     assert.equal(cutView.apply(cutView.request({ kind: "undo" })).reason, undefined);
-    assert.equal(fixture.getChildren(holder.id).length, 49);
+    assert.equal(fixture.getChildren(holder.id).length, extraInstances + 1);
+    console.log("PASS shared-image Kiwi Cut fits the Copy budget, cancels stale writes and undoes in one step");
+
+    fixture.updateNode(holder.id, { name: "Compressible".repeat(maxBytes) });
+    await controller.copy({ ...sourceOptions, selectionIds: [holder.id] });
+    const overexpanded = written;
+    assert.ok(overexpanded.figmaHtml.length <= maxBytes);
+    await assert.rejects(paste(overexpanded.figmaHtml, shared), { code: "PAYLOAD_TOO_LARGE" });
+    const beforeOversize = cutView.snapshot();
+    for (const action of ["cut", "copy"]) {
+      await assert.rejects(shared[action](cutOptions()), { code: "PAYLOAD_TOO_LARGE" });
+      assert.equal(written, overexpanded);
+      assert.deepEqual(cutView.snapshot(), beforeOversize);
+      assert.equal(fixture.getChildren(holder.id).length, extraInstances + 1);
+    }
+    console.log("PASS overexpanded Kiwi is rejected by Copy, Cut and Paste without changing clipboard or source");
   } finally {
     shared.dispose();
     cutSession.close();
   }
-  console.log("PASS shared-image Kiwi Cut fits the Copy budget, cancels stale writes and undoes in one step");
 } finally {
   controller.dispose();
   session.close();
