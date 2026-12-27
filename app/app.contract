@@ -791,22 +791,22 @@ component App:
     let enabled = menu == "help" ? enabledHelp : menu == "file" ? enabledFiles : menu == "edit" ? enabledEdits : enabledViews
     if key == "Escape":
       cancelMenu(menu)
+    elif key == "Enter" && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && enabled.includes(id):
+      preventDefault()
+      if !event.repeat:
+        chooseMenuItem(menu, id)
     elif (key == "ArrowUp" || key == "ArrowDown") && enabled.length > 0:
       let count = enabled.length
       let next = (enabled.indexOf(id) + (key == "ArrowUp" ? count - 1 : 1)) % count
       focus(match enabled.at(next) { case some(target) => `command-${target}`, case none => `${menu}-menu` })
       preventDefault()
   action chooseMenuItem(menu: string, id: string):
-    if id == "polygon":
-      hidePopover("edit-actions")
+    hidePopover(`${menu}-actions`)
     if menu == "view" && themeCommands.map(item => item.id).includes(id):
-      hidePopover("view-actions")
       focus("view-menu")
     if helpLinks.includes(id):
-      hidePopover("help-actions")
       focus("help-menu")
     if menu == "file":
-      hidePopover("file-actions")
       focus("file-menu")
       if id == "settings":
         returnToCommands = false
@@ -814,7 +814,6 @@ component App:
     if id == "close-tab":
       drawing-view.closeTab(target="board", fromMenu=true)
     elif id == "help-shortcuts":
-      hidePopover("help-actions")
       focus("help-menu")
       returnToCommands = false
       paletteOpener = "help-menu"
