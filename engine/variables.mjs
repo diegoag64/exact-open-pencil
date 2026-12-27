@@ -1,7 +1,14 @@
 // Mode selection and typed variable values for the document session, with
 // pinned Core's resolution and the reference editor's choice of targets.
-import { isLibraryCollection } from "@open-pencil/scene-graph";
+import { executeAtomicTool } from "@open-pencil/core";
+import { FigmaAPI } from "@open-pencil/core/figma-api";
+import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
+import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
+import { rangePaintBindingRuns } from "../node_modules/@open-pencil/core/dist/text/character/bindings.js";
+import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
+import { isLibraryCollection, TEXT_BINDABLE_FIELDS } from "@open-pencil/scene-graph";
 import { TEXT_SHAPING_FIELDS } from "@open-pencil/scene-graph/fields";
+import { TEXT_PARAGRAPH_SPACING_FIELDS } from "@open-pencil/scene-graph/text";
 import {
   easingSchema, effectBindableProperties, effectBindingTarget,
   effectBindingVariableType, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
@@ -142,22 +149,126 @@ function bindingTypes(node, field) {
 
 // Refuses what Core would throw on. A field lets go of its variable even after
 // the variable, or the paint it colored, is gone.
-export function bindingError(graph, page, { id, field, variableId }) {
+const hasRange = ({ start, end }) => start !== undefined || end !== undefined;
+export const textBindingType = field => TEXT_BINDABLE_FIELDS.includes(field)
+  ? (field === "fontFamily" || field === "fontStyle" ? "STRING" : "FLOAT") : undefined;
+const rangeFill = field => {
+  const paint = paintBindingTarget(field);
+  return paint?.list === "fills" && field === `fills/${paint.index}/color` ? paint.index : undefined;
+};
+const boundInRange = (node, style, field) => style.boundVariables[field] ??
+  (rangeFill(field) !== undefined && style.fills === node.fills ? node.boundVariables[field] : undefined);
+
+export function bindingVariableError(graph, variableId, types) {
+  const variable = graph.getLiveVariables().find(candidate => candidate.id === variableId);
+  if (!variable) return "unknown-variable";
+  return types.includes(variable.type) ? null : "type";
+}
+
+export function bindingError(graph, page, intent) {
+  const { id, field, variableId, start, end } = intent;
   if (!onPage(graph, page, id)) return "unknown-layer";
-  if (typeof field !== "string") return "unknown-field";
   const node = graph.getNode(id);
+  if (hasRange(intent)) {
+    if (node.type !== "TEXT" || !Number.isInteger(start) || !Number.isInteger(end) ||
+        start < 0 || start >= end || end > node.text.length) return "invalid";
+    if (typeof field !== "string") return "unknown-field";
+    const type = textBindingType(field);
+    const color = rangeFill(field) !== undefined;
+    if (!type && !color) return "unknown-field";
+    if (variableId === null) return null;
+    if (node.textPathData && type) return "invalid";
+    const error = bindingVariableError(graph, variableId, [type ?? "COLOR"]);
+    if (error) return error;
+    if (TEXT_PARAGRAPH_SPACING_FIELDS.includes(field) &&
+        Number.isFinite(graph.resolveNumberVariableForNode(id, variableId)) &&
+        collectNodeFontFaceRefs(node).some(face => !fontManager.isStyleLoaded(face.family, face.style)))
+      return "unloaded-font";
+    return null;
+  }
+  if (typeof field !== "string") return "unknown-field";
   if (variableId === null && Object.hasOwn(node.boundVariables, field)) return null;
   const types = bindingTypes(node, field);
   if (!types) return "unknown-field";
   if (variableId === null) return null;
   // Core's binding drops the path and its glyphs when it reshapes path text.
   if (node.textPathData && TEXT_SHAPING_FIELDS.includes(field)) return "invalid";
-  const variable = graph.getLiveVariables().find(candidate => candidate.id === variableId);
-  if (!variable) return "unknown-variable";
-  return types.includes(variable.type) ? null : "type";
+  return bindingVariableError(graph, variableId, types);
 }
 
-export function setBinding(editor, { id, field, variableId }) {
+export function writeProperties(editor, page, name, write, prepareStep = () => {}) {
+  const figma = new FigmaAPI(editor.graph);
+  figma.currentPage = figma.getNodeById(page);
+  const batched = {
+    graph: editor.graph, state: editor.state, runLayoutForNode: editor.runLayoutForNode,
+    requestRender: editor.requestRender, pushUndoStep: step => {
+      prepareStep(step);
+      editor.undo.push(step);
+    },
+  };
+  executeAtomicTool(batched, figma, {
+    name, execution: { kind: "sync", mutation: "properties" }, execute: () => write(figma),
+  }, {});
+}
+
+function rangeFillRuns(graph, node, { start, end, field, variableId }, index) {
+  let styleRuns = rangePaintBindingRuns(graph, node, start, end, index, variableId);
+  if (variableId !== null) return styleRuns;
+  const styles = characterStyles(node, start, end);
+  for (let next = 0; next < styles.length;) {
+    const offset = next++;
+    const style = styles[offset];
+    while (next < styles.length && styles[next].fills === style.fills &&
+           styles[next].boundVariables === style.boundVariables) next++;
+    if (style.fills[index] || !boundInRange(node, style, field)) continue;
+    styleRuns = styleRunsWithPatch({ ...node, styleRuns }, start + offset, start + next, {
+      fills: style.fills, boundVariables: omit(style.boundVariables, [field]),
+    });
+  }
+  return styleRuns;
+}
+
+function keepPathInStep(step, id, path) {
+  for (const change of step.changes) {
+    if (change.kind !== "document") continue;
+    const fields = change.change.updated.find(update => update.id === id)?.fields;
+    if (!fields) continue;
+    // Restoring style runs invalidates the baked path unless the restore supplies its geometry.
+    for (const side of [fields.before, fields.after]) Object.assign(side, path);
+  }
+}
+
+export function setBinding(editor, history, page, intent) {
+  const { id, field, variableId, start, end } = intent;
+  if (hasRange(intent)) {
+    const { graph } = editor;
+    const node = graph.getNode(id);
+    const index = rangeFill(field);
+    const label = variableId === null ? "Unbind variable" : "Bind variable";
+    if (index !== undefined && !node.textPathData) {
+      editor.updateNodeWithUndo(id, { styleRuns: rangeFillRuns(graph, node, intent, index) }, label);
+      return;
+    }
+    history.runBatch(label, () => writeProperties(editor, page, "text range binding", figma => {
+      if (node.textPathData) {
+        const styleRuns = index !== undefined ? rangeFillRuns(graph, node, intent, index)
+          : rangeBindingChanges(graph, node, start, end, field, null).styleRuns;
+        graph.updateNode(id, { styleRuns, textPathData: node.textPathData,
+          derivedTextGlyphs: node.derivedTextGlyphs, derivedLayout: node.derivedLayout });
+        return;
+      }
+      const text = figma.getNodeById(id);
+      const otherFace = field === "fontStyle" ? "fontWeight" : field === "fontWeight" ? "fontStyle" : null;
+      if (otherFace && variableId !== null && characterStyles(node, start, end).some(style => style.boundVariables[otherFace]))
+        text.setRangeBoundVariable(start, end, otherFace, null);
+      text.setRangeBoundVariable(start, end, field, variableId === null ? null : { id: variableId });
+    }, step => {
+      if (node.textPathData) keepPathInStep(step, id, {
+        textPathData: node.textPathData, derivedTextGlyphs: node.derivedTextGlyphs, derivedLayout: node.derivedLayout,
+      });
+    }));
+    return;
+  }
   if (variableId === null) editor.unbindVariable(id, field);
   else editor.bindVariable(id, field, variableId);
 }
@@ -216,8 +327,15 @@ export function editCollection(editor, { kind, collectionId, modeId, name }) {
 export function unchangedVariable(graph, intent) {
   if (intent.kind === "variableMode")
     return (graph.getNode(intent.id).variableModes[intent.collectionId] ?? null) === intent.modeId;
-  if (intent.kind === "variableBinding")
-    return intent.variableId === null && !Object.hasOwn(graph.getNode(intent.id).boundVariables, intent.field);
+  if (intent.kind === "variableBinding") {
+    const { id, start, end, field, variableId } = intent;
+    const node = graph.getNode(id);
+    if (!hasRange(intent)) return variableId === null && !Object.hasOwn(node.boundVariables, field);
+    if (variableId === null)
+      return !characterStyles(node, start, end).some(style => boundInRange(node, style, field));
+    const index = rangeFill(field);
+    return index !== undefined && !characterStyles(node, start, end).some(style => style.fills[index]);
+  }
   if (collectionEdits.has(intent.kind)) {
     const collection = graph.variableCollections.get(intent.collectionId);
     if (intent.kind === "variableCollectionRename") return collection.name === intent.name.trim();

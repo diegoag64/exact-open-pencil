@@ -1,7 +1,10 @@
 // Session variable intents against pinned Core on the reference's own FIG
 // fixtures, through undo, save and reopen.
 import { readFileSync } from "node:fs";
-import { createEditor } from "@open-pencil/core";
+import { createEditor, executeAtomicTool } from "@open-pencil/core";
+import { FigmaAPI } from "@open-pencil/core/figma-api";
+import { fontManager } from "@open-pencil/core/text";
+import { characterStyles } from "../../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { openArchive } from "../../engine/archive.mjs";
 import { bindDocument } from "../../engine/session.mjs";
@@ -259,6 +262,114 @@ await run("variable-override-precedence", () => {}, ({ graph, view, both }) => {
   linked(await loadAll(undone), 1);
   for (const item of [session, port, reopened, updated, undone]) item.close();
   console.log("styles", JSON.stringify({ updatedOnUnopenedPage: true }));
+}
+
+// Independent plugin edits and archive round trips for a range and its shared style.
+{
+  const name = "Text binding witness";
+  const seed = await open("gold-preview");
+  let port, reference;
+  function setup(graph) {
+    const [page] = graph.getPages();
+    const figma = new FigmaAPI(graph);
+    figma.currentPage = figma.getNodeById(page.id);
+    graph.addCollection({ id: "900:1", name, defaultModeId: "900:2",
+      modes: [{ modeId: "900:2", name: "Day" }, { modeId: "900:3", name: "Night" }], variableIds: [] });
+    graph.addVariable({ id: "900:4", name: "Type size", type: "FLOAT", collectionId: "900:1",
+      valuesByMode: { "900:2": 24, "900:3": 32 }, description: "", hiddenFromPublishing: false });
+    const make = (suffix, extra) => graph.createNode("TEXT", page.id, {
+      name: name + suffix, text: "abc def", fontFamily: "Inter", fontSize: 14, textAutoResize: "NONE", ...extra,
+    });
+    const layer = make(" layer", { variableModes: { "900:1": "900:3" } }), range = make(" range");
+    const later = graph.addPage(name + " page");
+    const far = graph.createNode("TEXT", later.id, {
+      name: name + " far", text: "far", fontFamily: "Inter", fontSize: 14, textAutoResize: "NONE",
+    });
+    const style = figma.createTextStyle();
+    style.name = name;
+    style.fontSize = 14;
+    figma.getNodeById(layer.id).textStyleId = style.id;
+    figma.getNodeById(range.id).setRangeTextStyleId(0, 3, style.id);
+    figma.getNodeById(far.id).textStyleId = style.id;
+  }
+  const named = (graph, suffix) => [...graph.getAllNodes()].find(node => node.name === name + suffix);
+  function target(graph) {
+    const figma = new FigmaAPI(graph);
+    figma.currentPage = figma.getNodeById(graph.getPages()[0].id);
+    const range = named(graph, " range");
+    return { range, style: figma.getStyleById(named(graph, "").source.id), figma };
+  }
+  const isLoaded = fontManager.isStyleLoaded;
+  fontManager.isStyleLoaded = family => family === "Inter";
+  try {
+    setup(seed.graph);
+    const { data } = await seed.save();
+    port = await openArchive(data);
+    reference = await openArchive(data);
+    const late = port.graph.getPages().find(page => page.name === name + " page").id;
+    equal(port.pending(late), true, "text style user initially unopened");
+    for (const page of reference.graph.getPages()) await reference.load(page.id);
+    const exact = target(port.graph), source = target(reference.graph);
+    const editor = createEditor({ graph: reference.graph });
+    const session = bindDocument(name, port.graph), view = session.attach("writer");
+    const state = (graph) => {
+      const [style, layer, range, far] = ["", " layer", " range", " far"].map(suffix => named(graph, suffix));
+      return {
+        style: [style.fontSize, style.boundVariables.fontSize ?? null],
+        layer: [layer.fontSize, layer.textStyleId === style.source.id],
+        far: far && [far.fontSize, far.textStyleId === style.source.id],
+        range: [0, 4, 6].map(i => {
+          const [current] = characterStyles(range, i, i + 1);
+          return [current.fontSize, current.textStyleId === style.source.id, current.boundVariables?.fontSize ?? null];
+        }),
+      };
+    };
+    const both = (intent, execute) => {
+      send(view, intent);
+      measured(() => executeAtomicTool(editor, source.figma, {
+        name, execution: { kind: "sync", mutation: "properties" }, execute,
+      }, {}));
+      const actual = state(port.graph), expected = state(reference.graph);
+      equal(actual.far ? actual : { ...actual, far: undefined },
+        actual.far ? expected : { ...expected, far: undefined }, intent.kind);
+    };
+    const original = state(reference.graph);
+    const variable = { id: "900:4" };
+    both({ kind: "variableBinding", id: exact.range.id, start: 4, end: 6, field: "fontSize", variableId: variable.id },
+      () => source.figma.getNodeById(source.range.id).setRangeBoundVariable(4, 6, "fontSize", variable));
+    both({ kind: "styleBinding", styleId: exact.style.id, field: "fontSize", variableId: variable.id },
+      () => source.style.setBoundVariable("fontSize", variable));
+    const bound = state(port.graph);
+    equal(bound, {
+      style: [24, "900:4"], layer: [32, true],
+      far: [24, true],
+      range: [[24, true, null], [24, false, "900:4"], [14, false, null]],
+    }, "edited witnesses");
+    const roundTrip = async expected => {
+      const saved = [];
+      for (const archive of [port, reference]) {
+        const reopened = await openArchive((await archive.save()).data);
+        await reopened.load(late);
+        saved.push(state(reopened.graph));
+        reopened.close();
+      }
+      equal(saved, [expected, expected], "reopened like Core");
+    };
+    await roundTrip(bound);
+    for (let i = 0; i < 2; i++) {
+      send(view, { kind: "undo" });
+      measured(() => editor.undo.undo());
+      equal(state(port.graph), state(reference.graph), "undo like Core");
+    }
+    await roundTrip(original);
+    session.close();
+    console.log("text bindings", JSON.stringify({ bound, undoEdits: 2, reopenedLikeCore: true }));
+  } finally {
+    fontManager.isStyleLoaded = isLoaded;
+    seed.close();
+    port?.close();
+    reference?.close();
+  }
 }
 
 // A deleted collection keeps its variables and aliases; nothing flattens them.
