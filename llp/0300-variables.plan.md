@@ -2,8 +2,8 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/variables.mjs`, `engine/session.mjs`, `tools/session.py`, `tools/session/suite.mjs`, `tools/session/variables.mjs`
-**Source:** `packages/scene-graph/src/variables`, `packages/core/src/editor/variables`, `packages/core/src/editor/design-tokens.ts`, `packages/fig/tests/crate/variables.test.ts`, `tests/e2e/variables`
+**Governs:** `engine/variables.mjs`, `engine/styles.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `tools/session.py`, `tools/session/suite.mjs`, `tools/session/variables.mjs`, `tools/variable-resolvers.py`, `tools/session/resolvers.mjs`, `tools/variable-worker.py`, `tools/session/variable-worker.mjs`, `tools/session/worker-reference.mjs`, `tools/design-tokens.py`, `tools/session/design-tokens.mjs`
+**Source:** `packages/scene-graph/src/variables`, `packages/scene-graph/crate/src/variables`, `packages/core/src/editor/variables`, `packages/core/src/editor/design-tokens.ts`, `packages/fig/tests/crate/variables.test.ts`, `tests/e2e/variables`
 **Related:** LLP 0200, LLP 0207
 
 ## Properties
@@ -23,8 +23,28 @@
 
 ## Proof
 
-The first slice of step 1 adds mode selection and typed variable values to the document session. `python3 tools/session.py` runs its cases in Bun and Chromium and compares both step 3 fixtures with pinned Core in Bun. See [the measurements](../evidence/0300.md). No property is measured yet.
+`python3 tools/parity/scratch.py run python3 tools/session.py` checks session variable edits against pinned Core in Bun and Chromium and compares the FIG fixtures in Bun. See [the measurements](../evidence/0300.md). The full property remains unmeasured.
 
-Done in step 1: inherited mode selection, typed values, aliases, composed colors, formulas, easing and timing values, and unresolved diagnostics, as session commands.
+Done in step 1: collection and mode editing, inherited mode selection, typed values, aliases, composed colors, formulas, easing and timing values, unresolved diagnostics, layer variable binding and unbinding, and shared styles (create, apply, update and detach), as session commands.
 
-Next open step, still in step 1: collection and mode editing. Binding controls, shared styles and the TS and Rust comparison follow. No interface or host sends the new commands, and the session delta does not report paint changes. Step 2 must install the text measurer for them in the FIG worker.
+Step 5 adds variable binding and unbinding on selected characters and text styles as session commands. The 93-case session suite, FIG save/reopen and undo comparison, and [two-mode export](../evidence/0300.md#selected-character-and-text-style-bindings) verify the new boundary.
+
+Step 6 compares the session's strict TypeScript results and the TypeScript canvas resolver with pinned Rust for each imported variable and mode in both fixtures and a synthetic FIG. Run `python3 tools/parity/scratch.py run python3 tools/variable-resolvers.py`; see [the comparison and control](../evidence/0300.md#typescript-and-rust-variable-resolvers). This is a read-only comparison, not a change to the runtime resolver.
+
+Step 7 installs Core's renderer measurer for variable and style edits and their history in the FIG worker. A synthetic FIG's text and enclosing frame match pinned Core's geometry and rasters through apply, undo and redo. Run `python3 tools/parity/scratch.py run python3 tools/variable-worker.py`; see [the comparison and controls](../evidence/0300.md#variable-and-style-reflow-in-the-fig-worker).
+
+Step 8 refuses variable value and mode edits that would erase baked path lettering, including on previously unopened FIG pages. Other value and mode edits still apply. Run `python3 tools/parity/scratch.py run python3 tools/session.py`; see [the comparison and controls](../evidence/0300.md#variable-edits-on-path-text).
+
+Step 9 matches pinned Core for DTCG export and import (including alias identity, one-step undo/redo and FIG reopen), CSS and Tailwind export, and variable import from HTML and CSS. The comparison uses a Light/Dark collection and an alias that changes a bound fill by mode. Run `python3 tools/parity/scratch.py run python3 tools/design-tokens.py`; see [the comparison and controls](../evidence/0300.md#design-token-and-css-import-and-export).
+
+Step 10 preserves layer bindings, explicit modes and variable identity on FIG clipboard copy and paste. Cross-document paste reuses keyed resources as pinned Core does. Cycles and missing aliases stay diagnosable, and deleted collections stay linked through FIG reopen. Run `python3 tools/parity/scratch.py run python3 tools/transfer.py`; see [the comparison and controls](../evidence/0300.md#variable-identity-through-fig-clipboard-and-reopen).
+
+Step 11 adds an explicit variable mode control for a selected layer in the web Design inspector. The FIG worker probe checks inherited and explicit modes, alias-bound fill pixels, refusal, undo and FIG reopen. Run `python3 tools/parity/scratch.py run python3 tools/variable-worker.py --modes`; see [the measurements](../evidence/0300.md#selected-layer-variable-modes-in-the-web-workspace).
+
+Step 12 adds selected-layer variable binding controls in the web Design inspector, projecting applicable fields, type-compatible live variables and stale bindings from `engine/fig-document.mjs` and sending `variableBinding` intents. The FIG worker probe checks unknown-variable and type-mismatch refusals, fill and width bindings, RGBA pixels, geometry, unbind, undo, FIG reopen, mode-dependent re-resolution and clearing a deleted-variable binding. Run `python3 tools/parity/scratch.py run python3 tools/variable-worker.py --bindings`; see [the measurements](../evidence/0300.md#selected-layer-variable-bindings-in-the-web-workspace).
+
+Step 13 adds variable value editing to the web Design inspector for the variables a selected layer's fields are bound to, and the variables their values refer to, with one input per mode. Edits are `variableValue` intents. Alias and formula values are shown, not rewritten, and library variables are read-only. A browser probe drives the workspace through alias propagation, refusal, undo, redo and save and reopen. Run `python3 tools/parity/scratch.py run python3 tools/variable-worker.py --values`; see [the measurements](../evidence/0300.md#variable-value-editing-in-the-web-workspace).
+
+Next open step, in implementation item 2: connect shared style controls in the workspace to the existing session commands and measure resulting layer and style changes through undo and reopen. The workspace also cannot yet retarget or detach an alias, edit a formula, or edit a variable that the selected layer does not reach.
+
+Removing a style and applying a style to selected characters have no session command. As in Core, every style in a file counts as local, so a library copy is not refused. Style updates check for path text on materialized pages; text-style binding also checks previously unopened pages. Styles refuse shader paints and effects, except applying a file's Figma shader: Core takes none into a style from a layer, and applying copies no preset. Applying or detaching a style follows the reference picker: a layer keeps its own variable bindings and does not take the style's, although updating the style then binds its users as the plugin API does. The web workspace sends layer mode, variable binding and literal variable value edits, text style commands need their faces loaded first, and the session delta does not report paint changes. A saved file gives a new style a different ID, so a host must read style IDs again after reopening.

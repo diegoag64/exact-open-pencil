@@ -284,6 +284,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitRectangleLabel(rectangle)
     try? emitPolygonLabel(polygon)
     try? emitStarLabel(star)
+    if let labels = module.forProperty("vectorLabels")?.forProperty(code), labels.isString {
+      try? emitVectorLabels(labels.toString())
+    }
     try? emitUndoLabel(undo)
     try? emitRedoLabel(redo)
     try? emitSelectLabels("\(selectAll)|\(selectInverse)")
@@ -316,6 +319,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.motionChanged = { [weak self] value in try? self?.emitMotion(value) }
     NotificationCenter.default.addObserver(self, selector: #selector(refreshCache), name: FontStore.changed, object: nil)
     board.onlineFontsChanged = { [weak self] value in try? self?.emitOnlineFonts(value) }
+    board.onAutomationConsent = { [weak self] value in try? self?.emitAutomationConsent(value) }
     board.mirrorChanged = { [weak self] value in try? self?.emitMirror(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
     board.focusToolbar = { [weak self] id in try? self?.emitToolbarFocus(id) }
@@ -328,6 +332,14 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.canvasAids = { [weak self] value in try? self?.emitCanvasAids(value) }
     board.runShortcut = { [weak self] id in try? self?.emitShortcut(id) }
     board.minimapChanged = { [weak self] shown in try? self?.emitMinimapShown(shown) }
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    var report = URLComponents()
+    report.queryItems = [
+      URLQueryItem(name: "platform", value: "Not sure"),
+      URLQueryItem(name: "version", value: version.map { "\($0) (Exact port)" } ?? "Exact port"),
+      URLQueryItem(name: "logs", value: "Host: desktop app\nOS: macos \(ProcessInfo.processInfo.operatingSystemVersionString)")
+    ]
+    if let query = report.percentEncodedQuery { try? emitReportContext("&" + query) }
     board.startRecents()
     board.picker = { [weak self] id, focusTab in
       try? self?.emitPicker(id)
@@ -408,7 +420,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     // History can interleave with more formatting before layout replies.
     if case .undo = command, board.queueLabelHistory("undo") { return }
     if case .redo = command, board.queueLabelHistory("redo") { return }
-    board.afterInspector { [weak board] in
+    let closingTab: Bool
+    if case .closeTab = command { closingTab = true } else { closingTab = false }
+    board.afterInspector(interruptingTransfer: closingTab) { [weak board] in
       guard let board else { return }
       switch command {
       case .toggleMinimap:
@@ -425,6 +439,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         }
       case .closeInactive(let key): board.closeInactive(key)
       case .resolveClose(let choice): board.resolveClose(choice)
+      case .resolveAutomationConsent(let choice): board.resolveAutomationConsent(choice)
       case .tour: board.tour()
       case .nextChapter: board.chapter(forward: true)
       case .previousChapter: board.chapter(forward: false)
@@ -448,6 +463,16 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .rectangle: board.insert()
       case .polygon: board.armPolygon()
       case .star: board.armStar()
+      case .pen: board.armVector(.pen)
+      case .pencil: board.armVector(.pencil)
+      case .booleanUnion: board.vectorBoolean("UNION")
+      case .booleanSubtract: board.vectorBoolean("SUBTRACT")
+      case .booleanIntersect: board.vectorBoolean("INTERSECT")
+      case .booleanExclude: board.vectorBoolean("EXCLUDE")
+      case .flatten: board.vectorCommand("flatten")
+      case .swapStrokeEndpoints: board.vectorCommand("swapStrokeEndpoints")
+      case .reverseOpenPath: board.vectorCommand("reverseOpenPath")
+      case .componentCreate, .componentSetCreate, .instanceCreate, .instanceReset, .instanceDetach: break
       case .undo(let fromPalette): board.history("undo", fromPalette: fromPalette)
       case .redo(let fromPalette): board.history("redo", fromPalette: fromPalette)
       case .saveCopy: board.saveCopy()

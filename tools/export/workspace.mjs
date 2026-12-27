@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname, join } from "node:path";
+import { unzipSync } from "fflate";
+import { chromium, expect } from "@playwright/test";
+import { readPDF } from "./pdf.mjs";
+
+const [work, visual] = process.argv.slice(2);
+const html = `<!doctype html><html lang="en"><body style="margin:0;height:100vh">
+<script type="module">
+  import { roster } from "/web/index.mjs";
+  window.workspace = new roster["drawing-view"].view({ element: document.body, events: { emit() {} } });
+  workspace.publishLanguage("en");
+</script></body></html>`;
+const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
+  ".ttf": "font/ttf", ".woff2": "font/woff2", ".fig": "application/octet-stream" };
+const server = createServer(async ({ url }, res) => {
+  if (url === "/") return res.setHeader("content-type", "text/html").end(html);
+  const path = url === "/workspace.fig" ? join(work, url)
+    : /^\/web\/[\w.-]+$/.test(url) ? join(work, url)
+      : /^\/engine\/[\w.-]+$/.test(url) ? join(work, "assets", url.slice("/engine/".length)) : null;
+  try {
+    if (!path || !mime[extname(path)]) throw Error("Unknown asset");
+    const bytes = await readFile(path);
+    res.setHeader("content-type", mime[extname(path)]).end(bytes);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+const browser = await chromium.launch({ downloadsPath: join(work, "downloads") });
+try {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 960, height: 600 } });
+  await page.context().route("**/*", route =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await page.goto(origin);
+  await page.waitForFunction(() => !!window.workspace);
+  await page.evaluate(async () => {
+    const data = await (await fetch("/workspace.fig")).arrayBuffer();
+    await workspace.open(new File([data], "Workspace.fig"));
+  });
+  const panel = page.locator(".asset-export");
+  const add = panel.getByRole("button", { name: "Add export" });
+  const format = panel.getByRole("combobox", { name: "Export format" });
+  const scale = panel.getByRole("spinbutton", { name: "Export scale" });
+  const download = panel.getByRole("button", { name: "Export", exact: true });
+  const save = async () => {
+    const [saved] = await Promise.all([page.waitForEvent("download"), download.click()]);
+    return [saved.suggestedFilename(), await readFile(await saved.path())];
+  };
+  await expect(panel).toBeVisible();
+  await expect(format).toHaveCount(0);
+  await add.click();
+  await expect(format).toHaveValue("png");
+  await scale.fill("2");
+  await scale.press("Tab");
+  await expect(scale).toHaveValue("2");
+  await format.selectOption("svg");
+  await expect(download).toBeEnabled();
+  await format.selectOption("pdf");
+  await expect(download).toBeEnabled();
+  const [pageName, pagePDF] = await save();
+  assert.match(pageName, /\.pdf$/);
+  const { pages: pageSheets, objects: pageObjects } = readPDF(pagePDF);
+  assert.equal(pageSheets.length, 1);
+  assert.deepEqual(pageSheets[0].box.slice(0, 3), [0, 0, 160]);
+  assert.match(pageSheets[0].content, /\bBT\b[\s\S]*\bT[Jj]\b/, "downloaded page PDF must draw the saved text");
+  assert.match(pageObjects, /\/FontFile2\b/);
+  await format.selectOption("svg");
+  const layer = page.locator(".layers button").filter({ hasText: "Export card" });
+  await layer.click();
+  await expect(format).toHaveCount(0);
+  await add.click();
+  await format.selectOption("svg");
+  const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
+  assert.equal(file.suggestedFilename(), "Export card.svg");
+  assert.match(await readFile(await file.path(), "utf8"), /<svg[^>]+viewBox="0 0 160 96"/);
+  await expect(page.locator(".inspector output")).toContainText("Export card.svg — Unsupported effects: Export card");
+  const pngSize = bytes => {
+    assert.equal(bytes.toString("latin1", 1, 4), "PNG");
+    return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+  };
+  await format.selectOption("png");
+  await scale.fill("2");
+  await scale.press("Tab");
+  await expect(scale).toHaveValue("2");
+  const [pngName, png] = await save();
+  assert.deepEqual([pngName, ...pngSize(png)], ["Export card@2x.png", 320, 192]);
+  await add.click();
+  await format.nth(1).selectOption("svg");
+  await expect(format.nth(1)).toHaveValue("svg");
+  const [zipName, zip] = await save();
+  assert.equal(zipName, "Export card.zip");
+  const entries = unzipSync(zip);
+  assert.deepEqual(Object.keys(entries), ["Export card@2x.png", "Export card.svg"]);
+  assert.deepEqual(pngSize(Buffer.from(entries["Export card@2x.png"])), [320, 192]);
+  await expect(page.locator(".inspector output")).toContainText("Export card.svg — Unsupported effects: Export card");
+  await page.evaluate(() => workspace.apply({ kind: "select",
+    ids: ["Export card", "Export label"].map(name => workspace.state.rows.find(row => row.name === name).id) }));
+  await expect(page.locator(".asset-export .run-export")).toBeEnabled();
+  const documentState = () => page.evaluate(() => [workspace.state.revision, workspace.state.dirty, workspace.state.undo]);
+  const unexported = await documentState();
+  const [allName, all] = await save();
+  assert.equal(allName, "export.zip");
+  const layers = unzipSync(all);
+  assert.deepEqual(Object.keys(layers),
+    ["Export card@2x.png", "Export card.svg", "Export label@2x.png", "Export label.svg"]);
+  const ink = await page.evaluate(async data => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(data)], { type: "image/png" }));
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+    context.drawImage(bitmap, 0, 0);
+    return context.getImageData(0, 0, bitmap.width, bitmap.height).data.filter((value, i) => i % 4 === 3 && value > 200).length;
+  }, [...layers["Export label@2x.png"]]);
+  assert(ink > 500, `worker PNG must draw text, found ${ink} opaque pixels`);
+  await page.evaluate(() => workspace.apply({ kind: "select", ids: [] }));
+  assert.deepEqual(await documentState(), unexported, "export must not edit the document");
+  await layer.click();
+  await expect(format).toHaveCount(2);
+  const remove = panel.getByRole("button", { name: "Remove export" });
+  for (const [index, type] of ["pdf", "jpg", "webp"].entries()) {
+    await add.click();
+    await format.nth(index + 2).selectOption(type);
+    if (type !== "pdf") {
+      await scale.last().fill("1");
+      await scale.last().press("Tab");
+      await expect(scale.last()).toHaveValue("1");
+    }
+  }
+  const beforeMixed = await documentState();
+  const [mixedName, mixed] = await save();
+  assert.equal(mixedName, "Export card.zip");
+  const mixedEntries = unzipSync(mixed);
+  assert.deepEqual(Object.keys(mixedEntries), [
+    "Export card@2x.png", "Export card.svg", "Export card.pdf", "Export card@1x.jpg", "Export card@1x.webp",
+  ]);
+  const checkPDF = bytes => {
+    const pdf = readPDF(bytes);
+    assert.deepEqual(pdf.pages.map(({ box }) => box), [[0, 0, 160, 96]]);
+    assert.match(pdf.pages[0].content, /\bre\s+f\b/, "PDF must draw the card");
+  };
+  checkPDF(mixedEntries["Export card.pdf"]);
+  assert.deepEqual(await documentState(), beforeMixed, "mixed PDF export must not edit the document");
+  await expect(page.locator(".inspector output")).toContainText("Export card.svg — Unsupported effects: Export card");
+  await format.nth(4).selectOption("pptx");
+  await expect(download).toBeDisabled();
+  for (const index of [4, 3, 2, 1]) await remove.nth(index).click();
+  await expect(format).toHaveCount(1);
+  await format.selectOption("pdf");
+  await expect(scale).toHaveCount(0);
+  await expect(download).toBeEnabled();
+  const [pdfName, pdf] = await save();
+  assert.equal(pdfName, "Export card.pdf");
+  checkPDF(pdf);
+  if (visual) {
+    await page.screenshot({ path: visual });
+    console.log("PASS captured the workspace PDF setting and Export button in headless Chromium");
+  }
+  console.log("PASS workspace direct PDF and mixed PDF/PNG/JPEG/WebP/SVG ZIP; unsupported rows stay disabled");
+  await format.selectOption("svg");
+  await panel.getByRole("button", { name: "Remove export" }).click();
+  await expect(format).toHaveCount(0);
+  await page.evaluate(() => workspace.apply({ kind: "undo" }));
+  await expect(format).toHaveValue("svg");
+  await page.evaluate(async () => {
+    const { data } = await workspace.ask(workspace.worker, { op: "snapshot" });
+    await workspace.open(new File([data], "Reopened.fig"));
+  });
+  await expect(format).toHaveValue("svg"); // Page.
+  await panel.getByRole("button", { name: "Remove export" }).click();
+  await expect(format).toHaveCount(0);
+  await page.evaluate(async () => {
+    const { data } = await workspace.ask(workspace.worker, { op: "snapshot" });
+    await workspace.open(new File([data], "Removed.fig"));
+  });
+  await expect(format).toHaveCount(0);
+  await layer.click();
+  await expect(format).toHaveValue("svg"); // Layer.
+  console.log("PASS workspace added, updated, downloaded SVG, PNG and multi-layer ZIPs, warned, removed, undid, and reopened page and layer settings");
+} finally {
+  await browser.close();
+  server.close();
+}

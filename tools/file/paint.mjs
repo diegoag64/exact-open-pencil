@@ -39,6 +39,58 @@ const undoCard = effectUndo.createNode("RECTANGLE", effectUndo.getPages()[0].id,
 });
 await Bun.write(path + "-effect-undo.fig", (await figFormat.writeDocument(effectUndo)).data);
 
+const fillUndo = new SceneGraph();
+fillUndo.createNode("RECTANGLE", fillUndo.getPages()[0].id, {
+  name: "Fill card", x: 80, y: 80, width: 120, height: 80,
+  fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }],
+});
+await Bun.write(path + "-fill-undo.fig", (await figFormat.writeDocument(fillUndo)).data);
+
+const presetRedraw = new SceneGraph();
+const redrawCard = presetRedraw.createNode("FRAME", presetRedraw.getPages()[0].id, {
+  name: "Redraw card", x: 80, y: 80, width: 120, height: 80,
+  layoutMode: "VERTICAL", primaryAxisSizing: "HUG", counterAxisSizing: "FIXED",
+  paddingTop: 20, paddingBottom: 20,
+  fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }],
+});
+presetRedraw.createNode("RECTANGLE", redrawCard.id, { width: 40, height: 40, fills: [] });
+await Bun.write(path + "-preset-redraw.fig", (await figFormat.writeDocument(presetRedraw)).data);
+
+const multiFill = new SceneGraph();
+for (const [x, width, height, r, b] of [[80, 120, 80, 1, 0], [224, 96, 64, 0, 1]]) {
+  multiFill.createNode("RECTANGLE", multiFill.getPages()[0].id, {
+    x, y: 80, width, height,
+    fills: [{ type: "SOLID", color: { r, g: 0, b, a: 1 }, opacity: 1, visible: true }],
+  });
+}
+await Bun.write(path + "-multi-fill.fig", (await figFormat.writeDocument(multiFill)).data);
+
+const strokeWeight = new SceneGraph();
+strokeWeight.createNode("RECTANGLE", strokeWeight.getPages()[0].id, {
+  name: "Stroke card", x: 80, y: 80, width: 120, height: 80,
+  fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }],
+  strokes: [{ type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 },
+    opacity: 1, visible: true, weight: 3, align: "CENTER" }],
+});
+await Bun.write(path + "-stroke-weight.fig", (await figFormat.writeDocument(strokeWeight)).data);
+
+const previousPaint = new SceneGraph();
+const priorRed = { r: 1, g: 0, b: 0, a: 1 };
+const priorBlue = { r: 0, g: 0, b: 1, a: 1 };
+const priorGreen = { r: 0, g: 1, b: 0, a: 1 };
+const priorFills = [
+  { type: "SOLID", color: priorRed, opacity: 1, visible: true },
+  { type: "GRADIENT_LINEAR", color: priorBlue, opacity: 1, visible: true,
+    gradientStops: [{ position: 0, color: priorBlue }, { position: 1, color: priorGreen }],
+    gradientTransform: { m00: 0, m01: 1, m02: 0, m10: -1, m11: 0, m12: 1 } },
+];
+for (const [index, fill] of priorFills.entries()) {
+  previousPaint.createNode("RECTANGLE", previousPaint.getPages()[0].id, {
+    x: 80 + index * 144, y: 80, width: 120, height: 80, fills: [fill],
+  });
+}
+await Bun.write(path + "-previous-paint.fig", (await figFormat.writeDocument(previousPaint)).data);
+
 // Sample the red layer, overlap, selected right edge and blue layer.
 // Stay clear of selection handles and text.
 const points = [[60, 60], [100, 75], [120, 75], [140, 75], [121, 75], [118, 75], [90, 108]];
@@ -1233,6 +1285,18 @@ for (const filled of [true, false]) {
     await Bun.write(path + "-redraw.fig", (await figFormat.writeDocument(cards)).data);
   }
 }
+
+const copyImage = new SceneGraph(), sourceWave = waveOf();
+const copyBoard = copyImage.createNode("FRAME", copyImage.getPages()[0].id, {
+  width: 120, height: 60, fills: [],
+});
+const sourceCard = copyImage.createNode("FRAME", copyBoard.id, {
+  name: "Original", x: 10, y: 20, width: 40, height: 20, fills: [ink(1, 0, 0)], effects: [sourceWave.effect],
+});
+copyImage.updateNode(sourceCard.id, {
+  pluginData: withShaderPaints(sourceCard, sourceCard.fills, [sourceWave.shader], sourceCard.effects),
+});
+await Bun.write(path + "-copy-image.fig", (await figFormat.writeDocument(copyImage)).data);
 
 // After import this hidden photo and its effect's saved frame share one image.
 const veiled = new SceneGraph(), veil = waveOf();

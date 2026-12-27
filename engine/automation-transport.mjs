@@ -82,7 +82,7 @@ async function handleConsent(request, response, host, boundTarget) {
   return sendJson(response, status, reply);
 }
 
-async function handle(request, response, host, boundTarget) {
+async function handle(request, response, host, boundTarget, pending) {
   if (request.url === "/sessions") return handleSessions(request, response, host, boundTarget);
   if (request.url === "/consent") return handleConsent(request, response, host, boundTarget);
   if (request.url !== "/mcp") return refuse(response, 404, null, -32600, "not_found");
@@ -103,7 +103,8 @@ async function handle(request, response, host, boundTarget) {
     return refuse(response, 400, null, -32700, "invalid_json");
   }
   const id = validId(envelope?.id) ? envelope.id : null;
-  if (!record(envelope) || envelope.jsonrpc !== "2.0" || !validId(envelope.id) ||
+  const cancelling = envelope?.method === "notifications/cancelled" && !Object.hasOwn(envelope, "id");
+  if (!record(envelope) || envelope.jsonrpc !== "2.0" || (!cancelling && !validId(envelope.id)) ||
       typeof envelope.method !== "string" || !envelope.method ||
       (envelope.params !== undefined && !record(envelope.params) && !Array.isArray(envelope.params)))
     return refuse(response, 400, id, -32600, "invalid_request");
@@ -112,29 +113,67 @@ async function handle(request, response, host, boundTarget) {
   const credential = /^Bearer[ \t]+(\S+)$/i.exec(authorization?.trim() ?? "")?.[1] ?? "";
   const docHeader = request.headers["x-openpencil-doc"];
   const incHeader = request.headers["x-openpencil-incarnation"];
+  const requestKey = id => JSON.stringify([origin, credential, docHeader, incHeader, id]);
+  if (cancelling) {
+    const { params } = envelope;
+    if (!record(params) || params.requestId == null || !validId(params.requestId) ||
+        (params.reason !== undefined && typeof params.reason !== "string"))
+      return refuse(response, 400, null, -32602, "invalid_usage");
+    pending.get(requestKey(params.requestId))?.abort();
+    response.writeHead(202).end();
+    return;
+  }
+  if (response.destroyed) return;
+  const key = requestKey(id);
+  if (pending.has(key)) return refuse(response, 400, id, -32600, "invalid_request");
+  const controller = new AbortController();
+  pending.set(key, controller);
+  const onClose = () => {
+    if (!response.writableEnded) controller.abort();
+  };
+  response.once("close", onClose);
+  try {
+    await dispatchMcp(response, host, boundTarget, { origin, credential, docHeader, incHeader },
+      envelope, controller.signal);
+  } finally {
+    pending.delete(key);
+    response.off("close", onClose);
+  }
+}
+
+async function dispatchMcp(response, host, boundTarget, context, { id, method, params }, signal) {
+  const { origin, credential, docHeader, incHeader } = context;
+  const stop = () => {
+    if (!signal.aborted) return false;
+    if (!response.destroyed) response.writeHead(202).end();
+    return true;
+  };
   let target = boundTarget;
   if (docHeader !== undefined || incHeader !== undefined) {
     if (typeof docHeader !== "string" || !docHeader || typeof incHeader !== "string" || !incHeader)
       return refuse(response, 400, id, -32600, "invalid_request");
     if (boundTarget && (docHeader !== boundTarget.docId || incHeader !== boundTarget.incarnation)) {
-      const resolved = await host.resolveTarget("mcp-http", { origin, credential });
+      const resolved = await host.resolveTarget("mcp-http", { origin, credential }, { signal });
+      if (stop()) return;
       return refuse(response, 403, id, -32000, resolved.ok ? "wrong_session" : resolved.error.code);
     }
     target = { docId: docHeader, incarnation: incHeader };
   } else if (!target) {
-    const resolved = await host.resolveTarget("mcp-http", { origin, credential });
+    const resolved = await host.resolveTarget("mcp-http", { origin, credential }, { signal });
+    if (stop()) return;
     if (!resolved.ok) return refuse(response, 403, id, -32000, resolved.error.code);
     target = resolved.result;
   }
 
   const adapter = createMcpAdapter(host, "http", { origin, credential });
-  const { ok, result, error } = await adapter.request(target, envelope.method, envelope.params);
+  const { ok, result, error } = await adapter.request(target, method, params, { signal });
+  if (stop()) return;
   if (ok) return send(response, 200, id, { result });
   const code = error.code;
   if (["wrong_origin", "invalid_credential", "forbidden", "wrong_session"].includes(code))
     return refuse(response, 403, id, -32000, code);
   if (code === "invalid_usage") {
-    const knownMethod = ["tools/list", "tools/call"].includes(envelope.method);
+    const knownMethod = ["tools/list", "tools/call", "roots/list"].includes(method);
     return refuse(response, 200, id, knownMethod ? -32602 : -32601, code);
   }
   return refuse(response, 200, id, -32000, code);
@@ -143,8 +182,9 @@ async function handle(request, response, host, boundTarget) {
 export async function startMcpHttpServer({ host, target, hostname = "127.0.0.1", port = 0 }) {
   if (!["127.0.0.1", "::1"].includes(hostname)) throw new TypeError("MCP requires a loopback address");
   const boundTarget = target === undefined ? null : structuredClone(target);
+  const pending = new Map();
   const server = createServer((request, response) => {
-    handle(request, response, host, boundTarget).catch(() => {
+    handle(request, response, host, boundTarget, pending).catch(() => {
       if (!response.destroyed) refuse(response, 500, null, -32603, "automation_error");
     });
   });
