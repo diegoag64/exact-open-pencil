@@ -37,4 +37,8 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 5 evidence](../evidence/0301.md#step-5-workspace-local-fig-library-discovery-preview-selective-update-and-disconnect) shows that the FIG worker projects linked local libraries, inspects local published `.fig` files to produce change summaries and synced before/after PNG previews, applies selective asset updates and library disconnect with undo/redo and FIG reopen persistence, and wires the Libraries inspector panel in the web workspace.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next: exercise the web workspace Libraries panel and `exact check` on a host with the Exact SDK installed, add local `.fig` library publishing and asset browsing/insertion from the workspace, and verify native workspace parity.
+[Step 6 evidence](../evidence/0301.md#step-6-verify-the-web-workspace-libraries-panel) shows that ordinary Open and Check library file use separate pickers and that Chromium and WebKit accept a selective local FIG library update through the inspector, with undo, redo, disconnect and FIG reopen.
+
+[Step 7 evidence](../evidence/0301.md#step-7-publish-browse-and-insert-local-fig-libraries) verifies the FIG worker publication and insertion flow, including unopened pages, republishing, revision and disconnect refusals, one-step undo and redo, and definition reuse after reopen.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: run the Step 7 workspace authoring probe with the pinned Exact SDK to verify publishing, browsing and insertion in Chromium and WebKit. Native workspace parity remains unverified.

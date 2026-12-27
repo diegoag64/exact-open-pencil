@@ -396,6 +396,21 @@ export const imageCropLabels = {
   "zh-CN": ["裁剪图片", "X (%)", "Y (%)", "宽度 (%)", "高度 (%)", "应用裁剪", "取消", "无法裁剪图片。"],
 };
 
+export const iconLabels = {
+  "en": ["Insert icon", "Search icons", "No icons found.", "Icons could not be loaded.", "The icon could not be inserted."],
+  "ar": ["إدراج أيقونة", "البحث عن أيقونات", "لم يتم العثور على أيقونات.", "تعذّر تحميل الأيقونات.", "تعذّر إدراج الأيقونة."],
+  "de": ["Symbol einfügen", "Symbole suchen", "Keine Symbole gefunden.", "Symbole konnten nicht geladen werden.", "Das Symbol konnte nicht eingefügt werden."],
+  "es": ["Insertar icono", "Buscar iconos", "No se encontraron iconos.", "No se pudieron cargar los iconos.", "No se pudo insertar el icono."],
+  "fr": ["Insérer une icône", "Rechercher des icônes", "Aucune icône trouvée.", "Impossible de charger les icônes.", "Impossible d’insérer l’icône."],
+  "it": ["Inserisci icona", "Cerca icone", "Nessuna icona trovata.", "Impossibile caricare le icone.", "Impossibile inserire l’icona."],
+  "ja": ["アイコンを挿入", "アイコンを検索", "アイコンが見つかりません。", "アイコンを読み込めませんでした。", "アイコンを挿入できませんでした。"],
+  "ko": ["아이콘 삽입", "아이콘 검색", "아이콘을 찾을 수 없습니다.", "아이콘을 불러올 수 없습니다.", "아이콘을 삽입할 수 없습니다."],
+  "pl": ["Wstaw ikonę", "Szukaj ikon", "Nie znaleziono ikon.", "Nie udało się wczytać ikon.", "Nie udało się wstawić ikony."],
+  "pt-BR": ["Inserir ícone", "Pesquisar ícones", "Nenhum ícone encontrado.", "Não foi possível carregar os ícones.", "Não foi possível inserir o ícone."],
+  "ru": ["Вставить значок", "Поиск значков", "Значки не найдены.", "Не удалось загрузить значки.", "Не удалось вставить значок."],
+  "zh-CN": ["插入图标", "搜索图标", "未找到图标。", "无法加载图标。", "无法插入图标。"],
+};
+
 export const imageReplacementLabels = {
   "en": ["Replace image", "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."],
   "ar": ["استبدال الصورة", "تعذّر استبدال الصورة. اختر صورة PNG أو JPEG أو WebP صالحة."],
@@ -520,6 +535,21 @@ export const layoutModeLabels = {
   "pt-BR": ["Fluxo", "Livre", "Layout vertical", "Layout horizontal", "Layout em grade"],
   "ru": ["Поток", "Свободная", "Вертикальная раскладка", "Горизонтальная раскладка", "Сетка"],
   "zh-CN": ["流向", "自由布局", "垂直布局", "水平布局", "网格布局"],
+};
+
+export const layoutWrapLabels = {
+  "en": "Wrap layout",
+  "ar": "تخطيط ملتف",
+  "de": "Layout umbrechen",
+  "es": "Ajustar diseño",
+  "fr": "Retour à la ligne",
+  "it": "Layout a capo",
+  "ja": "折り返しレイアウト",
+  "ko": "줄바꿈 레이아웃",
+  "pl": "Zawijanie układu",
+  "pt-BR": "Layout com quebra",
+  "ru": "Перенос элементов",
+  "zh-CN": "自动换行",
 };
 
 export const sizingLabels = {
@@ -1832,7 +1862,7 @@ export const gamutLabels = {
   "zh-CN": ["画布以 sRGB 预览 Display-P3 颜色。文档保留原有的色彩空间。", "查看浏览器支持情况", "关闭"]
 };
 
-export const libraryLabels = {
+const libraryReviewLabels = {
   "en": { heading: "Libraries", check: "Check library file…", disconnect: "Disconnect", disconnected: "Disconnected", update: "Update selected", cancel: "Cancel", upToDate: "Library is up to date.", notBound: "This file is not linked to the open document.", notLibrary: "Choose a published .fig library file.", before: "Current", after: "Updated", modified: "Modified", renamed: "Renamed", removed: "Removed", unchanged: "Unchanged" },
   "ar": { heading: "المكتبات", check: "فحص ملف مكتبة…", disconnect: "فصل", disconnected: "مفصولة", update: "تحديث المحدد", cancel: "إلغاء", upToDate: "المكتبة محدثة.", notBound: "هذا الملف غير مرتبط بالمستند المفتوح.", notLibrary: "اختر ملف مكتبة .fig منشوراً.", before: "الحالي", after: "المحدث", modified: "معدّل", renamed: "أعيدت تسميته", removed: "محذوف", unchanged: "دون تغيير" },
   "de": { heading: "Bibliotheken", check: "Bibliotheksdatei prüfen…", disconnect: "Trennen", disconnected: "Getrennt", update: "Auswahl aktualisieren", cancel: "Abbrechen", upToDate: "Die Bibliothek ist aktuell.", notBound: "Diese Datei ist nicht mit dem geöffneten Dokument verknüpft.", notLibrary: "Wähle eine veröffentlichte .fig-Bibliotheksdatei.", before: "Aktuell", after: "Neu", modified: "Geändert", renamed: "Umbenannt", removed: "Entfernt", unchanged: "Unverändert" },
@@ -1846,3 +1876,23 @@ export const libraryLabels = {
   "ru": { heading: "Библиотеки", check: "Проверить файл библиотеки…", disconnect: "Отключить", disconnected: "Отключена", update: "Обновить выбранные", cancel: "Отмена", upToDate: "Библиотека актуальна.", notBound: "Этот файл не связан с открытым документом.", notLibrary: "Выберите опубликованный файл библиотеки .fig.", before: "Текущий", after: "Новый", modified: "Изменено", renamed: "Переименовано", removed: "Удалено", unchanged: "Без изменений" },
   "zh-CN": { heading: "组件库", check: "检查组件库文件…", disconnect: "断开连接", disconnected: "已断开", update: "更新所选项", cancel: "取消", upToDate: "组件库已是最新。", notBound: "此文件未关联到当前打开的文档。", notLibrary: "请选择已发布的 .fig 组件库文件。", before: "当前", after: "更新后", modified: "已修改", renamed: "已重命名", removed: "已移除", unchanged: "未变更" }
 };
+
+const libraryAssetLabels = {
+  "en": ["Publish local library", "Published local library:", "This document has no publishable library assets.", "Assets", "Insert", "This library has no components to insert.", "Use the library revision linked to this document."],
+  "ar": ["نشر مكتبة محلية", "نُشرت المكتبة المحلية:", "لا يحتوي هذا المستند على أصول مكتبة قابلة للنشر.", "الأصول", "إدراج", "لا تحتوي هذه المكتبة على مكوّنات قابلة للإدراج.", "استخدم إصدار المكتبة المرتبط بهذا المستند."],
+  "de": ["Lokale Bibliothek veröffentlichen", "Lokale Bibliothek veröffentlicht:", "Dieses Dokument enthält keine veröffentlichbaren Bibliothekselemente.", "Elemente", "Einfügen", "Diese Bibliothek enthält keine Komponenten zum Einfügen.", "Verwende die mit diesem Dokument verknüpfte Bibliotheksversion."],
+  "es": ["Publicar biblioteca local", "Biblioteca local publicada:", "Este documento no tiene recursos de biblioteca que se puedan publicar.", "Recursos", "Insertar", "Esta biblioteca no tiene componentes para insertar.", "Usa la revisión de biblioteca vinculada a este documento."],
+  "fr": ["Publier une bibliothèque locale", "Bibliothèque locale publiée :", "Ce document ne contient aucun élément de bibliothèque publiable.", "Ressources", "Insérer", "Cette bibliothèque ne contient aucun composant à insérer.", "Utilisez la révision de la bibliothèque liée à ce document."],
+  "it": ["Pubblica libreria locale", "Libreria locale pubblicata:", "Questo documento non contiene risorse di libreria pubblicabili.", "Risorse", "Inserisci", "Questa libreria non contiene componenti da inserire.", "Usa la revisione della libreria collegata a questo documento."],
+  "ja": ["ローカルライブラリを公開", "ローカルライブラリを公開しました：", "このドキュメントには公開できるライブラリアセットがありません。", "アセット", "挿入", "このライブラリに挿入できるコンポーネントはありません。", "このドキュメントにリンクされているライブラリのリビジョンを使用してください。"],
+  "ko": ["로컬 라이브러리 게시", "로컬 라이브러리를 게시했습니다:", "이 문서에는 게시할 수 있는 라이브러리 에셋이 없습니다.", "에셋", "삽입", "이 라이브러리에는 삽입할 컴포넌트가 없습니다.", "이 문서에 연결된 라이브러리 리비전을 사용하세요."],
+  "pl": ["Opublikuj lokalną bibliotekę", "Opublikowano lokalną bibliotekę:", "Ten dokument nie zawiera zasobów biblioteki do opublikowania.", "Zasoby", "Wstaw", "Ta biblioteka nie zawiera komponentów do wstawienia.", "Użyj wersji biblioteki powiązanej z tym dokumentem."],
+  "pt-BR": ["Publicar biblioteca local", "Biblioteca local publicada:", "Este documento não tem recursos de biblioteca que possam ser publicados.", "Recursos", "Inserir", "Esta biblioteca não tem componentes para inserir.", "Use a revisão da biblioteca vinculada a este documento."],
+  "ru": ["Опубликовать локальную библиотеку", "Локальная библиотека опубликована:", "В этом документе нет ресурсов библиотеки для публикации.", "Ресурсы", "Вставить", "В этой библиотеке нет компонентов для вставки.", "Используйте версию библиотеки, связанную с этим документом."],
+  "zh-CN": ["发布本地组件库", "已发布本地组件库：", "此文档没有可发布的组件库资源。", "资源", "插入", "此组件库没有可插入的组件。", "请使用与此文档关联的组件库版本。"],
+};
+
+export const libraryLabels = Object.fromEntries(Object.entries(libraryAssetLabels).map(
+  ([code, [publish, published, empty, assets, insert, noAssets, otherRevision]]) =>
+    [code, { ...libraryReviewLabels[code], publish, published, empty, assets, insert, noAssets, otherRevision }]
+));

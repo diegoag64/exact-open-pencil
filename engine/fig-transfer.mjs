@@ -1,5 +1,8 @@
 import { isEqual } from "es-toolkit/predicate";
 import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
+// The icons barrel also loads symbol fonts, which this worker does not use.
+import { createIconifyProvider } from "../node_modules/@open-pencil/core/dist/icons/provider.js";
+import { placeIcon } from "../node_modules/@open-pencil/core/dist/icons/render.js";
 import { materializeFigFragment } from "@open-pencil/fig";
 import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
 import { convertFontFeatures, FONT_FEATURE_DEFAULTS, forEachImageReference } from "@open-pencil/fig/node-change";
@@ -9,6 +12,7 @@ import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
 import { convertColor } from "@open-pencil/scene-graph/color";
+import { BLACK } from "@open-pencil/scene-graph/constants";
 import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
@@ -21,11 +25,12 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { inflateSync } from "fflate";
 import { preflight } from "./archive.mjs";
 import { checkSize, decodeFigmaHtmlPayload, wrapFigmaClipboardHtml } from "./transfer-format.mjs";
-import { visibleImageFillIndex } from "./transfer-media.mjs";
+import { fetchIconSet, visibleImageFillIndex } from "./transfer-media.mjs";
 import { TransferError } from "./transfer.mjs";
 
 const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
 const types = new Set(["RECTANGLE", "TEXT", ...containers]);
+const pageContainers = new Set([...containers, "COMPONENT_SET"]);
 const variableTypes = new Set(["VARIABLE", "VARIABLE_SET"]);
 const numeric = ["width", "height", "opacity", "rotation", "cornerRadius", "fontSize", "fontWeight"];
 const flags = ["visible", "locked", "flipX", "flipY", "clipsContent", "italic", "autoRename"];
@@ -38,6 +43,7 @@ const textClaims = new Set(["text", "styleRuns", "textParagraphs"]);
 const notCopied = new Set(["id", "parentId", "childIds", "type", "x", "y", "source", "expanded",
   "derivedLayout", "textPicture", "derivedTextGlyphs", "derivedTextHeight"]);
 const clipboardFileKey = "exact-open-pencil";
+const iconSize = 24;
 const clipboardFontDefaults = new Map(convertFontFeatures(FONT_FEATURE_DEFAULTS).map(({ tag, enabled }) => [tag, enabled]));
 const bad = () => new TransferError("MALFORMED_PAYLOAD");
 const unsupported = () => new TransferError("UNSUPPORTED_FLAVOR");
@@ -332,12 +338,16 @@ export function imageCropWindow(graph, node, index) {
   return { x, y, width, height };
 }
 
-export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage }) {
+export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage,
+  isWholeLayer }) {
   const { doc: id, page } = state;
   const issued = new Set();
   const ensureActive = () => {
     if (signal?.aborted || handleStore.disposed) throw new TransferError("CANCELLED");
   };
+  const framing = node => pageContainers.has(node.type) && !isWholeLayer?.(node);
+  // As the page validator does: only a section that does not stand alone needs a container first.
+  const needsFramedPage = node => node.type === "SECTION" && !isWholeLayer?.(node);
   const validateRemove = ids => {
     ensureActive();
     const selected = new Set(ids);
@@ -357,16 +367,18 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       }
     }
     const remaining = graph.getChildren(page).filter(node => !selected.has(node.id));
-    if (!containers.has(remaining[0]?.type) && remaining.some(node => containers.has(node.type)))
+    if (!pageContainers.has(remaining[0]?.type) && remaining.some(needsFramedPage))
       throw unsupported();
     return roots;
   };
-  const preservePageOrder = () => {
+  const preservePageOrder = inserted => {
     const layers = graph.getChildren(page);
-    if (!containers.has(layers[0]?.type)) {
-      const firstContainer = layers.find(node => containers.has(node.type));
-      if (firstContainer) graph.insertChildAt(firstContainer.id, page, 0);
-    }
+    if (pageContainers.has(layers[0]?.type)) return;
+    const added = new Set(inserted);
+    // A pasted frame leads a page that had none; otherwise move only what the validator requires.
+    const lead = layers.find(layers.some(node => !added.has(node.id) && framing(node))
+      ? node => added.has(node.id) && needsFramedPage(node) : framing);
+    if (lead) graph.insertChildAt(lead.id, page, 0);
   };
   const transferNodes = () => {
     const nodes = [], queue = [...graph.getChildren(page)].reverse();
@@ -499,6 +511,22 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       if (imageHandleId !== undefined) handleStore.release(imageHandleId);
       return group;
     },
+    async insertIcon({ name, point, fetchImpl, signal: fetchSignal }) {
+      ensureActive();
+      if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) throw bad();
+      const provider = createIconifyProvider({
+        fetchCollection: () => fetchIconSet({ name, fetchImpl, signal: fetchSignal }),
+      });
+      const icon = (await provider.icons([name], iconSize)).get(name);
+      ensureActive();
+      if (!icon?.paths.length) throw new TransferError("FETCH_FAILED");
+      return view.recordTransfer(state, "Insert icon", () => {
+        const frame = placeIcon(graph, page, icon, { size: iconSize, color: BLACK,
+          overrides: { x: Math.round(point.x - iconSize / 2), y: Math.round(point.y - iconSize / 2) } });
+        validatePage?.();
+        return [frame.id];
+      });
+    },
     async commitBatch(label, inserted, payload) {
       const images = new Map(), created = new Map(), roots = [], handles = [], claims = new Map();
       for (const node of inserted) {
@@ -586,7 +614,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
             const node = graph.getNode(id);
             for (const field of fields) setLayerOverride(graph, node, field);
           }
-          preservePageOrder();
+          preservePageOrder(roots);
           validatePage?.();
           return roots;
         });
