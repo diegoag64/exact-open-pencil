@@ -1,4 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
+import { motionScrubLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -9,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -17,7 +18,7 @@ import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRg
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, writeWebSelection } from "./transfer.mjs";
+import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, iconPreviewUrl, searchIcons, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageCropFields = ["x", "y", "width", "height"];
@@ -469,7 +470,12 @@ const paddingPairs = new Map([
 ]);
 
 const gridGapAxes = new Map([["gridColumnGap", "HORIZONTAL"], ["gridRowGap", "VERTICAL"]]);
+const gridTrackFields = ["gridTemplateColumns", "gridTemplateRows"];
+const gridTrackModes = ["FR", "FIXED", "AUTO"];
 const layoutModes = ["NONE", "VERTICAL", "HORIZONTAL", "GRID"];
+const sizingFields = ["widthSizing", "heightSizing"];
+const canSetLayoutSizing = (row, value) =>
+  value === "FIXED" || (value === "HUG" && row.canHug) || (value === "FILL" && row.canFill);
 
 const flexPositions = ["MIN", "CENTER", "MAX"];
 
@@ -504,6 +510,19 @@ function layerRows(row) {
   return [row, ...children.flatMap(layerRows)];
 }
 
+function layerTree(rows, pageId) {
+  const items = [];
+  const walk = (list, parentId, depth) => {
+    list.forEach((row, index) => {
+      items.push({ row, parentId, index, depth });
+      const children = row.parts ?? row.contents;
+      if (children?.length) walk(children, row.id, depth + 1);
+    });
+  };
+  walk(rows, pageId, 0);
+  return items;
+}
+
 function rectangleDrawParent(frames, point) {
   for (let i = (frames?.length ?? 0) - 1; i >= 0; i--) {
     const frame = frames[i];
@@ -529,6 +548,7 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
     const node = { id: row.id, x: box.x, y: box.y, width: box.width, height: box.height,
       rotation: 0, skew: 0, flipX: false, flipY: false };
     if (ids.has(row.id)) {
+      if (drag.duplicate) targets.push({ ...node });
       node.x += origin.x - row.x + dx;
       node.y += origin.y - row.y + dy;
       boxes.push(node);
@@ -543,7 +563,7 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
   } };
   const guides = (page.guides ?? []).map(({ axis, position }) =>
     ({ kind: "canvas-guide", axis, position, from: -1e6, to: 1e6 }));
-  return resolveObjectPixelSnap(ids, bounds, targets, editor, guides);
+  return resolveObjectPixelSnap(drag.duplicate ? new Set() : ids, bounds, targets, editor, guides);
 }
 
 const selectionColor = "#3b82f5";
@@ -614,19 +634,25 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
   const outlines = [];
   const candidates = sceneCandidates(snapshot, rows, images, moving, selection,
     left, top, right, bottom, tileWorldSize(exactTileLevel(a)));
+  const draw = (row, raster, x, y) => {
+    if (!raster) return;
+    const { bitmap, dx, dy } = raster;
+    const u = x + dx, v = y + dy;
+    if (u < right && v < bottom && u + bitmap.width > left && v + bitmap.height > top) {
+      if (layers) layers.push({ bitmap, x: u, y: v, blendMode: row.p3Blend });
+      else drawRaster(ctx, row, bitmap, u, v);
+    }
+  };
+  let copy;
   for (const row of candidates) {
     const { x, y } = moving?.group?.has(row.id)
       ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
       : moving?.id === row.id ? moving : row;
     const raster = draft?.ready && draft.id === row.id ? draft.raster : images.get(row.id);
-    if (raster) {
-      const { bitmap, dx, dy } = raster;
-      const u = x + dx, v = y + dy;
-      if (u < right && v < bottom && u + bitmap.width > left && v + bitmap.height > top) {
-        if (layers) layers.push({ bitmap, x: u, y: v, blendMode: row.p3Blend });
-        else drawRaster(ctx, row, bitmap, u, v);
-      }
-    }
+    if (moving?.duplicate && moving.id === row.id && (x !== row.x || y !== row.y)) {
+      draw(row, raster, row.x, row.y);
+      copy = { row, raster, x, y };
+    } else draw(row, raster, x, y);
     if (selection.includes(row.id)) {
       const box = draft?.ready && draft.id === row.id && draft.box;
       const resized = box && (box.width !== row.width || box.height !== row.height);
@@ -641,6 +667,7 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
       }
     }
   }
+  if (copy) draw(copy.row, copy.raster, copy.x, copy.y);
   if (layers) drawWideLayers(ctx, layers, color);
   return outlines;
 }
@@ -749,6 +776,65 @@ function drawSelectionOutlines(ctx, outlines, scale, single) {
   }
   ctx.restore();
 }
+
+const resizeHandles = [
+  ["nw", 0, 0], ["n", 0.5, 0], ["ne", 1, 0], ["e", 1, 0.5],
+  ["se", 1, 1], ["s", 0.5, 1], ["sw", 0, 1], ["w", 0, 0.5],
+];
+const resizeReach = 7.5;
+
+function drawResizeHandles(ctx, box, scale) {
+  if (!hasTransformHandles(box.width * scale, box.height * scale)) return;
+  const unit = 1 / scale;
+  for (const [, fx, fy] of resizeHandles) {
+    const x = box.x + fx * box.width, y = box.y + fy * box.height;
+    ctx.fillStyle = selectionColor;
+    ctx.fillRect(x - 4 * unit, y - 4 * unit, 8 * unit, 8 * unit);
+    ctx.fillStyle = "white";
+    ctx.fillRect(x - 3 * unit, y - 3 * unit, 6 * unit, 6 * unit);
+  }
+}
+
+function hitResizeHandle(row, pane, offsetX, offsetY) {
+  const { width, height } = row;
+  const { left, top, scale } = pane;
+  if (!hasTransformHandles(width * scale, height * scale)) return;
+  let closest, distance = resizeReach;
+  for (const [handle, fx, fy] of resizeHandles) {
+    const next = Math.hypot(offsetX - left - (row.x + fx * width) * scale,
+      offsetY - top - (row.y + fy * height) * scale);
+    if (next <= distance) {
+      closest = handle;
+      distance = next;
+    }
+  }
+  return closest;
+}
+
+function resizeBounds({ row, handle }, dx, dy, shift) {
+  const west = handle.includes("w"), north = handle.includes("n");
+  const across = west || handle.includes("e"), down = north || handle.includes("s");
+  let width = row.width + (across ? (west ? -dx : dx) : 0);
+  let height = row.height + (down ? (north ? -dy : dy) : 0);
+  const aspect = row.resizeAspect ?? (shift ? row.width / row.height : null);
+  if (aspect) {
+    const sign = value => Math.sign(value || 1);
+    if (!down || (across && Math.abs(width) >= Math.abs(height) * aspect)) {
+      width = sign(width) * Math.max(Math.abs(width), 1, aspect);
+      height = (down ? sign(height) : 1) * Math.abs(width) / aspect;
+    } else {
+      height = sign(height) * Math.max(Math.abs(height), 1, 1 / aspect);
+      width = (across ? sign(width) : 1) * Math.abs(height) * aspect;
+    }
+  }
+  const x = west ? row.x + row.width - width : across ? row.x : row.x + (row.width - width) / 2;
+  const y = north ? row.y + row.height - height : down ? row.y : row.y + (row.height - height) / 2;
+  return { x: x + Math.min(0, width), y: y + Math.min(0, height),
+    width: Math.max(1, Math.abs(width)), height: Math.max(1, Math.abs(height)) };
+}
+
+const resizeCursor = handle => ({ n: "ns", s: "ns", e: "ew", w: "ew",
+  nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw" })[handle] + "-resize";
 
 // The size label follows the selected layer but keeps its screen dimensions.
 function drawSelectionSize(ctx, outlines, zoom, ratio) {
@@ -1008,6 +1094,23 @@ class DocumentFailure extends Error {
   }
 }
 
+function variableInputText(type, value) {
+  if (type === "FLOAT") return String(Number(value.toPrecision(7)));
+  if (type !== "COLOR") return value;
+  const hex = "#" + colorToHexRaw(value).toUpperCase();
+  const alpha = Math.round(value.a * 255);
+  return alpha === 255 ? hex : hex + alpha.toString(16).padStart(2, "0").toUpperCase();
+}
+
+// The value an input holds, or nothing when it does not spell one.
+function variableInputValue(type, input) {
+  if (type === "BOOLEAN") return input.checked;
+  if (type === "STRING") return input.value;
+  if (type === "FLOAT") return input.value.trim() === "" ? undefined : Number(input.value);
+  const text = input.value.trim().replace(/^#/, "");
+  return /^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(text) ? parseColor("#" + text) : undefined;
+}
+
 class Workspace {
   constructor({ element, events }) {
     this.events = events;
@@ -1113,9 +1216,21 @@ class Workspace {
         </div>
         <aside class="inspector" id="design-panel">
           <header id="design-heading"></header><strong id="name"></strong>
+          <div class="motion-scrub" hidden>
+            <button type="button" aria-expanded="false" aria-controls="motion-clock"></button>
+            <div id="motion-clock" hidden>
+              <button type="button"></button><label><span></span><input type="range" min="0" step="any" dir="ltr"></label>
+            </div>
+          </div>
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
+          <button type="button" id="insert-icon" aria-controls="icon-picker" aria-expanded="false" disabled></button>
+          <form id="icon-picker" role="search" hidden>
+            <input type="search" maxlength="64" autocomplete="off" aria-labelledby="insert-icon">
+            <p role="status" hidden></p>
+            <div></div>
+          </form>
           <button type="button" id="replace-image" hidden disabled></button>
           <input type="file" id="replacement-image" accept="${replacementImageTypes.join(",")}" hidden>
           <button type="button" id="crop-image" aria-controls="image-crop" aria-expanded="false" hidden disabled></button>
@@ -1148,11 +1263,12 @@ class Workspace {
           <label class="layout-mode" hidden><span></span>
             <select disabled>${layoutModes.map(mode => `<option value="${mode}"></option>`).join("")}</select>
           </label>
+          <button type="button" class="layout-wrap" aria-pressed="false" disabled hidden></button>
           <div class="fields layout-sizing" hidden>
-            ${["widthSizing", "heightSizing"].map(field => `<label><span></span>
+            ${sizingFields.map(field => `<label><span></span>
               <select data-sizing-field="${field}" disabled>
                 <option value="FIXED"></option><option value="HUG"></option>
-                <option value="RELATIVE" disabled hidden></option>
+                <option value="RELATIVE" disabled hidden></option><option value="FILL"></option>
               </select>
             </label>`).join("")}
           </div>
@@ -1160,6 +1276,9 @@ class Workspace {
             <div class="flex-align-grid" role="group" dir="ltr"></div>
             <div>
               <div data-layout-field="itemSpacing" hidden>
+                <label><span></span><input type="number" step="any" min="0" disabled></label>
+              </div>
+              <div data-layout-field="counterAxisSpacing" hidden>
                 <label><span></span><input type="number" step="any" min="0" disabled></label>
               </div>
               <button type="button" class="auto-gap" aria-pressed="false" disabled hidden></button>
@@ -1177,8 +1296,22 @@ class Workspace {
             <label data-layout-field="paddingLeft" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <button type="button" class="padding-toggle" aria-pressed="false" hidden></button>
           </div>
+          <div class="grid-tracks" hidden>
+            ${gridTrackFields.map(field => `<div data-grid-tracks="${field}">
+              <div class="grid-track-heading"><span></span><button type="button">+</button></div>
+              <div class="grid-track-list"></div>
+            </div>`).join("")}
+          </div>
           <div class="fields variable-modes" hidden></div>
           <div class="fields variable-bindings" hidden></div>
+          <div class="fields vector-inspector" hidden>
+            ${["start", "end", "all"].map(end => `<label hidden><span></span><select data-end="${end}" disabled></select></label>`).join("")}
+            <button type="button" hidden disabled></button>
+            <label hidden><span></span><select data-vertex disabled></select></label>
+            <label hidden><span></span><input type="number" min="0" step="1" disabled></label>
+          </div>
+          <div class="fields variable-values" hidden></div>
+          <div class="shared-styles" hidden></div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
             <button type="button" data-property="remove-text-link" hidden>
@@ -1281,6 +1414,40 @@ class Workspace {
         </aside>
       </div>`;
     this.find = (q) => root.querySelector(q);
+    this.motionControl = this.find(".motion-scrub");
+    this.motionButton = this.motionControl.querySelector("button");
+    this.motionClock = this.find("#motion-clock");
+    this.motionPlay = this.motionClock.querySelector("button");
+    this.motionRange = this.motionClock.querySelector("input");
+    this.motionButton.onclick = () => {
+      if (this.motionScrub) this.endMotionScrub();
+      else this.startMotionScrub();
+    };
+    this.motionRange.oninput = () => {
+      const scrub = this.motionScrub;
+      const time = this.motionRange.valueAsNumber;
+      if (!scrub || !Number.isFinite(time)) return;
+      this.stopMotionPlayback(scrub);
+      scrub.time = Math.min(Math.max(time, 0), scrub.duration);
+      scrub.seek++;
+      this.syncMotionControl();
+      this.requestMotion(scrub);
+    };
+    this.motionPlay.onclick = () => {
+      const scrub = this.motionScrub;
+      if (!scrub) return;
+      if (scrub.startedAt === null) this.startMotionPlayback(scrub);
+      else {
+        this.stopMotionPlayback(scrub);
+        this.syncMotionControl();
+      }
+    };
+    this.motionClock.onkeydown = event => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      this.endMotionScrub();
+      this.motionButton.focus();
+    };
     this.gamut = this.find(".gamut");
     const gamutKey = "wide-gamut-banner-dismissed";
     try { this.gamutDismissed = localStorage.getItem(gamutKey) === "true"; } catch {}
@@ -1463,6 +1630,7 @@ class Workspace {
       if (!this.busy && selection?.length === 1 && instanceSwapTargets?.some(target => target.id === componentId))
         this.apply({ kind: "instanceSwap", id: selection[0], componentId });
     };
+    this.bindIconPicker();
     this.libraryPanel = this.find("#library-panel");
     this.libraryList = this.find(".library-list");
     this.libraryPublishButton = this.find("#library-publish");
@@ -1582,6 +1750,86 @@ class Workspace {
       const { tab, nodeId } = choice;
       await this.canvasTransfer("replaceImage", { doc: tab, nodeId, bytes, mimeType, resetCrop: false });
     };
+    this.find(".layers").addEventListener("pointerdown", event => {
+      if (event.button !== 0 || this.busy || this.editing || !this.state || this.state.tour) return;
+      const source = event.target.closest("button[data-layer]");
+      if (!source) return;
+      this.cancelLayerDrag();
+      const drag = {
+        id: source.dataset.layer,
+        pointer: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+        target: null,
+        mode: null,
+      };
+      const clearDrop = () => {
+        for (const el of this.find(".layers").querySelectorAll("[data-drop]")) delete el.dataset.drop;
+      };
+      const onMove = moveEvent => {
+        if (moveEvent.pointerId !== drag.pointer || this.layerDrag !== drag) return;
+        if (!drag.moved && Math.hypot(moveEvent.clientX - drag.startX, moveEvent.clientY - drag.startY) < 4) return;
+        drag.moved = true;
+        clearDrop();
+        const hit = this.host.shadowRoot.elementFromPoint(moveEvent.clientX, moveEvent.clientY)?.closest?.(".layers button[data-layer]");
+        if (hit && hit.dataset.layer !== drag.id) {
+          const rect = hit.getBoundingClientRect();
+          const ratio = rect.height ? (moveEvent.clientY - rect.top) / rect.height : 0.5;
+          drag.target = hit.dataset.layer;
+          drag.mode = hit.classList.contains("frame") && ratio >= 0.25 && ratio <= 0.75
+            ? "into" : (ratio < 0.5 ? "before" : "after");
+          hit.dataset.drop = drag.mode;
+        } else {
+          drag.target = null;
+          drag.mode = null;
+        }
+      };
+      const onKey = keyEvent => {
+        if (keyEvent.key === "Escape") {
+          keyEvent.preventDefault();
+          this.cancelLayerDrag();
+        }
+      };
+      const finish = endEvent => {
+        if (endEvent && endEvent.pointerId !== drag.pointer) return;
+        if (this.layerDrag !== drag) return;
+        const commit = endEvent?.type === "pointerup" && drag.moved && drag.target && this.state;
+        const { id, target, mode } = drag;
+        this.cancelLayerDrag();
+        if (!commit) return;
+        this.suppressLayerClick = true;
+        setTimeout(() => { this.suppressLayerClick = false; }, 0);
+        const tree = layerTree(this.state.rows, this.state.page);
+        const sourceItem = tree.find(item => item.row.id === id);
+        const targetItem = tree.find(item => item.row.id === target);
+        if (!targetItem) return;
+        let parentId, index;
+        if (mode === "into") {
+          parentId = targetItem.row.id;
+          index = 0;
+        } else {
+          parentId = targetItem.parentId;
+          const same = sourceItem && sourceItem.parentId === parentId && sourceItem.index < targetItem.index;
+          index = mode === "before" ? (same ? targetItem.index - 1 : targetItem.index) : (same ? targetItem.index : targetItem.index + 1);
+        }
+        this.apply({ kind: "reparent", id, parentId, index });
+      };
+      drag.cleanup = () => {
+        clearDrop();
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("keydown", onKey, true);
+        window.removeEventListener("blur", finish);
+      };
+      this.layerDrag = drag;
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
+      window.addEventListener("keydown", onKey, true);
+      window.addEventListener("blur", finish);
+    });
     this.boxOptions = this.find(".text-box-options");
     this.axisGroup = this.find(".font-axes");
     this.textLengths = this.find(".text-lengths");
@@ -2391,9 +2639,23 @@ class Workspace {
       if (this.editing) this.pendingEdits.push({ layout });
       else if (row.layoutMode !== value) this.apply(layout);
     };
+    this.layoutWrap = this.find(".layout-wrap");
+    this.layoutWrap.onclick = () => {
+      const row = this.selected();
+      if (this.layoutWrap.disabled || row?.layoutWrap == null) return;
+      const pending = this.pendingEdits.findLast(edit => edit.layout?.field === "layoutWrap" && edit.layout.id === row.id);
+      const current = pending?.layout.value ?? row.layoutWrap;
+      const layout = { kind: "layout", id: row.id, field: "layoutWrap", value: current === "WRAP" ? "NO_WRAP" : "WRAP" };
+      if (this.editing) this.pendingEdits.push({ layout });
+      else this.apply(layout);
+    };
     this.layoutSizing = this.find(".layout-sizing");
     this.sizingMenus = [...this.layoutSizing.querySelectorAll("select")];
     for (const menu of this.sizingMenus) menu.onchange = () => this.setLayoutSizing(menu);
+    this.gridTracks = this.find(".grid-tracks");
+    this.gridTrackGroups = [...this.gridTracks.children];
+    for (const group of this.gridTrackGroups)
+      group.querySelector("button").onclick = () => this.setGridTrack(group.dataset.gridTracks, { op: "add" });
     this.individualPadding = false;
     this.paddingToggle = this.find(".padding-toggle");
     this.paddingToggle.onclick = () => {
@@ -2456,6 +2718,51 @@ class Workspace {
       if (variableId !== choice.boundVariableId)
         this.apply({ kind: "variableBinding", id: row.id, field, variableId });
     };
+    this.vectorInspector = this.find(".vector-inspector");
+    this.vectorCaps = [...this.vectorInspector.querySelectorAll("[data-end]")];
+    this.vectorSwap = this.vectorInspector.querySelector("button");
+    this.vectorVertex = this.vectorInspector.querySelector("[data-vertex]");
+    this.vectorRadius = this.vectorInspector.querySelector("input");
+    for (const menu of this.vectorCaps) menu.onchange = () => {
+      if (!menu.disabled && !menu.selectedOptions[0]?.disabled)
+        this.command("setStrokeEndpoint", { end: menu.dataset.end, cap: menu.value });
+    };
+    this.vectorSwap.onclick = () => this.command("swapStrokeEndpoints");
+    this.vectorVertex.onchange = () => this.inspectVector();
+    const radius = this.vectorRadius;
+    radius.onfocus = () => { this.vectorRadiusDraft = this.vectorRadiusContext(); };
+    radius.onkeydown = event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") this.vectorRadiusDraft = null;
+      radius.blur();
+    };
+    radius.onblur = () => {
+      const edit = this.vectorRadiusDraft;
+      this.vectorRadiusDraft = null;
+      const vertexIndex = Number(this.vectorVertex.value), value = radius.valueAsNumber;
+      const vertex = this.state?.vectorVertices?.find(vertex => vertex.index === vertexIndex);
+      if (!this.busy && edit && edit === this.vectorRadiusContext() && vertex &&
+          Number.isFinite(value) && value >= 0 && value !== vertex.cornerRadius)
+        this.command("setVertexCornerRadius", { vertexIndex, radius: value });
+      this.inspectVector();
+    };
+    this.variableValueGroup = this.find(".variable-values");
+    this.variableValueGroup.oninput = ({ target }) => { this.valueDraft = target; };
+    this.variableValueGroup.onfocusout = ({ target }) => { if (this.valueDraft === target) this.valueDraft = null; };
+    this.variableValueGroup.onchange = ({ target }) => {
+      this.valueDraft = null;
+      const { variableId, modeId } = target.dataset;
+      const variable = this.state.variableValues?.find(entry => entry.id === variableId);
+      const mode = variable?.modes.find(entry => entry.id === modeId);
+      const value = mode && !target.disabled ? variableInputValue(variable.type, target) : undefined;
+      if (value === undefined) return this.inspectVariableValues();
+      const intent = { kind: "variableValue", id: variableId, modeId, value };
+      if (this.editing) this.pendingEdits.push({ variableValue: intent });
+      else this.apply(intent);
+    };
+    this.sharedStyleGroup = this.find(".shared-styles");
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -2651,7 +2958,7 @@ class Workspace {
       const { canvas, pointer, mapPane } = this.drag;
       const capture = mapPane?.map ?? canvas;
       if (mapPane?.overview) delete mapPane.overview.grab;
-      if (this.drag.pan || this.drag.guideAxis) canvas.style.cursor = "";
+      if (this.drag.pan || this.drag.guideAxis || this.drag.resizeDraft) canvas.style.cursor = "";
       this.drag.zoomTool?.cancel();
       this.drag = null;
       if (pointer !== undefined && capture.hasPointerCapture(pointer)) capture.releasePointerCapture(pointer);
@@ -3789,8 +4096,10 @@ class Workspace {
     this.retainingLabel = !!retained;
     let followUp, failure;
     this.busy = true;
+    this.inspectVector();
     this.find(".asset-export").disabled = true;
     this.replaceImageButton.disabled = true;
+    this.iconButton.disabled = true;
     this.libraryPublishButton.disabled = true;
     this.libraryCheckButton.disabled = true;
     this.libraryApplyButton.disabled = true;
@@ -3801,11 +4110,14 @@ class Workspace {
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
       this.layoutMode.disabled = true;
+      this.layoutWrap.disabled = true;
       for (const menu of this.sizingMenus) menu.disabled = true;
+      for (const control of this.gridTracks.querySelectorAll("button, input, select")) control.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
       this.autoGap.disabled = true;
     }
+    this.inspectSharedStyles();
     this.navigating = navigating;
     this.editing = editing;
     this.host.setAttribute("aria-busy", "true");
@@ -3815,6 +4127,9 @@ class Workspace {
     }
     try {
       await action();
+      // A non-editing action (such as a zoom) can also own the worker.
+      for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.nudge)) >= 0;)
+        await this.applyNudge(this.pendingEdits.splice(i, 1)[0]);
       followUp = this.afterEdit;
     } catch (error) {
       failure = error;
@@ -3904,6 +4219,91 @@ class Workspace {
     return current?.tab === tab && this.worker === worker && current.nodeId === nodeId && current.page === page &&
       current.activePane === activePane && current.visit === visit && current.revision === revision;
   }
+  bindIconPicker() {
+    const button = this.iconButton = this.find("#insert-icon");
+    const form = this.iconPicker = this.find("#icon-picker");
+    const field = form.querySelector("input");
+    const status = form.querySelector("p");
+    const results = form.querySelector("div");
+    let timer, request;
+    const report = (index = 0) => {
+      status.hidden = !index;
+      status.dataset.label = index;
+      status.textContent = index ? iconLabels[this.language][index] : "";
+    };
+    const stop = () => {
+      clearTimeout(timer);
+      request?.abort();
+      request = undefined;
+    };
+    const choose = async name => {
+      const tab = this.tabs.get(this.active);
+      if (!tab?.worker || this.busy) return;
+      const canvas = this.activeCanvas();
+      const pane = this.panes[this.state.activePane ?? 0];
+      const point = { x: (canvas.clientWidth / 2 - pane.left) / pane.scale,
+        y: (canvas.clientHeight / 2 - pane.top) / pane.scale };
+      this.closeIconPicker();
+      canvas.focus({ preventScroll: true });
+      await this.canvasTransfer("insertIcon", { doc: tab, name, point });
+    };
+    const search = async () => {
+      stop();
+      const query = field.value.trim();
+      results.replaceChildren();
+      report();
+      if (!query) return;
+      const current = request = new AbortController();
+      try {
+        const names = await searchIcons({ query, signal: current.signal });
+        if (request !== current) return;
+        report(names.length ? 0 : 2);
+        results.replaceChildren(...names.map(name => {
+          const choice = document.createElement("button");
+          choice.type = "button";
+          choice.title = name;
+          choice.setAttribute("aria-label", name);
+          const preview = Object.assign(document.createElement("img"),
+            { alt: "", loading: "lazy", crossOrigin: "anonymous", referrerPolicy: "no-referrer" });
+          preview.src = iconPreviewUrl(name);
+          choice.append(preview);
+          choice.onclick = () => choose(name);
+          return choice;
+        }));
+      } catch {
+        if (request === current) report(3);
+      }
+    };
+    this.closeIconPicker = () => {
+      stop();
+      form.hidden = true;
+      field.value = "";
+      results.replaceChildren();
+      report();
+      button.setAttribute("aria-expanded", "false");
+    };
+    button.onclick = () => {
+      if (!form.hidden) return this.closeIconPicker();
+      form.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      field.focus({ preventScroll: true });
+    };
+    field.oninput = () => {
+      stop();
+      timer = setTimeout(search, 250);
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      search();
+    };
+    form.onkeydown = event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeIconPicker();
+      button.focus({ preventScroll: true });
+    };
+  }
   bindImageCrop() {
     const button = this.cropImageButton = this.find("#crop-image");
     const form = this.imageCropForm = this.find("#image-crop");
@@ -3963,7 +4363,7 @@ class Workspace {
     this.imageCropForm.hidden = true;
     this.cropImageButton.setAttribute("aria-expanded", "false");
   }
-  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop }) {
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
     const contents = channel && Promise.withResolvers();
@@ -3988,11 +4388,13 @@ class Workspace {
     }
     return this.run(async () => {
       this.transferring = tab;
+      if (action !== "copy") this.clearNudge();
       try {
         await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
-          nodeId, crop, bytes, mimeType, resetCrop,
+          nodeId, crop, bytes, mimeType, resetCrop, name,
           revision: this.state.revision, pane: this.state.activePane });
       } catch (error) {
+        if (action === "insertIcon") throw Error(iconLabels[this.language][4]);
         if (action === "cropImage") throw Error(imageCropLabels[this.language][7]);
         if (action !== "replaceImage") throw error;
         throw Error(imageReplacementLabels[this.language][1]);
@@ -4036,6 +4438,13 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    this.syncMotionControl();
+    const [insertIcon, searchIcon] = iconLabels[code];
+    this.iconButton.textContent = insertIcon;
+    const iconSearch = this.iconPicker.querySelector("input");
+    iconSearch.placeholder = searchIcon;
+    const iconStatus = this.iconPicker.querySelector("p");
+    if (!iconStatus.hidden) iconStatus.textContent = iconLabels[code][iconStatus.dataset.label];
     this.replaceImageButton.textContent = imageReplacementLabels[code][0];
     const [crop, ...cropLabels] = imageCropLabels[code];
     this.cropImageButton.textContent = crop;
@@ -4136,8 +4545,12 @@ class Workspace {
     this.find("#position-heading").textContent = this.panelText.position;
     this.inspectExport();
     this.labelLayout();
+    this.inspectGridTracks(this.selected());
     this.inspectVariableModes();
     this.inspectVariableBindings();
+    this.inspectVector();
+    this.inspectVariableValues();
+    this.inspectSharedStyles();
     if (!this.state) this.find("#page").textContent = this.panelText.pages;
     this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
@@ -4468,6 +4881,7 @@ class Workspace {
     // A tab can be activated without first moving DOM focus away from the canvas.
     if (this.drag && name === "activate" && args.key !== this.active &&
         (args.key === "" || this.tabs.has(args.key))) this.cancelMove();
+    if (name === "undo" || name === "redo") this.clearNudge();
     if ((this.editing || this.queuedMove) && (name === "undo" || name === "redo")) {
       if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
       return;
@@ -4850,7 +5264,7 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || message.op === "open" ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "styleApply", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -4905,10 +5319,12 @@ class Workspace {
     if (id !== "" && !tab) return;
     const changed = this.active !== id;
     if (changed) {
+      this.clearNudge();
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
       if (this.drawTool) this.cancelMove();
+      this.endMotionScrub(false);
       this.clearTextSelection(false);
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
@@ -4938,6 +5354,7 @@ class Workspace {
       this.panes.forEach(releaseTiles);
       this.panes.forEach(resetMinimap);
       this.worker = this.state = this.filename = undefined;
+      this.syncMotionControl();
       this.images = new Map();
       for (const key of Object.keys(this.host.dataset)) delete this.host.dataset[key];
       for (const { canvas } of this.panes) canvas.width = canvas.width;
@@ -5163,7 +5580,23 @@ class Workspace {
       throw error;
     }
   }
+  clearNudge() {
+    clearTimeout(this.nudgeTimer);
+    this.nudgeGesture = null;
+  }
+  nudgeTargets() {
+    return this.state.selection.filter(id => findLayer(this.state.rows, id)?.nudgable);
+  }
+  async applyNudge({ nudge, move }) {
+    const { tab, pane, page, visit } = nudge;
+    if (!this.state || this.active !== tab || (this.state.activePane ?? 0) !== pane ||
+        this.state.page !== page || this.state.visit !== visit) return;
+    const ids = this.nudgeTargets();
+    if (ids.length === move.ids.length && ids.every((id, i) => id === move.ids[i]))
+      await this.applyOnce(move);
+  }
   apply(intent, request, clearingGuide, draft) {
+    if (intent?.kind !== "translateSelection" || !intent.gesture) this.clearNudge();
     return this.run(async () => {
       const before = this.state;
       try {
@@ -5180,7 +5613,16 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, alignment } = this.pendingEdits.shift();
+        const edit = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, gridTrackCount, alignment, variableValue, nudge } = edit;
+        if (nudge) {
+          await this.applyNudge(edit);
+          continue;
+        }
+        if (variableValue) {
+          await this.applyOnce(variableValue);
+          continue;
+        }
         if (alignment) {
           const intent = flexAlignmentIntent(this.selected(), alignment);
           if (intent) await this.applyOnce(intent);
@@ -5189,7 +5631,9 @@ class Workspace {
         if (layout) {
           const row = findLayer(this.state.rows, layout.id);
           const fields = paddingPairs.get(layout.field) ?? [layout.field];
-          if (fields.every(field => row?.[field] != null) && fields.some(field => row[field] !== layout.value))
+          if (gridTrackCount != null ? row?.[layout.field]?.length === gridTrackCount
+            : fields.every(field => row?.[field] != null) && fields.some(field => row[field] !== layout.value) &&
+              (!sizingFields.includes(layout.field) || canSetLayoutSizing(row, layout.value)))
             await this.applyOnce(layout);
           continue;
         }
@@ -5458,9 +5902,16 @@ class Workspace {
   }
   update(state) {
     if (this.closed) return;
+    if (this.state?.page !== state.page || this.state?.visit !== state.visit ||
+        this.state?.activePane !== state.activePane || this.state?.selection.length !== state.selection.length ||
+        state.selection.some((id, i) => id !== this.state.selection[i])) this.clearNudge();
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane ||
         ((this.penDraft || this.drag?.pencilDraft) && this.state?.revision !== state.revision))) this.cancelMove();
+    const resize = this.drag?.resizeDraft;
+    if (resize && (resize.page !== state.page || resize.visit !== state.visit ||
+        resize.revision !== state.revision || this.state.activePane !== state.activePane ||
+        state.selection.length !== 1 || state.selection[0] !== resize.row.id)) this.cancelMove();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -5472,6 +5923,8 @@ class Workspace {
       this.hoverPoint = null;
     this.panes.forEach(releaseTiles);
     this.state = state;
+    if (this.motionScrub && !this.currentMotion(this.motionScrub)) this.endMotionScrub(false);
+    this.syncMotionControl();
     this.hangingChecklists = state.rows.filter(row => row.textBox && this.images.get(row.id)?.checks?.hanging);
     // The default 2D canvas presents scene images in sRGB even on a P3 display.
     this.gamut.hidden = this.gamutDismissed || state.colorSpace !== "display-p3";
@@ -5496,14 +5949,16 @@ class Workspace {
     this.layoutPanes();
     const layers = this.find(".layers");
     const focused = layers.querySelector("button:focus")?.dataset.layer;
+    const tree = layerTree(rows, state.page);
     // A blur can commit and redraw between pointerdown and click on
     // another layer. Keep its button mounted when the order is unchanged.
-    if (rows.length !== layers.children.length ||
-        rows.some((row, i) => layers.children[i].dataset.layer !== row.id)) {
-      layers.replaceChildren(...rows.map(({ id }) => {
+    if (tree.length !== layers.children.length ||
+        tree.some(({ row }, i) => layers.children[i].dataset.layer !== row.id)) {
+      layers.replaceChildren(...tree.map(({ row: { id } }) => {
         const button = document.createElement("button");
         button.dataset.layer = id;
         button.onclick = () => {
+          if (this.suppressLayerClick) return;
           if (this.editing) this.pendingEdits.push({ selection: [id] });
           else this.apply({ kind: "select", ids: [id] });
         };
@@ -5511,9 +5966,14 @@ class Workspace {
       }));
       if (focused) ([...layers.children].find(button => button.dataset.layer === focused) || this.activeCanvas()).focus();
     }
-    rows.forEach((row, i) => {
+    tree.forEach(({ row, parentId, index, depth }, i) => {
       const button = layers.children[i];
       button.classList.toggle("frame", !!row.frame);
+      button.dataset.parent = parentId;
+      button.dataset.index = String(index);
+      button.dataset.depth = String(depth);
+      if (depth > 0) button.style.setProperty("--depth", String(depth));
+      else button.style.removeProperty("--depth");
       if (button.textContent !== row.name) button.textContent = row.name;
       button.setAttribute("aria-pressed", selection.includes(row.id));
     });
@@ -5661,7 +6121,9 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography];
+    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
+      // A checkbox commits as it is clicked.
+      ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
   }
   alignmentTabStop(group, button = group.querySelector('[aria-pressed="true"]') ?? group.firstElementChild) {
     for (const choice of group.children) choice.tabIndex = choice === button ? 0 : -1;
@@ -5918,12 +6380,15 @@ class Workspace {
     const [flow, ...flows] = layoutModeLabels[this.language] ?? layoutModeLabels.en;
     this.layoutMode.previousElementSibling.textContent = flow;
     for (const [index, label] of flows.entries()) this.layoutMode.options[index].textContent = label;
+    this.layoutWrap.textContent = layoutWrapLabels[this.language] ?? layoutWrapLabels.en;
     for (const [index, menu] of this.sizingMenus.entries()) {
       menu.previousElementSibling.textContent = index ? height : width;
       for (const [option, label] of modes.entries()) menu.options[option].textContent = label;
     }
     for (const { input, field } of this.layoutFields) {
-      const axis = field === "itemSpacing" ? row?.layoutMode : gridGapAxes.get(field);
+      const axis = field === "itemSpacing" ? row?.layoutMode
+        : field === "counterAxisSpacing" ? (row?.layoutMode === "HORIZONTAL" ? "VERTICAL" : row?.layoutMode === "VERTICAL" ? "HORIZONTAL" : undefined)
+        : gridGapAxes.get(field);
       input.previousElementSibling.textContent = gap[axis] ?? padding[field] ?? "";
     }
     this.paddingToggle.textContent = padding.individualPadding;
@@ -5936,7 +6401,7 @@ class Workspace {
   setLayoutSizing(menu) {
     const row = this.selected();
     const field = menu.dataset.sizingField, value = menu.value;
-    if (menu.disabled || row?.[field] == null || (value !== "FIXED" && value !== "HUG")) return;
+    if (menu.disabled || row?.[field] == null || !canSetLayoutSizing(row, value)) return;
     const layout = { kind: "layout", id: row.id, field, value };
     if (this.editing) this.pendingEdits.push({ layout });
     else if (row[field] !== value) this.apply(layout);
@@ -5948,8 +6413,97 @@ class Workspace {
       const field = menu.dataset.sizingField;
       const pending = this.pendingEdits.findLast(edit => edit.layout?.field === field && edit.layout.id === row?.id);
       const value = pending?.layout.value ?? row?.[field] ?? "";
-      menu.options[2].hidden = value !== "RELATIVE";
+      for (const option of menu.options) {
+        option.disabled = !row || !canSetLayoutSizing(row, option.value);
+        option.hidden = option.disabled && option.value !== value;
+      }
       menu.value = value;
+    }
+  }
+  gridTrackValue(row = this.selected()) {
+    const draft = this.gridTrackDraft;
+    if (!draft || draft.tab !== this.active || draft.id !== row?.id || (this.busy && !this.editing)) return;
+    const { input, field, index, original } = draft;
+    const track = row?.[field]?.[index];
+    if (!track || track.sizing === "AUTO" || input.value === original || !Number.isFinite(input.valueAsNumber)) return;
+    const value = Math.min(row.gridTrackBounds.value, Math.max(track.sizing === "FR" ? 1 : 0, input.valueAsNumber));
+    if (value !== track.value) return { op: "value", index, value };
+  }
+  setGridTrack(field, value) {
+    const row = this.selected(), tracks = row?.[field];
+    if (!tracks || (this.busy && !this.editing)) return;
+    if (value.op === "add" && tracks.length >= row.gridTrackBounds.count) return;
+    if (value.op === "remove" && tracks.length <= 1) return;
+    if (value.op === "sizing" && value.sizing === tracks[value.index]?.sizing) return;
+    const layout = { kind: "layout", id: row.id, field, value };
+    if (this.editing) this.pendingEdits.push({ layout, gridTrackCount: tracks.length });
+    else this.apply(layout);
+  }
+  createGridTrack(field, index, id) {
+    const item = document.createElement("div");
+    item.className = "grid-track";
+    item.innerHTML = '<span></span><input type="number" step="any"><select></select><button type="button">−</button>';
+    const [, input, menu, remove] = item.children;
+    menu.replaceChildren(...gridTrackModes.map(mode => new Option("", mode)));
+    menu.onchange = () => {
+      if (this.selected()?.id === id) this.setGridTrack(field, { op: "sizing", index, sizing: menu.value });
+    };
+    remove.onclick = () => {
+      if (this.selected()?.id === id) this.setGridTrack(field, { op: "remove", index });
+    };
+    input.onfocus = () => {
+      this.gridTrackDraft = { tab: this.active, id, field, index, input, original: input.value };
+    };
+    input.oninput = () => this.publishHistory(this.gridTrackValue() !== undefined);
+    input.onkeydown = event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") this.gridTrackDraft = null;
+      input.blur();
+    };
+    input.onblur = () => {
+      const value = this.gridTrackValue();
+      this.gridTrackDraft = null;
+      if (value) this.setGridTrack(field, value);
+      else this.inspect();
+    };
+    return item;
+  }
+  inspectGridTracks(row) {
+    this.gridTracks.hidden = !row?.gridTrackBounds;
+    if (this.gridTrackDraft?.tab !== this.active) this.gridTrackDraft = null;
+    const labels = gridTrackLabels[this.language] ?? gridTrackLabels.en;
+    for (const [axis, group] of this.gridTrackGroups.entries()) {
+      const field = group.dataset.gridTracks, tracks = row?.[field] ?? [];
+      const [heading, list] = group.children, [title, add] = heading.children;
+      const blocked = this.gridTracks.hidden || (this.busy && !this.editing);
+      title.textContent = labels[axis];
+      add.setAttribute("aria-label", labels[axis + 2]);
+      add.disabled = blocked || tracks.length >= row.gridTrackBounds.count;
+      if (list.dataset.layer !== row?.id || list.children.length !== tracks.length) {
+        if (this.gridTrackDraft && list.contains(this.gridTrackDraft.input)) this.gridTrackDraft = null;
+        list.replaceChildren(...tracks.map((_, index) => this.createGridTrack(field, index, row.id)));
+        list.dataset.layer = row?.id ?? "";
+      }
+      tracks.forEach(({ sizing, value }, index) => {
+        const [name, input, menu, remove] = list.children[index].children;
+        const label = labels[axis] + " " + (index + 1), unit = sizing === "FR" ? "fr" : "px";
+        name.textContent = (axis ? "R" : "C") + (index + 1);
+        input.hidden = sizing === "AUTO";
+        input.disabled = blocked || input.hidden;
+        input.min = sizing === "FR" ? "1" : "0";
+        input.max = row.gridTrackBounds.value;
+        input.setAttribute("aria-label", label + " (" + unit + ")");
+        if (this.gridTrackDraft?.input !== input) input.value = value;
+        menu.disabled = blocked;
+        menu.setAttribute("aria-label", label);
+        for (const [i, option] of [...menu.options].entries()) option.textContent = labels[i + 6];
+        menu.value = sizing;
+        remove.hidden = tracks.length <= 1;
+        remove.disabled = blocked || remove.hidden;
+        remove.setAttribute("aria-label", labels[axis + 4] + " " + (index + 1));
+      });
     }
   }
   setFlexAlignment(choice) {
@@ -6051,9 +6605,198 @@ class Workspace {
       select.disabled = this.busy;
     });
   }
+  vectorRadiusContext() {
+    const state = this.state;
+    return state?.vectorVertices?.length ? JSON.stringify([this.active, state.page, state.visit,
+      state.revision, state.activePane, state.selection[0], this.vectorVertex.value]) : null;
+  }
+  inspectVector() {
+    const state = this.state?.tour ? null : this.state;
+    const endpoints = state?.vectorEndpoints;
+    const vertices = state?.vectorVertices ?? [];
+    const language = this.language ?? "en";
+    const labels = vectorInspectorLabels[language].split("|");
+    const caps = ["MIXED", "NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
+      "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"];
+    this.vectorInspector.hidden = !endpoints && !vertices.length;
+    for (const [i, menu] of this.vectorCaps.entries()) {
+      const { end } = menu.dataset;
+      const value = end === "all" ? endpoints?.cap : endpoints?.[end];
+      menu.parentElement.hidden = value == null;
+      menu.disabled = this.busy || value == null;
+      menu.parentElement.firstElementChild.textContent = labels[i];
+      menu.setAttribute("aria-label", labels[i]);
+      if (value == null) continue;
+      if (menu.dataset.language !== language || menu.options[0]?.disabled !== (value === "MIXED")) {
+        menu.dataset.language = language;
+        menu.replaceChildren(...caps.flatMap((cap, i) => {
+          if (cap === "MIXED" && value !== cap) return [];
+          const option = new Option(labels[5 + i], cap);
+          option.disabled = cap === "MIXED";
+          return [option];
+        }));
+      }
+      menu.value = value;
+    }
+    this.vectorSwap.textContent = vectorLabels[language].split("|")[7];
+    this.vectorSwap.hidden = endpoints?.kind !== "pair";
+    this.vectorSwap.disabled = this.busy || !endpoints?.canSwap;
+    const menu = this.vectorVertex;
+    const target = vertices.length ? JSON.stringify([this.active, state.page, state.selection[0]]) : "";
+    const index = target === menu.dataset.target && menu.value !== "" ? Number(menu.value) : 0;
+    if (menu.dataset.target !== target || menu.dataset.language !== language || menu.options.length !== vertices.length) {
+      menu.dataset.target = target;
+      menu.dataset.language = language;
+      const number = new Intl.NumberFormat(language);
+      menu.replaceChildren(...vertices.map(({ index }) => new Option(number.format(index + 1), index)));
+    }
+    const vertex = vertices.find(vertex => vertex.index === index) ?? vertices[0];
+    menu.value = vertex?.index ?? "";
+    this.vectorVertex.parentElement.firstElementChild.textContent = labels[3];
+    this.vectorVertex.setAttribute("aria-label", labels[3]);
+    this.vectorRadius.parentElement.firstElementChild.textContent = labels[4];
+    for (const field of [menu, this.vectorRadius]) {
+      field.parentElement.hidden = !vertex;
+      field.disabled = this.busy || !vertex;
+    }
+    if (!this.vectorRadiusDraft || this.vectorRadiusDraft !== this.vectorRadiusContext())
+      this.vectorRadius.value = vertex?.cornerRadius ?? "";
+  }
+  inspectVariableValues(row = this.selected()) {
+    const group = this.variableValueGroup;
+    const choices = (row ? this.state?.variableValues ?? [] : []).flatMap(variable =>
+      variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type]) })));
+    group.hidden = !choices.length;
+    if (group.children.length !== choices.length ||
+        choices.some(({ key }, index) => group.children[index].dataset.key !== key)) {
+      group.replaceChildren(...choices.map(({ variable, mode, key }) => {
+        const label = document.createElement("label");
+        label.dataset.key = key;
+        const name = document.createElement("span");
+        name.dir = "auto";
+        // A one-line input would drop a string's line breaks.
+        const input = document.createElement(variable.type === "STRING" ? "textarea" : "input");
+        if (variable.type === "BOOLEAN") input.type = "checkbox";
+        else if (variable.type === "FLOAT") {
+          input.type = "number";
+          input.step = "any";
+        }
+        input.dir = variable.type === "STRING" ? "auto" : "ltr";
+        input.dataset.variableId = variable.id;
+        input.dataset.modeId = mode.id;
+        label.append(name, input);
+        return label;
+      }));
+    }
+    choices.forEach(({ variable, mode }, index) => {
+      const [name, input] = group.children[index].children;
+      name.textContent = [variable.collectionName, variable.name, mode.name].join(" / ");
+      const literal = mode.value !== null;
+      // An alias or formula is shown by what it reads; its target has its own inputs.
+      input.disabled = (this.busy && !this.editing) || variable.readOnly || !literal;
+      if (!input.disabled && this.valueDraft === input) return;
+      const pending = this.pendingEdits.findLast(edit =>
+        edit.variableValue?.id === variable.id && edit.variableValue.modeId === mode.id);
+      const value = pending ? pending.variableValue.value : mode.value;
+      if (variable.type === "BOOLEAN") {
+        input.checked = value === true;
+        input.indeterminate = !literal;
+      } else {
+        input.placeholder = literal ? "" : "= " + mode.references.join(", ");
+        input.value = literal ? variableInputText(variable.type, value) : "";
+      }
+    });
+  }
+  inspectSharedStyles(row = this.selected()) {
+    const group = this.sharedStyleGroup;
+    const choices = row ? this.state.sharedStyles ?? [] : [];
+    const [title, unavailable, nameLabel, createLabel, updateLabel, ...kinds] = sharedStyleLabels[this.language] ?? sharedStyleLabels.en;
+    const [, none] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
+    const kindLabels = { fill: kinds[0], stroke: kinds[1], text: kinds[2], effect: kinds[3], grid: kinds[4] };
+    group.hidden = !choices.length;
+    const key = JSON.stringify([this.active, this.state?.page, row?.id]);
+    if (group.dataset.selection !== key) {
+      group.dataset.selection = key;
+      group.replaceChildren();
+    }
+    if (!choices.length) return;
+    if (!group.childElementCount) {
+      group.append(document.createElement("h3"), ...choices.map(({ kind, styleType }) => {
+        const entry = document.createElement("div");
+        entry.dataset.styleKind = kind;
+        const label = document.createElement("label"), select = document.createElement("select");
+        select.dataset.styleKind = kind;
+        select.onchange = () => {
+          const choice = this.state.sharedStyles.find(style => style.kind === kind);
+          const styleId = select.value || null;
+          if (this.busy || !choice || (styleId !== null && !choice.styles.some(style => style.id === styleId)))
+            return this.inspectSharedStyles();
+          if (styleId !== choice.styleId) this.apply({ kind: "styleApply", id: row.id, styleKind: kind, styleId });
+        };
+        label.append(document.createElement("span"), select);
+        entry.append(label);
+        if (kind === "stroke") return entry;
+
+        const form = document.createElement("form"), name = document.createElement("input");
+        name.dir = "auto";
+        const create = document.createElement("button"), update = document.createElement("button");
+        create.type = "submit";
+        update.type = "button";
+        form.oninput = () => { create.disabled = name.disabled || !name.value.trim(); };
+        form.onsubmit = async event => {
+          event.preventDefault();
+          if (this.busy || create.disabled) return;
+          const revision = this.state.revision;
+          await this.apply({ kind: "styleCreate", id: row.id, styleType, name: name.value });
+          if (name.isConnected && this.state?.revision !== revision) {
+            name.value = "";
+            create.disabled = true;
+          }
+        };
+        update.onclick = () => {
+          const choice = this.state.sharedStyles.find(style => style.kind === kind);
+          if (!this.busy && choice?.canUpdate)
+            this.apply({ kind: "styleUpdate", id: row.id, styleId: choice.styleId });
+        };
+        form.append(name, create, update);
+        entry.append(form);
+        return entry;
+      }));
+    }
+    group.firstElementChild.textContent = title;
+    choices.forEach(({ kind, styleId, styles, missing, currentName, canCreate, canUpdate }, index) => {
+      const [label, form] = group.children[index + 1].children;
+      const [text, select] = label.children;
+      text.textContent = kindLabels[kind];
+      const options = [{ id: "", name: none }, ...styles];
+      if (styleId !== null && !styles.some(style => style.id === styleId))
+        options.push({ id: styleId, name: missing ? unavailable : currentName, disabled: true });
+      if (select.options.length !== options.length ||
+          options.some(({ id, name, disabled }, i) => select.options[i].value !== id ||
+            select.options[i].text !== name || select.options[i].disabled !== !!disabled))
+        select.replaceChildren(...options.map(({ name, id, disabled }) => {
+          const option = new Option(name, id);
+          option.disabled = !!disabled;
+          return option;
+        }));
+      select.value = styleId ?? "";
+      select.disabled = this.busy;
+      if (!form) return;
+      const [name, create, update] = form.children;
+      name.setAttribute("aria-label", nameLabel);
+      name.placeholder = nameLabel;
+      name.disabled = this.busy || !canCreate;
+      create.textContent = createLabel;
+      create.disabled = name.disabled || !name.value.trim();
+      update.textContent = updateLabel;
+      update.disabled = this.busy || !canUpdate;
+    });
+  }
   inspect() {
     this.inspectExport();
     this.inspectLink();
+    this.iconButton.disabled = !this.state || this.state.tour || this.busy;
+    if (this.state?.tour) this.closeIconPicker();
     this.replaceImageButton.hidden = !this.state?.imageTarget;
     this.replaceImageButton.disabled = this.replaceImageButton.hidden || this.busy;
     this.cropImageButton.hidden = !this.state?.imageCropWindow;
@@ -6070,7 +6813,8 @@ class Workspace {
       this.instanceSwap.replaceChildren(...options);
     }
     this.inspectLibrary();
-    this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
+    this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined) ||
+      this.gridTrackValue(row) !== undefined);
     this.updateSelectionName(row);
     this.layoutMode.parentElement.hidden = row?.layoutMode == null;
     this.layoutMode.disabled = this.layoutMode.parentElement.hidden || (this.busy && !this.editing);
@@ -6078,7 +6822,15 @@ class Workspace {
     this.layoutMode.value = mode?.layout.value ?? row?.layoutMode ?? "";
     this.inspectVariableModes(row);
     this.inspectVariableBindings(row);
+    this.inspectVector();
+    this.inspectVariableValues(row);
+    this.inspectSharedStyles(row);
+    this.layoutWrap.hidden = row?.layoutWrap == null;
+    this.layoutWrap.disabled = this.layoutWrap.hidden || (this.busy && !this.editing);
+    const wrap = this.pendingEdits.findLast(edit => edit.layout?.field === "layoutWrap" && edit.layout.id === row?.id);
+    this.layoutWrap.setAttribute("aria-pressed", String((wrap?.layout.value ?? row?.layoutWrap) === "WRAP"));
     this.inspectLayoutSizing(row);
+    this.inspectGridTracks(row);
     const automatic = this.inspectFlexAlignment(row);
     const paired = !this.individualPadding &&
       layoutFieldValue(row, "paddingHorizontal") != null && layoutFieldValue(row, "paddingVertical") != null;
@@ -6387,6 +7139,114 @@ class Workspace {
       setRatio(ratios.get(id) + (e.key === less ? -5 : 5));
     };
   }
+  syncMotionControl() {
+    const [open, close, time, play, pause] = motionScrubLabels[this.language ?? "en"];
+    this.motionControl.hidden = !this.state?.motionTarget;
+    this.motionButton.textContent = this.motionScrub ? close : open;
+    this.motionButton.setAttribute("aria-expanded", String(Boolean(this.motionScrub)));
+    this.motionClock.hidden = !this.motionScrub;
+    this.motionClock.querySelector("span").textContent = time;
+    this.motionPlay.textContent = this.motionScrub && this.motionScrub.startedAt !== null ? pause : play;
+  }
+  motionViewport(pane) {
+    const { canvas, left, top, scale } = pane;
+    return { x: -left / scale, y: -top / scale, scale,
+      width: canvas.clientWidth, height: canvas.clientHeight };
+  }
+  currentMotion(scrub) {
+    const { state } = this;
+    return !this.closed && this.motionScrub === scrub && this.active === scrub.tab &&
+      this.worker === scrub.worker && state?.revision === scrub.revision && state.visit === scrub.visit &&
+      state.page === scrub.page && (state.activePane ?? 0) === scrub.activePane &&
+      state.motionTarget?.frameId === scrub.frameId;
+  }
+  startMotionScrub() {
+    const { motionTarget, page, visit, revision, activePane = 0 } = this.state;
+    if (!motionTarget || this.drag) return;
+    const viewport = this.motionViewport(this.panes[activePane]);
+    if (![viewport.x, viewport.y, viewport.scale].every(Number.isFinite) ||
+        !viewport.width || !viewport.height) return;
+    const { frameId, duration, autoplay, loop } = motionTarget;
+    const scrub = this.motionScrub = {
+      tab: this.active, worker: this.worker, page, visit, revision, activePane,
+      frameId, viewport, duration, loop, time: 0, seek: 0, startedAt: null, frame: null,
+    };
+    this.motionRange.max = duration;
+    this.motionRange.value = 0;
+    if (autoplay) this.startMotionPlayback(scrub);
+    else {
+      this.syncMotionControl();
+      this.requestMotion(scrub);
+    }
+    this.motionRange.focus();
+  }
+  startMotionPlayback(scrub) {
+    if (!this.currentMotion(scrub)) return;
+    if (scrub.time >= scrub.duration) {
+      scrub.time = 0;
+      scrub.seek++;
+    }
+    scrub.startedAt = performance.now() - scrub.time * 1000;
+    const step = () => {
+      scrub.frame = null;
+      if (!this.currentMotion(scrub) || scrub.startedAt === null) return;
+      const elapsed = Math.max(0, (performance.now() - scrub.startedAt) / 1000);
+      scrub.time = scrub.loop ? elapsed % scrub.duration : Math.min(elapsed, scrub.duration);
+      this.motionRange.value = scrub.time;
+      if (!scrub.loop && elapsed >= scrub.duration) {
+        this.stopMotionPlayback(scrub);
+        this.syncMotionControl();
+      } else scrub.frame = requestAnimationFrame(step);
+      this.requestMotion(scrub);
+    };
+    this.motionRange.value = scrub.time;
+    this.syncMotionControl();
+    scrub.frame = requestAnimationFrame(step);
+    this.requestMotion(scrub);
+  }
+  stopMotionPlayback(scrub) {
+    if (scrub.frame !== null) cancelAnimationFrame(scrub.frame);
+    scrub.frame = scrub.startedAt = null;
+  }
+  endMotionScrub(repaint = true) {
+    const scrub = this.motionScrub;
+    if (!scrub) return;
+    this.motionScrub = null;
+    this.stopMotionPlayback(scrub);
+    scrub.bitmap?.close();
+    delete this.motionClock.dataset.time;
+    this.syncMotionControl();
+    if (repaint) this.paint();
+  }
+  async requestMotion(scrub) {
+    const { time, seek, viewport, frameId, revision, visit, activePane, worker } = scrub;
+    if (worker.motionPending || !this.currentMotion(scrub)) return;
+    worker.motionPending = true;
+    const currentSample = () => this.currentMotion(scrub) && scrub.seek === seek &&
+      (scrub.startedAt !== null || scrub.time === time);
+    try {
+      const result = await this.ask(worker, { op: "scrubMotion", frameId, revision, visit, activePane, time, viewport });
+      if (!currentSample()) return;
+      if (result.frameId !== frameId || result.revision !== revision || result.visit !== visit || result.time !== time)
+        throw Error("Stale motion sample");
+      const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
+      if (!currentSample()) return bitmap.close();
+      scrub.bitmap?.close();
+      scrub.bitmap = bitmap;
+      this.motionClock.dataset.time = time;
+      this.paint();
+    } catch (error) {
+      if (currentSample()) {
+        this.endMotionScrub();
+        this.notice(error.message, true);
+      }
+    } finally {
+      worker.motionPending = false;
+      const current = this.motionScrub;
+      if (current?.worker === worker && (current !== scrub || current.seek !== seek || current.time !== time))
+        this.requestMotion(current);
+    }
+  }
   paint() {
     if (!this.state) return;
     const count = this.state.paneSelections?.length ?? 1;
@@ -6473,7 +7333,19 @@ class Workspace {
       style.label === this.textSelection && canvas === this.activeCanvas()
       ? style : this.textSelection?.canvas === canvas ? this.textSelection : null;
     let outlines = [];
-    if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
+    let scrub = this.motionScrub;
+    if (scrub?.activePane === index) {
+      const viewport = this.motionViewport(pane);
+      if (preview || Object.keys(viewport).some(key => viewport[key] !== scrub.viewport[key])) {
+        this.endMotionScrub(false);
+        scrub = null;
+      }
+    }
+    if (scrub?.activePane === index && scrub.bitmap) {
+      ctx.resetTransform();
+      ctx.drawImage(scrub.bitmap, 0, 0, canvas.width, canvas.height);
+      ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio, left * ratio, top * ratio);
+    } else if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
       outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, color, wide, draft);
     }
@@ -6525,7 +7397,14 @@ class Workspace {
       for (const r of range.rects) ctx.fillRect(r.x, r.y, r.width, r.height);
       ctx.restore();
     }
+    const resize = this.drag?.canvas === canvas && this.drag.resizeDraft?.box;
+    if (resize && outlines.length === 1) {
+      outlines = [{ x: resize.x, y: resize.y, row: { ...outlines[0].row, ...resize } }];
+    }
     drawSelectionOutlines(ctx, outlines, displayScale, selection.length === 1);
+    if (!this.state.tour && !this.textSelection && (!this.drag || resize) &&
+        index === (this.state.activePane ?? 0) && selection.length === 1 &&
+        outlines[0]?.row.resizable) drawResizeHandles(ctx, outlines[0].row, displayScale);
     if (!this.state.tour && selection.length && !(this.drag?.canvas === canvas && this.drag.boxIds)) {
       // A hidden member affects dimensions, never the painted outlines.
       let members = outlines;
@@ -7454,6 +8333,8 @@ class Workspace {
           ids = [hit.id];
         }
       }
+      drag.canDuplicate = e.pointerType === "mouse" && hit.duplicable && ids.length === 1;
+      drag.duplicate = drag.canDuplicate && e.altKey;
       if (activate || ids !== selected) {
         if (activate && drag.group) this.activatingGroup = drag;
         const selection = activate
@@ -7486,6 +8367,7 @@ class Workspace {
       else return this.apply(tick);
     };
     c.onpointerdown = (e) => {
+      this.endMotionScrub();
       wholeLabelPress = null;
       pressedBox = false;
       // Another press on the opening label must not cancel its full
@@ -7659,6 +8541,24 @@ class Workspace {
             snapToPixels: !this.pixelSnapOff, parent, x, y } };
         return;
       }
+      if (!e.button && e.pointerType === "mouse" && !e.metaKey && !e.ctrlKey && !e.altKey &&
+          !this.busy && !this.textSelection && index === (this.state.activePane ?? 0) && pane.scale >= minZoom) {
+        const row = this.state.selection.length === 1 && this.selected();
+        const handle = row?.resizable && hitResizeHandle(row, pane, e.offsetX, e.offsetY);
+        if (handle) {
+          e.preventDefault();
+          c.focus();
+          if (this.busy) return;
+          c.setPointerCapture(e.pointerId);
+          c.style.cursor = resizeCursor(handle);
+          const { page, visit, revision } = this.state;
+          const { left, top, scale } = pane;
+          this.drag = { canvas: c, pointer: e.pointerId, pressView: { left, top, scale },
+            startX: e.clientX, startY: e.clientY,
+            resizeDraft: { row, handle, tab: this.active, worker: this.worker, page, visit, revision } };
+          return;
+        }
+      }
       if (this.tabs.get(this.active)?.selectedGuide) {
         delete this.tabs.get(this.active).selectedGuide;
         this.paint();
@@ -7769,7 +8669,9 @@ class Workspace {
       const field = this.draft?.field;
       const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
       const focused = this.host.shadowRoot.activeElement;
-      const commitsOnBlur = focused === this.linkInput || this.layoutFields.some(entry => entry.input === focused);
+      const commitsOnBlur = focused === this.linkInput || this.variableValueGroup.contains(focused) ||
+        (this.gridTrackDraft && focused === this.gridTrackDraft.input) ||
+        this.layoutFields.some(entry => entry.input === focused);
       c.focus();
       if (commitsOnBlur && this.editing) {
         // Preserve the click that ended the edit.
@@ -7827,6 +8729,40 @@ class Workspace {
       drag.shapeDraft.box = shapeBounds({ ...drag.shapeDraft.point, shiftKey }, drag);
       this.paintPane(pane, index);
     };
+    const resizeDraftBounds = (drag, x, y, shift) => resizeBounds(drag.resizeDraft,
+      (x - drag.startX) / drag.pressView.scale, (y - drag.startY) / drag.pressView.scale, shift);
+    const updateResizeConstraint = shift => {
+      const drag = this.drag;
+      if (drag?.canvas !== c || !drag.resizeDraft?.point) return;
+      drag.resizeDraft.box = resizeDraftBounds(drag, ...drag.resizeDraft.point, shift);
+      this.paintPane(pane, index);
+    };
+    const updateMove = (drag, { clientX, clientY, altKey, shiftKey, ctrlKey }) => {
+      drag.duplicate = drag.canDuplicate && altKey;
+      const row = drag.origin;
+      let dx = clientX - drag.startX, dy = clientY - drag.startY;
+      const horizontal = Math.abs(dx) >= Math.abs(dy);
+      if (shiftKey) {
+        if (horizontal) dy = 0;
+        else dx = 0;
+      }
+      dx /= pane.scale;
+      dy /= pane.scale;
+      const page = this.state.panePages?.[index] ?? this.state;
+      const snap = ctrlKey || row.moveOrigin ? null : moveSnap(drag, page, pane.scale, dx, dy, !this.pixelSnapOff);
+      drag.snaps = snap?.guides;
+      // OpenPencil chooses the dominant axis again after applying both corrections.
+      dx += snap?.correction.x ?? 0;
+      dy += snap?.correction.y ?? 0;
+      if (shiftKey) {
+        if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
+        else dx = 0;
+      }
+      drag.dx = dx;
+      drag.dy = dy;
+      drag.x = row.x + dx;
+      drag.y = row.y + dy;
+    };
     c.onpointermove = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       const pen = this.penDraft;
@@ -7872,6 +8808,12 @@ class Workspace {
         return this.hoverLayer(index, e);
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.resizeDraft) {
+        const { resizeDraft } = this.drag;
+        resizeDraft.point = [e.clientX, e.clientY];
+        resizeDraft.box = resizeDraftBounds(this.drag, ...resizeDraft.point, e.shiftKey);
+        return this.paintPane(pane, index);
+      }
       if (this.drag.shapeDraft) {
         this.drag.shapeDraft.point = { offsetX: e.offsetX, offsetY: e.offsetY };
         this.drag.shapeDraft.box = shapeBounds(e, this.drag);
@@ -7931,29 +8873,9 @@ class Workspace {
         this.drag.dragStarted = true;
       }
       if (this.drag.toggleOnly) return;
-      const row = this.drag.origin;
-      let dx = e.clientX - this.drag.startX, dy = e.clientY - this.drag.startY;
-      const horizontal = Math.abs(dx) >= Math.abs(dy);
-      if (e.shiftKey) {
-        if (horizontal) dy = 0;
-        else dx = 0;
-      }
-      dx /= pane.scale;
-      dy /= pane.scale;
-      const page = this.state.panePages?.[index] ?? this.state;
-      const snap = e.ctrlKey || row.moveOrigin ? null : moveSnap(this.drag, page, pane.scale, dx, dy, !this.pixelSnapOff);
-      this.drag.snaps = snap?.guides;
-      // OpenPencil chooses the dominant axis again after applying both corrections.
-      dx += snap?.correction.x ?? 0;
-      dy += snap?.correction.y ?? 0;
-      if (e.shiftKey) {
-        if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
-        else dx = 0;
-      }
-      this.drag.dx = dx;
-      this.drag.dy = dy;
-      this.drag.x = row.x + this.drag.dx;
-      this.drag.y = row.y + this.drag.dy;
+      const { clientX, clientY } = e;
+      if (this.drag.canDuplicate) this.drag.movePoint = { clientX, clientY };
+      updateMove(this.drag, e);
       this.paint();
     };
     c.onpointerup = (e) => {
@@ -7973,6 +8895,19 @@ class Workspace {
           return this.apply({ kind: "vector", op: "pencilCommit", points: pencilDraft.points,
             straight: pencilDraft.straight });
         return;
+      }
+      if (this.drag.resizeDraft) {
+        const drag = this.drag, { pressView, resizeDraft } = drag;
+        const box = resizeDraftBounds(drag, e.clientX, e.clientY, e.shiftKey);
+        this.cancelMove();
+        if (e.clientX === drag.startX && e.clientY === drag.startY ||
+            this.busy || this.active !== resizeDraft.tab || this.worker !== resizeDraft.worker ||
+            index !== (this.state.activePane ?? 0) || this.state.page !== resizeDraft.page ||
+            this.state.visit !== resizeDraft.visit || this.state.revision !== resizeDraft.revision ||
+            this.state.selection.length !== 1 || this.state.selection[0] !== resizeDraft.row.id ||
+            pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
+            Object.entries(box).every(([key, value]) => resizeDraft.row[key] === value)) return;
+        return this.apply({ kind: "resize", id: resizeDraft.row.id, ...box });
       }
       if (this.drag.shapeDraft) {
         const { shapeDraft, pressView } = this.drag;
@@ -8028,7 +8963,11 @@ class Workspace {
       }
       // Like OpenPencil onMouseUp, commit the last displayed move or pan.
       if (!this.drag.id && !this.drag.pan) c.onpointermove(e);
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin } = this.drag;
+      if (this.drag.movePoint && this.drag.duplicate !== e.altKey) {
+        updateMove(this.drag, { ...this.drag.movePoint, altKey: e.altKey, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey });
+      }
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate } = this.drag;
+      const duplicate = canDuplicate && e.altKey;
       this.drag = null;
       if (removeOnClick && !dragStarted) {
         if (this.busy) this.pendingEdits.push({ selection: removeOnClick });
@@ -8056,12 +8995,13 @@ class Workspace {
         return this.navigate(index, camera);
       }
       if (dragStarted) {
+        if (duplicate && !dx && !dy) return this.paint();
         const move = group ? { kind: "translateSelection", ids: [...group], dx, dy }
-          : { kind: "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
+          : { kind: duplicate ? "duplicate" : "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
-          this.pendingMove = { move, id, x, y, group, dx, dy };
+          this.pendingMove = { move, id, x, y, group, dx, dy, duplicate };
           this.queuedMove = true;
           this.pendingEdits.push({ id, move });
         } else if (this.state.selection.includes(id)) this.apply(move);
@@ -8074,13 +9014,26 @@ class Workspace {
       if (this.zoomKey) this.zoomKey.out = held;
       if (this.zoomKey) this.setZoomCursor(held ? magnifyOut : magnifyIn);
     };
+    const duplicateAlt = ({ altKey, shiftKey, ctrlKey }) => {
+      const drag = this.drag;
+      if (!drag?.movePoint || drag.canvas !== c || drag.duplicate === altKey) return;
+      updateMove(drag, { ...drag.movePoint, altKey, shiftKey, ctrlKey });
+      this.paint();
+    };
     c.onkeyup = e => {
-      if (e.key === "Alt") zoomAlt(false);
-      if (e.key === "Shift") updateDrawConstraint(e.shiftKey);
+      if (e.key === "Alt") {
+        zoomAlt(false);
+        duplicateAlt(e);
+      }
+      if (e.key === "Shift") {
+        updateDrawConstraint(e.shiftKey);
+        updateResizeConstraint(e.shiftKey);
+      }
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
     c.onblur = e => {
+      this.clearNudge();
       if (e.relatedTarget !== this.textSelection?.input && this.selectingText === c) this.clearTextSelection();
       if (this.zoomKey?.canvas === c) this.releaseZoom();
       if (this.hand === c) this.releaseHand();
@@ -8151,8 +9104,14 @@ class Workspace {
         e.preventDefault();
         return this.clearTextSelection();
       }
-      if (e.key === "Alt") zoomAlt(true);
-      if (e.key === "Shift") updateDrawConstraint(e.shiftKey);
+      if (e.key === "Alt") {
+        zoomAlt(true);
+        duplicateAlt(e);
+      }
+      if (e.key === "Shift") {
+        updateDrawConstraint(e.shiftKey);
+        updateResizeConstraint(e.shiftKey);
+      }
       if (e.key === "Escape" && !e.isComposing && this.drag) {
         if (this.drag.penAnchor || this.drag.pencilDraft) e.preventDefault();
         return cancelPreview();
@@ -8169,6 +9128,24 @@ class Workspace {
         return;
       }
       const key = e.key.toLowerCase();
+      const direction = { __proto__: null, arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[key];
+      if (direction && !mod && !this.hand && !this.zoomKey && !this.drag && !this.textSelection &&
+          index === (this.state.activePane ?? 0) && this.state.selection.length) {
+        e.preventDefault();
+        const ids = this.nudgeTargets();
+        if (!ids.length) return this.clearNudge();
+        if (this.pendingEdits.length && !this.pendingEdits.at(-1).nudge) this.clearNudge();
+        clearTimeout(this.nudgeTimer);
+        const gesture = this.nudgeGesture ??= crypto.randomUUID();
+        this.nudgeTimer = setTimeout(() => this.clearNudge(), 300);
+        const step = e.shiftKey ? 10 : 1;
+        const move = { kind: "translateSelection", ids, dx: direction[0] * step, dy: direction[1] * step, gesture };
+        if (this.busy) {
+          const { page, visit } = this.state;
+          this.pendingEdits.push({ move, nudge: { tab: this.active, pane: index, page, visit } });
+        } else return this.apply(move);
+        return;
+      }
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
       if (!mod && letter === "p" && !this.textSelection && index === (this.state.activePane ?? 0)) {
         e.preventDefault();
@@ -8332,6 +9309,12 @@ class Workspace {
     for (const { bitmap } of tab.images.values()) bitmap.close();
     tab.images.clear();
   }
+  cancelLayerDrag() {
+    if (!this.layerDrag) return;
+    const drag = this.layerDrag;
+    this.layerDrag = null;
+    drag.cleanup();
+  }
   clearLibraryPreview() {
     if (this.libraryPreview) {
       for (const url of this.libraryPreview.urls) URL.revokeObjectURL(url);
@@ -8462,7 +9445,9 @@ class Workspace {
     this.libraryApplyButton.disabled = this.busy || !preview.selected.size;
   }
   destroy() {
+    this.endMotionScrub(false);
     this.clearLibraryPreview();
+    this.cancelLayerDrag();
     this.styleDraft?.raster?.bitmap.close();
     this.styleDraft = null;
     this.releaseStylePreview(false);
@@ -8481,6 +9466,7 @@ class Workspace {
     this.keptFonts?.close();
     this.cancelMove();
     this.closed = true;
+    this.clearNudge();
     this.panes.forEach(releaseTiles);
     this.panes.forEach(resetMinimap);
     this.stopObservingTabs?.();

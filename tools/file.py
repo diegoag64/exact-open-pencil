@@ -33,7 +33,8 @@ def bundle_web_helpers(folder):
                    cwd=ROOT / "engine", check=True,
                    input=(b'export { bindWebWorkspace } from "./transfer-workspace.mjs";'
                           b'export { DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";'
-                          b'export { captureWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'))
+                          b'export { captureWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'
+                          b'export { iconPreviewUrl, searchIcons } from "./transfer-media.mjs";'))
     # This browser-only module has no Vue dependency. Load it on demand.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
                     "packages/vue/src/canvas/surface/shader/rasterizer.ts",
@@ -457,6 +458,11 @@ def verify_aurora_photo(capture):
             print(name, "Aurora photo bytes preserved:", len(png))
 
 
+def vector_inspector_fixture(bun, path):
+    subprocess.run([bun, "-e", (ROOT / "tools/file/vector-inspector.mjs").read_text(), path],
+                   cwd=SOURCE, check=True)
+
+
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
            cancellation=False, effect_undo=False, fill_undo=False, preset_redraw=False, multi_fill=False, stroke_weight=False,
            previous_paint=False, split_effects=False, hidden_effects=False,
@@ -479,6 +485,7 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
                         str(capture / "library-consumer.fig"), str(capture / "library-v2.fig"),
                         str(capture / "library-plain.fig")], cwd=SOURCE, check=True)
+        vector_inspector_fixture(bun, capture / "vector-inspector.fig")
     if not (viewport or focused):
         caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
         check_asset(SOURCE / caps, LEDGER["sha256"][caps])
@@ -496,6 +503,20 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
     if not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
+    if authoring and (os.environ.get("PENCIL_REPEATED_NUDGE") == "1" or
+                      all(os.environ.get(scope) != "1" for scope in ("PENCIL_ALT_DUPLICATE", "PENCIL_SHIFT_RESIZE"))):
+        subprocess.run([bun, "-e", """
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { figFormat } from "@open-pencil/core/io";
+const graph = new SceneGraph(), page = graph.getPages()[0].id;
+for (const [name, x, locked] of [["Nudge", 160, false], ["Locked", 380, true]]) {
+  graph.createNode("RECTANGLE", page, {
+    name, x, y: 150, width: 90, height: 70, locked,
+    fills: [{ type: "SOLID", color: { r: 0.2, g: 0.4, b: 0.8, a: 1 }, opacity: 1, visible: true }],
+  });
+}
+await Bun.write(process.env.NUDGE_FIXTURE, (await figFormat.writeDocument(graph)).data);
+"""], cwd=SOURCE, check=True, env={**os.environ, "NUDGE_FIXTURE": str(capture / "nudge.fig")})
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
             else "--paint-content-redraw" if content_redraw
             else "--paint-settle-frame" if settle_frame
@@ -537,6 +558,8 @@ if __name__ == "__main__":
     mode = args.add_mutually_exclusive_group()
     mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
     mode.add_argument("--authoring", action="store_true", help="check shape, component and library authoring on Chromium and WebKit")
+    mode.add_argument("--motion", action="store_true", help="check web workspace motion scrubbing")
+    mode.add_argument("--motion-negative-control", action="store_true", help="run the frozen-clock motion control")
     mode.add_argument("--help-menu", action="store_true", help="run only Help and menu keyboard tests on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
@@ -578,6 +601,19 @@ if __name__ == "__main__":
               automation=automation)
         if out:
             print(dist)
+        elif options.motion or options.motion_negative_control:
+            capture = work / "motion"
+            capture.mkdir()
+            fixture = (ROOT / "tools/file/motion-fixture.mjs").read_text()
+            env = {**os.environ, "MOTION_CAPTURE": str(capture)}
+            subprocess.run([bun, "-e", fixture], cwd=SOURCE, env=env, check=True)
+            subprocess.run(["node", ROOT / "tools/file/motion.mjs", SOURCE, dist, capture,
+                            *(["--negative-control"] if options.motion_negative_control else [])], check=True)
+            subprocess.run([bun, "-e", fixture, "--", "compare"], cwd=SOURCE, env=env, check=True)
+            if "MOTION_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "midpoint.png", os.environ["MOTION_SCREENSHOT"])
+            if "MOTION_PLAYBACK_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "playback.png", os.environ["MOTION_PLAYBACK_SCREENSHOT"])
         elif automation:
             capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
             print("Capture", capture, flush=True)

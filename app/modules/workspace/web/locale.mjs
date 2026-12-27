@@ -396,6 +396,21 @@ export const imageCropLabels = {
   "zh-CN": ["裁剪图片", "X (%)", "Y (%)", "宽度 (%)", "高度 (%)", "应用裁剪", "取消", "无法裁剪图片。"],
 };
 
+export const iconLabels = {
+  "en": ["Insert icon", "Search icons", "No icons found.", "Icons could not be loaded.", "The icon could not be inserted."],
+  "ar": ["إدراج أيقونة", "البحث عن أيقونات", "لم يتم العثور على أيقونات.", "تعذّر تحميل الأيقونات.", "تعذّر إدراج الأيقونة."],
+  "de": ["Symbol einfügen", "Symbole suchen", "Keine Symbole gefunden.", "Symbole konnten nicht geladen werden.", "Das Symbol konnte nicht eingefügt werden."],
+  "es": ["Insertar icono", "Buscar iconos", "No se encontraron iconos.", "No se pudieron cargar los iconos.", "No se pudo insertar el icono."],
+  "fr": ["Insérer une icône", "Rechercher des icônes", "Aucune icône trouvée.", "Impossible de charger les icônes.", "Impossible d’insérer l’icône."],
+  "it": ["Inserisci icona", "Cerca icone", "Nessuna icona trovata.", "Impossibile caricare le icone.", "Impossibile inserire l’icona."],
+  "ja": ["アイコンを挿入", "アイコンを検索", "アイコンが見つかりません。", "アイコンを読み込めませんでした。", "アイコンを挿入できませんでした。"],
+  "ko": ["아이콘 삽입", "아이콘 검색", "아이콘을 찾을 수 없습니다.", "아이콘을 불러올 수 없습니다.", "아이콘을 삽입할 수 없습니다."],
+  "pl": ["Wstaw ikonę", "Szukaj ikon", "Nie znaleziono ikon.", "Nie udało się wczytać ikon.", "Nie udało się wstawić ikony."],
+  "pt-BR": ["Inserir ícone", "Pesquisar ícones", "Nenhum ícone encontrado.", "Não foi possível carregar os ícones.", "Não foi possível inserir o ícone."],
+  "ru": ["Вставить значок", "Поиск значков", "Значки не найдены.", "Не удалось загрузить значки.", "Не удалось вставить значок."],
+  "zh-CN": ["插入图标", "搜索图标", "未找到图标。", "无法加载图标。", "无法插入图标。"],
+};
+
 export const imageReplacementLabels = {
   "en": ["Replace image", "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."],
   "ar": ["استبدال الصورة", "تعذّر استبدال الصورة. اختر صورة PNG أو JPEG أو WebP صالحة."],
@@ -492,6 +507,21 @@ export const variableBindingLabels = {
   }],
 };
 
+export const sharedStyleLabels = {
+  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Fill", "Stroke", "Text", "Effect", "Grid"],
+  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
+  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
+  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
+  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
+  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
+  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "塗り", "線", "テキスト", "効果", "グリッド"],
+  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "채우기", "선", "텍스트", "효과", "그리드"],
+  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
+  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
+  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
+  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "填充", "描边", "文本", "效果", "网格"],
+};
+
 export const flexAlignmentLabels = {
   "en": ["Alignment", "Auto", "Align top", "Align center vertically", "Align bottom", "Align left", "Align center horizontally", "Align right"],
   "ar": ["المحاذاة", "تلقائي", "محاذاة للأعلى", "توسيط عمودي", "محاذاة للأسفل", "محاذاة لليسار", "توسيط أفقي", "محاذاة لليمين"],
@@ -522,19 +552,49 @@ export const layoutModeLabels = {
   "zh-CN": ["流向", "自由布局", "垂直布局", "水平布局", "网格布局"],
 };
 
+export const layoutWrapLabels = {
+  "en": "Wrap layout",
+  "ar": "تخطيط ملتف",
+  "de": "Layout umbrechen",
+  "es": "Ajustar diseño",
+  "fr": "Retour à la ligne",
+  "it": "Layout a capo",
+  "ja": "折り返しレイアウト",
+  "ko": "줄바꿈 레이아웃",
+  "pl": "Zawijanie układu",
+  "pt-BR": "Layout com quebra",
+  "ru": "Перенос элементов",
+  "zh-CN": "自动换行",
+};
+
 export const sizingLabels = {
-  "en": ["Width", "Height", "Fixed", "Hug", "Relative"],
-  "ar": ["العرض", "الارتفاع", "ثابت", "احتواء", "نسبي"],
-  "de": ["Breite", "Höhe", "Fest", "An Inhalt anpassen", "Relativ"],
-  "es": ["Anchura", "Altura", "Fijo", "Ajustar al contenido", "Relativo"],
-  "fr": ["Largeur", "Hauteur", "Fixe", "Ajuster au contenu", "Relatif"],
-  "it": ["Larghezza", "Altezza", "Fisso", "Adatta al contenuto", "Relativo"],
-  "ja": ["幅", "高さ", "固定", "コンテンツに合わせる", "相対"],
-  "ko": ["너비", "높이", "고정", "맞춤", "상대"],
-  "pl": ["Szerokość", "Wysokość", "Stały", "Dopasuj do zawartości", "Względny"],
-  "pt-BR": ["Largura", "Altura", "Fixo", "Ajustar", "Relativo"],
-  "ru": ["Ширина", "Высота", "Фиксированный", "По содержимому", "Относительный"],
-  "zh-CN": ["宽度", "高度", "固定", "适应内容", "相对"],
+  "en": ["Width", "Height", "Fixed", "Hug", "Relative", "Fill"],
+  "ar": ["العرض", "الارتفاع", "ثابت", "احتواء", "نسبي", "ملء"],
+  "de": ["Breite", "Höhe", "Fest", "An Inhalt anpassen", "Relativ", "Füllen"],
+  "es": ["Anchura", "Altura", "Fijo", "Ajustar al contenido", "Relativo", "Rellenar"],
+  "fr": ["Largeur", "Hauteur", "Fixe", "Ajuster au contenu", "Relatif", "Remplir"],
+  "it": ["Larghezza", "Altezza", "Fisso", "Adatta al contenuto", "Relativo", "Riempi"],
+  "ja": ["幅", "高さ", "固定", "コンテンツに合わせる", "相対", "コンテナを満たす"],
+  "ko": ["너비", "높이", "고정", "맞춤", "상대", "채우기"],
+  "pl": ["Szerokość", "Wysokość", "Stały", "Dopasuj do zawartości", "Względny", "Wypełnij"],
+  "pt-BR": ["Largura", "Altura", "Fixo", "Ajustar", "Relativo", "Preencher"],
+  "ru": ["Ширина", "Высота", "Фиксированный", "По содержимому", "Относительный", "Заполнить"],
+  "zh-CN": ["宽度", "高度", "固定", "适应内容", "相对", "填充"],
+};
+
+export const gridTrackLabels = {
+  "en": ["Columns", "Rows", "Add column", "Add row", "Remove column", "Remove row", "Fill (fr)", "Fixed (px)", "Auto"],
+  "ar": ["الأعمدة", "الصفوف", "إضافة عمود", "إضافة صف", "إزالة العمود", "إزالة الصف", "ملء (fr)", "ثابت (px)", "تلقائي"],
+  "de": ["Spalten", "Zeilen", "Spalte hinzufügen", "Zeile hinzufügen", "Spalte entfernen", "Zeile entfernen", "Füllen (fr)", "Fest (px)", "Automatisch"],
+  "es": ["Columnas", "Filas", "Añadir columna", "Añadir fila", "Quitar columna", "Quitar fila", "Rellenar (fr)", "Fijo (px)", "Auto"],
+  "fr": ["Colonnes", "Lignes", "Ajouter une colonne", "Ajouter une ligne", "Supprimer la colonne", "Supprimer la ligne", "Remplir (fr)", "Fixe (px)", "Auto"],
+  "it": ["Colonne", "Righe", "Aggiungi colonna", "Aggiungi riga", "Rimuovi colonna", "Rimuovi riga", "Riempi (fr)", "Fisso (px)", "Auto"],
+  "ja": ["列", "行", "列を追加", "行を追加", "列を削除", "行を削除", "満たす (fr)", "固定 (px)", "自動"],
+  "ko": ["열", "행", "열 추가", "행 추가", "열 제거", "행 제거", "채우기 (fr)", "고정 (px)", "자동"],
+  "pl": ["Kolumny", "Wiersze", "Dodaj kolumnę", "Dodaj wiersz", "Usuń kolumnę", "Usuń wiersz", "Wypełnij (fr)", "Stały (px)", "Auto"],
+  "pt-BR": ["Colunas", "Linhas", "Adicionar coluna", "Adicionar linha", "Remover coluna", "Remover linha", "Preencher (fr)", "Fixo (px)", "Automático"],
+  "ru": ["Столбцы", "Строки", "Добавить столбец", "Добавить строку", "Удалить столбец", "Удалить строку", "Заполнить (fr)", "Фиксированный (px)", "Авто"],
+  "zh-CN": ["列", "行", "添加列", "添加行", "移除列", "移除行", "填充 (fr)", "固定 (px)", "自动"],
 };
 
 export const paddingLabels = {
@@ -1545,6 +1605,21 @@ export function fontNotice(code, issues) {
   };
 }
 
+export const motionScrubLabels = {
+  en: ["Scrub motion", "End motion preview", "Time (s)", "Play motion", "Pause motion"],
+  ar: ["معاينة الحركة", "إنهاء معاينة الحركة", "الوقت (ث)", "تشغيل الحركة", "إيقاف الحركة مؤقتًا"],
+  de: ["Bewegung prüfen", "Bewegungsvorschau beenden", "Zeit (s)", "Bewegung abspielen", "Bewegung pausieren"],
+  es: ["Explorar movimiento", "Cerrar vista previa de movimiento", "Tiempo (s)", "Reproducir movimiento", "Pausar movimiento"],
+  fr: ["Parcourir l’animation", "Fermer l’aperçu de l’animation", "Temps (s)", "Lire l’animation", "Mettre l’animation en pause"],
+  it: ["Esplora animazione", "Chiudi anteprima animazione", "Tempo (s)", "Riproduci animazione", "Metti in pausa l’animazione"],
+  ja: ["モーションをスクラブ", "モーションのプレビューを終了", "時間（秒）", "モーションを再生", "モーションを一時停止"],
+  ko: ["모션 탐색", "모션 미리보기 종료", "시간(초)", "모션 재생", "모션 일시 정지"],
+  pl: ["Przewiń animację", "Zakończ podgląd animacji", "Czas (s)", "Odtwórz animację", "Wstrzymaj animację"],
+  "pt-BR": ["Percorrer animação", "Encerrar prévia da animação", "Tempo (s)", "Reproduzir animação", "Pausar animação"],
+  ru: ["Прокрутить анимацию", "Закрыть предпросмотр анимации", "Время (с)", "Воспроизвести анимацию", "Приостановить анимацию"],
+  "zh-CN": ["拖动查看动画", "结束动画预览", "时间（秒）", "播放动画", "暂停动画"],
+};
+
 export const motionLabels = {
   "en": "Animations|Follow system|Off",
   "ar": "الحركات|اتباع النظام|إيقاف",
@@ -1643,6 +1718,21 @@ export const vectorLabels = {
   "pt-BR": "Caneta|Lápis|Unir seleção|Subtrair seleção|Interseccionar seleção|Excluir seleção|Achatar|Trocar início e fim|Inverter caminho aberto",
   "ru": "Перо|Карандаш|Объединить выделение|Вычесть выделение|Пересечь выделение|Исключить выделение|Сгладить|Поменять начало и конец местами|Развернуть открытый контур",
   "zh-CN": "钢笔|铅笔|合并所选内容|减去所选内容|相交所选内容|排除所选内容|扁平化|交换起点和终点|反转开放路径",
+};
+
+export const vectorInspectorLabels = {
+  "en": "Start cap|End cap|Endpoint cap|Vertex|Vertex radius|Mixed|None|Round|Square|Open arrow|Equilateral arrow|Filled triangle|Filled circle|Filled diamond",
+  "ar": "شكل البداية|شكل النهاية|شكل نقاط النهاية|الرأس|نصف قطر الرأس|مختلط|بلا|مستدير|مربع|سهم مفتوح|سهم متساوي الأضلاع|مثلث ممتلئ|دائرة ممتلئة|معين ممتلئ",
+  "de": "Startkappe|Endkappe|Endpunktkappe|Knoten|Knotenradius|Gemischt|Keine|Rund|Quadratisch|Offener Pfeil|Gleichseitiger Pfeil|Gefülltes Dreieck|Gefüllter Kreis|Gefüllte Raute",
+  "es": "Remate inicial|Remate final|Remate de extremos|Vértice|Radio del vértice|Mixto|Ninguno|Redondo|Cuadrado|Flecha abierta|Flecha equilátera|Triángulo relleno|Círculo relleno|Rombo relleno",
+  "fr": "Embout de départ|Embout d’arrivée|Embout des extrémités|Sommet|Rayon du sommet|Mixte|Aucun|Rond|Carré|Flèche ouverte|Flèche équilatérale|Triangle plein|Cercle plein|Losange plein",
+  "it": "Estremità iniziale|Estremità finale|Estremità del tracciato|Vertice|Raggio del vertice|Misto|Nessuna|Tonda|Quadrata|Freccia aperta|Freccia equilatera|Triangolo pieno|Cerchio pieno|Rombo pieno",
+  "ja": "始点の形状|終点の形状|端点の形状|頂点|頂点の角丸半径|混在|なし|丸|四角|開いた矢印|正三角形の矢印|塗りつぶし三角形|塗りつぶし円|塗りつぶしひし形",
+  "ko": "시작점 모양|끝점 모양|양 끝점 모양|꼭짓점|꼭짓점 반경|혼합|없음|원형|사각형|열린 화살표|정삼각형 화살표|채운 삼각형|채운 원|채운 마름모",
+  "pl": "Zakończenie początku|Zakończenie końca|Zakończenia ścieżki|Wierzchołek|Promień wierzchołka|Mieszane|Brak|Okrągłe|Kwadratowe|Otwarta strzałka|Strzałka równoboczna|Pełny trójkąt|Pełne koło|Pełny romb",
+  "pt-BR": "Remate inicial|Remate final|Remate das pontas|Vértice|Raio do vértice|Misto|Nenhum|Redondo|Quadrado|Seta aberta|Seta equilátera|Triângulo preenchido|Círculo preenchido|Losango preenchido",
+  "ru": "Форма начала|Форма конца|Форма концов|Вершина|Радиус вершины|Смешанные|Нет|Круглая|Квадратная|Открытая стрелка|Равносторонняя стрелка|Сплошной треугольник|Сплошной круг|Сплошной ромб",
+  "zh-CN": "起点端点样式|终点端点样式|端点样式|顶点|顶点圆角半径|混合|无|圆形|方形|开放箭头|等边箭头|实心三角形|实心圆|实心菱形",
 };
 
 export const componentLabels = {
