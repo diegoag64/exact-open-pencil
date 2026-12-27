@@ -5,7 +5,7 @@ import {
   materializeLibraryAsset, publishLibraryInDocument, readPublishedLibraryRevision, serializeLibraryRevision,
 } from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { createComponentPropertyId } from "@open-pencil/scene-graph/components";
+import { componentPropertyDefinitions, createComponentPropertyId, exposedInstances } from "@open-pencil/scene-graph/components";
 import { instanceMainComponent, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
 import { receive } from "../../engine/projection.mjs";
 import { bindDocument, replay } from "../../engine/session.mjs";
@@ -33,7 +33,699 @@ function state(graph, normalizeIds = false) {
   }));
 }
 
+function visibilityFixture(ids) {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const component = graph.createNode("COMPONENT", page.id, { name: "Badge component", width: 80, height: 60 });
+  const badge = graph.createNode("RECTANGLE", component.id, { name: "Badge", width: 48, height: 32 });
+  const inherited = graph.createInstance(component.id, page.id);
+  const overridden = graph.createInstance(component.id, page.id);
+  const protectedComponent = graph.createNode("COMPONENT", page.id, { librarySource: {
+    readOnly: true, sourceNodeId: "source",
+    identity: { libraryId: "library", assetKey: "badge", revisionId: "v1" },
+  } });
+  const protectedBadge = graph.createNode("RECTANGLE", protectedComponent.id, {});
+  return { graph, component, badge, inherited, overridden, protectedComponent, protectedBadge };
+}
+
+function visibilityState(graph, { component, badge, inherited, overridden }) {
+  return {
+    definition: graph.getNode(component.id).componentPropertyDefinitions.map(({ name, type, defaultValue }) =>
+      [name, type, defaultValue]),
+    reference: graph.getNode(badge.id).componentPropertyReferences.map(({ field }) => field),
+    layers: [graph.getNode(badge.id).visible, ...[inherited, overridden].map(({ id }) =>
+      graph.getChildren(id)[0].visible)],
+    assignment: Object.values(graph.getNode(overridden.id).componentPropertyAssignments),
+  };
+}
+
+function visibilityCase(equal, ids, send, save) {
+  const port = visibilityFixture(ids), core = visibilityFixture(ids);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("visibility", port.graph);
+  const writer = session.attach("writer");
+  const expose = { kind: "componentPropertyExpose", id: port.badge.id, name: "Show badge" };
+  const change = { kind: "componentPropertyDefault", id: port.component.id, value: "false" };
+  const assign = { kind: "instancePropertySet", id: port.overridden.id, value: "true" };
+  const snapshot = () => visibilityState(port.graph, port);
+  const compare = () => {
+    source.flushComponentSync();
+    equal(snapshot(), visibilityState(core.graph, core));
+  };
+  const step = (intent, direct, visible) => {
+    const before = snapshot(), revision = writer.snapshot().revision;
+    const result = send(writer, intent);
+    direct();
+    compare();
+    const after = snapshot();
+    equal(result.revision, revision + 1);
+    equal(after.layers, visible);
+    send(writer, undo);
+    source.undo.undo();
+    compare();
+    equal(snapshot(), before);
+    send(writer, redo);
+    source.undo.redo();
+    compare();
+    equal(snapshot(), after);
+    return result.propertyId;
+  };
+  try {
+    let coreId;
+    const propertyId = step(expose, () => {
+      coreId = source.exposeComponentProperty(core.badge.id, "VISIBLE", expose.name);
+    }, [true, true, true]);
+    equal(propertyId.startsWith("prop:"), true);
+    const state = writer.snapshot();
+    for (const [intent, reason] of [
+      [{ ...expose, name: "  " }, "invalid"],
+      [{ ...expose, name: " Show badge " }, "invalid"],
+      [{ ...expose, id: port.component.id }, "invalid"],
+      [{ ...expose, id: "missing" }, "unknown-layer"],
+      [{ ...expose, id: port.graph.getChildren(port.inherited.id)[0].id }, "invalid"],
+      [{ ...expose, id: port.protectedBadge.id }, "library-definition"],
+      [{ ...change, id: port.protectedComponent.id, propertyId }, "library-definition"],
+      [{ ...change, propertyId, value: true }, "invalid"],
+      [{ ...assign, propertyId: "missing" }, "invalid"],
+      [{ ...assign, id: port.component.id, propertyId }, "invalid"],
+    ]) equal(writer.apply(writer.request(intent)).reason, reason);
+    equal(writer.snapshot(), state);
+    step({ ...change, propertyId }, () => {
+      source.setComponentPropertyDefault(core.component.id, coreId, change.value);
+    }, [false, false, false]);
+    step({ ...assign, propertyId }, () => {
+      source.setInstanceComponentProperty(core.overridden.id, coreId, assign.value);
+    }, [false, false, true]);
+    const beforeNoOp = writer.snapshot();
+    send(writer, { ...change, propertyId });
+    send(writer, { ...assign, propertyId });
+    equal(writer.snapshot(), beforeNoOp);
+    const copy = visibilityFixture(ids);
+    const playback = replay("visibility replay", session.log(), undefined, copy.graph);
+    try {
+      const [definition] = copy.graph.getNode(copy.component.id).componentPropertyDefinitions;
+      equal(definition.id !== propertyId, true);
+      equal(copy.graph.getNode(copy.badge.id).componentPropertyReferences, [{ propertyId: definition.id, field: "VISIBLE" }]);
+      equal(copy.graph.getNode(copy.overridden.id).componentPropertyAssignments, { [definition.id]: "true" });
+      equal(visibilityState(copy.graph, copy), snapshot());
+    } finally {
+      playback.session.close();
+    }
+    if (save) return save(port, snapshot());
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
+export function visibilityArchiveCase(equal, ids, send) {
+  return visibilityCase(equal, ids, send, async (port, expected) => {
+    const { openArchive } = await import("../../engine/archive.mjs");
+    const reopened = await openArchive((await figFormat.writeDocument(port.graph)).data);
+    try {
+      equal(visibilityState(reopened.graph, port), expected);
+      const [definition] = reopened.graph.getNode(port.component.id).componentPropertyDefinitions;
+      equal(reopened.graph.getNode(port.badge.id).componentPropertyReferences, [{ propertyId: definition.id, field: "VISIBLE" }]);
+      equal(reopened.graph.getNode(port.overridden.id).componentPropertyAssignments, { [definition.id]: "true" });
+    } finally {
+      reopened.close();
+    }
+  });
+}
+
+function textPropertyFixture(ids) {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const component = graph.createNode("COMPONENT", page.id, { name: "Button component", width: 120, height: 40 });
+  const label = graph.createNode("TEXT", component.id, {
+    name: "Label", text: "Button", width: 80, height: 20, textAutoResize: "NONE",
+  });
+  const icon = graph.createNode("RECTANGLE", component.id, { name: "Icon", width: 16, height: 16 });
+  const inherited = graph.createInstance(component.id, page.id);
+  const overridden = graph.createInstance(component.id, page.id);
+  const protectedComponent = graph.createNode("COMPONENT", page.id, { librarySource: {
+    readOnly: true, sourceNodeId: "source",
+    identity: { libraryId: "library", assetKey: "button", revisionId: "v1" },
+  } });
+  const protectedLabel = graph.createNode("TEXT", protectedComponent.id, { text: "Protected", textAutoResize: "NONE" });
+  return { graph, component, label, icon, inherited, overridden, protectedComponent, protectedLabel };
+}
+
+function textPropertyState(graph, { component, label, inherited, overridden }) {
+  return {
+    definition: graph.getNode(component.id).componentPropertyDefinitions.map(({ name, type, defaultValue }) =>
+      [name, type, defaultValue]),
+    reference: graph.getNode(label.id).componentPropertyReferences.map(({ field }) => field),
+    layers: [graph.getNode(label.id).text, ...[inherited, overridden].map(({ id }) =>
+      graph.getChildren(id)[0].text)],
+    assignment: Object.values(graph.getNode(overridden.id).componentPropertyAssignments),
+  };
+}
+
+function textPropertyCase(equal, ids, send, save) {
+  const port = textPropertyFixture(ids), core = textPropertyFixture(ids);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("text property", port.graph);
+  const writer = session.attach("writer");
+  const expose = { kind: "componentPropertyExpose", id: port.label.id, field: "TEXT", name: "Label" };
+  const change = { kind: "componentPropertyDefault", id: port.component.id, value: "Continue" };
+  const followUp = { kind: "componentPropertyDefault", id: port.component.id, value: "Proceed" };
+  const assign = { kind: "instancePropertySet", id: port.overridden.id, value: "Upgrade" };
+  const snapshot = () => textPropertyState(port.graph, port);
+  const compare = () => {
+    source.flushComponentSync();
+    equal(snapshot(), textPropertyState(core.graph, core));
+  };
+  const step = (intent, direct, texts) => {
+    const before = snapshot(), revision = writer.snapshot().revision;
+    const result = send(writer, intent);
+    direct();
+    compare();
+    const after = snapshot();
+    equal(result.revision, revision + 1);
+    equal(after.layers, texts);
+    send(writer, undo);
+    source.undo.undo();
+    compare();
+    equal(snapshot(), before);
+    send(writer, redo);
+    source.undo.redo();
+    compare();
+    equal(snapshot(), after);
+    return result.propertyId;
+  };
+  try {
+    let coreId;
+    const propertyId = step(expose, () => {
+      coreId = source.exposeComponentProperty(core.label.id, "TEXT", expose.name);
+    }, ["Button", "Button", "Button"]);
+    equal(propertyId.startsWith("prop:"), true);
+    const state = writer.snapshot();
+    for (const [intent, reason] of [
+      [{ ...expose, name: "  " }, "invalid"],
+      [{ ...expose, name: " Label " }, "invalid"],
+      [{ ...expose, field: "INSTANCE_SWAP", name: "Other" }, "invalid"],
+      [{ ...expose, field: "", name: "Other" }, "invalid"],
+      [{ ...expose, id: port.icon.id, name: "Icon text" }, "invalid"],
+      [{ ...expose, id: port.component.id, name: "Self" }, "invalid"],
+      [{ ...expose, id: "missing", name: "Missing" }, "unknown-layer"],
+      [{ ...expose, id: port.graph.getChildren(port.inherited.id)[0].id, name: "Instance text" }, "invalid"],
+      [{ ...expose, id: port.protectedLabel.id, name: "Locked" }, "library-definition"],
+      [{ ...change, id: port.protectedComponent.id, propertyId }, "library-definition"],
+      [{ ...change, propertyId, value: 123 }, "invalid"],
+      [{ ...assign, propertyId: "missing" }, "invalid"],
+      [{ ...assign, id: port.component.id, propertyId }, "invalid"],
+      [{ ...assign, propertyId, value: false }, "invalid"],
+    ]) equal(writer.apply(writer.request(intent)).reason, reason);
+    equal(writer.snapshot(), state);
+    step({ ...change, propertyId }, () => {
+      source.setComponentPropertyDefault(core.component.id, coreId, change.value);
+    }, ["Continue", "Continue", "Continue"]);
+    step({ ...assign, propertyId }, () => {
+      source.setInstanceComponentProperty(core.overridden.id, coreId, assign.value);
+    }, ["Continue", "Continue", "Upgrade"]);
+    step({ ...followUp, propertyId }, () => {
+      source.setComponentPropertyDefault(core.component.id, coreId, followUp.value);
+    }, ["Proceed", "Proceed", "Upgrade"]);
+    const beforeNoOp = writer.snapshot();
+    send(writer, { ...followUp, propertyId });
+    send(writer, { ...assign, propertyId });
+    equal(writer.snapshot(), beforeNoOp);
+    const copy = textPropertyFixture(ids);
+    const playback = replay("text property replay", session.log(), undefined, copy.graph);
+    try {
+      const [definition] = copy.graph.getNode(copy.component.id).componentPropertyDefinitions;
+      equal(definition.id !== propertyId, true);
+      equal(copy.graph.getNode(copy.label.id).componentPropertyReferences, [{ propertyId: definition.id, field: "TEXT" }]);
+      equal(copy.graph.getNode(copy.overridden.id).componentPropertyAssignments, { [definition.id]: "Upgrade" });
+      equal(textPropertyState(copy.graph, copy), snapshot());
+    } finally {
+      playback.session.close();
+    }
+    if (save) return save(port, snapshot());
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
+export function textPropertyArchiveCase(equal, ids, send) {
+  return textPropertyCase(equal, ids, send, async (port, expected) => {
+    const { openArchive } = await import("../../engine/archive.mjs");
+    const reopened = await openArchive((await figFormat.writeDocument(port.graph)).data);
+    try {
+      equal(textPropertyState(reopened.graph, port), expected);
+      const [definition] = reopened.graph.getNode(port.component.id).componentPropertyDefinitions;
+      equal(reopened.graph.getNode(port.label.id).componentPropertyReferences, [{ propertyId: definition.id, field: "TEXT" }]);
+      equal(reopened.graph.getNode(port.overridden.id).componentPropertyAssignments, { [definition.id]: "Upgrade" });
+    } finally {
+      reopened.close();
+    }
+  });
+}
+
+export function boundTextCase(equal, ids, send, save = false) {
+  const fixture = () => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const propertyId = createComponentPropertyId();
+    const component = graph.createNode("COMPONENT", page.id, {
+      componentPropertyDefinitions: [{ id: propertyId, name: "Caption", type: "TEXT", defaultValue: "Buy" }],
+    });
+    const label = (name, bound = true) => graph.createNode("TEXT", component.id, {
+      name, text: "Buy", width: 100, height: 20, textAutoResize: "NONE",
+      componentPropertyReferences: bound ? [{ propertyId, field: "TEXT" }] : [],
+    });
+    const labels = [label("Title"), label("Caption"), label("Unbound", false)];
+    const instances = [graph.createInstance(component.id, page.id), graph.createInstance(component.id, page.id)];
+    return { graph, component, propertyId, labels, instances };
+  };
+  const port = fixture(), core = fixture();
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("bound text", port.graph);
+  const writer = session.attach("writer");
+  const state = (graph, { component, instances }) => ({
+    defaultValue: graph.getNode(component.id).componentPropertyDefinitions[0].defaultValue,
+    texts: [component, ...instances].map(({ id }) => graph.getChildren(id).map(node => node.text)),
+    assignments: instances.map(({ id }) => Object.values(graph.getNode(id).componentPropertyAssignments)),
+  });
+  const check = (expected) => {
+    source.flushComponentSync();
+    equal(state(port.graph, port), expected);
+    equal(state(core.graph, core), expected);
+  };
+  const edit = (portNode, coreNode, text, ordered = false) => {
+    const before = writer.snapshot().revision;
+    const change = { start: 0, end: portNode.text.length, text };
+    equal(send(writer, choose(portNode.id)).reason, undefined);
+    const result = send(writer, ordered
+      ? { kind: "editText", id: portNode.id, text, changes: [change] }
+      : { kind: "replaceText", id: portNode.id, ...change });
+    equal(result.reason, undefined);
+    equal(result.revision, before + 1);
+    source.replaceTextMatches([{ field: "text", nodeId: coreNode.id, start: change.start, end: change.end,
+      text: coreNode.text }], text, { keepCase: false });
+  };
+  try {
+    send(writer, { kind: "instancePropertySet", id: port.instances[1].id, propertyId: port.propertyId, value: "Upgrade" });
+    source.setInstanceComponentProperty(core.instances[1].id, core.propertyId, "Upgrade");
+    const expected = (value, inherited, assignments) => ({
+      defaultValue: value, texts: [[value, value, "Buy"], [inherited, inherited, "Buy"], ["Upgrade", "Upgrade", "Buy"]],
+      assignments: [assignments, ["Upgrade"]],
+    });
+    const initial = expected("Buy", "Buy", []);
+    const main = expected("Buy now", "Buy now", []);
+    const occurrence = expected("Buy now", "Later", ["Later"]);
+    check(initial);
+    const before = writer.snapshot().revision;
+    equal(writer.apply(writer.request({ kind: "replaceText", id: port.labels[2].id, start: 0, end: 3, text: "No" })).reason,
+      "unknown-layer");
+    equal(writer.snapshot().revision, before);
+    edit(port.labels[0], core.labels[0], "Buy now", true);
+    check(main);
+    edit(port.graph.getChildren(port.instances[0].id)[0], core.graph.getChildren(core.instances[0].id)[0], "");
+    check(expected("Buy now", "", [""]));
+    edit(port.graph.getChildren(port.instances[0].id)[0], core.graph.getChildren(core.instances[0].id)[0], "Later");
+    check(occurrence);
+    const empty = expected("Buy now", "", [""]);
+    for (const snapshot of [empty, main, initial]) {
+      send(writer, undo);
+      source.undo.undo();
+      check(snapshot);
+    }
+    for (const snapshot of [main, empty, occurrence]) {
+      send(writer, redo);
+      source.undo.redo();
+      check(snapshot);
+    }
+    if (save) return (async () => {
+      const { openArchive } = await import("../../engine/archive.mjs");
+      const reopened = await openArchive((await figFormat.writeDocument(port.graph)).data);
+      try { equal(state(reopened.graph, port), occurrence); }
+      finally { reopened.close(); }
+    })();
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
+function propertyRenameDeleteCase(equal, ids, send, save) {
+  const port = textPropertyFixture(ids), core = textPropertyFixture(ids);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("property rename and delete", port.graph);
+  const writer = session.attach("writer");
+  const expose = { kind: "componentPropertyExpose", id: port.label.id, field: "TEXT", name: "Label" };
+  const rename = { kind: "componentPropertyRename", id: port.component.id, name: " Caption " };
+  const remove = { kind: "componentPropertyDelete", id: port.component.id };
+  const read = ({ graph, component, label, icon, inherited, overridden }) => {
+    const definitions = graph.getNode(component.id).componentPropertyDefinitions;
+    const keys = new Map(definitions.map(({ id, type }) => [id, type]));
+    return {
+      definitions: definitions.map(({ name, type, defaultValue }) => [name, type, defaultValue]),
+      references: [label, icon].map(node => graph.getNode(node.id).componentPropertyReferences
+        .map(({ field, propertyId }) => [field, keys.get(propertyId) ?? propertyId])),
+      assignments: [inherited, overridden].map(node => Object.fromEntries(
+        Object.entries(graph.getNode(node.id).componentPropertyAssignments).map(([id, value]) =>
+          [keys.get(id) ?? id, value]))),
+      text: [label, ...[inherited, overridden].map(node => graph.getChildren(node.id)[0])]
+        .map(node => graph.getNode(node.id).text),
+    };
+  };
+  const compare = () => {
+    source.flushComponentSync();
+    equal(read(port), read(core));
+  };
+  const step = (intent, direct) => {
+    const before = read(port), revision = writer.snapshot().revision;
+    equal(send(writer, intent).revision, revision + 1);
+    equal(direct(), true);
+    compare();
+    const after = read(port);
+    send(writer, undo);
+    source.undo.undo();
+    compare();
+    equal(read(port), before);
+    send(writer, redo);
+    source.undo.redo();
+    compare();
+    equal(read(port), after);
+    return after;
+  };
+  try {
+    const { propertyId } = send(writer, expose);
+    const coreId = source.exposeComponentProperty(core.label.id, "TEXT", expose.name);
+    send(writer, { kind: "componentPropertyExpose", id: port.icon.id, name: "Icon" });
+    source.exposeComponentProperty(core.icon.id, "VISIBLE", "Icon");
+    send(writer, { kind: "instancePropertySet", id: port.overridden.id, propertyId, value: "Upgrade" });
+    source.setInstanceComponentProperty(core.overridden.id, coreId, "Upgrade");
+    compare();
+    const unchanged = writer.snapshot(), log = session.log();
+    for (const [intent, reason] of [
+      [{ ...rename, propertyId, name: " " }, "invalid"],
+      [{ ...rename, propertyId, name: " Icon " }, "invalid"],
+      [{ ...rename, propertyId: "missing" }, "invalid"],
+      [{ ...remove, propertyId: "missing" }, "invalid"],
+      [{ ...rename, propertyId, id: port.overridden.id }, "invalid"],
+      [{ ...remove, propertyId, id: port.label.id }, "invalid"],
+      [{ ...remove, propertyId, id: "missing" }, "unknown-layer"],
+      [{ ...rename, propertyId, id: port.protectedComponent.id }, "library-definition"],
+      [{ ...remove, propertyId, id: port.protectedComponent.id }, "library-definition"],
+    ]) equal(writer.apply(writer.request(intent)).reason, reason);
+    equal(writer.snapshot(), unchanged);
+    equal(session.log(), log);
+
+    const renamed = step({ ...rename, propertyId },
+      () => source.renameComponentProperty(core.component.id, coreId, rename.name));
+    equal(renamed.definitions[0], ["Caption", "TEXT", "Button"]);
+    equal(port.graph.getNode(port.component.id).componentPropertyDefinitions[0].id, propertyId);
+    equal(renamed.references[0], [["TEXT", "TEXT"]]);
+    equal(renamed.assignments, [{}, { TEXT: "Upgrade" }]);
+    equal(renamed.text, ["Button", "Button", "Upgrade"]);
+    const beforeNoOp = writer.snapshot(), noOpLog = session.log();
+    send(writer, { ...rename, propertyId });
+    equal(writer.snapshot(), beforeNoOp);
+    equal(session.log(), noOpLog);
+
+    const deleted = step({ ...remove, propertyId },
+      () => source.deleteComponentProperty(core.component.id, coreId));
+    equal(deleted.definitions, [renamed.definitions[1]]);
+    equal(deleted.references, [[], renamed.references[1]]);
+    equal(deleted.assignments, [{}, {}]);
+    equal(writer.apply(writer.request({ ...remove, propertyId })).reason, "invalid");
+
+    function checkReplay(journal, expected, keepsProperty) {
+      const copy = textPropertyFixture(ids);
+      const playback = replay("property mutation replay", journal, undefined, copy.graph);
+      try {
+        equal(read(copy), expected);
+        const definition = copy.graph.getNode(copy.component.id).componentPropertyDefinitions.find(def => def.type === "TEXT");
+        if (keepsProperty) {
+          equal(definition.id !== propertyId, true);
+          equal(copy.graph.getNode(copy.label.id).componentPropertyReferences, [{ propertyId: definition.id, field: "TEXT" }]);
+          equal(copy.graph.getNode(copy.overridden.id).componentPropertyAssignments, { [definition.id]: "Upgrade" });
+        } else equal(definition, undefined);
+        return copy;
+      } finally {
+        playback.session.close();
+      }
+    }
+    const renamedCopy = checkReplay(noOpLog, renamed, true);
+    const deletedCopy = checkReplay(session.log(), deleted, false);
+    if (save) return save(read, [[renamedCopy, renamed], [deletedCopy, deleted]]);
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
+export function propertyRenameDeleteArchiveCase(equal, ids, send) {
+  return propertyRenameDeleteCase(equal, ids, send, async (read, checkpoints) => {
+    const { openArchive } = await import("../../engine/archive.mjs");
+    for (const [fixture, expected] of checkpoints) {
+      const reopened = await openArchive((await figFormat.writeDocument(fixture.graph)).data);
+      try {
+        equal(read({ ...fixture, graph: reopened.graph }), expected);
+      } finally {
+        reopened.close();
+      }
+    }
+    const [[renamed]] = checkpoints;
+    const otherPage = renamed.graph.addPage("Other instances");
+    renamed.graph.reparentNode(renamed.overridden.id, otherPage.id);
+    const { data } = await figFormat.writeDocument(renamed.graph);
+    const reopened = await openArchive(data), reference = await openArchive(data);
+    reference.load(otherPage.id);
+    const source = createEditor({ graph: reference.graph });
+    const session = bindDocument("delete on unopened page", reopened.graph);
+    try {
+      const writer = session.attach("writer");
+      equal(reopened.graph.getNode(renamed.overridden.id), undefined);
+      const { id: propertyId } = reopened.graph.getNode(renamed.component.id).componentPropertyDefinitions
+        .find(def => def.type === "TEXT");
+      equal(reference.graph.getNode(renamed.overridden.id).componentPropertyAssignments, { [propertyId]: "Upgrade" });
+      send(writer, { kind: "componentPropertyDelete", id: renamed.component.id, propertyId });
+      send(writer, { kind: "page", id: otherPage.id });
+      equal(source.deleteComponentProperty(renamed.component.id, propertyId), true);
+      source.flushComponentSync();
+      equal(read({ ...renamed, graph: reopened.graph }), read({ ...renamed, graph: reference.graph }));
+      equal(reopened.graph.getNode(renamed.overridden.id).componentPropertyAssignments, {});
+      const saved = await openArchive((await reopened.save()).data);
+      const savedReference = await openArchive((await figFormat.writeDocument(reference.graph)).data);
+      try {
+        saved.load(otherPage.id);
+        savedReference.load(otherPage.id);
+        equal(read({ ...renamed, graph: saved.graph }), read({ ...renamed, graph: savedReference.graph }));
+        equal(saved.graph.getNode(renamed.overridden.id).componentPropertyAssignments, {});
+      } finally {
+        saved.close();
+        savedReference.close();
+      }
+      send(writer, undo);
+      equal(reopened.graph.getNode(renamed.overridden.id).componentPropertyAssignments, { [propertyId]: "Upgrade" });
+    } finally {
+      session.close();
+      reopened.close();
+      source.dispose();
+      source.releaseGraphResources();
+      reference.close();
+    }
+  });
+}
+
+function propertySetMutationCase(equal, ids, send) {
+  const definitions = [
+    { id: "prop:swap", name: "Icon", type: "INSTANCE_SWAP", defaultValue: "" },
+    { id: "prop:variant", name: "State", type: "VARIANT", defaultValue: "Default", variantOptions: ["Default"] },
+    { id: "prop:slot", name: "Content", type: "SLOT", defaultValue: "" },
+  ];
+  const fixture = () => {
+    const graph = new SceneGraph(ids()), [page] = graph.getPages();
+    const set = graph.createNode("COMPONENT_SET", page.id, { componentPropertyDefinitions: definitions });
+    const variant = graph.createNode("COMPONENT", set.id, { componentPropertyDefinitions: [
+      { id: "prop:text", name: "Local label", type: "TEXT", defaultValue: "Button" },
+    ] });
+    const node = graph.createNode("INSTANCE", variant.id, {
+      componentPropertyReferences: [{ propertyId: "prop:swap", field: "INSTANCE_SWAP" }],
+    });
+    return { graph, set, node };
+  };
+  const port = fixture(), core = fixture();
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("set property rename and delete", port.graph);
+  try {
+    const writer = session.attach("writer");
+    const rename = { kind: "componentPropertyRename", id: port.set.id, propertyId: "prop:swap", name: "Symbol" };
+    const remove = { kind: "componentPropertyDelete", id: port.set.id, propertyId: "prop:swap" };
+    const before = writer.snapshot();
+    equal(source.renameComponentProperty(core.set.id, rename.propertyId, "Local label"), false);
+    for (const intent of [{ ...rename, name: "Local label" }, { ...rename, propertyId: "prop:variant" },
+      { ...remove, propertyId: "prop:slot" }]) equal(writer.apply(writer.request(intent)).reason, "invalid");
+    equal(writer.snapshot(), before);
+    send(writer, rename);
+    equal(source.renameComponentProperty(core.set.id, rename.propertyId, rename.name), true);
+    equal(port.set.componentPropertyDefinitions, core.set.componentPropertyDefinitions);
+    equal(port.node.componentPropertyReferences, core.node.componentPropertyReferences);
+    send(writer, remove);
+    equal(source.deleteComponentProperty(core.set.id, remove.propertyId), true);
+    equal(port.set.componentPropertyDefinitions, core.set.componentPropertyDefinitions);
+    equal(port.node.componentPropertyReferences, []);
+    equal(port.node.componentPropertyReferences, core.node.componentPropertyReferences);
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
+function exposureFixture(ids) {
+  const { graph, component, label, inherited, protectedComponent } = textPropertyFixture(ids);
+  const page = graph.pageOf(component.id);
+  const card = graph.createNode("COMPONENT", page, { name: "Card", width: 150, height: 60 });
+  const frame = graph.createNode("FRAME", card.id, { name: "Body", width: 130, height: 50 });
+  const action = graph.createInstance(component.id, frame.id);
+  const locked = graph.createInstance(component.id, card.id);
+  graph.updateNode(locked.id, { locked: true, isExposedInstance: true });
+  const protectedAction = graph.createInstance(component.id, protectedComponent.id);
+  const plain = graph.createNode("COMPONENT", page, { width: 10, height: 10 });
+  const bare = graph.createInstance(plain.id, frame.id);
+  return { graph, component, label, inherited, card, action, locked, protectedAction, bare };
+}
+
+function nestedExposureState(graph, { action, card }, outer) {
+  const read = node => ({
+    text: graph.getChildren(node.id)[0].text,
+    assignments: componentPropertyDefinitions(graph, node).filter(def => def.type === "TEXT")
+      .map(({ id }) => node.componentPropertyAssignments[id] ?? null),
+  });
+  return {
+    exposed: graph.getNode(action.id).isExposedInstance,
+    shown: exposedInstances(graph, graph.getNode(outer)).map(node => node.name),
+    values: [read(graph.getNode(action.id)), read(graph.getChildren(graph.getChildren(outer)[0].id)[0])],
+    outerComponent: graph.getNode(outer).componentId === card.id,
+  };
+}
+
+async function saveNestedExposure(port, outer, expected, equal) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const reopened = await openArchive((await figFormat.writeDocument(port.graph)).data);
+  try {
+    equal(nestedExposureState(reopened.graph, port, outer), expected);
+  } finally {
+    reopened.close();
+  }
+}
+
+export function nestedExposureCase(equal, ids, send, archive = false) {
+  const port = exposureFixture(ids), core = exposureFixture(ids);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("nested exposure", port.graph);
+  const writer = session.attach("writer");
+  const setExposure = (id, exposed) => ({ kind: "instanceExposureSet", id, exposed });
+  try {
+    const { propertyId } = send(writer, { kind: "componentPropertyExpose", id: port.label.id, field: "TEXT", name: "Label" });
+    const coreProperty = source.exposeComponentProperty(core.label.id, "TEXT", "Label");
+    const { created: outer } = send(writer, { kind: "instanceCreate", componentId: port.card.id });
+    const coreOuter = source.createInstanceFromComponent(core.card.id, 0, 0, core.graph.pageOf(core.card.id));
+    const occurrence = (graph, owner) => graph.getChildren(graph.getChildren(owner)[0].id)[0];
+    const nested = occurrence(port.graph, outer);
+    const coreNested = occurrence(core.graph, coreOuter);
+    const assign = { kind: "instancePropertySet", id: nested.id, propertyId, value: "Upgrade" };
+    const snapshot = () => nestedExposureState(port.graph, port, outer);
+    const compare = () => {
+      source.flushComponentSync();
+      equal(snapshot(), nestedExposureState(core.graph, core, coreOuter));
+    };
+    const step = (intent, direct) => {
+      const before = snapshot(), revision = writer.snapshot().revision;
+      equal(send(writer, intent).revision, revision + 1);
+      direct();
+      compare();
+      const after = snapshot();
+      send(writer, undo);
+      source.undo.undo();
+      compare();
+      equal(snapshot(), before);
+      send(writer, redo);
+      source.undo.redo();
+      compare();
+      equal(snapshot(), after);
+    };
+    const before = writer.snapshot();
+    for (const [intent, reason] of [
+      [assign, "invalid"],
+      [setExposure(nested.id, true), "invalid"],
+      [setExposure(port.inherited.id, true), "invalid"],
+      [setExposure(port.bare.id, true), "invalid"],
+      [setExposure(port.locked.id, false), "invalid"],
+      [setExposure(port.action.id, "true"), "invalid"],
+      [setExposure(port.protectedAction.id, true), "library-definition"],
+      [{ ...assign, id: port.protectedAction.id }, "library-definition"],
+      [setExposure("missing", true), "unknown-layer"],
+      [{ ...assign, id: exposedInstances(port.graph, port.graph.getNode(outer))[0].id }, "invalid"],
+    ]) equal(writer.apply(writer.request(intent)).reason, reason);
+    equal(writer.snapshot(), before);
+    const toggle = exposed => step(setExposure(port.action.id, exposed),
+      () => equal(source.setInstanceExposed(core.action.id, exposed), true));
+    toggle(true);
+    equal(snapshot().shown.length, 2);
+    const exposed = writer.snapshot();
+    for (const invalid of [{ ...assign, propertyId: "missing" }, { ...assign, value: true }])
+      equal(writer.apply(writer.request(invalid)).reason, "invalid");
+    equal(writer.snapshot(), exposed);
+    step(assign, () => source.setInstanceComponentProperty(coreNested.id, coreProperty, "Upgrade"));
+    equal(snapshot().values, [
+      { text: "Button", assignments: [null] }, { text: "Upgrade", assignments: ["Upgrade"] },
+    ]);
+    toggle(false);
+    equal(snapshot().shown.length, 1);
+    const hidden = writer.snapshot();
+    equal(writer.apply(writer.request({ ...assign, value: "Hidden" })).reason, "invalid");
+    equal(writer.snapshot(), hidden);
+    toggle(true);
+    const unchanged = writer.snapshot(), entries = session.log().length;
+    send(writer, setExposure(port.action.id, true));
+    send(writer, assign);
+    equal(writer.snapshot(), unchanged);
+    equal(session.log().length, entries);
+
+    const newId = ids(5252);
+    let replaying = false;
+    const copy = exposureFixture(() => {
+      const fixtureId = ids();
+      return () => replaying ? newId() : fixtureId();
+    });
+    replaying = true;
+    const playback = replay("nested exposure replay", session.log(), undefined, copy.graph);
+    try {
+      const replayed = playback.views.get("writer").snapshot().selection[0];
+      const [definition] = copy.graph.getNode(copy.component.id).componentPropertyDefinitions;
+      equal(replayed !== outer, true);
+      equal(definition.id !== propertyId, true);
+      equal(occurrence(copy.graph, replayed).componentPropertyAssignments, { [definition.id]: "Upgrade" });
+      equal(nestedExposureState(copy.graph, copy, replayed), snapshot());
+    } finally {
+      playback.session.close();
+    }
+    if (archive) return saveNestedExposure(port, outer, snapshot(), equal);
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
 export function componentCases(test, equal, ids, send) {
+  test("Boolean visibility authoring matches Core through history and replay", () => visibilityCase(equal, ids, send));
+  test("Text property authoring matches Core through history and replay", () => textPropertyCase(equal, ids, send));
+  test("Direct bound-text edits match Core through history", () => boundTextCase(equal, ids, send));
+  test("Component property rename and delete match Core through history and replay", () => propertyRenameDeleteCase(equal, ids, send));
+  test("Component set property mutations match Core's types and name scope", () => propertySetMutationCase(equal, ids, send));
+  test("Exposed nested instances match Core through history and replay", () => nestedExposureCase(equal, ids, send));
   for (const acrossPages of [false, true]) {
     test(`component propagation ${acrossPages ? "across pages" : "on one page"}`, () => {
       const fixture = () => {
@@ -471,6 +1163,36 @@ export async function libraryComponentArchiveCase(equal, ids, send) {
     }
   };
   const v1 = await publish();
+  const insertGraph = new SceneGraph(ids(4242));
+  const insertSession = bindDocument("insert local library", insertGraph);
+  const insertView = insertSession.attach("writer");
+  try {
+    const insert = { type: "libraryInsert", libraryId, revision: v1, assetKey: primary, x: 22, y: 31 };
+    equal(insertView.apply(insertView.request({ ...insert, assetKey: "missing" })).reason, "unknown-library-asset");
+    equal(insertView.snapshot().revision, 0);
+    const { created } = send(insertView, insert);
+    const read = (graph, id) => {
+      const node = graph.getNode(id);
+      return [node.type, node.x, node.y, graph.getNode(node.componentId).librarySource.identity];
+    };
+    const expected = ["INSTANCE", 22, 31, { libraryId, assetKey: primary, revisionId: v1.manifest.revisionId }];
+    equal(read(insertGraph, created), expected);
+    equal(insertView.snapshot().selection, [created]);
+    send(insertView, undo);
+    equal([insertGraph.getNode(created), insertGraph.enabledLibraries.size], [undefined, 0]);
+    send(insertView, redo);
+    equal(read(insertGraph, created), expected);
+    const rebuiltGraph = new SceneGraph(ids(4244));
+    const rebuilt = replay("replayed library insert", insertSession.log(), undefined, rebuiltGraph);
+    try {
+      const [id] = rebuilt.views.get("writer").snapshot().selection;
+      equal(read(rebuiltGraph, id), expected);
+    } finally {
+      rebuilt.session.close();
+    }
+  } finally {
+    insertSession.close();
+  }
   const consumer = new SceneGraph(ids(4243));
   const [page] = consumer.getPages();
   const a = materializeLibraryAsset(consumer, v1, primary).componentId;

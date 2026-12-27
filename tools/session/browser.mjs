@@ -84,6 +84,15 @@ try {
     const late = await ask({ ...move, requestId: "3", baseRevision: b.revision });
     await ask({ ...sync, op: "detach" });
     const detached = await ask(sync);
+    const place = {
+      ...create, op: "applySpec", requestId: "spec-place", baseRevision: commit.revision,
+      intent: { kind: "specPlaceMarkdown", x: 30, y: 40, markdown: "# Browser spec\n" },
+    };
+    const spec = await ask(place);
+    const edited = await ask({
+      ...place, requestId: "spec-edit", baseRevision: spec.revision,
+      intent: { kind: "specSetMarkdown", id: spec.created, markdown: "# Browser spec\n\nReady.\n" },
+    });
     await ask({ ...ready, op: "close" });
     const reopened = await ask(open);
     const old = await ask(move);
@@ -97,11 +106,14 @@ try {
       late.reason,
       detached.reason,
       old.reason,
+      spec.revision,
+      edited.revision,
+      edited.undo,
     ];
   });
   if (
     JSON.stringify(transport) !==
-    JSON.stringify([2, 2, 1, 48, "stale", "detached", "wrong-session"])
+    JSON.stringify([2, 2, 1, 48, "stale", "detached", "wrong-session", 3, 4, "Edit spec"])
   ) {
     throw Error(JSON.stringify(transport));
   }

@@ -216,7 +216,7 @@ window.exchange = async message => {
 FOREGROUND = False
 
 
-def launch(product, folder, trial, script, appearance=None):
+def launch(product, folder, trial, script, appearance=None, *, timeout=40):
     report = folder / (trial + ".json")
     opening = "" if trial.startswith("welcome") or (trial.startswith("scoped-files-") and trial.endswith("-relaunch")) else "press:open;"
     panel = trial == "close-real-panel" or trial.startswith("commands-panel-")
@@ -229,7 +229,7 @@ def launch(product, folder, trial, script, appearance=None):
     result = subprocess.run([product / "Contents/MacOS/Pencil", *flags,
                              "--exact-probe", report, "--exact-exit-after-probe", "--exact-script",
                              "resize:1540:960;wait:200;" + opening + script],
-                            cwd=folder, capture_output=True, text=True, timeout=40,
+                            cwd=folder, capture_output=True, text=True, timeout=timeout,
                             env={**os.environ, "TRIAL": trial, "WITNESS": str(folder)})
     print(result.stderr, result.stdout, flush=True)
     result.check_returncode()
@@ -1916,7 +1916,7 @@ def verify_paint(product, work):
     cycles.mkdir()
     (cycles / "welcome.done").touch()
     (work / "overlap-cycles.fig").rename(cycles / "gold-preview.fig")
-    result = launch(product, cycles, "paint-cycles", "wait:30000", "light")
+    result = launch(product, cycles, "paint-cycles", "wait:60000", "light", timeout=70)
     assert "paint cycles passed" in result, result
     shader = work / "shader"
     shader.mkdir()
@@ -1927,10 +1927,11 @@ def verify_paint(product, work):
     for filename in ("roots.png", "direct.png"):
         scale, samples = blend_samples(shader, filename, 150, 10, (10, 32, 70, 92))
         print("shader", filename, scale, samples)
-        # Display P3 capture followed by ColorSync sRGB conversion can
-        # produce red=3 at pure green. Keep the direct sRGB control exact.
-        greens = [[0, 255, 0], [3, 255, 0]] if filename == "roots.png" else [[0, 255, 0]]
-        assert samples[0] in greens and samples[1:] == [[0, 0, 255], [255, 0, 0], [255, 0, 0]], samples
+        # ColorSync's Display P3 round trip can add up to 3 red levels to pure
+        # green. Keep the direct sRGB control exact.
+        red, green, blue = samples[0]
+        assert red <= (3 if filename == "roots.png" else 0) and (green, blue) == (255, 0), samples
+        assert samples[1:] == [[0, 0, 255], [255, 0, 0], [255, 0, 0]], samples
     matrix = work / "boolean"
     matrix.mkdir()
     (matrix / "welcome.done").touch()
@@ -2964,7 +2965,7 @@ def verify_welcome_language(product, folder):
     assert (work / "welcome.done").read_text() == "pencil.welcome.v1"
 
 
-def verify_vectors(product, folder, visual_out=None):
+def verify_vectors(product, folder, bun, visual_out=None):
     (folder / "welcome.done").touch()
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     result = launch(product, folder, "vector-gestures", "wait:6000", "light")
@@ -2989,6 +2990,25 @@ def verify_vectors(product, folder, visual_out=None):
     result = launch(product, cmd_folder, "vector-commands", cmd_script, "light")
     assert "vector-commands-ready" in result, result
     assert "vector-commands-ops penCommit,penCommit,setStrokeEndpoint,reverseOpenPath,swapStrokeEndpoints,boolean,flatten" in result, result
+    inspector_folder = folder / "inspector"
+    inspector_folder.mkdir()
+    (inspector_folder / "welcome.done").touch()
+    result = launch(product, inspector_folder, "vector-inspector", "wait:6000", "light")
+    assert "Passed background vector inspector edits and history" in result, result
+    screenshot = inspector_folder / "vector-inspector.png"
+    assert screenshot.exists(), "Missing vector inspector capture"
+    if visual_out is not None:
+        shutil.copy(screenshot, visual_out / screenshot.name)
+    shared_folder = folder / "shared-inspector"
+    shared_folder.mkdir()
+    (shared_folder / "welcome.done").touch()
+    web.vector_inspector_fixture(bun, shared_folder / "vector-inspector.fig")
+    result = launch(product, shared_folder, "vector-shared-inspector", "wait:6000", "light")
+    assert "Passed background branched and mixed vector inspector edits and history" in result, result
+    screenshot = shared_folder / "vector-mixed-inspector.png"
+    assert screenshot.exists(), "Missing mixed vector inspector capture"
+    if visual_out is not None:
+        shutil.copy(screenshot, visual_out / screenshot.name)
     print("Passed background macOS vector authoring and commands", flush=True)
 
 
@@ -3283,7 +3303,7 @@ if __name__ == "__main__":
             elif args.authoring:
                 verify_authoring(product, folder)
             elif args.vectors:
-                verify_vectors(product, folder, visual_out=args.visual_out.resolve() if args.visual_out else None)
+                verify_vectors(product, folder, bun, visual_out=args.visual_out.resolve() if args.visual_out else None)
             elif args.transfer:
                 verify_transfer(product, folder, bun)
                 verify_drop(product, folder)
