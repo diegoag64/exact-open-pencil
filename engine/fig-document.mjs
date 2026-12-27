@@ -1266,8 +1266,7 @@ async function render(rows, scene = graph) {
       }
       await renderer.prepareForExport(scene, node.parentId, ids);
       withTextInkMeasurer(text => measureInk(renderer, text), () => {
-        const ink = exportBounds(scene, ids);
-        const bounds = node.type === "TEXT" ? alignedInk(ink) : ink;
+        const bounds = rasterBounds(scene, node);
         // Keep unpainted layers selectable without an empty PNG.
         if (!bounds && (pageLeaf(node) || container(node))) {
           // The host may still hold the layer's previous painted image.
@@ -1275,8 +1274,7 @@ async function render(rows, scene = graph) {
           return;
         }
         if (!bounds) throw Error("Layer has no render bounds");
-        if (!chapters && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))
-          throw new UnsupportedPage();
+        if (!chapters) checkRasterBounds(bounds);
         const data = node.type === "TEXT" ? renderLabel(ck, renderer, ids, bounds, scene) : renderNodesToImage(ck, renderer, scene, node.parentId, ids, {
           scale: 1, format: "PNG", trimTransparent: false,
         });
@@ -1287,6 +1285,16 @@ async function render(rows, scene = graph) {
     });
   }
   return { images, clearedImages };
+}
+
+function rasterBounds(scene, node) {
+  const ink = exportBounds(scene, [node.id]);
+  return node.type === "TEXT" ? alignedInk(ink) : ink;
+}
+
+function checkRasterBounds(bounds) {
+  if (bounds && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))
+    throw new UnsupportedPage();
 }
 
 // Frame navigation and the font notice can select layers inside closed
@@ -1925,7 +1933,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   }
   let { intent } = message;
   if (
-    !["formatText", "editText", "replaceText", "create", "move", "select", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
     (intent.kind === "move" && !pageLeaf(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
@@ -1943,10 +1951,29 @@ export async function dispatch(message, rasterizer, onProgress) {
     });
     intent = { kind: "batch", items };
   }
+  if (intent.kind === "layout" && graph.getNode(intent.id)?.parentId === current.page) {
+    const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [intent.id] });
+    const trial = bindDocument(crypto.randomUUID(), preview);
+    try {
+      const draft = trial.attach("canvas");
+      visit(draft, current.page);
+      const result = draft.apply(draft.request(intent));
+      if (result.reason) throw Error(result.reason);
+      await withHeadlessExport(async renderer => {
+        const node = preview.getNode(intent.id);
+        await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
+        await renderer.prepareForExport(preview, node.parentId, [node.id]);
+        withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
+      });
+    } finally {
+      trial.close();
+    }
+  }
   const request = view.request(intent, message.requestId, message.revision);
   // History can change text or effects without naming their layer.
   // Watch the committed graph only, never a draft or a placement edit.
   const redraw = new Map();
+  const layoutOrHistory = ["layout", "undo", "redo"].includes(intent.kind);
   const effectEdit = intent.kind === "setShaderEffect" || intent.kind === "setShaderEffects";
   const previousFrames = effectEdit && new Set(shaderEffectImages(graph.getNode(intent.id)?.effects ?? []));
   const release = (rasterizer?.effectInput || effectEdit) && graph.emitter.on("node:updated", (id, changes) => {
@@ -1959,7 +1986,9 @@ export async function dispatch(message, rasterizer, onProgress) {
     }
     if (!rasterizer?.effectInput) return;
     const textEffect = node.type === "TEXT" && textRasterFields.some(key => key in changes) && shaderEffectChain(node);
-    const changedEffect = ("effects" in changes || "pluginData" in changes) &&
+    const changedGeometry = layoutOrHistory &&
+      ("width" in changes || "height" in changes || "x" in changes || "y" in changes);
+    const changedEffect = ("effects" in changes || "pluginData" in changes || changedGeometry) &&
       graph.closest(id, layer => !!shaderEffectChain(layer));
     if (!textEffect && !changedEffect) return;
     const page = graph.pageOf(id);
