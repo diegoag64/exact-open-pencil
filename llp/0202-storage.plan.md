@@ -60,6 +60,13 @@ keep selected URLs in the native host and route Save Copy and Discard through
 the shared storage and autosave controller. Save Copy only creates a new
 destination; the source and any file already at the destination are left intact.
 
-Next open step: restore macOS drafts and durable recent-file grants after
-relaunch, and complete the drop/download and recent restoration workflows.
-Repeat the interruption and revision races through the shipped hosts for Step 3.
+[Step 6 macOS relaunch recovery](../evidence/0202.md#step-6-macos-relaunch-recovery):
+the native workspace lists private FIG drafts and opens them as dirty tabs
+without a destination. Recent files reopen through persisted read-only
+bookmarks; a missing or inaccessible recent entry is removed on reopen.
+The background two-launch witness restores the inserted layer, reopens the
+unchanged original from recents, clears the draft after Save Copy, and
+prunes the original after it is deleted.
+
+Next open step: run Step 3 interruption and revision races through the
+shipped hosts.

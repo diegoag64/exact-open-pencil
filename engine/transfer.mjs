@@ -46,13 +46,25 @@ export class BinaryHandleStore {
     const deduplicated = existingId !== undefined;
     const handleId = existingId ?? "handle:" + (this.#next + 1);
     const asset = { handleId, digest, byteLength: snapshot.byteLength, mimeType, deduplicated };
-    commit?.(asset);
+    let record;
     if (deduplicated) {
-      this.#handles.get(handleId).refCount++;
+      record = this.#handles.get(handleId);
+      record.refCount++;
     } else {
       this.#next++;
       this.#byDigest.set(digest, handleId);
-      this.#handles.set(handleId, { bytes: snapshot, digest, name, refCount: 1 });
+      record = { bytes: snapshot, digest, name, refCount: 1, published: false };
+      this.#handles.set(handleId, record);
+    }
+    try {
+      if (commit) await commit(asset);
+      record.published = true;
+    } catch (error) {
+      if (this.#handles.get(handleId) === record && --record.refCount === 0) {
+        this.#retire(handleId, record);
+        if (!record.published) this.#handles.delete(handleId);
+      }
+      throw error;
     }
     return asset;
   }

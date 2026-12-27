@@ -2,14 +2,14 @@ import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
-import { hitsShape, nodeCornerRadii, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
+import { hitsShape, nodeCornerRadii, polygonVertices, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
 import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_FONT_SIZE, SIZE_PILL_PADDING_X, SIZE_PILL_PADDING_Y,
   SIZE_PILL_HEIGHT, SIZE_PILL_RADIUS, SIZE_PILL_TEXT_OFFSET_Y } from "./zoom.mjs";
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { gapLabels, paddingTopLabels } from "./locale.mjs";
+import { gapLabels, paddingLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -612,6 +612,16 @@ function drawLetterPath(ctx, { box, points, closed, start }, scale) {
   ctx.strokeRect(start.x - arm / 2, start.y - arm / 2, arm, arm);
 }
 
+function polygonPath(x, y, node) {
+  const path = new Path2D();
+  polygonVertices(node).forEach((point, index) => {
+    if (index === 0) path.moveTo(x + point.x, y + point.y);
+    else path.lineTo(x + point.x, y + point.y);
+  });
+  path.closePath();
+  return path;
+}
+
 function strokeLine(ctx, x, y, endX, endY) {
   ctx.beginPath();
   ctx.moveTo(x, y);
@@ -1003,11 +1013,14 @@ class Workspace {
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
-          <div class="fields flex-gap" hidden>
+          <div class="fields flex-gap" data-layout-field="itemSpacing" hidden>
             <label><span></span><input type="number" step="any" min="0" disabled></label>
           </div>
-          <div class="fields padding-top" hidden>
-            <label><span></span><input type="number" step="any" min="0" disabled></label>
+          <div class="fields">
+            <label data-layout-field="paddingTop" hidden><span></span><input type="number" step="any" min="0" disabled></label>
+            <label data-layout-field="paddingRight" hidden><span></span><input type="number" step="any" min="0" disabled></label>
+            <label data-layout-field="paddingBottom" hidden><span></span><input type="number" step="any" min="0" disabled></label>
+            <label data-layout-field="paddingLeft" hidden><span></span><input type="number" step="any" min="0" disabled></label>
           </div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
@@ -2076,14 +2089,9 @@ class Workspace {
       if (this.textSelection?.linking) this.endRangeLink({ blur: true });
     };
     this.fields = [...root.querySelectorAll(".coordinates input")];
-    this.gapGroup = this.find(".flex-gap");
-    this.gap = this.gapGroup.querySelector("input");
-    this.paddingTopGroup = this.find(".padding-top");
-    this.paddingTop = this.paddingTopGroup.querySelector("input");
-    this.layoutFields = [
-      { group: this.gapGroup, input: this.gap, field: "itemSpacing", draft: null },
-      { group: this.paddingTopGroup, input: this.paddingTop, field: "paddingTop", draft: null },
-    ];
+    this.layoutFields = [...root.querySelectorAll("[data-layout-field]")].map(group => ({
+      group, input: group.querySelector("input"), field: group.dataset.layoutField, draft: null,
+    }));
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -3505,7 +3513,7 @@ class Workspace {
       throw failure;
     });
   }
-  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point }) {
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
     const contents = channel && Promise.withResolvers();
@@ -3531,6 +3539,7 @@ class Workspace {
     return this.run(async () => {
       this.transferring = tab;
       await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
+        nodeId, crop, bytes, mimeType, resetCrop,
         revision: this.state.revision, pane: this.state.activePane });
     }).finally(() => {
       this.transferring = null;
@@ -3710,6 +3719,7 @@ class Workspace {
     this.events.emit("canvasAidLabels", canvasAidLabels[code]);
     this.events.emit("minimapShown", !this.hideMinimap);
     this.events.emit("rectangleLabel", editLabels[code].rectangle);
+    this.events.emit("polygonLabel", editLabels[code].polygon);
     for (const button of this.mobileHistory) {
       button.title = editLabels[code][button.dataset.action];
       button.setAttribute("aria-label", button.title);
@@ -4050,6 +4060,13 @@ class Workspace {
     if (this.state.tour) {
       if (name === "nextChapter" || name === "previousChapter")
         return this.apply(null, { op: "chapter", forward: name === "nextChapter" });
+      return;
+    }
+    if (name === "polygon") {
+      if (this.busy || this.drag || this.hand || this.zoomKey || this.textSelection) return;
+      this.activeCanvas().focus();
+      this.clearHover();
+      this.drawTool = "POLYGON";
       return;
     }
     if (name === "toggleMinimap") {
@@ -5122,7 +5139,7 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, this.gap, this.paddingTop, this.linkInput, ...this.typography];
+    return [...this.fields, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography];
   }
   alignmentTabStop(group, button = group.querySelector('[aria-pressed="true"]') ?? group.firstElementChild) {
     for (const choice of group.children) choice.tabIndex = choice === button ? 0 : -1;
@@ -5371,8 +5388,11 @@ class Workspace {
     return { kind: "layout", id: row.id, field: entry.field, value };
   }
   labelLayout(row = this.selected()) {
-    this.gap.previousElementSibling.textContent = (gapLabels[this.language] ?? gapLabels.en)[row?.layoutMode] ?? "";
-    this.paddingTop.previousElementSibling.textContent = paddingTopLabels[this.language] ?? paddingTopLabels.en;
+    const gap = gapLabels[this.language] ?? gapLabels.en;
+    const padding = paddingLabels[this.language] ?? paddingLabels.en;
+    for (const { input, field } of this.layoutFields) {
+      input.previousElementSibling.textContent = field === "itemSpacing" ? gap[row?.layoutMode] ?? "" : padding[field];
+    }
   }
   inspect() {
     this.inspectLink();
@@ -5767,6 +5787,8 @@ class Workspace {
         ctx.stroke();
       } else if (outline?.type === "LINE") {
         strokeLine(ctx, 0, 0, width, 0);
+      } else if (outline?.type === "POLYGON") {
+        ctx.stroke(polygonPath(0, 0, outline));
       } else if (radii?.some(Boolean)) {
         if (outline.cornerSmoothing > 0) ctx.stroke(smoothOutline(outline));
         else {
@@ -5809,6 +5831,11 @@ class Workspace {
         ctx.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
         ctx.fill();
         ctx.stroke();
+      } else if (shapeDraft?.shape === "POLYGON") {
+        const path = polygonPath(x, y, { width, height, type: "POLYGON", pointCount: 3 });
+        ctx.fillStyle = "#d9d9d9";
+        ctx.fill(path);
+        ctx.stroke(path);
       } else {
         ctx.fillRect(x, y, width, height);
         ctx.strokeRect(x, y, width, height);
@@ -6904,7 +6931,8 @@ class Workspace {
       // the drag from that coordinate even if the worker has yet to reply.
       const field = this.draft?.field;
       const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
-      const commitsOnBlur = [this.linkInput, this.gap, this.paddingTop].includes(this.host.shadowRoot.activeElement);
+      const focused = this.host.shadowRoot.activeElement;
+      const commitsOnBlur = focused === this.linkInput || this.layoutFields.some(entry => entry.input === focused);
       c.focus();
       if (commitsOnBlur && this.editing) {
         // Preserve the click that ended the edit.
@@ -7076,7 +7104,7 @@ class Workspace {
             this.state.visit !== shapeDraft.visit || this.state.revision !== shapeDraft.revision ||
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
             !(shape === "LINE" ? box.width > 0 : box.width >= 1 && box.height >= 1)) return;
-        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", RECTANGLE: "Rectangle", SECTION: "Section" }[shape],
+        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", POLYGON: "Polygon", RECTANGLE: "Rectangle", SECTION: "Section" }[shape],
           ...box });
       }
       if (this.drag.tick) {

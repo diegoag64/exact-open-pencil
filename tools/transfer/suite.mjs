@@ -137,6 +137,25 @@ test("binary ownership, SHA-256 deduplication, bounds and stale handles", async 
   assert.deepEqual(store.stats(), { liveCount: 0, releasedCount: 2, totalBytes: 0 });
 });
 
+test("failed asynchronous acquisition releases only its own reference", async () => {
+  const store = new BinaryHandleStore();
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const failed = store.acquire(bytes("image"), {}, async ({ handleId }) => {
+    assert.deepEqual(store.read(handleId), bytes("image"));
+    started.resolve(handleId);
+    await finish.promise;
+  });
+  const handleId = await started.promise;
+  const other = await store.acquire(bytes("image"));
+  assert.equal(other.handleId, handleId);
+  const refusal = Error("Validation failed");
+  finish.reject(refusal);
+  await assert.rejects(failed, refusal);
+  assert.deepEqual(store.read(handleId), bytes("image"));
+  store.release(handleId);
+  assert.deepEqual(store.stats(), { liveCount: 0, releasedCount: 1, totalBytes: 0 });
+});
+
 test("Figma HTML envelopes round-trip and reject malformed or oversized input before decoding nodes", async () => {
   const expected = { meta: { name: "試験" }, binary: bytes("abc") };
   assert.deepEqual(decodeFigmaHtmlPayload(figma), expected);

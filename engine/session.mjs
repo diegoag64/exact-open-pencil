@@ -3,7 +3,7 @@
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { createEditor } from "@open-pencil/core";
-import { populateFigPage } from "@open-pencil/core/io/formats/fig";
+import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { getTextMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
@@ -20,6 +20,7 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, modeError, needsTextMeasurer,
   onPage, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
@@ -666,9 +667,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             height === 0 && Math.abs(intent.rotation) <= 180 ? null : "invalid";
         }
         return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" ||
-          intent.shape === "FRAME" || intent.shape === "SECTION") &&
+          intent.shape === "FRAME" || intent.shape === "SECTION" || intent.shape === "POLYGON") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
-          ((intent.shape !== "ELLIPSE" && intent.shape !== "FRAME" && intent.shape !== "SECTION") ||
+          ((intent.shape === undefined || intent.shape === "RECTANGLE") ||
             (width <= 4096 && height <= 4096)) &&
           canCreateShape(intent)
           ? null
@@ -764,6 +765,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
+      case "styleBinding":
         return styleError(graph, intent, target => onPage(graph, page, target));
       case "layout": {
         if (!live(page, id)) return "unknown-layer";
@@ -815,11 +817,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     editor.commitMove(new Map([[id, before]]));
   }
 
+  // A step's edited-field marks, kept across Undo for Redo: pinned position
+  // steps record none, and saving an unmarked field keeps the opened value.
+  const redoMarks = new WeakMap();
+
   function replayHistory(kind) {
     const undoing = kind === "undo";
     const step = undoing ? history.peekUndo() : history.peekRedo();
     const changes = undoing ? step?.changes.toReversed() : step?.changes;
-    const shaders = new Map();
+    const shaders = new Map(), marks = new Map();
     // The pinned history merges plugin data by plugin and key, but shader
     // entries share both. Replay that field by image, leaving other keys to Core.
     const byImage = (node, aliases) => new Map(readShaderPaints(node).map(shader => {
@@ -829,9 +835,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     for (const change of changes ?? []) {
       if (change.kind !== "document") continue;
       for (const { id, fields } of change.change.updated) {
-        if (!fields?.before.pluginData || !fields.after.pluginData) continue;
         const node = graph.getNode(id);
         if (!node) continue;
+        // Undoing a later position step leaves its x and y marked; keep this step's own.
+        if (undoing) marks.set(id, [...(marks.get(id) ?? []),
+          ...node.source.editedFields.filter(key => fields && Object.hasOwn(fields.after, key))]);
+        if (!fields?.before.pluginData || !fields.after.pluginData) continue;
         const aliases = shaderFrameAliases.get(id);
         const before = byImage(fields.before, aliases), after = byImage(fields.after, aliases);
         const live = shaders.get(id) ?? byImage(node);
@@ -846,6 +855,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       }
     }
     history[kind]();
+    if (undoing && step) redoMarks.set(step, marks);
+    else for (const [id, fields] of redoMarks.get(step) ?? []) {
+      const node = graph.getNode(id);
+      if (node) markSourceFieldsEdited(node, fields);
+    }
     for (const [id, entries] of shaders) {
       const node = graph.getNode(id);
       if (!node) continue;
@@ -947,6 +961,16 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
+    if (kind === "styleBinding") {
+      try {
+        if (populateAllFigPages(graph)) {
+          const error = validate(page, intent);
+          if (error) return refuse(error);
+        }
+      } catch {
+        return refuse("page-load");
+      }
+    }
     const lays = variableEdits.has(kind) ||
       (kind === "undo" && variableEntries.has(history.peekUndo())) ||
       (kind === "redo" && variableEntries.has(history.peekRedo()));
@@ -1118,11 +1142,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         setValue(editor, intent);
         break;
       case "variableBinding":
-        setBinding(editor, intent);
+        setBinding(editor, history, page, intent);
         break;
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
+      case "styleBinding":
         created = editStyle(editor, history, page, intent);
         break;
       case "setShaderPaint":

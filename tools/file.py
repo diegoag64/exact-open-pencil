@@ -58,6 +58,7 @@ def bundle_web_helpers(folder):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "hits.mjs")], cwd=SOURCE, check=True,
                    input=(b'export { hitsShape, strokeReach } from "./packages/scene-graph/src/outline/hit.ts";'
+                          b'export { polygonVertices } from "./packages/scene-graph/src/geometry.ts";'
                           b'export { traceSmoothRect } from "./packages/scene-graph/src/paths/smooth-corners.ts";'
                           b'export { svgPathSink } from "./packages/scene-graph/src/paths/sink.ts";'
                           b'export { nodeCornerRadii } from "./packages/scene-graph/src/corners.ts";'
@@ -277,7 +278,7 @@ def install_content_edit(engine):
         path.write_text(source)
 
 
-def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_content=False):
+def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_content=False, restore_bindings=True):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
     if fixed:
@@ -330,7 +331,8 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
         "--outfile=" + str(engine / output), "--log-level=error"
     ], cwd=work, check=True)
-    restore_fig_bindings(engine / output)
+    if restore_bindings:
+        restore_fig_bindings(engine / output)
     if entry == "mac-host.mjs":
         # Core uses no characters for a whole pack. Its default subset list
         # omits the scripts being requested. Supply script hints only for
