@@ -35,7 +35,7 @@ import { layerImageHashes } from "@open-pencil/scene-graph/transfer";
 import { animatesUnder, motionTimeline } from "@open-pencil/scene-graph/motion";
 import { timedBuild } from "@open-pencil/scene-graph/slides";
 import demo from "./demo.fig";
-import { indexedPathGlyphs, openArchive, writeExportSettingsFig } from "./archive.mjs";
+import { indexedPathGlyphs, openArchive, writeExportSettingsFig, resolveFigComponent } from "./archive.mjs";
 import { createDocumentGraph, getNodeEditCapability, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { readIcon } from "@open-pencil/scene-graph/icons";
@@ -433,9 +433,13 @@ function projectNestedInstances(node) {
     id: instance.id, name: instance.name, isExposedInstance, ...projectComponentProperties(instance),
   });
   if (node.type === "INSTANCE") {
+    const exposed = owner => {
+      resolveFigComponent(graph, owner.componentId);
+      return exposedInstances(graph, owner).flatMap(instance => [instance, ...exposed(instance)]);
+    };
     return {
       isExposedInstance: node.isExposedInstance,
-      exposedInstances: exposedInstances(graph, node).map(instance => project(instance, true)),
+      exposedInstances: exposed(node).map(instance => project(instance, true)),
     };
   }
   const candidates = exposableInstances(graph, node.id).map(instance => project(instance, instance.isExposedInstance));

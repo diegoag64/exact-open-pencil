@@ -515,6 +515,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
     if authoring and not (position_only or placement_only):
         subprocess.run([bun, "-e", (ROOT / "tools/file/component-visibility.mjs").read_text(),
                         str(capture / "component-visibility.fig")], cwd=SOURCE, check=True)
+        subprocess.run([bun, "-e", (ROOT / "tools/file/component-nested.mjs").read_text(),
+                        str(capture / "component-nested.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
                         str(capture / "library-consumer.fig"), str(capture / "library-v2.fig"),
                         str(capture / "library-plain.fig")], cwd=SOURCE, check=True)

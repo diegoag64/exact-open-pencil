@@ -10,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, photoLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, nestedInstanceLabels, paddingLabels, photoLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1481,6 +1481,11 @@ class Workspace {
               <button type="submit" disabled></button>
             </form>
           </div>`).join("")}
+          <div class="component-properties" id="nested-instances" role="region" aria-labelledby="nested-instances-heading" hidden>
+            <h3 id="nested-instances-heading"></h3>
+            <div class="property-values"></div>
+            <div class="exposed-instances"></div>
+          </div>
           <div class="library-panel" id="library-panel" hidden>
             <h3 class="library-heading"></h3>
             <div class="library-list"></div>
@@ -1897,6 +1902,7 @@ class Workspace {
       };
       return { ...config, panel };
     });
+    this.nestedPanel = this.find("#nested-instances");
     this.libraryPanel = this.find("#library-panel");
     this.libraryList = this.find(".library-list");
     this.libraryPublishButton = this.find("#library-publish");
@@ -11503,6 +11509,7 @@ class Workspace {
   }
   inspectPropertyControls() {
     for (const panel of this.propertyPanels) this.inspectPropertyPanel(panel);
+    this.inspectNestedInstances();
   }
   inspectPropertyPanel(config) {
     const { panel, type, field } = config;
@@ -11515,17 +11522,41 @@ class Workspace {
       return;
     }
     const [heading, values, form] = panel.children;
-    const [visibilityTitle, layer, choose, nameLabel, visibilityCreate, defaultLabel, inherited, overridden] =
-      visibilityPropertyLabels[this.language];
-    const text = type === "TEXT";
-    const [title, create, apply] = text ? textPropertyLabels[this.language] : [visibilityTitle, visibilityCreate];
-    const instance = view.kind === "instancePropertySet";
+    const [visibilityTitle, layer, choose, nameLabel, visibilityCreate] = visibilityPropertyLabels[this.language];
+    const [title, create] = type === "TEXT" ? textPropertyLabels[this.language] : [visibilityTitle, visibilityCreate];
     const selection = [this.active, view.id];
     const changed = selection.some((value, i) => value !== config.selection?.[i]);
     heading.textContent = title;
+    this.renderPropertyValues(values, view.kind, view.id, properties, changed);
+    const [layerField, nameField, button] = form.children;
+    const [layerText, source] = layerField.children;
+    const [nameText, name] = nameField.children;
+    if (changed || source.options.length !== sources.length + 1 ||
+        sources.some(({ id, name }, i) => source.options[i + 1].value !== id || source.options[i + 1].text !== name)) {
+      const previous = changed ? "" : source.value;
+      const prompt = new Option(choose, "");
+      prompt.disabled = true;
+      source.replaceChildren(prompt, ...sources.map(({ id, name }) => new Option(name, id)));
+      source.value = sources.some(({ id }) => id === previous) ? previous : sources.length === 1 ? sources[0].id : "";
+      if (changed || (previous && source.value !== previous)) name.value = "";
+    }
+    config.selection = selection;
+    source.options[0].text = choose;
+    form.hidden = !sources.length;
+    layerText.textContent = layer;
+    nameText.textContent = nameLabel;
+    button.textContent = create;
+    source.disabled = name.disabled = this.busy || form.hidden;
+    button.disabled = source.disabled || !source.value || !name.value.trim();
+  }
+  renderPropertyValues(values, kind, target, properties, changed) {
+    const [, , , , , defaultLabel, inherited, overridden] = visibilityPropertyLabels[this.language];
+    const [, , apply] = textPropertyLabels[this.language];
+    const instance = kind === "instancePropertySet";
     if (changed || values.children.length !== properties.length ||
         properties.some(({ id }, i) => values.children[i].dataset.propertyId !== id)) {
-      values.replaceChildren(...properties.map(({ id }) => {
+      values.replaceChildren(...properties.map(({ id, type }) => {
+        const text = type === "TEXT";
         const row = document.createElement(text ? "form" : "label");
         row.dataset.propertyId = id;
         const label = text ? document.createElement("label") : row;
@@ -11546,7 +11577,7 @@ class Workspace {
         return row;
       }));
     }
-    properties.forEach(({ id, name, value, overridden: assigned, disabled }, i) => {
+    properties.forEach(({ id, name, type, value, overridden: assigned, disabled }, i) => {
       const row = values.children[i];
       const input = row.querySelector("input,textarea");
       const description = row.querySelector("span");
@@ -11554,9 +11585,9 @@ class Workspace {
       description.lastElementChild.textContent = instance ? (assigned ? overridden : inherited) : defaultLabel;
       const commit = value => {
         if (!disabled && !this.busy)
-          this.apply({ kind: view.kind, id: view.id, propertyId: id, value });
+          this.apply({ kind, id: target, propertyId: id, value });
       };
-      if (!text) {
+      if (type !== "TEXT") {
         input.checked = value === "true";
         input.disabled = disabled;
         input.setAttribute("aria-disabled", String(disabled || this.busy));
@@ -11595,26 +11626,70 @@ class Workspace {
       };
       update();
     });
-    const [layerField, nameField, button] = form.children;
-    const [layerText, source] = layerField.children;
-    const [nameText, name] = nameField.children;
-    if (changed || source.options.length !== sources.length + 1 ||
-        sources.some(({ id, name }, i) => source.options[i + 1].value !== id || source.options[i + 1].text !== name)) {
-      const previous = changed ? "" : source.value;
-      const prompt = new Option(choose, "");
-      prompt.disabled = true;
-      source.replaceChildren(prompt, ...sources.map(({ id, name }) => new Option(name, id)));
-      source.value = sources.some(({ id }) => id === previous) ? previous : sources.length === 1 ? sources[0].id : "";
-      if (changed || (previous && source.value !== previous)) name.value = "";
+  }
+  inspectNestedInstances() {
+    const panel = this.nestedPanel;
+    const view = this.state?.componentPropertyControls;
+    const candidates = view?.nestedInstances ?? [];
+    const groups = view?.exposedGroups ?? [];
+    panel.hidden = !candidates.length && !groups.length;
+    if (panel.hidden) {
+      this.nestedSelection = null;
+      return;
     }
-    config.selection = selection;
-    source.options[0].text = choose;
-    form.hidden = !sources.length;
-    layerText.textContent = layer;
-    nameText.textContent = nameLabel;
-    button.textContent = create;
-    source.disabled = name.disabled = this.busy || form.hidden;
-    button.disabled = source.disabled || !source.value || !name.value.trim();
+    const [heading, list, exposed] = panel.children;
+    const [title, nothing] = nestedInstanceLabels[this.language];
+    const selection = [this.active, view.id];
+    const changed = selection.some((value, i) => value !== this.nestedSelection?.[i]);
+    this.nestedSelection = selection;
+    heading.textContent = title;
+    if (changed || list.children.length !== candidates.length ||
+        candidates.some(({ id }, i) => list.children[i].dataset.instanceId !== id)) {
+      list.replaceChildren(...candidates.map(({ id }) => {
+        const row = document.createElement("label");
+        row.dataset.instanceId = id;
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        const description = document.createElement("span");
+        description.append(document.createElement("bdi"), document.createElement("small"));
+        row.append(input, description);
+        return row;
+      }));
+    }
+    candidates.forEach(({ id, name, exposed: checked, disabled, empty }, i) => {
+      const [input, description] = list.children[i].children;
+      description.firstElementChild.textContent = name;
+      description.lastElementChild.textContent = empty ? nothing : "";
+      input.checked = checked;
+      input.disabled = disabled;
+      input.setAttribute("aria-disabled", String(disabled || this.busy));
+      input.onchange = () => {
+        const next = input.checked;
+        input.checked = checked;
+        if (!disabled && !this.busy) this.apply({ kind: "instanceExposureSet", id, exposed: next });
+      };
+    });
+    if (changed || exposed.children.length !== groups.length ||
+        groups.some(({ id }, i) => exposed.children[i].dataset.instanceId !== id)) {
+      exposed.replaceChildren(...groups.map(({ id }, i) => {
+        const group = document.createElement("div");
+        group.dataset.instanceId = id;
+        group.setAttribute("role", "group");
+        const name = document.createElement("h4");
+        name.id = "exposed-instance-" + i;
+        name.append(document.createElement("bdi"));
+        group.setAttribute("aria-labelledby", name.id);
+        const values = document.createElement("div");
+        values.className = "property-values";
+        group.append(name, values);
+        return group;
+      }));
+    }
+    groups.forEach(({ id, name, properties }, i) => {
+      const [label, values] = exposed.children[i].children;
+      label.firstElementChild.textContent = name;
+      this.renderPropertyValues(values, view.kind, id, properties, changed);
+    });
   }
   inspectLibrary() {
     const libraries = this.state?.libraries ?? [];

@@ -411,6 +411,7 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 .property-values > form {display:grid;gap:6px;min-width:0}
 .property-values > form button {justify-self:start}
 .property-values small {display:block;color:var(--muted)}
+.exposed-instances h4 {margin:8px 0 4px;overflow-wrap:anywhere}
 .property-create label,.property-values form label {display:grid;gap:4px;min-width:0}
 .property-create input,.property-create select,.property-values textarea {inline-size:100%;min-width:0}
 .property-values textarea {resize:vertical;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--border);border-radius:4px;padding:4px}
