@@ -592,6 +592,8 @@ if __name__ == "__main__":
             subprocess.run([bun, "-e", fixture, "--", "compare"], cwd=SOURCE, env=env, check=True)
             if "MOTION_SCREENSHOT" in os.environ:
                 shutil.copyfile(capture / "midpoint.png", os.environ["MOTION_SCREENSHOT"])
+            if "MOTION_PLAYBACK_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "playback.png", os.environ["MOTION_PLAYBACK_SCREENSHOT"])
         elif automation:
             capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
             print("Capture", capture, flush=True)

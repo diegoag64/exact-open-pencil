@@ -331,8 +331,9 @@ function motionTarget(state) {
   if (state.selection.length !== 1) return;
   const node = graph.getNode(state.selection[0]);
   if (node?.type !== "FRAME" || !node.visible || node.parentId !== state.page || !animatesUnder(graph, node.id)) return;
-  const { duration } = motionTimeline(node);
-  if (Number.isFinite(duration) && duration > 0) return { frameId: node.id, duration };
+  const { duration, autoplay, loop } = motionTimeline(node);
+  if (Number.isFinite(duration) && duration > 0)
+    return { frameId: node.id, duration, autoplay: autoplay !== false, loop: loop !== false };
 }
 
 function supportedBox(n) {

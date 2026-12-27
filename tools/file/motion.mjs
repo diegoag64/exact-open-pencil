@@ -31,10 +31,14 @@ try {
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   await page.addInitScript(() => localStorage.setItem("pencil.welcome.v1", "done"));
+  await page.clock.install();
   await page.goto(origin);
-  const chooser = page.waitForEvent("filechooser");
-  await page.getByTestId("open").click();
-  await (await chooser).setFiles(capture + "/motion.fig");
+  async function open(name) {
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByTestId("open").click();
+    await (await chooser).setFiles(capture + "/" + name + ".fig");
+  }
+  await open("motion");
   const board = page.locator('[data-page][data-revision="0"][aria-busy="false"]');
   await board.waitFor();
   const layer = name => page.locator(".layers button").filter({ hasText: name });
@@ -106,7 +110,76 @@ try {
   await stage.click();
   await expect(button).toBeVisible();
   assert.deepEqual(await state(), before);
+  const play = page.getByRole("button", { name: "Play motion" });
+  const pause = page.getByRole("button", { name: "Pause motion" });
+  const paintedTime = async () => Number(await clock.getAttribute("data-time") ?? NaN);
+  const inTime = (min, max) => expect.poll(async () => {
+    const time = await paintedTime();
+    return time >= min && time <= max;
+  }).toBe(true);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await button.click();
+  await expect(play).toBeVisible();
+  await expect(clock).toHaveAttribute("data-time", "0");
+  await page.clock.fastForward(250);
+  await expect(clock).toHaveAttribute("data-time", "0");
+  await play.click();
+  await page.clock.fastForward(250);
+  await inTime(0.23, 0.27);
+  await pause.click();
+  const held = await paintedTime();
+  await page.clock.fastForward(1000);
+  assert.equal(await paintedTime(), held, "paused clock excludes elapsed time");
+  await play.click();
+  await page.clock.fastForward(250);
+  await inTime(0.46, 0.54);
+  await page.clock.fastForward(600);
+  await expect(clock).toHaveAttribute("data-time", "1");
+  await expect(play).toBeVisible();
+  await page.clock.fastForward(1000);
+  await expect(clock).toHaveAttribute("data-time", "1");
+  await play.click();
+  await expect(clock).toHaveAttribute("data-time", "0");
+  await range.press("End");
+  await expect(play).toBeVisible();
+  await expect(clock).toHaveAttribute("data-time", "1");
+  await page.clock.fastForward(250);
+  await expect(clock).toHaveAttribute("data-time", "1");
+  await range.press("Escape");
+  await expect(button).toBeVisible();
+  assert.equal(await canvas.evaluate(c => c.toDataURL()), resting, "dismissing playback restores the resting canvas");
+  assert.deepEqual(await state(), before);
+  await page.clock.resume();
   await save("after");
+  console.log("PASS manual play, pause/resume, end hold, restart and scrub use the held clock");
+
+  await open("motion-loop");
+  const loopStage = layer("Loop stage");
+  await loopStage.click();
+  await expect(loopStage).toHaveAttribute("aria-pressed", "true");
+  const beforeLoop = await state();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await button.click();
+  await expect(pause).toBeVisible();
+  await expect(clock).toHaveAttribute("data-time", "0");
+  await page.clock.fastForward(750);
+  await inTime(0.73, 0.77);
+  await page.clock.fastForward(500);
+  await inTime(0.23, 0.27);
+  const redX = await canvas.evaluate(c => {
+    const left = Math.round((c.width - 480) / 2), top = Math.round((c.height - 120) / 2);
+    const row = c.getContext("2d").getImageData(left, top + 15, 250, 1).data;
+    return Array.from({ length: 250 }, (_, x) => x).find(x =>
+      row[x * 4] === 255 && row[x * 4 + 1] === 0 && row[x * 4 + 2] === 0);
+  });
+  assert.ok(redX >= 123 && redX <= 128, "loop shows the wrapped frame's pixels");
+  assert.deepEqual(await state(), beforeLoop);
+  await page.screenshot({ path: capture + "/playback.png" });
+  await layer("Pushed").click();
+  await expect(range).toBeHidden();
+  await page.clock.fastForward(1000);
+  await expect(clock).not.toHaveAttribute("data-time", /.+/);
+  console.log("PASS autoplay loops to the wrapped pixels and stops on selection change");
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
 } catch (error) {

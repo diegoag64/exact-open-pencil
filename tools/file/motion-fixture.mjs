@@ -44,4 +44,8 @@ if (process.argv.includes("compare")) {
   graph.addPage("Another page");
   computeAllLayouts(graph);
   await Bun.write(fig("motion"), (await figFormat.writeDocument(graph)).data);
+  graph.updateNode(frame.id, {
+    name: "Loop stage", timeline: { ...frame.timeline, autoplay: true, loop: true },
+  });
+  await Bun.write(fig("motion-loop"), (await figFormat.writeDocument(graph)).data);
 }
