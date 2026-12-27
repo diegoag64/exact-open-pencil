@@ -180,6 +180,48 @@ try {
   await page.clock.fastForward(1000);
   await expect(clock).not.toHaveAttribute("data-time", /.+/);
   console.log("PASS autoplay loops to the wrapped pixels and stops on selection change");
+  await page.clock.resume();
+  await open("presentation");
+  const present = page.getByRole("button", { name: "Present", exact: true });
+  await expect(present).toBeVisible();
+  const presentationBefore = await state();
+  await save("presentation-before");
+  const editCanvas = await canvas.evaluate(c => c.toDataURL());
+  const bar = page.locator("#presentation-bar");
+  await present.click();
+  await expect(bar).toHaveAttribute("data-slide", "1");
+  await expect(bar).toHaveAttribute("data-time", "0");
+  await expect(bar.getByRole("status")).toHaveText("Slide 1 / 2");
+  async function slidePixel(width, height, x, y) {
+    return canvas.evaluate((c, { width, height, x, y }) => {
+      const scale = Math.min(c.width / width, c.height / height);
+      const sx = Math.round((c.width - width * scale) / 2 + x * scale);
+      const sy = Math.round((c.height - height * scale) / 2 + y * scale);
+      return [...c.getContext("2d").getImageData(sx, sy, 1, 1).data];
+    }, { width, height, x, y });
+  }
+  assert.deepEqual(await slidePixel(480, 120, 20, 30), [255, 255, 255, 255]);
+  const playhead = bar.getByRole("slider", { name: "Time (s)" });
+  await playhead.evaluate(input => {
+    input.value = "0.5";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await expect(bar).toHaveAttribute("data-time", "0.5");
+  const midpoint = await slidePixel(480, 120, 20, 30);
+  assert.ok(midpoint.every((value, i) => Math.abs(value - [127, 127, 255, 255][i]) <= 2));
+  await page.screenshot({ path: capture + "/presentation.png" });
+  await page.keyboard.press("ArrowRight");
+  await expect(bar).toHaveAttribute("data-slide", "2");
+  await expect(bar).toHaveAttribute("data-time", "0");
+  await expect(bar.getByRole("status")).toHaveText("Slide 2 / 2");
+  await expect(playhead).toBeDisabled();
+  assert.deepEqual(await slidePixel(160, 80, 80, 40), [0, 255, 0, 255], "the distant static slide fills the presenter");
+  await page.keyboard.press("Escape");
+  await expect(present).toBeFocused();
+  assert.equal(await canvas.evaluate(c => c.toDataURL()), editCanvas, "closing presentation restores the editing canvas");
+  assert.deepEqual(await state(), presentationBefore);
+  await save("presentation-after");
+  console.log("PASS presentation seeks measured pixels, centers a distant static slide and restores the editing canvas");
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
 } catch (error) {
