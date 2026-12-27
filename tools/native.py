@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, check_asset, bundle
 
 
-def package(work, out, test, scoped_files=False):
+def package(work, out, test, scoped_files=False, automation=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
@@ -111,9 +111,10 @@ window.exchange = async message => {
         if board.read_text().count(call) != 1:
             raise RuntimeError("Expected one save panel call to replace in the test board")
         witness_source = (ROOT / "tools/native/Witness.swift").read_text()
-        if scoped_files:
+        if scoped_files or automation:
+            focused = "AutomationWitness.swift" if automation else "ScopedFilesWitness.swift"
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
-                              (ROOT / "tools/native/ScopedFilesWitness.swift").read_text())
+                              (ROOT / "tools/native" / focused).read_text())
         board.write_text(board.read_text().replace(call, "testSaveURL {")
                          .replace("let grant = ScopedFile(url, access: .create)",
                                   "try await holdDialogSave()\n      let grant = ScopedFile(url, access: .create)")
@@ -132,7 +133,7 @@ window.exchange = async message => {
         if engine.read_text().count(address) != 1:
             raise RuntimeError("Expected one font download to replace in the test engine")
         transfer_write = "replyHandler(writer.board.writeObjects([item]), nil)"
-        if not scoped_files:
+        if not (scoped_files or automation):
             engine.write_text(engine.read_text().replace(transfer_write,
                               "replyHandler(!denyWitnessTransfer() && writer.board.writeObjects([item]), nil)"))
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
@@ -142,6 +143,11 @@ window.exchange = async message => {
                           .replace("    return try JSONDecoder().decode(T.self, from: Data(json.utf8))",
                                    "    await witnessNativeReply?(request)\n    return try JSONDecoder().decode(T.self, from: Data(json.utf8))"))
         provider = module / "Workspace.swift"
+        if automation:
+            consent = "try? self?.emitAutomationConsent(value)"
+            assert provider.read_text().count(consent) == 1
+            provider.write_text(provider.read_text().replace(
+                consent, "self?.board.testAutomationConsent(value); " + consent))
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
                             .replace("board.startRecents()", "board.startRecents(); board.testFieldTraversal()")
                             .replace("board.saveCopy()", "board.testSave()")
@@ -189,6 +195,21 @@ def verify_scoped_files(product, folder):
     output = launch(product, folder, "scoped-files", "wait:9000", "light")
     assert "scoped-files workspace passed" in output
     assert (folder / "scoped-files-host.png").stat().st_size > 0
+
+
+def verify_automation(product, folder, negative_control):
+    (folder / "welcome.done").touch()
+    trial = "automation-negative-control" if negative_control else "automation"
+    script = "wait:10000" if negative_control else "wait:6500;press:close-discard;wait:4500"
+    output = launch(product, folder, trial, script, "light")
+    assert "automation workspace passed" in output, next(
+        (line for line in output.splitlines() if line.startswith("automation workspace failed")), output)
+    screenshot = folder / (trial + "-host.png")
+    assert screenshot.stat().st_size > 0
+    report = json.loads((folder / (trial + ".json")).read_text())
+    assert report["dialogs_open"] == 1
+    if not negative_control and "AUTOMATION_SCREENSHOT" in os.environ:
+        shutil.copyfile(screenshot, os.environ["AUTOMATION_SCREENSHOT"])
 
 
 def verify_palette_history(product, folder):
@@ -3057,6 +3078,8 @@ if __name__ == "__main__":
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
     mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
+    mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
+    mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
     mode.add_argument("--transfer", action="store_true", help="run background canvas and File Open drop tests")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
@@ -3064,6 +3087,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     FOREGROUND = args.foreground or args.check_panel
     out = args.build
+    automation = args.automation or args.automation_negative_control
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -3073,14 +3097,16 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring or args.scoped_files or args.transfer:
+        if args.viewport or args.paint or args.authoring or args.scoped_files or args.transfer or automation:
             target = Path(tmp) / "scoped-test"
-        product = package(Path(tmp), target, not out, scoped_files=args.scoped_files)
+        product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
             if args.scoped_files:
                 verify_scoped_files(product, folder)
+            elif automation:
+                verify_automation(product, folder, args.automation_negative_control)
             elif args.paint:
                 verify_paint(product, folder)
             elif args.authoring:
