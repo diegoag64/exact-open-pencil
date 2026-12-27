@@ -29,7 +29,11 @@
 
 10. Done for native macOS: `Workspace.swift` emits localized `vectorLabels` and routes `pen`, `pencil`, `booleanUnion`, `booleanSubtract`, `booleanIntersect`, `booleanExclude`, `flatten`, `swapStrokeEndpoints`, and `reverseOpenPath` to `Board`. `Board.swift` handles `P` / `Shift+P` tool activation, local AppKit Pen and Pencil draft previews (cubic tangent handles, rubber-band cursor guide, Shift-constrained straight preview), Escape/stale-context cancellation, Enter open-path commit, near-first-anchor closed-path commit, and one-intent-per-gesture submission with undo/redo. Verified in background macOS probes (`tools/native.py --vectors`) with visual captures and a negative control (`--negative-control`).
 
-   Next: expose endpoint-cap and vertex-radius inspector controls and verify the complete vector workflow across hosts. `0208/vectors` stays unmeasured.
+11. The web and native macOS Design inspectors expose start and end caps and Swap for simple open paths, a shared cap for branched open selections, and a radius for each vertex of a single editable vector. Both hosts use the same session projection and undoable intents.
+
+12. Repaired the inherited `shiftResize` FIG picker locator in `tools/file/web.mjs`. Fixed `setAllStrokeEndpoints` in `engine/vector.mjs` to promote plain `LINE` nodes in place when changing their cap in mixed selections. Verified the shared cap control, mixed display, edits, and undo/redo through the Chromium, WebKit, and native macOS Design inspectors.
+
+    Next: replay the complete FIG/SVG workflow against the pinned reference on the advertised hosts before changing the `0208/vectors` verdict. It remains `unmeasured`.
 
 ## Proof
 
@@ -43,3 +47,5 @@
 - [Step 8 workspace vector intents](../evidence/0208.md#step-8-workspace-vector-intents): failing-before, session and worker checks, FIG pixels, negative control and capture.
 - [Step 9 web workspace vectors](../evidence/0208.md#step-9-web-workspace-vectors): browser authoring, cancellation, command dispatch, undo and preview capture.
 - [Step 10 native macOS workspace vectors](../evidence/0208.md#step-10-native-macos-workspace-vectors): background AppKit authoring, cancellation, command palette dispatch, negative control and captures.
+- [Step 11 vector inspector controls](../evidence/0208.md#step-11-vector-inspector-controls): requirements, verification and host limits.
+- [Step 12 branched and mixed vector inspector](../evidence/0208.md#step-12-branched-and-mixed-vector-inspector): failing-before runs, negative controls, host checks and captures.

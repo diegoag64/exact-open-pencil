@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { BUILTIN_IO_FORMATS, IORegistry, figFormat, svgFormat } from "@open-pencil/core/io";
 import { SceneGraph, setIdSession } from "@open-pencil/scene-graph";
+import { IDENTITY_GRADIENT_TRANSFORM } from "@open-pencil/scene-graph/gradient";
 import { createSlide, createSlideGrid, createSlideRow, defaultSlideSettings } from "@open-pencil/scene-graph/slides";
 import { DOMParser } from "@xmldom/xmldom";
 import { getCanvasKit } from "@open-pencil/core/canvaskit";
@@ -12,6 +13,7 @@ import {
   createExportEntryNamer,
   exportAssets,
   exportFileName,
+  exportHTML,
   exportPDF,
   exportSVG,
   normalizeExportSetting,
@@ -20,6 +22,7 @@ import {
   summarizeExportWarnings,
 } from "../../engine/export.mjs";
 import { readPDF } from "./pdf.mjs";
+import { readPPTX } from "./pptx.mjs";
 
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
@@ -80,6 +83,20 @@ assert.deepEqual(normalizeExportSetting({ format: "svg", scale: 2, quality: 75, 
   useAbsoluteBounds: true, svgOutlineText: false, svgIdAttribute: true }),
 { format: "svg", colorSpace: "display-p3", useAbsoluteBounds: true, svgOutlineText: false, svgIdAttribute: true });
 const pageProjection = projectExportSettings(graph, first.id);
+const releaseSpec = graph.createNode("SPEC", first.id, { name: "Release spec" });
+const mixedSpecTarget = { scope: "selection", nodeIds: [releaseSpec.id, card.id] };
+for (const format of ["md", "design-md", "spec"]) {
+  const settings = [{ format, scale: 1 }];
+  graph.updateNode(releaseSpec.id, { exportSettings: settings });
+  const single = projectExportSettings(graph, first.id, [releaseSpec.id]);
+  assert.equal(single.exportable, true, format);
+  const mixed = projectExportSettings(graph, first.id, mixedSpecTarget.nodeIds);
+  assert.equal(mixed.exportable, false, format);
+  assert.equal(mixed.formats.includes(format), false, format);
+  assert.deepEqual(mixed.settings, single.settings);
+  await assert.rejects(exportAssets(graph, mixedSpecTarget, settings), /No supported export setting/);
+}
+graph.deleteNode(releaseSpec.id);
 assert.deepEqual(pageProjection.target, pageTarget);
 assert.deepEqual(pageProjection.settings, []);
 for (const format of ["fig", "jsx", "md"]) assert(!pageProjection.formats.includes(format));
@@ -285,10 +302,10 @@ const slides = (page, widths) => {
   });
 };
 const cover = deck.getPages()[0];
-const [, skipped] = slides(cover, [120, 130]);
+const [opening, skipped] = slides(cover, [120, 130]);
 deck.updateNode(skipped.id, { slide: { ...defaultSlideSettings(), skipped: true } });
 const conclusion = deck.addPage("Conclusion");
-slides(conclusion, [150]);
+const [closing] = slides(conclusion, [150]);
 const pageBoxes = data => readPDF(data).pages.map(({ box }) => box);
 for (const [target, boxes] of [
   [documentTarget, [[0, 0, 120, 100], [0, 0, 150, 100]]],
@@ -300,6 +317,116 @@ for (const [target, boxes] of [
   assert.deepEqual(pageBoxes((await exportAssets(deck, target, [{ format: "pdf" }])).data), boxes);
 }
 console.log("PASS PDF scopes, MediaBoxes, embedded searchable text, and Core slide ordering and skips");
+
+const expectedSlides = [["Opening & goals", false], ["Skipped", true], ["Closing <summary>", false]];
+for (const [index, slide] of [opening, skipped, closing].entries()) {
+  deck.createNode("TEXT", slide.id, { x: 8, y: 8, width: 100, height: 30,
+    text: expectedSlides[index][0], fontFamily: "Inter", fontSize: 12, fills: [paint(0, 0, 0)] });
+}
+const geometryBeforePPTX = JSON.stringify([...deck.getAllNodes()]);
+const pptx = { format: "pptx", scale: 2, suffix: "-slides" };
+const titles = data => readPPTX(data).map(({ text, hidden }) => [text, hidden]);
+for (const [target, baseName, expected] of [
+  [documentTarget, "Export", expectedSlides],
+  [{ scope: "page", pageId: cover.id }, cover.name, expectedSlides.slice(0, 2)],
+  [{ scope: "selection", nodeIds: [skipped.id] }, skipped.name, expectedSlides.slice(1, 2)],
+  [{ scope: "node", nodeId: skipped.id }, skipped.name, expectedSlides.slice(1, 2)],
+]) {
+  const base = await io.getFormat("pptx").exportContent({ graph: deck, target });
+  assert.deepEqual(titles(base.data), expected);
+  const file = await exportAssets(deck, target, [pptx]);
+  assert.equal(file.mimeType, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+  assert.equal(file.fileName, `${baseName}-slides.pptx`);
+  assert.deepEqual(titles(file.data), expected);
+  assert.deepEqual(file.warnings, []);
+}
+assert.equal(JSON.stringify([...deck.getAllNodes()]), geometryBeforePPTX);
+console.log("PASS PPTX scopes match Core, including deck order across pages, hidden skipped slides and editable text");
+
+const show = new SceneGraph();
+const showPage = show.getPages()[0];
+show.updateNode(showPage.id, { name: "Deck" });
+const grid = createSlideGrid(show, showPage.id);
+const showRows = [createSlideRow(show, grid.id), createSlideRow(show, grid.id)];
+const addSlide = (row, text, color, changes = {}) => {
+  const slide = createSlide(show, row.id);
+  show.updateNode(slide.id, { width: 320, height: 180, fills: [paint(...color)], ...changes });
+  show.createNode("TEXT", slide.id, { x: 16, y: 16, width: 288, height: 60, text,
+    fontFamily: "Inter", fontSize: 14, fills: [white] });
+  return slide;
+};
+// The last row is filled first, so presentation order differs from creation order.
+const markup = `</script><script>window.injected=1</script><img src=x onerror="window.injected=2">`;
+const third = addSlide(showRows[1], markup, [0.1, 0.2, 0.5]);
+const opener = addSlide(showRows[0], "Opener", [0.5, 0.1, 0.1]);
+addSlide(showRows[0], "Skipped", [0, 0, 0],
+  { slide: { ...defaultSlideSettings(), skipped: true } });
+addSlide(showRows[0], "Hidden", [0, 0, 0], { visible: false });
+const middle = addSlide(showRows[0], "Middle", [0.1, 0.4, 0.2]);
+const swatch = graph.createNode("RECTANGLE", first.id, { width: 8, height: 8, fills: [paint(1, 0.8, 0)] });
+const picture = (await one({ scope: "node", nodeId: swatch.id }, { format: "png", scale: 1 })).data;
+graph.deleteNode(swatch.id);
+show.images.set("picture", picture);
+show.createNode("RECTANGLE", opener.id, { x: 16, y: 96, width: 64, height: 64,
+  fills: [{ type: "IMAGE", imageHash: "picture", imageScaleMode: "FILL", color: { r: 0, g: 0, b: 0, a: 1 },
+    opacity: 1, visible: true }] });
+
+const showTarget = { scope: "page", pageId: showPage.id };
+const savedShow = JSON.stringify([...show.getAllNodes()]);
+const presented = [opener.id, middle.id, third.id];
+const slideIds = html => [...html.matchAll(/<section class="op-deck-slide[^>]*><[^>]*data-open-pencil-node-id="([^"]+)"/g)]
+  .map(([, id]) => id);
+const deckHTML = await exportHTML(show, showTarget, { html: "standalone" });
+assert.equal(deckHTML.fileName, "Deck.html");
+assert.equal(deckHTML.mimeType, "text/html");
+assert.equal(deckHTML.data, (await io.exportContent("html",
+  { graph: show, target: showTarget, fileName: "Deck.html" }, { html: "standalone" })).data);
+assert.deepEqual(slideIds(deckHTML.data), presented, "deck order, without skipped and hidden slides");
+assert.equal(deckHTML.data.match(/<script/g).length, 1, "design text must not add a script");
+assert(deckHTML.data.includes(Buffer.from(picture).toString("base64")), "the page must embed its picture");
+assert.deepEqual(slideIds((await exportHTML(show, documentTarget, { html: "standalone" })).data), presented);
+
+const externalDeck = await exportHTML(show, showTarget, { html: "standalone", assets: "external" });
+assert.equal(externalDeck.fileName, "Deck.zip");
+assert.equal(externalDeck.mimeType, "application/zip");
+const site = unzipSync(externalDeck.data);
+const [pageEntry, ...assetNames] = Object.keys(site);
+assert.equal(pageEntry, "Deck.html");
+assert(assetNames.every(name => name.startsWith("Deck.assets/")), `assets beside the page: ${assetNames}`);
+const sitePage = new TextDecoder().decode(site[pageEntry]);
+assert.deepEqual(slideIds(sitePage), presented);
+const bundled = assetNames.filter(name => Buffer.from(site[name]).equals(Buffer.from(picture)));
+assert.equal(bundled.length, 1, "the package must hold the picture's bytes");
+const stylesheet = "Deck.assets/openpencil.css";
+assert(assetNames.includes(stylesheet) && sitePage.includes(stylesheet), "the page must link its stylesheet");
+
+for (const [target, options] of [
+  [{ scope: "node", nodeId: middle.id }, { html: "standalone" }],
+  [{ scope: "selection", nodeIds: [opener.id, middle.id] }, { html: "standalone" }],
+  [showTarget, {}],
+]) {
+  const { data } = await exportHTML(show, target, options);
+  assert(!data.includes("op-deck"), "only a whole deck as a standalone page presents it");
+  assert.equal(data.startsWith("<!doctype html>"), options.html === "standalone");
+}
+// A layer name can hold characters a URL reads as more than a path.
+show.updateNode(showPage.id, { name: "Deck #1 100%" });
+const punctuated = await exportHTML(show, showTarget, { html: "standalone", assets: "external" });
+const punctuatedSite = unzipSync(punctuated.data);
+const [punctuatedEntry, ...punctuatedAssets] = Object.keys(punctuatedSite);
+const punctuatedPage = new TextDecoder().decode(punctuatedSite[punctuatedEntry]);
+for (const [, link] of punctuatedPage.matchAll(/ (?:href|src)="([^"]+)"/g)) {
+  const { pathname } = new URL(link, "https://deck.invalid/");
+  assert(punctuatedAssets.includes(decodeURIComponent(pathname.slice(1))), `the package must hold ${link}`);
+}
+show.updateNode(showPage.id, { name: "Deck" });
+await assert.rejects(exportHTML(show, { scope: "selection", nodeIds: [] }), /Nothing to export/);
+await assert.rejects(exportHTML(show, { scope: "selection", nodeIds: [opener.id, card.id] }), /Nothing to export|single page/);
+assert.equal(JSON.stringify([...show.getAllNodes()]), savedShow, "HTML export must not edit the deck");
+await Bun.write("deck.html", deckHTML.data);
+await Bun.write("deck.zip", externalDeck.data);
+await Bun.write("deck.json", JSON.stringify({ presented }));
+console.log("PASS HTML deck matches Core, keeps slide order, inert text and bundled assets, inline or packaged");
 
 for (const target of targets) {
   const file = await one(target, { format: "png", scale: 2 });
@@ -364,7 +491,10 @@ for (const [target, settings, message] of [
   [{ scope: "page", pageId: emptyPage.id }, [{ format: "pdf" }], /Nothing to export/],
   [{ scope: "selection", nodeIds: [] }, [{ format: "pdf" }], /Nothing to export/],
   [{ scope: "selection", nodeIds: [card.id, other.id] }, [{ format: "pdf" }], /Export selection must stay on a single page/],
-  [nodeTarget, [rows[0], { format: "pdf" }, { format: "pptx" }], /No supported export setting/],
+  [{ scope: "page", pageId: emptyPage.id }, [{ format: "pptx" }], /Nothing to export/],
+  [{ scope: "selection", nodeIds: [] }, [{ format: "pptx" }], /Nothing to export/],
+  [{ scope: "selection", nodeIds: [card.id, other.id] }, [{ format: "pptx" }], /Export selection must stay on a single page/],
+  [nodeTarget, [rows[0], { format: "pdf" }, { format: "drawio" }], /No supported export setting/],
   [nodeTarget, [{ format: "png", scale: 1024 }], /at most/],
   [nodeTarget, [{ format: "png", size: { type: "WIDTH", value: 1e9 } }], /Export size is out of range/],
 ]) await assert.rejects(exportAssets(graph, target, settings), message);
@@ -372,6 +502,8 @@ assert.equal(projectExportSettings(graph, first.id, [card.id]).exportable, true)
 graph.updateNode(swatches[0].id, { exportSettings: [rows[0], { format: "pdf", scale: 1 }] });
 assert.equal(projectExportSettings(graph, packagePage.id, [swatches[0].id]).exportable, true);
 graph.updateNode(swatches[0].id, { exportSettings: [rows[0], { format: "pdf", scale: 1 }, { format: "pptx", scale: 1 }] });
+assert.equal(projectExportSettings(graph, packagePage.id, [swatches[0].id]).exportable, true);
+graph.updateNode(swatches[0].id, { exportSettings: [rows[0], { format: "pdf", scale: 1 }, { format: "drawio", scale: 1 }] });
 assert.equal(projectExportSettings(graph, packagePage.id, [swatches[0].id]).exportable, false);
 assert.equal(projectExportSettings(graph, emptyPage.id).exportable, false);
 console.log("PASS multi-asset ZIP entries, names, compression, decoded content, and packaging refusals");
@@ -388,13 +520,13 @@ for (const target of [
   { scope: "page", pageId: stalePage.id }, { scope: "node", nodeId: row.id },
   { scope: "selection", nodeIds: [stale.id] },
 ]) await exportAssets(graph, target, [{ format: "png", scale: 1 }, { format: "png", size: { type: "WIDTH", value: 40 } },
-  { format: "pdf" }]);
+  { format: "pdf" }, { format: "pptx" }]);
 stopWatching();
 assert.equal(updates, 0, "export must not lay out the open document");
 assert.equal(JSON.stringify([...graph.getAllNodes()]), savedLayout);
 assert.deepEqual(decode((await one({ scope: "node", nodeId: row.id }, { format: "png", scale: 1 })).data).pixel(10, 10),
   [255, 0, 0, 255], "the drawn copy takes the auto layout the canvas shows");
-console.log("PASS raster and PDF exports keep saved auto-layout positions");
+console.log("PASS raster, PDF and PPTX exports keep saved auto-layout positions");
 
 const marginPage = graph.createNode("CANVAS", graph.rootId, { name: "Margins" });
 const margin = graph.createNode("FRAME", marginPage.id, { name: "Margin", width: 100, height: 50, fills: [] });
@@ -427,6 +559,22 @@ fixture.createNode("TEXT", fixture.getPages()[0].id, { name: "Export label", tex
   x: 24, y: 144, width: 160, height: 30, fontFamily: "Inter", fontSize: 22, fills: [paint(0, 0, 0)] });
 await Bun.write("workspace.fig", (await figFormat.writeDocument(fixture)).data);
 
+const workspaceDeck = new SceneGraph();
+const deckPage = workspaceDeck.getPages()[0];
+workspaceDeck.updateNode(deckPage.id, { name: "Presentation" });
+for (const [index, text] of ["Opening & goals", "Closing <summary>"].entries()) {
+  const frame = workspaceDeck.createNode("FRAME", deckPage.id, { name: text, x: 24 + index * 190,
+    y: 24, width: 160, height: 96, fills: [white] });
+  workspaceDeck.createNode("TEXT", frame.id, { x: 8, y: 8, width: 144, height: 24, text,
+    fontFamily: "Inter", fontSize: 14, fills: [paint(0, 0, 0)] });
+  workspaceDeck.createNode("RECTANGLE", frame.id, { x: 8, y: 44, width: 32 + index * 8, height: 20 + index * 4,
+    fills: [{ ...white, type: "GRADIENT_LINEAR", gradientTransform: IDENTITY_GRADIENT_TRANSFORM, gradientStops: [
+      { position: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+      { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } },
+    ] }] });
+}
+await Bun.write("presentation.fig", (await figFormat.writeDocument(workspaceDeck)).data);
+
 if (visualOut) {
   const { chromium } = await import("@playwright/test");
   const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -452,4 +600,4 @@ if (visualOut) {
     await browser.close();
   }
 }
-console.log("12 export checks passed");
+console.log("13 export checks passed");

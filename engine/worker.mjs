@@ -35,11 +35,13 @@ function dispatch(message, openDocument) {
   switch (op) {
     case "apply":
       return view.apply(message);
+    case "applySpec":
+      return view.applySpec(message);
     case "sync":
       return view.sync(message.lastRevision, message.lastVisit);
     case "detach":
-      handles.delete(attachment);
       view.detach();
+      handles.delete(attachment);
       return { detached: true };
     default:
       return { reason: "invalid" };
@@ -49,7 +51,7 @@ function dispatch(message, openDocument) {
 self.onmessage = async ({ data }) => {
   try {
     const { openDocument } = await engine;
-    self.postMessage({ call: data.call, result: dispatch(data, openDocument) });
+    self.postMessage({ call: data.call, result: await dispatch(data, openDocument) });
   } catch (error) {
     self.postMessage({ call: data?.call, error: error.message });
   }
