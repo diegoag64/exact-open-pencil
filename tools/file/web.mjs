@@ -20712,8 +20712,9 @@ async function paintMissingFonts(browser, engine) {
     await tab.screenshot({ path: capture + "/" + engine + "-font-issues.png" });
     // Include hidden labels and text inside closed frames.
     await select.click();
-    await tab.locator('[data-selection*=","][aria-busy="false"]').waitFor();
-    const picked = await tab.locator("[data-selection]").getAttribute("data-selection");
+    const selection = tab.locator('[data-selection*=","][aria-busy="false"]');
+    await selection.waitFor();
+    const picked = await selection.getAttribute("data-selection");
     const names = await tab.workers()[0].evaluate(ids => ids.map(id => self.viewportTestGraph().getNode(id).name), picked.split(","));
     assert.deepEqual(names.sort(), want.flatMap(issue => issue.layers).sort());
     await tab.screenshot({ path: capture + "/" + engine + "-font-selected.png" });
