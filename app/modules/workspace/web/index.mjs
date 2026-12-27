@@ -5690,7 +5690,7 @@ class Workspace {
       const view = this.drag.pressView;
       ctx.save();
       ctx.setTransform(view.scale * ratio, 0, 0, view.scale * ratio, view.left * ratio, view.top * ratio);
-      ctx.fillStyle = shapeDraft?.shape === "FRAME" ? "white" : selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
+      ctx.fillStyle = shapeDraft?.shape === "FRAME" || shapeDraft?.shape === "SECTION" ? "white" : selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
       ctx.strokeStyle = selectionColor;
       ctx.lineWidth = 1 / view.scale;
       if (shapeDraft?.shape === "LINE") {
@@ -6968,7 +6968,7 @@ class Workspace {
             this.state.visit !== shapeDraft.visit || this.state.revision !== shapeDraft.revision ||
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
             !(shape === "LINE" ? box.width > 0 : box.width >= 1 && box.height >= 1)) return;
-        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", RECTANGLE: "Rectangle" }[shape],
+        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", RECTANGLE: "Rectangle", SECTION: "Section" }[shape],
           ...box });
       }
       if (this.drag.tick) {
@@ -7142,8 +7142,9 @@ class Workspace {
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
-      const shape = { r: "RECTANGLE", o: "ELLIPSE", l: "LINE", f: "FRAME" }[letter];
-      if (!mod && !e.shiftKey && shape && !this.textSelection &&
+      const shape = e.shiftKey ? (letter === "s" ? "SECTION" : undefined)
+        : { r: "RECTANGLE", o: "ELLIPSE", l: "LINE", f: "FRAME" }[letter];
+      if (!mod && shape && !this.textSelection &&
           index === (this.state.activePane ?? 0)) {
         e.preventDefault();
         if (!e.repeat && !this.drag && !this.busy) {

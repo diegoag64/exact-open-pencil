@@ -11,7 +11,7 @@ import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
 import { createSceneGeometry, panelNumber, panelPosition, selectionPath } from "@open-pencil/core/geometry";
-import { DEFAULT_FRAME_FILL } from "@open-pencil/core/constants";
+import { DEFAULT_FRAME_FILL, SECTION_CORNER_RADIUS, SECTION_DEFAULT_FILLS, SECTION_DEFAULT_STROKE } from "@open-pencil/core/constants";
 import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/core/dist/text/checkbox.js";
 import { detectTextDirection } from "@open-pencil/scene-graph/text/direction";
@@ -213,9 +213,13 @@ function insertShape(editor, page, intent) {
           width,
           height,
           ...(shape === "FRAME" && { clipsContent: true }),
-          fills: shape === "FRAME" ? [structuredClone(DEFAULT_FRAME_FILL)] : [
-            { type: "SOLID", color: { r: 0.25, g: 0.5, b: 0.75, a: 1 }, opacity: 1, visible: true },
-          ],
+          ...(shape === "SECTION" && {
+            cornerRadius: SECTION_CORNER_RADIUS,
+            strokes: [structuredClone(SECTION_DEFAULT_STROKE)],
+          }),
+          fills: shape === "FRAME" ? [structuredClone(DEFAULT_FRAME_FILL)]
+            : shape === "SECTION" ? [structuredClone(SECTION_DEFAULT_FILLS.light)]
+            : [{ type: "SOLID", color: { r: 0.25, g: 0.5, b: 0.75, a: 1 }, opacity: 1, visible: true }],
         },
         id,
       ).id,
@@ -275,7 +279,8 @@ function pageLeaf(node) {
 }
 
 function emptyPageFrame(node) {
-  return node && simpleFrame(node) && node.visible &&
+  return node && container(node) && !node.isMask && !node.internalOnly &&
+    !node.rotation && !node.skew && !node.flipX && !node.flipY && node.visible &&
     node.layoutMode === "NONE" && node.childIds.length === 0 && graph.getNode(node.parentId)?.type === "CANVAS";
 }
 
