@@ -21,7 +21,7 @@ import {
   openPathEnds,
   vertexCap,
 } from "@open-pencil/scene-graph/arrow-caps";
-import { getNodeLocalMatrix, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
+import { getNodeLocalMatrix, getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { cloneVectorNetwork } from "@open-pencil/scene-graph/copy";
 import { findInstanceAncestor } from "@open-pencil/scene-graph/instances";
 import Matrix from "@open-pencil/scene-graph/matrix";
@@ -51,6 +51,14 @@ const vectorizing = new WeakSet();
 
 // Core's SVG importer rounds path data to hundredths, so paths are parsed this much larger.
 const SVG_IMPORT_SCALE = 10_000;
+
+export function vectorArtworkChildren(graph, node) {
+  if (!node || !["FRAME", "GROUP"].includes(node.type) || node.internalOnly || node.isMask ||
+      node.layoutMode !== "NONE" || isTransformed(node)) return null;
+  const children = graph.getChildren(node.id);
+  return children.length && children.every(child => ["GROUP", "VECTOR", "TEXT"].includes(child.type))
+    ? children : null;
+}
 
 function exactBooleanOutlines(renderer, graph, node) {
   const flat = flattenNodesToVectorProps(renderer, graph, [node]);

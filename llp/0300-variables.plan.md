@@ -10,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0300/variables` | Mode and alias changes propagate to the correct bound fields and survive export and undo. (Step 3) | — | unmeasured |
+| `0300/variables` | Mode and alias changes propagate to the correct bound fields and survive export and undo. (Step 3) | `python3 tools/parity/scratch.py run python3 tools/session.py` | holds |
 
 ## Implementation
 
@@ -23,7 +23,7 @@
 
 ## Proof
 
-`python3 tools/parity/scratch.py run python3 tools/session.py` checks session variable edits against pinned Core in Bun and Chromium and compares the FIG fixtures in Bun. See [the measurements](../evidence/0300.md). The full property remains unmeasured.
+`python3 tools/parity/scratch.py run python3 tools/session.py` checks session variable edits in Bun and Chromium and compares both pinned FIG fixtures with Core in Bun. See [the measurements](../evidence/0300.md).
 
 Done in step 1: collection and mode editing, inherited mode selection, typed values, aliases, composed colors, formulas, easing and timing values, unresolved diagnostics, layer variable binding and unbinding, and shared styles (create, apply, update and detach), as session commands.
 
@@ -53,6 +53,14 @@ Step 16 adds formula editing for variables reached by a selected layer in the we
 
 Step 17 lets the web Design inspector find a document variable by collection or name and edit its modes without selecting a layer that reaches it. The same literal, alias and formula controls apply, and library values stay read-only. Selecting **Selected layer variables** restores the layer's controls. Run `python3 tools/parity/scratch.py run python3 tools/variable-worker.py --values`; see [the measurements](../evidence/0300.md#document-variable-editing-in-the-web-workspace).
 
-Next open step, in verification item 3: combine the pinned-fixture checks into one executable comparison that checks bound fields, style links, export, undo and reopen after nested mode and alias edits, and covers cycles and deleted collections.
+Step 18 verifies item 3 in one executable comparison. Both pinned FIGs match Core through edits and undo and after independent FIG exports and reopen. The Gold fixture exercises nested modes, two alias retargets, style-linked affected layers, a refused cycle and a deleted collection that retains its alias and binding. See [the comparison and controls](../evidence/0300.md#pinned-fig-variable-and-style-comparison).
 
-Removing a style and applying a style to selected characters have no session command. As in Core, every style in a file counts as local, so a library copy is not refused. Style updates check for path text on materialized pages; text-style binding also checks previously unopened pages. Styles refuse shader paints and effects, except applying a file's Figma shader: Core takes none into a style from a layer, and applying copies no preset. Applying or detaching a style follows the reference picker: a layer keeps its own variable bindings and does not take the style's, although updating the style then binds its users as the plugin API does. The web workspace sends layer mode, variable binding and literal variable value edits, text style commands need their faces loaded first, and the session delta does not report paint changes. A saved file gives a new style a different ID, so a host must read style IDs again after reopening.
+Step 19 adds the session-only `styleRemove` command. It loads unopened pages, removes the shared style in one undo step, and preserves selection and consumers' values and bindings. Removal refuses a matching character-range link on path text because Core's range rewrite erases baked lettering. The two-page FIG comparison checks removal and undo after independent exports and reopen. See [the comparison and controls](../evidence/0300.md#shared-style-removal).
+
+Step 20 adds the session-only `styleApplyRange` command for text and fill styles on selected UTF-16 characters. It uses pinned Core's range setters, preserves untouched runs and paragraph properties, and refuses to rewrite baked path lettering. The session suite checks undo, redo, and replay; independent FIG exports and reopen match Core. The background FIG worker probe checks the selected and untouched glyphs. See [the comparisons and controls](../evidence/0300.md#shared-styles-on-selected-characters).
+
+Step 21 connects the web Design inspector's text and fill style pickers to the active UTF-16 character selection. The browser probe drives both pickers and verifies that the unselected glyphs retain their color and size through undo, redo and FIG reopen. See [the browser measurements and control](../evidence/0300.md#shared-style-pickers-on-selected-characters).
+
+Next open step, in implementation item 1: connect the web Design inspector's applicable variable binding controls to the active character selection using the range binding command from Step 5, and verify that unselected characters keep their values and bindings. LLP 0207 is still active.
+
+As in Core, every style in a file counts as local, so a library copy is not refused. Style updates check for path text on materialized pages; text-style binding and removal also check previously unopened pages. Styles refuse shader paints and effects, except applying a file's Figma shader: Core takes none into a style from a layer, and applying copies no preset. Applying or detaching a style follows the reference picker: a layer keeps its own variable bindings and does not take the style's, although updating the style then binds its users as the plugin API does. The web workspace sends layer mode, variable binding and literal variable value edits, text style commands need their faces loaded first, and the session delta does not report paint changes. A saved file gives a new style a different ID, so a host must read style IDs again after reopening.

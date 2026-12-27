@@ -1,8 +1,10 @@
-import { figFormat } from "@open-pencil/core/io";
+import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { createSlidePlayer } from "@open-pencil/core/present";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { defaultLayerAnimation, defaultSlideSettings, defaultSlideTransition, presentedSlides } from "@open-pencil/scene-graph/slides";
 import { bindDocument } from "../../engine/session.mjs";
+import { preserveRenderVariableModes } from "../../engine/variables.mjs";
 import { addMotionVariants, checkEasings, checkPresets, checkTrims, clocks, motionLayerReader } from "./motion-variants-fixture.mjs";
 
 const linear = (from, to) => ({
@@ -42,10 +44,33 @@ function presentationDocument(ids) {
   graph.createNode("FRAME", frame.id, { name: "Nested" });
   graph.createNode("RECTANGLE", page.id, { name: "Not a slide" });
   graph.createNode("FRAME", page.id, { name: "Hidden", visible: false });
+  graph.createNode("SLIDE", page.id, {
+    name: "Skipped slide", slide: { ...defaultSlideSettings(), skipped: true },
+  });
   const last = graph.createNode("FRAME", page.id, {
     name: "Last", timeline: { duration: 2, autoplay: false, loop: true, muted: false },
   });
   return { graph, page, frame, last };
+}
+
+export function slideBuildDocument(ids) {
+  const graph = new SceneGraph(ids?.());
+  const [page] = graph.getPages();
+  const slide = graph.createNode("SLIDE", page.id, { width: 260, height: 110, fills: [
+    { type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true },
+  ] });
+  const rect = (name, x, color, order, trigger, style, phase = "IN") =>
+    graph.createNode("RECTANGLE", slide.id, {
+      name, x, y: 25, width: 42, height: 60,
+      fills: [{ type: "SOLID", color: { ...color, a: 1 }, opacity: 1, visible: true }],
+      animation: { ...defaultLayerAnimation(order), trigger, style, phase, duration: 1,
+        easing: { easing: "LINEAR" } },
+    });
+  const chained = rect("Chained", 140, { r: 0, g: 0, b: 1 }, 2, "AFTER_PREVIOUS", "FADE");
+  const auto = rect("Automatic", 20, { r: 1, g: 0, b: 0 }, 0, "AFTER_PREVIOUS", "FADE");
+  const click = rect("Click", 80, { r: 0, g: 0.5, b: 0 }, 1, "ON_CLICK", "SLIDE_FROM_TOP");
+  const exit = rect("Exit", 200, { r: 0, g: 0, b: 0 }, 3, "ON_CLICK", "FADE", "OUT");
+  return { graph, page, slide, ids: [auto.id, click.id, chained.id, exit.id] };
 }
 
 export function motionCases(test, equal, ids, send) {
@@ -183,6 +208,186 @@ export function motionCases(test, equal, ids, send) {
     view.detach();
     equal(view.presentationSlides().reason, "detached");
     equal(view.samplePresentation(0, 0).reason, "detached");
+  });
+
+  test("deck presentation samples ordered nested slides and keeps editor scrubbing top-level", () => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const grid = graph.createNode("SLIDE_GRID", page.id);
+    const firstRow = graph.createNode("SLIDE_ROW", grid.id, { y: 200 });
+    const secondRow = graph.createNode("SLIDE_ROW", grid.id);
+    const first = graph.createNode("SLIDE", firstRow.id, { x: 300,
+      timeline: { duration: 1, autoplay: true, loop: false, muted: false } });
+    const box = graph.createNode("RECTANGLE", first.id, {
+      keyframeTracks: { opacity: linear(0, 1) },
+      animation: { ...defaultLayerAnimation(0), trigger: "AFTER_PREVIOUS", style: "FADE", duration: 1,
+        easing: { easing: "LINEAR" } },
+    });
+    graph.createNode("SLIDE", firstRow.id, { slide: { ...defaultSlideSettings(), skipped: true } });
+    const second = graph.createNode("SLIDE", firstRow.id);
+    const third = graph.createNode("SLIDE", secondRow.id);
+    const loose = graph.createNode("FRAME", page.id);
+    const nested = graph.createNode("FRAME", loose.id);
+    const view = bindDocument("deck presentation", graph).attach("reader", "read");
+    const before = view.snapshot();
+    const stored = JSON.stringify([...graph.getAllNodes()]);
+    const expected = [first.id, second.id, third.id];
+    equal(presentedSlides(graph, page.id), expected);
+    equal(view.presentationSlides().slides.map(slide => slide.id), expected);
+    for (const [index, id] of expected.entries()) {
+      const sample = view.samplePresentation(index, 0);
+      equal([sample.frameId, sample.slideNumber, sample.slideCount], [id, index + 1, 3]);
+    }
+    const sample = view.samplePresentation(0, 0.25, { clicks: 0, time: 0.5 });
+    equal(sample.layers.find(layer => layer.id === box.id).fields.opacity, 0.25);
+    equal(sample.build.layers.find(layer => layer.id === box.id).opacity, 0.5);
+    equal(view.samplePresentation(0, Infinity).reason, "invalid");
+    equal(view.sampleMotion(first.id, 0.25).reason, "unknown-layer");
+    equal(view.sampleMotion(nested.id, 0.25).reason, "unknown-layer");
+    equal(view.snapshot(), before);
+    equal(JSON.stringify([...graph.getAllNodes()]), stored);
+  });
+
+  test("held deck transitions match Core with outgoing playback and incoming overlays waiting", () => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const grid = graph.createNode("SLIDE_GRID", page.id);
+    const row = graph.createNode("SLIDE_ROW", grid.id);
+    const nextRow = graph.createNode("SLIDE_ROW", grid.id);
+    const transition = { ...defaultSlideTransition(), duration: 1, timing: { type: "AFTER_DELAY", delay: 0.5 } };
+    const timeline = { duration: 2, autoplay: true, loop: false, muted: false };
+    const first = graph.createNode("SLIDE", row.id, {
+      x: 200, timeline, slide: { ...defaultSlideSettings(), transition },
+    });
+    const skipped = graph.createNode("SLIDE", row.id, { slide: { ...defaultSlideSettings(), skipped: true } });
+    const second = graph.createNode("SLIDE", nextRow.id, {
+      timeline, slide: { ...defaultSlideSettings(), transition: { ...defaultSlideTransition(), style: "NONE" } },
+    });
+    const build = (parentId, order, trigger) => graph.createNode("RECTANGLE", parentId, {
+      animation: { ...defaultLayerAnimation(order), trigger, style: "FADE" },
+    });
+    const auto = build(first.id, 0, "AFTER_PREVIOUS");
+    const click = build(first.id, 1, "ON_CLICK");
+    const waiting = build(second.id, 0, "AFTER_PREVIOUS");
+    const track = parentId => graph.createNode("RECTANGLE", parentId, { keyframeTracks: { opacity: linear(0, 1) } });
+    const outgoingMotion = track(first.id);
+    const incomingMotion = track(second.id);
+    const view = bindDocument("deck transition", graph).attach("reader", "read");
+    const before = view.snapshot();
+    const stored = JSON.stringify([...graph.getAllNodes()]);
+    const order = presentedSlides(graph, page.id);
+    equal(order, [first.id, second.id]);
+    const records = map => [...map].map(([id, frame]) => ({ id, ...frame }));
+    for (const byTimer of [true, false]) {
+      const player = createSlidePlayer(graph, order);
+      player.start(10);
+      if (!byTimer) equal(player.next(10.25), true);
+      const departure = 10.5;
+      equal(byTimer ? player.tick(departure) : player.next(departure), true);
+      const options = { outgoingElapsed: 0.5, ...(byTimer && { outgoingBuildPlayed: 1 }) };
+      for (const time of [0, 0.25, 0.5, 1, 4]) {
+        const at = Math.min(time, 1);
+        const now = departure + at;
+        player.tick(now);
+        const expected = player.sceneAt(now);
+        const sample = view.samplePresentationTransition(first.id, time, options);
+        equal([sample.revision, sample.fromSlideId, sample.toSlideId, sample.slideNumber, sample.slideCount,
+          sample.time, sample.duration], [before.revision, first.id, second.id, 2, 2, at, 1]);
+        equal(sample.slides, expected.slides);
+        equal(sample.layers, records(expected.layers));
+        equal(sample.motion, records(expected.motion));
+        if (time === 0.25) {
+          equal(sample.layers.find(layer => layer.id === auto.id).opacity, 1);
+          equal(sample.layers.find(layer => layer.id === click.id).opacity, byTimer ? 0 : 1);
+          equal(sample.layers.find(layer => layer.id === waiting.id).opacity, 0);
+          equal(sample.motion.find(layer => layer.id === outgoingMotion.id).fields.opacity, 0.75);
+          equal(sample.motion.find(layer => layer.id === incomingMotion.id).fields.opacity, 0);
+        }
+      }
+    }
+    for (const bad of [-1, NaN, Infinity, "0", null])
+      equal(view.samplePresentationTransition(first.id, bad).reason, "invalid");
+    for (const options of [null, [], { outgoingElapsed: Infinity }, { outgoingElapsed: -1 },
+      { outgoingBuildPlayed: -1 }, { outgoingBuildPlayed: 0.5 }, { outgoingBuildPlayed: 3 }])
+      equal(view.samplePresentationTransition(first.id, 0, options).reason, "invalid");
+    equal(view.samplePresentationTransition(skipped.id, 0).reason, "unknown-slide");
+    equal(view.samplePresentationTransition(second.id, 0).reason, "no-next-slide");
+    equal(view.snapshot(), before);
+    equal(JSON.stringify([...graph.getAllNodes()]), stored);
+    view.detach();
+    equal(view.samplePresentationTransition(first.id, 0).reason, "detached");
+  });
+
+  test("isolating a deck slide keeps grid and row themes without overwriting more specific modes", () => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const addTheme = id => {
+      graph.addCollection({ id, name: id, variableIds: [], defaultModeId: "default",
+        modes: ["default", "grid", "row", "slide", "child"].map(modeId => ({ modeId, name: modeId })) });
+      graph.addVariable({ id, name: id, collectionId: id, type: "FLOAT", description: "",
+        hiddenFromPublishing: false, valuesByMode: { default: 0, grid: 1, row: 2, slide: 3, child: 4 } });
+    };
+    for (const id of ["gridTheme", "rowTheme", "slideTheme", "defaultTheme"]) addTheme(id);
+    const grid = graph.createNode("SLIDE_GRID", page.id, {
+      variableModes: { gridTheme: "grid", rowTheme: "grid", slideTheme: "grid" },
+    });
+    const row = graph.createNode("SLIDE_ROW", grid.id, { variableModes: { rowTheme: "row", slideTheme: "row" } });
+    const slide = graph.createNode("SLIDE", row.id, { variableModes: { gridTheme: "removed", slideTheme: "slide" } });
+    const leaf = graph.createNode("RECTANGLE", slide.id, {
+      variableModes: { slideTheme: "child" },
+      boundVariables: { x: "gridTheme", y: "rowTheme", width: "slideTheme", height: "defaultTheme" },
+    });
+    const { graph: scene } = extractExportGraph(graph, { scope: "selection", nodeIds: [slide.id] });
+    const renderSlide = scene.getNode(slide.id);
+    preserveRenderVariableModes(graph, scene, renderSlide);
+    scene.getNode(page.id).childIds = [slide.id];
+    renderSlide.parentId = page.id;
+    const resolve = (id, theme) => scene.resolveVariableForNode(id, theme);
+    equal(["gridTheme", "rowTheme", "slideTheme", "defaultTheme"].map(theme => resolve(slide.id, theme)), [1, 2, 3, 0]);
+    equal(resolve(leaf.id, "slideTheme"), 4);
+    equal(slide.parentId, row.id);
+    equal(slide.variableModes, { gridTheme: "removed", slideTheme: "slide" });
+  });
+
+  test("held presentation builds match Core without affecting timeline-only samples or edits", () => {
+    const { graph, slide, ids: layers } = slideBuildDocument(ids);
+    graph.updateNode(slide.id, { timeline: { duration: 1, autoplay: true, loop: false, muted: false } });
+    graph.updateNode(layers[0], { keyframeTracks: { opacity: linear(0, 1) } });
+    const view = bindDocument("slide build", graph).attach("reader", "read");
+    const before = view.snapshot();
+    const stored = JSON.stringify([...graph.getAllNodes()]);
+    const timelineOnly = view.samplePresentation(0, 0.25);
+    equal(timelineOnly.layers[0].fields.opacity, 0.25);
+    for (const [clicks, time, opacity] of [
+      [0, 0, [0, 0, 0, 1]], [0, 0.5, [0.5, 0, 0, 1]], [0, 1, [1, 0, 0, 1]],
+      [1, 0, [1, 0, 0, 1]], [1, 0.5, [1, 0.5, 0, 1]], [1, 1, [1, 1, 0, 1]],
+      [1, 1.5, [1, 1, 0.5, 1]], [1, 2, [1, 1, 1, 1]], [2, 0.5, [1, 1, 1, 0.5]],
+      [2, 1, [1, 1, 1, 0]], [0, -1, [0, 0, 0, 1]],
+    ]) {
+      const player = createSlidePlayer(graph, [slide.id]);
+      player.start(10);
+      for (let i = 0; i < clicks; i++) player.next(15 + i);
+      const clock = Math.max(0, time);
+      const expected = player.sceneAt((clicks ? 14 + clicks : 10) + clock);
+      const { build, ...sample } = view.samplePresentation(0, 0.25, { clicks, time });
+      equal(sample, timelineOnly);
+      equal([build.clicks, build.time, build.clickCount], [clicks, clock, 2]);
+      const actual = new Map(build.layers.map(({ id, ...frame }) => [id, frame]));
+      equal(layers.map(id => actual.get(id)), layers.map(id => expected.layers.get(id)));
+      equal(layers.map(id => actual.get(id).opacity), opacity);
+    }
+    for (const build of [null, {}, { clicks: 0.5, time: 0 }, { clicks: 3, time: 0 }, { clicks: 0, time: Infinity }])
+      equal(view.samplePresentation(0, 0, build).reason, "invalid");
+    equal(view.samplePresentation(0, 0.25), timelineOnly);
+    equal(view.snapshot(), before);
+    equal(JSON.stringify([...graph.getAllNodes()]), stored);
+
+    const automatic = graph.getNode(layers[0]);
+    graph.updateNode(automatic.id, { animation: { ...automatic.animation, trigger: "ON_CLICK" } });
+    const waiting = view.samplePresentation(0, 0, { clicks: 0, time: 10 }).build;
+    equal(waiting.clickCount, 3);
+    equal(waiting.layers.map(layer => layer.opacity), [0, 0, 0, 1]);
+    equal(view.samplePresentation(0, 0, { clicks: 1, time: 0.5 }).build.layers[0].opacity, 0.5);
   });
 }
 

@@ -34,10 +34,10 @@ try {
   await page.addInitScript(() => localStorage.setItem("pencil.welcome.v1", "done"));
   await page.clock.install();
   await page.goto(origin);
-  async function open(name) {
+  async function open(name, extension = "fig") {
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
-    await (await chooser).setFiles(capture + "/" + name + ".fig");
+    await (await chooser).setFiles(capture + "/" + name + "." + extension);
   }
   await open("motion");
   const board = page.locator('[data-page][data-revision="0"][aria-busy="false"]');
@@ -54,12 +54,14 @@ try {
     ({ revision, dirty, undo, redo, children, selection }));
   const before = await state();
   assert.equal(before.dirty, "false");
-  async function save(name) {
+  async function save(name, extension = "fig") {
     await page.getByTestId("save").click();
     await page.getByText("Copy saved · revision 0", { exact: true }).waitFor();
     const download = page.waitForEvent("download");
-    await page.getByRole("link", { name: "Download FIG" }).click();
-    await (await download).saveAs(capture + "/" + name + ".fig");
+    await page.getByRole("link", { name: "Download " + extension.toUpperCase() }).click();
+    const copy = await download;
+    assert.ok(copy.suggestedFilename().endsWith("." + extension));
+    await copy.saveAs(capture + "/" + name + "." + extension);
   }
   await save("before");
   await button.click();
@@ -224,6 +226,49 @@ try {
   await save("presentation-after");
   console.log("PASS presentation seeks measured pixels, centers a distant static slide and restores the editing canvas");
 
+  await open("builds");
+  await expect(present).toBeVisible();
+  const buildBefore = await state();
+  await save("builds-before");
+  const buildEditCanvas = await canvas.evaluate(c => c.toDataURL());
+  const buildPixel = (x, color) => expect.poll(() => slidePixel(260, 110, x, 55)).toEqual([...color, 255]);
+  const nextSlide = bar.getByRole("button", { name: "Next slide" });
+  const prevSlide = bar.getByRole("button", { name: "Previous slide" });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await present.click();
+  await expect(bar).toHaveAttribute("data-slide", "1");
+  await buildPixel(41, [255, 255, 255]);
+  await page.clock.fastForward(1100);
+  await buildPixel(41, [255, 0, 0]);
+  await nextSlide.click();
+  await page.clock.fastForward(500);
+  await expect.poll(async () => {
+    const [r, g, b] = await slidePixel(260, 110, 101, 55);
+    return r >= 120 && r <= 135 && g === r && b === 255;
+  }).toBe(true);
+  await page.screenshot({ path: capture + "/presentation-build.png" });
+  await page.keyboard.press("ArrowRight");
+  await buildPixel(101, [0, 0, 255]);
+  await buildPixel(161, [255, 255, 255]);
+  await page.clock.fastForward(1100);
+  await buildPixel(161, [0, 0, 0]);
+  await prevSlide.click();
+  await buildPixel(161, [255, 255, 255]);
+  await nextSlide.click();
+  await page.clock.fastForward(1100);
+  await buildPixel(161, [0, 0, 0]);
+  await nextSlide.click();
+  await expect(bar).toHaveAttribute("data-slide", "2");
+  await page.keyboard.press("PageUp");
+  await expect(bar).toHaveAttribute("data-slide", "1");
+  await buildPixel(161, [0, 0, 0]);
+  await page.keyboard.press("Escape");
+  assert.equal(await canvas.evaluate(c => c.toDataURL()), buildEditCanvas);
+  assert.deepEqual(await state(), buildBefore);
+  await page.clock.resume();
+  await save("builds-after");
+  console.log("PASS presentation build pixels, pointer/keyboard navigation, interruption, Previous and editing canvas");
+
   await open("variants");
   const variants = layer("Motion variants");
   await variants.click();
@@ -254,6 +299,42 @@ try {
   assert.equal(await canvas.evaluate(c => c.toDataURL()), variantsResting);
   await save("variants-after");
   console.log("PASS held easing, preset and stroke trim pixels without editing");
+
+  await open("deck", "deck");
+  await expect(present).toBeVisible();
+  const deckBefore = await state();
+  await save("deck-before", "deck");
+  const deckResting = await canvas.evaluate(c => c.toDataURL());
+  const deckPixel = (x, rgba) => expect.poll(() => slidePixel(200, 100, x, 50)).toEqual(rgba);
+  const white = [255, 255, 255, 255], blue = [0, 0, 255, 255];
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await present.click();
+  await expect(bar).toHaveAttribute("data-slide", "1");
+  await expect(bar.getByRole("status")).toHaveText("Slide 1 / 3");
+  await deckPixel(100, blue);
+  await deckPixel(25, blue);
+  await page.clock.fastForward(1100);
+  await deckPixel(25, white);
+  await deckPixel(165, blue);
+  await playhead.press("End");
+  await expect(bar).toHaveAttribute("data-time", "1");
+  await deckPixel(165, white);
+  await nextSlide.click();
+  await expect(bar).toHaveAttribute("data-slide", "2");
+  await deckPixel(100, [0, 255, 0, 255]);
+  await page.keyboard.press("ArrowRight");
+  await expect(bar).toHaveAttribute("data-slide", "3");
+  await deckPixel(100, [255, 0, 0, 255]);
+  await page.screenshot({ path: capture + "/presentation-deck.png" });
+  await prevSlide.click();
+  await expect(bar).toHaveAttribute("data-slide", "2");
+  await deckPixel(100, [0, 255, 0, 255]);
+  await page.keyboard.press("Escape");
+  assert.equal(await canvas.evaluate(c => c.toDataURL()), deckResting);
+  assert.deepEqual(await state(), deckBefore);
+  await page.clock.resume();
+  await save("deck-after", "deck");
+  console.log("PASS imported DECK order across rows, skipped slide, build/timeline pixels and read-only playback");
 
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
