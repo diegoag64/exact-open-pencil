@@ -12,6 +12,7 @@
 |---|---|---|---|
 | `0402/rooms` | A reference peer and an Exact peer converge after disconnection without sharing transient history or private media. (Step 3) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-rooms` | Two loopback browser tabs share, join, edit and see live presence without external requests. Leaving detaches the guest document from later host edits. (Step 5) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-trystero` | Two isolated Chromium contexts discover a room through a local MQTT relay, edit over WebRTC and converge after reconnecting with offline edits. (Step 6) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -60,8 +61,12 @@ presence, and worker Yjs synchronization across two Chromium tabs using
 BroadcastChannel. The Trystero MQTT/WebRTC adapter is bundled but the
 loopback probe does not connect to brokers.
 
-Next open step: verify discovery, synchronization and reconnect across
-separate browser contexts using the Trystero transport with a controlled
-MQTT relay. Keep the plan Active until transport coverage is in place and
-LLP 0202 and LLP 0301 complete.
+[Step 6 evidence](../evidence/0402.md#step-6-cross-context-trystero)
+covers discovery over a controlled MQTT relay, bidirectional WebRTC edits
+and convergence after the original peer connections closed and both
+peers edited offline. The relay never reconnected during the peer outage.
+
+Next open step: expose room comment creation, replies and resolution in
+the web workspace and verify each action from a second peer. Keep the
+plan Active; LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.

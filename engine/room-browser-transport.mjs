@@ -54,15 +54,20 @@ export function createBroadcastRoomTransport(roomId) {
   };
 }
 
-export function createTrysteroRoomTransport(roomId) {
-  const room = joinTrysteroRoom({ appId: "openpencil/13", rtcConfig: { iceServers: [
+export function createTrysteroRoomTransport(roomId, options = {}) {
+  const { relayUrls, rtcConfig = { iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun.cloudflare.com:3478" },
     {
       urls: ["turn:openrelay.metered.ca:443", "turn:openrelay.metered.ca:443?transport=tcp"],
       username: "openrelayproject", credential: "openrelayproject",
     },
-  ] } }, roomId);
+  ] } } = options;
+  const room = joinTrysteroRoom({
+    appId: "openpencil/13",
+    rtcConfig,
+    ...(relayUrls !== undefined && { relayConfig: { urls: relayUrls } }),
+  }, roomId);
   return {
     makeAction(name) {
       const action = room.makeAction(name);

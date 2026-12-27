@@ -1285,8 +1285,9 @@ function variableInputValue(type, input) {
 }
 
 class Workspace {
-  constructor({ element, events }) {
+  constructor({ element, events, roomTransport }) {
     this.events = events;
+    this.roomTransport = roomTransport;
     const html = document.documentElement;
     this.initialScale = html.getAttribute("data-interface-scale");
     this.initialFontSize = html.style.fontSize;
@@ -6314,7 +6315,9 @@ class Workspace {
       if (this.closed || this.tabs.get(id) !== tab || tab.room !== room) return;
       const { port1, port2 } = new MessageChannel();
       const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) || location.hostname.endsWith(".localhost");
-      room.dispose = attachWindowRoomTransport(port1, local ? createBroadcastRoomTransport : createTrysteroRoomTransport, roomId);
+      const joinRoom = this.roomTransport ? id => createTrysteroRoomTransport(id, this.roomTransport) :
+        local ? createBroadcastRoomTransport : createTrysteroRoomTransport;
+      room.dispose = attachWindowRoomTransport(port1, joinRoom, roomId);
       room.listener = ({ data }) => {
         if (this.closed || tab.room !== room) return;
         if (data.roomChanged) this.refreshAutomationTab(id, tab);
