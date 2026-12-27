@@ -3,7 +3,7 @@ import { fontManager, getStyleAt } from "@open-pencil/core/text";
 import { createEditor } from "@open-pencil/core";
 import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { shaderOfEffect } from "@open-pencil/scene-graph/shaders";
+import { shaderOfEffect, shaderOfPaint } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
@@ -1489,6 +1489,58 @@ test("source parity, two views, independent file, cancel and one commit", () => 
   other.close();
 });
 
+function shaderFillTest(run) {
+  const graph = new SceneGraph();
+  const fill = { type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true };
+  const { id } = graph.createNode("RECTANGLE", graph.getPages()[0].id, { fills: [fill] });
+  const doc = bindDocument("shader-fill", graph);
+  try {
+    const view = doc.attach("canvas");
+    const read = () => graph.getNode(id);
+    const aurora = { components: [{ type: "Aurora" }] };
+    const intent = { kind: "setShaderPaint", id, list: "fills", index: 0, preset: aurora };
+    run({ view, read, intent, aurora });
+  } finally {
+    doc.close();
+  }
+}
+
+test("paint.shader.fill-undo", () => shaderFillTest(({ view, read, intent, aurora }) => {
+  const before = read().fills;
+  const initial = view.snapshot();
+  const step = send(view, intent);
+  const [paint] = read().fills;
+  equal([step.revision, step.undo, paint.type, shaderOfPaint(read(), paint)?.preset],
+    [1, "Set shader", "IMAGE", aurora]);
+  const restored = send(view, undo);
+  equal([read().fills, shaderOfPaint(read(), paint), restored.revision, restored.dirty, restored.undo],
+    [before, null, 2, false, initial.undo]);
+  reject(view, undo, "empty-history");
+  const undone = view.snapshot();
+  for (const invalid of [{ list: "strokes" }, { index: 1 }, { index: -1 },
+    { preset: { components: [] } }, { preset: { components: [null] } },
+    { preset: { components: [{ type: "WaveDistortion" }] } }]) {
+    reject(view, { ...intent, ...invalid }, "invalid");
+    equal(view.snapshot(), undone);
+    equal(read().fills, before);
+  }
+}));
+
+test("paint.shader.preset-image", () => shaderFillTest(({ view, read, intent, aurora }) => {
+  send(view, intent);
+  const image = read().fills[0].imageHash;
+  if (!image) throw Error("missing Aurora image key");
+  const swirl = { components: [{ type: "Swirl" }] };
+  const check = preset => {
+    const [paint] = read().fills;
+    equal([paint.type, paint.imageHash, shaderOfPaint(read(), paint)?.preset], ["IMAGE", image, preset]);
+  };
+  send(view, { ...intent, preset: swirl });
+  check(swirl);
+  send(view, undo);
+  check(aurora);
+}));
+
 test("paint.shader.effect-undo", () => {
   const graph = new SceneGraph();
   const shadow = { type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 1 },
@@ -2874,6 +2926,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 81) throw Error(`incomplete session suite: ${passed.length} of 81`);
+if (passed.length !== 83) throw Error(`incomplete session suite: ${passed.length} of 83`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

@@ -336,8 +336,9 @@
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::a fill becomes a shader as one undo step",
       "owner": "0205",
       "expected": "a fill becomes a shader as one undo step",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#change-and-undo-a-standalone-shader-fill",
+      "target": "python3 tools/file.py --paint-fill-undo",
+      "result": "matched"
     },
     {
       "id": "paint.shader.preset-image",
@@ -346,8 +347,9 @@
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::changing the preset keeps the paint’s image",
       "owner": "0205",
       "expected": "changing the preset keeps the paint’s image",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#change-and-undo-a-standalone-shader-fill",
+      "target": "python3 tools/file.py --paint-fill-undo",
+      "result": "matched"
     },
     {
       "id": "paint.shader.frame-size",
