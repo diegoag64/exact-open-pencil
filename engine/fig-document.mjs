@@ -1701,6 +1701,11 @@ async function serialize() {
   return (await (archive ? archive.save() : figFormat.writeDocument(graph))).data;
 }
 
+export function nativeDocumentStorage() {
+  if (!session || chapters) return null;
+  return { session, snapshot: serialize, projection, state: () => view.snapshot() };
+}
+
 async function transfer(message, state, native) {
   const panes = tree ? leaves(tree) : [view];
   if ((message.pane ?? 0) !== panes.indexOf(view)) throw Error("Pane changed");

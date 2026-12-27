@@ -4105,7 +4105,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           let index = order.firstIndex(of: pending.id) else { return }
     let target = pending.id == active ? state : tabs[pending.id]?.state
     guard target?.revision == pending.revision, target?.dirty == true else { return }
-    if choice == "discard" { removeTab(at: index) }
+    if choice == "discard", let engine = pending.id == active ? engine : tabs[pending.id]?.engine {
+      run(onSuccess: { [weak self] in self?.removeTab(at: index) }) {
+        let _: Bool = try await engine.request(["op": "scopedDiscard"])
+      }
+    }
     if choice == "save" { saveCopy(closeAfter: true, target: pending.id) }
   }
 
@@ -4173,7 +4177,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       remember(path)
       return
     }
-    load(path, name: url.lastPathComponent)
+    load(url, name: url.lastPathComponent)
   }
   private func load(_ path: URL?, name: String, tour: Bool = false) {
     run { [self] in try await loadDocument(path, name: name, tour: tour) }
@@ -4192,7 +4196,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard !closed else { return }
     var message: [String: Any] = ["op": tour ? "tour" : "new"]
     if let path {
-      message = ["op": "open", "name": name, "data": try Data(contentsOf: path).base64EncodedString()]
+      let grant = ScopedFile(path, access: .read)
+      guard let data = try await ScopedFileRecords.shared.read(grant) else {
+        throw CocoaError(.fileReadNoSuchFile)
+      }
+      message = ["op": "open", "name": name, "data": data.base64EncodedString()]
     }
     let snapshot: Snapshot = try await next.request(message)
     guard !closed else { return }
@@ -4201,7 +4209,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     filename = name
     do { try show(snapshot, replacing: true, consumePicker: path == nil && !tour) }
     catch { tabs.removeValue(forKey: active); filename = previous; throw error }
-    if let path { paths[active] = path; remember(path) }
+    if let path { paths[active] = path.standardizedFileURL; remember(path) }
     engine = next
     if path != nil { window?.makeFirstResponder(self) }
   }
@@ -4335,7 +4343,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         } else if path.pathExtension.lowercased() != "fig" {
           failures.append((documentErrors["unsupported"] ?? "Unsupported file. Choose a .fig document.") + " " + name)
         } else {
-          do { try await loadDocument(path, name: path.lastPathComponent) }
+          do { try await loadDocument(file, name: path.lastPathComponent) }
           catch {
             let detail = error is UnsupportedPage ? operationLabels["page"] ?? "This page has unsupported layers." : error.localizedDescription
             failures.append((documentErrors["open"] ?? "Could not open FIG.") + " " + name + ": " + detail)
@@ -4417,23 +4425,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         self.closeTab()
       }
     }) { [self] in
-      let copy: Copy = try await engine.request(["op": "save", "revision": state.revision, "visit": state.visit])
-      guard !closed else { return }
-      var failure: Error?
-      do { try copy.data.write(to: url, options: .withoutOverwriting) }
-      catch { failure = error }
-      let ack: Snapshot = try await engine.request(["op": "ack", "revision": copy.revision,
-                                                    "written": failure == nil])
+      let grant = ScopedFile(url, access: .create)
+      engine.scopedFiles.grant(grant)
+      defer { engine.scopedFiles.revoke(grant.id) }
+      let ack: Snapshot = try await engine.request(["op": "scopedSave", "id": grant.id,
+                                                    "revision": state.revision, "visit": state.visit])
       guard !closed else { return }
       if background {
-        guard failure == nil, ack.revision == state.revision, !ack.dirty else {
-          throw failure ?? Failure("Copy not acknowledged")
+        guard ack.revision == state.revision, !ack.dirty else {
+          throw Failure("Copy not acknowledged")
         }
         if let index = order.firstIndex(of: id) { removeTab(at: index) }
       } else {
         try show(ack)
       }
-      if let failure { throw failure }
       remember(url)
     }
   }

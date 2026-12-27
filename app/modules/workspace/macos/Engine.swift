@@ -726,11 +726,6 @@ struct Snapshot: Decodable {
   }
 }
 
-struct Copy: Decodable {
-  let revision: Int
-  let data: Data
-}
-
 struct UnsupportedPage: Error {}
 
 struct Failure: LocalizedError {
@@ -1049,6 +1044,7 @@ struct CanvasTransferReply: Decodable {
 @MainActor final class Engine: NSObject, WKNavigationDelegate {
   private let web: WKWebView
   private let assets = Assets()
+  let scopedFiles = ScopedFileBridge()
   private let transferClipboard = CanvasPasteboard()
   private var ready: CheckedContinuation<Void, Error>?
 
@@ -1056,6 +1052,7 @@ struct CanvasTransferReply: Decodable {
     let transferClipboard = self.transferClipboard
     let config = WKWebViewConfiguration()
     config.userContentController.addScriptMessageHandler(FontStore(), contentWorld: .page, name: "fontStore")
+    config.userContentController.addScriptMessageHandler(scopedFiles, contentWorld: .page, name: "scopedFiles")
     config.userContentController.addScriptMessageHandler(transferClipboard, contentWorld: .page, name: "transferClipboard")
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(assets, forURLScheme: "pencil")
@@ -1088,6 +1085,7 @@ struct CanvasTransferReply: Decodable {
     self.webView(webView, didFail: navigation, withError: error)
   }
   func close() {
+    scopedFiles.close()
     transferClipboard.writer = nil
     ready?.resume(throwing: CancellationError())
     ready = nil
