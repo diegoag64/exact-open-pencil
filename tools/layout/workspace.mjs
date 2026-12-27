@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 const { values, positionals: [source, work, visual] } = parseArgs({
   allowPositionals: true,
   options: { "suppress-gap-paint": { type: "boolean" }, "stale-save-bytes": { type: "boolean" },
-    "suppress-padding-paint": { type: "boolean" },
+    "suppress-padding-paint": { type: "boolean" }, "padding-sides": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
@@ -117,7 +117,119 @@ try {
   });
   const intents = () => page.evaluate(() => window.workspaceIntents.filter(intent =>
     ["layout", "undo", "redo"].includes(intent.kind)));
-  if (values.padding) {
+  if (values["padding-sides"]) {
+    const sides = [
+      ["paddingRight", "Right padding", 0, 19],
+      ["paddingBottom", "Bottom padding", 8, 21],
+      ["paddingLeft", "Left padding", 12, 27],
+    ].map(([field, name, start, end]) => ({
+      field, name, start, end, input: page.getByRole("spinbutton", { name, exact: true }),
+    }));
+    for (const { input, name } of sides) assert.equal(await input.count(), 0, name + " without selection");
+    await column.click();
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    await idle(0);
+    for (const { input, name } of sides) {
+      assert.equal(await input.count(), 1, "Selected auto-layout frame has no inspector " + name + " control");
+    }
+    const pixelBoxes = () => canvas.evaluate(canvas => {
+      const { width, height } = canvas;
+      const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
+      const boxes = [null, null, null];
+      for (let y = 0, i = 0; y < height; y++) {
+        for (let x = 0; x < width; x++, i += 4) {
+          const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+          if (a !== 255) continue;
+          const index = Math.abs(r - 51) <= 2 && Math.abs(g - 64) <= 2 && Math.abs(b - 77) <= 2 ? 0
+            : g >= 110 && g <= 145 && r === 0 && b === 255 ? 1
+            : g >= 110 && g <= 145 && r === 255 && b === 0 ? 2 : -1;
+          if (index < 0) continue;
+          const box = boxes[index] ??= { left: x, top: y, right: x, bottom: y };
+          box.left = Math.min(box.left, x);
+          box.right = Math.max(box.right, x);
+          box.bottom = y;
+        }
+      }
+      return boxes;
+    });
+    const checkSides = async (stage, revision, editCount) => {
+      await idle(revision);
+      await expect(board).toHaveAttribute("data-dirty", String(editCount > 0));
+      await expect(paddingTop).toHaveValue("8");
+      for (const [index, { input, start, end }] of sides.entries()) {
+        await expect(input).toHaveValue(String(index < editCount ? end : start));
+      }
+      const pixels = await pixelBoxes();
+      assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
+      const [frame, blue] = pixels;
+      const boxes = expected[revision];
+      const scale = (blue.bottom - blue.top + 1) / boxes[1].height;
+      for (const [index, { left, top, right, bottom }] of pixels.entries()) {
+        const box = boxes[index];
+        const actual = [left - frame.left, top - frame.top, right - left + 1, bottom - top + 1];
+        const target = [box.x - boxes[0].x, box.y - boxes[0].y, box.width, box.height];
+        for (const [axis, value] of actual.entries()) {
+          assert.ok(Math.abs(value / scale - target[axis]) <= 2,
+            stage + ": " + box.name + " " + ["x", "y", "width", "height"][axis] +
+            " " + value / scale + ", expected " + target[axis]);
+        }
+      }
+      console.log(stage + ": revision " + revision + ", frame " + boxes[0].width + " × " + boxes[0].height +
+        ", blue left offset " + (boxes[1].x - boxes[0].x));
+    };
+    await checkSides("Open", 0, 0);
+    for (const { input, start, end } of sides) {
+      for (const value of ["", "-1", String(start)]) {
+        await input.fill(value);
+        await input.press("Tab");
+        await expect(input).toHaveValue(String(start));
+      }
+      await input.fill(String(end));
+      await input.press("Escape");
+      await expect(input).toHaveValue(String(start));
+    }
+    assert.deepEqual(await intents(), []);
+    if (values["suppress-padding-paint"]) await canvas.evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => {};
+    });
+    const history = [];
+    const undoButton = page.getByTestId("undo"), redoButton = page.getByTestId("redo");
+    for (const [index, { input, name, field, end }] of sides.entries()) {
+      await input.fill(String(end));
+      await input.press(index === 0 ? "Tab" : "Enter");
+      await checkSides(name + " edit", index + 1, index + 1);
+      if (index === 0) await expect(sides[1].input).toBeFocused();
+      history.push({ kind: "layout", id: expected[0][0].id, field, value: end });
+      assert.deepEqual(await intents(), history);
+    }
+    for (let index = 0; index < sides.length; index++) {
+      await undoButton.click();
+      await checkSides("Undo " + sides[2 - index].name, index + 4, 2 - index);
+      history.push({ kind: "undo" });
+    }
+    await expect(undoButton).toBeDisabled();
+    for (const [index, { name }] of sides.entries()) {
+      await redoButton.click();
+      await checkSides("Redo " + name, index + 7, index + 1);
+      history.push({ kind: "redo" });
+    }
+    await expect(redoButton).toBeDisabled();
+    assert.deepEqual(await intents(), history);
+    if (visual) await page.screenshot({ path: visual });
+    const point = await siblingPoint();
+    assert.ok(point, "Missing green sibling on the canvas");
+    const left = sides[2];
+    await left.input.fill("30");
+    await canvas.click({ position: point });
+    await idle(10);
+    const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
+    await expect(sibling).toHaveAttribute("aria-pressed", "true");
+    for (const { input, name } of sides) assert.equal(await input.count(), 0, name + " on a non-layout layer");
+    history.push({ kind: "layout", id: expected[0][0].id, field: left.field, value: 30 });
+    assert.deepEqual(await intents(), history);
+    assert.deepEqual(errors, []);
+    console.log("Passed workspace right, bottom and left padding, canvas repaint and one-step history · Chromium " + browser.version());
+  } else if (values.padding) {
     assert.equal(await paddingTop.count(), 0, "Top padding should not be shown without a selection");
     await column.click();
     await expect(column).toHaveAttribute("aria-pressed", "true");

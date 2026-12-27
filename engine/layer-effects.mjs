@@ -191,11 +191,14 @@ export function drawableComponents(known, components) {
       Object.hasOwn(known[type], key) && drawableSetting(known[type][key], value)));
 }
 
-export function drawableEffects(preset) {
+export function validPreset(preset) {
   return hasOnly(preset, "components") && Array.isArray(preset.components) &&
     preset.components.length <= 8 && Array.from(preset.components).every(component =>
       (hasOnly(component, "type") || (hasOnly(component, "props,type") &&
         component.props && typeof component.props === "object" && !Array.isArray(component.props))) &&
-      typeof component.type === "string") &&
-    drawableComponents(layerEffects, preset.components);
+      typeof component.type === "string");
+}
+
+export function drawableEffects(preset) {
+  return validPreset(preset) && drawableComponents(layerEffects, preset.components);
 }

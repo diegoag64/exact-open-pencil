@@ -1886,11 +1886,13 @@ async function helpMenu(browser, engine) {
       const links = locale === "en" ? [
         ["help-docs", "OpenPencil documentation", "manual", "https://openpencil.dev/getting-started"],
         ["help-community", "Community on Discord", "chat", "https://discord.gg/4wXc9fuZfm"],
-        ["help-github", "OpenPencil on GitHub", "repository", "https://github.com/open-pencil/open-pencil"]
+        ["help-github", "OpenPencil on GitHub", "repository", "https://github.com/open-pencil/open-pencil"],
+        ["support-openpencil", "Support OpenPencil…", "donate", "https://ko-fi.com/dannote"]
       ] : [
         ["help-docs", "وثائق OpenPencil", "manual", "https://openpencil.dev/getting-started"],
         ["help-community", "المجتمع على Discord", "chat", "https://discord.gg/4wXc9fuZfm"],
-        ["help-github", "OpenPencil على GitHub", "repository", "https://github.com/open-pencil/open-pencil"]
+        ["help-github", "OpenPencil على GitHub", "repository", "https://github.com/open-pencil/open-pencil"],
+        ["support-openpencil", "ادعم OpenPencil…", "donate", "https://ko-fi.com/dannote"]
       ];
       const follow = async (url, activate) => {
         const [popup] = await Promise.all([tab.context().waitForEvent("page"), activate()]);
@@ -1915,8 +1917,8 @@ async function helpMenu(browser, engine) {
       assert.equal(await report.innerText(), locale === "en" ? "Report a problem…" : "الإبلاغ عن مشكلة…");
       assert.deepEqual(await byId("help-actions").locator("[data-testid]").evaluateAll(nodes =>
         nodes.map(node => node.dataset.testid).filter(id =>
-          (id.startsWith("help-") && id !== "help-scroll") || id === "open-tour" || id === "report-problem")),
-      ["help-docs", "help-shortcuts", "help-whats-new", "open-tour", "report-problem", "help-community", "help-github"]);
+          (id.startsWith("help-") && id !== "help-scroll") || ["open-tour", "report-problem", "support-openpencil"].includes(id))),
+      ["help-docs", "help-shortcuts", "help-whats-new", "open-tour", "report-problem", "help-community", "help-github", "support-openpencil"]);
       await tab.screenshot({ path: capture + "/" + engine + "-help-links-" + locale + ".png" });
       await tab.keyboard.press("ArrowDown");
       await tab.keyboard.press("ArrowDown");
@@ -1957,14 +1959,31 @@ async function helpMenu(browser, engine) {
       await focused("help-menu");
       await tab.keyboard.press("Escape");
       for (const [id, label, keyword, url] of links) {
-        await opener.click();
+        const support = id === "support-openpencil";
+        if (support) await opener.press("Enter");
+        else await opener.click();
         assert.equal(await byId(id).innerText(), label);
-        await follow(url, () => byId(id).click());
+        if (support) {
+          await focused("help-docs");
+          await tab.keyboard.press("ArrowUp");
+          await focused(id);
+          await tab.screenshot({ path: capture + "/" + engine + "-support-openpencil-menu-" + locale + ".png" });
+          const destination = await follow(target => target.protocol === "https:", () => tab.keyboard.press("Enter"));
+          assert.equal(destination.href, url);
+        } else {
+          await follow(url, () => byId(id).click());
+        }
         await focused("help-menu");
         assert.equal(await byId("help-actions").isVisible(), false);
         await tab.keyboard.press("Control+k");
-        await byId("command-search").fill(keyword);
-        await follow(url, () => byId("palette-" + id).click());
+        await search.fill(keyword);
+        if (support) {
+          await byId("palette-" + id).waitFor();
+          await tab.screenshot({ path: capture + "/" + engine + "-support-openpencil-palette-" + locale + ".png" });
+          await follow(url, () => search.press("Enter"));
+        } else {
+          await follow(url, () => byId("palette-" + id).click());
+        }
         await byId("palette").waitFor({ state: "hidden" });
         await focused("help-menu");
       }
@@ -2096,7 +2115,7 @@ async function editMenu(browser, engine) {
     }
     await opener.press("Enter");
     await focused("edit-undo");
-    for (const id of ["edit-select-all", "edit-select-inverse", "edit-undo"]) {
+    for (const id of ["edit-select-all", "edit-select-inverse", "edit-polygon", "edit-undo"]) {
       await tab.keyboard.press("ArrowDown");
       await focused(id);
     }
@@ -2105,7 +2124,7 @@ async function editMenu(browser, engine) {
     await ready(3);
     await opener.press("Enter");
     await focused("edit-undo");
-    for (const id of ["edit-select-inverse", "edit-select-all", "edit-redo"]) {
+    for (const id of ["edit-polygon", "edit-select-inverse", "edit-select-all", "edit-redo"]) {
       await tab.keyboard.press("ArrowUp");
       await focused(id);
     }
@@ -24511,6 +24530,117 @@ async function paintEffectUndo(browser, engine) {
   }, { install: installEffectEditProbe });
 }
 
+async function paintFillUndo(browser, engine) {
+  const red = [255, 0, 0, 255], aurora = [0, 0, 255, 255], swirl = [0, 255, 0, 255];
+  const install = () => {
+    window.fillDraws = [];
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          const { data, ports } = event;
+          if (this.fillEdit && (data.result || data.error)) {
+            this.fillEdit = false;
+            window.fillReply = data.error ?? null;
+          }
+          if (!data.procedural) return;
+          event.stopImmediatePropagation();
+          const { components, width, height, input } = data.procedural;
+          const type = components[0].type;
+          window.fillDraws.push({ type, width, height, input: !!input });
+          const surface = document.createElement("canvas");
+          surface.width = width;
+          surface.height = height;
+          const ctx = surface.getContext("2d");
+          ctx.fillStyle = type === "Aurora" ? "#0000ff" : "#00ff00";
+          ctx.fillRect(0, 0, width, height);
+          const bytes = Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0));
+          ports[0].postMessage(bytes);
+          ports[0].close();
+        });
+      }
+      postMessage(message, ...rest) {
+        if (message.op === "apply" && message.intent?.kind === "setShaderPaint") {
+          this.fillEdit = true;
+          window.fillReply = undefined;
+        }
+        return super.postMessage(message, ...rest);
+      }
+    };
+  };
+  await withPaintFixture(browser, engine, "fill-undo", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = (former = null) => worker.evaluate(former => {
+      const graph = self.viewportTestGraph();
+      const [card] = graph.getChildren(graph.getPages()[0].id);
+      const [paint] = card.fills;
+      const shader = self.testShaderOfPaint(card, former ?? paint);
+      return { id: card.id, paint, preset: shader?.preset ?? null };
+    }, former);
+    const initial = await read();
+    assert.equal(initial.paint.type, "SOLID");
+    const pixel = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [...ctx.getImageData(e + 140 * a, f + 120 * a, 1, 1).data];
+    });
+    const ready = (revision, dirty) => tab.locator(
+      `[data-revision="${revision}"][data-dirty="${dirty}"][aria-busy="false"]`).waitFor();
+    const edit = async intent => {
+      await tab.evaluate(intent => window.testSetShaderPaint(intent), intent);
+      await tab.waitForFunction(() => window.fillReply !== undefined);
+      return tab.evaluate(() => window.fillReply);
+    };
+    const set = async (type, revision, color) => {
+      const preset = { components: [{ type }] };
+      const error = await edit({ kind: "setShaderPaint", id: initial.id, list: "fills", index: 0, preset });
+      assert.equal(error, null, engine + " " + type + " fill edit");
+      await ready(revision, true);
+      const { paint, preset: actual } = await read();
+      assert.equal(paint.type, "IMAGE");
+      assert(paint.imageHash, engine + " fill image key");
+      assert.deepEqual(actual, preset);
+      assert.deepEqual(await pixel(), color, engine + " " + type + " fill pixel");
+      return paint;
+    };
+    const undo = tab.getByTestId("undo");
+    const box = await canvas.boundingBox();
+    const card = await canvas.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + 80 * a, y: f + 80 * a, width: 120 * a, height: 80 * a };
+    });
+    const clip = { x: box.x + card.x - 24, y: box.y + card.y - 24,
+      width: card.width + 48, height: card.height + 48 };
+    const captureState = name => tab.screenshot({ clip, path: `${capture}/${engine}-fill-undo-${name}.png` });
+    assert.deepEqual(await pixel(), red, engine + " original solid fill");
+    await captureState("before");
+    const original = await set("Aurora", 1, aurora);
+    await captureState("aurora");
+    assert.equal((await set("Swirl", 2, swirl)).imageHash, original.imageHash, engine + " preset keeps image key");
+    await captureState("swirl");
+    await undo.click();
+    await ready(3, true);
+    const restored = await read();
+    assert.deepEqual(restored.preset, { components: [{ type: "Aurora" }] });
+    assert.equal(restored.paint.imageHash, original.imageHash);
+    assert.deepEqual(await pixel(), aurora, engine + " Undo repaints Aurora");
+    await undo.click();
+    await ready(4, false);
+    assert.deepEqual(await read(original), initial, engine + " Undo restores exact solid fill and removes shader");
+    assert.deepEqual(await pixel(), red, engine + " Undo repaints solid fill");
+    assert(await undo.isDisabled());
+    await captureState("restored");
+    assert.equal(await edit({ kind: "setShaderPaint", id: initial.id, list: "strokes", index: 0,
+      preset: { components: [{ type: "Aurora" }] } }), "invalid");
+    await ready(4, false);
+    assert.deepEqual(await read(original), initial);
+    assert.deepEqual(await pixel(), red);
+    assert.deepEqual(await tab.evaluate(() => window.fillDraws), ["Aurora", "Swirl", "Aurora"]
+      .map(type => ({ type, width: 240, height: 160, input: false })));
+    console.log(engine, "paint.shader.fill-undo: restored exact solid fill and red pixels; invalid channel refused");
+    console.log(engine, "paint.shader.preset-image: same key across Aurora, Swirl and Undo; blue/green/blue pixels");
+  }, { install, disableGPU: true });
+}
+
 async function paintSplitEffects(browser, engine) {
   await withPaintFixture(browser, engine, "effect-undo", async (canvas, tab) => {
     const worker = tab.workers()[0];
@@ -27586,6 +27716,7 @@ const commandHints = [
   ["Toggle UI", "Cmd + Backslash"], ["Rulers", "Shift + R"], ["Layout guides", "Shift + G"],
   ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["OpenPencil documentation"],
   ["Keyboard shortcuts"], ["What’s new"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"], ["Report a problem…"],
+  ["Support OpenPencil…"],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -27646,7 +27777,8 @@ async function checkRanking(tab, engine) {
   for (const [query, indices] of [
     ["new", [0, 1, 30]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
     ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 15]],
-    ["o", [2, 3, 5, 9, 10, 16, 33, 29, 30, 32, 28, 34]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["o", [2, 3, 5, 9, 10, 35, 33, 29, 30, 32, 28, 34]], ["donate", [35]], ["save as", [4]],
+    ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -28258,7 +28390,10 @@ async function wideZoom() {
 }
 
 async function drawAdditionalShapes(browser, engine) {
-  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  const tab = await profile.newPage();
   try {
     await tab.addInitScript(() => {
       window.Worker = class extends Worker {
@@ -28564,8 +28699,98 @@ async function drawAdditionalShapes(browser, engine) {
       assert.deepEqual(await snapshot(16), movedSection, "Cancelled and empty sections leave history alone");
     }
     console.log("Passed section authoring", engine, browser.version());
+
+    const polygonTool = tab.getByRole("button", { name: "Polygon", exact: true });
+    await tab.getByTestId("edit-menu").press("Enter");
+    await tab.getByTestId("edit-polygon").press("Enter");
+    assert.equal(await canvas.evaluate(c => c.matches(":focus")), true);
+    assert.deepEqual(await snapshot(16), movedSection, "Arming Polygon does not edit the document");
+    await press([480.2, 320.2], [400.2, 270.2]);
+    const freePolygon = await image();
+    await tab.keyboard.down("Shift");
+    assert.notEqual(await image(), freePolygon, "Shift constrains the stationary polygon draft");
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), freePolygon);
+    const points = [[440, 277], [407, 248]];
+    const pixels = () => canvas.evaluate((c, points) => {
+      const ctx = c.getContext("2d");
+      return points.map(([x, y]) => {
+        const p = ctx.getTransform().transformPoint({ x, y });
+        return [...ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data];
+      });
+    }, points);
+    await tab.keyboard.down("Shift");
+    const draft = await pixels();
+    assert.deepEqual(draft[0], [217, 217, 217, 255]);
+    assert.notDeepEqual(draft[1], draft[0], "Draft does not paint the triangle's bounding-box corner");
+    assert.deepEqual(await snapshot(16), movedSection, "Polygon preview never commits");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const polygon = await snapshot(17);
+    const layerPolygon = await row(polygon.selection);
+    assert.equal(polygon.undo, "Create polygon");
+    assert.equal(polygon.children, movedSection.children + "," + polygon.selection);
+    assert.deepEqual([layerPolygon.name, layerPolygon.parentId, layerPolygon.outline.type, layerPolygon.outline.pointCount],
+      ["Polygon", layerSection.parentId, "POLYGON", 3]);
+    const polygonBounds = [layerPolygon.x, layerPolygon.y, layerPolygon.width, layerPolygon.height];
+    assert.deepEqual(polygonBounds, [400, 240, 80, 80]);
+    assert.throws(() => assert.deepEqual(polygonBounds, [400, 270, 80, 50]), assert.AssertionError);
+    console.log("Polygon negative control caught the unconstrained bounds", engine);
+    await action("undo");
+    assert.equal((await snapshot(18)).children, movedSection.children);
+    await action("redo");
+    assert.equal((await snapshot(19)).children, polygon.children);
+    await selectLayer(section.selection);
+    await point(...points[1]);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator('[data-selection=""][aria-busy="false"]')).waitFor();
+    await tab.waitForFunction(([c, points]) => {
+      const ctx = c.getContext("2d");
+      const [inside, outside] = points.map(([x, y]) => {
+        const p = ctx.getTransform().transformPoint({ x, y });
+        return [...ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data].join(",");
+      });
+      return inside === "217,217,217,255" && outside !== inside;
+    }, [await canvas.elementHandle(), points]);
+    await point(...points[0]);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator(`[data-selection="${polygon.selection}"][aria-busy="false"]`)).waitFor();
+    await selectLayer(section.selection);
+    await selectLayer(polygon.selection);
+    const selectedPolygon = await snapshot(19);
+    assert.equal(selectedPolygon.undo, "Create polygon", "Layers selection adds no history");
+    assert.deepEqual(await tab.getByRole("spinbutton").evaluateAll(inputs =>
+      inputs.map(input => [input.valueAsNumber, input.disabled])), [[400, false], [240, false]]);
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-polygon.png" });
+    for (const [end, cancel] of [[[470, 360], true], [[430, 360], false], [[470, 330], false]]) {
+      await polygonTool.press("Enter");
+      await press([430, 330], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(19), selectedPolygon, "Cancelled and empty polygons leave history alone");
+    }
+    await press(points[0], [464, 277]);
+    await tab.mouse.up();
+    assert.equal((await snapshot(20)).undo, "Move");
+    assert.equal((await row(polygon.selection)).x, 424);
+    await action("save");
+    await board.and(tab.locator('[data-saved="20"][aria-busy="false"]')).waitFor({ timeout: 8000 })
+      .catch(async error => { throw Error(`Polygon save: ${await tab.locator("output").textContent()}`, { cause: error }); });
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-authoring-polygon.fig";
+    await (await download).saveAs(copy);
+    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await snapshot(0);
+    const reopenedPolygon = await row(polygon.selection);
+    assert.deepEqual([reopenedPolygon.name, reopenedPolygon.outline.type, reopenedPolygon.outline.pointCount,
+      reopenedPolygon.x, reopenedPolygon.y, reopenedPolygon.width, reopenedPolygon.height],
+    ["Polygon", "POLYGON", 3, 424, 240, 80, 80]);
+    console.log("Passed polygon authoring and FIG reopen", engine, browser.version());
   } finally {
-    await tab.close();
+    await profile.close();
   }
 }
 
@@ -28574,6 +28799,7 @@ const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
 const cancellationOnly = process.argv[6] === "--paint-cancellation";
 const effectUndoOnly = process.argv[6] === "--paint-effect-undo";
+const fillUndoOnly = process.argv[6] === "--paint-fill-undo";
 const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
 const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
@@ -28582,7 +28808,7 @@ const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const copyStaleOnly = process.argv[6] === "--paint-copy-stale";
 const viewportOnly = process.argv[6] === "--viewport";
 const helpOnly = process.argv[6] === "--help-menu";
-if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly ||
+if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
     authoringOnly || viewportOnly || helpOnly) {
   try {
@@ -28595,6 +28821,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
           await tourCommand(client, engine);
         } else if (cancellationOnly) await paintShaderCancellation(client, engine);
         else if (effectUndoOnly) await paintEffectUndo(client, engine);
+        else if (fillUndoOnly) await paintFillUndo(client, engine);
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
         else if (settleFrameOnly) await paintSettleFrame(client, engine);
@@ -28611,6 +28838,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
         if (!authoringOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
+          fillUndoOnly ? "Passed paint fill-undo" :
           splitEffectsOnly ? "Passed paint split-effects" :
           hiddenEffectsOnly ? "Passed paint hidden-effects" :
           settleFrameOnly ? "Passed paint settle-frame" :

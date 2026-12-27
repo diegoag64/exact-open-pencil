@@ -58,6 +58,7 @@ def bundle_web_helpers(folder):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "hits.mjs")], cwd=SOURCE, check=True,
                    input=(b'export { hitsShape, strokeReach } from "./packages/scene-graph/src/outline/hit.ts";'
+                          b'export { polygonVertices } from "./packages/scene-graph/src/geometry.ts";'
                           b'export { traceSmoothRect } from "./packages/scene-graph/src/paths/smooth-corners.ts";'
                           b'export { svgPathSink } from "./packages/scene-graph/src/paths/sink.ts";'
                           b'export { nodeCornerRadii } from "./packages/scene-graph/src/corners.ts";'
@@ -110,9 +111,9 @@ def palette_notices(folder):
     shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
 
 
-def build(work, dist, fixed, *, effect_undo=False, settle_frame=False, edit_content=False, automation=False):
+def build(work, dist, fixed, *, effect_undo=False, fill_undo=False, settle_frame=False, edit_content=False, automation=False):
     app = shutil.copytree(ROOT / "app", work / "app")
-    if effect_undo or settle_frame or edit_content:
+    if effect_undo or fill_undo or settle_frame or edit_content:
         workspace = app / "modules/workspace/web/index.mjs"
         if edit_content:
             source = workspace.read_text()
@@ -122,12 +123,14 @@ def build(work, dist, fixed, *, effect_undo=False, settle_frame=False, edit_cont
             workspace.write_text(source.replace(anchor, 'message.op === "apply" && ["testEditContent", "formatText",'))
         content_hook = ('    window.testEditContent = (id, changes) => this.apply({ kind: "testEditContent", id, changes });\n'
                         if edit_content else "")
+        fill_hook = '    window.testSetShaderPaint = intent => this.apply(intent);\n' if fill_undo else ""
         with workspace.open("a") as module:
             module.write('\nroster["drawing-view"].view = class extends Workspace {\n'
                          '  constructor(...args) {\n'
                          '    super(...args);\n'
                          '    window.testSetShaderEffect = intent => this.apply(intent);\n'
                          f"{content_hook}"
+                         f"{fill_hook}"
                          '  }\n'
                          '};\n')
     bundle_web_helpers(app / "modules/workspace/web")
@@ -214,6 +217,11 @@ def restore_fig_bindings(script):
     # Fig shifts variable IDs when inserting baked effects, but leaves
     # their multipliers at the raw record positions. Shift both maps
     # together in the same update, including for lazily loaded pages.
+    fields = [field for field in ("field", "field2")
+              if f"let updates = resolvedNumericBindingUpdate({field}, effectiveValue);" in source]
+    if len(fields) != 1:
+        raise ValueError("Check Fig's restored numeric binding layout")
+    field = fields[0]
     shifts = {
         "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables;":
             "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables, scales = node2.variableBindingScales;",
@@ -232,10 +240,10 @@ def restore_fig_bindings(script):
         # Fig stores the percentage conversion in scales.opacity, which
         # also includes the expression multiplier. Apply it once in the
         # layout pass so ordinary layers and shader frames agree.
-        "let updates = resolvedNumericBindingUpdate(field, effectiveValue);":
-            """let updates = field === "opacity" && scales.opacity !== undefined
-        ? { opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }
-        : resolvedNumericBindingUpdate(field, effectiveValue);""",
+        f"let updates = resolvedNumericBindingUpdate({field}, effectiveValue);":
+            f"""let updates = {field} === "opacity" && scales.opacity !== undefined
+        ? {{ opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }}
+        : resolvedNumericBindingUpdate({field}, effectiveValue);""",
         "effects: effects2,\n      boundVariables: boundVariables2,":
             "effects: effects2,\n      boundVariables: boundVariables2, variableBindingScales: scales,",
     }
@@ -279,8 +287,9 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
         with (work / "engine/fig-document.mjs").open("a") as module:
             module.write("\nself.viewportTestGraph = () => graph;\n")
             if entry == "fig-worker.mjs":
-                module.write('import { shaderOfEffect as testShader } from "@open-pencil/scene-graph/shaders";\n'
+                module.write('import { shaderOfEffect as testShader, shaderOfPaint as testShaderPaint } from "@open-pencil/scene-graph/shaders";\n'
                              'self.testShaderOfEffect = testShader;\n'
+                             'self.testShaderOfPaint = testShaderPaint;\n'
                              'self.testDrawPageFrames = (...args) => session.drawPageFrames(...args);\n'
                              'self.testPathFont = data => fontManager.markLoaded("Path Arabic", "Regular", data);\n')
             elif entry == "mac-host.mjs":
@@ -442,10 +451,10 @@ def verify_aurora_photo(capture):
 
 
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
-           cancellation=False, effect_undo=False, split_effects=False, hidden_effects=False,
+           cancellation=False, effect_undo=False, fill_undo=False, split_effects=False, hidden_effects=False,
            settle_frame=False, content_redraw=False, copy_image=False, copy_stale=False, authoring=False, help_menu=False,
            drafts=False, drafts_negative=False):
-    focused = (prepare_page or cancellation or effect_undo or split_effects or hidden_effects or
+    focused = (prepare_page or cancellation or effect_undo or fill_undo or split_effects or hidden_effects or
                settle_frame or content_redraw or copy_image or copy_stale or authoring or help_menu or drafts or drafts_negative)
     if (viewport or paint or focused) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
@@ -479,6 +488,7 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
             else "--paint-settle-frame" if settle_frame
             else "--paint-hidden-effects" if hidden_effects
             else "--paint-split-effects" if split_effects
+            else "--paint-fill-undo" if fill_undo
             else "--paint-effect-undo" if effect_undo
             else "--paint-cancellation" if cancellation
             else "--paint-prepare-page" if prepare_page else "--paint" if paint
@@ -515,6 +525,7 @@ if __name__ == "__main__":
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
     mode.add_argument("--paint-effect-undo", action="store_true", help="check shader effect edits and undo on Chromium and WebKit")
+    mode.add_argument("--paint-fill-undo", action="store_true", help="check shader fill edits and undo on Chromium and WebKit")
     mode.add_argument("--paint-split-effects", action="store_true", help="check shader effect splitting and removal on Chromium and WebKit")
     mode.add_argument("--paint-hidden-effects", action="store_true", help="check hidden shader effect splitting on Chromium and WebKit")
     mode.add_argument("--paint-settle-frame", action="store_true", help="check settlement during a shader effect edit on Chromium and WebKit")
@@ -538,7 +549,8 @@ if __name__ == "__main__":
         dist = out.resolve() if out else work / "dist"
         automation = options.automation or options.automation_negative_control
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
-              or options.paint_hidden_effects, settle_frame=options.paint or options.paint_settle_frame,
+              or options.paint_hidden_effects, fill_undo=options.paint_fill_undo,
+              settle_frame=options.paint or options.paint_settle_frame,
               edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image
               or options.paint_copy_stale,
               automation=automation)
@@ -560,7 +572,8 @@ if __name__ == "__main__":
         else:
             verify(dist, bun, viewport=options.viewport, paint=options.paint,
                    prepare_page=options.paint_prepare_page, cancellation=options.paint_cancellation,
-                   effect_undo=options.paint_effect_undo, split_effects=options.paint_split_effects,
+                   effect_undo=options.paint_effect_undo, fill_undo=options.paint_fill_undo,
+                   split_effects=options.paint_split_effects,
                    hidden_effects=options.paint_hidden_effects, settle_frame=options.paint_settle_frame,
                    content_redraw=options.paint_content_redraw, copy_image=options.paint_copy_image,
                    copy_stale=options.paint_copy_stale, authoring=options.authoring, help_menu=options.help_menu,

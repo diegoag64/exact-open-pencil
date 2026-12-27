@@ -1,7 +1,6 @@
 // Shared styles for the document session. Applying and detaching follow the
 // reference editor's style picker. Creating and updating, which it offers only
 // to plugins, go through pinned Core's plugin API.
-import { executeAtomicTool } from "@open-pencil/core";
 import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { createDefaultSourceMetadata } from "@open-pencil/scene-graph/node-defaults";
@@ -11,8 +10,9 @@ import {
 } from "@open-pencil/scene-graph/shared-styles";
 import { shaderOfEffect, shaderOfPaint } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
+import { bindingVariableError, textBindingType, writeProperties } from "./variables.mjs";
 
-export const styleEdits = new Set(["styleCreate", "styleUpdate", "styleApply"]);
+export const styleEdits = new Set(["styleCreate", "styleUpdate", "styleApply", "styleBinding"]);
 
 const framed = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 const supports = {
@@ -74,6 +74,15 @@ function sourceError(graph, id, type, onPage) {
 
 export function styleError(graph, intent, onPage) {
   const { kind, id, styleKind, styleType, styleId, name } = intent;
+  if (kind === "styleBinding") {
+    const style = styleNode(graph, styleId);
+    if (!style) return "unknown-style";
+    if (style.sharedStyleType !== "TEXT") return "type";
+    const type = textBindingType(intent.field);
+    if (!type) return "unknown-field";
+    if (lettersPath(graph, styleId)) return "invalid";
+    return intent.variableId === null ? null : bindingVariableError(graph, intent.variableId, [type]);
+  }
   if (kind === "styleCreate") {
     if (!Object.hasOwn(sources, styleType) || !validName(name)) return "invalid";
     return sourceError(graph, id, styleType, onPage);
@@ -110,6 +119,11 @@ function applyPatch(graph, { id, styleKind, styleId }) {
 }
 
 export function unchangedStyle(graph, intent) {
+  if (intent.kind === "styleBinding") {
+    const { styleId, field, variableId } = intent;
+    const { boundVariables } = styleNode(graph, styleId);
+    return (boundVariables[field] ?? null) === variableId;
+  }
   const node = graph.getNode(intent.id);
   if (intent.kind === "styleApply") {
     if (intent.styleId === null) return !node[sharedStyleRefKey(intent.styleKind)];
@@ -124,26 +138,15 @@ function write(editor, page, styleId, { name, from }) {
   const node = styleNode(editor.graph, styleId);
   // Core sets an underline's own look only on underlined characters; a .fig text style holds "Ag".
   if (from !== undefined && node.sharedStyleType === "TEXT" && !node.text) editor.updateNodeWithUndo(node.id, { text: "Ag" });
-  const figma = new FigmaAPI(editor.graph);
-  figma.currentPage = figma.getNodeById(page);
-  // The edit joins the command's batch instead of taking an undo step of its own.
-  const batched = {
-    graph: editor.graph, state: editor.state, runLayoutForNode: editor.runLayoutForNode,
-    requestRender: editor.requestRender, pushUndoStep: step => editor.undo.push(step),
-  };
-  executeAtomicTool(batched, figma, {
-    name: "style",
-    execution: { kind: "sync", mutation: "properties" },
-    execute() {
-      const style = figma.getStyleById(styleId);
-      if (name !== undefined) style.name = name.trim();
-      if (from === undefined) return;
-      const type = node.sharedStyleType;
-      for (const [property, value] of offered(editor.graph, from, type)) {
-        // Writing an unchanged value would let go of a variable the style binds.
-        if (!isEqual(style[written[type] ?? property], value)) style[written[type] ?? property] = value;
-      }
-    },
+  writeProperties(editor, page, "style", figma => {
+    const style = figma.getStyleById(styleId);
+    if (name !== undefined) style.name = name.trim();
+    if (from === undefined) return;
+    const type = node.sharedStyleType;
+    for (const [property, value] of offered(editor.graph, from, type)) {
+      // Writing an unchanged value would let go of a variable the style binds.
+      if (!isEqual(style[written[type] ?? property], value)) style[written[type] ?? property] = value;
+    }
   });
 }
 
@@ -151,6 +154,13 @@ function write(editor, page, styleId, { name, from }) {
 export function editStyle(editor, history, page, intent) {
   const { kind, id, styleType, styleId, name } = intent;
   const { graph } = editor;
+  if (kind === "styleBinding") {
+    const { field, variableId } = intent;
+    const label = variableId === null ? "Unbind style variable" : "Bind style variable";
+    history.runBatch(label, () => writeProperties(editor, page, "text style binding", figma =>
+      figma.getStyleById(styleId).setBoundVariable(field, variableId === null ? null : { id: variableId })));
+    return;
+  }
   if (kind === "styleApply") {
     const verb = styleId === null ? "Detach" : "Apply";
     editor.updateNodeWithUndo(id, applyPatch(graph, intent), `${verb} ${intent.styleKind} style`);

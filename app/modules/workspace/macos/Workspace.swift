@@ -99,7 +99,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let files = module.forProperty("fileLabels")?.forProperty(code), files.isString,
           let views = module.forProperty("viewLabels")?.forProperty(code), views.isString,
           let edits = module.forProperty("editLabels")?.forProperty(code)?.toDictionary() as? [String: String],
-          let rectangle = edits["rectangle"], let undo = edits["undo"], let redo = edits["redo"],
+          let rectangle = edits["rectangle"], let polygon = edits["polygon"], let undo = edits["undo"], let redo = edits["redo"],
           let selectAll = edits["selectAll"], let selectInverse = edits["selectInverse"],
           let actions = module.forProperty("homeActions")?.forProperty(code)?.toDictionary() as? [String: String],
           let newDesign = actions["newDesign"], let open = actions["open"], let close = actions["close"],
@@ -281,6 +281,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitToggleAvailable(true)
     try? emitViewLabels(views.toString())
     try? emitRectangleLabel(rectangle)
+    try? emitPolygonLabel(polygon)
     try? emitUndoLabel(undo)
     try? emitRedoLabel(redo)
     try? emitSelectLabels("\(selectAll)|\(selectInverse)")
@@ -454,6 +455,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .splitRight: board.split(down: false)
       case .splitDown: board.split(down: true)
       case .rectangle: board.insert()
+      case .polygon: board.armPolygon()
       case .undo(let fromPalette): board.history("undo", fromPalette: fromPalette)
       case .redo(let fromPalette): board.history("redo", fromPalette: fromPalette)
       case .saveCopy: board.saveCopy()
