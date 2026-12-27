@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
-import { motionScrubLabels, presentationLabels } from "../../app/modules/workspace/web/locale.mjs";
+import { copyLabels, documentErrors, motionScrubLabels, presentationLabels } from "../../app/modules/workspace/web/locale.mjs";
+import { presentationSlides } from "../../engine/presentation.mjs";
+import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 
 const negative = process.argv[2];
-assert([undefined, "--negative-control=clamp", "--negative-control=mutation"].includes(negative));
+const mutations = {
+  clamp: ["const target = pres.slideIndex + delta;",
+    "const target = pres.slideIndex === 0 && delta < 0 ? this.state.presentationSlides.slides.length - 1 : pres.slideIndex + delta;"],
+  build: ["pres.buildTime = Math.min", "pres.buildTime = 0 * Math.min"],
+  transition: ['op: "samplePresentationTransition"', 'op: "samplePresentation"'],
+  "transition-interrupt": ["if (delta > 0) this.goToPresentationSlide(pres.transition.slideIndex);",
+    "if (delta > 0) this.goToPresentationSlide(pres.transition.slideIndex + 1);"],
+};
+assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
 const source = readFileSync(workspaceURL, "utf8");
 const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "transfer"]);
@@ -28,10 +38,10 @@ const hooks = registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    if (url !== workspaceURL.href || negative !== "--negative-control=clamp") return nextLoad(url, context);
-    const broken = source.replace("Math.min(Math.max(index, 0), slides.length - 1)",
-      "(index < 0 ? slides.length - 1 : Math.min(index, slides.length - 1))");
-    assert.notEqual(broken, source, "clamp negative control must change the workspace");
+    const mutation = mutations[negative?.split("=")[1]];
+    if (url !== workspaceURL.href || !mutation) return nextLoad(url, context);
+    const broken = source.replace(...mutation);
+    assert.notEqual(broken, source, "negative control must change the workspace");
     return { format: "module", source: broken, shortCircuit: true };
   },
 });
@@ -64,11 +74,14 @@ function element() {
 }
 const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".restore-panels bdi", ".inspector",
   "#page", ".layers", "toggle", ".presentation-prev", ".presentation-next", ".presentation-slide",
-  ".presentation-play", "label span", "input"].map(key => [key, element()]));
+  ".presentation-play", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form"].map(key => [key, element()]));
 const find = key => els.get(key);
+find(".mode-tools").replaceChildren = noOp;
+find(".spec-source").close = noOp;
+find(".spec-source form").querySelector = element;
 find(".presentation-control").querySelector = () => find("toggle");
 find("#presentation-bar").querySelector = find;
-const slides = [
+let slides = [
   { id: "intro", duration: 0, autoplay: true, loop: true },
   { id: "loop", duration: 2, autoplay: true, loop: true },
   { id: "final", duration: 4, autoplay: false, loop: false },
@@ -115,15 +128,17 @@ for (const language of Object.keys(presentationLabels)) {
 ws.language = "en";
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
-async function reply(index, time, { error, stale, motion = false } = {}) {
+async function reply(index, time, { error, stale, staleBuild, motion = false, buildClock } = {}) {
   assert.equal(requests.length, 1, "at most one fixed-clock request is in flight");
   const { worker: target, message } = requests.shift();
   const { onlineFonts, fontList, ...sample } = message;
   const identity = motion ? { frameId: slides[index].id } : { slideIndex: index };
   assert.deepEqual(sample, { op: motion ? "scrubMotion" : "samplePresentation", ...identity,
-    revision: 7, visit: 2, activePane: 0, time, viewport: { x: -15, y: -10, scale: 2, width: 640, height: 480 } });
+    revision: 7, visit: 2, activePane: 0, time, ...(buildClock && { buildClock }),
+    viewport: { x: -15, y: -10, scale: 2, width: 640, height: 480 } });
   const result = { ...identity, slideId: stale ? "wrong" : slides[index].id, slideNumber: index + 1, slideCount: slides.length,
-    time, revision: 7, visit: 2, data: new Uint8Array([1]) };
+    time, revision: 7, visit: 2, ...(buildClock && { buildClock: staleBuild ? { ...buildClock, time: -1 } : buildClock }),
+    data: new Uint8Array([1]) };
   target.onmessage({ data: error ? { error } : { result } });
   await settle();
 }
@@ -255,3 +270,262 @@ console.log("PASS late replies, revision/page/pane/tab dismissal, mutual exclusi
 if (negative === "--negative-control=mutation") initial.dirty = true;
 assert.deepEqual(initial, before, "the presenter must not mutate the document projection");
 console.log("PASS no mutation of document projection or edit messages");
+
+const buildSlides = [
+  { ...slides[0], buildDurations: [1, 2, 1] },
+  { ...slides[1], buildDurations: [0, 1] },
+  slides[2],
+];
+const builds = projection(buildSlides);
+const beforeBuilds = structuredClone(builds);
+const camera = { left: ws.panes[0].left, top: ws.panes[0].top, scale: ws.panes[0].scale };
+const built = (clicks, time) => ({ buildClock: { clicks, time } });
+ws.update(builds);
+toggle.onclick();
+await reply(0, 0, built(0, 0));
+assert.equal(play.disabled, true, "automatic builds play without a timeline");
+clock.advance(500);
+await reply(0, 0, built(0, 0.5));
+next.onclick();
+await reply(0, 0, built(1, 0));
+clock.advance(500);
+key("ArrowRight");
+await reply(0, 0, built(1, 0.5));
+await reply(0, 0, built(2, 0));
+assert.equal(ws.presentation.slideIndex, 0, "a rapid Next settles one step and starts the next");
+prev.onclick();
+await reply(0, 0, built(1, 2));
+next.onclick();
+await reply(0, 0, built(2, 0));
+next.onclick();
+await reply(1, 0, built(0, 0));
+next.onclick();
+await reply(1, 0, built(1, 0));
+clock.advance(500);
+await reply(1, 0.5, built(1, 0.5));
+range.valueAsNumber = 1.25;
+range.oninput();
+await reply(1, 1.25, built(1, 0.5));
+clock.advance(500);
+await reply(1, 1.25, built(1, 1));
+prev.onclick();
+await reply(1, 1.25, built(0, 0));
+key("PageUp");
+await reply(0, 0, built(2, 1));
+assert.equal(frames.size, 0, "Previous enters the previous slide with its build settled");
+toggle.onclick();
+assert.deepEqual(builds, beforeBuilds, "build playback must not change revision, history or document projection");
+assert.deepEqual({ left: ws.panes[0].left, top: ws.panes[0].top, scale: ws.panes[0].scale }, camera);
+toggle.onclick();
+await reply(0, 0, { ...built(0, 0), staleBuild: true });
+assert.equal(ws.presentation, null);
+assert.equal(frames.size, 0);
+assert.deepEqual(notices.pop(), { message: "Stale presentation sample", error: true });
+assert.equal(requests.length, 0);
+ws.update(projection([{ ...slides[0], buildDurations: [1] }]));
+toggle.onclick();
+await reply(0, 0, built(0, 0));
+assert.equal(next.attrs["aria-disabled"], "false", "Next can settle a running build on the last slide");
+next.onclick();
+await reply(0, 0, built(0, 1));
+assert.equal(next.attrs["aria-disabled"], "true", "Next is disabled after the last build has settled");
+toggle.onclick();
+console.log("PASS automatic and click builds, interrupted Next, Previous, independent clocks and unchanged editing state");
+
+const deckNodes = {
+  page: { childIds: ["grid"] },
+  grid: { id: "grid", type: "SLIDE_GRID", childIds: ["secondRow", "firstRow"] },
+  secondRow: { id: "secondRow", type: "SLIDE_ROW", childIds: ["blue", "skipped", "green"] },
+  firstRow: { id: "firstRow", type: "SLIDE_ROW", childIds: ["red"] },
+  blue: { id: "blue", type: "SLIDE", x: 300, y: 180 },
+  skipped: { id: "skipped", type: "SLIDE", slide: { skipped: true } },
+  green: { id: "green", type: "SLIDE", x: 10, y: 180 },
+  red: { id: "red", type: "SLIDE", x: 0, y: 0 },
+};
+const deckWorker = worker();
+const deckFile = { name: "Roadmap.DECK", async arrayBuffer() { return new ArrayBuffer(1); } };
+const transfer = new WorkspaceTransferController({ provider: {
+  extractDropFiles() { assert.fail("a DECK dropped on the canvas must not be decoded as media"); },
+} });
+const dropped = await transfer.drop({
+  doc: { id: "canvas" }, pageId: "page", dataTransfer: { files: [deckFile] },
+});
+assert.deepEqual(dropped.deferredDocuments, [deckFile]);
+assert.equal(dropped.deferredDocuments[0], deckFile);
+assert.deepEqual(dropped.inserted, []);
+transfer.dispose();
+const openRequests = [];
+const deckWorkspace = Object.assign(Object.create(Object.getPrototypeOf(ws)), {
+  tabs: new Map(), decode: async () => new Map(), activate() {},
+  async ask(target, message) {
+    assert.equal(target, deckWorker);
+    openRequests.push(message);
+    return projection(presentationSlides({ getNode: id => deckNodes[id] }, "page"));
+  },
+});
+globalThis.document = { baseURI: "https://workspace.invalid/" };
+globalThis.Worker = class { constructor() { return deckWorker; } };
+await deckWorkspace.open(dropped.deferredDocuments[0]);
+assert.deepEqual(openRequests, [{ op: "open", name: "Roadmap.DECK", data: new ArrayBuffer(1) }]);
+const [deckTab] = deckWorkspace.tabs.values();
+slides = deckTab.state.presentationSlides.slides;
+assert.deepEqual(slides.map(({ id }) => id), ["blue", "green", "red"]);
+ws.update(deckTab.state);
+toggle.onclick();
+for (const [index, id] of ["blue", "green", "red"].entries()) {
+  assert.equal(ws.presentation.slide.id, id);
+  await reply(index, 0);
+  shown(index, 0);
+  if (index < 2) next.onclick();
+}
+key("PageUp");
+assert.equal(ws.presentation.slide.id, "green");
+await reply(1, 0);
+toggle.onclick();
+console.log("PASS .deck canvas drops open through the web workspace and present slides in deck order");
+
+slides = [
+  { ...slides[0], duration: 2, autoplay: false, buildDurations: [0, 1],
+    transition: { type: "PUSH_FROM_RIGHT", duration: 1 } },
+  { ...slides[1], buildDurations: [1], transition: { type: "NONE", duration: 1 } },
+  { ...slides[2], transition: { type: "DISSOLVE", duration: 0 } },
+  { id: "last", duration: 0 },
+];
+const transitioning = projection(slides);
+const beforeTransitioning = structuredClone(transitioning);
+const outgoing = built(1, 1);
+async function enterTransition({ playing = false } = {}) {
+  ws.update(transitioning);
+  toggle.onclick();
+  await reply(0, 0, built(0, 0));
+  range.valueAsNumber = 0.75;
+  range.oninput();
+  await reply(0, 0.75, built(0, 0));
+  next.onclick();
+  await reply(0, 0.75, built(1, 0));
+  clock.advance(1000);
+  await reply(0, 0.75, outgoing);
+  if (playing) {
+    play.onclick();
+    await reply(0, 0.75, outgoing);
+  }
+  next.onclick();
+}
+async function replyTransition(time, { playing = false, wrongTarget = false } = {}) {
+  assert.equal(requests.length, 1, "at most one transition sample is in flight");
+  const { worker: target, message } = requests.shift();
+  const { onlineFonts, fontList, ...sample } = message;
+  assert.equal(sample.op, "samplePresentationTransition", "forward navigation samples the outgoing transition");
+  assert.deepEqual(sample, {
+    op: "samplePresentationTransition", fromSlideId: "blue", revision: 7, visit: 2, activePane: 0, time,
+    options: { outgoingTimelineTime: 0.75, outgoingTimelinePlaying: playing },
+    viewport: { x: -15, y: -10, scale: 2, width: 640, height: 480 },
+  });
+  target.onmessage({ data: { result: {
+    fromSlideId: "blue", toSlideId: wrongTarget ? "red" : "green", slideIndex: 1, slideNumber: 2,
+    slideCount: slides.length, time, duration: 1, completed: time === 1, revision: 7, visit: 2,
+    data: new Uint8Array([1]),
+  } } });
+  await settle();
+}
+await enterTransition();
+clock.advance(1500);
+await replyTransition(0);
+assert.equal(ws.presentation.slide.id, "blue");
+clock.advance(500);
+await replyTransition(0.5);
+assert.equal(ws.presentation.slide.id, "blue");
+assert.equal(bar.dataset.transitionTime, 0.5);
+clock.advance(500);
+await replyTransition(1);
+assert.equal(ws.presentation.slide.id, "green");
+await reply(1, 0, built(0, 0));
+shown(1, 0);
+next.onclick();
+await reply(2, 0);
+next.onclick();
+await reply(3, 0);
+next.onclick();
+assert.equal(requests.length, 0);
+toggle.onclick();
+console.log("PASS held forward transition clocks, preserved departure timeline/build, incoming entry and instant cuts");
+
+await enterTransition({ playing: true });
+await replyTransition(0, { playing: true });
+clock.advance(250);
+next.onclick();
+const beforeLateBitmap = bitmaps.length;
+await replyTransition(0.25, { playing: true });
+assert.equal(bitmaps.length, beforeLateBitmap, "Next drops the late transition sample");
+assert.equal(ws.presentation.slide.id, "green", "Next during transition settles on the incoming slide without skipping");
+await reply(1, 0, built(0, 0));
+toggle.onclick();
+
+await enterTransition();
+await replyTransition(0);
+clock.advance(250);
+prev.onclick();
+await replyTransition(0.25);
+await reply(0, 0.75, outgoing);
+shown(0, 0.75);
+assert.equal(frames.size, 0);
+toggle.onclick();
+
+await enterTransition();
+await replyTransition(0);
+clock.advance(250);
+play.onclick();
+await replyTransition(0.25);
+await replyTransition(0.25);
+assert.equal(frames.size, 0);
+assert.equal(play.textContent, "Play");
+play.onclick();
+await replyTransition(0.25);
+clock.advance(250);
+await replyTransition(0.5);
+range.valueAsNumber = 1.5;
+range.oninput();
+await reply(0, 1.5, outgoing);
+shown(0, 1.5);
+assert.equal(frames.size, 0);
+toggle.onclick();
+
+for (const dismiss of [() => key("Escape"), () => toggle.onclick(),
+  () => ws.update({ ...transitioning, page: "other", visit: 3 }), () => ws.activate("two", true)]) {
+  await enterTransition();
+  await replyTransition(0);
+  clock.advance(250);
+  dismiss();
+  const beforeLateBitmap = bitmaps.length;
+  await replyTransition(0.25);
+  assert.equal(bitmaps.length, beforeLateBitmap, "dismissal drops the late transition sample");
+  assert.equal(ws.presentation, null);
+  assert.deepEqual(bar.dataset, {});
+  assert.equal(frames.size, 0);
+  if (ws.active === "two") ws.activate("one", true);
+}
+await enterTransition();
+await replyTransition(0, { wrongTarget: true });
+assert.equal(ws.presentation, null);
+assert.deepEqual(notices.pop(), { message: "Stale presentation sample", error: true });
+assert.equal(frames.size, 0);
+assert.equal(requests.length, 0);
+assert(bitmaps.every(bitmap => bitmap.closed));
+assert.deepEqual(transitioning, beforeTransitioning, "transitions do not dirty or mutate the document projection");
+assert.deepEqual({ left: ws.panes[0].left, top: ws.panes[0].top, scale: ws.panes[0].scale }, camera);
+console.log("PASS transition Next/Previous, pause/resume, scrub, dismissal, stale replies and unchanged editing state");
+
+const copyLink = {};
+deckWorkspace.find = () => copyLink;
+for (const [language, labels] of Object.entries(copyLabels)) {
+  deckWorkspace.copyText = labels;
+  for (const [extension, format] of [["FIG", "FIG"], ["jam", "JAM"], ["DECK", "DECK"], ["", "FIG"]]) {
+    copyLink.download = extension ? "Roadmap." + extension : "";
+    deckWorkspace.labelCopyDownload();
+    assert.equal(copyLink.textContent, labels.download.replace("FIG", format));
+  }
+  assert.deepEqual(documentErrors[language].unsupported.match(/\.(fig|jam|deck)/g), [".fig", ".jam", ".deck"]);
+}
+await assert.rejects(deckWorkspace.open({ name: "Roadmap.txt" }), { kind: "unsupported" });
+assert.equal(openRequests.length, 1, "an unsupported extension does not reach the worker");
+console.log("PASS localized copy captions and file type guidance for FIG, JAM and DECK");

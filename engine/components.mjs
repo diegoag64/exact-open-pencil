@@ -1,8 +1,14 @@
 import { getNodeEditCapability } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import {
-  componentAuthoringContext, componentPropertyNameExists, componentPropertySources,
+  componentAuthoringContext, componentBindingNodes, componentPropertyNameExists, componentPropertySources,
 } from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
+import {
+  findExactVariant, getComponentSetVariants, getVariantDefinitions, variantValues,
+} from "../node_modules/@open-pencil/core/dist/editor/components/variants/model.js";
+import {
+  buildSavedVariants, findOrBuildVariant, unbuiltVariantWith, variantPropertyValues,
+} from "../node_modules/@open-pencil/core/dist/editor/components/variants/saved.js";
 import { populateFigInternalPages } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
 import {
   deserializeLibraryRevision, heldAssetHashes, isLibraryComponentAsset, libraryDefinitionSource, libraryDependencyRoots,
@@ -14,17 +20,26 @@ import { componentPropertyDefinitions, exposedInstances, instanceExposureIssue }
 import {
   instanceLayerId, instanceMainComponent, isInstanceLayerId, parseInstanceLayerId,
 } from "@open-pencil/scene-graph/instances";
+import { canCreateSlot, slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
+import { generatedFrameOwner } from "@open-pencil/scene-graph/generated";
 import { layerDependencies } from "@open-pencil/scene-graph/transfer";
 import * as v from "valibot";
 import { resolveFigComponent } from "./archive.mjs";
 
+const variantEdits = new Set([
+  "variantPropertyAdd", "variantPropertyRename", "variantPropertyRemove",
+  "variantValueAdd", "variantValueRename", "variantValueRemove", "variantValueSet",
+]);
+const slotEdits = new Set(["slotCreate", "slotUpdate", "slotRemove"]);
+
 export const componentEdits = new Set([
+  ...variantEdits, ...slotEdits,
   "componentCreate", "componentSetCreate", "instanceCreate", "instanceDetach", "instanceReset", "instanceSwap",
   "componentPropertyExpose", "componentPropertyDefault", "componentPropertyRename", "componentPropertyDelete",
   "instancePropertySet", "instanceExposureSet",
 ]);
 
-const propertyEdits = new Set(["componentPropertyExpose", "componentPropertyDefault", "componentPropertyRename",
+const propertyEdits = new Set([...variantEdits, "componentPropertyExpose", "componentPropertyDefault", "componentPropertyRename",
   "componentPropertyDelete", "instancePropertySet", "instanceExposureSet"]);
 const propertyFields = new Set(["VISIBLE", "TEXT"]);
 const propertyTypes = new Set(["BOOLEAN", "TEXT"]);
@@ -282,18 +297,145 @@ export function editLibrary(editor, page, { kind, libraryId, assetKey, x, y }, {
     }));
 }
 
-function propertyError(graph, page, { kind, id, field = "VISIBLE", name, propertyId, value, exposed }) {
-  const node = typeof id === "string" && graph.getNode(id);
-  if (!node || id === page || node.internalOnly || graph.pageOf(id) !== page) return "unknown-layer";
-  const capability = getNodeEditCapability(graph, id);
+// Kiwi strings terminate at NUL, so a FIG cannot save one.
+const figString = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
+const trimmed = value => figString(value) ? value.trim() : "";
+
+function slotTargets({ id, ids }, selection) {
+  return ids !== undefined ? ids : id !== undefined ? [id] : selection;
+}
+
+function slotLayerError(graph, page, node) {
+  if (!node || node.id === page || node.internalOnly || graph.pageOf(node.id) !== page) return "unknown-layer";
+  const capability = getNodeEditCapability(graph, node.id);
   if (!capability.editable) return capability.reason;
-  if (graph.closest(id, layer => layer.locked || layer.internalOnly)) return "invalid";
+  return graph.closest(node.id, layer => layer.locked || layer.internalOnly) ? "invalid" : null;
+}
+
+function validSlotPatch(current, patch) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) return false;
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === "name" ? !figString(value) || !value.length
+      : key === "description" ? !figString(value)
+        : key === "preferredValues" ? !Array.isArray(value) || !Array.from(value).every(figString)
+          : key !== "slotSettings") return false;
+  }
+  if (!Object.hasOwn(patch, "slotSettings")) return true;
+  const settings = patch.slotSettings;
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return false;
+  for (const [key, value] of Object.entries(settings)) {
+    if (key === "minChildren" || key === "maxChildren") {
+      if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) return false;
+    } else if (!["allowPreferredValuesOnly", "displayEmptyByDefault", "stretchChildOnInsert"].includes(key) ||
+      typeof value !== "boolean") return false;
+  }
+  const { minChildren, maxChildren } = { ...current.slotSettings, ...settings };
+  return minChildren === undefined || maxChildren === undefined || minChildren <= maxChildren;
+}
+
+function slotError(graph, page, intent, selection) {
+  const { kind, id, ids, propertyId, patch } = intent;
+  if (kind === "slotCreate") {
+    const targets = slotTargets(intent, selection);
+    if ((id !== undefined && ids !== undefined) || !Array.isArray(targets) || !targets.length ||
+      new Set(targets).size !== targets.length || !Array.from(targets).every(id => typeof id === "string")) return "invalid";
+    const nodes = targets.map(id => graph.getNode(id));
+    for (const node of nodes) {
+      const reason = slotLayerError(graph, page, node);
+      if (reason) return reason;
+      if (graph.closest(node.parentId, layer => layer.type === "INSTANCE")) return "invalid";
+    }
+    const [first] = nodes;
+    const owner = slotOwner(graph, first);
+    if (!owner) return "invalid";
+    const reason = slotLayerError(graph, page, owner);
+    if (reason) return reason;
+    if (nodes.length === 1 && canCreateSlot(graph, first)) return figString(first.name) ? null : "invalid";
+    return nodes.every(node => node.parentId === first.parentId && !generatedFrameOwner(graph, node)) &&
+      slotScope(graph, first.parentId).kind === "free" ? null : "invalid";
+  }
+  const owner = typeof id === "string" && graph.getNode(id);
+  const reason = slotLayerError(graph, page, owner);
+  if (reason) return reason;
+  if (owner.type !== "COMPONENT" && owner.type !== "COMPONENT_SET") return "invalid";
+  const current = owner.componentPropertyDefinitions.find(def => def.id === propertyId && def.type === "SLOT");
+  if (!current || (kind === "slotUpdate" && !validSlotPatch(current, patch))) return "invalid";
+  if (kind === "slotRemove" && owner.type === "COMPONENT_SET" && !buildSavedVariants(graph, owner.id)) return "invalid";
+  return null;
+}
+
+function variantError(graph, node, { kind, propertyId, name, value, previousValue, replacement }) {
+  const editsVariant = kind === "variantValueSet";
+  if (node.type !== (editsVariant ? "COMPONENT" : "COMPONENT_SET")) return "invalid";
+  const set = editsVariant ? graph.getNode(node.parentId) : node;
+  if (set?.type !== "COMPONENT_SET") return "invalid";
+  const owned = getNodeEditCapability(graph, set.id);
+  if (!owned.editable) return owned.reason;
+  // Set edits reach every saved variant, including ones this file has not built yet.
+  if (!editsVariant && !buildSavedVariants(graph, set.id)) return "invalid";
+  for (const variant of getComponentSetVariants(graph, set.id)) {
+    const capability = getNodeEditCapability(graph, variant.id);
+    if (!capability.editable) return capability.reason;
+  }
+  if (kind === "variantPropertyAdd")
+    return trimmed(name) && trimmed(value) && !componentPropertyNameExists(graph, set, trimmed(name)) ? null : "invalid";
+  const def = getVariantDefinitions(graph, set.id).find(item => item.id === propertyId);
+  if (!def) return "invalid";
+  if (kind === "variantPropertyRemove") return null;
+  if (kind === "variantPropertyRename")
+    return trimmed(name) && !componentPropertyNameExists(graph, set, trimmed(name), propertyId) ? null : "invalid";
+  const next = trimmed(value);
+  if (editsVariant) {
+    if (!next) return "invalid";
+    if (node.componentPropertyValues[def.name] === next) return null;
+    const requested = { ...variantValues(graph, set.id, node), [def.name]: next };
+    return findExactVariant(graph, set.id, requested) || unbuiltVariantWith(graph, set.id, requested) ? "invalid" : null;
+  }
+  const known = variantPropertyValues(graph, set.id, propertyId);
+  if (kind === "variantValueAdd") return next && !known.includes(next) ? null : "invalid";
+  if (kind === "variantValueRename")
+    return known.includes(previousValue) && next && (next === previousValue || !known.includes(next)) ? null : "invalid";
+  if (!known.includes(value)) return "invalid";
+  const variants = getComponentSetVariants(graph, set.id);
+  const affected = new Set(variants.filter(variant => variant.componentPropertyValues[def.name] === value));
+  if (!affected.size) return null;
+  if (replacement === value || !known.includes(replacement)) return "invalid";
+  const combinations = variants.map(variant => {
+    const values = variantValues(graph, set.id, variant);
+    if (affected.has(variant)) values[def.name] = replacement;
+    return { variant, key: JSON.stringify(values) };
+  });
+  return combinations.some(({ variant, key }) => affected.has(variant) &&
+    combinations.some(other => other.variant !== variant && other.key === key)) ? "invalid" : null;
+}
+
+function variantProperty(graph, instance, propertyId) {
+  return componentPropertyDefinitions(graph, instance)
+    .find(item => item.id === propertyId && item.type === "VARIANT");
+}
+
+/** The variant an instance would switch to, built from the opened file if needed. */
+export function switchedVariant(graph, { kind, id, propertyId, value }) {
+  if (kind !== "instancePropertySet") return;
+  const instance = graph.getNode(id);
+  const def = instance?.type === "INSTANCE" && variantProperty(graph, instance, propertyId);
+  if (!def) return;
+  const main = instanceMainComponent(graph, instance);
+  return findOrBuildVariant(graph, main.parentId,
+    { ...variantValues(graph, main.parentId, main), [def.name]: value });
+}
+
+function propertyError(graph, page, intent) {
+  const { kind, id, field = "VISIBLE", name, propertyId, value, exposed } = intent;
+  const node = typeof id === "string" && graph.getNode(id);
+  const targetError = propertyTargetError(graph, page, node);
+  if (targetError) return targetError;
   if (kind === "componentPropertyExpose") {
-    const context = componentAuthoringContext(graph, id);
-    if (!propertyFields.has(field) || !context?.fields.includes(field) || typeof name !== "string" || !name.trim()) return "invalid";
-    const owner = getNodeEditCapability(graph, context.owner.id);
-    if (!owner.editable) return owner.reason;
-    return componentPropertyNameExists(graph, context.owner, name.trim()) ? "invalid" : null;
+    const owner = propertyExposureOwner(graph, node, field);
+    if (!owner || typeof name !== "string" || !name.trim()) return "invalid";
+    const capability = getNodeEditCapability(graph, owner.id);
+    if (!capability.editable) return capability.reason;
+    return componentPropertyNameExists(graph, owner, name.trim()) ? "invalid" : null;
   }
   if (kind === "instanceExposureSet") {
     if (node.type !== "INSTANCE" || typeof exposed !== "boolean") return "invalid";
@@ -301,6 +443,7 @@ function propertyError(graph, page, { kind, id, field = "VISIBLE", name, propert
     const issue = instanceExposureIssue(graph, node);
     return issue && (exposed || issue !== "nothing-to-expose") ? "invalid" : null;
   }
+  if (variantEdits.has(kind)) return variantError(graph, node, intent);
   if (typeof propertyId !== "string") return "invalid";
   if (kind === "componentPropertyDefault" || kind === "componentPropertyRename" || kind === "componentPropertyDelete") {
     if (node.type !== "COMPONENT" && node.type !== "COMPONENT_SET") return "invalid";
@@ -329,12 +472,57 @@ function propertyError(graph, page, { kind, id, field = "VISIBLE", name, propert
     if (!exposedInstances(graph, owner).includes(node)) return "invalid";
   }
   resolveFigComponent(graph, node.componentId);
+  if (variantProperty(graph, node, propertyId))
+    return switchedVariant(graph, intent) ? null : "invalid";
   const def = componentPropertyDefinitions(graph, node).find(item => item.id === propertyId && propertyTypes.has(item.type));
   return def && (def.type !== "BOOLEAN" || value === "true" || value === "false") ? null : "invalid";
 }
 
+function propertyTargetError(graph, page, node) {
+  if (!node || node.id === page || node.internalOnly || graph.pageOf(node.id) !== page) return "unknown-layer";
+  const capability = getNodeEditCapability(graph, node.id);
+  if (!capability.editable) return capability.reason;
+  return graph.closest(node.id, layer => layer.locked || layer.internalOnly) ? "invalid" : null;
+}
+
+function propertyExposureOwner(graph, node, field) {
+  const context = componentAuthoringContext(graph, node.id);
+  if (propertyFields.has(field) && context?.fields.includes(field)) return context.owner;
+}
+
+export function projectVisibilityProperties(graph, page, node, projected) {
+  if (!node) return;
+  const { id, type } = node;
+  const instance = type === "INSTANCE";
+  const definition = type === "COMPONENT" || type === "COMPONENT_SET";
+  const kind = instance ? "instancePropertySet" : "componentPropertyDefault";
+  const assignments = projected.componentPropertyAssignments;
+  const properties = (projected.componentPropertyDefinitions ?? []).filter(def => def.type === "BOOLEAN")
+    .map(({ id: propertyId, name, defaultValue }) => {
+      const assignment = assignments?.[propertyId];
+      const checked = (assignment ?? defaultValue) === "true";
+      return { id: propertyId, name, checked, overridden: assignment !== undefined,
+        disabled: !!propertyError(graph, page, { kind, id, propertyId, value: String(!checked) }) };
+    });
+  const sources = (definition ? componentBindingNodes(graph, id) : [node]).flatMap(source => {
+    if (source.componentPropertyReferences.some(ref => ref.field === "VISIBLE")) return [];
+    const owner = propertyExposureOwner(graph, source, "VISIBLE");
+    if (!owner || (definition && owner.id !== id) || propertyTargetError(graph, page, source) ||
+        !getNodeEditCapability(graph, owner.id).editable) return [];
+    const path = [];
+    graph.closest(source.id, layer => {
+      if (layer.id === owner.id) return true;
+      path.unshift(layer.name);
+      return false;
+    });
+    return [{ id: source.id, name: path.join(" / ") }];
+  });
+  if (properties.length || sources.length) return { id, kind, properties, sources };
+}
+
 export function componentError(graph, page, intent, selection) {
   const { kind, id, componentId, x, y } = intent;
+  if (slotEdits.has(kind)) return slotError(graph, page, intent, selection);
   if (propertyEdits.has(kind)) return propertyError(graph, page, intent);
   if (kind === "instanceCreate") {
     if (!((x === undefined && y === undefined) || (Number.isFinite(x) && Number.isFinite(y)))) return "invalid";
@@ -374,8 +562,20 @@ export function unchangedComponent(graph, intent, selection) {
     return graph.getNode(intent.id).componentPropertyDefinitions.find(def => def.id === intent.propertyId)?.defaultValue === intent.value;
   if (intent.kind === "componentPropertyRename")
     return graph.getNode(intent.id).componentPropertyDefinitions.find(def => def.id === intent.propertyId)?.name === intent.name.trim();
-  if (intent.kind === "instancePropertySet")
-    return graph.getNode(intent.id).componentPropertyAssignments[intent.propertyId] === intent.value;
+  if (intent.kind === "instancePropertySet") {
+    const node = graph.getNode(intent.id);
+    return variantProperty(graph, node, intent.propertyId)
+      ? switchedVariant(graph, intent)?.id === node.componentId
+      : node.componentPropertyAssignments[intent.propertyId] === intent.value;
+  }
+  if (intent.kind === "variantPropertyRename")
+    return getVariantDefinitions(graph, intent.id).find(def => def.id === intent.propertyId).name === intent.name.trim();
+  if (intent.kind === "variantValueRename") return intent.previousValue === intent.value.trim();
+  if (intent.kind === "variantValueSet") {
+    const node = graph.getNode(intent.id);
+    const def = getVariantDefinitions(graph, node.parentId).find(def => def.id === intent.propertyId);
+    return node.componentPropertyValues[def.name] === intent.value.trim();
+  }
   if (intent.kind === "instanceExposureSet")
     return graph.getNode(intent.id).isExposedInstance === intent.exposed;
   return intent.kind === "instanceSwap" && graph.getNode(intent.id).componentId === intent.componentId;
@@ -384,6 +584,20 @@ export function unchangedComponent(graph, intent, selection) {
 export function editComponent(editor, page, intent) {
   const { kind, id, componentId, x, y } = intent;
   switch (kind) {
+    case "slotCreate": {
+      const targets = slotTargets(intent, [...editor.state.selectedIds]);
+      if (targets.length === 1 && canCreateSlot(editor.graph, editor.graph.getNode(targets[0])))
+        return { propertyId: editor.convertToSlot(targets[0]) };
+      editor.select(targets);
+      const propertyId = editor.createSlot();
+      return { propertyId, created: [...editor.state.selectedIds][0] };
+    }
+    case "slotUpdate":
+      editor.updateSlot(id, intent.propertyId, intent.patch);
+      break;
+    case "slotRemove":
+      editor.removeSlot(id, intent.propertyId);
+      break;
     case "componentPropertyExpose":
       return editor.exposeComponentProperty(id, intent.field ?? "VISIBLE", intent.name);
     case "componentPropertyDefault":
@@ -397,6 +611,26 @@ export function editComponent(editor, page, intent) {
       break;
     case "instancePropertySet":
       editor.setInstanceComponentProperty(id, intent.propertyId, intent.value);
+      break;
+    case "variantPropertyAdd":
+      return editor.addPropertyDefinition(id, intent.name, "VARIANT", intent.value.trim());
+    case "variantPropertyRename":
+      editor.renamePropertyDefinition(id, intent.propertyId, intent.name);
+      break;
+    case "variantPropertyRemove":
+      editor.removePropertyDefinition(id, intent.propertyId);
+      break;
+    case "variantValueAdd":
+      editor.addVariantValue(id, intent.propertyId, intent.value);
+      break;
+    case "variantValueRename":
+      editor.renameVariantValue(id, intent.propertyId, intent.previousValue, intent.value);
+      break;
+    case "variantValueRemove":
+      editor.removeVariantValue(id, intent.propertyId, intent.value, intent.replacement);
+      break;
+    case "variantValueSet":
+      editor.setVariantPropertyValue(id, intent.propertyId, intent.value);
       break;
     case "instanceExposureSet":
       editor.setInstanceExposed(id, intent.exposed);
@@ -446,5 +680,7 @@ export function remapComponent(intent, ids) {
     }
   }
   if (next.ids) next.ids = next.ids.map(id => ids.get(id) ?? id);
+  if (next.kind === "slotUpdate" && next.patch.preferredValues)
+    next.patch = { ...next.patch, preferredValues: next.patch.preferredValues.map(id => ids.get(id) ?? id) };
   return next;
 }

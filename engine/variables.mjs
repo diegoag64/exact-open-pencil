@@ -13,7 +13,7 @@ import { TEXT_SHAPING_FIELDS } from "@open-pencil/scene-graph/fields";
 import { TEXT_PARAGRAPH_SPACING_FIELDS } from "@open-pencil/scene-graph/text";
 import {
   easingSchema, effectBindableProperties, effectBindingTarget,
-  effectBindingVariableType, formatVariableFormula, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
+  effectBindingVariableType, formatVariableFormula, getNodeExplicitVariableModeId, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
   parseVariableFormula,
   resolveVariableInModes, TEXT_CONTENT_VARIABLE_TYPES, variableColorExpressionSchema,
   variableFormulaSchema, VariableFormulaError, variableValueReferences, VISIBILITY_VARIABLE_TYPES,
@@ -21,6 +21,14 @@ import {
 import { omit } from "es-toolkit/object";
 import { isEqual } from "es-toolkit/predicate";
 import * as v from "valibot";
+
+export function preserveRenderVariableModes(source, scene, node) {
+  const modes = Object.fromEntries([...scene.variableCollections.keys()].flatMap(collectionId => {
+    const modeId = getNodeExplicitVariableModeId(source, node.id, collectionId);
+    return modeId === null ? [] : [[collectionId, modeId]];
+  }));
+  node.variableModes = { ...node.variableModes, ...modes };
+}
 
 const channels = ["r", "g", "b", "a"];
 const number = value => typeof value === "number" && Number.isFinite(value) && Number.isFinite(Math.fround(value));
