@@ -10,6 +10,8 @@ function encode(bytes) {
 }
 
 export function nativeStorage(send, enqueue, currentDocument, delayMs = 1000) {
+  let name, recoveredId, draftKey;
+  const recordId = id => id === draftKey ? recoveredId ?? id : id;
   const call = async (op, id, extra) => {
     const reply = await send({ op, id, ...extra });
     if (reply.code) throw new StorageError(reply.code);
@@ -18,21 +20,23 @@ export function nativeStorage(send, enqueue, currentDocument, delayMs = 1000) {
   };
   const storage = localStorage({
     read: id => call("read", id),
-    get: id => call("get", id),
-    put: (id, bytes) => call("put", id, { bytes: encode(bytes) }),
-    remove: id => call("remove", id),
+    get: id => call("get", recordId(id)),
+    put: (id, bytes) => call("put", recordId(id), { bytes: encode(bytes), ...(id === draftKey && { name }) }),
+    remove: id => call("remove", recordId(id)),
     replace: (id, expected, bytes) => call("replace", id, { expected, bytes: encode(bytes) }),
   }, { validate: bytes => {
     const head = String.fromCharCode(...bytes.subarray(0, 8));
     return head === "fig-kiwi" || head.startsWith("PK\u0003\u0004");
   } });
 
-  let document, controller, timer, seen, captured;
+  let document, doc, controller, timer, seen, captured;
   async function start() {
     if (controller) return;
     document = currentDocument();
     const { session, snapshot, state } = document;
-    const doc = await storage.new(session.ready().doc);
+    const id = session.ready().doc;
+    draftKey = JSON.stringify(["draft", id]);
+    doc = await storage.new(id);
     controller = createAutosaveController({
       storage, doc, session, isDirty: () => state().dirty,
       capture: () => captured ?? snapshot().then(data => new Uint8Array(data)),
@@ -40,11 +44,19 @@ export function nativeStorage(send, enqueue, currentDocument, delayMs = 1000) {
   }
 
   return {
+    opened(displayName, draftId) {
+      name = displayName;
+      recoveredId = draftId;
+    },
     async changed({ revision, dirty }) {
       const marker = revision + ":" + dirty;
       if (seen === marker || !currentDocument()) return;
       seen = marker;
       clearTimeout(timer);
+      if (dirty && recoveredId && !controller) {
+        await start();
+        return;
+      }
       if (!dirty) {
         if (controller) {
           controller.notifyEdit();
@@ -63,7 +75,7 @@ export function nativeStorage(send, enqueue, currentDocument, delayMs = 1000) {
     },
     async save({ id, revision, visit }) {
       await start();
-      const { state, snapshot, projection } = document;
+      const { session, state, snapshot, projection } = document;
       const current = state();
       if (current.revision !== revision || current.visit !== visit) throw Error("Document changed");
       captured = new Uint8Array(await snapshot());
@@ -73,7 +85,10 @@ export function nativeStorage(send, enqueue, currentDocument, delayMs = 1000) {
       } finally {
         captured = undefined;
       }
-      if (!result.ok) throw result.error;
+      if (!result.ok) {
+        if (!current.dirty) await doc.discardDraft(session);
+        throw result.error;
+      }
       clearTimeout(timer);
       return projection();
     },

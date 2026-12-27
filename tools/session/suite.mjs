@@ -5,7 +5,7 @@ import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layo
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { sharedStyleDetachPatch, sharedStylePatch } from "@open-pencil/scene-graph/shared-styles";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
-import { createShaderPaint, shaderOfEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { createShaderPaint, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
@@ -13,6 +13,7 @@ import { receive } from "../../engine/projection.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
+import { componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase } from "./components.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -85,6 +86,32 @@ test("page discovery preserves document order and skips internal canvases", () =
   equal(session.ready().reason, "closed");
 });
 
+test("export settings follow the active target and replay as one undoable edit", () => {
+  const session = openDocument("exports", ids());
+  const view = session.attach("canvas");
+  const reader = session.attach("reader", "read");
+  const edit = (op, options) => ({
+    kind: "exportSetting", target: view.snapshot().exportSettings.target, op, ...options,
+  });
+  equal(view.snapshot().exportSettings.settings, []);
+  const addPage = edit("add");
+  reject(reader, addPage, "forbidden");
+  equal(send(view, addPage).exportSettings.settings, [{ format: "png", scale: 1 }]);
+  const { created } = send(view, create);
+  send(view, select(created));
+  reject(view, addPage, "stale");
+  send(view, edit("add"));
+  reject(view, edit("scale", { index: 1, scale: 2 }), "invalid");
+  const updated = send(view, edit("format", { index: 0, format: "svg" }));
+  equal(updated.exportSettings.settings, [{ format: "svg" }]);
+  equal(send(view, undo).exportSettings.settings, [{ format: "png", scale: 1 }]);
+  equal(send(view, redo).exportSettings.settings, [{ format: "svg" }]);
+  const restored = replay("exports-replay", session.log(), ids(4243));
+  equal(restored.views.get("canvas").snapshot().exportSettings.settings, updated.exportSettings.settings);
+  restored.session.close();
+  session.close();
+});
+
 test("selection can reach a frame child without granting nested edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -146,6 +173,45 @@ test("direct section frames can be selected without gaining edit rights", () => 
   reject(b, select(frame.id), "unknown-layer");
   reject(b, select(leaf.id), "unknown-layer");
   session.close();
+});
+
+test("move a nested frame in its parent without moving its children locally", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const parent = graph.createNode("FRAME", page.id, { x: 100, y: 100, width: 300, height: 300 });
+  const frame = graph.createNode("FRAME", parent.id, { x: 40, y: 40, width: 80, height: 80 });
+  const child = graph.createNode("RECTANGLE", frame.id, { x: 20, y: 20, width: 40, height: 40 });
+  const locked = graph.createNode("FRAME", parent.id, { locked: true });
+  const doc = bindDocument("nested-move", graph);
+  const view = doc.attach("canvas");
+  const state = () => [parent.id, frame.id, child.id, locked.id].map(id => {
+    const { parentId, childIds, x, y, width, height } = graph.getNode(id);
+    return { parentId, childIds: [...childIds], x, y, width, height };
+  });
+  send(view, select(frame.id));
+  const initial = state();
+  reject(view, move(locked.id, 10, 20), "unknown-layer");
+  equal(view.beginDrag(locked.id), null);
+  equal(state(), initial);
+  equal(view.snapshot().revision, 0);
+  send(view, move(frame.id, 40, 40));
+  equal(view.snapshot().revision, 0);
+  const draft = view.beginDrag(frame.id);
+  equal(draft.sample(100, 70), true);
+  draft.cancel();
+  equal(state(), initial);
+  equal(view.snapshot().revision, 0);
+  send(view, move(frame.id, 100, 70));
+  const moved = initial.map((node, i) => i === 1 ? { ...node, x: 100, y: 70 } : node);
+  equal(state(), moved);
+  equal(view.snapshot().selection, [frame.id]);
+  equal(view.snapshot().revision, 1);
+  send(view, undo);
+  equal(state(), initial);
+  equal(view.snapshot().undo, null);
+  send(view, redo);
+  equal(state(), moved);
+  doc.close();
 });
 
 test("frames in nested sections can be selected for navigation only", () => {
@@ -1315,7 +1381,7 @@ test("selection reaches swatches through section rows without granting edits", (
   session.close();
 });
 
-test("deeper frame selection follows ancestry without changing edit ownership", () => {
+test("deeper frame selection follows ancestry without granting paint or structural edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
   const top = graph.createNode("FRAME", page.id, {});
@@ -1335,10 +1401,10 @@ test("deeper frame selection follows ancestry without changing edit ownership", 
     reject(a, select(id), "unknown-layer");
   }
   for (const id of [inner.id, leaf.id]) {
-    reject(a, move(id, 10), "unknown-layer");
+    if (id === leaf.id) reject(a, move(id, 10), "unknown-layer");
     reject(a, pick(id, 0.5), "unknown-layer");
     reject(a, { kind: "delete", id }, "unknown-layer");
-    equal(a.beginDrag(id), null);
+    if (id === leaf.id) equal(a.beginDrag(id), null);
   }
   equal(a.snapshot().revision, 0);
   equal(a.snapshot().dirty, false);
@@ -1489,6 +1555,178 @@ test("source parity, two views, independent file, cancel and one commit", () => 
   source.dispose();
   doc.close();
   other.close();
+});
+
+function shaderFillTest(run) {
+  const graph = new SceneGraph();
+  const fill = { type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true };
+  const { id } = graph.createNode("RECTANGLE", graph.getPages()[0].id, { fills: [fill] });
+  const doc = bindDocument("shader-fill", graph);
+  try {
+    const view = doc.attach("canvas");
+    const read = () => graph.getNode(id);
+    const aurora = { components: [{ type: "Aurora" }] };
+    const intent = { kind: "setShaderPaint", id, list: "fills", index: 0, preset: aurora };
+    run({ view, read, intent, aurora });
+  } finally {
+    doc.close();
+  }
+}
+
+test("paint.shader.fill-undo", () => shaderFillTest(({ view, read, intent, aurora }) => {
+  const before = read().fills;
+  const initial = view.snapshot();
+  const step = send(view, intent);
+  const [paint] = read().fills;
+  equal([step.revision, step.undo, paint.type, shaderOfPaint(read(), paint)?.preset],
+    [1, "Set shader", "IMAGE", aurora]);
+  const restored = send(view, undo);
+  equal([read().fills, shaderOfPaint(read(), paint), restored.revision, restored.dirty, restored.undo],
+    [before, null, 2, false, initial.undo]);
+  reject(view, undo, "empty-history");
+  const undone = view.snapshot();
+  for (const invalid of [{ list: "strokes" }, { index: 1 }, { index: -1 },
+    { preset: { components: [] } }, { preset: { components: [null] } },
+    { preset: { components: [{ type: "WaveDistortion" }] } }]) {
+    reject(view, { ...intent, ...invalid }, "invalid");
+    equal(view.snapshot(), undone);
+    equal(read().fills, before);
+  }
+}));
+
+test("paint.shader.preset-image", () => shaderFillTest(({ view, read, intent, aurora }) => {
+  send(view, intent);
+  const image = read().fills[0].imageHash;
+  if (!image) throw Error("missing Aurora image key");
+  const swirl = { components: [{ type: "Swirl" }] };
+  const check = preset => {
+    const [paint] = read().fills;
+    equal([paint.type, paint.imageHash, shaderOfPaint(read(), paint)?.preset], ["IMAGE", image, preset]);
+  };
+  send(view, { ...intent, preset: swirl });
+  check(swirl);
+  send(view, undo);
+  check(aurora);
+}));
+
+test("paint.shader.multi-fill", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("multi-fill", graph);
+  try {
+    const view = doc.attach("canvas");
+    const left = send(view, create).created;
+    const right = send(view, { ...create, x: 120 }).created;
+    const targets = [left, right];
+    const read = () => targets.map(id => graph.getNode(id));
+    const before = read().map(node => node.fills);
+    const initial = view.snapshot();
+    const preset = { components: [{ type: "Aurora" }] };
+    const intent = { kind: "setShaderPaint", ids: targets, list: "fills", index: 0, preset };
+    const applied = send(view, intent);
+    const paints = read().map(node => node.fills[0]);
+    const images = paints.map(paint => paint.imageHash);
+    equal([applied.revision, applied.undo], [initial.revision + 1, "Set shader"]);
+    equal([images.every(Boolean), new Set(images).size], [true, 2]);
+    equal(read().map((node, i) => [paints[i].type, shaderOfPaint(node, paints[i])?.preset]),
+      [["IMAGE", preset], ["IMAGE", preset]]);
+    const restored = send(view, undo);
+    equal([restored.revision, restored.undo], [initial.revision + 2, initial.undo]);
+    equal(read().map(node => node.fills), before);
+    equal(read().map((node, i) => shaderOfPaint(node, paints[i])), [null, null]);
+    const undone = view.snapshot();
+    for (const [ids, reason] of [[[], "invalid"], [[left, left], "invalid"], [[left, "absent"], "unknown-layer"]]) {
+      reject(view, { ...intent, ids }, reason);
+      equal(view.snapshot(), undone);
+      equal(read().map(node => node.fills), before);
+    }
+    const log = doc.log();
+    const copyGraph = new SceneGraph(ids(77));
+    const copy = replay("multi-fill replay", log.slice(0, -1), undefined, copyGraph);
+    try {
+      const replayed = copyGraph.getChildren(copyGraph.getPages()[0].id);
+      equal(replayed.map(node => shaderOfPaint(node, node.fills[0])?.preset), [preset, preset]);
+      send(copy.views.get("canvas"), undo);
+      equal(copyGraph.getChildren(copyGraph.getPages()[0].id).map(node => node.fills), before);
+    } finally {
+      copy.session.close();
+    }
+  } finally {
+    doc.close();
+  }
+});
+
+test("paint.shader.stroke-weight", () => {
+  const graph = new SceneGraph();
+  const stroke = { type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 },
+    opacity: 1, visible: true, weight: 3, align: "CENTER" };
+  const { id } = graph.createNode("RECTANGLE", graph.getPages()[0].id, { strokes: [stroke] });
+  const doc = bindDocument("shader-stroke", graph);
+  try {
+    const view = doc.attach("canvas");
+    const read = () => graph.getNode(id);
+    const before = read().strokes;
+    const fills = read().fills;
+    const preset = { components: [{ type: "Aurora" }] };
+    const intent = { kind: "setShaderPaint", id, list: "strokes", index: 0, preset };
+    const initial = view.snapshot();
+    reject(view, { ...intent, index: 1 }, "invalid");
+    equal(view.snapshot(), initial);
+    equal(read().strokes, before);
+    const step = send(view, intent);
+    const [paint] = read().strokes;
+    equal([step.revision, step.undo, paint.type, paint.weight, paint.align, shaderOfPaint(read(), paint)?.preset],
+      [1, "Set shader", "IMAGE", 3, "CENTER", preset]);
+    equal(read().fills, fills);
+    const restored = send(view, undo);
+    equal([read().strokes, shaderOfPaint(read(), paint), restored.revision, restored.dirty, restored.undo],
+      [before, null, 2, false, initial.undo]);
+    reject(view, undo, "empty-history");
+  } finally {
+    doc.close();
+  }
+});
+
+test("paint.shader.previous-paint", () => {
+  const graph = new SceneGraph();
+  const page = graph.getPages()[0];
+  const red = { r: 1, g: 0, b: 0, a: 1 };
+  const blue = { r: 0, g: 0, b: 1, a: 1 };
+  const green = { r: 0, g: 1, b: 0, a: 1 };
+  const solid = { type: "SOLID", color: red, opacity: 1, visible: true };
+  const gradient = {
+    type: "GRADIENT_LINEAR", color: blue, opacity: 1, visible: true,
+    gradientStops: [{ position: 0, color: blue }, { position: 1, color: green }],
+    gradientTransform: { m00: 0, m01: 1, m02: 0, m10: -1, m11: 0, m12: 1 },
+  };
+  const cards = [solid, gradient].map(fill =>
+    graph.createNode("RECTANGLE", page.id, { fills: [fill] }).id);
+  const doc = bindDocument("shader-previous-paint", graph);
+  try {
+    const view = doc.attach("canvas");
+    const fills = () => cards.map(id => {
+      const node = graph.getNode(id);
+      const [paint] = node.fills;
+      return { paint, preset: shaderOfPaint(node, paint)?.preset ?? null };
+    });
+    const before = fills();
+    const aurora = { components: [{ type: "Aurora" }] };
+    const swirl = { components: [{ type: "Swirl" }] };
+    const set = preset => send(view, { kind: "setShaderPaint", ids: cards, list: "fills", index: 0, preset });
+    set(aurora);
+    const applied = fills();
+    equal(applied.map(({ paint, preset }) => [paint.type, preset]), [["IMAGE", aurora], ["IMAGE", aurora]]);
+    equal(applied.map(({ paint }) => paint.color), [red, blue]);
+    equal([applied[1].paint.gradientStops, applied[1].paint.gradientTransform],
+      [gradient.gradientStops, gradient.gradientTransform]);
+    set(swirl);
+    equal(fills(), applied.map(({ paint }) => ({ paint, preset: swirl })));
+    send(view, undo);
+    equal(fills(), applied);
+    send(view, undo);
+    equal(fills(), before);
+  } finally {
+    doc.close();
+  }
 });
 
 test("paint.shader.effect-undo", () => {
@@ -1691,6 +1929,51 @@ test("create a directed line in one edit and reject invalid geometry", () => {
   doc.close();
 });
 
+test("create a rectangle in a frame and replay its parent through history", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("nested", graph);
+  const view = doc.attach("canvas");
+  const leaf = send(view, create).created;
+  const frame = send(view, { ...create, shape: "FRAME", x: 300, y: 120 }).created;
+  const before = view.snapshot();
+  const rectangle = { ...create, shape: "RECTANGLE", parentId: frame, x: -6, y: 12 };
+  const result = send(view, rectangle);
+  const child = result.created;
+  const check = () => {
+    const { parentId, x, y, width, height } = graph.getNode(child);
+    equal([parentId, x, y, width, height], [frame, -6, 12, 80, 60]);
+    equal(graph.getNode(frame).childIds, [child]);
+    equal(view.snapshot().rows.map(row => row.id), [leaf, frame]);
+  };
+  check();
+  equal([result.selection, result.revision, result.undo],
+    [[child], before.revision + 1, "Create rectangle"]);
+  send(view, undo);
+  equal(graph.getNode(frame).childIds, []);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  const played = replay("nested-copy", doc.log(), ids(6363));
+  equal(played.views.get("canvas").snapshot().rows.map(row => row.emptyFrame), [undefined, undefined]);
+  played.session.close();
+
+  const hidden = graph.createNode("FRAME", before.page, { visible: false });
+  const locked = graph.createNode("FRAME", before.page, { locked: true });
+  const hiddenChild = graph.createNode("FRAME", hidden.id, {});
+  const other = graph.createNode("FRAME", graph.addPage("Other").id, {});
+  const stable = view.snapshot(), journal = doc.log(), count = graph.nodes.size;
+  for (const parentId of [undefined, null, "", 1, "missing", leaf, before.page,
+    hidden.id, locked.id, hiddenChild.id, other.id]) {
+    reject(view, { ...rectangle, parentId }, "invalid");
+    equal(view.snapshot(), stable);
+  }
+  reject(view, { ...rectangle, shape: "ELLIPSE" }, "invalid");
+  reject(view, move(child, 1, 2), "unknown-layer");
+  equal(graph.nodes.size, count);
+  equal(doc.log(), journal);
+  doc.close();
+});
+
 test("create and move a top-level frame in separate undo steps", () => {
   const graph = new SceneGraph(ids());
   const doc = bindDocument("frame", graph);
@@ -1728,6 +2011,128 @@ test("create and move a top-level frame in separate undo steps", () => {
   equal(view.snapshot().rows, created.rows);
   send(view, redo);
   equal(view.snapshot().rows.at(-1).x, 324);
+  doc.close();
+});
+
+test("create and move a top-level section in separate undo steps", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("section", graph);
+  const view = doc.attach("canvas");
+  send(view, create);
+  const before = view.snapshot();
+  const section = { ...create, shape: "SECTION", name: "Section", x: 296, y: 276, width: 64, height: 48 };
+  const id = send(view, section).created;
+  const created = view.snapshot();
+  const check = () => {
+    const { type, parentId, clipsContent, layoutMode, cornerRadius, fills, strokes, childIds } = graph.getNode(id);
+    equal([type, parentId, clipsContent, layoutMode, cornerRadius], ["SECTION", before.page, false, "NONE", 2]);
+    equal([fills, strokes, childIds], [[
+      { type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true },
+    ], [
+      { type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, weight: 1, opacity: 0.1, visible: true, align: "INSIDE", cap: "NONE", join: "MITER" },
+    ], []]);
+  };
+  check();
+  const { kind, shape, ...bounds } = section;
+  equal(created.rows, [...before.rows, { id, parentId: before.page, ...bounds, opacity: 1, emptyFrame: true }]);
+  equal([created.selection, created.revision, created.undo], [[id], before.revision + 1, "Create section"]);
+  const journal = doc.log();
+  for (const geometry of [{ width: 0 }, { height: 0 }, { height: -1 }, { width: Infinity }, { height: 4097 }]) {
+    reject(view, { ...section, ...geometry }, "invalid");
+    equal(view.snapshot(), created);
+  }
+  equal(doc.log(), journal);
+  send(view, move(id, 320, 276));
+  equal([view.snapshot().rows.at(-1).x, view.snapshot().undo], [320, "Move"]);
+  send(view, undo);
+  equal(view.snapshot().rows, created.rows);
+  send(view, undo);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  equal(view.snapshot().rows, created.rows);
+  send(view, redo);
+  equal(view.snapshot().rows.at(-1).x, 320);
+  doc.close();
+});
+
+test("create and move a top-level polygon in separate undo steps", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("polygon", graph);
+  const view = doc.attach("canvas");
+  send(view, create);
+  const before = view.snapshot();
+  const polygon = { ...create, shape: "POLYGON", name: "Polygon", x: 380, y: 220, width: 80, height: 60 };
+  const id = send(view, polygon).created;
+  const created = view.snapshot();
+  const check = () => {
+    const node = graph.getNode(id);
+    equal([node.type, node.pointCount, node.parentId, node.name, node.strokes, node.childIds],
+      ["POLYGON", 3, before.page, "Polygon", [], []]);
+    equal(node.fills, [{ type: "SOLID", color: { r: 217 / 255, g: 217 / 255, b: 217 / 255, a: 1 },
+      opacity: 1, visible: true }]);
+  };
+  check();
+  const { kind, shape, ...bounds } = polygon;
+  equal(created.rows, [...before.rows, { id, parentId: before.page, ...bounds, opacity: 1 }]);
+  equal([created.selection, created.revision, created.undo], [[id], before.revision + 1, "Create polygon"]);
+  const journal = doc.log();
+  for (const geometry of [{ width: 0 }, { height: 0 }, { width: Infinity }, { height: 4097 }]) {
+    reject(view, { ...polygon, ...geometry }, "invalid");
+    equal(view.snapshot(), created);
+  }
+  equal(doc.log(), journal);
+  send(view, move(id, 404, 220));
+  equal([view.snapshot().rows.at(-1).x, view.snapshot().undo], [404, "Move"]);
+  send(view, undo);
+  equal(view.snapshot().rows, created.rows);
+  send(view, undo);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  equal(view.snapshot().rows, created.rows);
+  send(view, redo);
+  equal(view.snapshot().rows.at(-1).x, 404);
+  doc.close();
+});
+
+test("create a top-level star with independent move and creation history", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("star", graph);
+  const view = doc.attach("canvas");
+  send(view, create);
+  const before = view.snapshot();
+  const star = { ...create, shape: "STAR", name: "Star", x: 380, y: 220, width: 80, height: 60 };
+  const id = send(view, star).created;
+  const created = view.snapshot();
+  const check = () => {
+    const node = graph.getNode(id);
+    equal([node.type, node.pointCount, node.starInnerRadius, node.parentId, node.name, node.strokes, node.childIds],
+      ["STAR", 5, (3 - Math.sqrt(5)) / 2, before.page, "Star", [], []]);
+    equal(node.fills, [{ type: "SOLID", color: { r: 217 / 255, g: 217 / 255, b: 217 / 255, a: 1 },
+      opacity: 1, visible: true }]);
+  };
+  check();
+  const { kind, shape, ...bounds } = star;
+  equal(created.rows, [...before.rows, { id, parentId: before.page, ...bounds, opacity: 1 }]);
+  equal([created.selection, created.revision, created.undo], [[id], before.revision + 1, "Create star"]);
+  const journal = doc.log();
+  for (const geometry of [{ width: 0 }, { height: 0 }, { width: Infinity }, { height: 4097 }]) {
+    reject(view, { ...star, ...geometry }, "invalid");
+    equal(view.snapshot(), created);
+  }
+  equal(doc.log(), journal);
+  send(view, move(id, 404, 220));
+  equal([view.snapshot().rows.at(-1).x, view.snapshot().undo], [404, "Move"]);
+  send(view, undo);
+  equal(view.snapshot().rows, created.rows);
+  send(view, undo);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  equal(view.snapshot().rows, created.rows);
+  send(view, redo);
+  equal(view.snapshot().rows.at(-1).x, 404);
   doc.close();
 });
 
@@ -2986,6 +3391,26 @@ styleTest("selected characters bind independently, including paragraphs, faces a
   doc.close();
 });
 
+test("range fill unbinding keeps the fill style of unbound characters", () => {
+  const { graph, label, blue } = bindable();
+  const figma = new FigmaAPI(graph);
+  const style = figma.createPaintStyle();
+  style.paints = [paint];
+  const text = figma.getNodeById(label);
+  text.setRangeFillStyleId(0, 1, style.id);
+  const doc = bindDocument("mixed fill unbinding", graph);
+  const view = doc.attach("writer");
+  send(view, bindRange(label, 1, 2, "fills/0/color", "accent"));
+  equal(text.getRangeFillStyleId(0, 1), style.id);
+  equal(text.getRangeFills(1, 2)[0].boundVariables.color.id, "accent");
+  send(view, bindRange(label, 0, 2, "fills/0/color", null));
+  equal(text.getRangeFills(1, 2)[0].boundVariables?.color ?? null, null);
+  equal(text.getRangeFillStyleId(0, 1), style.id);
+  style.paints = [{ ...paint, color: blue }];
+  equal(text.getRangeFills(0, 1)[0].color, { r: 0, g: 0, b: 1 });
+  doc.close();
+});
+
 test("range binding refuses bad targets and removes stale bindings without recording no-ops", () => {
   const { graph, page, leaf, label } = bindable();
   const path = { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true };
@@ -3009,6 +3434,7 @@ test("range binding refuses bad targets and removes stale bindings without recor
     [bindRange(label, 0, 1, "fontSize", "accent"), "type"],
     [bindRange(label, 0, 1, "paragraphSpacing", "size"), "unloaded-font"],
     [bindRange(arc.id, 0, 1, "fontStyle", "label"), "invalid"],
+    [bindRange(arc.id, 0, 1, "fills/0/color", "accent"), "invalid"],
   ]) measured(() => reject(view, intent, reason));
   const size = bindRange(label, 0, 1, "fontSize", "size");
   reject(view, size, "unmeasured-text");
@@ -3505,6 +3931,17 @@ test("token import cannot erase baked path lettering", () => {
   passed.push("read-only token stylesheet exports CSS and Tailwind without changing history");
 }
 
-if (passed.length !== 100) throw Error(`incomplete session suite: ${passed.length} of 100`);
+if (passed.length !== 112) throw Error(`incomplete session suite: ${passed.length} of 112`);
+componentCases(test, equal, ids, send);
+const expected = typeof WorkerGlobalScope === "undefined" ? 119 : 116;
+if (typeof WorkerGlobalScope === "undefined") {
+  await componentArchiveCase(equal, ids, send);
+  passed.push("component swaps and overrides survive FIG save and reopen");
+  await nestedComponentArchiveCase(equal, ids, send);
+  passed.push("nested swaps and resets match Core with text, variable and slot overrides");
+  await libraryComponentArchiveCase(equal, ids, send);
+  passed.push("local library updates and protected provenance survive FIG reopen");
+}
+if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

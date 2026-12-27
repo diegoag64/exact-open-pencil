@@ -89,10 +89,11 @@ for (const code of AVAILABLE_LOCALES) {
     commands.paletteSearchPlaceholder, commands.paletteNoCommands, menu.keyboardShortcuts, common.done]);
   assert(palette.every(label => label.trim() && !label.includes("\n")));
   const file = fileLabels[code].split("|");
-  assert.equal(file.length, 13);
+  assert.equal(file.length, 16);
   assert.equal(file[8], menu.openTour);
   assert.equal(file[9], menu.saveAs);
-  assert.deepEqual(file.slice(10), [menu.documentation, menu.community, menu.github]);
+  assert.deepEqual(file.slice(10), [menu.documentation, menu.community, menu.github, menu.reportProblem, menu.whatsNew,
+    menu.supportOpenPencil]);
   assert.deepEqual(file.slice(0, 7), [menu.file, menu.edit, menu.help, menu.closeTab,
     menu.selectPreviousTab, menu.selectNextTab, menu.settings]);
   const savePanel = savePanelLabels(code);
@@ -105,7 +106,8 @@ for (const code of AVAILABLE_LOCALES) {
     menu.zoomIn, menu.zoomOut, menu.splitRight, menu.splitDown, commands.previousPage, commands.nextPage,
     commands.zoomToSelection, commands.zoomToPreviousFrame, commands.zoomToNextFrame]);
   assert(!viewLabels[code].includes("\n"));
-  assert.deepEqual(editLabels[code], { rectangle: tools.rectangle, undo: commands.undo, redo: commands.redo,
+  assert.deepEqual(editLabels[code], { rectangle: tools.rectangle, polygon: tools.polygon, star: tools.star,
+    undo: commands.undo, redo: commands.redo,
     selectAll: commands.selectAll, selectInverse: commands.selectInverse });
   assert.equal(homeIntro[code].home, messages.home);
   assert.equal(homeIntro[code].newTab, messages.newTab);
