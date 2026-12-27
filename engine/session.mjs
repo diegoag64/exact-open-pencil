@@ -2125,6 +2125,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             if (graph.getNode(parent).childIds[index] !== id) graph.insertChildAt(id, parent, index);
             if (node) {
               const patch = Object.fromEntries(Object.entries(fields).filter(([name, value]) => !isEqual(node[name], value)));
+              if (node.type !== type) patch.type = type;
               if (Object.keys(patch).length) graph.updateNode(id, structuredClone(patch));
             }
           }
