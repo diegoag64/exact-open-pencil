@@ -401,9 +401,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::a shader keeps the colour or gradient it replaced, for switching back",
       "owner": "0205",
-      "expected": "a shader keeps the colour or gradient it replaced, for switching back",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "Shader image fills retain the original colour, gradient stops and transform; one Undo restores both original fills",
+      "evidence": "evidence/0205.md#keep-the-paint-a-shader-replaces",
+      "target": "python3 tools/file.py --paint-previous-paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.prepare-page",

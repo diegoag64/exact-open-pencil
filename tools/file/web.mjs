@@ -24712,6 +24712,68 @@ async function paintStrokeWeight(browser, engine) {
   });
 }
 
+async function paintPreviousPaint(browser, engine) {
+  await withShaderPaintFixture(browser, engine, "previous-paint", async (canvas, tab) => {
+    const read = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id).map(card => {
+        const [paint] = card.fills;
+        const shader = self.testShaderOfPaint(card, paint);
+        return { id: card.id, paint, preset: shader?.preset ?? null,
+          stored: !!shader && graph.images.has(shader.image) };
+      });
+    });
+    const pixels = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [[140, 120], [284, 100], [284, 140]].map(([x, y]) =>
+        [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+    });
+    const box = await canvas.boundingBox();
+    const cards = await canvas.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + 80 * a, y: f + 80 * a, width: 264 * a, height: 80 * a };
+    });
+    const clip = { x: box.x + cards.x - 12, y: box.y + cards.y - 12,
+      width: cards.width + 24, height: cards.height + 24 };
+    const captureState = stage => tab.screenshot({ clip, path: `${capture}/${engine}-previous-paint-${stage}.png` });
+    const ready = (revision, dirty) => tab.locator(
+      `[data-revision="${revision}"][data-dirty="${dirty}"][aria-busy="false"]`).waitFor();
+    const undo = tab.getByTestId("undo");
+    const initial = await read();
+    assert.deepEqual(initial.map(({ paint, preset }) => [paint.type, preset]),
+      [["SOLID", null], ["GRADIENT_LINEAR", null]]);
+    assert.equal(initial[1].paint.gradientStops.length, 2);
+    assert(initial[1].paint.gradientTransform);
+    const before = await pixels();
+    assert.deepEqual(before[0], [255, 0, 0, 255]);
+    assert.notDeepEqual(before[1], before[2], engine + " visible gradient");
+    await captureState("before");
+
+    const preset = { components: [{ type: "Aurora" }] };
+    await tab.evaluate(intent => window.testSetShaderPaint(intent),
+      { kind: "setShaderPaint", ids: initial.map(card => card.id), list: "fills", index: 0, preset });
+    await tab.waitForFunction(() => window.fillReply !== undefined);
+    assert.equal(await tab.evaluate(() => window.fillReply), null, engine + " previous-paint edit");
+    await ready(1, true);
+    const applied = await read();
+    assert.deepEqual(applied.map(({ paint, preset, stored }) => [paint.type, preset, stored]),
+      initial.map(() => ["IMAGE", preset, true]));
+    const previous = ({ paint: { color, gradientStops, gradientTransform } }) =>
+      ({ color, gradientStops, gradientTransform });
+    assert.deepEqual(applied.map(previous), initial.map(previous), engine + " original paint fields on shader images");
+    assert.deepEqual(await pixels(), before.map(() => [0, 0, 255, 255]), engine + " shader frame pixels");
+    await captureState("applied");
+
+    await undo.click();
+    await ready(2, false);
+    assert.deepEqual(await read(), initial, engine + " original paints after one Undo");
+    assert.deepEqual(await pixels(), before, engine + " original pixels after one Undo");
+    assert(await undo.isDisabled());
+    await captureState("restored");
+    console.log(engine, "paint.shader.previous-paint: original colour, gradient stops and transform retained; Undo restores both fills");
+  });
+}
+
 async function paintPresetRedraw(browser, engine) {
   const install = () => {
     window.redrawRequests = [];
@@ -29296,6 +29358,58 @@ async function drawAdditionalShapes(browser, engine) {
     ["Star", layerStar.parentId, "STAR", 5, movedStar.x, movedStar.y, 80, 80]);
     assert.ok(Math.abs(reopenedStar.outline.starInnerRadius - ratio) < 1e-7, "FIG preserves the star ratio");
     console.log("Passed star authoring and FIG reopen", engine, browser.version());
+
+    const beforeParent = await snapshot(0);
+    await canvas.press("f");
+    await press([390, 90], [510, 190]);
+    await tab.mouse.up();
+    const parent = await snapshot(1);
+    assert.equal(parent.children, beforeParent.children + "," + parent.selection);
+    const parentRow = await row(parent.selection);
+    assert.deepEqual([parentRow.x, parentRow.y, parentRow.width, parentRow.height], [390, 90, 120, 100]);
+    const inside = [420, 120], outside = [540, 160];
+    await canvas.press("r");
+    await press(inside, outside);
+    assert.deepEqual(await snapshot(1), parent, "The nested draft leaves the graph alone");
+    await tab.mouse.up();
+    const nested = await snapshot(2);
+    const checkNested = async () => {
+      const frame = await row(parent.selection);
+      const child = frame.contents?.find(candidate => candidate.id === nested.selection);
+      assert.ok(child, "An inside press keeps the rectangle under the frame even after releasing outside");
+      assert.deepEqual([child.parentId, child.x, child.y, child.width, child.height],
+        [frame.id, 420, 120, 120, 40]);
+      assert.deepEqual([child.panel.x + child.panel.dx, child.panel.y + child.panel.dy], [30, 30]);
+    };
+    assert.equal(nested.undo, "Create rectangle");
+    await checkNested();
+    assert.equal(nested.children, parent.children);
+    await canvas.press("r");
+    await press(outside, inside);
+    await tab.mouse.up();
+    const outsideDraw = await snapshot(3);
+    const topLevel = await row(outsideDraw.selection);
+    assert.equal(outsideDraw.children, parent.children + "," + outsideDraw.selection);
+    assert.deepEqual([topLevel.parentId, topLevel.x, topLevel.y, topLevel.width, topLevel.height],
+      [parentRow.parentId, 420, 120, 120, 40]);
+    console.log("Nested rectangle negative control stayed on the page when the drag started outside", engine);
+    await action("undo");
+    assert.equal((await snapshot(4)).children, parent.children);
+    await action("save");
+    await board.and(tab.locator('[data-saved="4"][aria-busy="false"]')).waitFor();
+    const nestedDownload = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const nestedCopy = capture + "/" + engine + "-authoring-nested-rectangle.fig";
+    await (await nestedDownload).saveAs(nestedCopy);
+    await tab.locator('input[type="file"]').setInputFiles(nestedCopy);
+    assert.equal((await snapshot(0)).children, parent.children);
+    await checkNested();
+    await point(450, 140);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator(`[data-selection="${nested.selection}"][aria-busy="false"]`)).waitFor();
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-nested-rectangle.png" });
+    console.log("Passed nested rectangle authoring and FIG reopen", engine, browser.version());
   } finally {
     await profile.close();
   }
@@ -29310,6 +29424,7 @@ const fillUndoOnly = process.argv[6] === "--paint-fill-undo";
 const presetRedrawOnly = process.argv[6] === "--paint-preset-redraw";
 const multiFillOnly = process.argv[6] === "--paint-multi-fill";
 const strokeWeightOnly = process.argv[6] === "--paint-stroke-weight";
+const previousPaintOnly = process.argv[6] === "--paint-previous-paint";
 const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
 const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
@@ -29318,7 +29433,8 @@ const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const copyStaleOnly = process.argv[6] === "--paint-copy-stale";
 const viewportOnly = process.argv[6] === "--viewport";
 const helpOnly = process.argv[6] === "--help-menu";
-if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly || multiFillOnly || strokeWeightOnly || splitEffectsOnly ||
+if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly ||
+    multiFillOnly || strokeWeightOnly || previousPaintOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
     authoringOnly || viewportOnly || helpOnly) {
   try {
@@ -29335,6 +29451,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (presetRedrawOnly) await paintPresetRedraw(client, engine);
         else if (multiFillOnly) await paintMultiFill(client, engine);
         else if (strokeWeightOnly) await paintStrokeWeight(client, engine);
+        else if (previousPaintOnly) await paintPreviousPaint(client, engine);
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
         else if (settleFrameOnly) await paintSettleFrame(client, engine);
@@ -29357,6 +29474,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
           presetRedrawOnly ? "Passed paint preset-redraw" :
           multiFillOnly ? "Passed paint multi-fill" :
           strokeWeightOnly ? "Passed paint stroke-weight" :
+          previousPaintOnly ? "Passed paint previous-paint" :
           splitEffectsOnly ? "Passed paint split-effects" :
           hiddenEffectsOnly ? "Passed paint hidden-effects" :
           settleFrameOnly ? "Passed paint settle-frame" :

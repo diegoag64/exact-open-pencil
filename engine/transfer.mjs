@@ -301,13 +301,13 @@ export class TransferSession {
       ensureActive();
       if (this.allowPartialOnError && nodes.length) {
         const partial = nodes.map(({ assets, ...node }) => node);
-        await targetDoc.commitBatch("Paste", this.#place(targetDoc, targetPageId, { ...payload, nodes: partial }, pasteInPlace));
+        await targetDoc.commitBatch("Paste", this.#place(targetDoc, targetPageId, { ...payload, nodes: partial }, pasteInPlace), payload);
       }
       throw error;
     }
     try {
       const inserted = this.#place(targetDoc, targetPageId, { ...payload, nodes }, pasteInPlace);
-      const undoGroupId = inserted.length ? await targetDoc.commitBatch("Paste", inserted) : null;
+      const undoGroupId = inserted.length ? await targetDoc.commitBatch("Paste", inserted, payload) : null;
       return { bypassed: false, flavor, inserted, undoGroupId, deduplicatedAssets };
     } catch (error) {
       this.#release(owned);
