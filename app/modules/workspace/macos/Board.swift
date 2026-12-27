@@ -171,6 +171,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     DispatchQueue.main.async { [weak self] in
       guard let self, !closed, active.isEmpty else { return }
       focusHome?()
+      restoreDrafts()
     }
   }
 
@@ -260,7 +261,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       limitChanged?(String(recentLimit))
       publishRecents()
       if !recentStore.bool(forKey: welcomeKey) { welcome?("home") }
-      else if active.isEmpty { focusHome?() }
+      else {
+        if active.isEmpty { focusHome?() }
+        restoreDrafts()
+      }
     }
   }
 
@@ -294,25 +298,87 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  private func remember(_ url: URL) {
+  private func remember(_ url: URL, replacing previous: String? = nil, refreshBookmark: Bool = false) async {
+    let store = ScopedFileRecords.shared
     let path = url.standardizedFileURL.path
-    let token = recentFiles.first { $0.path == path }?.token ?? UUID().uuidString
-    recentFiles.removeAll { $0.path == path }
+    if refreshBookmark || previous != path {
+      do { try await store.remember(url) }
+      catch { return }
+    }
+    guard !closed else { return }
+    let token = recentFiles.first { $0.path == path || $0.path == previous }?.token ?? UUID().uuidString
+    recentFiles.removeAll { $0.path == path || $0.path == previous }
     recentFiles.insert((token, path), at: 0)
+    let evicted = recentFiles.dropFirst(recentLimit).map { $0.path }
     recentFiles = Array(recentFiles.prefix(recentLimit))
     recentStore.set(recentFiles.map { $0.path }, forKey: recentKey)
     publishRecents()
+    if let previous, previous != path { try? await store.forget(path: previous) }
+    for path in evicted { try? await store.forget(path: path) }
   }
 
   func forget(_ token: String) {
+    run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      await forgetRecent(token)
+    }
+  }
+
+  private func forgetRecent(_ token: String) async {
+    let removed = recentFiles.enumerated().filter { $0.offset >= recentLimit || $0.element.token == token }
     recentFiles = recentFiles.prefix(recentLimit).filter { $0.token != token }
     recentStore.set(recentFiles.map { $0.path }, forKey: recentKey)
     publishRecents()
+    for (_, item) in removed { try? await ScopedFileRecords.shared.forget(path: item.path) }
   }
 
   func reopen(_ token: String) {
     guard let item = recentFiles.first(where: { $0.token == token }) else { return }
-    open(URL(fileURLWithPath: item.path))
+    run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      let store = ScopedFileRecords.shared
+      let grant: ScopedFile
+      let data: Data
+      let needsBookmark: Bool
+      do {
+        let resolved = try await store.reopen(path: item.path)
+        needsBookmark = resolved == nil
+        grant = resolved ?? ScopedFile(URL(fileURLWithPath: item.path), access: .read)
+        guard let bytes = try await store.read(grant) else {
+          throw CocoaError(.fileReadNoSuchFile)
+        }
+        data = bytes
+      } catch {
+        guard !closed else { return }
+        await forgetRecent(token)
+        throw Failure((documentErrors["open"] ?? "Could not open FIG.") + " " + error.localizedDescription)
+      }
+      guard !closed else { return }
+      let url = grant.url
+      let path = url.standardizedFileURL
+      if let existing = paths.first(where: { $0.value == path }) {
+        switchTab(existing.key)
+      } else {
+        try await loadDocument(url, name: url.lastPathComponent, bytes: data, rememberFile: false)
+      }
+      await remember(url, replacing: item.path, refreshBookmark: needsBookmark)
+    }
+  }
+
+  private func restoreDrafts() {
+    run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      var failures: [String] = []
+      for draft in try await ScopedFileRecords.shared.drafts() {
+        guard !closed else { return }
+        do { try await loadDocument(nil, name: draft.name, bytes: draft.bytes, draftId: draft.id) }
+        catch { failures.append(error.localizedDescription) }
+      }
+      if !failures.isEmpty { throw Failure(failures.joined(separator: "\n")) }
+    }
+  }
+
+  private func clearStorageNotice() {
+    guard operationKey == "working" else { return }
+    if let state { showRevision(state) }
+    else { showNotice("") }
   }
 
   func tour() {
@@ -348,17 +414,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   var selected: ((String, Bool) -> Void)?
   var unsaved: ((String) -> Void)?
   private var pendingClose: (id: String, revision: Int, owner: String)?
+  var onAutomationConsent: ((String) -> Void)?
+  private var pendingAutomationConsent: (tabId: String, reply: ([String: Any]) -> Void)?
+  private var automationCalls = Set<String>()
+  private var automationRefreshes = Set<String>()
   var removed: ((String) -> Void)?
   var canSplit: ((Bool) -> Void)?
   var historyState: ((String) -> Void)?
   private struct Document {
     let engine: Engine
     let filename: String
-    let state: Snapshot
+    var state: Snapshot
     let anchors: [Int: PanelAnchor]
     let ratios: [String: CGFloat]
-    let pictures: [String: (NSImage, CGPoint)]
-    let checks: [String: Checklist]
+    var pictures: [String: (NSImage, CGPoint)]
+    var checks: [String: Checklist]
   }
   private var tabs = [String: Document]()
   private var order = [String]()
@@ -2648,6 +2718,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     caseMenu.action = #selector(changeCase(_:))
     for view in [linkLabel, linkField, unlink, caseLabel, caseMenu] as [NSView] { inspectorContent.addSubview(view) }
     title.lineBreakMode = .byTruncatingTail
+    notice.isSelectable = false
     for view in [title, xLabel, xField, yLabel, yField, notice] { addSubview(view) }
     for button in headers + closes {
       button.target = self
@@ -3843,15 +3914,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                     keepingPaintSample: Bool = false) throws {
     var cache = replacing ? [:] : pictures
     var markers = replacing ? [:] : checks
-    for id in next.clearedImages {
-      cache.removeValue(forKey: id)
-      markers.removeValue(forKey: id)
-    }
-    for raster in next.images {
-      guard let image = NSImage(data: raster.data) else { throw Failure("Invalid raster") }
-      markers[raster.id] = raster.checks
-      cache[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))
-    }
+    try cacheRasters(next, pictures: &cache, checks: &markers)
     if replacing {
       anchors.removeAll()
       if !consumePicker || pickers.remove(active) == nil {
@@ -3884,6 +3947,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     state = next
     preservingPaintSample = false
     present(next)
+  }
+
+  private func cacheRasters(_ next: Snapshot, pictures: inout [String: (NSImage, CGPoint)],
+                            checks: inout [String: Checklist]) throws {
+    for id in next.clearedImages {
+      pictures.removeValue(forKey: id)
+      checks.removeValue(forKey: id)
+    }
+    for raster in next.images {
+      guard let image = NSImage(data: raster.data) else { throw Failure("Invalid raster") }
+      checks[raster.id] = raster.checks
+      pictures[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))
+    }
   }
 
   func controlTextDidChange(_ notification: Notification) {
@@ -4019,6 +4095,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       editingInspector = false
       applyingHistory = false
       afterEdit = nil
+      let finishTransfer = afterTransfer
+      afterTransfer = nil
       if !closed {
         if let state { publishHistory(state) }
         inspect()
@@ -4031,6 +4109,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         drawDecorationPreview()
         if flushCommittedWheel { flushWheel(then: followUp) }
         else { followUp?() }
+        finishTransfer?()
         openDrops(after: failure)
       }
     }
@@ -4094,7 +4173,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   func closeTab(prompt: ((String) -> Void)? = nil) {
-    guard !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
+    if let transfer = canvasTransfer, !closed, let engine {
+      engine.cancelTransfer(transfer)
+      afterTransfer = { [weak self] in self?.closeTab(prompt: prompt) }
+      return
+    }
+    guard !busy, !closed, start == nil, !awaitingAutomation(active),
+          let index = order.firstIndex(of: active) else { return }
     if let state, state.dirty {
       pendingClose = (active, state.revision, active)
       (prompt ?? unsaved)?(filename)
@@ -4110,7 +4195,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           let index = order.firstIndex(of: pending.id) else { return }
     let target = pending.id == active ? state : tabs[pending.id]?.state
     guard target?.revision == pending.revision, target?.dirty == true else { return }
-    if choice == "discard" { removeTab(at: index) }
+    if choice == "discard", let engine = pending.id == active ? engine : tabs[pending.id]?.engine {
+      run(onSuccess: { [weak self] in self?.removeTab(at: index) }) {
+        let _: Bool = try await engine.request(["op": "scopedDiscard"])
+      }
+    }
     if choice == "save" { saveCopy(closeAfter: true, target: pending.id) }
   }
 
@@ -4138,6 +4227,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   func closeInactive(_ id: String) {
     guard !busy, !closed, start == nil, resizing == nil, id != active,
+          !awaitingAutomation(id),
           pickers.contains(id) || tabs[id] != nil,
           let index = order.firstIndex(of: id) else { return }
     if let tab = tabs[id], tab.state.dirty {
@@ -4150,6 +4240,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func removeTab(at index: Int) {
     let id = order.remove(at: index)
+    dismissAutomationConsent(for: id)
     hiddenGuides.remove(id)
     hiddenRulers.remove(id)
     hiddenGrids.remove(id)
@@ -4174,16 +4265,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func open(_ url: URL) {
     let path = url.standardizedFileURL
     if let existing = paths.first(where: { $0.value == path }) {
-      activate(existing.key)
-      remember(path)
+      run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+        switchTab(existing.key)
+        await remember(url)
+      }
       return
     }
-    load(path, name: url.lastPathComponent)
+    load(url, name: url.lastPathComponent)
   }
   private func load(_ path: URL?, name: String, tour: Bool = false) {
     run { [self] in try await loadDocument(path, name: name, tour: tour) }
   }
-  private func loadDocument(_ path: URL?, name: String, tour: Bool = false) async throws {
+  private func loadDocument(_ path: URL?, name: String, tour: Bool = false, bytes: Data? = nil,
+                            draftId: String? = nil, rememberFile: Bool = true) async throws {
     let next = Engine()
     pending = next
     defer {
@@ -4195,39 +4289,243 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     try await next.start()
     guard !closed else { return }
-    var message: [String: Any] = ["op": tour ? "tour" : "new"]
-    if let path {
-      message = ["op": "open", "name": name, "data": try Data(contentsOf: path).base64EncodedString()]
+    var data = bytes
+    if data == nil, let path {
+      let grant = ScopedFile(path, access: .read)
+      data = try await ScopedFileRecords.shared.read(grant)
+      guard data != nil else {
+        throw CocoaError(.fileReadNoSuchFile)
+      }
+    }
+    var message: [String: Any] = ["op": tour ? "tour" : "new", "name": name]
+    if let data {
+      message = ["op": "open", "name": name, "data": data.base64EncodedString()]
+      if let draftId {
+        message["recovered"] = true
+        message["draftId"] = draftId
+      }
     }
     let snapshot: Snapshot = try await next.request(message)
     guard !closed else { return }
     park()
     let previous = filename
     filename = name
-    do { try show(snapshot, replacing: true, consumePicker: path == nil && !tour) }
+    do { try show(snapshot, replacing: true, consumePicker: path == nil && draftId == nil && !tour) }
     catch { tabs.removeValue(forKey: active); filename = previous; throw error }
-    if let path { paths[active] = path; remember(path) }
     engine = next
+    bindAutomation(next, tabId: active)
+    if let path {
+      paths[active] = path.standardizedFileURL
+      if rememberFile { await remember(path) }
+    }
     if path != nil { window?.makeFirstResponder(self) }
+  }
+
+  func automationRequest(_ message: [String: Any], in tabId: String) async throws -> [String: Any] {
+    guard !closed, order.contains(tabId), let target = tabId == active ? engine : tabs[tabId]?.engine else {
+      return ["ok": false, "error": ["code": "transport_error"]]
+    }
+    guard message["tabId"] as? String == tabId else {
+      return ["ok": false, "error": ["code": "wrong_session"]]
+    }
+    guard message["op"] as? String == "automationCall" else {
+      return try await target.automationRequest(message)
+    }
+    guard pendingClose?.id != tabId, automationCalls.insert(tabId).inserted else {
+      return ["ok": false, "error": ["code": "busy"]]
+    }
+    defer { automationCalls.remove(tabId) }
+    let reply = try await target.automationRequest(message)
+    let displayed = active == tabId ? state : tabs[tabId]?.state
+    if let result = reply["result"] as? [String: Any], let revision = result["revision"] as? Int,
+       let displayed, revision > displayed.revision {
+      refreshAutomation(tabId, target: target)
+    }
+    return reply
+  }
+
+  private func awaitingAutomation(_ id: String) -> Bool {
+    automationCalls.contains(id) || automationRefreshes.contains(id)
+  }
+
+  private func bindAutomation(_ target: Engine, tabId: String) {
+    target.onAutomationConsent = { [weak self, weak target] prompt, reply in
+      guard let self, let target, !closed, order.contains(tabId), pendingAutomationConsent == nil,
+            pendingClose == nil, window?.attachedSheet == nil, let onAutomationConsent,
+            let snapshot = active == tabId ? state : tabs[tabId]?.state,
+            target === (active == tabId ? engine : tabs[tabId]?.engine),
+            prompt["tabId"] as? String == tabId, prompt["docId"] as? String == snapshot.doc,
+            prompt["incarnation"] as? String == snapshot.incarnation,
+            let client = prompt["clientName"] as? String, let origin = prompt["origin"] as? String,
+            let access = prompt["access"] as? String else {
+        reply(["approved": false])
+        return
+      }
+      func label(_ value: String) -> String {
+        let clean = value.unicodeScalars.compactMap { scalar -> Unicode.Scalar? in
+          switch scalar.value {
+          case 0x0A, 0x0D, 0x85, 0x2028, 0x2029: return " "
+          case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: return nil
+          default: return scalar
+          }
+        }
+        return "\u{2068}" + String(String.UnicodeScalarView(clean)) + "\u{2069}"
+      }
+      let name = active == tabId ? filename : tabs[tabId]?.filename ?? ""
+      pendingAutomationConsent = (tabId, reply)
+      onAutomationConsent([
+        "Client: " + label(client), "Origin: " + label(origin),
+        "Tab: " + label(name) + " · " + label(tabId),
+        "Document: " + label(snapshot.doc), "Requested access: " + label(access)
+      ].joined(separator: "\n"))
+    }
+    target.onAutomationChanged = { [weak self, weak target] in
+      if let target { self?.refreshAutomation(tabId, target: target) }
+    }
+  }
+
+  func resolveAutomationConsent(_ choice: String) {
+    let pending = pendingAutomationConsent
+    pendingAutomationConsent = nil
+    pending?.reply(choice == "read" ? ["approved": true, "access": "read"] : ["approved": choice == "edit"])
+  }
+
+  private func dismissAutomationConsent(for id: String) {
+    guard pendingAutomationConsent?.tabId == id else { return }
+    resolveAutomationConsent("deny")
+    onAutomationConsent?("")
+  }
+
+  private func refreshAutomation(_ id: String, target: Engine) {
+    guard automationRefreshes.insert(id).inserted else { return }
+    Task { @MainActor [weak self, weak target] in
+      guard let self else { return }
+      while !closed, order.contains(id),
+            busy || start != nil || resizing != nil || hasMarkedText() || styleRange != nil || rangeLink != nil {
+        try? await Task.sleep(for: .milliseconds(50))
+      }
+      automationRefreshes.remove(id)
+      guard let target, !closed, order.contains(id) else { return }
+      run(keepingLabel: true) { [self] in
+        let next: Snapshot = try await target.request(["op": "automationSnapshot"])
+        guard !closed else { return }
+        if active == id, engine === target {
+          try show(next)
+        } else if var tab = tabs[id], tab.engine === target {
+          try cacheRasters(next, pictures: &tab.pictures, checks: &tab.checks)
+          tab.state = next
+          tabs[id] = tab
+        }
+      }
+    }
   }
 
   // Exact's own drop host takes only text fields, so files land on the canvas.
   var documentErrors: [String: String] = [:]
   private var drops: [URL] = []
+  private var canvasTransfer: String?
+  private var afterTransfer: (() -> Void)?
+  private var canTransferCanvas: Bool {
+    !closed && !busy && start == nil && !hasMarkedText() && window?.attachedSheet == nil &&
+      state?.tour == false && engine != nil
+  }
+
+  private func transferCanvas(_ action: String, board: NSPasteboard? = nil, files: [URL] = [],
+                              drop: (pane: Int, page: String, point: CGPoint)? = nil,
+                              opening: [URL] = []) {
+    guard canTransferCanvas, let state, let engine else { return }
+    let id = UUID().uuidString
+    let owner = active
+    let pasteboardVersion = action == "paste" ? board?.changeCount : nil
+    run { [self] in
+      defer {
+        canvasTransfer = nil
+        if !closed, afterTransfer == nil, active == owner, self.engine === engine {
+          drops += opening
+        }
+      }
+      guard !closed, afterTransfer == nil else { return }
+      var message: [String: Any] = ["op": "transfer", "action": action, "transferId": id,
+        "revision": state.revision, "visit": state.visit, "pane": state.activePane ?? 0]
+      if let drop {
+        message["dropPane"] = drop.pane
+        message["dropPage"] = drop.page
+        message["point"] = ["x": drop.point.x, "y": drop.point.y]
+      }
+      var urls = files
+      if action == "paste", let board {
+        guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
+        let entries = try CanvasPasteboard.entries(on: board)
+        message["entries"] = entries
+        if entries.keys.allSatisfy({ $0 == NSPasteboard.PasteboardType.string.rawValue }) {
+          urls = CanvasPasteboard.files(on: board)
+        }
+        guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
+      }
+      if !urls.isEmpty {
+        let reading = Task.detached { [urls] in try CanvasPasteboard.read(urls, deferringDesign: action == "drop") }
+        let input = try await reading.value
+        guard !closed, afterTransfer == nil else { return }
+        message["files"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
+      }
+      let reply: CanvasTransferReply
+      do {
+        reply = try await engine.transfer(message, id: id, writingTo: action == "paste" ? nil : board)
+      } catch where afterTransfer != nil || closed {
+        return
+      }
+      guard !closed, active == owner, self.engine === engine else { return }
+      if let next = reply.state { try show(next) }
+      else { showRevision(state) }
+      if afterTransfer == nil {
+        for file in reply.deferredDocuments ?? [] where urls.indices.contains(file.index) {
+          drops.append(urls[file.index])
+        }
+      }
+    }
+    // Mark the operation before the task starts so Close can cancel it immediately.
+    if busy { canvasTransfer = id }
+  }
+
   private func droppedFiles(_ sender: NSDraggingInfo) -> [URL] {
     guard !closed, window?.attachedSheet == nil, sender.draggingSourceOperationMask.contains(.copy) else { return [] }
-    return sender.draggingPasteboard.readObjects(
-      forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    return CanvasPasteboard.files(on: sender.draggingPasteboard)
   }
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    droppedFiles(sender).isEmpty ? [] : .copy
+    acceptsDrop(droppedFiles(sender), at: sender.draggingLocation) ? .copy : []
+  }
+  private func acceptsDrop(_ files: [URL], at location: CGPoint) -> Bool {
+    !files.isEmpty && (!files.contains(where: CanvasPasteboard.isMedia) || mediaDropTarget(at: location) != nil)
+  }
+  private func mediaDropTarget(at location: CGPoint) -> (pane: Int, page: String, point: CGPoint)? {
+    guard canDropMedia, let state else { return nil }
+    layoutSubtreeIfNeeded()
+    let p = convert(location, from: nil)
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return nil }
+    let pane = surfaces[index], delta = displayedPan(in: index)
+    let point = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
+                        y: (p.y - pane.origin.y - delta.y) / pane.scale)
+    return (index, state.panePages?[index].page ?? state.page, point)
+  }
+  private var canDropMedia: Bool {
+    canTransferCanvas && !inspectorFocused && !canReplaceText
   }
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     let files = droppedFiles(sender)
-    drops += files
-    openDrops()
-    return !files.isEmpty
+    guard !files.isEmpty else { return false }
+    let media = files.filter(CanvasPasteboard.isMedia)
+    if !media.isEmpty {
+      guard let target = mediaDropTarget(at: sender.draggingLocation) else { return false }
+      transferCanvas("drop", files: media, drop: target, opening: files.filter { !CanvasPasteboard.isMedia($0) })
+    } else if canDropMedia, files.allSatisfy(CanvasPasteboard.isDesign) {
+      transferCanvas("drop", files: files)
+    } else {
+      drops += files
+      openDrops()
+    }
+    return true
   }
   // Open dropped files in order, each in a new tab, once other work is done.
   // Opening them must not hide why that work failed.
@@ -4247,11 +4545,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if let existing = paths.first(where: { $0.value == path }) {
           // The batch already owns the board. Showing the tab again clears Working…
           if existing.key != active { switchTab(existing.key) } else if let state { present(state) }
-          remember(path)
+          await remember(file)
         } else if path.pathExtension.lowercased() != "fig" {
           failures.append((documentErrors["unsupported"] ?? "Unsupported file. Choose a .fig document.") + " " + name)
         } else {
-          do { try await loadDocument(path, name: path.lastPathComponent) }
+          do { try await loadDocument(file, name: path.lastPathComponent) }
           catch {
             let detail = error is UnsupportedPage ? operationLabels["page"] ?? "This page has unsupported layers." : error.localizedDescription
             failures.append((documentErrors["open"] ?? "Could not open FIG.") + " " + name + ": " + detail)
@@ -4263,14 +4561,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   // A toolbar press can end field editing before its command reaches the module.
-  func afterInspector(_ command: @escaping () -> Void) {
+  func afterInspector(interruptingTransfer: Bool = false, _ command: @escaping () -> Void) {
     finishMarkedInput()
     if inspectorFocused {
       window?.makeFirstResponder(self)
     }
     if editingInspector || sendingWheel || measuringLabel {
       if afterEdit == nil { afterEdit = command }
-    } else if !busy && !closed {
+    } else if !closed && (!busy || (interruptingTransfer && canvasTransfer != nil)) {
       command()
     }
   }
@@ -4333,24 +4631,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         self.closeTab()
       }
     }) { [self] in
-      let copy: Copy = try await engine.request(["op": "save", "revision": state.revision, "visit": state.visit])
-      guard !closed else { return }
-      var failure: Error?
-      do { try copy.data.write(to: url, options: .withoutOverwriting) }
-      catch { failure = error }
-      let ack: Snapshot = try await engine.request(["op": "ack", "revision": copy.revision,
-                                                    "written": failure == nil])
+      let grant = ScopedFile(url, access: .create)
+      engine.scopedFiles.grant(grant)
+      defer { engine.scopedFiles.revoke(grant.id) }
+      let ack: Snapshot = try await engine.request(["op": "scopedSave", "id": grant.id,
+                                                    "revision": state.revision, "visit": state.visit])
       guard !closed else { return }
       if background {
-        guard failure == nil, ack.revision == state.revision, !ack.dirty else {
-          throw failure ?? Failure("Copy not acknowledged")
+        guard ack.revision == state.revision, !ack.dirty else {
+          throw Failure("Copy not acknowledged")
         }
         if let index = order.firstIndex(of: id) { removeTab(at: index) }
       } else {
         try show(ack)
       }
-      if let failure { throw failure }
-      remember(url)
+      await remember(url)
     }
   }
   private struct AppliedSnapshot: Decodable {
@@ -5524,8 +5819,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
     case #selector(NSText.copy(_:)), #selector(NSText.cut(_:)):
-      return canReplaceText && (requestingText || selectedText?.selectedString != nil)
-    case #selector(NSText.paste(_:)): return canReplaceText
+      return canReplaceText ? requestingText || selectedText?.selectedString != nil
+        : canvasTransferFocused && state?.selection.isEmpty == false
+    case #selector(NSText.paste(_:)): return canReplaceText || canvasTransferFocused
     default: return true
     }
   }
@@ -5533,8 +5829,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     NSPasteboard.general.clearContents()
     return NSPasteboard.general.writeObjects([item])
   }
-  @objc func copy(_ sender: Any?) { transferLabel(cut: false, write: Self.writeText) }
-  @objc func cut(_ sender: Any?) { transferLabel(cut: true, write: Self.writeText) }
+  private var canvasTransferFocused: Bool {
+    canTransferCanvas && window?.firstResponder === self
+  }
+  var canvasClipboard: () -> NSPasteboard = { .general }
+  @objc func copy(_ sender: Any?) {
+    if canReplaceText { transferLabel(cut: false, write: Self.writeText) }
+    else if canvasTransferFocused, state?.selection.isEmpty == false { transferCanvas("copy", board: canvasClipboard()) }
+  }
+  @objc func cut(_ sender: Any?) {
+    if canReplaceText { transferLabel(cut: true, write: Self.writeText) }
+    else if canvasTransferFocused, state?.selection.isEmpty == false { transferCanvas("cut", board: canvasClipboard()) }
+  }
   private func transferLabel(cut: Bool, write: @escaping (NSPasteboardItem) -> Bool) {
     finishMarkedInput()
     guard canReplaceText, let id = state?.labelTarget, let engine else { return }
@@ -5545,8 +5851,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   @objc func paste(_ sender: Any?) {
-    guard canReplaceText else { return }
-    pasteLabel(NSPasteboard.general.string(forType: .string))
+    if canReplaceText { pasteLabel(NSPasteboard.general.string(forType: .string)) }
+    else if canvasTransferFocused { transferCanvas("paste", board: canvasClipboard()) }
   }
   private func pasteLabel(_ read: @autoclosure @escaping () -> String?) {
     guard canReplaceText, let id = state?.labelTarget, let engine else { return }
@@ -5563,7 +5869,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
     if hasMarkedText(), modifiers.isDisjoint(with: [.command, .control]) { return false }
     if !modifiers.isEmpty, moveLabel(event) { return true }
-    if modifiers == .command, canReplaceText {
+    if modifiers == .command, canReplaceText || canvasTransferFocused {
       if textShortcut(event, "x", code: 7) {
         if !event.isARepeat { cut(nil) }
         return true
@@ -5577,7 +5883,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // with a formatting command. Keep the platform Copy action first.
     if window?.attachedSheet == nil, modifiers == .command,
        copyKey(event), window?.firstResponder === self,
-       requestingText || selectedText?.selectedString != nil {
+       requestingText || selectedText?.selectedString != nil ||
+       (canvasTransferFocused && state?.selection.isEmpty == false) {
       if !event.isARepeat { copy(nil) }
       return true
     }
@@ -6627,6 +6934,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
     cancelOperation(nil)
     closed = true
+    if let id = pendingAutomationConsent?.tabId { dismissAutomationConsent(for: id) }
     restoreAppearance()
     afterEdit = nil
     drops = []

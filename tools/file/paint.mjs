@@ -39,6 +39,23 @@ const undoCard = effectUndo.createNode("RECTANGLE", effectUndo.getPages()[0].id,
 });
 await Bun.write(path + "-effect-undo.fig", (await figFormat.writeDocument(effectUndo)).data);
 
+const fillUndo = new SceneGraph();
+fillUndo.createNode("RECTANGLE", fillUndo.getPages()[0].id, {
+  name: "Fill card", x: 80, y: 80, width: 120, height: 80,
+  fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }],
+});
+await Bun.write(path + "-fill-undo.fig", (await figFormat.writeDocument(fillUndo)).data);
+
+const presetRedraw = new SceneGraph();
+const redrawCard = presetRedraw.createNode("FRAME", presetRedraw.getPages()[0].id, {
+  name: "Redraw card", x: 80, y: 80, width: 120, height: 80,
+  layoutMode: "VERTICAL", primaryAxisSizing: "HUG", counterAxisSizing: "FIXED",
+  paddingTop: 20, paddingBottom: 20,
+  fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }],
+});
+presetRedraw.createNode("RECTANGLE", redrawCard.id, { width: 40, height: 40, fills: [] });
+await Bun.write(path + "-preset-redraw.fig", (await figFormat.writeDocument(presetRedraw)).data);
+
 // Sample the red layer, overlap, selected right edge and blue layer.
 // Stay clear of selection handles and text.
 const points = [[60, 60], [100, 75], [120, 75], [140, 75], [121, 75], [118, 75], [90, 108]];
@@ -1233,6 +1250,18 @@ for (const filled of [true, false]) {
     await Bun.write(path + "-redraw.fig", (await figFormat.writeDocument(cards)).data);
   }
 }
+
+const copyImage = new SceneGraph(), sourceWave = waveOf();
+const copyBoard = copyImage.createNode("FRAME", copyImage.getPages()[0].id, {
+  width: 120, height: 60, fills: [],
+});
+const sourceCard = copyImage.createNode("FRAME", copyBoard.id, {
+  name: "Original", x: 10, y: 20, width: 40, height: 20, fills: [ink(1, 0, 0)], effects: [sourceWave.effect],
+});
+copyImage.updateNode(sourceCard.id, {
+  pluginData: withShaderPaints(sourceCard, sourceCard.fills, [sourceWave.shader], sourceCard.effects),
+});
+await Bun.write(path + "-copy-image.fig", (await figFormat.writeDocument(copyImage)).data);
 
 // After import this hidden photo and its effect's saved frame share one image.
 const veiled = new SceneGraph(), veil = waveOf();

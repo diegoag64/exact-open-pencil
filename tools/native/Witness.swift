@@ -31,7 +31,14 @@ private final class TestRecents {
   }
   func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "pencil.onlineFonts" ? online : key == "pencil.showMinimap" ? minimap : key == "pencil.snapToPixelGrid" ? pixelSnap : key == "open-pencil:home-files-view" ? homeView : key == "open-pencil:theme" ? theme : key == "pencil.zoomSpeed" ? speed : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
   private var paths: [String] = []
+  private var scopedPaths: URL? {
+    guard ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("scoped-files") == true else { return nil }
+    return marker.deletingLastPathComponent().appendingPathComponent("recent-paths.json")
+  }
   func stringArray(forKey key: String) -> [String]? {
+    if let scopedPaths, let data = try? Data(contentsOf: scopedPaths) {
+      return try? JSONDecoder().decode([String].self, from: data)
+    }
     if ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("welcome-rtl-home") == true {
       return ["Design-تصميم-42.fig", "Other.fig"].map { marker.deletingLastPathComponent().appendingPathComponent($0).path }
     }
@@ -42,7 +49,12 @@ private final class TestRecents {
     }
     return paths
   }
-  func set(_ value: [String], forKey key: String) { paths = value }
+  func set(_ value: [String], forKey key: String) {
+    paths = value
+    if let scopedPaths, let data = try? JSONEncoder().encode(value) {
+      try? data.write(to: scopedPaths, options: .atomic)
+    }
+  }
 }
 
 // Online fonts come from a server on this Mac, or from nowhere.
@@ -2145,6 +2157,24 @@ extension Board {
               else { throw Failure("Range case at revision \(revision)") }
           }
           try await checkRange(3, 1, "UPPER")
+          let inspectorOrigin = inspectorScroll.contentView.bounds.origin
+          notice.scrollToVisible(notice.bounds)
+          guard notice.superview === inspectorContent, !notice.isSelectable, !notice.stringValue.isEmpty,
+                notice.accessibilityValue() == notice.stringValue else { throw Failure("Inspector notice") }
+          for inset: CGFloat in [8, notice.bounds.height - 10] {
+            let y = notice.isFlipped ? inset : notice.bounds.height - inset
+            let point = notice.convert(CGPoint(x: 8, y: y), to: nil)
+            let boardPoint = convert(point, from: nil)
+            guard inspectorScroll.frame.contains(boardPoint),
+                  let target = hitTest(convert(boardPoint, to: superview))
+              else { throw Failure("Inspector notice hit") }
+            let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+              timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            target.mouseDown(with: click)
+            try await checkRange(3, 1, "UPPER")
+          }
+          inspectorScroll.contentView.scroll(to: inspectorOrigin)
+          inspectorScroll.reflectScrolledClipView(inspectorScroll.contentView)
           caseMenu.selectItem(at: 2)
           _ = caseMenu.sendAction(caseMenu.action, to: caseMenu.target)
           try await checkRange(4, 2, "UPPER")
@@ -5996,6 +6026,10 @@ extension Board {
                 FileManager.default.fileExists(atPath: folder.appendingPathComponent("new.fig").path))
           return
         }
+        if trial == "canvas-transfer" {
+          try await verifyCanvasTransfer()
+          return
+        }
         if trial == "drop" {
           try await verifyDrops()
           return
@@ -9071,8 +9105,7 @@ extension Board {
       }
     }
   }
-  private func verifyDrops() async throws {
-    final class Drag: NSObject, NSDraggingInfo {
+  private final class TransferDrag: NSObject, NSDraggingInfo {
       let draggingPasteboard = NSPasteboard(name: .init("pencil-test-" + UUID().uuidString))
       var draggingSourceOperationMask: NSDragOperation = .copy
       weak var draggingDestinationWindow: NSWindow?
@@ -9090,19 +9123,188 @@ extension Board {
       func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes: [AnyClass],
                                   searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
                                   using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+  }
+
+  private func transferDrag(_ names: [String]) -> TransferDrag {
+    let drag = TransferDrag()
+    drag.draggingPasteboard.clearContents()
+    drag.draggingPasteboard.writeObjects(names.map { folder.appendingPathComponent($0) as NSURL })
+    return drag
+  }
+
+  private func verifyCanvasTransfer() async throws {
+    struct Tree: Decodable {
+      let name: String
+      let x, y: Int
+      let children: [Tree]
+      let png: [UInt8]?
     }
-    func files(_ names: [String]) -> Drag {
-      let drag = Drag()
-      drag.draggingPasteboard.clearContents()
-      drag.draggingPasteboard.writeObjects(names.map { folder.appendingPathComponent($0) as NSURL })
-      return drag
+    func expect(_ value: Bool, _ label: String) throws {
+      guard value else { throw Failure("Canvas transfer " + label + ": " + notice.stringValue) }
     }
+    let board = NSPasteboard(name: .init("pencil-workspace-test-" + UUID().uuidString))
+    func put(_ data: Data, _ type: NSPasteboard.PasteboardType) throws {
+      board.clearContents()
+      try expect(board.setData(data, forType: type), "cannot seed " + type.rawValue)
+    }
+    canvasClipboard = { board }
+    defer { board.releaseGlobally(); canvasClipboard = { .general } }
+    guard let window else { throw Failure("Canvas transfer window") }
+    let pngURL = folder.appendingPathComponent("photo.png")
+    let photo = NSImage(size: NSSize(width: 100, height: 75), flipped: false) { rect in
+      NSColor.systemBlue.setFill()
+      rect.fill()
+      NSColor.systemYellow.setFill()
+      NSBezierPath(ovalIn: NSRect(x: 24, y: 12, width: 52, height: 52)).fill()
+      return true
+    }
+    guard let tiff = photo.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+          let png = bitmap.representation(using: .png, properties: [:]) else { throw Failure("PNG fixture") }
+    try png.write(to: pngURL)
+    newDesign()
+    try await settle()
+    let source = active
+    try expect(window.makeFirstResponder(self), "source focus")
+    split(down: false)
+    try await settle()
+    try expect(state?.activePane == 1 && panes.count == 2, "split before drop")
+    let drag = transferDrag(["photo.png", "photo.png"])
+    defer { drag.draggingPasteboard.releaseGlobally() }
+    let pane = panes[0]
+    let dropPoint = CGPoint(x: 44, y: 52)
+    drag.draggingLocation = convert(pane.project(CGRect(origin: dropPoint, size: .zero)).origin, to: nil)
+    try expect(draggingEntered(drag) == .copy && performDragOperation(drag), "media drop")
+    try await settle()
+    guard let engine, let photoLayer = state?.rows.first else { throw Failure("Drop did not insert: " + notice.stringValue) }
+    try expect(state?.activePane == 0 && photoLayer.box.origin == dropPoint, "drop position and pane")
+    paneCommand("closePane", index: 1)
+    try await settle()
+    try expect(state?.rows.count == 1 && state?.undo == "Drop files", "deduplicated drop and one history entry")
+    let root: String = try await engine.request(["op": "testTransferFixture", "photo": photoLayer.id])
+    apply(["kind": "select", "ids": [root]])
+    try await settle()
+    try expect(shortcut("c", code: 8), "copy key")
+    try await settle()
+    guard let html = board.data(forType: .html) else { throw Failure("Missing HTML: " + notice.stringValue) }
+    try html.write(to: folder.appendingPathComponent("transfer.html"))
+    let names = "Clipboard Frame\nClipboard Nested\nClipboard Photo"
+    try expect(board.string(forType: .string) == names, "plain-text reader")
+    let marker = folder.appendingPathComponent("deny-transfer")
+    try Data().write(to: marker)
+    let beforeDenied = state?.revision
+    try expect(shortcut("x", code: 7), "denied Cut key")
+    try await settle()
+    try FileManager.default.removeItem(at: marker)
+    try expect(state?.revision == beforeDenied && state?.selection == [root] &&
+               notice.stringValue.contains("Clipboard write was denied"), "denied Cut did not delete")
+    try expect(shortcut("x", code: 7), "Cut key")
+    try await settle()
+    try expect(state?.rows.map(\.id) == [photoLayer.id] && state?.undo == "Cut", "confirmed Cut")
+    history("undo")
+    try await settle()
+    try expect(state?.rows.contains(where: { $0.id == root }) == true, "one-step Cut undo")
+
+    newDesign()
+    try await settle()
+    let target = active
+    try expect(target != source && window.makeFirstResponder(self), "target focus")
+    let empty = state?.revision
+    board.clearContents()
+    paste(nil)
+    try await settle()
+    try expect(state?.revision == empty && state?.rows.isEmpty == true, "empty paste")
+    try put(Data("<!--(figmeta)e30=(/figmeta)--><!--(figma)!!!!(/figma)-->".utf8), .html)
+    paste(nil)
+    try await settle()
+    try expect(state?.revision == empty && state?.rows.isEmpty == true &&
+               notice.stringValue.contains("MALFORMED_PAYLOAD"), "malformed paste atomicity")
+    let svg = NSPasteboard.PasteboardType("public.svg-image")
+    try put(Data("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"20\" height=\"10\"/></svg>".utf8), svg)
+    guard let svgBytes = board.data(forType: svg) else { throw Failure("SVG pasteboard read") }
+    try svgBytes.write(to: folder.appendingPathComponent("transfer.svg"))
+    paste(nil)
+    try await settle()
+    try expect(state?.revision == empty && notice.stringValue.contains("UNSUPPORTED_FLAVOR"), "SVG refused without insertion")
+    try put(png, .png)
+    guard let pixels = board.data(forType: .png), let decoded = NSBitmapImageRep(data: pixels) else {
+      throw Failure("External PNG decoder")
+    }
+    try expect(decoded.pixelsWide == bitmap.pixelsWide && decoded.pixelsHigh == bitmap.pixelsHigh, "PNG reader")
+    paste(nil)
+    try await settle()
+    try expect(state?.rows.count == 1 && state?.undo == "Paste", "PNG paste")
+    history("undo")
+    try await settle()
+    try put(Data(names.utf8), .string)
+    paste(nil)
+    try await settle()
+    try expect(state?.rows.count == 1 && state?.undo == "Paste", "plain-text-only paste")
+    history("undo")
+    try await settle()
+
+    let designs = transferDrag(["opened.fig", "opened.pen"])
+    defer { designs.draggingPasteboard.releaseGlobally() }
+    try expect(performDragOperation(designs), "deferred File Open drop")
+    try await settle()
+    try expect(filename == "opened.fig" && notice.stringValue.contains("opened.pen"), "FIG opened and PEN refused by File Open")
+    activate(target)
+    try await settle()
+    try Data("unsupported".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+    let mixed = transferDrag(["opened.fig", "photo.png", "notes.txt"])
+    defer { mixed.draggingPasteboard.releaseGlobally() }
+    mixed.draggingLocation = convert(CGPoint(x: singlePane.bounds.midX, y: singlePane.bounds.midY), to: nil)
+    try expect(performDragOperation(mixed), "mixed drop")
+    try await settle()
+    try expect(filename == "opened.fig" && notice.stringValue.contains("notes.txt"), "mixed drop opens FIG and reports unsupported file")
+    activate(target)
+    try expect(state?.rows.count == 1 && state?.rows.first?.name == "photo.png" && state?.undo == "Drop files",
+               "mixed drop inserts its image into the drop document")
+    history("undo")
+    try await settle()
+    try expect(window.makeFirstResponder(self), "restore target focus")
+    try put(html, .html)
+    try expect(shortcut("v", code: 9), "paste key")
+    try await settle()
+    guard let pasted = state?.rows.first, let destinationEngine = self.engine else {
+      throw Failure("Rich paste did not insert: " + notice.stringValue)
+    }
+    let tree: Tree = try await destinationEngine.request(["op": "testTransferTree", "id": pasted.id])
+    try expect(tree.name == "Clipboard Frame" && tree.x == 12 && tree.y == 30 &&
+               tree.children.count == 1 && tree.children[0].x == 5 && tree.children[0].y == 8 &&
+               tree.children[0].children.count == 1, "nested parent and coordinates")
+    let leaf = tree.children[0].children[0]
+    try expect(leaf.x == 2 && leaf.y == 3 && leaf.png == Array(png), "nested image bytes")
+    history("undo")
+    try await settle()
+    try expect(state?.rows.isEmpty == true, "one-step Paste undo")
+    history("redo")
+    try await settle()
+    try expect(state?.rows.count == 1, "Paste redo")
+    window.makeFirstResponder(xField)
+    try expect(xField.currentEditor() != nil, "native field responder")
+    let beforeField = state?.revision
+    paste(nil)
+    try expect(!busy && state?.revision == beforeField, "native field bypass")
+    window.makeFirstResponder(self)
+    newDesign()
+    try await settle()
+    let closing = active
+    paste(nil)
+    closeTab()
+    try await settle()
+    try expect(!order.contains(closing) && tabs[closing] == nil, "close cancelled the outstanding Paste")
+    activate(target)
+    try expect(state?.rows.count == 1, "closed tab did not mutate destination")
+    print("native canvas transfer passed: nested PNG and coordinates; cut confirmation; undo/redo; field bypass; FIG/PEN; close")
+  }
+
+  private func verifyDrops() async throws {
     func expect(_ value: Bool, _ label: String) throws {
       guard value else { throw Failure("Drop " + label + ": " + notice.stringValue) }
       print("drop", label)
     }
     let original = active
-    let plain = Drag()
+    let plain = TransferDrag()
     plain.draggingPasteboard.clearContents()
     plain.draggingPasteboard.setString("text", forType: .string)
     try expect(registeredDraggedTypes.contains(.fileURL) && draggingEntered(plain) == [] && !performDragOperation(plain),
@@ -9114,12 +9316,12 @@ extension Board {
     guard let editor = xField.currentEditor() else { throw Failure("Missing X editor") }
     editor.selectAll(nil)
     editor.insertText("91")
-    let batch = files(["one.fig", "notes.txt", "broken.fig", "two.fig"])
+    let batch = transferDrag(["one.fig", "notes.txt", "broken.fig", "two.fig"])
     try expect(draggingEntered(batch) == .copy && performDragOperation(batch), "accepts files")
     try expect(busy && active == original, "commits X first")
     // Drop again once the first file is open and the batch is still working.
     for _ in 0..<800 where order.count < 2 { try await Task.sleep(nanoseconds: 1_000_000) }
-    try expect(busy && order.count == 2 && performDragOperation(files(["gold-preview.fig"])), "queues")
+    try expect(busy && order.count == 2 && performDragOperation(transferDrag(["gold-preview.fig"])), "queues")
     for _ in 0..<800 where order.count < 3 { try await Task.sleep(nanoseconds: 10_000_000) }
     try await settle()
     try expect(order.count == 3 && order.first == original && active == original, "opens in order")
@@ -9128,10 +9330,10 @@ extension Board {
     let names = order.dropFirst().compactMap { tabs[$0]?.filename }
     try expect(names == ["one.fig", "two.fig"] && order.dropFirst().allSatisfy { tabs[$0]?.state.dirty == false },
                "keeps other tabs clean")
-    try expect(performDragOperation(files(["gold-preview.fig"])), "repeats")
+    try expect(performDragOperation(transferDrag(["gold-preview.fig"])), "repeats")
     try await settle()
     try expect(order.count == 3 && notice.stringValue.contains("Revision"), "repeats an open file")
-    try expect(performDragOperation(files(["notes.txt", "broken.fig"])), "refuses")
+    try expect(performDragOperation(transferDrag(["notes.txt", "broken.fig"])), "refuses")
     try await settle()
     let text = notice.stringValue
     try expect(order.count == 3 && active == original && text.contains("notes.txt") && text.contains("broken.fig") &&
@@ -9141,7 +9343,7 @@ extension Board {
     try await settle()
     let refused = notice.stringValue
     save(to: folder.appendingPathComponent("one.fig"))
-    try expect(busy && performDragOperation(files(["gold-preview.fig"])), "waits for a save")
+    try expect(busy && performDragOperation(transferDrag(["gold-preview.fig"])), "waits for a save")
     try await settle()
     try expect(!refused.contains("Revision") && notice.stringValue == refused, "keeps the save failure")
     print("drops true")
@@ -9171,4 +9373,9 @@ extension Board {
     }
     mouseUp(with: event(.leftMouseUp, 32, -8))
   }
+}
+
+func denyWitnessTransfer() -> Bool {
+  guard let folder = ProcessInfo.processInfo.environment["WITNESS"] else { return false }
+  return FileManager.default.fileExists(atPath: URL(fileURLWithPath: folder).appendingPathComponent("deny-transfer").path)
 }

@@ -1,0 +1,474 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
+import { figFormat } from "@open-pencil/core/io";
+import { materializeFigFragment } from "@open-pencil/fig";
+import { encodeFigmaClipboard, parseFigmaClipboard } from "@open-pencil/fig/clipboard";
+import { forEachImageReference } from "@open-pencil/fig/node-change";
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { convertColor } from "@open-pencil/scene-graph/color";
+import { computeImageHash } from "@open-pencil/scene-graph/images";
+import { createInstance, getLayerOverride, instanceLayerSource, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
+import { OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
+import { buildFigKiwi, decompressFigKiwiData, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
+import { deflateSync, inflateSync } from "fflate";
+import { bindDocument } from "../../engine/session.mjs";
+import { openArchive } from "../../engine/archive.mjs";
+import { figTransferDocument } from "../../engine/fig-transfer.mjs";
+import { decodeFigmaHtmlPayload, wrapFigmaClipboardHtml } from "../../engine/transfer-format.mjs";
+import { BrowserTransferProvider, encodeTransferDocument } from "../../engine/transfer-providers.mjs";
+import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
+
+const png = Uint8Array.from(Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1ioAAAAASUVORK5CYII=", "base64",
+));
+const sha256 = data => createHash("sha256").update(data).digest("hex");
+const imageHash = computeImageHash(png);
+const digest = sha256(png);
+const fixture = new SceneGraph();
+fixture.documentColorSpace = "display-p3";
+const color = { r: 0.75, g: 0.5, b: 0.25, a: 1 };
+const [page] = fixture.getPages();
+const frame = fixture.createNode("FRAME", page.id, {
+  name: "Outer", x: 12, y: 30, width: 160, height: 130,
+  fills: [{ type: "SOLID", color, visible: true, opacity: 1 }],
+});
+const nested = fixture.createNode("FRAME", frame.id, {
+  name: "Inner", x: 5, y: 8, width: 115, height: 100, cornerRadius: 12,
+  topLeftRadius: 12, topRightRadius: 12, bottomLeftRadius: 12, bottomRightRadius: 12,
+});
+fixture.createNode("RECTANGLE", nested.id, {
+  name: "Photo", x: 2, y: 3, width: 100, height: 65, fills: [{
+    type: "IMAGE", color: { r: 0, g: 0, b: 0, a: 0 }, opacity: 1, visible: true,
+    imageHash, imageScaleMode: "FILL",
+  }],
+});
+fixture.createNode("TEXT", nested.id, { name: "Caption", x: 3, y: 69, width: 100, height: 24, text: "Clipboard proof" });
+fixture.images.set(imageHash, png);
+const expected = [
+  "FRAME", "Outer", 12, 30, "", null, [
+    ["FRAME", "Inner", 5, 8, "", null, [
+      ["RECTANGLE", "Photo", 2, 3, "", digest, []],
+      ["TEXT", "Caption", 3, 69, "Clipboard proof", null, []],
+    ]],
+  ],
+];
+function project(graph, id) {
+  const node = graph.getNode(id);
+  const hash = node.fills.find(fill => fill.type === "IMAGE")?.imageHash;
+  return [node.type, node.name, node.x, node.y, node.text,
+    hash ? sha256(graph.images.get(hash)) : null, node.childIds.map(id => project(graph, id))];
+}
+const event = html => ({ types: ["text/html"], files: [], getData: () => html });
+let written;
+const provider = new BrowserTransferProvider();
+provider.writeTransfer = async data => { written = data; };
+const controller = new WorkspaceTransferController({ provider });
+const destination = new SceneGraph();
+const [destinationPage] = destination.getPages();
+const session = bindDocument("destination", destination);
+const view = session.attach("canvas");
+const document = (graph, state, owner = controller) => figTransferDocument({
+  graph, state, view, handleStore: owner.getHandleStore(state.doc),
+});
+try {
+  await controller.copy({
+    doc: document(fixture, { doc: "source", page: page.id }), pageId: page.id, selectionIds: [frame.id],
+  });
+  assert.equal(written.plainText, "Outer\nInner\nPhoto\nClipboard proof");
+  const { binary, meta } = decodeFigmaHtmlPayload(written.figmaHtml);
+  assert.equal(new TextDecoder().decode(binary.subarray(0, 8)), "fig-kiwi");
+  assert.equal(meta.dataType, "scene");
+  assert.ok(meta.fileKey && Number.isSafeInteger(meta.pasteID));
+  const parsed = await parseFigmaClipboard(written.figmaHtml);
+  assert.ok(parsed, "Pinned OpenPencil reader rejected the port clipboard HTML");
+  const images = new Map();
+  forEachImageReference(parsed.nodes, ({ hash, dataBlob }) => {
+    if (dataBlob === undefined) return;
+    const bytes = parsed.blobs[dataBlob];
+    assert.equal(Buffer.from(hash).toString("hex"), imageHash);
+    assert.equal(sha256(bytes), digest);
+    images.set(imageHash, bytes);
+  });
+  assert.equal(images.size, 1);
+  const imported = materializeFigFragment(parsed.nodes, parsed.blobs, { images });
+  assert.deepEqual(imported.rootIds.map(id => project(imported.graph, id)), [expected]);
+  assert.equal(imported.graph.getChildren(imported.rootIds[0])[0].cornerRadius, 12);
+  console.log("PASS port -> pinned OpenPencil reader: nested coordinates, text, image SHA-256", digest);
+
+  const paste = (html, owner = controller) => owner.paste({
+    doc: document(destination, view.snapshot(), owner), pageId: destinationPage.id, clipboardData: event(html),
+  });
+  const foreign = await buildFigmaClipboardHTML([frame], fixture);
+  assert.notEqual(foreign, written.figmaHtml);
+  const result = await paste(foreign);
+  assert.ok(result.undoGroupId);
+  assert.deepEqual(destination.getChildren(destinationPage.id).map(node => project(destination, node.id)), [expected]);
+  assert.equal(destination.getNode(result.inserted[1].id).cornerRadius, 12);
+  assert.equal(imported.graph.documentColorSpace, "display-p3");
+  assert.deepEqual(imported.graph.getNode(imported.rootIds[0]).fills[0].color, color);
+  const pastedColor = destination.getNode(result.inserted[0].id).fills[0].color;
+  assert.notDeepEqual(pastedColor, color);
+  assert.deepEqual(pastedColor, convertColor(color, "display-p3", "srgb", "map"));
+  assert.equal(view.snapshot().undo, "Paste");
+  const undo = view.apply(view.request({ kind: "undo" }));
+  assert.equal(undo.reason, undefined);
+  assert.deepEqual(destination.getChildren(destinationPage.id), []);
+  assert.equal(view.snapshot().undo, null);
+  console.log("PASS pinned OpenPencil writer -> port: nested coordinates, image SHA-256 and single-step undo");
+
+  const empty = await buildFigmaClipboardHTML([], new SceneGraph());
+  const before = view.snapshot();
+  const beforeImages = [...destination.images];
+  assert.equal((await paste(empty)).undoGroupId, null);
+  assert.deepEqual(view.snapshot(), before);
+  const [schema] = parseFigKiwiChunks(binary);
+  const extraChunk = new Uint8Array(binary.length + 5);
+  extraChunk.set(binary);
+  extraChunk[binary.length] = 1;
+  const invalids = [
+    [new TextEncoder().encode("foreign JSON"), "MALFORMED_PAYLOAD", controller],
+    [binary.subarray(0, -1), "MALFORMED_PAYLOAD", controller],
+    [extraChunk, "MALFORMED_PAYLOAD", controller],
+    [buildFigKiwi(schema, new Uint8Array([1]), undefined, deflateSync), "MALFORMED_PAYLOAD", controller],
+  ];
+  const bomb = buildFigKiwi(schema, new Uint8Array(1024 * 1024), undefined, deflateSync);
+  const bombHtml = wrapFigmaClipboardHtml({ meta, binary: bomb });
+  const small = new WorkspaceTransferController({ provider, maxBytes: bombHtml.length });
+  try {
+    invalids.push([bomb, "PAYLOAD_TOO_LARGE", small], [binary, "PAYLOAD_TOO_LARGE",
+      new WorkspaceTransferController({ provider, maxBytes: 64 })]);
+    for (const [binary, code, owner] of invalids) {
+      try {
+        await assert.rejects(paste(wrapFigmaClipboardHtml({ meta, binary }), owner), { code });
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual([...destination.images], beforeImages);
+        assert.equal(owner.getHandleStore("destination").stats().liveCount, 0);
+      } finally {
+        if (owner !== controller) owner.dispose();
+      }
+    }
+  } finally {
+    small.dispose();
+  }
+  console.log("PASS empty, malformed, truncated, oversized and overexpanded Kiwi: no document mutation");
+  for (const textDirection of ["LTR", "RTL"]) {
+    const label = destination.createNode("TEXT", destinationPage.id, { text: "Clipboard direction", textDirection });
+    await controller.cut({
+      doc: document(destination, view.snapshot()), pageId: destinationPage.id, selectionIds: [label.id],
+    });
+    assert.equal(destination.getNode(label.id), undefined);
+    const { inserted: [pasted] } = await paste(written.figmaHtml);
+    assert.equal(destination.getNode(pasted.id).textDirection, textDirection);
+    assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+    assert.equal(destination.getNode(pasted.id), undefined);
+  }
+  console.log("PASS cutting and pasting preserves LTR and RTL text direction");
+
+  const cardFill = { type: "SOLID", color: { r: 0.32, g: 0.55, b: 0.68, a: 1 }, visible: true, opacity: 1 };
+  const cardPhoto = Uint8Array.from(Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAABQAAAANCAIAAAAmMtkJAAAA4klEQVR4nGM4ev892YjhwJ23xKO/p8OQuQy7b74mEgF1QhBchGHbtZfEILhOCIIIMmy8/JxIBNcJF2FYc+EpGnJrbPJsbfHpbMOUAupE5jIsP/sYjhwq65xrG+Ca/Xs7giZ2IStAQwyLTj2EINvSGqyaQ6f2wNWgIYa5x++b51ZYFVbh0Rwxsy967gSgSjTEYJJZRqTmuIWTEpdOSVk5LX3tjBlH7gIRmZqzNs6afPA2VLOGX6FWYLFOSKleeLlBVKVRbLVJQi1+zblb5zCoeOSqeedj1WyWXG+R1miV2YxLMwCurfyBwf8E+gAAAABJRU5ErkJggg==", "base64",
+  ));
+  const cardHash = computeImageHash(cardPhoto);
+  const cardDigest = sha256(cardPhoto);
+  fixture.images.set(cardHash, cardPhoto);
+  const component = fixture.createNode("COMPONENT", page.id, {
+    name: "Photo card", x: 12, y: 30, width: 112, height: 100, fills: [cardFill],
+  });
+  fixture.createNode("RECTANGLE", component.id, {
+    name: "Card photo", x: 2, y: 3, width: 100, height: 65,
+    fills: [{ ...fixture.getChildren(nested.id)[0].fills[0], imageHash: cardHash }],
+  });
+  fixture.createNode("TEXT", component.id, {
+    name: "Clipboard proof", x: 3, y: 69, width: 100, height: 24, text: "Clipboard proof",
+  });
+  const holder = fixture.createNode("FRAME", page.id, {
+    name: "Instance holder", x: 155, y: 30, width: 140, height: 120,
+  });
+  const instance = createInstance(fixture, component.id, holder.id, { x: 5, y: 8 });
+  assert.ok(instance);
+  const [, instanceCaption] = fixture.getChildren(instance.id);
+  fixture.updateNode(instanceCaption.id, { text: "Instance proof" });
+  recordInstanceOverride(fixture, instanceCaption.id, ["text"]);
+  const selectionIds = [component.id, holder.id];
+  const instanceHtml = await buildFigmaClipboardHTML([component, holder], fixture);
+  const sourceOptions = { doc: document(fixture, { doc: "source", page: page.id }), pageId: page.id };
+  const cardChildren = [
+    ["RECTANGLE", "Card photo", 2, 3, "", cardDigest, []],
+    ["TEXT", "Clipboard proof", 3, 69, "Clipboard proof", null, []],
+  ];
+  const expectedHolder = ["FRAME", "Instance holder", 155, 30, "", null, [
+    ["INSTANCE", "Photo card", 5, 8, "", null, [
+      cardChildren[0], ["TEXT", "Clipboard proof", 3, 69, "Instance proof", null, []],
+    ]],
+  ]];
+  function checkCard(graph, componentId, holderId) {
+    assert.deepEqual(project(graph, componentId), ["COMPONENT", "Photo card", 12, 30, "", null, cardChildren]);
+    assert.deepEqual(project(graph, holderId), expectedHolder);
+    const [copy] = graph.getChildren(holderId);
+    assert.equal(copy.componentId, componentId);
+    assert.deepEqual(graph.getChildren(copy.id).map(node => instanceLayerSource(graph, node)?.id),
+      graph.getNode(componentId).childIds);
+    assert.equal(getLayerOverride(graph, graph.getChildren(copy.id)[1], "text"), "Instance proof");
+  }
+  async function readFragment(html) {
+    const parsed = await parseFigmaClipboard(html);
+    assert.ok(parsed);
+    const images = new Map();
+    forEachImageReference(parsed.nodes, ({ hash, dataBlob }) => {
+      if (dataBlob !== undefined) images.set(Buffer.from(hash).toString("hex"), parsed.blobs[dataBlob]);
+    });
+    return materializeFigFragment(parsed.nodes, parsed.blobs, { images });
+  }
+
+  await controller.copy({ ...sourceOptions, selectionIds });
+  assert.equal(written.plainText, "Photo card\nCard photo\nClipboard proof\nInstance holder\nPhoto card\nCard photo\nInstance proof");
+  const external = await readFragment(written.figmaHtml);
+  assert.equal(external.rootIds.length, 2);
+  checkCard(external.graph, ...external.rootIds);
+  console.log("PASS port -> pinned OpenPencil reader: component, nested instance, source layers, plain text and image SHA-256", cardDigest);
+
+  const previousUndo = view.snapshot().undo;
+  const instanceResult = await paste(instanceHtml);
+  assert.ok(instanceResult.undoGroupId);
+  const pastedRoots = destination.getChildren(destinationPage.id).map(node => node.id);
+  assert.equal(pastedRoots.length, 2);
+  assert.notEqual(pastedRoots[0], component.id);
+  checkCard(destination, ...pastedRoots);
+  await controller.copy({
+    doc: document(destination, view.snapshot()), pageId: destinationPage.id, selectionIds: pastedRoots,
+  });
+  const copiedAgain = await readFragment(written.figmaHtml);
+  checkCard(copiedAgain.graph, ...copiedAgain.rootIds);
+  assert.equal(view.snapshot().undo, "Paste");
+  assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+  assert.deepEqual(destination.getChildren(destinationPage.id), []);
+  assert.equal(view.snapshot().undo, previousUndo);
+  console.log("PASS pinned OpenPencil writer -> port: remapped instance and layer IDs, image SHA-256, re-copy and one-step undo");
+
+  const writtenBeforeCut = written;
+  await assert.rejects(controller.cut({ ...sourceOptions, selectionIds: [component.id] }), { code: "UNSUPPORTED_FLAVOR" });
+  assert.equal(written, writtenBeforeCut);
+  assert.equal(fixture.getNode(instance.id).componentId, component.id);
+  await controller.copy({ ...sourceOptions, selectionIds: [holder.id] });
+  assert.equal(written.plainText, "Instance holder\nPhoto card\nCard photo\nInstance proof");
+  const separate = await readFragment(written.figmaHtml);
+  assert.equal(separate.rootIds.length, 1);
+  assert.equal(separate.dependencyPageIds.length, 1);
+  const [definition] = separate.graph.getChildren(separate.dependencyPageIds[0]);
+  checkCard(separate.graph, definition.id, separate.rootIds[0]);
+
+  await paste(await buildFigmaClipboardHTML([holder], fixture));
+  assert.equal(destination.getPages().length, 1);
+  const [visiblePage, dependencyPage] = destination.getPages(true);
+  assert.equal(dependencyPage.internalOnly, true);
+  checkCard(destination, destination.getChildren(dependencyPage.id)[0].id, destination.getChildren(visiblePage.id)[0].id);
+  assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+  assert.deepEqual(destination.getPages(true).map(node => node.id), [destinationPage.id]);
+  assert.deepEqual(destination.getChildren(destinationPage.id), []);
+  console.log("PASS instance-only selection carries its definition on a hidden page and undoes both together");
+
+  const parsedInstance = await parseFigmaClipboard(instanceHtml);
+  const beforeInvalid = view.snapshot(), imagesBeforeInvalid = [...destination.images];
+  for (const [mutate, code] of [
+    [change => { delete change.symbolData; }, "MALFORMED_PAYLOAD"],
+    [change => { change.symbolData.symbolID = { sessionID: 0, localID: 99999 }; }, "MALFORMED_PAYLOAD"],
+    [change => { change.symbolData.uniformScaleFactor = 2; }, "UNSUPPORTED_FLAVOR"],
+  ]) {
+    const nodes = structuredClone(parsedInstance.nodes);
+    mutate(nodes.find(node => node.type === "INSTANCE"));
+    await assert.rejects(paste(encodeFigmaClipboard(nodes, parsedInstance.blobs, 1)), { code });
+    assert.deepEqual(view.snapshot(), beforeInvalid);
+    assert.deepEqual([...destination.images], imagesBeforeInvalid);
+    assert.deepEqual(destination.getPages(true).map(node => node.id), [destinationPage.id]);
+    assert.equal(controller.getHandleStore("destination").stats().liveCount, 0);
+  }
+  console.log("PASS missing, dangling and unsupported instance payloads leave graph, assets and undo unchanged");
+
+  const { data } = await figFormat.writeDocument(fixture);
+  const { graph: reopened } = await openArchive(data);
+  const [reopenedPage] = reopened.getPages();
+  const reopenedComponent = reopened.getChildren(reopenedPage.id).find(node => node.type === "COMPONENT");
+  const reopenedHolder = reopened.getChildren(reopenedPage.id).find(node => node.name === holder.name);
+  assert.ok(reopenedComponent.pluginData.some(entry => entry.pluginId === OPEN_PENCIL_PLUGIN_ID &&
+    entry.key === "layoutDirection" && entry.value === "AUTO"));
+  const reopenedOptions = {
+    doc: document(reopened, { doc: "reopened", page: reopenedPage.id }), pageId: reopenedPage.id,
+  };
+  for (const selectionIds of [[reopenedComponent.id, reopenedHolder.id], [reopenedHolder.id]]) {
+    await controller.copy({ ...reopenedOptions, selectionIds });
+    const { graph, rootIds, dependencyPageIds } = await readFragment(written.figmaHtml);
+    const [definitionId, holderId] = dependencyPageIds.length
+      ? [graph.getChildren(dependencyPageIds[0])[0].id, rootIds[0]] : rootIds;
+    checkCard(graph, definitionId, holderId);
+  }
+  console.log("PASS reopened FIG components and hidden definitions copy with saved default metadata");
+
+  const extraInstances = 128;
+  for (let i = 0; i < extraInstances; i++)
+    assert.ok(createInstance(fixture, component.id, holder.id, { x: 5, y: 8 }));
+  await controller.copy({ ...sourceOptions, selectionIds: [holder.id] });
+  const sharedBinary = decodeFigmaHtmlPayload(written.figmaHtml).binary;
+  const [sharedSchema, sharedData] = parseFigKiwiChunks(sharedBinary);
+  const maxBytes = Math.max(written.figmaHtml.length,
+    inflateSync(sharedSchema).length + decompressFigKiwiData(sharedData).length) + 64;
+  const shared = new WorkspaceTransferController({ provider, maxBytes });
+  const cutSession = bindDocument("shared-photos", fixture);
+  const cutView = cutSession.attach("canvas");
+  const cutOptions = () => ({
+    doc: figTransferDocument({
+      graph: fixture, state: cutView.snapshot(), view: cutView,
+      handleStore: shared.getHandleStore("shared-photos"),
+    }),
+    pageId: page.id, selectionIds: [holder.id],
+  });
+  try {
+    const cutNodes = cutOptions().doc.nodes.filter(node => fixture.isWithin(node.id, holder.id));
+    assert.throws(() => encodeTransferDocument({ nodes: cutNodes }, { maxBytes }), { code: "PAYLOAD_TOO_LARGE" });
+    await shared.copy(cutOptions());
+    assert.ok(written.figmaHtml.length <= maxBytes);
+    const normalWrite = provider.writeTransfer;
+    provider.writeTransfer = async data => {
+      await normalWrite(data);
+      fixture.updateNode(holder.id, { name: "Changed during write" });
+    };
+    try {
+      await assert.rejects(shared.cut(cutOptions()), { code: "CANCELLED" });
+      assert.equal(fixture.getNode(holder.id).name, "Changed during write");
+    } finally {
+      provider.writeTransfer = normalWrite;
+      fixture.updateNode(holder.id, { name: "Instance holder" });
+    }
+    assert.ok((await shared.cut(cutOptions())).undoGroupId);
+    assert.equal(fixture.getNode(holder.id), undefined);
+    assert.equal(cutView.apply(cutView.request({ kind: "undo" })).reason, undefined);
+    assert.equal(fixture.getChildren(holder.id).length, extraInstances + 1);
+    console.log("PASS shared-image Kiwi Cut fits the Copy budget, cancels stale writes and undoes in one step");
+
+    fixture.updateNode(holder.id, { name: "Compressible".repeat(maxBytes) });
+    await controller.copy({ ...sourceOptions, selectionIds: [holder.id] });
+    const overexpanded = written;
+    assert.ok(overexpanded.figmaHtml.length <= maxBytes);
+    await assert.rejects(paste(overexpanded.figmaHtml, shared), { code: "PAYLOAD_TOO_LARGE" });
+    const beforeOversize = cutView.snapshot();
+    for (const action of ["cut", "copy"]) {
+      await assert.rejects(shared[action](cutOptions()), { code: "PAYLOAD_TOO_LARGE" });
+      assert.equal(written, overexpanded);
+      assert.deepEqual(cutView.snapshot(), beforeOversize);
+      assert.equal(fixture.getChildren(holder.id).length, extraInstances + 1);
+    }
+    console.log("PASS overexpanded Kiwi is rejected by Copy, Cut and Paste without changing clipboard or source");
+  } finally {
+    shared.dispose();
+    cutSession.close();
+  }
+} finally {
+  controller.dispose();
+  session.close();
+}
+
+{
+  const graph = new SceneGraph();
+  const [page] = graph.getPages();
+  const oversized = Uint8Array.from(Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAEAEAAAABCAAAAACUiF+eAAAAGklEQVR4nO3BAQ0AAADCoPdPbQ8HFAAAAPBvEAIAAXV6XuIAAAAASUVORK5CYII=", "base64",
+  ));
+  const original = { type: "IMAGE", imageHash: computeImageHash(oversized), imageScaleMode: "FILL",
+    color, opacity: 1, visible: true };
+  const solid = { type: "SOLID", color, opacity: 1, visible: true };
+  graph.createNode("RECTANGLE", page.id, {
+    width: 80, height: 60, fills: [solid, { ...original, visible: false }, original],
+  });
+  graph.images.set(original.imageHash, oversized);
+  const initial = await figFormat.writeDocument(graph);
+  const archive = await openArchive(initial.data);
+  const node = archive.graph.getChildren(archive.graph.getPages()[0].id)[0];
+  const session = bindDocument("media", archive.graph);
+  const view = session.attach("canvas");
+  const controller = new WorkspaceTransferController({ maxBytes: 256 });
+  const store = controller.getHandleStore("media");
+  const nodeId = node.id;
+  const doc = hooks => figTransferDocument({
+    graph: archive.graph, view, state: view.snapshot(), handleStore: store, ...hooks,
+  });
+  const replacement = Uint8Array.from(Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64",
+  ));
+  const mimeType = "image/png", crop = { x: 0.25, y: 0.125, width: 0.75, height: 0.5 };
+  const matrix = { m00: 0.75, m01: 0, m02: 0.25, m10: 0, m11: 0.5, m12: 0.125 };
+  const readFills = () => archive.graph.getNode(nodeId).fills;
+  const originalFills = structuredClone(readFills());
+  const fill = () => readFills()[2];
+  const edit = (kind, fields) => assert.equal(view.apply(view.request({ kind, ...fields })).reason, undefined);
+  const replace = (options = {}, hooks) =>
+    controller.replaceImageAsset({ doc: doc(hooks), nodeId, bytes: replacement, mimeType, ...options });
+  try {
+    edit("select", { ids: [nodeId] });
+    const before = view.snapshot();
+    const imagesBefore = [...archive.graph.images];
+    assert.throws(() => controller.applyImageCrop({ doc: doc(), nodeId, crop: { ...crop, width: 1 } }),
+      { code: "MALFORMED_PAYLOAD" });
+    for (const [options, code] of [[{ bytes: new Uint8Array() }, "MALFORMED_PAYLOAD"],
+      [{ bytes: new Uint8Array(257) }, "PAYLOAD_TOO_LARGE"], [{ bytes: oversized }, "UNSUPPORTED_FLAVOR"],
+      [{ mimeType: "image/svg+xml" }, "UNSUPPORTED_FLAVOR"], [{ mimeType: "image/gif" }, "UNSUPPORTED_FLAVOR"],
+      [{ signal: AbortSignal.abort() }, "CANCELLED"]]) {
+      await assert.rejects(replace(options), { code });
+    }
+    const refusal = Error("Cannot render media");
+    await assert.rejects(replace({}, { validateRaster: async () => { throw refusal; } }), refusal);
+    await assert.rejects(replace({}, { validatePage: () => { throw refusal; } }), refusal);
+    const abort = new AbortController();
+    await assert.rejects(replace({ signal: abort.signal }, {
+      decodeImage: async () => abort.abort(),
+    }), { code: "CANCELLED" });
+    assert.deepEqual(view.snapshot(), before);
+    assert.deepEqual(readFills(), originalFills);
+    assert.deepEqual([...archive.graph.images], imagesBefore);
+    assert.equal(store.stats().totalBytes, 0);
+
+    const cropOptions = { doc: doc(), nodeId, crop };
+    assert.ok(await controller.applyImageCrop(cropOptions));
+    assert.equal(view.snapshot().undo, "Crop image");
+    assert.equal(view.snapshot().revision, before.revision + 1);
+    assert.deepEqual(view.snapshot().selection, before.selection);
+    assert.deepEqual(readFills(), [
+      ...originalFills.slice(0, 2), { ...originalFills[2], imageScaleMode: "CROP", imageTransform: matrix },
+    ], "Crop must skip the hidden image fill");
+    edit("undo");
+    assert.deepEqual(readFills(), originalFills);
+    edit("redo");
+    assert.deepEqual(fill().imageTransform, matrix);
+
+    const cropped = structuredClone(fill());
+    const { handleId, undoGroupId } = await replace();
+    const nextHash = computeImageHash(replacement);
+    assert.ok(undoGroupId);
+    assert.equal(view.snapshot().undo, "Replace image");
+    assert.deepEqual(readFills(), [
+      ...originalFills.slice(0, 2), { ...cropped, imageHash: nextHash },
+    ], "Replacement must skip the hidden image fill");
+    assert.throws(() => store.read(handleId), { code: "HANDLE_RELEASED" });
+    assert.deepEqual(archive.graph.images.get(nextHash), replacement);
+    edit("undo");
+    assert.deepEqual(fill(), cropped);
+    edit("redo");
+    assert.deepEqual(fill(), { ...cropped, imageHash: nextHash });
+    const saved = await archive.save();
+    const reopened = await openArchive(saved.data);
+    const restored = reopened.graph.getChildren(reopened.graph.getPages()[0].id)[0].fills[2];
+    assert.equal(restored.imageHash, nextHash);
+    assert.equal(restored.imageScaleMode, "CROP");
+    assert.deepEqual(restored.imageTransform, matrix);
+    assert.deepEqual(reopened.graph.images.get(nextHash), replacement);
+    await replace({ resetCrop: true });
+    assert.equal(fill().imageScaleMode, "FILL");
+    assert.equal(fill().imageTransform, undefined);
+    edit("undo");
+    assert.deepEqual(fill(), { ...cropped, imageHash: nextHash });
+    console.log("PASS FIG media: crop a 4097px embedded image; reject importing it; one-step undo/redo and FIG reopen");
+    console.log("PASS FIG media: crop and replacement skip a hidden first image fill");
+  } finally {
+    controller.dispose();
+    session.close();
+  }
+}
