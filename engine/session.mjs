@@ -2030,10 +2030,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return active() ? readDocumentState(() => tokenStylesheet(graph, options)) : refuse("detached");
       },
       // The layer itself, or the closest one around it that can be selected.
-      selectable(id) {
+      selectable(id, page = view.page) {
         if (!active() || specWork) return;
         const seen = new Set();
-        while (id && !seen.has(id) && !selectable(view.page, id)) {
+        while (id && !seen.has(id) && !selectable(page, id)) {
           seen.add(id);
           id = graph.getNode(id)?.parentId;
         }

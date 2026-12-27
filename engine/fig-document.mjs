@@ -1,6 +1,8 @@
 import { pathTextSelectionQuads } from "../node_modules/@open-pencil/core/dist/text/path/caret.js";
 import { fontVerticalMetricsSync, shapedAdvancesSync } from "../node_modules/@open-pencil/core/dist/text/font/glyphs.js";
 import { alignedInk, measureInk } from "./text-ink.mjs";
+import { stageTargets } from "../node_modules/@open-pencil/core/dist/canvas/issues/layout.js";
+import { TextMatchStage } from "../node_modules/@open-pencil/core/dist/canvas/text-matches/stage.js";
 import { pathTextEditChanges } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { renderShaderEffectInput } from "../node_modules/@open-pencil/core/dist/editor/shaders/input.js";
 import { variantPropertyValues } from "../node_modules/@open-pencil/core/dist/editor/components/variants/saved.js";
@@ -2529,6 +2531,34 @@ async function samplePresentation(state, { slideIndex, time, buildClock, viewpor
     ...(sample.build && { buildClock: { clicks: sample.build.clicks, time: sample.build.time } }) };
 }
 
+function validateFindTarget(pageId, { match, size, zoom }) {
+  if (!(size?.width > 0 && size.height > 0 && Number.isFinite(size.width + size.height)) ||
+      !(zoom >= 0.02 && zoom <= 256)) throw Error("Invalid canvas size");
+  const { nodeId, field, start, end, text } = match;
+  const node = graph.getNode(nodeId);
+  if (nodeId === pageId || graph.pageOf(nodeId) !== pageId ||
+      graph.closest(nodeId, layer => !layer.visible || layer.internalOnly) ||
+      view.selectable(nodeId, pageId) !== nodeId) throw Error("unknown-layer");
+  const source = field === "name" ? node.name : field === "text" && node.type === "TEXT" ? node.text : null;
+  if (source === null || source !== text || !Number.isInteger(start) || !Number.isInteger(end) ||
+      start < 0 || start >= end || end > source.length)
+    throw Error("stale");
+  return { node, size, maxZoom: Math.max(1, zoom) };
+}
+
+async function findMark(node, match) {
+  if (match.field !== "text") return null;
+  const geometry = createSceneGeometry(graph);
+  const placement = stageTargets(graph, node, match.pageId, geometry);
+  if (!placement) return null;
+  const rects = await withHeadlessExport(async renderer => {
+    await renderer.prepareForExport(graph, match.pageId, [node.id]);
+    return new TextMatchStage().rectsOf(renderer, node, match);
+  });
+  const [a, c, tx, b, d, ty] = geometry.worldMatrix(node);
+  return { nodeId: node.id, axes: [a, b, c, d, tx, ty], rects, clip: placement.clip };
+}
+
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
   if (message.op === "scrubMotion" || message.op === "samplePresentation") {
     const presenting = message.op === "samplePresentation";
@@ -2585,6 +2615,11 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "find") {
+    const result = view.find(message.options);
+    if (result.reason) throw Error(result.reason);
+    return result.matches.map(match => ({ ...match, pageName: graph.getNode(match.pageId).name }));
+  }
   if (message.op === "draftCanvasGap") return draftCanvasGap(current, message, rasterizer);
   if (message.op === "browseVariable") {
     if (message.id !== null && !documentVariableCatalog(graph).some(variable => variable.id === message.id))
@@ -2685,18 +2720,36 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     if (result.reason) throw Error(result.reason);
     return projection();
   }
-  if (message.op === "previousPage" || message.op === "nextPage") {
+  if (message.op === "previousPage" || message.op === "nextPage" || message.op === "revealFind") {
     const pages = graph.getPages();
     const index = pages.findIndex(page => page.id === current.page);
-    const target = pages[index + (message.op === "nextPage" ? 1 : -1)];
+    const finding = message.op === "revealFind";
+    const target = finding ? pages.find(page => page.id === message.match?.pageId)
+      : pages[index + (message.op === "nextPage" ? 1 : -1)];
+    if (finding && !target) throw Error("unknown-page");
     if (!target) return projection();
     // Prepare the destination before giving up the current selection and camera.
     archive?.load(target.id);
     if (!supported(target)) throw new UnsupportedPage();
-    await drawPageFrames(target.id, rasterizer, { onProgress });
-    const prepared = await render(graph.getChildren(target.id));
-    visit(view, target.id);
-    return projection(chapter, prepared);
+    const reveal = finding && validateFindTarget(target.id, message);
+    let prepared;
+    if (target.id !== current.page) {
+      await drawPageFrames(target.id, rasterizer, { onProgress });
+      prepared = await render(graph.getChildren(target.id));
+    }
+    const mark = finding && await findMark(reveal.node, message.match);
+    if (target.id !== current.page) visit(view, target.id);
+    if (finding) {
+      const { node, size, maxZoom } = reveal;
+      const selection = view.apply(view.request({ kind: "select", ids: [node.id] }));
+      if (selection.reason) throw Error(selection.reason);
+      const bounds = getAxisAlignedWorldBounds(node, graph);
+      const { zoom, panX, panY } = fitViewport(bounds, size, SELECTION_INSETS, maxZoom);
+      setCamera(view, { x: (size.width / 2 - panX) / zoom, y: (size.height / 2 - panY) / zoom, zoom });
+    }
+    const state = await projection(chapter, prepared);
+    if (mark) state.findMark = mark;
+    return state;
   }
   if (message.op === "splitRight" || message.op === "splitDown") {
     if (tree && leaves(tree).length >= 4) throw Error("Four views already open");

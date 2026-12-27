@@ -623,6 +623,7 @@ if __name__ == "__main__":
     mode.add_argument("--motion", action="store_true", help="check web workspace motion scrubbing")
     mode.add_argument("--motion-negative-control", action="store_true", help="run the frozen-clock motion control")
     mode.add_argument("--help-menu", action="store_true", help="run only Help and menu keyboard tests on Chromium and WebKit")
+    mode.add_argument("--find", action="store_true", help="check workspace Find on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
@@ -663,6 +664,15 @@ if __name__ == "__main__":
               automation=automation)
         if out:
             print(dist)
+        elif options.find:
+            capture = work / "find"
+            capture.mkdir()
+            subprocess.run([bun, "-e", (ROOT / "tools/file/find-fixture.mjs").read_text(),
+                            str(capture / "find.fig")], cwd=SOURCE, check=True)
+            subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture, "--find"],
+                           check=True)
+            if "PENCIL_FIND_PNG" in os.environ:
+                shutil.copyfile(capture / "chromium-find.png", os.environ["PENCIL_FIND_PNG"])
         elif options.motion or options.motion_negative_control:
             capture = work / "motion"
             capture.mkdir()

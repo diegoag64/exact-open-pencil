@@ -149,6 +149,19 @@ test("Find returns ordered Core matches without editing or moving the view", () 
     equal(reader.find(invalid).reason, "invalid");
   }
   equal([editor.snapshot(), reader.snapshot(), session.log()], before);
+  const { pageId, nodeId } = found.matches[0];
+  equal(reader.selectable(nodeId) ?? null, null);
+  equal(reader.selectable(nodeId, pageId), nodeId);
+  send(reader, { kind: "page", id: pageId });
+  send(reader, select(nodeId));
+  const camera = { x: 100, y: 50, zoom: 1.25 };
+  send(reader, { kind: "camera", ...camera });
+  const navigated = reader.snapshot();
+  equal([navigated.page, navigated.selection, navigated.camera], [pageId, [nodeId], camera]);
+  equal([navigated.revision, navigated.dirty, navigated.undo, navigated.redo],
+    [snapshot.revision, snapshot.dirty, snapshot.undo, snapshot.redo]);
+  equal(editor.snapshot().selection, before[0].selection);
+  reject(reader, create, "forbidden");
   reader.detach();
   equal(reader.find(query).reason, "detached");
   session.close();
