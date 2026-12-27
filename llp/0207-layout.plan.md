@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/taffy/release.json`, `packages/core/src/layout`, `packages/scene-graph/src/constraints.ts`, `packages/core/tests/layout`, `tests/e2e/editor/auto-layout`
 **Related:** LLP 0204, LLP 0206
-**Governs:** `engine/layout.mjs`, `engine/fig-document.mjs`, `tools/layout.py`, `tools/layout`
+**Governs:** `engine/layout.mjs`, `engine/fig-document.mjs`, `engine/fig-grid.mjs`, `tools/layout.py`, `tools/layout`
 
 ## Properties
 
@@ -21,7 +21,25 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 4. Route the existing layout intents through the `.fig` worker. On a synthetic FIG, a gap edit and a Hug height edit match Core's settled frame and child projections and returned rasters through undo and redo.
 
-**Next:** Wire a single flex gap control in the workspace inspector to commit one layout intent, then check the changed canvas and undo/redo through the workspace. Still open in Step 2: nested layers (including Fill sizing), paired padding, wrap and counter-axis gap, grid tracks, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts.
+5. Wire one flex gap control in the web workspace inspector. The Chromium probe checks one layout intent, a canvas repaint matching Core's child spacing, restoration through workspace Undo and Redo, and selection when a canvas click commits a focused gap edit.
+
+6. Verify a workspace inspector gap edit across FIG save and reopen. Pinned Core reads the downloaded copy and matches the edited gap and boxes. A fresh Chromium context reopens that copy with the edited gap and canvas spacing, clean and without history.
+
+7. Wire one padding control (`paddingTop`) in the web workspace inspector. The Chromium probe checks one layout intent, a canvas repaint matching Core's top padding and child spacing, Escape cancel and invalid-value guards, restoration through workspace Undo and Redo (including Undo from a focused edit), and selection when a canvas click commits a focused padding edit.
+
+8. Wire the remaining individual padding controls (`paddingRight`, `paddingBottom`, `paddingLeft`) in the web workspace inspector. Compare the Hug frame and child positions with Core after each edit, Undo and Redo.
+
+9. Wire paired Horizontal and Vertical padding in the web workspace inspector. Symmetric frames show paired fields unless Individual padding is enabled; asymmetric frames show the four sides. Each paired edit updates both sides in one layout intent and one undo step. The Chromium probe compares the Hug frame and child pixel boxes with Core through each edit, Undo and Redo.
+
+10. Wire the flex alignment grid and Auto gap in the web workspace inspector to the existing two-axis layout intent. Map the grid to the horizontal or vertical flow and offer Auto only without wrapping. Compare the fixed frame and child pixel boxes with Core through alignment edits, Undo and Redo.
+
+11. Wire width and height Hug/Fixed controls in the web workspace inspector for a single top-level auto-layout frame, component, component set or instance. Use the existing sizing intents. Compare frame and child pixel boxes with Core through both axis changes, Undo and Redo.
+
+12. Wire grid column and row gaps in the web workspace inspector for a single top-level grid container. Use the existing grid gap intents, with one Undo step per axis edit. Compare canvas pixels through both edits, Undo and Redo after setting grid mode through the existing worker intent.
+
+13. Preserve grid mode, track sizing, gaps and child placement in the standard FIG fields on Save Copy and full writes. Reopen the downloaded bytes without a mode edit, and compare the clean workspace with the settled Core layout.
+
+**Next:** Re-run the standard Step 13 command with the pinned FIG bundle's effect-binding rewrite enabled. Once that check passes, expose grid creation through inspector layout-mode controls. Still open in Step 2: nested layers (including Fill sizing), wrap and counter-axis gap, grid track controls, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts.
 
 ## Verification
 
@@ -29,4 +47,10 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 ## Proof
 
-[Step 1 evidence](../evidence/0207.md) records the pinned checks, failing baseline, negative controls and visual. [Step 2 transaction evidence](../evidence/0207.md#step-2-layout-transaction-and-undo) covers the session intent and undo. [Alignment and sizing evidence](../evidence/0207.md#alignment-and-sizing-transactions) adds direct Core comparisons for flex and grid and checks for stable reflow after undo and redo. [Step 4 evidence](../evidence/0207.md#step-4-fig-worker-routing) covers the worker boundary. The full Step 3 property remains unmeasured.
+[Step 13 evidence](../evidence/0207.md#step-13-grid-fig-save-and-reopen) records the Chromium checks and the local build blocker.
+
+[Step 12 evidence](../evidence/0207.md#step-12-workspace-grid-gaps) covers the web workspace grid gap controls, repaint and history.
+
+[Step 11 evidence](../evidence/0207.md#step-11-workspace-width-and-height-sizing) covers the web workspace sizing controls, repaint and history.
+
+[Step 1 evidence](../evidence/0207.md) records the pinned checks, failing baseline, negative controls and visual. [Step 2 transaction evidence](../evidence/0207.md#step-2-layout-transaction-and-undo) covers the session intent and undo. [Alignment and sizing evidence](../evidence/0207.md#alignment-and-sizing-transactions) adds direct Core comparisons for flex and grid and checks for stable reflow after undo and redo. [Step 4 evidence](../evidence/0207.md#step-4-fig-worker-routing) covers the worker boundary. [Step 5 evidence](../evidence/0207.md#step-5-workspace-flex-gap) covers the web workspace gap control, repaint and history. [Step 6 evidence](../evidence/0207.md#step-6-workspace-fig-save-and-reopen) covers the downloaded copy and the fresh reopen. [Step 7 evidence](../evidence/0207.md#step-7-workspace-top-padding) covers the web workspace top padding control, repaint and history. [Step 8 evidence](../evidence/0207.md#step-8-workspace-right-bottom-and-left-padding) covers the other individual padding controls and their reflow and history. [Step 9 evidence](../evidence/0207.md#step-9-workspace-paired-padding) covers paired padding, the individual toggle and history. [Step 10 evidence](../evidence/0207.md#step-10-workspace-flex-alignment) covers flex alignment, Auto gap, repaint and history. The full Step 3 property remains unmeasured.

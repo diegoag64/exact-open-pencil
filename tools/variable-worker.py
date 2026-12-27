@@ -1,0 +1,60 @@
+"""Compare variable and style text reflow in the FIG worker with pinned Core."""
+import argparse
+from pathlib import Path
+from shutil import copytree
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
+from run import LEDGER, ROOT, SOURCE, WORK, runtime
+from file import bundle
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write-visual", type=Path, metavar="PNG")
+    control = parser.add_mutually_exclusive_group()
+    control.add_argument("--negative-control", action="store_true", help="keep the saved boxes instead of measuring")
+    control.add_argument("--base-admission", action="store_true", help="admit variable/style intents without installing the measurer")
+    control.add_argument("--modes", action="store_true", help="check selected-layer modes, raster and FIG round trip")
+    args = parser.parse_args()
+    bun = runtime()
+    print("OpenPencil", LEDGER["source"], "· Bun", LEDGER["bun"], flush=True)
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        work = Path(tmp)
+        if args.base_admission or args.negative_control:
+            from unittest.mock import patch
+
+            def copy_engine(source, destination):
+                copytree(source, destination)
+                module = destination / "fig-document.mjs"
+                script = module.read_text()
+                if args.base_admission:
+                    anchor = "await applyVariables(request)"
+                    replacement = "view.apply(request)"
+                else:
+                    anchor = "const size = renderer.measureTextNode(node, width);"
+                    replacement = "const size = { width: node.width, height: node.height };"
+                if script.count(anchor) != 1:
+                    raise ValueError("Missing measurement control target")
+                module.write_text(script.replace(anchor, replacement))
+
+            with patch("file.shutil.copytree", side_effect=copy_engine):
+                bundle(work, work / "assets", False, "fig-worker.mjs", "worker.js")
+        else:
+            bundle(work, work / "assets", False, "fig-worker.mjs", "worker.js")
+        scripts = ROOT / "tools/session"
+        reference = "mode-fixture.mjs" if args.modes else "worker-reference.mjs"
+        probe = "mode-worker.mjs" if args.modes else "variable-worker.mjs"
+        subprocess.run([bun, "-e", (scripts / reference).read_text(), str(work)], cwd=SOURCE, check=True)
+        command = ["node", scripts / probe, SOURCE, work]
+        if args.write_visual:
+            command.extend(["--write-visual", args.write_visual.resolve()])
+        if args.base_admission:
+            command.append("--base-admission")
+        subprocess.run(command, check=True)
+
+
+if __name__ == "__main__":
+    main()
