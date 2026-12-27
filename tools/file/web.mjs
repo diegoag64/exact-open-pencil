@@ -20330,9 +20330,11 @@ async function labelCarets(browser, engine) {
 async function zoomTurnedLabel(canvas, tab) {
   await canvas.evaluate(c => {
     const { e, f } = c.getContext("2d").getTransform(), box = c.getBoundingClientRect();
-    for (let i = 0; i < 10; i++)
+    // A pinch on every platform. Whole deltas are mouse notches on Linux,
+    // and so is any nonzero wheelDelta on WebKitGTK.
+    for (let i = 0; i < 100; i++)
       c.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true,
-        deltaY: -5, clientX: Math.round(box.left + e + 120), clientY: Math.round(box.top + f + 170) }));
+        deltaY: -0.5, clientX: Math.round(box.left + e + 120), clientY: Math.round(box.top + f + 170) }));
   });
   await tab.waitForFunction(c => Math.abs(c.getContext("2d").getTransform().a - 2) < 0.00001, await canvas.elementHandle());
 }
