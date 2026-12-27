@@ -1,6 +1,7 @@
 // Framework-neutral vector network and path editing controller (LLP 0208).
 // Wraps @open-pencil/core editor vector/pen/pencil/line-end actions and ports
 // the stroke endpoint inspection, editing and swapping rules out of Vue.
+import { getNodeEditCapability } from "@open-pencil/core";
 import { canMakeBooleanSourceNode, flattenNodesToVectorProps } from "@open-pencil/core/canvas";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { extractExportGraph, svgFormat } from "@open-pencil/core/io";
@@ -56,7 +57,7 @@ export function vectorArtworkChildren(graph, node) {
   if (!node || !["FRAME", "GROUP"].includes(node.type) || node.internalOnly || node.isMask ||
       node.layoutMode !== "NONE" || isTransformed(node)) return null;
   const children = graph.getChildren(node.id);
-  return children.length && children.every(child => ["GROUP", "VECTOR", "TEXT"].includes(child.type))
+  return children.length && children.every(child => ["GROUP", "VECTOR", "TEXT", "BOOLEAN_OPERATION"].includes(child.type))
     ? children : null;
 }
 
@@ -647,6 +648,39 @@ export function createVectorController(editor) {
     return true;
   }
 
+  function inspectOpenPath(id) {
+    const node = editor.graph.getNode(id);
+    const network = node?.type === "VECTOR" && node.vectorNetwork;
+    if (!network?.segments.length || network.regions.length || !getNodeEditCapability(editor.graph, id).editable)
+      return null;
+    const runs = strokeRuns(network.segments);
+    if (runs.length !== 1 || runs[0].closed || network.segments.length !== network.vertices.length - 1)
+      return null;
+    const world = getWorldMatrix(node, editor.graph);
+    if (!Matrix.invert(world)) return null;
+    const { vertices, segments } = transformVectorNetwork(world, network);
+    const ends = openPathEnds(network, node.strokeCap);
+    if (ends.length !== 2) return null;
+    const endpoints = ends.map(({ segment, side }) => {
+      const index = segments[segment][side];
+      const { x, y } = vertices[index];
+      return { index, x, y };
+    });
+    return { id, endpoints, vertices: vertices.map(({ x, y }) => ({ x, y })), segments };
+  }
+
+  function closeOpenPath(id, endpoint, tangent) {
+    const path = inspectOpenPath(id);
+    if (!path?.endpoints.some(end => end.index === endpoint)) return false;
+    editor.penResumeFromEndpoint(id, endpoint);
+    if (editor.state.penState?.resumingNodeId !== id) return false;
+    editor.penPushHistory();
+    editor.penSetPendingClose(true);
+    if (tangent) editor.penSetDragTangent(tangent.dx, tangent.dy);
+    editor.penCommit(true);
+    return true;
+  }
+
   function reverseOpenPath(nodeId) {
     const es = editor.getNodeEditState();
     if (es && es.nodeId === nodeId) commitNodeEditPreservingPaints(es);
@@ -870,6 +904,8 @@ export function createVectorController(editor) {
     setVertexCornerRadius,
     setRegionFills,
     setRegions,
+    inspectOpenPath,
+    closeOpenPath,
     reverseOpenPath,
 
     // Stroke endpoints & swapping

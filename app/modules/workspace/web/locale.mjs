@@ -441,6 +441,21 @@ export const iconLabels = {
   "zh-CN": ["插入图标", "搜索图标", "未找到图标。", "无法加载图标。", "无法插入图标。"],
 };
 
+export const photoLabels = {
+  "en": ["Insert photo", "Service", "API key", "Search photos", "Enter an API key to search this service.", "No photos found.", "Photos could not be loaded.", "Searching photos…", "Downloading photo…", "The photo could not be inserted."],
+  "ar": ["إدراج صورة", "الخدمة", "مفتاح API", "البحث عن صور", "أدخل مفتاح API للبحث في هذه الخدمة.", "لم يتم العثور على صور.", "تعذّر تحميل الصور.", "جارٍ البحث عن صور…", "جارٍ تنزيل الصورة…", "تعذّر إدراج الصورة."],
+  "de": ["Foto einfügen", "Dienst", "API-Schlüssel", "Fotos suchen", "Gib einen API-Schlüssel ein, um diesen Dienst zu durchsuchen.", "Keine Fotos gefunden.", "Fotos konnten nicht geladen werden.", "Fotos werden gesucht…", "Foto wird heruntergeladen…", "Das Foto konnte nicht eingefügt werden."],
+  "es": ["Insertar foto", "Servicio", "Clave de API", "Buscar fotos", "Introduce una clave de API para buscar en este servicio.", "No se encontraron fotos.", "No se pudieron cargar las fotos.", "Buscando fotos…", "Descargando foto…", "No se pudo insertar la foto."],
+  "fr": ["Insérer une photo", "Service", "Clé API", "Rechercher des photos", "Saisissez une clé API pour rechercher sur ce service.", "Aucune photo trouvée.", "Impossible de charger les photos.", "Recherche de photos…", "Téléchargement de la photo…", "Impossible d’insérer la photo."],
+  "it": ["Inserisci foto", "Servizio", "Chiave API", "Cerca foto", "Inserisci una chiave API per cercare in questo servizio.", "Nessuna foto trovata.", "Impossibile caricare le foto.", "Ricerca di foto…", "Download della foto…", "Impossibile inserire la foto."],
+  "ja": ["写真を挿入", "サービス", "API キー", "写真を検索", "このサービスで検索するには API キーを入力してください。", "写真が見つかりません。", "写真を読み込めませんでした。", "写真を検索中…", "写真をダウンロード中…", "写真を挿入できませんでした。"],
+  "ko": ["사진 삽입", "서비스", "API 키", "사진 검색", "이 서비스에서 검색하려면 API 키를 입력하세요.", "사진을 찾을 수 없습니다.", "사진을 불러올 수 없습니다.", "사진 검색 중…", "사진 다운로드 중…", "사진을 삽입할 수 없습니다."],
+  "pl": ["Wstaw zdjęcie", "Usługa", "Klucz API", "Szukaj zdjęć", "Wpisz klucz API, aby wyszukać zdjęcia w tej usłudze.", "Nie znaleziono zdjęć.", "Nie udało się wczytać zdjęć.", "Wyszukiwanie zdjęć…", "Pobieranie zdjęcia…", "Nie udało się wstawić zdjęcia."],
+  "pt-BR": ["Inserir foto", "Serviço", "Chave de API", "Buscar fotos", "Insira uma chave de API para buscar neste serviço.", "Nenhuma foto encontrada.", "Não foi possível carregar as fotos.", "Buscando fotos…", "Baixando foto…", "Não foi possível inserir a foto."],
+  "ru": ["Вставить фото", "Сервис", "Ключ API", "Поиск фотографий", "Введите ключ API для поиска в этом сервисе.", "Фотографии не найдены.", "Не удалось загрузить фотографии.", "Поиск фотографий…", "Загрузка фотографии…", "Не удалось вставить фотографию."],
+  "zh-CN": ["插入照片", "服务", "API 密钥", "搜索照片", "输入 API 密钥以在此服务中搜索。", "未找到照片。", "无法加载照片。", "正在搜索照片…", "正在下载照片…", "无法插入照片。"],
+};
+
 export const imageReplacementLabels = {
   "en": ["Replace image", "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."],
   "ar": ["استبدال الصورة", "تعذّر استبدال الصورة. اختر صورة PNG أو JPEG أو WebP صالحة."],
@@ -1696,18 +1711,18 @@ export const motionScrubLabels = {
 };
 
 export const presentationLabels = {
-  en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause"],
-  ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت"],
-  de: ["Präsentieren", "Präsentation schließen", "Vorherige Folie", "Nächste Folie", "Folie", "Zeit (s)", "Abspielen", "Pausieren"],
-  es: ["Presentar", "Cerrar presentación", "Diapositiva anterior", "Diapositiva siguiente", "Diapositiva", "Tiempo (s)", "Reproducir", "Pausar"],
-  fr: ["Présenter", "Fermer la présentation", "Diapositive précédente", "Diapositive suivante", "Diapositive", "Temps (s)", "Lire", "Mettre en pause"],
-  it: ["Presenta", "Chiudi presentazione", "Diapositiva precedente", "Diapositiva successiva", "Diapositiva", "Tempo (s)", "Riproduci", "Metti in pausa"],
-  ja: ["プレゼンテーション", "プレゼンテーションを閉じる", "前のスライド", "次のスライド", "スライド", "時間（秒）", "再生", "一時停止"],
-  ko: ["프레젠테이션", "프레젠테이션 닫기", "이전 슬라이드", "다음 슬라이드", "슬라이드", "시간(초)", "재생", "일시 정지"],
-  pl: ["Prezentuj", "Zamknij prezentację", "Poprzedni slajd", "Następny slajd", "Slajd", "Czas (s)", "Odtwórz", "Wstrzymaj"],
-  "pt-BR": ["Apresentar", "Fechar apresentação", "Slide anterior", "Próximo slide", "Slide", "Tempo (s)", "Reproduzir", "Pausar"],
-  ru: ["Показать презентацию", "Закрыть презентацию", "Предыдущий слайд", "Следующий слайд", "Слайд", "Время (с)", "Воспроизвести", "Приостановить"],
-  "zh-CN": ["演示", "关闭演示", "上一张幻灯片", "下一张幻灯片", "幻灯片", "时间（秒）", "播放", "暂停"],
+  en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause", "Speaker notes"],
+  ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت", "ملاحظات المتحدث"],
+  de: ["Präsentieren", "Präsentation schließen", "Vorherige Folie", "Nächste Folie", "Folie", "Zeit (s)", "Abspielen", "Pausieren", "Vortragsnotizen"],
+  es: ["Presentar", "Cerrar presentación", "Diapositiva anterior", "Diapositiva siguiente", "Diapositiva", "Tiempo (s)", "Reproducir", "Pausar", "Notas del presentador"],
+  fr: ["Présenter", "Fermer la présentation", "Diapositive précédente", "Diapositive suivante", "Diapositive", "Temps (s)", "Lire", "Mettre en pause", "Notes du présentateur"],
+  it: ["Presenta", "Chiudi presentazione", "Diapositiva precedente", "Diapositiva successiva", "Diapositiva", "Tempo (s)", "Riproduci", "Metti in pausa", "Note del relatore"],
+  ja: ["プレゼンテーション", "プレゼンテーションを閉じる", "前のスライド", "次のスライド", "スライド", "時間（秒）", "再生", "一時停止", "スピーカーノート"],
+  ko: ["프레젠테이션", "프레젠테이션 닫기", "이전 슬라이드", "다음 슬라이드", "슬라이드", "시간(초)", "재생", "일시 정지", "발표자 노트"],
+  pl: ["Prezentuj", "Zamknij prezentację", "Poprzedni slajd", "Następny slajd", "Slajd", "Czas (s)", "Odtwórz", "Wstrzymaj", "Notatki prelegenta"],
+  "pt-BR": ["Apresentar", "Fechar apresentação", "Slide anterior", "Próximo slide", "Slide", "Tempo (s)", "Reproduzir", "Pausar", "Notas do apresentador"],
+  ru: ["Показать презентацию", "Закрыть презентацию", "Предыдущий слайд", "Следующий слайд", "Слайд", "Время (с)", "Воспроизвести", "Приостановить", "Заметки докладчика"],
+  "zh-CN": ["演示", "关闭演示", "上一张幻灯片", "下一张幻灯片", "幻灯片", "时间（秒）", "播放", "暂停", "演讲者备注"],
 };
 
 export const motionLabels = {
@@ -1876,6 +1891,21 @@ export const visibilityPropertyLabels = {
   "zh-CN": ["可见性属性", "图层", "选择图层", "属性名称", "创建可见性属性", "默认", "继承", "覆盖"],
 };
 
+export const textPropertyLabels = {
+  "en": ["Text properties", "Create text property", "Apply"],
+  "ar": ["خصائص النص", "إنشاء خاصية نص", "تطبيق"],
+  "de": ["Texteigenschaften", "Texteigenschaft erstellen", "Anwenden"],
+  "es": ["Propiedades de texto", "Crear propiedad de texto", "Aplicar"],
+  "fr": ["Propriétés de texte", "Créer une propriété de texte", "Appliquer"],
+  "it": ["Proprietà di testo", "Crea proprietà di testo", "Applica"],
+  "ja": ["テキストプロパティ", "テキストプロパティを作成", "適用"],
+  "ko": ["텍스트 속성", "텍스트 속성 만들기", "적용"],
+  "pl": ["Właściwości tekstu", "Utwórz właściwość tekstu", "Zastosuj"],
+  "pt-BR": ["Propriedades de texto", "Criar propriedade de texto", "Aplicar"],
+  "ru": ["Текстовые свойства", "Создать текстовое свойство", "Применить"],
+  "zh-CN": ["文本属性", "创建文本属性", "应用"],
+};
+
 export const homeActions = {
   "en": { newDesign: "New design", open: "Open…", close: "Close", settings: "Settings", tour: "Take the tour" },
   "ar": { newDesign: "تصميم جديد", open: "فتح…", close: "إغلاق", settings: "الإعدادات", tour: "خذ جولة" },
@@ -2016,6 +2046,20 @@ export const assetExportLabels = {
   "pt-BR": ["Exportar", "Adicionar exportação", "Remover exportação", "Formato de exportação", "Escala de exportação", "Misto", "Efeitos não compatíveis"],
   "ru": ["Экспорт", "Добавить экспорт", "Удалить экспорт", "Формат экспорта", "Масштаб экспорта", "Смешанное", "Неподдерживаемые эффекты"],
   "zh-CN": ["导出", "添加导出", "移除导出", "导出格式", "导出缩放", "混合", "不支持的效果"],
+};
+export const cancelExportLabels = {
+  "en": "Cancel export",
+  "ar": "إلغاء التصدير",
+  "de": "Export abbrechen",
+  "es": "Cancelar exportación",
+  "fr": "Annuler l’export",
+  "it": "Annulla esportazione",
+  "ja": "エクスポートをキャンセル",
+  "ko": "내보내기 취소",
+  "pl": "Anuluj eksport",
+  "pt-BR": "Cancelar exportação",
+  "ru": "Отменить экспорт",
+  "zh-CN": "取消导出",
 };
 
 export const gamutLabels = {

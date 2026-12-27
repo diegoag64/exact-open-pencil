@@ -71,6 +71,45 @@ slides[0].name = "Changed";
 assert.deepEqual(presentationSlides(graph, "page"), expected);
 console.log("PASS ordered slides, skip/visibility filters, timeline defaults and cloned records");
 
+let createWithNotes = createPresentationSession;
+let projectWithNotes = presentationSlides;
+if (negative === "--negative-control=notes") {
+  const source = await readFile(new URL("../../engine/presentation.mjs", import.meta.url), "utf8");
+  const withoutNotes = source.replace("...(notes && { notes })", "");
+  assert.notEqual(withoutNotes, source, "notes negative control must change the projection");
+  ({ createPresentationSession: createWithNotes, presentationSlides: projectWithNotes } =
+    await import("data:text/javascript," + encodeURIComponent(withoutNotes)));
+}
+const notedDeckNodes = {
+  ...deckNodes,
+  right: { ...deckNodes.right, slide: { notes: "Opening\nSpeaker cue" }, notes: "Not the DECK notes" },
+  left: { ...deckNodes.left, slide: { notes: "" }, notes: "Do not replace empty DECK notes" },
+};
+const notedDeck = { getNode: id => notedDeckNodes[id] };
+const notedDeckBefore = structuredClone(notedDeckNodes);
+const [opening, emptyNotes, absentNotes] = projectWithNotes(notedDeck, "page", { deckOnly: true });
+assert.equal(opening.notes, "Opening\nSpeaker cue", "DECK speaker notes must be projected");
+assert(!Object.hasOwn(emptyNotes, "notes"), "empty notes must be omitted");
+assert(!Object.hasOwn(absentNotes, "notes"), "absent notes must be omitted");
+const noteNodes = {
+  ...nodes,
+  intro: { ...nodes.intro, notes: "Top-level cue" },
+  last: { ...nodes.last, notes: { text: "Not a string" } },
+};
+const [topLevel, invalid] = projectWithNotes({ getNode: id => noteNodes[id] }, "page");
+assert.equal(topLevel.notes, "Top-level cue", "top-level speaker notes must be projected");
+assert(!Object.hasOwn(invalid, "notes"), "non-string notes must be omitted");
+const notedPlayer = createWithNotes(notedDeck, "page");
+notedPlayer.slides()[0].notes = "Changed";
+const notedState = notedPlayer.start();
+assert.equal(notedState.slide.notes, opening.notes);
+notedState.slide.notes = "Changed";
+assert.equal(notedPlayer.state().slide.notes, opening.notes);
+assert(!Object.hasOwn(notedPlayer.next().slide, "notes"));
+assert.equal(notedPlayer.close().slide, null);
+assert.deepEqual(notedDeckNodes, notedDeckBefore);
+console.log("PASS DECK and top-level speaker notes, omitted empty or invalid values and cloned session records");
+
 let create = createPresentationSession;
 if (negative === "--negative-control=clamp") {
   const source = await readFile(new URL("../../engine/presentation.mjs", import.meta.url), "utf8");

@@ -1,0 +1,96 @@
+{
+  "macos": {
+    "host": "macos",
+    "toolkit": "AppKit",
+    "view_admission_status": "admitted",
+    "view_admission": {
+      "provider": "app/modules/workspace/macos/Workspace.swift",
+      "notes": "WorkspaceModule registers the generated LocalWorkspace_DrawingView subclass. See the prior packaged AppKit exchange in LLP 0104; this checker separately reports structural and live checks."
+    },
+    "services": {
+      "windows": {"status": "partial", "provider": "app/modules/workspace/macos/Board.swift", "notes": "AppKit hosts the workspace and the board splits in-window panes; independent window lifecycle is not qualified."},
+      "file_associations": {"status": "partial", "provider": "app/modules/workspace/macos/LaunchRouting.swift", "notes": "A background probe verifies .fig/.jam CFBundleDocumentTypes and UTImportedTypeDeclarations in an ad-hoc signed bundle plus AppKit open-URL validation, cold-start FIFO queuing and teardown; live LaunchServices open-by-association and workspace delegate wiring remain unqualified."},
+      "scoped_paths": {"status": "partial", "provider": "app/modules/workspace/macos/ScopedFiles.swift", "notes": "Selected file grants, private drafts and Save Copy exist. An ad-hoc sandboxed provider probe verifies outside-path denial, fail-closed required scope, unscoped bookmark rejection and draft recovery across processes. Real panel grants, security-scoped bookmark revival and revocation, and the packaged workspace remain unqualified."},
+      "deep_links": {"status": "partial", "provider": "app/modules/workspace/macos/LaunchRouting.swift", "notes": "A background probe verifies openpencil CFBundleURLTypes in an ad-hoc signed bundle plus local openpencil:// parsing, Cloud/malformed URL rejection, attach/detach buffering and teardown; live OS URL-scheme launch and workspace delegate wiring remain unqualified."},
+      "menu_ownership": {"status": "partial", "provider": "app/app.contract", "notes": "A standalone background probe verifies File and App shortcut declarations and AppKit responder routing across two hidden windows with modeled focus. Exact-generated system menu ownership across real key windows remains unqualified."},
+      "fonts": {"status": "partial", "provider": "app/modules/workspace/macos/FontCache.swift", "notes": "A background probe verifies CoreText family discovery and the system UI font, plus FontCache storage, validation and generation fencing. Workspace font rendering and parity are not qualified."},
+      "system_state": {"status": "partial", "provider": "app/modules/workspace/macos/Board.swift", "notes": "A background probe checks Board declarations and exercises AppKit appearance, accessibility observer teardown and isolated defaults; the running workspace and live system changes are not qualified."},
+      "credential_storage": {"status": "unimplemented", "provider": null, "notes": "No native credential storage adapter in the port."},
+      "local_network": {"status": "unimplemented", "provider": null, "notes": "No local network desktop adapter; outbound font fetching is not one."},
+      "updater": {"status": "unimplemented", "provider": null, "notes": "No desktop update channel or invalid-update handling."},
+      "packaging_signing_rollback": {"status": "partial", "provider": "tools/native.py", "notes": "Builds and verifies a development app; does not qualify release packages, signing or rollback."}
+    }
+  },
+  "linux": {
+    "host": "linux",
+    "toolkit": "GTK",
+    "view_admission_status": "blocked",
+    "view_admission": {
+      "provider": null,
+      "notes": "The pinned Shop Linux check passes, but inspection refuses Linux and this port has no GTK provider. GTK runtime admission is unmeasured, not ruled out."
+    },
+    "smallest_reproducer": {
+      "fixture": "LLP 0004 PortProbe (tools/probe.sh), a single Shop item-entry view",
+      "command": "exact module inspect linux",
+      "exit_code": 2,
+      "diagnostic": "No app-owned provider host for \"linux\""
+    },
+    "independent_fallback": {
+      "provider": "app/modules/workspace/web/index.mjs",
+      "passes_native": false,
+      "notes": "The browser workspace preserves access but satisfies no native desktop row."
+    },
+    "unresolved_parity_rows": [
+      "0500/desktop"
+    ],
+    "services": {
+      "windows": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "file_associations": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "scoped_paths": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "deep_links": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "menu_ownership": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "fonts": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "system_state": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "credential_storage": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "local_network": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "updater": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "packaging_signing_rollback": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."}
+    }
+  },
+  "windows": {
+    "host": "windows",
+    "toolkit": "Win32/WinUI",
+    "view_admission_status": "blocked",
+    "view_admission": {
+      "provider": null,
+      "notes": "The pin refuses Windows check/inspection, and the Windows preview rejects plans with modules. No Windows workspace provider exists."
+    },
+    "smallest_reproducer": {
+      "fixture": "LLP 0004 PortProbe (tools/probe.sh), a single Shop item-entry view",
+      "command": "exact module inspect windows",
+      "exit_code": 2,
+      "diagnostic": "No app-owned provider host for \"windows\""
+    },
+    "independent_fallback": {
+      "provider": "app/modules/workspace/web/index.mjs",
+      "passes_native": false,
+      "notes": "The browser workspace preserves access but satisfies no native desktop row."
+    },
+    "unresolved_parity_rows": [
+      "0500/desktop"
+    ],
+    "services": {
+      "windows": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "file_associations": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "scoped_paths": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "deep_links": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "menu_ownership": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "fonts": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "system_state": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "credential_storage": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "local_network": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "updater": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."},
+      "packaging_signing_rollback": {"status": "blocked", "provider": null, "notes": "No native workspace provider is admitted on this host."}
+    }
+  }
+}

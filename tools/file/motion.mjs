@@ -6,7 +6,7 @@ import { extname, resolve } from "node:path";
 import { clocks, motionPixelChecks, motionPixelColor, stageSize } from "../session/motion-variants-fixture.mjs";
 
 const [source, dist, capture, negative] = process.argv.slice(2);
-const { chromium, expect } = await import(source + "/node_modules/@playwright/test/index.mjs");
+const { chromium, webkit, expect } = await import(source + "/node_modules/@playwright/test/index.mjs");
 const mime = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript",
   ".wasm": "application/wasm", ".ttf": "font/ttf", ".woff2": "font/woff2" };
 const server = createServer(async (req, res) => {
@@ -23,9 +23,7 @@ const server = createServer(async (req, res) => {
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const origin = "http://127.0.0.1:" + server.address().port;
-let browser;
-try {
-  browser = await chromium.launch();
+async function openWorkspace(browser) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "en-US", deviceScaleFactor: 1 });
   page.setDefaultTimeout(6000);
   const errors = [];
@@ -39,6 +37,131 @@ try {
     await page.getByTestId("open").click();
     await (await chooser).setFiles(capture + "/" + name + "." + extension);
   }
+  return { page, open, errors };
+}
+
+function workspaceState(board) {
+  return board.evaluate(({ dataset: { revision, dirty, undo, redo, children, selection } }) =>
+    ({ revision, dirty, undo, redo, children, selection }));
+}
+
+function presentationNotes(bar) {
+  const notes = bar.locator(".presentation-notes");
+  const expectNotes = text => expect.poll(() => notes.evaluate(p => p.hidden ? "" : p.textContent)).toBe(text);
+  const blueNotes = "Blue cue\nSecond line", greenNotes = "Green cue";
+  const transitioning = async time => {
+    await expect(bar).toHaveAttribute("data-transition-time", String(time));
+    await expect(bar).toHaveAttribute("data-slide", "2");
+    await expect(bar.getByRole("status")).toHaveText("Slide 2 / 3");
+    await expectNotes(greenNotes);
+  };
+  return { notes, expectNotes, blueNotes, greenNotes, transitioning };
+}
+
+async function checkPresenterKeys(page, state, deckBefore, deckResting, label, screenshot) {
+  const present = page.getByRole("button", { name: "Present", exact: true });
+  const bar = page.locator("#presentation-bar");
+  const playhead = bar.getByRole("slider", { name: "Time (s)" });
+  const nextSlide = bar.getByRole("button", { name: "Next slide" });
+  const prevSlide = bar.getByRole("button", { name: "Previous slide" });
+  const canvas = page.getByLabel("Drawing", { exact: true });
+  const { notes, expectNotes, blueNotes, greenNotes, transitioning } = presentationNotes(bar);
+  const onSlide = async (number, text) => {
+    await expect(bar).toHaveAttribute("data-slide", String(number));
+    await expect(bar).not.toHaveAttribute("data-transition-time", /.+/);
+    await expectNotes(text);
+  };
+  const press = key => page.keyboard.press(key);
+  await present.click();
+  await expect(bar).toBeFocused();
+  await onSlide(1, blueNotes);
+  await expect(bar.getByRole("status")).toHaveText("Slide 1 / 3");
+  if (screenshot) await page.screenshot({ path: screenshot });
+  await press("End");
+  await onSlide(3, "");
+  await press("Home");
+  await onSlide(1, blueNotes);
+  await page.clock.fastForward(1100);
+  await press("ArrowDown");
+  await transitioning(0);
+  await press("ArrowDown");
+  await onSlide(2, greenNotes);
+  await press("ArrowUp");
+  await onSlide(1, blueNotes);
+  await page.clock.fastForward(1100);
+  await press("PageDown");
+  await transitioning(0);
+  await press("PageDown");
+  await onSlide(2, greenNotes);
+  await press("PageUp");
+  await onSlide(1, blueNotes);
+  await press("Space");
+  await transitioning(0);
+  await press("Home");
+  await onSlide(1, blueNotes);
+  await page.clock.fastForward(1100);
+  await press("Enter");
+  await transitioning(0);
+  await press("Enter");
+  await onSlide(2, greenNotes);
+  await press("Home");
+  await onSlide(1, blueNotes);
+  console.log(`PASS ${label}: keys from the presenter bar step, jump and settle transitions with the slide's notes`);
+
+  await page.clock.fastForward(1100);
+  await nextSlide.focus();
+  await press("Space");
+  await transitioning(0);
+  await press("Enter");
+  await onSlide(2, greenNotes);
+  await press("End");
+  await onSlide(3, "");
+  await expect(nextSlide).toBeFocused();
+  await press("ArrowLeft");
+  await onSlide(2, greenNotes);
+  await prevSlide.focus();
+  await press("Space");
+  await onSlide(1, blueNotes);
+  await press("End");
+  await onSlide(3, "");
+  await press("Enter");
+  await onSlide(2, greenNotes);
+  await press("Home");
+  await onSlide(1, blueNotes);
+  console.log(`PASS ${label}: keys from a presenter button activate it once and still navigate`);
+
+  await page.clock.fastForward(1100);
+  await playhead.focus();
+  await press("Space");
+  await press("Enter");
+  await onSlide(1, blueNotes);
+  await press("End");
+  await expect(bar).toHaveAttribute("data-time", "1");
+  await press("Home");
+  await expect(bar).toHaveAttribute("data-time", "0");
+  await press("ArrowUp");
+  await expect(bar).not.toHaveAttribute("data-time", "0");
+  await press("ArrowDown");
+  await expect(bar).toHaveAttribute("data-time", "0");
+  await onSlide(1, blueNotes);
+  await press("ArrowRight");
+  await transitioning(0);
+  await press("ArrowLeft");
+  await onSlide(1, blueNotes);
+  await press("Escape");
+  await expect(bar).toBeHidden();
+  await expect(present).toBeFocused();
+  assert.equal(await notes.evaluate(p => p.textContent), "");
+  assert.equal(await canvas.evaluate(c => c.toDataURL()), deckResting);
+  assert.deepEqual(await state(), deckBefore);
+  console.log(`PASS ${label}: timeline range keys scrub, Left and Right step, and Escape clears the notes`);
+  await page.clock.resume();
+}
+
+let browser;
+try {
+  browser = await chromium.launch();
+  const { page, open, errors } = await openWorkspace(browser);
   await open("motion");
   const board = page.locator('[data-page][data-revision="0"][aria-busy="false"]');
   await board.waitFor();
@@ -50,8 +173,7 @@ try {
   await expect(button).toBeVisible();
   const canvas = page.getByLabel("Drawing", { exact: true });
   const resting = await canvas.evaluate(c => c.toDataURL());
-  const state = () => board.evaluate(({ dataset: { revision, dirty, undo, redo, children, selection } }) =>
-    ({ revision, dirty, undo, redo, children, selection }));
+  const state = () => workspaceState(board);
   const before = await state();
   assert.equal(before.dirty, "false");
   async function save(name, extension = "fig") {
@@ -306,11 +428,14 @@ try {
   await save("deck-before", "deck");
   const deckResting = await canvas.evaluate(c => c.toDataURL());
   const deckPixel = (x, rgba) => expect.poll(() => slidePixel(200, 100, x, 50)).toEqual(rgba);
-  const white = [255, 255, 255, 255], blue = [0, 0, 255, 255];
+  const white = [255, 255, 255, 255], blue = [0, 0, 255, 255], green = [0, 255, 0, 255];
+  const { notes, expectNotes, blueNotes, greenNotes, transitioning } = presentationNotes(bar);
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   await present.click();
   await expect(bar).toHaveAttribute("data-slide", "1");
   await expect(bar.getByRole("status")).toHaveText("Slide 1 / 3");
+  await expectNotes(blueNotes);
+  await expect(notes).toHaveAttribute("aria-label", "Speaker notes");
   await deckPixel(100, blue);
   await deckPixel(25, blue);
   await page.clock.fastForward(1100);
@@ -320,24 +445,120 @@ try {
   await expect(bar).toHaveAttribute("data-time", "1");
   await deckPixel(165, white);
   await nextSlide.click();
+  await transitioning(0);
+  await deckPixel(25, white);
+  await deckPixel(165, white);
+  await page.clock.fastForward(500);
+  await transitioning(0.5);
+  await deckPixel(25, blue);
+  await deckPixel(65, white);
+  await deckPixel(175, green);
+  await page.screenshot({ path: capture + "/presentation-deck-transition.png" });
+  await prevSlide.click();
+  await expect(bar).not.toHaveAttribute("data-transition-time", /.+/);
+  await expect(bar).toHaveAttribute("data-slide", "1");
+  await expect(bar).toHaveAttribute("data-time", "1");
+  await deckPixel(25, white);
+  await deckPixel(165, white);
+  await nextSlide.click();
+  await expect(bar).toHaveAttribute("data-transition-time", "0");
+  await page.clock.fastForward(500);
+  await expect(bar).toHaveAttribute("data-transition-time", "0.5");
+  await nextSlide.click();
   await expect(bar).toHaveAttribute("data-slide", "2");
   await deckPixel(100, [0, 255, 0, 255]);
+  await prevSlide.click();
+  await expect(bar).toHaveAttribute("data-slide", "1");
+  await nextSlide.click();
+  await expect(bar).toHaveAttribute("data-transition-time", "0");
+  await page.clock.fastForward(1100);
+  await expect(bar).toHaveAttribute("data-slide", "2");
+  await deckPixel(100, green);
+  await expectNotes(greenNotes);
   await page.keyboard.press("ArrowRight");
   await expect(bar).toHaveAttribute("data-slide", "3");
   await deckPixel(100, [255, 0, 0, 255]);
+  await expectNotes("");
   await page.screenshot({ path: capture + "/presentation-deck.png" });
   await prevSlide.click();
   await expect(bar).toHaveAttribute("data-slide", "2");
   await deckPixel(100, [0, 255, 0, 255]);
+  await prevSlide.click();
+  await expect(bar).toHaveAttribute("data-slide", "1");
+  await nextSlide.click();
+  await expect(bar).toHaveAttribute("data-transition-time", "0");
   await page.keyboard.press("Escape");
+  await page.clock.fastForward(1100);
+  await expect(bar).toBeHidden();
   assert.equal(await canvas.evaluate(c => c.toDataURL()), deckResting);
   assert.deepEqual(await state(), deckBefore);
-  await page.clock.resume();
+
+  await checkPresenterKeys(page, state, deckBefore, deckResting, `Chromium ${browser.version()}`);
   await save("deck-after", "deck");
-  console.log("PASS imported DECK order across rows, skipped slide, build/timeline pixels and read-only playback");
+  console.log("PASS imported DECK order, build/timeline and forward transition pixels, interruption and read-only playback");
+
+  await open("timed-deck", "deck");
+  await expect(present).toBeVisible();
+  const timedDeckBefore = await state();
+  await save("timed-deck-before", "deck");
+  const timedDeckResting = await canvas.evaluate(c => c.toDataURL());
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await present.click();
+  await expect(bar).toHaveAttribute("data-slide", "1");
+  await expectNotes(blueNotes);
+  await page.clock.fastForward(1999);
+  await deckPixel(25, white);
+  await deckPixel(75, blue);
+  await expect(bar).not.toHaveAttribute("data-transition-time", /.+/);
+  await page.clock.fastForward(1);
+  await transitioning(0);
+  await page.clock.fastForward(250);
+  await expect(bar).toHaveAttribute("data-transition-time", "0.25");
+  await deckPixel(25, blue);
+  await page.clock.fastForward(250);
+  await transitioning(0.5);
+  await deckPixel(65, blue);
+  await deckPixel(125, green);
+  await deckPixel(175, green);
+  await page.screenshot({ path: process.env.PRESENTATION_TIMED_SCREENSHOT ?? capture + "/presentation-deck-timed.png" });
+  await page.clock.fastForward(500);
+  await expect(bar).not.toHaveAttribute("data-transition-time", /.+/);
+  await expect(bar).toHaveAttribute("data-slide", "2");
+  await expectNotes(greenNotes);
+  await page.clock.fastForward(499);
+  await deckPixel(100, green);
+  await page.clock.fastForward(1);
+  await expect(bar).toHaveAttribute("data-slide", "3");
+  await deckPixel(100, [255, 0, 0, 255]);
+  await expectNotes("");
+  await page.clock.fastForward(1000);
+  await expect(bar).toHaveAttribute("data-slide", "3");
+  await page.keyboard.press("Escape");
+  await expect(bar).toBeHidden();
+  assert.equal(await notes.evaluate(p => p.textContent), "");
+  assert.equal(await canvas.evaluate(c => c.toDataURL()), timedDeckResting);
+  assert.deepEqual(await state(), timedDeckBefore);
+  await page.clock.resume();
+  await save("timed-deck-after", "deck");
+  console.log("PASS timed DECK transition pixels, pending click build, static cut and final slide");
 
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
+
+  await browser.close();
+  browser = await webkit.launch();
+  const { page: webkitPage, open: openWebKit, errors: webkitErrors } = await openWorkspace(browser);
+  await openWebKit("deck", "deck");
+  const webkitBoard = webkitPage.locator('[data-page][data-revision="0"][aria-busy="false"]');
+  await webkitBoard.waitFor();
+  const webkitState = () => workspaceState(webkitBoard);
+  const webkitBefore = await webkitState();
+  assert.equal(webkitBefore.dirty, "false");
+  const webkitResting = await webkitPage.getByLabel("Drawing", { exact: true }).evaluate(c => c.toDataURL());
+  await webkitPage.clock.pauseAt(await webkitPage.evaluate(() => Date.now() + 1000));
+  await checkPresenterKeys(webkitPage, webkitState, webkitBefore, webkitResting,
+    `WebKit ${browser.version()}`, process.env.PRESENTATION_WEBKIT_SCREENSHOT);
+  assert.deepEqual(webkitErrors, []);
 } catch (error) {
   if (browser?.contexts()[0]?.pages()[0]) {
     const page = browser.contexts()[0].pages()[0];

@@ -103,12 +103,23 @@ cut refuse it, because the transfer codec has no vector layers yet. The web
 workspace selects only the icon's frame, as with other frames that contain
 vectors, so its artwork cannot be selected or recolored there.
 
-Next open step: add stock photo search, selection and placement to the web
-workspace. The pinned providers need an Unsplash or Pexels key, so decide how
-a user supplies one, and keep keys out of documents and tests. Selecting and
-editing vectors inside frames, vector layers in the clipboard codec, the
-native icon picker, native media controls and
-verification against live Figma remain open. For the outstanding clipboard
+[Step 13 web stock photos](../evidence/0209.md#step-13): search Unsplash or
+Pexels from the web inspector with a key held in memory for that service.
+The web host downloads the chosen raster from the service's image CDN;
+the FIG worker receives no credential and inserts a new image layer at
+the viewport center in one undo step.
+
+[Step 14 Unsplash placement reporting](../evidence/0209.md#step-14): after an
+Unsplash photo is committed, the web host requests its download location with
+the in-memory key, as Unsplash's API terms require. A refused placement, Undo,
+Redo and Pexels photos report nothing, and a failed report leaves the photo
+in place.
+
+Next open step: verify search, placement and reporting in the web picker with
+live service keys, and extend the packaged native media controls.
+Selecting and editing vectors inside frames, vector layers in the clipboard
+codec, the native icon picker and verification against live Figma remain open.
+For the outstanding clipboard
 verification, run
 `python3 tools/parity/scratch.py run python3 tools/native.py --transfer`
 for the packaged cross-document proof, then exercise the component scene
