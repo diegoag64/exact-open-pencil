@@ -1,7 +1,8 @@
 # LLP 0300: Resolve styles, variables, formulas and tokens
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
+**Governs:** `engine/variables.mjs`, `engine/session.mjs`, `tools/session.py`, `tools/session/suite.mjs`, `tools/session/variables.mjs`
 **Source:** `packages/scene-graph/src/variables`, `packages/core/src/editor/variables`, `packages/core/src/editor/design-tokens.ts`, `packages/fig/tests/crate/variables.test.ts`, `tests/e2e/variables`
 **Related:** LLP 0200, LLP 0207
 
@@ -19,3 +20,11 @@
 ## Verification
 
 3. Use variable-override-precedence.fig and gold-preview.fig. Switch nested modes and modify an alias twice. Compare computed values, affected layers and style links after undo and reopen. Exercise a cycle and deleted collection without hangs or silent flattening.
+
+## Proof
+
+The first slice of step 1 adds mode selection and typed variable values to the document session. `python3 tools/session.py` runs its cases in Bun and Chromium and compares both step 3 fixtures with pinned Core in Bun. See [the measurements](../evidence/0300.md). No property is measured yet.
+
+Done in step 1: inherited mode selection, typed values, aliases, composed colors, formulas, easing and timing values, and unresolved diagnostics, as session commands.
+
+Next open step, still in step 1: collection and mode editing. Binding controls, shared styles and the TS and Rust comparison follow. No interface or host sends the new commands, and the session delta does not report paint changes. Step 2 must install the text measurer for them in the FIG worker.

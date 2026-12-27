@@ -10,7 +10,8 @@ import {
   shouldBypassCanvasTransfer, validateSafeSvg,
 } from "../../engine/transfer.mjs";
 import {
-  BrowserTransferProvider, MacOSTransferProvider, decodeTransferDocument, encodeTransferDocument,
+  BrowserTransferProvider, MacOSTransferProvider, captureWebTransfer, restoreWebTransfer,
+  decodeTransferDocument, encodeTransferDocument,
 } from "../../engine/transfer-providers.mjs";
 import { createNamedMacOSPasteboard } from "../../engine/transfer-pasteboard.mjs";
 import { WorkspaceTransferController, bindWebWorkspace } from "../../engine/transfer-workspace.mjs";
@@ -330,6 +331,20 @@ const clipboardItem = representations => ({
 const eventTransfer = (strings = {}, files = []) => ({
   types: [...Object.keys(strings), ...(files.length ? ["Files"] : [])],
   files, getData: type => strings[type],
+});
+
+test("the web worker receives a synchronous snapshot of paste and dropped files", async () => {
+  const files = [new File([png], "pixel.png", { type: pngType }), new File([], "dropped.fig")];
+  const strings = { [textType]: "before", "text/uri-list": "ignored" };
+  const input = captureWebTransfer(eventTransfer(strings, files));
+  strings[textType] = "after";
+  const restored = restoreWebTransfer(input);
+  assert.deepEqual(restored.types, [textType]);
+  assert.equal(restored.getData(textType), "before");
+  assert.deepEqual(restored.files, files);
+  assert.equal(captureWebTransfer(undefined), undefined);
+  const empty = new BrowserTransferProvider({ clipboardData: restoreWebTransfer(captureWebTransfer(eventTransfer())) });
+  assert.deepEqual(await empty.readFlavors(), []);
 });
 
 async function sourceSelection() {
@@ -744,13 +759,17 @@ test("workspace drop defers .fig/.pen, deduplicates media and refuses unsafe bat
     new File([png], "one.png", { type: pngType }), new File([png], "two.png", { type: pngType }),
     new File(["one"], "board.FIG"), new File(["two"], "board.pen"),
   ]);
-  const dropped = await controller.drop({ ...options, dataTransfer: dt });
+  const point = { x: -35, y: 125 };
+  const dropped = await controller.drop({ ...options, dataTransfer: dt, point });
   assert.deepEqual(dropped.deferredDocuments.map(file => file.name), ["board.FIG", "board.pen"]);
   assert.deepEqual(dropped.inserted.map(node => node.name), ["one.png"]);
+  assert.deepEqual(dropped.inserted.map(({ x, y }) => ({ x, y })), [point]);
   assert.equal(dropped.deduplicatedAssets, 1);
   assert.equal(dropped.undoGroupId, "undo:1");
   doc.undo();
   const before = doc.snapshot();
+  await assert.rejects(controller.drop({ ...options, files: [file("valid")], point: { x: NaN, y: 0 } }),
+    error("MALFORMED_PAYLOAD"));
   const onlyDocs = await controller.drop({ ...options, files: dropped.deferredDocuments });
   assert.equal(onlyDocs.undoGroupId, null);
   assert.deepEqual(onlyDocs.inserted, []);

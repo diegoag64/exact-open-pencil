@@ -57,7 +57,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     holdingDragEscape = false
     for field in lengthFields + channels { field.cancelDrag() }
     wheelSteps.removeAll()
-    if start != nil || rectangleTool { cancelOperation(nil) }
+    if start != nil || drawTool != nil { cancelOperation(nil) }
   }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -67,7 +67,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let center = NotificationCenter.default
     removeCaretObservers()
     center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
-    if start != nil || rectangleTool { cancelOperation(nil) }
+    if start != nil || drawTool != nil { cancelOperation(nil) }
     if let window, !closed {
       center.addObserver(self, selector: #selector(caretEnvironmentChanged(_:)),
                          name: NSWindow.didBecomeKeyNotification, object: window)
@@ -583,8 +583,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     didSet { if oldValue?.axis != guideDrag?.axis { window?.invalidateCursorRects(for: self) } }
   }
   private var marquee: Marquee?
-  private var rectangleTool = false
-  private struct RectangleDraw {
+  private enum DrawShape: String {
+    case rectangle = "RECTANGLE", ellipse = "ELLIPSE"
+  }
+  private var drawTool: DrawShape?
+  private struct ShapeDraft {
+    let shape: DrawShape
     let tab, page: String
     let index, visit, revision: Int
     let pane: Pane
@@ -607,7 +611,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return CGRect(x: x + min(0, dx), y: y + min(0, dy), width: abs(dx), height: abs(dy))
     }
   }
-  private var rectangleDraw: RectangleDraw?
+  private var shapeDraft: ShapeDraft?
   private var moveTarget: Layer?
   private var moveScale: CGFloat = 1
   private var movePane = 0
@@ -3698,12 +3702,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         }
       }
       let zoomRect = toolZoom?.index == index ? toolZoom?.box : nil
-      let rectangle = rectangleDraw.flatMap { $0.index == index ? $0.pane.project($0.box) : nil }
-      if let rect = rectangle ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
+      let draft = shapeDraft.flatMap { $0.index == index ? $0 : nil }
+      if let rect = draft.map({ $0.pane.project($0.box) }) ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
         Self.selectionColor.withAlphaComponent(0.08).setFill()
-        rect.fill()
+        let border = draft?.shape == .ellipse ? NSBezierPath(ovalIn: rect) : NSBezierPath(rect: rect)
+        if draft?.shape == .ellipse { border.fill() } else { rect.fill() }
         Self.selectionColor.setStroke()
-        let border = NSBezierPath(rect: rect)
         border.lineWidth = 1
         border.stroke()
       }
@@ -3837,7 +3841,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
        state?.activePane != next.activePane || state?.selection != next.selection {
       selectedGuide = nil
     }
-    if rectangleTool && (replacing || state?.page != next.page || state?.visit != next.visit ||
+    if drawTool != nil && (replacing || state?.page != next.page || state?.visit != next.visit ||
                           state?.activePane != next.activePane) { cancelOperation(nil) }
     preservingPaintSample = keepingPaintSample
     state = next
@@ -4628,10 +4632,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    if flags.isEmpty, typesOther(event, comma: false) ? event.keyCode == 15 : key?.lowercased() == "r" {
+    let letter = typesOther(event, comma: false) ? [15: "r", 31: "o"][Int(event.keyCode)] : key?.lowercased()
+    if flags.isEmpty, letter == "r" || letter == "o" {
       if !event.isARepeat && !busy && start == nil && !hand && zoomKey == nil && resizing == nil {
         clearHover()
-        rectangleTool = true
+        drawTool = letter == "o" ? .ellipse : .rectangle
       }
     } else if flags == [.shift], event.keyCode == 5 || event.keyCode == 15 {
       if event.isARepeat {
@@ -4755,13 +4760,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     clearSelectedText()
     hand = false
     zoomKey = nil
-    if start != nil || rectangleTool { cancelOperation(nil) }
+    if start != nil || drawTool != nil { cancelOperation(nil) }
     return super.resignFirstResponder()
   }
 
   override func flagsChanged(with event: NSEvent) {
-    if let start, let draw = rectangleDraw, let point = draw.point {
-      rectangleDraw?.box = draw.bounds(from: start, to: point, constrain: event.modifierFlags.contains(.shift))
+    if let start, let draw = shapeDraft, let point = draw.point {
+      shapeDraft?.box = draw.bounds(from: start, to: point, constrain: event.modifierFlags.contains(.shift))
       needsDisplay = true
     }
     if zoomKey != nil || toolZoom != nil {
@@ -5018,7 +5023,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return
     }
     if event.keyCode == 48 && handleTab(event) { return }
-    if event.keyCode == 53 && (start != nil || rectangleTool) {
+    if event.keyCode == 53 && (start != nil || drawTool != nil) {
       cancelOperation(nil)
     } else if let source = selectedGuide, window?.firstResponder === self, state?.tour == false,
               !hiddenGuides.contains(active), start == nil, resizing == nil,
@@ -6072,13 +6077,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                             source: event.modifierFlags.contains(.option) ? nil : source)
       return
     }
-    if rectangleTool && !secondary {
+    if drawTool != nil && !secondary {
       guard index == (state.activePane ?? 0) else { cancelOperation(nil); return }
       guard !busy, start == nil, pane.scale >= minZoom,
-            window?.makeFirstResponder(self) == true, rectangleTool, !busy else { return }
+            window?.makeFirstResponder(self) == true, let shape = drawTool, !busy else { return }
       selectedGuide = nil
       start = p
-      rectangleDraw = RectangleDraw(tab: active, page: state.page, index: index,
+      shapeDraft = ShapeDraft(shape: shape, tab: active, page: state.page, index: index,
                                     visit: state.visit, revision: state.revision, pane: pane, snapToPixels: snapToPixels)
       return
     }
@@ -6279,9 +6284,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     guard let start else { return }
     let p = convert(event.locationInWindow, from: nil)
-    if let draw = rectangleDraw {
-      rectangleDraw?.point = p
-      rectangleDraw?.box = draw.bounds(from: start, to: p, constrain: event.modifierFlags.contains(.shift))
+    if let draw = shapeDraft {
+      shapeDraft?.point = p
+      shapeDraft?.box = draw.bounds(from: start, to: p, constrain: event.modifierFlags.contains(.shift))
       needsDisplay = true
       return
     }
@@ -6404,7 +6409,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       labelDrag = nil
       return
     }
-    if let draw = rectangleDraw, let start {
+    if let draw = shapeDraft, let start {
       let box = draw.bounds(from: start, to: convert(event.locationInWindow, from: nil),
                             constrain: event.modifierFlags.contains(.shift))
       let surfaces = panes.isEmpty ? [singlePane] : panes
@@ -6413,7 +6418,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             state.revision == draw.revision, (state.activePane ?? 0) == draw.index,
             surfaces.indices.contains(draw.index), surfaces[draw.index] == draw.pane,
             box.width >= 1, box.height >= 1 else { return }
-      apply(["kind": "create", "name": "Rectangle", "x": box.minX, "y": box.minY,
+      apply(["kind": "create", "shape": draw.shape.rawValue, "name": draw.shape == .ellipse ? "Ellipse" : "Rectangle",
+             "x": box.minX, "y": box.minY,
              "width": box.width, "height": box.height])
       return
     }
@@ -6535,8 +6541,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   override func cancelOperation(_ sender: Any?) {
     cancelPaintSample()
-    rectangleTool = false
-    rectangleDraw = nil
+    drawTool = nil
+    shapeDraft = nil
     labelDrag = nil
     let endingZoom = toolZoom != nil
     if endingZoom {

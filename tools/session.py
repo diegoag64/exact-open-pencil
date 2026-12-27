@@ -1,5 +1,6 @@
 """Run the same session suite against pinned packages in Bun and Chromium."""
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -21,6 +22,8 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     print("OpenPencil", LEDGER["source"], "Bun", LEDGER["bun"], "suite", digest.hexdigest(), flush=True)
     (work / "node_modules").symlink_to(SOURCE / "node_modules")
     subprocess.run([bun, "tools/session/suite.mjs"], cwd=work, check=True)
+    subprocess.run([bun, "tools/session/variables.mjs"], cwd=work, check=True,
+                   env=dict(os.environ, FIXTURES=str(SOURCE / "tests/fixtures")))
     shutil.copy(SOURCE / "packages/taffy/dist/taffy.wasm", work)
     subprocess.run([work / "node_modules/.bin/esbuild", "tools/session/suite.mjs", "engine/worker.mjs",
                     "--bundle", "--format=esm", "--platform=browser", "--external:module",

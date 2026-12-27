@@ -1,0 +1,147 @@
+// Mode selection and typed variable values for the document session, with
+// pinned Core's resolution and the reference editor's choice of targets.
+import { isLibraryCollection } from "@open-pencil/scene-graph";
+import {
+  easingSchema, isFormulaOperation, resolveVariableInModes, variableColorExpressionSchema,
+  variableFormulaSchema, VariableFormulaError, variableValueReferences,
+} from "@open-pencil/scene-graph/variables";
+import { omit } from "es-toolkit/object";
+import { isEqual } from "es-toolkit/predicate";
+import * as v from "valibot";
+
+const channels = ["r", "g", "b", "a"];
+const number = value => typeof value === "number" && Number.isFinite(value) && Number.isFinite(Math.fround(value));
+// The FIG writer refuses a null character and would not keep a lone surrogate.
+const text = value => value.isWellFormed() && !value.includes("\0");
+const storable = node => typeof node === "string" ? text(node) : !node.operands || node.operands.every(storable);
+const color = value => !!value && typeof value === "object" && channels.every(key => number(value[key]));
+const literals = {
+  FLOAT: value => number(value) ? { value } : null,
+  TIMING: value => number(value) ? { value } : null,
+  BOOLEAN: value => typeof value === "boolean" ? { value } : null,
+  STRING: value => typeof value === "string" && text(value) ? { value } : null,
+  COLOR: value => color(value) ? { value: Object.fromEntries(channels.map(key => [key, value[key]])) } : null,
+  EASING: value => {
+    const parsed = v.safeParse(easingSchema, value);
+    return parsed.success ? { value: parsed.output } : null;
+  },
+};
+
+// Whether a layer or page belongs to the page the view shows.
+function onPage(graph, page, id) {
+  const seen = new Set();
+  let node = graph.getNode(id);
+  while (node && !node.internalOnly && !seen.has(node.id)) {
+    if (node.id === page) return true;
+    seen.add(node.id);
+    node = graph.getNode(node.parentId);
+  }
+  return false;
+}
+
+// A variable edit, and its undo, lays bound layers out again. Without a text
+// measurer that would commit estimated sizes for text that sizes itself.
+export function needsTextMeasurer(graph) {
+  for (const node of graph.getAllNodes())
+    if (node.type === "TEXT" && node.textAutoResize !== "NONE") return true;
+  return false;
+}
+
+export function modeError(graph, page, { id, collectionId, modeId }) {
+  if (!onPage(graph, page, id)) return "unknown-layer";
+  const collection = graph.variableCollections.get(collectionId);
+  if (modeId === null)
+    return Object.hasOwn(graph.getNode(id).variableModes, collectionId) || collection ? null : "unknown-collection";
+  if (!collection) return "unknown-collection";
+  return collection.modes.some(mode => mode.modeId === modeId) ? null : "unknown-mode";
+}
+
+export function setMode(editor, history, { id, collectionId, modeId }) {
+  const { variableModes } = editor.graph.getNode(id);
+  const others = omit(variableModes, [collectionId]);
+  const label = modeId === null ? "Remove variable mode" : "Apply variable mode";
+  history.runBatch(label, () => editor.updateNodeWithUndo(
+    id, { variableModes: modeId === null ? others : { ...others, [collectionId]: modeId } }, label));
+}
+
+function pointsAt(graph, from, target, seen = new Set()) {
+  if (from === target) return true;
+  if (seen.has(from)) return false;
+  seen.add(from);
+  return Object.values(graph.variables.get(from)?.valuesByMode ?? {}).some(value =>
+    variableValueReferences(value).some(id => pointsAt(graph, id, target, seen)));
+}
+
+// The definition to store, or why it cannot be stored. References must be
+// live, fit their place and never lead back to the edited variable.
+export function variableDefinition(graph, { id, modeId, value }) {
+  const live = new Map(graph.getLiveVariables().map(variable => [variable.id, variable]));
+  const variable = live.get(id);
+  if (!variable) return { reason: "unknown-variable" };
+  const collection = graph.variableCollections.get(variable.collectionId);
+  if (!collection?.modes.some(mode => mode.modeId === modeId)) return { reason: "unknown-mode" };
+  if (variable.key && isLibraryCollection(collection)) return { reason: "read-only" };
+  const refer = (target, types) => !live.has(target) ? "missing-variable"
+    : !types.includes(live.get(target).type) ? "type"
+    : pointsAt(graph, target, id) ? "cycle" : null;
+  const stored = (result, references) => {
+    for (const [target, types] of references) {
+      const reason = refer(target, types);
+      if (reason) return { reason };
+    }
+    return { value: result };
+  };
+  if (value && typeof value === "object" && typeof value.aliasId === "string")
+    return stored({ aliasId: value.aliasId }, [[value.aliasId, [variable.type]]]);
+  if (value?.expression === "COMPOSE_COLOR") {
+    const parsed = v.safeParse(variableColorExpressionSchema, value);
+    if (!parsed.success || variable.type !== "COLOR") return { reason: "invalid" };
+    const { color: base, opacity } = parsed.output;
+    return stored(parsed.output, [
+      ...("aliasId" in base ? [[base.aliasId, ["COLOR"]]] : []),
+      ...(typeof opacity === "object" ? [[opacity.aliasId, ["FLOAT"]]] : []),
+    ]);
+  }
+  if (value?.expression === "FORMULA") {
+    const parsed = v.safeParse(variableFormulaSchema, value);
+    if (!parsed.success || !isFormulaOperation(parsed.output.value) || !storable(parsed.output.value))
+      return { reason: "invalid" };
+    if (parsed.output.type !== variable.type) return { reason: "type" };
+    const mixed = ["FLOAT", "BOOLEAN", "STRING", ...(variable.type === "COLOR" ? ["COLOR"] : [])];
+    const result = stored(parsed.output,
+      variableValueReferences(parsed.output).map(target => [target, mixed]));
+    if (result.reason) return result;
+    // As parseVariableFormula does, check the draft in the other collections' defaults.
+    const draft = resolve(graph, id, other => other === collection.id
+      ? modeId : graph.variableCollections.get(other)?.defaultModeId ?? "", new Map([[id, parsed.output]]));
+    return draft.unresolved ? { reason: draft.unresolved.code } : result;
+  }
+  return literals[variable.type]?.(value) ?? { reason: "invalid" };
+}
+
+export function setValue(editor, intent) {
+  editor.updateVariableValue(intent.id, intent.modeId, variableDefinition(editor.graph, intent).value);
+}
+
+// An accepted intent that would leave the document as it is records nothing.
+export function unchangedVariable(graph, intent) {
+  if (intent.kind === "variableMode")
+    return (graph.getNode(intent.id).variableModes[intent.collectionId] ?? null) === intent.modeId;
+  return intent.kind === "variableValue" && isEqual(
+    graph.variables.get(intent.id).valuesByMode[intent.modeId], variableDefinition(graph, intent).value);
+}
+
+function resolve(graph, variableId, modeFor, overrides) {
+  try {
+    return { value: resolveVariableInModes(graph, variableId, modeFor, new Set(), new Map(), overrides) };
+  } catch (error) {
+    if (!(error instanceof VariableFormulaError)) throw error;
+    return { unresolved: { code: error.code ?? "formula", variableId: error.variableId ?? variableId } };
+  }
+}
+
+// A variable as one layer or page on this page sees it, or why it has no value.
+export function resolveOnPage(graph, page, nodeId, variableId) {
+  if (!onPage(graph, page, nodeId)) return { reason: "unknown-layer" };
+  return resolve(graph, variableId, collectionId => graph.getNodeVariableModeId(nodeId, collectionId));
+}

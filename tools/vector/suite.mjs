@@ -8,6 +8,7 @@ import { createSVGNodes } from "@open-pencil/core/io/formats/svg";
 import { setIdSession } from "@open-pencil/scene-graph";
 import { getNodeLocalMatrix, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
 import { strokeRuns } from "@open-pencil/scene-graph/paths";
+import { regionAtPoint } from "@open-pencil/core/vector";
 import {
   hasRegionFills,
   vectorNetworksEqual,
@@ -17,6 +18,7 @@ import { createVectorController } from "../../engine/vector.mjs";
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
 const booleanNegativeControl = process.env.EXACT_VECTOR_BOOLEAN_NEGATIVE_CONTROL === "1";
+const flattenNegativeControl = process.env.EXACT_VECTOR_FLATTEN_NEGATIVE_CONTROL === "1";
 const visualFlagIndex = args.indexOf("--visual-out");
 const visualOut = visualFlagIndex >= 0 ? args[visualFlagIndex + 1] : null;
 
@@ -1022,6 +1024,211 @@ await runCase("nested_boolean_undo_and_fig_svg_roundtrip", async () => {
     const path = visualOut.replace(/(?:\.png)?$/, "-boolean.png");
     await Bun.write(path, before.png);
     console.log(`VISUAL ${path} (${before.width}x${before.height})`);
+  }
+});
+
+function flattenFixture() {
+  const made = makeEditor();
+  const { editor, pageId, vec } = made;
+  const { graph } = editor;
+  const frame = graph.createNode("FRAME", pageId, {
+    name: "LLP 0208 Flatten", width: 232, height: 144, fills: [solidPaint(1, 1, 1)],
+  });
+  const under = graph.createNode("RECTANGLE", frame.id, {
+    name: "Under", x: 2, y: 2, width: 8, height: 8, fills: [solidPaint(0, 0, 0)],
+  });
+  const base = graph.createNode("RECTANGLE", frame.id, {
+    name: "Base", x: 16, y: 16, width: 168, height: 112, fills: [solidPaint(0, 0, 1)],
+  });
+  const hole = graph.createNode("RECTANGLE", frame.id, {
+    name: "Hole", x: 40, y: 35, width: 120, height: 74, fills: [solidPaint(1, 0, 0)],
+  });
+  const cutter = graph.createNode("RECTANGLE", frame.id, {
+    name: "Rotated cutter", x: 85, y: 36, width: 30, height: 72,
+    rotation: 30, flipX: true, fills: [solidPaint(0, 1, 0)],
+  });
+  editor.select([cutter.id, hole.id]);
+  const innerId = vec.booleanOperationSelected("SUBTRACT");
+  editor.select([innerId, base.id]);
+  const outerId = vec.booleanOperationSelected("SUBTRACT");
+  const badge = graph.createNode("ELLIPSE", frame.id, {
+    name: "Badge", x: 160, y: 76, width: 60, height: 48, rotation: 20, fills: [solidPaint(1, 0, 0)],
+  });
+  const over = graph.createNode("RECTANGLE", frame.id, {
+    name: "Over", x: 220, y: 2, width: 8, height: 8, fills: [solidPaint(0, 0, 0)],
+  });
+  return { ...made, graph, frame, under, outerId, badge, over };
+}
+
+const FLATTEN_SAMPLES = [
+  [12, 72, null], [28, 72, "blue"], [48, 72, null], [100, 72, "blue"],
+  [150, 72, null], [172, 40, "blue"], [200, 100, "red"],
+  [83, 42, "blue"], [117, 42, null],
+];
+const SAMPLE_RGBA = { blue: [0, 0, 255, 255], red: [255, 0, 0, 255], [null]: [255, 255, 255, 255] };
+
+function assertSamples(raster, label) {
+  for (const [x, y, color] of FLATTEN_SAMPLES) {
+    const offset = 4 * (x + raster.width * y);
+    assert.deepEqual([...raster.rgba.subarray(offset, offset + 4)], SAMPLE_RGBA[color], `${label} pixel at ${x},${y}`);
+  }
+}
+
+// Flattening and SVG exchange may move antialiased edge coverage, never fills.
+function assertEdgeDrift(source, other, maxChanged, maxChannel, label) {
+  const drift = diffPixels(source, other);
+  console.log(`${label} changed=${drift.changed}/${drift.total} maxChannelDiff=${drift.maxChannelDiff}`);
+  assert(drift.changed <= maxChanged, `${label} changed ${drift.changed} pixels`);
+  assert(drift.maxChannelDiff <= maxChannel, `${label} channel drift ${drift.maxChannelDiff}`);
+  const pixel = (x, y) => source.rgba.subarray(4 * (x + source.width * y), 4 * (x + source.width * y) + 4).join();
+  for (let y = 0; y < source.height; y++) {
+    for (let x = 0; x < source.width; x++) {
+      const at = 4 * (x + source.width * y);
+      if (source.rgba.subarray(at, at + 4).every((v, i) => v === other.rgba[at + i])) continue;
+      const onEdge = [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => pixel(x + dx, y + dy) !== pixel(x, y));
+      assert(onEdge, `${label} drift away from an edge at ${x},${y}`);
+    }
+  }
+}
+
+function assertRegionHits(graph, vector) {
+  for (const [x, y, color] of FLATTEN_SAMPLES) {
+    const index = regionAtPoint(vector.vectorNetwork, { x: x - vector.x, y: y - vector.y });
+    if (color === null) {
+      assert.equal(index, null, `no region expected at ${x},${y}`);
+      continue;
+    }
+    assert.notEqual(index, null, `region expected at ${x},${y}`);
+    const [fill] = vector.vectorNetwork.regions[index].fills ?? vector.fills;
+    assert.deepEqual([fill.color.r, fill.color.g, fill.color.b], SAMPLE_RGBA[color].slice(0, 3).map((v) => v / 255), `region paint at ${x},${y}`);
+  }
+}
+
+await runCase("flatten_refusals_leave_selection_and_history_unchanged", () => {
+  const { editor, pageId, vec } = makeEditor();
+  const base = editor.graph.createNode("RECTANGLE", pageId);
+  const locked = editor.graph.createNode("RECTANGLE", pageId, { locked: true });
+  const frame = editor.graph.createNode("FRAME", pageId);
+  const child = editor.graph.createNode("RECTANGLE", frame.id);
+  for (const selected of [[], [locked.id, base.id], [base.id, child.id]]) {
+    editor.select(selected);
+    assert.equal(vec.flattenSelected(), null);
+    assert.deepEqual([...editor.state.selectedIds], selected);
+  }
+  assert.deepEqual(editor.graph.getNode(pageId).childIds, [base.id, locked.id, frame.id]);
+  assert.equal(editor.undo.canUndo, false);
+});
+
+await runCase("flatten_keeps_pending_node_edit", () => {
+  const { editor, pageId, vec } = makeEditor();
+  vec.penAddVertex(0, 0, pageId);
+  vec.penAddVertex(100, 0, pageId);
+  vec.penAddVertex(100, 100, pageId);
+  vec.penCommit(true);
+  const [sourceId] = editor.graph.getNode(pageId).childIds;
+  vec.enterNodeEdit(sourceId);
+  const edit = vec.nodeEditState();
+  edit.vertices[1] = { ...edit.vertices[1], x: 160 };
+  const vectorId = vec.flattenSelected();
+  assert.equal(typeof vectorId, "string");
+  assert.equal(vec.nodeEditState(), null);
+  assert.equal(editor.graph.getNode(vectorId).width, 160, "Flatten must keep the pending vertex move");
+  editor.undoAction();
+  assert.equal(editor.graph.getNode(sourceId).width, 160);
+  editor.undoAction();
+  assert.equal(editor.graph.getNode(sourceId).width, 100);
+});
+
+await runCase("flatten_refusal_leaves_pending_node_edit_cancelable", () => {
+  for (const [type, props, nested] of [
+    ["RECTANGLE", {}, true],
+    ["RECTANGLE", { locked: true }, false],
+    ["SECTION", {}, false],
+  ]) {
+    const { editor, pageId, vec } = makeEditor();
+    vec.penAddVertex(0, 0, pageId);
+    vec.penAddVertex(100, 0, pageId);
+    vec.penAddVertex(100, 100, pageId);
+    vec.penCommit(true);
+    const [sourceId] = editor.graph.getNode(pageId).childIds;
+    const parentId = nested ? editor.graph.createNode("FRAME", pageId).id : pageId;
+    const other = editor.graph.createNode(type, parentId, props);
+    vec.enterNodeEdit(sourceId);
+    const edit = vec.nodeEditState();
+    edit.vertices[1] = { ...edit.vertices[1], x: 160 };
+    editor.select([sourceId, other.id]);
+    const steps = editor.undo.undoStack.length;
+    assert.equal(vec.flattenSelected(), null);
+    assert.equal(editor.undo.undoStack.length, steps, `${type} refusal must not record the pending edit`);
+    assert.equal(editor.graph.getNode(sourceId).width, 100);
+    assert.equal(vec.nodeEditState().vertices[1].x, 160);
+    vec.exitNodeEdit(false);
+    assert.equal(editor.graph.getNode(sourceId).width, 100, "the refused edit must still cancel");
+  }
+});
+
+await runCase("flatten_nested_boolean_paint_attribution_undo_and_hits", async () => {
+  const { editor, graph, vec, frame, under, outerId, badge, over } = flattenFixture();
+  const before = await renderNodeRgba(graph, frame.id);
+  assertSamples(before, "source");
+  editor.select([badge.id, outerId]);
+  assert.equal(typeof vec.flattenSelected, "function", "vector controller must expose Flatten");
+  const vectorId = vec.flattenSelected();
+  assert.equal(typeof vectorId, "string");
+  assert.deepEqual(graph.getNode(frame.id).childIds, [under.id, vectorId, over.id]);
+  assert.deepEqual([...editor.state.selectedIds], [vectorId]);
+  const vector = graph.getNode(vectorId);
+  assert.equal(vector.type, "VECTOR");
+  assert.equal(vector.name, "Vector");
+  assert.equal(vector.rotation, 0);
+  assert.equal(graph.getNode(outerId), undefined);
+  assert.equal(graph.getNode(badge.id), undefined);
+  assertRegionHits(graph, vector);
+  const after = await renderNodeRgba(graph, frame.id);
+  assertSamples(after, "flattened");
+  assertEdgeDrift(before, after, 200, 32, "FLATTEN_PIXELS");
+
+  editor.undoAction();
+  assert.deepEqual([...editor.state.selectedIds], [badge.id, outerId]);
+  assert.deepEqual(graph.getNode(frame.id).childIds, [under.id, outerId, badge.id, over.id]);
+  assert.equal(graph.getNode(vectorId), undefined);
+  assert.equal(diffPixels(before, await renderNodeRgba(graph, frame.id)).changed, 0);
+  editor.redoAction();
+  assert.deepEqual([...editor.state.selectedIds], [vectorId]);
+  assert.deepEqual(graph.getNode(frame.id).childIds, [under.id, vectorId, over.id]);
+  assert.equal(diffPixels(after, await renderNodeRgba(graph, frame.id)).changed, 0);
+
+  const saved = await figFormat.writeDocument(graph);
+  const { graph: figGraph } = await figFormat.readDocument({ name: "flatten.fig", data: saved.data });
+  const [figFrame] = figGraph.getChildren(figGraph.getPages()[0].id);
+  const figVector = figGraph.getChildren(figFrame.id)[1];
+  assert.equal(figVector.type, "VECTOR");
+  if (flattenNegativeControl) {
+    const network = structuredClone(figVector.vectorNetwork);
+    for (const region of network.regions) delete region.fills;
+    figGraph.updateNode(figVector.id, { vectorNetwork: network, fillGeometry: [] });
+  }
+  const figRender = await renderNodeRgba(figGraph, figFrame.id);
+  const figDiff = diffPixels(after, figRender);
+  if (flattenNegativeControl) {
+    assert(figDiff.changed > 0, "lost region paints must produce measurable pixel drift");
+    console.log(`FLATTEN_NEGATIVE_CONTROL_CAUGHT pixels=${figDiff.changed}/${figDiff.total} maxChannelDiff=${figDiff.maxChannelDiff}`);
+  }
+  assertRegionHits(figGraph, figGraph.getNode(figVector.id));
+  assert.equal(figDiff.changed, 0, `Flatten FIG pixel drift: ${figDiff.changed}/${figDiff.total}`);
+
+  const svg = await svgFormat.exportContent({ graph, target: { scope: "node", nodeId: frame.id } });
+  const { editor: svgEditor, pageId: svgPageId } = makeEditor();
+  const imported = createSVGNodes(svgEditor.graph, svgPageId, svg.data, { transparentFrame: true });
+  assert(imported, "SVG result did not import");
+  const svgRender = await renderNodeRgba(svgEditor.graph, imported.id);
+  assertSamples(svgRender, "SVG");
+  assertEdgeDrift(after, svgRender, 125, 4, "FLATTEN_SVG_PIXELS");
+
+  if (visualOut) {
+    const path = visualOut.replace(/(?:\.png)?$/, "-flatten.png");
+    await Bun.write(path, after.png);
+    console.log(`VISUAL ${path} (${after.width}x${after.height})`);
   }
 });
 

@@ -104,6 +104,7 @@ export class WorkspaceTransferController {
     const copied = nodes.map(node => node.id);
     let undoGroupId = null;
     if (copied.length) {
+      if (cut) doc.validateRemove?.(copied);
       const parents = nodes.map(node => node.parentId);
       const encode = nodes => encodeTransferDocument({ sourceDocId: doc.id, sourcePageId: pageId, nodes }, {
         handleStore: operation.handleStore, maxBytes: this.maxBytes,
@@ -156,7 +157,7 @@ export class WorkspaceTransferController {
     return operation.session.paste({ targetDoc: doc, targetPageId: pageId, pasteInPlace, signal: operation.signal });
   }
 
-  async drop({ doc, pageId, dataTransfer, files = [], focusTarget, signal }) {
+  async drop({ doc, pageId, dataTransfer, files = [], focusTarget, signal, point }) {
     if (shouldBypassCanvasTransfer(focusTarget)) return { bypassed: true, inserted: [], deferredDocuments: [] };
     const operation = this.#operation(doc, signal);
     ensureActive(operation.signal);
@@ -171,7 +172,7 @@ export class WorkspaceTransferController {
       ? await this.provider.extractDropFiles({ files: media }, { signal: operation.signal }) : media;
     ensureActive(operation.signal);
     const result = await operation.session.dropFiles({
-      targetDoc: doc, targetPageId: pageId, files: mediaFiles, signal: operation.signal,
+      targetDoc: doc, targetPageId: pageId, files: mediaFiles, signal: operation.signal, point,
     });
     return { bypassed: false, ...result, deferredDocuments };
   }
@@ -185,7 +186,7 @@ export function bindWebWorkspace({ target, getActiveState, controller, onResult,
           event.composedPath?.().some(shouldBypassCanvasTransfer)) return;
       if ((action === "dragover" || action === "drop") && !event.dataTransfer?.types.includes("Files")) return;
       try {
-        const state = getActiveState();
+        const state = getActiveState(event, action);
         if (!state?.doc || ((action === "copy" || action === "cut") && !state.selectionIds?.size &&
           !state.selectionIds?.length)) return;
         event.preventDefault();

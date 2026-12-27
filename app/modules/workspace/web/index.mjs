@@ -15,6 +15,7 @@ import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
+import { bindWebWorkspace, captureWebTransfer, writeWebSelection } from "./transfer.mjs";
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -2082,13 +2083,34 @@ class Workspace {
     this.drops = [];
     const hasFiles = event => event.dataTransfer?.types.includes("Files");
     const modal = () => document.querySelector("dialog[open]");
+    this.transferBinding = bindWebWorkspace({
+      target: window,
+      getActiveState: (event, action) => {
+        const tab = this.tabs.get(this.active);
+        if (!tab?.worker || tab.state.tour || this.closed || this.busy || this.textSelection?.changed || modal()) return;
+        const canvas = this.activeCanvas();
+        const file = action === "drop" || action === "dragover";
+        if (file ? !event.composedPath().includes(canvas) : root.activeElement !== canvas) return;
+        let point;
+        if (action === "drop") {
+          const pane = this.panes[this.state.activePane ?? 0];
+          const rect = canvas.getBoundingClientRect();
+          point = { x: (event.clientX - rect.left - pane.left) / pane.scale,
+            y: (event.clientY - rect.top - pane.top) / pane.scale };
+        }
+        return { doc: tab, selectionIds: this.state.selection, point };
+      },
+      controller: Object.fromEntries(["copy", "cut", "paste", "drop"].map(action =>
+        [action, options => this.canvasTransfer(action, options)])),
+      onError: error => { if (!this.closed) this.notice(error.message, true); },
+    });
     this.dragFiles = event => {
-      if (!hasFiles(event)) return;
+      if (event.defaultPrevented || !hasFiles(event)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = modal() ? "none" : "copy";
     };
     this.dropFiles = event => {
-      if (!hasFiles(event)) return;
+      if (event.defaultPrevented || !hasFiles(event)) return;
       event.preventDefault();
       if (modal()) return;
       this.drops.push(...event.dataTransfer.files);
@@ -2194,7 +2216,7 @@ class Workspace {
       this.zoomKey = null;
     };
     this.cancelMove = () => {
-      this.rectangleTool = false;
+      this.drawTool = null;
       this.clearHover();
       this.releaseZoom();
       this.cancelWheel();
@@ -3423,6 +3445,41 @@ class Workspace {
       throw failure;
     });
   }
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point }) {
+    const input = captureWebTransfer(clipboardData ?? dataTransfer);
+    const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
+    const contents = channel && Promise.withResolvers();
+    if (channel) {
+      try {
+        const written = writeWebSelection(contents.promise);
+        channel.port1.onmessage = async ({ data }) => {
+          contents.resolve(data);
+          let ok = false;
+          try {
+            await written;
+            ok = !tab.worker.transferAbort.signal.aborted;
+          } catch { /* The worker must not cut without a confirmed write. */ }
+          channel.port1.postMessage(ok);
+        };
+        written.catch(() => {});
+      } catch (error) {
+        channel.port1.close();
+        channel.port2.close();
+        throw error;
+      }
+    }
+    return this.run(async () => {
+      this.transferring = tab;
+      await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
+        revision: this.state.revision, pane: this.state.activePane });
+    }).finally(() => {
+      this.transferring = null;
+      if (!channel) return;
+      contents.reject(Error("No clipboard data"));
+      channel.port1.close();
+      channel.port2.close();
+    });
+  }
   stepZoom(index, out) {
     const { scale } = this.panes[index];
     // Automatic fit can be smaller than the manual zoom floor.
@@ -3876,6 +3933,11 @@ class Workspace {
       this.afterEdit ??= [name, args];
       return;
     }
+    if (this.busy && this.transferring && !this.closed) {
+      if (name === "closeTab") return this.closeTab(this.active, args.fromMenu, args.middle);
+      if (name === "resolveClose" && args.choice !== "save") return this.resolveClose(args.choice);
+      if (name === "resolveClose") this.afterEdit ??= [name, args];
+    }
     if (this.busy || this.drag || this.resizing || this.closed) return;
     if (name === "contextSelect") {
       this.activeCanvas().focus();
@@ -4172,7 +4234,12 @@ class Workspace {
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
     const pageSwitch = message.op === "previousPage" || message.op === "nextPage";
+    const signal = message.op === "transfer" ? worker.transferAbort.signal : null;
+    let cancel;
     const reply = new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
+      cancel = () => reject(signal.reason);
+      signal?.addEventListener("abort", cancel, { once: true });
       worker.onmessage = ({ data, ports }) => {
         if (data.progress) {
           if (pageSwitch && data.progress.phase === "drawing-shaders") this.host.dataset.phase = data.progress.phase;
@@ -4194,8 +4261,9 @@ class Workspace {
       if (navigator.gpu && (pageSwitch || message.op === "open" ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
-      else worker.postMessage(message);
+      else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
+    if (signal) return reply.finally(() => signal.removeEventListener("abort", cancel));
     return pageSwitch ? reply.finally(() => { delete this.host.dataset.phase; }) : reply;
   }
   async open(file, sourceKey, tour = false) {
@@ -4210,6 +4278,7 @@ class Workspace {
       next = this.loading = new Worker(new URL("engine/worker.js", document.baseURI), {
         type: "module",
       });
+      next.transferAbort = new AbortController();
       const filename = tour ? "Demo.fig" : file ? file.name : (++this.untitled === 1 ? "Untitled.fig" : "Untitled " + this.untitled + ".fig");
       const state = await this.ask(next, tour ? { op: "tour" } : file ? {
         op: "open",
@@ -4248,7 +4317,7 @@ class Workspace {
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
-      if (this.rectangleTool) this.cancelMove();
+      if (this.drawTool) this.cancelMove();
       this.clearTextSelection(false);
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
@@ -4442,7 +4511,11 @@ class Workspace {
     };
     if (tab.missingImages) message.missingImages = tab.missingImages;
     if (intent?.kind === "formatText" && intent.layer) this.activeFormat = intent;
-    const state = await this.ask(this.worker, message);
+    const reply = await this.ask(this.worker, message);
+    if (request?.op === "transfer" && this.tabs.get(this.active) !== tab) return;
+    if (request?.op === "transfer" && reply.deferredDocuments?.length) this.drops.push(...reply.deferredDocuments);
+    const state = request?.op === "transfer" ? reply.state : reply;
+    if (!state) return;
     const preview = this.styleCommitPreview?.intent === intent ? this.styleCommitPreview : null;
     delete tab.missingImages;
     let images, decodeError;
@@ -4456,7 +4529,7 @@ class Workspace {
       images = new Map();
       decodeError = error;
     }
-    if (this.closed) {
+    if (this.closed || (request?.op === "transfer" && this.tabs.get(this.active) !== tab)) {
       for (const { bitmap } of images.values()) bitmap.close();
       return;
     }
@@ -4628,7 +4701,7 @@ class Workspace {
   }
   update(state) {
     if (this.closed) return;
-    if (this.rectangleTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
+    if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane)) this.cancelMove();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
@@ -5446,7 +5519,11 @@ class Workspace {
         ctx.translate(outline.flipX ? width : 0, outline.flipY ? height : 0);
         ctx.scale(outline.flipX ? -1 : 1, outline.flipY ? -1 : 1);
       }
-      if (radii?.some(Boolean)) {
+      if (outline?.type === "ELLIPSE" && !this.hover.row.coverage && !this.hover.row.nested) {
+        ctx.beginPath();
+        ctx.ellipse(width / 2, height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
+        ctx.stroke();
+      } else if (radii?.some(Boolean)) {
         if (outline.cornerSmoothing > 0) ctx.stroke(smoothOutline(outline));
         else {
           ctx.beginPath();
@@ -5468,7 +5545,8 @@ class Workspace {
       }
       ctx.restore();
     }
-    const marquee = this.drag?.canvas === canvas && (this.drag.rectangle?.box ?? this.drag.marquee);
+    const shapeDraft = this.drag?.shapeDraft;
+    const marquee = this.drag?.canvas === canvas && (shapeDraft?.box ?? this.drag.marquee);
     if (marquee && marquee.width > 0 && marquee.height > 0) {
       const { x, y, width, height } = marquee;
       // A pending zoom can put the marquee in a newer camera than the
@@ -5479,8 +5557,15 @@ class Workspace {
       ctx.fillStyle = selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
       ctx.strokeStyle = selectionColor;
       ctx.lineWidth = 1 / view.scale;
-      ctx.fillRect(x, y, width, height);
-      ctx.strokeRect(x, y, width, height);
+      if (shapeDraft?.shape === "ELLIPSE") {
+        ctx.beginPath();
+        ctx.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillRect(x, y, width, height);
+        ctx.strokeRect(x, y, width, height);
+      }
       ctx.restore();
     }
   }
@@ -6448,18 +6533,18 @@ class Workspace {
         }
         return;
       }
-      if (this.rectangleTool && e.button === 0) {
+      if (this.drawTool && e.button === 0) {
         e.preventDefault();
         if (index !== (this.state.activePane ?? 0)) return this.cancelMove();
         if (this.busy || pane.scale < minZoom) return;
         c.focus();
-        if (!this.rectangleTool || this.busy) return;
+        if (!this.drawTool || this.busy) return;
         const { left, top, scale } = pane;
         const { page, visit, revision } = this.state;
         c.setPointerCapture(e.pointerId);
         this.drag = { canvas: c, pointer: e.pointerId, touch: e.pointerType === "touch",
           pressView: { left, top, scale },
-          rectangle: { tab: this.active, worker: this.worker, page, visit, revision,
+          shapeDraft: { tab: this.active, worker: this.worker, page, visit, revision, shape: this.drawTool,
             snapToPixels: !this.pixelSnapOff,
             x: (e.offsetX - left) / scale, y: (e.offsetY - top) / scale } };
         return;
@@ -6601,9 +6686,9 @@ class Workspace {
       }
       beginMove(e, hit, false, origin);
     };
-    const rectangleBounds = ({ offsetX, offsetY, shiftKey }, { rectangle, pressView: { left, top, scale } }) => {
-      const snap = rectangle.snapToPixels ? Math.round : value => value;
-      const x = snap(rectangle.x), y = snap(rectangle.y);
+    const shapeBounds = ({ offsetX, offsetY, shiftKey }, { shapeDraft, pressView: { left, top, scale } }) => {
+      const snap = shapeDraft.snapToPixels ? Math.round : value => value;
+      const x = snap(shapeDraft.x), y = snap(shapeDraft.y);
       let dx = snap((offsetX - left) / scale) - x, dy = snap((offsetY - top) / scale) - y;
       if (shiftKey) {
         const size = Math.max(Math.abs(dx), Math.abs(dy));
@@ -6612,10 +6697,10 @@ class Workspace {
       }
       return { x: x + Math.min(0, dx), y: y + Math.min(0, dy), width: Math.abs(dx), height: Math.abs(dy) };
     };
-    const updateRectangleConstraint = shiftKey => {
+    const updateShapeConstraint = shiftKey => {
       const drag = this.drag;
-      if (drag?.canvas !== c || !drag.rectangle?.point) return;
-      drag.rectangle.box = rectangleBounds({ ...drag.rectangle.point, shiftKey }, drag);
+      if (drag?.canvas !== c || !drag.shapeDraft?.point) return;
+      drag.shapeDraft.box = shapeBounds({ ...drag.shapeDraft.point, shiftKey }, drag);
       this.paintPane(pane, index);
     };
     c.onpointermove = (e) => {
@@ -6643,9 +6728,9 @@ class Workspace {
         return this.hoverLayer(index, e);
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
-      if (this.drag.rectangle) {
-        this.drag.rectangle.point = { offsetX: e.offsetX, offsetY: e.offsetY };
-        this.drag.rectangle.box = rectangleBounds(e, this.drag);
+      if (this.drag.shapeDraft) {
+        this.drag.shapeDraft.point = { offsetX: e.offsetX, offsetY: e.offsetY };
+        this.drag.shapeDraft.box = shapeBounds(e, this.drag);
         return this.paintPane(pane, index);
       }
       if (this.drag.guideAxis) {
@@ -6730,16 +6815,17 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
-      if (this.drag.rectangle) {
-        const { rectangle, pressView } = this.drag;
-        const box = rectangleBounds(e, this.drag);
+      if (this.drag.shapeDraft) {
+        const { shapeDraft, pressView } = this.drag;
+        const box = shapeBounds(e, this.drag);
         this.cancelMove();
-        if (this.busy || this.active !== rectangle.tab || this.worker !== rectangle.worker ||
-            index !== (this.state.activePane ?? 0) || this.state.page !== rectangle.page ||
-            this.state.visit !== rectangle.visit || this.state.revision !== rectangle.revision ||
+        if (this.busy || this.active !== shapeDraft.tab || this.worker !== shapeDraft.worker ||
+            index !== (this.state.activePane ?? 0) || this.state.page !== shapeDraft.page ||
+            this.state.visit !== shapeDraft.visit || this.state.revision !== shapeDraft.revision ||
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
             !(box.width >= 1 && box.height >= 1)) return;
-        return this.apply({ kind: "create", name: "Rectangle", ...box });
+        const { shape } = shapeDraft;
+        return this.apply({ kind: "create", shape, name: shape === "ELLIPSE" ? "Ellipse" : "Rectangle", ...box });
       }
       if (this.drag.tick) {
         c.onpointermove(e);
@@ -6826,7 +6912,7 @@ class Workspace {
     };
     c.onkeyup = e => {
       if (e.key === "Alt") zoomAlt(false);
-      if (e.key === "Shift") updateRectangleConstraint(e.shiftKey);
+      if (e.key === "Shift") updateShapeConstraint(e.shiftKey);
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
@@ -6836,7 +6922,7 @@ class Workspace {
       if (this.hand === c) this.releaseHand();
       // A preceding zoom reply can transfer focus during the next press.
       if (this.drag?.zoomTool && this.drag.canvas === e.relatedTarget) return;
-      if (this.rectangleTool || this.drag?.canvas === c || this.drag?.pan || this.drag?.zoomTool || this.drag?.boxIds)
+      if (this.drawTool || this.drag?.canvas === c || this.drag?.pan || this.drag?.zoomTool || this.drag?.boxIds)
         this.cancelMove();
     };
     // Losing the pointer ends the preview. Only key-up or focus loss ends
@@ -6902,9 +6988,9 @@ class Workspace {
         return this.clearTextSelection();
       }
       if (e.key === "Alt") zoomAlt(true);
-      if (e.key === "Shift") updateRectangleConstraint(e.shiftKey);
+      if (e.key === "Shift") updateShapeConstraint(e.shiftKey);
       if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
-      if (e.key === "Escape" && !e.isComposing && this.rectangleTool) {
+      if (e.key === "Escape" && !e.isComposing && this.drawTool) {
         e.preventDefault();
         return this.cancelMove();
       }
@@ -6912,12 +6998,12 @@ class Workspace {
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
-      if (!mod && !e.shiftKey && letter === "r" && !this.textSelection &&
+      if (!mod && !e.shiftKey && (letter === "r" || letter === "o") && !this.textSelection &&
           index === (this.state.activePane ?? 0)) {
         e.preventDefault();
         if (!e.repeat && !this.drag && !this.busy) {
           this.clearHover();
-          this.rectangleTool = true;
+          this.drawTool = letter === "o" ? "ELLIPSE" : "RECTANGLE";
         }
         return;
       }
@@ -7056,6 +7142,7 @@ class Workspace {
   }
   release(tab) {
     if (tab.picker) return;
+    tab.worker.transferAbort.abort();
     tab.worker.terminate();
     for (const { bitmap } of tab.images.values()) bitmap.close();
     tab.images.clear();
@@ -7088,6 +7175,7 @@ class Workspace {
     document.removeEventListener("contextmenu", this.retargetRecent, true);
     document.removeEventListener("pointerup", this.recentRelease, true);
     window.removeEventListener("storage", this.refreshShelf);
+    this.transferBinding.dispose();
     window.removeEventListener("dragover", this.dragFiles);
     window.removeEventListener("drop", this.dropFiles);
     window.removeEventListener("beforeunload", this.beforeUnload);

@@ -24397,6 +24397,60 @@ async function paintSplitEffects(browser, engine) {
   }, { install: installEffectEditProbe, installArg: true });
 }
 
+async function paintHiddenEffects(browser, engine) {
+  await withPaintFixture(browser, engine, "effect-hidden-split", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = () => worker.evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [card] = graph.getChildren(graph.getPages()[0].id);
+      const effects = card.effects.filter(effect => effect.type === "SHADER");
+      return { id: card.id, shaders: effects.map(effect => ({
+        visible: effect.visible,
+        preset: self.testShaderOfEffect(card, effect)?.preset,
+        image: effect.shader?.image,
+        hasPoster: graph.images.has(effect.shader?.image),
+      })) };
+    });
+    const originalPixels = [[255, 0, 0, 255], [0, 0, 0, 255]];
+    const presets = ["WaveDistortion", "Twirl"].map(type => ({ components: [{ type }] }));
+    const checkCanvas = async (stage, revision, dirty) => {
+      await tab.locator(`[data-revision="${revision}"][data-dirty="${dirty}"][aria-busy="false"]`).waitFor();
+      const pixels = await canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [[140, 120], [140, 168]].map(([x, y]) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+      });
+      assert.deepEqual(pixels, originalPixels, engine + " " + stage + " hidden effect pixels");
+      assert.deepEqual(await tab.evaluate(() => window.effectEditChains), [], engine + " " + stage + " shader requests");
+      console.log(engine, stage, "hidden effect pixels", JSON.stringify(pixels), "no shader requests");
+    };
+    await checkCanvas("imported", 0, false);
+    const initial = await read();
+    assert.equal(initial.shaders.length, 1);
+    assert.equal(initial.shaders[0].visible, false);
+    assert.deepEqual(initial.shaders[0].preset, { components: presets.flatMap(preset => preset.components) });
+    assert.equal(initial.shaders[0].hasPoster, true, engine + " saved hidden poster");
+
+    await tab.evaluate(intent => window.testSetShaderEffect(intent),
+      { kind: "setShaderEffects", id: initial.id, presets });
+    await tab.waitForFunction(() => window.effectUndoReply !== undefined);
+    assert.equal(await tab.evaluate(() => window.effectUndoReply), null, engine + " hidden effect edit");
+    await checkCanvas("split", 1, true);
+    const split = await read();
+    assert.deepEqual(split.shaders.map(({ preset, visible }) => ({ preset, visible })),
+      presets.map(preset => ({ preset, visible: false })));
+    await tab.screenshot({ path: `${capture}/${engine}-shader-hidden-effects.png` });
+
+    const undo = tab.getByTestId("undo");
+    await undo.click();
+    await checkCanvas("undo", 2, false);
+    assert.deepEqual(await read(), initial);
+    assert(await undo.isDisabled());
+    await tab.getByTestId("redo").click();
+    await checkCanvas("redo", 3, true);
+    assert.deepEqual(await read(), split);
+  }, { install: installEffectEditProbe });
+}
+
 function installEffectEditProbe(keepImportedPoster) {
   Object.defineProperty(navigator, "gpu", { value: {} });
   window.effectUndoDraws = [];
@@ -24437,6 +24491,104 @@ function installEffectEditProbe(keepImportedPoster) {
       return super.postMessage(message, ...rest);
     }
   };
+}
+
+async function paintSettleFrame(browser, engine) {
+  const holdFrame = () => {
+    Object.defineProperty(navigator, "gpu", { value: {} });
+    window.shaderFrameRequests = 0;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          const request = event.data.procedural;
+          if (!request?.input) return;
+          event.stopImmediatePropagation();
+          window.shaderFrameRequests++;
+          window.heldShaderFrame = { request, port: event.ports[0] };
+        });
+      }
+    };
+  };
+  for (const hasFrame of [true, false]) {
+    const label = engine + (hasFrame ? " shader frame" : " no shader frame");
+    await withPaintFixture(browser, engine, "effect-undo", async (canvas, tab) => {
+      const worker = tab.workers()[0];
+      const id = await worker.evaluate(async () => {
+        await self.testSettleShaderFrames();
+        const graph = self.viewportTestGraph();
+        return graph.getChildren(graph.getPages()[0].id)[0].id;
+      });
+      assert.equal(await tab.evaluate(() => window.shaderFrameRequests), 0, label + " idle settlement drew a frame");
+      const pixel = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [...ctx.getImageData(e + 140 * a, f + 120 * a, 1, 1).data];
+      });
+      const red = [255, 0, 0, 255];
+      assert.deepEqual(await pixel(), red, label + " original canvas");
+      const preset = { components: [{ type: "WaveDistortion" }] };
+      await tab.evaluate(intent => { window.testSetShaderEffect(intent); },
+        { kind: "setShaderEffect", id, index: 0, preset });
+      await tab.waitForFunction(() => !!window.heldShaderFrame);
+      const pending = await worker.evaluate(async id => {
+        const graph = self.viewportTestGraph();
+        const image = () => {
+          const card = graph.getNode(id);
+          return self.testShaderOfEffect(card, card.effects[0])?.image;
+        };
+        const before = image();
+        self.shaderFrameSettlement = self.testSettleShaderFrames().then(() => {
+          const key = image();
+          const frame = graph.images.get(key);
+          return { key, bytes: frame ? [...frame] : null };
+        });
+        return {
+          key: before, stored: graph.images.has(before),
+          pending: await Promise.race([
+            self.shaderFrameSettlement.then(() => false),
+            new Promise(resolve => setTimeout(() => resolve(true), 100)),
+          ]),
+        };
+      }, id);
+      assert(pending.key, label + " missing edited image key before reply");
+      assert(!pending.stored, label + " edited image already stored before reply");
+      assert(pending.pending, label + " settled before reply");
+      const board = tab.locator("[data-revision][aria-busy]");
+      assert.equal(await board.getAttribute("aria-busy"), "true", label + " edit ended before reply");
+      assert.deepEqual(await pixel(), red, label + " canvas changed before reply");
+      if (hasFrame) await tab.screenshot({ path: capture + "/" + engine + "-shader-frame-pending.png" });
+
+      const reply = await tab.evaluate(hasFrame => {
+        const { request: { width, height }, port } = window.heldShaderFrame;
+        let bytes = null;
+        if (hasFrame) {
+          const surface = document.createElement("canvas");
+          surface.width = width;
+          surface.height = height;
+          const ctx = surface.getContext("2d");
+          ctx.fillStyle = "blue";
+          ctx.fillRect(0, 0, width, height);
+          bytes = Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0));
+        }
+        port.postMessage(bytes);
+        port.close();
+        return bytes && [...bytes];
+      }, hasFrame);
+      const settled = await worker.evaluate(() => self.shaderFrameSettlement);
+      assert.equal(settled.key, pending.key, label + " edited image key at settlement");
+      assert.deepEqual(settled.bytes, reply, label + " stored frame at settlement");
+      await tab.locator('[data-revision="1"][data-dirty="true"][aria-busy="false"]').waitFor();
+      assert.equal(await tab.evaluate(() => window.shaderFrameRequests), 1, label + " draw count");
+      if (hasFrame) {
+        const painted = await pixel();
+        assert.deepEqual(painted, [0, 0, 255, 255], label + " settled canvas");
+        await tab.screenshot({ path: capture + "/" + engine + "-shader-frame-settled.png" });
+        console.log(label, "held until reply,", settled.bytes.length, "stored bytes, canvas", JSON.stringify(painted));
+      } else {
+        console.log(label, "held until null reply, no stored image, edit committed");
+      }
+    }, { install: holdFrame });
+  }
 }
 
 async function paintPendingWave(browser, engine) {
@@ -25902,7 +26054,7 @@ async function paintGpuCycles(browser, engine) {
   }
 }
 
-async function paintOverlap(browser, engine) {
+async function paintOverlap(browser, engine, { settleFrame = false } = {}) {
   await paintAuroraPhoto(browser, engine);
   await paintGpuCycles(browser, engine);
   await paintProcedural(browser, engine);
@@ -26046,6 +26198,7 @@ async function paintOverlap(browser, engine) {
   await paintCardRedraw(browser, engine);
   await paintPathClip(browser, engine);
   await paintPendingWave(browser, engine);
+  if (settleFrame) await paintSettleFrame(browser, engine);
   await paintShaderCancellation(browser, engine);
   await paintLiveWave(browser, engine);
   await paintLostWave(browser, engine);
@@ -27741,14 +27894,144 @@ async function wideZoom() {
   log.push({ stage: "wide-zoom" });
 }
 
+async function drawEllipse(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.ellipseRows = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    const action = id => tab.getByTestId(id).click();
+    await action("welcome-skip");
+    await action("home-new-design");
+    const canvas = tab.getByLabel("Drawing");
+    const board = tab.locator("[data-page]");
+    const snapshot = async revision => {
+      await board.and(tab.locator(`[data-revision="${revision}"][aria-busy="false"]`)).waitFor();
+      return board.evaluate(el => ({ ...el.dataset }));
+    };
+    const point = async (x, y) => {
+      const { x: left, y: top } = await canvas.boundingBox();
+      const projected = await canvas.evaluate((c, xy) => {
+        const p = c.getContext("2d").getTransform().transformPoint({ x: xy[0], y: xy[1] });
+        return [p.x / devicePixelRatio, p.y / devicePixelRatio];
+      }, [x, y]);
+      await tab.mouse.move(left + projected[0], top + projected[1]);
+    };
+    const press = async (start, end) => {
+      await point(...start);
+      await tab.mouse.down();
+      await point(...end);
+    };
+    const row = id => tab.evaluate(id => window.ellipseRows?.find(row => row.id === id), id);
+    await snapshot(0);
+    await action("insert");
+    const before = await snapshot(1);
+    await action("view-menu");
+    await tab.getByRole("menuitem", { name: "Zoom in", exact: true }).click();
+    await tab.waitForFunction(c => c.getContext("2d").getTransform().a / devicePixelRatio === 1.25,
+      await canvas.elementHandle());
+    const image = () => canvas.evaluate(c => c.toDataURL());
+    const blank = await image();
+    const previewPixels = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      const matrix = ctx.getTransform();
+      return [[182, 122], [210, 140]].map(([x, y]) => {
+        const p = matrix.transformPoint({ x, y });
+        return [...ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data];
+      });
+    });
+    const [blankCorner, blankCenter] = await previewPixels();
+    await canvas.evaluate(c => {
+      window.ellipseCorners = [];
+      const matrix = c.getContext("2d").getTransform().inverse();
+      for (const type of ["pointerdown", "pointerup"]) {
+        c.addEventListener(type, e => {
+          const p = matrix.transformPoint({ x: e.offsetX * devicePixelRatio, y: e.offsetY * devicePixelRatio });
+          window.ellipseCorners.push([p.x, p.y]);
+        }, { capture: true, once: true });
+      }
+    });
+    await canvas.press("o");
+    await press([180.17, 120.1], [245, 166]);
+    const oval = await image();
+    const [ovalCorner, ovalCenter] = await previewPixels();
+    await tab.keyboard.down("Shift");
+    const circle = await image();
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), oval, "Shift release restores the stationary ellipse draft");
+    await tab.keyboard.down("Shift");
+    await snapshot(1);
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const created = await snapshot(2);
+    assert.notEqual(oval, blank, "Ellipse draft is visible before release");
+    assert.deepEqual(ovalCorner, blankCorner, "Ellipse draft leaves the bounds corner clear");
+    assert.notDeepEqual(ovalCenter, blankCenter, "Ellipse draft fills the center");
+    assert.notEqual(circle, oval, "Shift constrains the stationary ellipse draft");
+    assert.equal(created.undo, "Create ellipse");
+    assert.equal(created.children, before.children + "," + created.selection);
+    const layer = await row(created.selection);
+    assert.equal(layer.name, "Ellipse");
+    assert.equal(layer.outline?.type, "ELLIPSE");
+    const bounds = [layer.x, layer.y, layer.width, layer.height];
+    assert.deepEqual(bounds, [180, 120, 65, 65]);
+    const [start, end] = await tab.evaluate(() => window.ellipseCorners);
+    assert.ok([...start, ...end].some(n => Math.abs(n - Math.round(n)) > 0.01), "Drag samples fractional coordinates");
+    assert.throws(() => assert.deepEqual(bounds, [180, 120, 65, 46]), assert.AssertionError);
+    console.log("Ellipse negative control caught unconstrained bounds", engine);
+    await action("undo");
+    assert.equal((await snapshot(3)).children, before.children);
+    await action("redo");
+    assert.equal((await snapshot(4)).children, created.children);
+    const reselect = async id => {
+      await tab.locator(`[data-layer="${id}"]`).click();
+      await board.and(tab.locator(`[data-selection="${id}"]`)).waitFor();
+      assert.equal((await snapshot(4)).undo, created.undo);
+    };
+    await reselect(before.selection);
+    await reselect(created.selection);
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-ellipse.png" });
+    await reselect(before.selection);
+    await press([210, 150], [234, 150]);
+    await tab.mouse.up();
+    const moved = await snapshot(5);
+    assert.equal(moved.selection, created.selection);
+    assert.equal(moved.undo, "Move");
+    assert.equal((await row(created.selection)).x, 204);
+    for (const [end, cancel] of [[[350, 220], true], [[300, 220], false]]) {
+      await canvas.press("o");
+      await press([300, 200], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(5), moved);
+    }
+    console.log("Passed ellipse authoring", engine, browser.version());
+  } finally {
+    await tab.close();
+  }
+}
+
 const paintOnly = process.argv[6] === "--paint";
 const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
 const cancellationOnly = process.argv[6] === "--paint-cancellation";
 const effectUndoOnly = process.argv[6] === "--paint-effect-undo";
 const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
+const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
+const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
 const viewportOnly = process.argv[6] === "--viewport";
-if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly || authoringOnly || viewportOnly) {
+if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly ||
+    hiddenEffectsOnly || settleFrameOnly || authoringOnly || viewportOnly) {
   try {
     const wk = await webkit.launch();
     try {
@@ -27756,14 +28039,21 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         if (cancellationOnly) await paintShaderCancellation(client, engine);
         else if (effectUndoOnly) await paintEffectUndo(client, engine);
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
+        else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
+        else if (settleFrameOnly) await paintSettleFrame(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
-        else if (paintOnly) await paintOverlap(client, engine);
-        else if (authoringOnly) await drawRectangle(client, engine);
+        else if (paintOnly) await paintOverlap(client, engine, { settleFrame: true });
+        else if (authoringOnly) {
+          await drawRectangle(client, engine);
+          await drawEllipse(client, engine);
+        }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
         if (!authoringOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
           splitEffectsOnly ? "Passed paint split-effects" :
+          hiddenEffectsOnly ? "Passed paint hidden-effects" :
+          settleFrameOnly ? "Passed paint settle-frame" :
           cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
           paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
