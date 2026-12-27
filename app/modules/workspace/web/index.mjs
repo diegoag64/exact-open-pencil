@@ -9,6 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
+import { gapLabels, paddingTopLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1000,8 +1001,14 @@ class Workspace {
         <aside class="inspector" id="design-panel">
           <header id="design-heading"></header><strong id="name"></strong>
           <h3 id="position-heading"></h3>
-          <div class="fields"><label>X<input type="number" step="any" disabled></label>
+          <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
+          <div class="fields flex-gap" hidden>
+            <label><span></span><input type="number" step="any" min="0" disabled></label>
+          </div>
+          <div class="fields padding-top" hidden>
+            <label><span></span><input type="number" step="any" min="0" disabled></label>
+          </div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
             <button type="button" data-property="remove-text-link" hidden>
@@ -2068,7 +2075,15 @@ class Workspace {
       if (root.activeElement === this.unlink || e.relatedTarget === this.linkInput) return;
       if (this.textSelection?.linking) this.endRangeLink({ blur: true });
     };
-    this.fields = [...root.querySelectorAll('[type="number"]')];
+    this.fields = [...root.querySelectorAll(".coordinates input")];
+    this.gapGroup = this.find(".flex-gap");
+    this.gap = this.gapGroup.querySelector("input");
+    this.paddingTopGroup = this.find(".padding-top");
+    this.paddingTop = this.paddingTopGroup.querySelector("input");
+    this.layoutFields = [
+      { group: this.gapGroup, input: this.gap, field: "itemSpacing", draft: null },
+      { group: this.paddingTopGroup, input: this.paddingTop, field: "paddingTop", draft: null },
+    ];
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -2147,6 +2162,26 @@ class Workspace {
     window.addEventListener("dragover", this.dragFiles);
     window.addEventListener("drop", this.dropFiles);
     this.pendingEdits = [];
+    for (const entry of this.layoutFields) {
+      entry.input.onfocus = () => {
+        entry.draft = { tab: this.active, id: this.selected()?.id };
+      };
+      entry.input.oninput = () => this.publishHistory(this.layoutEdit(entry) !== undefined);
+      entry.input.onkeydown = event => {
+        if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") entry.draft = null;
+        entry.input.blur();
+      };
+      entry.input.onblur = () => {
+        const intent = this.layoutEdit(entry);
+        entry.draft = null;
+        if (!intent) return this.inspect();
+        if (this.editing) this.pendingEdits.push({ layout: intent });
+        else this.apply(intent);
+      };
+    }
     this.fields.forEach((field, index) => {
       const axis = index ? "y" : "x";
       field.onblur = () => { if (this.draft?.field === field) this.draft = null; };
@@ -2292,6 +2327,14 @@ class Workspace {
       try { mirror = localStorage.getItem(mirrorKey); } catch {}
       this.mirror = mirror !== "off";
       this.events.emit("mirror", this.mirror ? "on" : "off");
+      const official = location.origin === "https://app.openpencil.dev";
+      const report = new URLSearchParams({
+        platform: official ? "Web (app.openpencil.dev)" : "Web (self-hosted or other address)",
+        version: "Exact port",
+        browser: navigator.userAgent,
+        logs: official ? "Host: browser" : "Editor: another address\nHost: browser",
+      });
+      this.events.emit("reportContext", "&" + report.toString());
       this.publishLanguage(resolveLocale(languages, saved));
       const { early } = this;
       this.early = null;
@@ -3373,6 +3416,7 @@ class Workspace {
     if (!editing) {
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
+      for (const entry of this.layoutFields) entry.input.disabled = true;
     }
     this.navigating = navigating;
     this.editing = editing;
@@ -3619,6 +3663,7 @@ class Workspace {
     this.find("#layers-heading").textContent = this.panelText.layers;
     this.find("#design-heading").textContent = this.panelText.design;
     this.find("#position-heading").textContent = this.panelText.position;
+    this.labelLayout();
     if (!this.state) this.find("#page").textContent = this.panelText.pages;
     this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
@@ -3986,7 +4031,10 @@ class Workspace {
       if (existing) this.activate(existing[0]);
       else {
         const file = await getCopy(key).catch(error => { throw new DocumentFailure("read", error); });
-        if (!file) throw new DocumentFailure("read");
+        if (!file) {
+          await this.changeRecent(key, "forget").catch(() => {});
+          throw new DocumentFailure("read");
+        }
         if (this.closed) return;
         await this.open(file, key);
       }
@@ -4498,7 +4546,12 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout } = this.pendingEdits.shift();
+        if (layout) {
+          const row = findLayer(this.state.rows, layout.id);
+          if (row?.[layout.field] != null && row[layout.field] !== layout.value) await this.applyOnce(layout);
+          continue;
+        }
         if (format) {
           if (this.state.textTarget === format.id) await this.applyOnce(format);
           continue;
@@ -4707,16 +4760,19 @@ class Workspace {
     select.replaceChildren(...list.map((k) => new Option(this.copyOption(k), k)));
     select.hidden = !list.length;
     if (available.has(preferred)) select.value = preferred;
-    if (list.length) await this.link();
+    if (list.length) await this.link(false);
   }
-  async link() {
+  async link(refresh = true) {
     const select = this.find(".copies"),
       link = this.find(".download-copy");
     link.hidden = true;
     const key = select.value;
     const file = await getCopy(Number(key));
     if (this.closed || key !== select.value) return;
-    if (!file) throw new DocumentFailure("read");
+    if (!file) {
+      if (refresh) await this.shelf().catch(() => {});
+      throw new DocumentFailure("read");
+    }
     if (this.url) URL.revokeObjectURL(this.url);
     link.href = this.url = URL.createObjectURL(file);
     link.download = file.name;
@@ -4958,7 +5014,7 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, this.linkInput, ...this.typography];
+    return [...this.fields, this.gap, this.paddingTop, this.linkInput, ...this.typography];
   }
   alignmentTabStop(group, button = group.querySelector('[aria-pressed="true"]') ?? group.firstElementChild) {
     for (const choice of group.children) choice.tabIndex = choice === button ? 0 : -1;
@@ -5198,11 +5254,32 @@ class Workspace {
     if (this.editing) this.pendingEdits.push({ format: link });
     else this.apply(link);
   }
+  layoutEdit(entry, row = this.selected()) {
+    const draft = entry.draft;
+    const value = entry.input.valueAsNumber;
+    if ((this.busy && !this.editing) || draft?.tab !== this.active || draft?.id !== row?.id ||
+        row?.[entry.field] == null || value === row[entry.field] ||
+        !Number.isFinite(Math.fround(value)) || value < 0) return;
+    return { kind: "layout", id: row.id, field: entry.field, value };
+  }
+  labelLayout(row = this.selected()) {
+    this.gap.previousElementSibling.textContent = (gapLabels[this.language] ?? gapLabels.en)[row?.layoutMode] ?? "";
+    this.paddingTop.previousElementSibling.textContent = paddingTopLabels[this.language] ?? paddingTopLabels.en;
+  }
   inspect() {
     this.inspectLink();
-    this.publishHistory();
     const row = this.selected();
+    this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
     this.updateSelectionName(row);
+    for (const entry of this.layoutFields) {
+      entry.group.hidden = row?.[entry.field] == null;
+      entry.input.disabled = (this.busy && !this.editing) || entry.group.hidden;
+      if (entry.input.disabled || entry.draft?.tab !== this.active || entry.draft?.id !== row?.id) {
+        const pending = this.pendingEdits.findLast(edit => edit.layout?.field === entry.field && edit.layout.id === row?.id);
+        entry.input.value = pending ? pending.layout.value : row?.[entry.field] ?? "";
+      }
+    }
+    this.labelLayout(row);
     this.fields.forEach((field, index) => {
       field.disabled = (this.busy && !this.editing) || !row || row.nested || (row.frame && !row.movableFrame);
       if (!field.disabled && this.draft?.field === field && this.draft.id === row.id) return;
@@ -6719,10 +6796,10 @@ class Workspace {
       // the drag from that coordinate even if the worker has yet to reply.
       const field = this.draft?.field;
       const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
-      const linking = this.host.shadowRoot.activeElement === this.linkInput;
+      const commitsOnBlur = [this.linkInput, this.gap, this.paddingTop].includes(this.host.shadowRoot.activeElement);
       c.focus();
-      if (linking && this.editing) {
-        // The blur submitted the link. Preserve the click that ended the edit.
+      if (commitsOnBlur && this.editing) {
+        // Preserve the click that ended the edit.
         const ids = hit && e.shiftKey && e.pointerType === "mouse" && !hit.locked
           ? prior.includes(hit.id) ? prior.filter(id => id !== hit.id) : [...prior, hit.id]
           : pressIds;

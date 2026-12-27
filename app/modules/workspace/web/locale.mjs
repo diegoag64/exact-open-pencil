@@ -263,18 +263,18 @@ export const viewLabels = {
 
 // Save Copy uses a port-specific label. Other fields use menu messages.
 export const fileLabels = {
-  "en": "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy|Open the Tour|Save as…",
-  "ar": "ملف|تحرير|مساعدة|إغلاق علامة التبويب|تحديد علامة التبويب السابقة|تحديد علامة التبويب التالية|الإعدادات…|حفظ نسخة|فتح الجولة التعريفية|حفظ باسم…",
-  "de": "Datei|Bearbeiten|Hilfe|Tab schließen|Vorheriger Tab|Nächster Tab|Einstellungen…|Kopie speichern|Rundgang öffnen|Speichern unter…",
-  "es": "Archivo|Editar|Ayuda|Cerrar pestaña|Pestaña anterior|Pestaña siguiente|Ajustes…|Guardar una copia|Abrir el recorrido|Guardar como…",
-  "fr": "Fichier|Édition|Aide|Fermer l’onglet|Onglet précédent|Onglet suivant|Paramètres…|Enregistrer une copie|Ouvrir la visite|Enregistrer sous…",
-  "it": "File|Modifica|Aiuto|Chiudi scheda|Scheda precedente|Scheda successiva|Impostazioni…|Salva una copia|Apri il tour|Salva con nome…",
-  "ja": "ファイル|編集|ヘルプ|タブを閉じる|前のタブを選択|次のタブを選択|設定…|コピーを保存|ツアーを開く|名前を付けて保存…",
-  "ko": "파일|편집|도움말|탭 닫기|이전 탭 선택|다음 탭 선택|설정…|사본 저장|둘러보기 열기|다른 이름으로 저장…",
-  "pl": "Plik|Edycja|Pomoc|Zamknij kartę|Poprzednia karta|Następna karta|Ustawienia…|Zapisz kopię|Otwórz przewodnik|Zapisz jako…",
-  "pt-BR": "Arquivo|Editar|Ajuda|Fechar aba|Selecionar aba anterior|Selecionar próxima aba|Configurações…|Salvar uma cópia|Abrir o tour|Salvar como…",
-  "ru": "Файл|Правка|Справка|Закрыть вкладку|Предыдущая вкладка|Следующая вкладка|Настройки…|Сохранить копию|Открыть тур|Сохранить как…",
-  "zh-CN": "文件|编辑|帮助|关闭标签页|选择上一个标签页|选择下一个标签页|设置…|保存副本|打开导览|另存为…",
+  "en": "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy|Open the Tour|Save as…|OpenPencil documentation|Community on Discord|OpenPencil on GitHub|Report a problem…",
+  "ar": "ملف|تحرير|مساعدة|إغلاق علامة التبويب|تحديد علامة التبويب السابقة|تحديد علامة التبويب التالية|الإعدادات…|حفظ نسخة|فتح الجولة التعريفية|حفظ باسم…|وثائق OpenPencil|المجتمع على Discord|OpenPencil على GitHub|الإبلاغ عن مشكلة…",
+  "de": "Datei|Bearbeiten|Hilfe|Tab schließen|Vorheriger Tab|Nächster Tab|Einstellungen…|Kopie speichern|Rundgang öffnen|Speichern unter…|OpenPencil-Dokumentation|Community auf Discord|OpenPencil auf GitHub|Problem melden…",
+  "es": "Archivo|Editar|Ayuda|Cerrar pestaña|Pestaña anterior|Pestaña siguiente|Ajustes…|Guardar una copia|Abrir el recorrido|Guardar como…|Documentación de OpenPencil|Comunidad en Discord|OpenPencil en GitHub|Informar de un problema…",
+  "fr": "Fichier|Édition|Aide|Fermer l’onglet|Onglet précédent|Onglet suivant|Paramètres…|Enregistrer une copie|Ouvrir la visite|Enregistrer sous…|Documentation d’OpenPencil|Communauté sur Discord|OpenPencil sur GitHub|Signaler un problème…",
+  "it": "File|Modifica|Aiuto|Chiudi scheda|Scheda precedente|Scheda successiva|Impostazioni…|Salva una copia|Apri il tour|Salva con nome…|Documentazione di OpenPencil|Community su Discord|OpenPencil su GitHub|Segnala un problema…",
+  "ja": "ファイル|編集|ヘルプ|タブを閉じる|前のタブを選択|次のタブを選択|設定…|コピーを保存|ツアーを開く|名前を付けて保存…|OpenPencil ドキュメント|Discord コミュニティ|GitHub の OpenPencil|問題を報告…",
+  "ko": "파일|편집|도움말|탭 닫기|이전 탭 선택|다음 탭 선택|설정…|사본 저장|둘러보기 열기|다른 이름으로 저장…|OpenPencil 문서|Discord 커뮤니티|GitHub의 OpenPencil|문제 신고…",
+  "pl": "Plik|Edycja|Pomoc|Zamknij kartę|Poprzednia karta|Następna karta|Ustawienia…|Zapisz kopię|Otwórz przewodnik|Zapisz jako…|Dokumentacja OpenPencil|Społeczność na Discordzie|OpenPencil na GitHubie|Zgłoś problem…",
+  "pt-BR": "Arquivo|Editar|Ajuda|Fechar aba|Selecionar aba anterior|Selecionar próxima aba|Configurações…|Salvar uma cópia|Abrir o tour|Salvar como…|Documentação do OpenPencil|Comunidade no Discord|OpenPencil no GitHub|Relatar um problema…",
+  "ru": "Файл|Правка|Справка|Закрыть вкладку|Предыдущая вкладка|Следующая вкладка|Настройки…|Сохранить копию|Открыть тур|Сохранить как…|Документация OpenPencil|Сообщество в Discord|OpenPencil на GitHub|Сообщить о проблеме…",
+  "zh-CN": "文件|编辑|帮助|关闭标签页|选择上一个标签页|选择下一个标签页|设置…|保存副本|打开导览|另存为…|OpenPencil 文档|Discord 社区|GitHub 上的 OpenPencil|报告问题…",
 };
 
 // Catalog fields first, then local toolbar and keyboard guidance. Both hosts
@@ -379,6 +379,36 @@ export const panelLabels = {
   "pt-BR": {"navigation": "Navegação de painéis no celular", "layers": "Camadas", "pages": "Páginas", "design": "Design", "position": "Posição", "noSelection": "Nenhuma seleção"},
   "ru": {"navigation": "Навигация мобильной панели", "layers": "Слои", "pages": "Страницы", "design": "Дизайн", "position": "Позиция", "noSelection": "Ничего не выделено"},
   "zh-CN": {"navigation": "移动面板导航", "layers": "图层", "pages": "页面", "design": "设计", "position": "位置", "noSelection": "未选择任何内容"},
+};
+
+export const gapLabels = {
+  "en": { HORIZONTAL: "Horizontal gap", VERTICAL: "Vertical gap" },
+  "ar": { HORIZONTAL: "المسافة الأفقية", VERTICAL: "المسافة العمودية" },
+  "de": { HORIZONTAL: "Horizontaler Abstand", VERTICAL: "Vertikaler Abstand" },
+  "es": { HORIZONTAL: "Espaciado horizontal", VERTICAL: "Espaciado vertical" },
+  "fr": { HORIZONTAL: "Espacement horizontal", VERTICAL: "Espacement vertical" },
+  "it": { HORIZONTAL: "Spaziatura orizzontale", VERTICAL: "Spaziatura verticale" },
+  "ja": { HORIZONTAL: "水平方向の間隔", VERTICAL: "垂直方向の間隔" },
+  "ko": { HORIZONTAL: "가로 간격", VERTICAL: "세로 간격" },
+  "pl": { HORIZONTAL: "Odstep poziomy", VERTICAL: "Odstep pionowy" },
+  "pt-BR": { HORIZONTAL: "Espaçamento horizontal", VERTICAL: "Espaçamento vertical" },
+  "ru": { HORIZONTAL: "Горизонтальный отступ", VERTICAL: "Вертикальный отступ" },
+  "zh-CN": { HORIZONTAL: "水平间距", VERTICAL: "垂直间距" },
+};
+
+export const paddingTopLabels = {
+  "en": "Top padding",
+  "ar": "الحشوة العلوية",
+  "de": "Innenabstand oben",
+  "es": "Relleno superior",
+  "fr": "Marge intérieure en haut",
+  "it": "Spaziatura interna superiore",
+  "ja": "上パディング",
+  "ko": "위쪽 패딩",
+  "pl": "Dopełnienie górne",
+  "pt-BR": "Espaçamento interno superior",
+  "ru": "Отступ сверху",
+  "zh-CN": "上内边距",
 };
 
 // The Mac port saves a separate FIG and refuses to overwrite an existing file.

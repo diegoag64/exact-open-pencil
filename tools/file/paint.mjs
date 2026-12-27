@@ -1234,6 +1234,18 @@ for (const filled of [true, false]) {
   }
 }
 
+const copyImage = new SceneGraph(), sourceWave = waveOf();
+const copyBoard = copyImage.createNode("FRAME", copyImage.getPages()[0].id, {
+  width: 120, height: 60, fills: [],
+});
+const sourceCard = copyImage.createNode("FRAME", copyBoard.id, {
+  name: "Original", x: 10, y: 20, width: 40, height: 20, fills: [ink(1, 0, 0)], effects: [sourceWave.effect],
+});
+copyImage.updateNode(sourceCard.id, {
+  pluginData: withShaderPaints(sourceCard, sourceCard.fills, [sourceWave.shader], sourceCard.effects),
+});
+await Bun.write(path + "-copy-image.fig", (await figFormat.writeDocument(copyImage)).data);
+
 // After import this hidden photo and its effect's saved frame share one image.
 const veiled = new SceneGraph(), veil = waveOf();
 for (const image of [posterHash, veil.shader.image]) veiled.images.set(image, posterBytes);

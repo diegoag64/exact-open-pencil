@@ -8,6 +8,7 @@ import { createAutosaveController } from "../../engine/autosave.mjs";
 import { documentDrafts } from "../../engine/drafts.mjs";
 import { indexedDbStorage } from "../../engine/storage-indexeddb.mjs";
 import { fileStorage } from "../../engine/storage-file.mjs";
+import { nativeStorage } from "../../engine/storage-macos.mjs";
 import { localStorage, memoryStorage, StorageError, versionOf } from "../../engine/storage.mjs";
 
 const bytes = value => new TextEncoder().encode(value);
@@ -877,6 +878,41 @@ sessionTest("IndexedDB keeps committed records across connections and rejects st
   assert.equal(await connect().get("a"), null);
 });
 
+sessionTest("macOS Save Copy keeps a conflicting draft until a new destination acknowledges", async openDocument => {
+  const { session, capture, dirty } = editedSession(openDocument);
+  const files = new Map([["occupied", btoa("fig-kiwi independent")]]);
+  const records = new Map();
+  const draft = record("draft", "workspace");
+  const state = () => ({ revision: session.ready().revision, visit: 1, dirty: dirty() });
+  const adapter = nativeStorage(async ({ op, id, bytes }) => {
+    switch (op) {
+      case "read": return { data: files.get(id) };
+      case "get": return { data: records.get(id) };
+      case "put": records.set(id, bytes); break;
+      case "remove": records.delete(id); break;
+      case "replace":
+        assert.equal(files.has(id), false);
+        files.set(id, bytes);
+        break;
+      default: assert.fail(op);
+    }
+    return {};
+  }, run => run(), () => ({
+    session, state, projection: state,
+    snapshot: async () => bytes("fig-kiwi " + text(capture())),
+  }));
+  const edited = state();
+  await assert.rejects(adapter.save({ ...edited, id: "occupied" }), { code: "conflict" });
+  assert.deepEqual(state(), edited);
+  assert.equal(atob(records.get(draft)), "fig-kiwi fixture:16");
+  assert.equal(atob(files.get("occupied")), "fig-kiwi independent");
+  const saved = await adapter.save({ ...edited, id: "copy" });
+  assert.equal(saved.revision, edited.revision);
+  assert.equal(saved.dirty, false);
+  assert.equal(atob(files.get("copy")), "fig-kiwi fixture:16");
+  assert.equal(records.has(draft), false);
+});
+
 for (const closing of [false, true]) {
   sessionTest(`an asynchronous draft snapshot ${closing ? "after close stores nothing" : "is stored"}`, async () => {
     const provider = memoryStorage();
@@ -973,6 +1009,78 @@ sessionTest("a snapshot that arrives after discard does not restore the draft", 
   await wait(10);
   assert.deepEqual(await connect().keys(), []);
   assert.deepEqual(errors, []);
+});
+
+sessionTest("an invalid or out-of-space draft snapshot leaves no orphan name and keeps the previous draft", async () => {
+  const connect = await browserRecords(), locks = lockManager(), errors = [];
+  let failQuota = false;
+  const base = connect();
+  const provider = {
+    ...base,
+    async put(id, data) {
+      if (failQuota && id === record("draft", "tab"))
+        throw Object.assign(new Error("Quota exceeded"), { name: "QuotaExceededError" });
+      return base.put(id, data);
+    },
+  };
+  const drafts = documentDrafts({ provider, locks, delayMs: 0, onError: e => errors.push(e) });
+  const state = { name: "Drawing.fig", revision: 0, dirty: false };
+  let payload = bytes("not-a-fig");
+  const tab = drafts.track("tab", { state: () => state, snapshot: async () => payload });
+  tab.changed();
+  state.revision = 1; state.dirty = true;
+  tab.changed();
+  await tab.flush();
+  assert.deepEqual(await connect().keys(), []);
+  assert.equal(errors.length, 1);
+
+  payload = fig(1);
+  state.revision = 2;
+  tab.changed();
+  await tab.flush();
+  state.name = "Renamed.fig";
+  payload = fig(2);
+  failQuota = true;
+  state.revision = 3;
+  tab.changed();
+  await tab.flush();
+  drafts.dispose();
+  await wait(0);
+  const [found] = await documentDrafts({ provider: connect(), locks }).recover();
+  assert.equal(found.name, "Drawing.fig");
+  checkBytes(found.bytes, fig(1));
+});
+
+sessionTest("recover ignores malformed keys and prunes unowned orphan names", async () => {
+  const connect = await browserRecords(), locks = lockManager();
+  const provider = connect();
+  await provider.put("not-json", bytes("ignored"));
+  await provider.put(record("name", "ghost"), bytes("Ghost.fig"));
+  await provider.put(record("draft", "real"), fig(7));
+  await provider.put(record("name", "real"), bytes("Real.fig"));
+  const first = documentDrafts({ provider: connect(), locks });
+  const found = await first.recover();
+  assert.equal(found.length, 1);
+  assert.equal(found[0].id, "real");
+  assert.equal(found[0].name, "Real.fig");
+  checkBytes(found[0].bytes, fig(7));
+  assert.equal(await connect().get(record("name", "ghost")), null);
+  first.dispose();
+  await wait(0);
+
+  await provider.put(record("name", "stuck"), bytes("Stuck.fig"));
+  const base = connect();
+  const blocked = {
+    ...base,
+    async remove(id) {
+      if (id === record("name", "stuck")) throw new Error("remove blocked");
+      return base.remove(id);
+    },
+  };
+  const recovered = await documentDrafts({ provider: blocked, locks }).recover();
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].id, "real");
+  checkBytes(recovered[0].bytes, fig(7));
 });
 
 const cases = tests.filter(({ name, session }) => mode === "--negative-control"
