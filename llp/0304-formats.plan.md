@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/io/formats.ts`, `packages/pen/src`, `packages/sketch/src`, `packages/drawio/src`, `packages/mermaid/src`, `packages/pixso/src`, `packages/html-engine/crate`, `packages/core/tests/io/formats`, `tests/e2e/dom-css`
 **Related:** LLP 0207, LLP 0208, LLP 0209
-**Governs:** `engine/formats.mjs`, `engine/pixso.mjs`, `tools/formats.py`, `tools/formats/`
+**Governs:** `engine/formats.mjs`, `engine/pixso.mjs`, `engine/authored-import.mjs`, `tools/formats.py`, `tools/formats/`
 
 ## Properties
 
@@ -29,7 +29,14 @@ PNG or SVG is a document by its compound name or draw.io MIME type; the
 decoder then checks for the embedded diagram. Plain SVG and raster placement
 are not registry document reads. Pixso remains a standalone archive codec.
 
-Next: Step 2, connect Core orchestration for HTML, captured URLs, JSX and design
-assets without conflating browser capture with headless layout or document
-reads with placement. The full `0304/formats` property remains unmeasured until
-Step 3.
+[Step 2: Core orchestration for authored content and placement](../evidence/0304.md#step-2-core-orchestration-for-authored-content-and-placement).
+Browser capture supplies computed styles and boxes to Core; raw HTML uses
+headless Blitz and Core's bounded resource loader. Captured URLs use the
+final web address as the HTML base and cannot read local assets. JSX and
+design tokens use Core's rendering and import plans. Plain SVG and raster
+go through a separate placement entry that takes an existing graph.
+
+Next: Step 3, compare the pinned fixtures and check full security and
+recovery behavior, including no partial insertion. The full
+`0304/formats` property remains unmeasured. The Exact CLI was unavailable
+on the macOS proof host; rerun `exact check` with the pinned SDK.
