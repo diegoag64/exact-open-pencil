@@ -642,7 +642,7 @@ component App:
   action updateSplit(value: bool):
     splitEnabled = value
   derive editorAvailable = !browsing && historyState != "tour"
-  state fileLabels = "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy|Open the Tour|Save as…"
+  state fileLabels = "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy|Open the Tour|Save as…|OpenPencil documentation|Community on Discord|OpenPencil on GitHub"
   action setFileLabels(value: string):
     fileLabels = value
   derive saveCopyLabel = part(fileLabels, 7)
@@ -776,6 +776,9 @@ component App:
     if menu == "view" && themeCommands.map(item => item.id).includes(id):
       hidePopover("view-actions")
       focus("view-menu")
+    if helpLinks.includes(id):
+      hidePopover("help-actions")
+      focus("help-menu")
     if menu == "file":
       hidePopover("file-actions")
       focus("file-menu")
@@ -800,7 +803,13 @@ component App:
     runCommand(id, false)
   action runCommand(id: string, fromPalette: bool):
     if catalog.filter(item => item.enabled).map(item => item.id).includes(id):
-      if id == "open-tour":
+      if id == "help-docs":
+        openURL("https://openpencil.dev/getting-started")
+      elif id == "help-community":
+        openURL("https://discord.gg/4wXc9fuZfm")
+      elif id == "help-github":
+        openURL("https://github.com/open-pencil/open-pencil")
+      elif id == "open-tour":
         tour()
       elif id == "new-design":
         newDesign()
@@ -868,7 +877,14 @@ component App:
   derive runLabel = part(paletteLabels, 11)
   derive modifierHint = part(paletteLabels, 12)
   derive helpCommand = EditorCommand(id="help-shortcuts", group="Help", label=shortcutsTitle, keys="", enabled=editorAvailable)
-  derive helpCommands = [helpCommand, EditorCommand(id="open-tour", group="Help", label=part(fileLabels, 8), keys="", enabled=editorAvailable)]
+  derive helpCommands = [
+    EditorCommand(id="help-docs", group="Help", label=part(fileLabels, 10), keys="", enabled=editorAvailable),
+    helpCommand,
+    EditorCommand(id="open-tour", group="Help", label=part(fileLabels, 8), keys="", enabled=editorAvailable),
+    EditorCommand(id="help-community", group="Help", label=part(fileLabels, 11), keys="", enabled=editorAvailable),
+    EditorCommand(id="help-github", group="Help", label=part(fileLabels, 12), keys="", enabled=editorAvailable)
+  ]
+  derive helpLinks = ["help-docs", "help-community", "help-github"]
   derive enabledHelp = helpCommands.filter(item => item.enabled).map(item => item.id)
   derive themeCommands = [
     EditorCommand(id="theme-light", group="View", label=`${part(themeLabels, 0)} · ${part(themeLabels, 2)}`, keys="", enabled=editorAvailable),
@@ -958,7 +974,7 @@ component App:
     restoreDialogFocus()
   action chooseCommand(id: string):
     if paletteOpen && choices.includes(id):
-      if themeCommands.map(item => item.id).includes(id):
+      if themeCommands.map(item => item.id).includes(id) || helpLinks.includes(id):
         dismissCommands()
         runCommand(id, true)
       elif id == "help-shortcuts":
@@ -1083,7 +1099,7 @@ component App:
               else:
                 column(id="palette-list", role="listbox", aria-label=commandsLabel, gap=4):
                   for item, index in results key=item.id:
-                    if index == 0 || index == fileResults.length || index == fileResults.length + editResults.length || item.group == "Help":
+                    if index == 0 || index == fileResults.length || index == fileResults.length + editResults.length || index == fileResults.length + editResults.length + viewResults.length:
                       text(item.group == "View" ? viewTitle : part(fileLabels, item.group == "File" ? 0 : item.group == "Edit" ? 1 : 2), font-size=13, font-weight=600, color="muted", padding-left=(mirrored ? 0 : 12), padding-right=(mirrored ? 12 : 0), direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
                     button(style=[Tool], flex-direction=(mirrored ? "row-reverse" : "row"), role="option", tabindex=-1, retainFocus=true, id=`choice-${item.id}`, aria-selected=(highlighted == item.id), disabled=(!item.enabled), testId=`palette-${item.id}`, press=chooseCommand(item.id), box-sizing="border-box", height="auto", min-height=40, padding-top=3, padding-bottom=3, width="100%", border-radius=8, background-color=(highlighted == item.id ? "hover" : "panel"), color=(!item.enabled ? "muted" : "surface"), font-size=15):
                       text(item.label, flex=1, min-width=0, overflow-wrap="anywhere", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
