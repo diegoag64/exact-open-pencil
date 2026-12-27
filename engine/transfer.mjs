@@ -31,23 +31,30 @@ export class BinaryHandleStore {
 
   get disposed() { return this.#disposed; }
 
-  async acquire(bytes, { mimeType = "application/octet-stream", name = "" } = {}) {
-    if (this.#disposed) throw new TransferError("HANDLE_RELEASED");
+  async acquire(bytes, { mimeType = "application/octet-stream", name = "", signal } = {}, commit) {
+    const ensureActive = () => {
+      if (signal?.aborted) throw new TransferError("CANCELLED");
+      if (this.#disposed) throw new TransferError("HANDLE_RELEASED");
+    };
+    ensureActive();
     checkBytes(bytes, this.#maxBytes);
     const snapshot = Uint8Array.from(bytes);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", snapshot));
     const digest = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
-    if (this.#disposed) throw new TransferError("HANDLE_RELEASED");
-    let handleId = this.#byDigest.get(digest);
-    const deduplicated = handleId !== undefined;
+    ensureActive();
+    const existingId = this.#byDigest.get(digest);
+    const deduplicated = existingId !== undefined;
+    const handleId = existingId ?? "handle:" + (this.#next + 1);
+    const asset = { handleId, digest, byteLength: snapshot.byteLength, mimeType, deduplicated };
+    commit?.(asset);
     if (deduplicated) {
       this.#handles.get(handleId).refCount++;
     } else {
-      handleId = "handle:" + ++this.#next;
+      this.#next++;
       this.#byDigest.set(digest, handleId);
       this.#handles.set(handleId, { bytes: snapshot, digest, name, refCount: 1 });
     }
-    return { handleId, digest, byteLength: snapshot.byteLength, mimeType, deduplicated };
+    return asset;
   }
 
   #live(handleId) {
