@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/clipboard`, `packages/fig/src/clipboard`, `desktop/src/clipboard`, `src/components/photo-picker`, `src/components/icon-picker`, `tests/e2e/clipboard`, `tests/e2e/native/clipboard.spec.ts`
 **Related:** LLP 0200, LLP 0204, LLP 0205, LLP 0206
-**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/fig-transfer.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/kiwi.mjs`, `tools/transfer/web.mjs`, `evidence/0209.md`
+**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/transfer-media.mjs`, `engine/fig-transfer.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/kiwi.mjs`, `tools/transfer/web.mjs`, `tools/transfer/media-web.mjs`, `evidence/0209.md`
 
 ## Properties
 
@@ -64,9 +64,33 @@ undo. The legacy payload remains readable. The Kiwi probe also covers strict
 chunk count, explicit text direction, uniform corners, and cross-profile
 solid fills.
 
-Next open step: provision the pinned Exact SDK and run
+[Step 7 component clipboard](../evidence/0209.md#step-7): exchange an
+image-filled component and nested instance with the pinned OpenPencil
+reader and writer. A plain-text instance override, component and source
+layer remapping, hidden definitions for instance-only selections, and
+single-step undo are covered. Invalid instance payloads leave the target
+unchanged.
+
+[Step 8 media transfer](../evidence/0209.md#step-8): verify the scoped
+stock photo and SVG acquisition boundary, cancellable raster previews,
+and one-step image crop and replacement against a document test double.
+A background Chromium witness renders both previews and reads back pixels
+after crop and replacement. The packaged workspace does not yet expose
+these commands.
+
+[Step 9 FIG media edits](../evidence/0209.md#step-9): commit crop and
+replacement of an existing image fill through the workspace transfer
+and FIG edit transaction. The pinned Kiwi exchange checks one-step
+history and reopened image bytes; background Chromium reads back the
+worker's rendered pixels through replacement, undo/redo and reopen.
+
+Next open step: wire the workspace pickers to the scoped acquisition and
+FIG edit commands, including editable icon insertion and live service
+checks. For the outstanding clipboard verification, provision the pinned
+Exact SDK and run
 `python3 tools/parity/scratch.py run python3 tools/native.py --transfer`
-for the packaged cross-document proof. If the previously observed Swift
+for the packaged cross-document proof, then exercise the component scene
+against live Figma. If the previously observed Swift
 signal 9 recurs, compare a production-only package with a transfer-only
-witness build. Live Figma, instances, image/icon acquisition and
-crop/replacement are still open.
+witness build. Broader instance features and packaged media workflows
+remain open; `0209/transfer` remains unmeasured.

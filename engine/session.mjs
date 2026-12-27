@@ -3,7 +3,7 @@
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { createEditor } from "@open-pencil/core";
-import { populateFigPage } from "@open-pencil/core/io/formats/fig";
+import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { getTextMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
@@ -20,11 +20,14 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, modeError, needsTextMeasurer,
-  resolveOnPage, setBinding, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
+  onPage, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
+import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
+import { drawableFill } from "./shader-fills.mjs";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -152,8 +155,8 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", ...collectionEdits]);
-const edits = new Set([...textEdits, ...variableEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
+const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", ...collectionEdits, ...styleEdits]);
+const edits = new Set([...textEdits, ...variableEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -523,7 +526,7 @@ function row({ id, parentId, name, x, y, width, height, opacity, locked, type, c
   return { id, parentId, name, x, y, width, height, opacity,
     ...(locked && { locked }),
     ...(type === "FRAME" && guides.length && { guides: structuredClone(guides) }),
-    ...(type === "FRAME" && !childIds.length && { emptyFrame: true }) };
+    ...((type === "FRAME" || type === "SECTION") && !childIds.length && { emptyFrame: true }) };
 }
 
 // New documents can use an isolated GUID generator in a test.
@@ -540,7 +543,7 @@ export function insertLine(editor, page, { name, x, y, width, rotation }, id) {
 }
 
 // Adopt the reader's graph directly so the writer retains its original archive.
-export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
+export function bindDocument(doc, graph, insertShape, initiallyDirty = false, canCreateShape = () => true) {
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
@@ -668,9 +671,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
           return key(name) && finite(x, y, width, intent.rotation) && width > 0 && width <= 4096 &&
             height === 0 && Math.abs(intent.rotation) <= 180 ? null : "invalid";
         }
-        return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" || intent.shape === "FRAME") &&
+        return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" ||
+          intent.shape === "FRAME" || intent.shape === "SECTION" || intent.shape === "POLYGON") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
-          ((intent.shape !== "ELLIPSE" && intent.shape !== "FRAME") || (width <= 4096 && height <= 4096))
+          ((intent.shape === undefined || intent.shape === "RECTANGLE") ||
+            (width <= 4096 && height <= 4096)) &&
+          canCreateShape(intent)
           ? null
           : "invalid";
       case "select":
@@ -731,11 +737,17 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "opacity":
         if (!live(page, id)) return "unknown-layer";
         return finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid";
+      case "setShaderPaint":
       case "setShaderEffect":
       case "setShaderEffects": {
         const node = graph.getNode(id);
         if (!node || id === page || graph.pageOf(id) !== page ||
             graph.closest(id, layer => layer.locked || layer.internalOnly || layer.isMask)) return "unknown-layer";
+        if (intent.kind === "setShaderPaint") {
+          const { list, index, preset } = intent;
+          return list === "fills" && Number.isInteger(index) && index >= 0 && node.fills[index] && drawableFill(preset)
+            ? null : "invalid";
+        }
         if (intent.kind === "setShaderEffects") {
           const { presets } = intent;
           if (!Array.isArray(presets) || presets.length > 8 || !Array.from(presets).every(drawableEffects))
@@ -755,6 +767,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         return variableDefinition(graph, intent).reason ?? null;
       case "variableBinding":
         return bindingError(graph, page, intent);
+      case "styleCreate":
+      case "styleUpdate":
+      case "styleApply":
+      case "styleBinding":
+        return styleError(graph, intent, target => onPage(graph, page, target));
       case "layout": {
         if (!live(page, id)) return "unknown-layer";
         const { type, layoutMode, layoutWrap } = graph.getNode(id);
@@ -805,11 +822,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     editor.commitMove(new Map([[id, before]]));
   }
 
+  // A step's edited-field marks, kept across Undo for Redo: pinned position
+  // steps record none, and saving an unmarked field keeps the opened value.
+  const redoMarks = new WeakMap();
+
   function replayHistory(kind) {
     const undoing = kind === "undo";
     const step = undoing ? history.peekUndo() : history.peekRedo();
     const changes = undoing ? step?.changes.toReversed() : step?.changes;
-    const shaders = new Map();
+    const shaders = new Map(), marks = new Map();
     // The pinned history merges plugin data by plugin and key, but shader
     // entries share both. Replay that field by image, leaving other keys to Core.
     const byImage = (node, aliases) => new Map(readShaderPaints(node).map(shader => {
@@ -819,9 +840,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     for (const change of changes ?? []) {
       if (change.kind !== "document") continue;
       for (const { id, fields } of change.change.updated) {
-        if (!fields?.before.pluginData || !fields.after.pluginData) continue;
         const node = graph.getNode(id);
         if (!node) continue;
+        // Undoing a later position step leaves its x and y marked; keep this step's own.
+        if (undoing) marks.set(id, [...(marks.get(id) ?? []),
+          ...node.source.editedFields.filter(key => fields && Object.hasOwn(fields.after, key))]);
+        if (!fields?.before.pluginData || !fields.after.pluginData) continue;
         const aliases = shaderFrameAliases.get(id);
         const before = byImage(fields.before, aliases), after = byImage(fields.after, aliases);
         const live = shaders.get(id) ?? byImage(node);
@@ -836,6 +860,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       }
     }
     history[kind]();
+    if (undoing && step) redoMarks.set(step, marks);
+    else for (const [id, fields] of redoMarks.get(step) ?? []) {
+      const node = graph.getNode(id);
+      if (node) markSourceFieldsEdited(node, fields);
+    }
     for (const [id, entries] of shaders) {
       const node = graph.getNode(id);
       if (!node) continue;
@@ -936,7 +965,17 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
-    if (unchangedVariable(graph, intent)) return metadata(view);
+    if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
+    if (kind === "styleBinding") {
+      try {
+        if (populateAllFigPages(graph)) {
+          const error = validate(page, intent);
+          if (error) return refuse(error);
+        }
+      } catch {
+        return refuse("page-load");
+      }
+    }
     const lays = variableEdits.has(kind) ||
       (kind === "undo" && variableEntries.has(history.peekUndo())) ||
       (kind === "redo" && variableEntries.has(history.peekRedo()));
@@ -1112,7 +1151,16 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         setValue(editor, intent);
         break;
       case "variableBinding":
-        setBinding(editor, intent);
+        setBinding(editor, history, page, intent);
+        break;
+      case "styleCreate":
+      case "styleUpdate":
+      case "styleApply":
+      case "styleBinding":
+        created = editStyle(editor, history, page, intent);
+        break;
+      case "setShaderPaint":
+        editor.setShaderPaint([id], intent.list, intent.index, intent.preset);
         break;
       case "setShaderEffect":
         editor.setShaderEffect([id], intent.index, intent.preset);
@@ -1393,14 +1441,14 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId))
     views = new Map();
   function remap(intent) {
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move", "layout", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
+    if (["delete", "opacity", "move", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     if (intent.kind === "batch") return { ...intent, items: intent.items.map(remap) };
     if (variableEdits.has(intent.kind)) {
       const next = { ...intent };
-      for (const field of ["id", "collectionId", "modeId"]) {
+      for (const field of ["id", "collectionId", "modeId", "styleId"]) {
         if (ids.has(next[field])) next[field] = ids.get(next[field]);
       }
       return next;
