@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { once } from "node:events";
+import { resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 
 const html = `<!doctype html><style>html,body,#mount { margin:0; height:100% }</style>
@@ -13,11 +15,14 @@ const html = `<!doctype html><style>html,body,#mount { margin:0; height:100% }</
   });
 </script>`;
 const types = { js: "text/javascript", mjs: "text/javascript", wasm: "application/wasm" };
+const site = resolve(fileURLToPath(new URL("./site/", import.meta.url)));
 const server = createServer(async (req, res) => {
   const path = req.url.split("?")[0];
   if (path === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end(html);
   try {
-    const data = await readFile(new URL("." + path, new URL("./site/", import.meta.url)));
+    const file = resolve(site, "." + decodeURIComponent(path));
+    if (!file.startsWith(site + sep)) throw Error("outside site");
+    const data = await readFile(file);
     res.writeHead(200, { "Content-Type": types[path.split(".").at(-1)] ?? "application/octet-stream" }).end(data);
   } catch {
     res.writeHead(404).end();
