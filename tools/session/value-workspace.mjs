@@ -162,6 +162,14 @@ try {
   assert.equal((await snapshot()).childWidth, 56);
   console.log("A canvas click while typing committed the value and cleared the selection");
 
+  await select("Child");
+  await (await field("CardWidth", "Night")).fill("64");
+  await tab.evaluate(() => window.workspace.command("saveCopy"));
+  await settled();
+  assert.equal((await snapshot()).childWidth, 64, "Save commits the value being typed");
+  await history("undo");
+  console.log("Save while typing committed the value");
+
   await select("Fixed");
   const locked = await field("Locked", "Default");
   assert.deepEqual([await locked.isDisabled(), await locked.inputValue()], [true, "#808080"]);
