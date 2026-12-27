@@ -2,8 +2,8 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/variables.mjs`, `engine/styles.mjs`, `engine/session.mjs`, `tools/session.py`, `tools/session/suite.mjs`, `tools/session/variables.mjs`
-**Source:** `packages/scene-graph/src/variables`, `packages/core/src/editor/variables`, `packages/core/src/editor/design-tokens.ts`, `packages/fig/tests/crate/variables.test.ts`, `tests/e2e/variables`
+**Governs:** `engine/variables.mjs`, `engine/styles.mjs`, `engine/session.mjs`, `tools/session.py`, `tools/session/suite.mjs`, `tools/session/variables.mjs`, `tools/variable-resolvers.py`, `tools/session/resolvers.mjs`
+**Source:** `packages/scene-graph/src/variables`, `packages/scene-graph/crate/src/variables`, `packages/core/src/editor/variables`, `packages/core/src/editor/design-tokens.ts`, `packages/fig/tests/crate/variables.test.ts`, `tests/e2e/variables`
 **Related:** LLP 0200, LLP 0207
 
 ## Properties
@@ -29,6 +29,8 @@ Done in step 1: collection and mode editing, inherited mode selection, typed val
 
 Step 5 adds variable binding and unbinding on selected characters and text styles as session commands. The 93-case session suite, FIG save/reopen and undo comparison, and [two-mode export](../evidence/0300.md#selected-character-and-text-style-bindings) verify the new boundary.
 
-Next open step, still in implementation item 1: compare the TypeScript and Rust variable resolvers.
+Step 6 compares the session's strict TypeScript results and the TypeScript canvas resolver with pinned Rust for each imported variable and mode in both fixtures and a synthetic FIG. Run `python3 tools/parity/scratch.py run python3 tools/variable-resolvers.py`; see [the comparison and control](../evidence/0300.md#typescript-and-rust-variable-resolvers). This is a read-only comparison, not a change to the runtime resolver.
+
+Next open step, in implementation item 2: install the text measurer for variable and style intents in the FIG worker and check that auto-resizing text reflows through apply, undo and redo before a host sends those commands.
 
 Removing a style and applying a style to selected characters have no session command. As in Core, every style in a file counts as local, so a library copy is not refused. Style updates check for path text on materialized pages; text-style binding also checks previously unopened pages. Styles refuse shader paints and effects, except applying a file's Figma shader: Core takes none into a style from a layer, and applying copies no preset. Applying or detaching a style follows the reference picker: a layer keeps its own variable bindings and does not take the style's, although updating the style then binds its users as the plugin API does. No interface or host sends the variable or style commands yet, text style commands need their faces loaded first, and the session delta does not report paint changes. Implementation item 2 must install the text measurer for them in the FIG worker. A saved file gives a new style a different ID, so a host must read style IDs again after reopening. Value and mode edits clear the lettering of path text that a file already binds, as Core's do. Lay the path out again or refuse them before a host sends them.
