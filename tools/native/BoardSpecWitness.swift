@@ -1,0 +1,255 @@
+@MainActor private var witnessMarkdownSheet: NSPanel?
+
+extension Board {
+  private var testMarkdownSheet: MarkdownSheet? {
+    get { witnessMarkdownSheet as? MarkdownSheet }
+    set { witnessMarkdownSheet = newValue }
+  }
+  private var trial: String { ProcessInfo.processInfo.environment["TRIAL"] ?? "" }
+  private var folder: URL { URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!) }
+
+  func testFieldTraversal() {}
+  func reportEditorStatus() { print("editor-status", notice.stringValue) }
+  func testSaveURL(_ completion: @escaping (URL?) -> Void) {
+    guard let state else { completion(nil); return }
+    completion(folder.appendingPathComponent(savePanel.suggestion(for: filename, fileExtension: state.fileExtension)))
+  }
+  private func holdDialogSave() async throws {}
+  func testSave() { saveCopy() }
+
+  private struct GraphNode: Decodable, Equatable {
+    let type: String
+    let text: String?
+    let box: [CGFloat]
+    let children: [GraphNode]
+    let lists: [String]
+  }
+  private struct SpecSource: Decodable { let markdown: String }
+
+  func testOpen() {
+    Task { @MainActor in
+      do {
+        try await witnessBoardSpecs()
+        print("Passed background macOS boards and Markdown specs")
+      } catch {
+        print("Board/spec witness failed:", error.localizedDescription, "·", notice.stringValue)
+      }
+      fflush(stdout)
+    }
+  }
+
+  private func witnessBoardSpecs() async throws {
+    func expect(_ condition: @autoclosure () -> Bool, _ failure: String) throws {
+      guard condition() else { throw Failure(failure) }
+    }
+    func waitFor(_ description: String, _ condition: () -> Bool) async throws {
+      for _ in 0..<250 {
+        if condition() { return }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      throw Failure(description)
+    }
+    func settle() async throws {
+      try await Task.sleep(for: .milliseconds(20))
+      try await waitFor("Engine did not settle") { !busy }
+      layoutSubtreeIfNeeded()
+    }
+    newDesign()
+    try await settle()
+    try await waitFor("Editor did not replace Home") { superview?.bounds.height == 902 }
+    layoutSubtreeIfNeeded()
+    guard let window, window.makeFirstResponder(self) else { throw Failure("Board/spec witness responder") }
+    func key(_ code: UInt16, _ text: String, _ modifiers: NSEvent.ModifierFlags = []) {
+      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+        timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+        charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+      if !performKeyEquivalent(with: event) { keyDown(with: event) }
+    }
+    func pointer(_ type: NSEvent.EventType, _ point: CGPoint) {
+      let frame = singlePane.project(CGRect(origin: point, size: .zero))
+      let event = NSEvent.mouseEvent(with: type, location: convert(frame.origin, to: nil), modifierFlags: [],
+        timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+        clickCount: 1, pressure: 1)!
+      switch type {
+      case .leftMouseDown: mouseDown(with: event)
+      case .leftMouseDragged: mouseDragged(with: event)
+      default: mouseUp(with: event)
+      }
+    }
+    func draw(_ from: CGPoint, _ to: CGPoint? = nil) async throws {
+      pointer(.leftMouseDown, from)
+      if let to { pointer(.leftMouseDragged, to) }
+      pointer(.leftMouseUp, to ?? from)
+      try await settle()
+    }
+    func center(_ row: Layer) -> CGPoint { CGPoint(x: row.worldBox.midX, y: row.worldBox.midY) }
+    func node(_ row: Layer) async throws -> GraphNode {
+      guard let engine else { throw Failure("Missing document engine") }
+      return try await engine.request(["op": "testBoardSpecNode", "id": row.id])
+    }
+    func selected(_ type: String) async throws -> Layer {
+      guard let row = state?.selected, try await node(row).type == type else {
+        throw Failure("Expected selected " + type)
+      }
+      return row
+    }
+    func markdown() async throws -> String {
+      guard let engine, let state, let id = state.specTarget else { throw Failure("Missing selected spec") }
+      let source: SpecSource = try await engine.request(["op": "readSpec", "id": id,
+                                                       "revision": state.revision, "visit": state.visit])
+      return source.markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    func capture(_ name: String) throws {
+      guard let content = window.contentView else { throw Failure("Missing window content") }
+      content.layoutSubtreeIfNeeded()
+      guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+        throw Failure("Missing board/spec bitmap")
+      }
+      content.cacheDisplay(in: content.bounds, to: bitmap)
+      guard let png = bitmap.representation(using: .png, properties: [:]) else { throw Failure("Missing PNG") }
+      try png.write(to: folder.appendingPathComponent(name))
+    }
+    func reopen(_ ext: String) async throws {
+      let url = folder.appendingPathComponent(savePanel.suggestion(for: filename, fileExtension: ext))
+      let tab = active
+      testSave()
+      try await settle()
+      try expect(state?.dirty == false && FileManager.default.fileExists(atPath: url.path), "No saved ." + ext)
+      open(url)
+      try await settle()
+      try expect(active != tab && state?.fileExtension == ext, "Did not reopen ." + ext + " as a new tab")
+    }
+
+    key(15, "r")
+    try expect(drawTool == .rectangle, "Design R must arm Rectangle")
+    try await draw(CGPoint(x: 80, y: 70), CGPoint(x: 210, y: 145))
+    _ = try await selected("RECTANGLE")
+    key(2, "d")
+    try expect(drawTool == .spec, "Design D must arm Spec")
+    try await draw(CGPoint(x: 250, y: 165))
+    let spec = try await selected("SPEC")
+    let initialSource = try await markdown()
+    let initialRevision = state?.revision
+    try expect(!editSpecButton.isHidden, "Selected spec must expose the Markdown editor")
+    key(36, "\r")
+    try await settle()
+    guard let sheet = testMarkdownSheet else { throw Failure("Markdown sheet did not open") }
+    sheet.source.string = ""
+    sheet.apply.performClick(nil)
+    try await settle()
+    try expect(testMarkdownSheet === sheet && state?.revision == initialRevision && !sheet.error.stringValue.isEmpty,
+               "Empty Markdown must keep the editor open without publishing")
+    let edited = "# Release notes\n\nVerify the workspace.\n\n- [x] Native edit"
+    sheet.source.string = edited
+    sheet.apply.performClick(nil)
+    try await settle()
+    try await waitFor("Valid Markdown did not close the editor") { testMarkdownSheet == nil }
+    let editedSource = try await markdown()
+    let editedTree = try await node(spec)
+    try expect(editedSource == edited && !editedTree.children.isEmpty, "Markdown did not rebuild the spec")
+    key(6, "z", .command)
+    try await settle()
+    if state?.specTarget == nil { try await draw(center(spec)) }
+    let undone = try await markdown()
+    try expect(undone == initialSource, "Undo did not restore Markdown")
+    key(6, "z", [.command, .shift])
+    try await settle()
+    if state?.specTarget == nil { try await draw(center(spec)) }
+    let redone = try await markdown()
+    try expect(redone == edited, "Redo did not restore Markdown edit")
+    try await reopen("fig")
+    try await draw(center(spec))
+    let reopenedSpec = try await selected("SPEC")
+    let reopenedSource = try await markdown()
+    let reopenedTree = try await node(reopenedSpec)
+    try expect(reopenedSource == edited && reopenedTree == editedTree, "FIG lost Markdown or its generated tree and bounds")
+    try capture("0302-macos-spec.png")
+    print("Design R draws Rectangle; D places Spec; empty source refused; Markdown undo/redo and FIG reopen preserve source and tree")
+
+    newBoard()
+    try await settle()
+    try expect(state?.boardMode == true, "New Board did not open a board")
+    try expect(boardTools.first(where: { $0.0 == .spec })?.1.isHidden == true && editSpecButton.isHidden,
+               "Board must hide Spec and Edit Markdown")
+    key(2, "d")
+    try expect(drawTool == nil, "Board D must not arm Spec")
+    print("Negative control: D in board does not arm Spec, and its controls are hidden")
+    key(15, "r")
+    try expect(drawTool == .shapeWithText, "Board R must arm Shape")
+    try await draw(CGPoint(x: 90, y: 75), CGPoint(x: 230, y: 150))
+    let a = try await selected("SHAPE_WITH_TEXT")
+    key(1, "s")
+    try expect(drawTool == .sticky, "Board S must arm Sticky")
+    try await draw(CGPoint(x: 370, y: 210))
+    let b = try await selected("STICKY")
+    key(7, "x")
+    try expect(drawTool == .connector, "Board X must arm Connector")
+    try await draw(center(a), center(b))
+    let connector = try await selected("CONNECTOR")
+    try expect(connector.connector?.start?.nodeId == a.id && connector.connector?.end?.nodeId == b.id,
+               "Connector did not bind both nodes")
+    let p = center(a)
+    try await draw(p, CGPoint(x: p.x + 15, y: p.y + 42))
+    guard let moved = state?.rows.layer(a.id), moved.y != a.y,
+          let routed = state?.rows.layer(connector.id)?.connector, let path = routed.path,
+          path != connector.connector?.path, routed.start?.nodeId == a.id, routed.end?.nodeId == b.id else {
+      throw Failure("Move did not synchronously reroute the connector")
+    }
+    key(117, "\u{7f}")
+    try await settle()
+    try expect(state?.rows.layer(a.id) == nil && state?.rows.layer(connector.id) == nil,
+               "Delete did not remove shape and dependent connector")
+    key(6, "z", .command)
+    try await settle()
+    let restored = state?.rows.layer(connector.id)?.connector
+    try expect(restored?.start?.nodeId == a.id && restored?.end?.nodeId == b.id && restored?.path == path,
+               "Undo did not restore the connector's bindings and route")
+    key(1, "S", .shift)
+    try expect(drawTool == .section, "Board Shift+S must arm Section")
+    try await draw(CGPoint(x: 65, y: 320), CGPoint(x: 235, y: 445))
+    _ = try await selected("SECTION")
+
+    let shortcuts: [(String, [UInt16], String)] = [
+      ("-", [27], "UNORDERED"), ("*", [28], "UNORDERED"), ("1.", [18, 47], "ORDERED"),
+      ("[]", [33, 30], "CHECKLIST"), ("[ ]", [33, 49, 30], "CHECKLIST"), ("[x]", [33, 7, 30], "CHECKLIST+"),
+    ]
+    var lists = [String: GraphNode]()
+    for (index, entry) in shortcuts.enumerated() {
+      let (prefix, codes, list) = entry
+      guard let text = boardTools.first(where: { $0.0 == .text })?.1, !text.isHidden else {
+        throw Failure("Board Text button is not visible")
+      }
+      text.performClick(nil)
+      let x = CGFloat(565 + (index % 2) * 145), y = CGFloat(80 + (index / 2) * 80)
+      try await draw(CGPoint(x: x, y: y), CGPoint(x: x + 125, y: y + 28))
+      let row = try await selected("TEXT")
+      key(36, "\r")
+      try await settle()
+      for (character, code) in zip(prefix, codes) {
+        key(code, String(character), character == "*" ? .shift : [])
+        try await settle()
+      }
+      key(49, " ")
+      try await settle()
+      let converted = try await node(row)
+      try expect(converted.lists == [list] && selectedText?.offset == 0,
+                 "Could not convert the typed list prefix " + prefix)
+      key(11, "b")
+      try await settle()
+      key(53, "\u{1b}")
+      try await settle()
+      lists[row.id] = try await node(row)
+    }
+    try await reopen("jam")
+    let reopened = state?.rows.layer(connector.id)?.connector
+    try expect(state?.boardMode == true && reopened?.start?.nodeId == a.id && reopened?.end?.nodeId == b.id &&
+               reopened?.path == path, "JAM lost document kind, connector bindings or route")
+    for (id, before) in lists {
+      guard let row = state?.rows.layer(id) else { throw Failure("JAM lost a text node") }
+      let after = try await node(row)
+      try expect(before == after, "JAM lost text or list metadata")
+    }
+    try capture("0302-macos-board.png")
+    print("Board R/S/X/Shift+S create board nodes; move and delete/undo restore connector routing; six typed lists and JAM reopen preserve metadata")
+  }
+}
