@@ -20,10 +20,12 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "grid-tracks": { type: "boolean" }, "suppress-grid-track-paint": { type: "boolean" },
     reorder: { type: "boolean" }, "suppress-reorder-paint": { type: "boolean" },
     "canvas-reorder": { type: "string" }, "suppress-canvas-reorder-paint": { type: "boolean" },
+    "canvas-gap": { type: "string" }, "suppress-canvas-gap-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const canvasReorder = values["canvas-reorder"];
+const canvasGap = values["canvas-gap"];
 const reorder = values.reorder || canvasReorder;
 const expected = JSON.parse(await readFile(join(work, "expected.json"), "utf8"));
 const gridOracle = join(work, "grid-expected.json");
@@ -86,7 +88,7 @@ try {
           return add.call(this, file, ...args);
         };
       }
-    }, { staleBytes, gridId, trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || reorder) });
+    }, { staleBytes, gridId, trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || reorder || canvasGap) });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -171,7 +173,7 @@ try {
     });
     assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
     const [frame, blue] = pixels;
-    const scale = values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || reorder
+    const scale = values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || reorder || canvasGap
       ? await drawing.evaluate(canvas => canvas.getContext("2d").getTransform().a)
       : (blue.bottom - blue.top + 1) / boxes[1].height;
     for (const [index, { left, top, right, bottom }] of pixels.entries()) {
@@ -189,7 +191,117 @@ try {
       (values["padding-pairs"] || values.alignment || values.sizing || values["grid-mode"] || values.wrap || seedGrid
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
-  if (reorder) {
+  if (canvasGap) {
+    const { start, value, marks, preview } = JSON.parse(await readFile(join(work, "canvas-gap.json"), "utf8"));
+    const [root] = expected[0];
+    const horizontal = canvasGap !== "column";
+    const direction = canvasGap === "rtl-row" ? -1 : 1;
+    const field = page.getByRole("spinbutton", { name: horizontal ? "Horizontal gap" : "Vertical gap", exact: true });
+    const point = ({ x, y }) => canvas.evaluate((c, { x, y }) => {
+      const { left, top } = c.getBoundingClientRect(), { a, e, f } = c.getContext("2d").getTransform();
+      return { x: left + e + x * a, y: top + f + y * a, scale: a };
+    }, { x, y });
+    const tick = ({ x, y }) => canvas.evaluate((c, { x, y }) => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      const { data } = ctx.getImageData(Math.floor(e + x * a) - 2, Math.floor(f + y * a) - 2, 5, 5);
+      for (let i = 0; i < data.length; i += 4)
+        if (data[i] > 170 && data[i + 1] < 125 && data[i + 2] > 125) return true;
+      return false;
+    }, { x, y });
+    const picked = boxes => [boxes[0], ...["Blue", "Orange"].map(name => boxes.find(box => box.name === name))];
+    const worker = id => page.evaluate(id => {
+      const row = window.workspaceRows.find(row => row.id === id);
+      return [row, ...row.contents].map(({ id, name, x, y, width, height }) => ({ id, name, x, y, width, height }));
+    }, id);
+    const edits = () => page.evaluate(() => window.workspaceIntents.filter(intent => intent.kind !== "select"));
+    const command = n => ({ kind: "layout", id: root.id, field: "itemSpacing", value: n });
+    const move = async (from, change) => {
+      const delta = change * from.scale * direction;
+      await page.mouse.move(from.x + (horizontal ? delta : 0), from.y + (horizontal ? 0 : delta), { steps: 8 });
+    };
+    const check = async (stage, revision, spacing) => {
+      await idle(revision);
+      await expect(field).toHaveValue(String(spacing));
+      assert.deepEqual(await worker(root.id), expected[revision], stage + ": worker geometry and order");
+      await checkPixels(stage, revision, picked(expected[revision]));
+    };
+    const original = await point(marks[0]);
+    await page.mouse.move(original.x, original.y);
+    assert.equal(await tick(marks[0]), false, canvasGap + ": unselected frame exposed a gap handle");
+    await column.click();
+    await check(canvasGap + " open", 0, start);
+    const from = await point(marks[0]);
+    await page.mouse.move(from.x, from.y);
+    assert.equal(await tick(marks[0]), true, canvasGap + ": missing Core gap handle");
+    if (!horizontal) {
+      const [, blue] = picked(expected[0]);
+      const edge = { x: blue.x + 1, y: blue.y + blue.height / 2 };
+      const pixels = () => canvas.evaluate((c, { x, y }) => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return Array.from(ctx.getImageData(Math.floor(e + x * a) - 2, Math.floor(f + y * a) - 2, 4, 4).data);
+      }, edge);
+      const before = await pixels();
+      const child = await point({ x: marks[0].x, y: blue.y + blue.height - 2 });
+      await page.mouse.move(child.x, child.y);
+      assert.notDeepEqual(await pixels(), before, canvasGap + ": gap overlay suppressed child hover");
+      await page.mouse.click(child.x, child.y);
+      await expect(page.locator(".layers button").filter({ hasText: /^Blue$/ })).toHaveAttribute("aria-pressed", "true");
+      await idle(0);
+      assert.deepEqual(await edits(), [], canvasGap + ": pressing the child edited the gap");
+      await column.click();
+      await idle(0);
+      await page.mouse.move(from.x, from.y);
+    }
+    await page.mouse.down();
+    await page.mouse.up();
+    assert.deepEqual(await edits(), [], canvasGap + ": click committed a gap edit");
+    await page.mouse.down();
+    await move(from, value - start);
+    await move(from, 0);
+    await page.mouse.up();
+    await idle(0);
+    await expect(page.getByTestId("undo")).toBeDisabled();
+    assert.deepEqual(await edits(), [], canvasGap + ": returning to the starting gap committed an edit");
+    if (values["suppress-canvas-gap-paint"]) await canvas.evaluate(c => {
+      c.getContext("2d").drawImage = () => {};
+    });
+    await page.mouse.down();
+    await move(from, value - start + 0.25);
+    await expect.poll(() => tick(marks[1])).toBe(true);
+    await checkPixels(canvasGap + " drag preview", 0, picked(preview));
+    await idle(0);
+    assert.deepEqual(await worker(root.id), expected[0], canvasGap + ": preview changed the worker projection");
+    assert.deepEqual(await edits(), [], canvasGap + ": preview sent an edit");
+    await expect(field).toHaveValue(String(start));
+    if (visual) await page.screenshot({ path: visual });
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await check(canvasGap + " Escape", 0, start);
+    assert.deepEqual(await edits(), [], canvasGap + ": Escape committed a gap edit");
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await move(from, value - start + 0.25);
+    await page.mouse.up();
+    await check(canvasGap + " release", 1, value);
+    assert.deepEqual(await edits(), [command(value)]);
+    const stop = await point(marks[1]);
+    await page.mouse.move(stop.x, stop.y);
+    await page.mouse.down();
+    await move(stop, -value - 12);
+    await page.mouse.up();
+    await check(canvasGap + " clamp", 2, 0);
+    assert.deepEqual(await edits(), [command(value), command(0)]);
+    await page.mouse.move(stop.x + 3, stop.y + 3);
+    assert.equal(await tick(marks[0]), false, canvasGap + ": zero gap exposed a handle");
+    for (const [action, revision, spacing] of [["undo", 3, value], ["undo", 4, start],
+      ["redo", 5, value], ["redo", 6, 0]]) {
+      await page.getByTestId(action).click();
+      await check(canvasGap + " " + action, revision, spacing);
+    }
+    assert.deepEqual(await edits(), [command(value), command(0), { kind: "undo" }, { kind: "undo" },
+      { kind: "redo" }, { kind: "redo" }]);
+    console.log("Passed workspace canvas primary gap for " + canvasGap + " · Chromium " + browser.version());
+  } else if (reorder) {
     const [root, , blue] = expected[0];
     const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
     const drag = async (source, target, ratio) => {

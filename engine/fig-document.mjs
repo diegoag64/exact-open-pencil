@@ -31,7 +31,7 @@ import { getPageColor } from "@open-pencil/core/figma-api";
 import { readIcon } from "@open-pencil/scene-graph/icons";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { populateAllFigPages } from "@open-pencil/core/io/formats/fig";
-import { layOutPreparedText } from "@open-pencil/core/layout";
+import { flowGaps, gapTick, layOutPreparedText } from "@open-pencil/core/layout";
 import {
   createLibraryUpdatePreview, findLibraryDefinition, publishLibraryInDocument, readPublishedLibraryRevision,
   readSourceLibraryPublication, serializeLibraryRevision, validateLibraryRevision, writeSourceLibraryPublication,
@@ -437,6 +437,11 @@ function supportedCardChildren(children, auto, nestedFrames = false) {
       (nestedFrames && simpleFrame(c))))));
 }
 
+function canvasGapFrame(node, page) {
+  return node && node.parentId === page && node.visible && !node.locked && simpleFrame(node) &&
+    (node.layoutMode === "HORIZONTAL" || node.layoutMode === "VERTICAL") && node.primaryAxisAlign !== "SPACE_BETWEEN";
+}
+
 function movableFrame(node, scene) {
   return wholePageFrame(node, scene) || (node?.visible && !node.locked &&
     node.layoutMode !== "NONE" && simpleFrame(node) && scene.getNode(node.parentId)?.type === "CANVAS" &&
@@ -655,6 +660,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
           const page = graph.getNode(n.parentId);
           row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(page)) === "RTL";
         }
+        if (row.layoutMode && canvasGapFrame(n, n.parentId))
+          row.canvasGaps = flowGaps(n, graph);
         row.contents = children.map(c => ({
           id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: !c.visible,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
@@ -1513,6 +1520,34 @@ async function render(rows, scene = graph) {
   return { images, clearedImages };
 }
 
+async function withLayoutTrial(root, page, intent, inspect) {
+  const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [root.id] });
+  const trial = bindDocument(crypto.randomUUID(), preview);
+  try {
+    const draft = trial.attach("canvas");
+    visit(draft, page);
+    const result = draft.apply(draft.request(intent));
+    if (result.reason) throw Error(result.reason);
+    return await inspect(preview, preview.getNode(root.id));
+  } finally {
+    trial.close();
+  }
+}
+
+function draftCanvasGap(current, { id, index, value }) {
+  const node = graph.getNode(id);
+  if (chapters || current.selection.length !== 1 || current.selection[0] !== id ||
+      !canvasGapFrame(node, current.page) || !getNodeEditCapability(graph, id).editable ||
+      !flowGaps(node, graph).some(gap => gap.index === index) || !Number.isFinite(Math.fround(value)) ||
+      !Number.isFinite(value) || value < 0) throw Error("Invalid canvas gap draft");
+  const intent = { kind: "layout", id, field: "itemSpacing", value };
+  return withLayoutTrial(node, current.page, intent, async (preview, frame) => {
+    const { images } = await render([{ id, x: frame.x, y: frame.y }], preview);
+    const { width, height } = frame;
+    return { images, box: { width, height }, gaps: flowGaps(frame, preview), tick: gapTick(frame, preview, index) };
+  });
+}
+
 function rasterBounds(scene, node) {
   const ink = exportBounds(scene, [node.id]);
   return node.type === "TEXT" ? alignedInk(ink) : ink;
@@ -2192,6 +2227,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "draftCanvasGap") return draftCanvasGap(current, message);
   if (message.op === "export") return view.exportCurrent(message.target);
   if (message.op === "transfer") return transfer(message, current, nativeTransfer, rasterizer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
@@ -2392,23 +2428,14 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     : layoutTarget.parentId === current.page ? layoutTarget
     : ["widthSizing", "heightSizing"].includes(intent.field) && nestedSizingParent(graph, layoutTarget, current.page);
   if (layoutRoot) {
-    const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [layoutRoot.id] });
-    const trial = bindDocument(crypto.randomUUID(), preview);
-    try {
-      const draft = trial.attach("canvas");
-      visit(draft, current.page);
-      const result = draft.apply(draft.request(intent));
-      if (result.reason) throw Error(result.reason);
+    await withLayoutTrial(layoutRoot, current.page, intent, async (preview, node) => {
       if (intent.kind === "resize" && !supportedBox(preview.getNode(intent.id))) throw new UnsupportedPage();
       await withHeadlessExport(async renderer => {
-        const node = preview.getNode(layoutRoot.id);
         await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
         await renderer.prepareForExport(preview, node.parentId, [node.id]);
         withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
       });
-    } finally {
-      trial.close();
-    }
+    });
   }
   const request = view.request(intent, message.requestId, message.revision);
   function applyVector(renderContext) {
