@@ -1,7 +1,13 @@
 export function presentationSlides(graph, page, { timeline } = {}) {
-  const children = graph.getNode?.(page)?.childIds?.map(id => graph.getNode(id)) ?? graph.getChildren?.(page) ?? [];
-  return children.filter(node => node && (node.type === "FRAME" || node.type === "SLIDE") &&
-    !node.skipped && !node.slideSkipped && !node.slide?.skipped && node.visible !== false).map((node, index) => {
+  const children = id => (graph.getNode?.(id)?.childIds?.map(child => graph.getNode(child)) ??
+    graph.getChildren?.(id) ?? []).filter(Boolean);
+  const layers = children(page);
+  const grid = layers.find(node => node.type === "SLIDE_GRID");
+  const slides = grid ? children(grid.id).filter(row => row.type === "SLIDE_ROW")
+    .flatMap(row => children(row.id).filter(node => node.type === "SLIDE" && node.slide?.skipped !== true))
+    : layers.filter(node => (node.type === "FRAME" || node.type === "SLIDE") &&
+      !node.skipped && !node.slideSkipped && !node.slide?.skipped && node.visible !== false);
+  return slides.map((node, index) => {
     const { duration, autoplay = true, loop = true } = (timeline ? timeline(node) : node.timeline) ?? {};
     return { id: node.id, name: node.name, index, slideNumber: index + 1,
       duration: Number.isFinite(duration) ? Math.max(0, duration) : 0, autoplay, loop };

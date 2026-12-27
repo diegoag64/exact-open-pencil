@@ -2,14 +2,18 @@ import assert from "node:assert/strict";
 import { figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { defaultLayerAnimation } from "@open-pencil/scene-graph/slides";
+import { defaultLayerAnimation, defaultSlideSettings, presentedSlides } from "@open-pencil/scene-graph/slides";
 
 const folder = process.env.MOTION_CAPTURE;
-const fig = name => Bun.file(folder + "/" + name + ".fig");
+const fig = (name, extension = "fig") => Bun.file(folder + "/" + name + "." + extension);
 
 if (process.argv.includes("compare")) {
+  async function savedGraph(name, extension = "fig") {
+    const file = fig(name, extension);
+    return (await figFormat.readDocument({ name: file.name, data: await file.arrayBuffer() })).graph;
+  }
   async function savedLayers(name) {
-    const { graph } = await figFormat.readDocument({ name: name + ".fig", data: await fig(name).arrayBuffer() });
+    const graph = await savedGraph(name);
     const [page] = graph.getPages();
     return graph.flattenTree(page.id).map(({ node: { id, parentId, name, x, y, width, height,
       opacity, text, textAutoResize, keyframeTracks, motionPresets, timeline, animation } }) =>
@@ -20,6 +24,18 @@ if (process.argv.includes("compare")) {
   assert.deepEqual(await savedLayers("builds-after"), await savedLayers("builds-before"));
   assert.deepEqual(await savedLayers("variants-after"), await savedLayers("variants-before"));
   console.log("PASS saved FIG layer geometry, text, opacity and motion are unchanged");
+  async function savedDeck(name) {
+    const graph = await savedGraph(name, "deck");
+    const [page] = graph.getPages();
+    return { kind: graph.documentKind, order: presentedSlides(graph, page.id).map(id => graph.getNode(id).name),
+      layers: graph.flattenTree(page.id).map(({ node: { id, parentId, childIds, type, name, x, y, width, height,
+        visible, opacity, fills, slide, timeline, animation, keyframeTracks } }) =>
+        ({ id, parentId, childIds, type, name, x, y, width, height, visible, opacity,
+          fills, slide, timeline, animation, keyframeTracks })) };
+  }
+  assert.deepEqual(await savedDeck("deck-before"), await savedDeck("deck"));
+  assert.deepEqual(await savedDeck("deck-after"), await savedDeck("deck"));
+  console.log("PASS saved DECK hierarchy, order, skip flags, paints, builds and timeline are unchanged");
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
   const track = (from, to) => ({
@@ -72,6 +88,32 @@ if (process.argv.includes("compare")) {
   });
   builds.createNode("FRAME", buildPage.id, { x: 6000, width: 160, height: 80, fills: [solid(0, 1, 0)] });
   await Bun.write(fig("builds"), (await figFormat.writeDocument(builds)).data);
+  const deck = new SceneGraph();
+  deck.documentKind = "slides";
+  const [deckPage] = deck.getPages();
+  const grid = deck.createNode("SLIDE_GRID", deckPage.id, { x: 170, y: 100, width: 10000, height: 700 });
+  const row = deck.createNode("SLIDE_ROW", grid.id, { y: 420, width: 10000, height: 100 });
+  const otherRow = deck.createNode("SLIDE_ROW", grid.id, { y: 30, width: 250, height: 100 });
+  const addSlide = (parent, name, x, color, skipped = false) => deck.createNode("SLIDE", parent.id, {
+    name, x, width: 200, height: 100, clipsContent: true, fills: [color],
+    slide: { ...defaultSlideSettings(), skipped },
+  });
+  const first = addSlide(row, "Blue", 9000, solid(0, 0, 1));
+  addSlide(row, "Skipped", 270, solid(1, 0, 1), true);
+  addSlide(row, "Green", 20, solid(0, 1, 0));
+  addSlide(otherRow, "Red", 40, solid(1, 0, 0));
+  deck.updateNode(first.id, { timeline: { duration: 1, autoplay: false, loop: false, muted: false } });
+  deck.createNode("RECTANGLE", first.id, { name: "Build", x: 10, y: 25, width: 30, height: 50,
+    fills: [solid(1, 1, 1)], animation: { ...defaultLayerAnimation(0), trigger: "AFTER_PREVIOUS",
+      style: "FADE", duration: 1, easing: { easing: "LINEAR" } } });
+  deck.createNode("RECTANGLE", first.id, { name: "Motion", x: 150, y: 25, width: 30, height: 50,
+    fills: [solid(1, 1, 1)], keyframeTracks: { opacity: track(0, 1) } });
+  const deckFile = await figFormat.writeDocument(deck);
+  const reopened = await figFormat.readDocument({ name: "deck.deck", data: deckFile.data });
+  const orderGraph = reopened.graph;
+  assert.deepEqual(presentedSlides(orderGraph, orderGraph.getPages()[0].id).map(id => orderGraph.getNode(id).name),
+    ["Blue", "Green", "Red"]);
+  await Bun.write(fig("deck", "deck"), deckFile.data);
   const { addMotionVariants } = await import(process.env.MOTION_VARIANTS_FIXTURE);
   const variants = new SceneGraph();
   const { frame: variantsFrame } = addMotionVariants(variants);

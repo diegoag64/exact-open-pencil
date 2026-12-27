@@ -44,7 +44,7 @@ import { boardEdits, boardError, boardListShorthand, editBoard, remapBoard, trac
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
-import { sampleMotion, sampleSlideBuild } from "./motion.mjs";
+import { sampleFrameMotion, sampleMotion, sampleSlideBuild } from "./motion.mjs";
 import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
@@ -1975,7 +1975,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         const { id } = slides[index];
         const build = buildClock === undefined ? undefined : sampleSlideBuild(graph, id, buildClock);
         if (build?.reason) return refuse(build.reason);
-        const result = sampleMotion(graph, view.page, id, time, resizesText);
+        const result = sampleFrameMotion(graph, graph.getNode(id), time, resizesText);
         return result.reason ? refuse(result.reason) : {
           ...header(), slideIndex: index, slideNumber: index + 1, slideCount: slides.length, ...result,
           ...(build && { build }),

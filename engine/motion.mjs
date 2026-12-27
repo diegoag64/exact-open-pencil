@@ -12,8 +12,13 @@ const layoutFields = ["width", "height", "itemSpacing", "counterAxisSpacing", "p
 // held to the timeline rather than looped, and the document is only read.
 export function sampleMotion(graph, page, frameId, time, resizesText) {
   const frame = graph.getNode(frameId);
-  if (frame?.parentId !== page) return { reason: "unknown-layer" };
+  if (!frame || frame.parentId !== page) return { reason: "unknown-layer" };
+  return sampleFrameMotion(graph, frame, time, resizesText);
+}
+
+export function sampleFrameMotion(graph, frame, time, resizesText) {
   if (!Number.isFinite(time)) return { reason: "invalid" };
+  const frameId = frame.id;
   const { duration } = motionTimeline(frame);
   const at = Math.min(Math.max(time, 0), duration);
   const animated = animatedLayersAt(graph, frameId, at);
