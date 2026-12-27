@@ -18,7 +18,7 @@ import {
   numberStyleChanges, numberStyleOf, withFeatures,
 } from "../node_modules/@open-pencil/vue/src/controls/typography/features.ts";
 import { isEqual } from "es-toolkit/predicate";
-import { exportSVG, planExportSettingEdit, projectExportSettings, summarizeExportWarnings } from "./export.mjs";
+import { exportAssets, planExportSettingEdit, projectExportSettings } from "./export.mjs";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
@@ -1549,22 +1549,17 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
       },
       snapshot: () => (active() ? snapshot(view) : refuse("detached")),
-      async exportCurrentSVG(index, expectedTarget) {
+      async exportCurrent(expectedTarget) {
         if (!active()) throw Error("detached");
         const { target, settings } = exportSettings(view);
         if (expectedTarget !== undefined && !isEqual(target, expectedTarget)) throw Error("stale");
-        if (target.scope === "selection" && target.nodeIds.length > 1)
-          throw Error("Select one layer to export an SVG");
-        const setting = Number.isInteger(index) && settings[index];
-        if (setting?.format !== "svg") throw Error("No SVG export setting");
         const at = { revision, visit: view.visit };
-        const file = await exportSVG(graph, target, setting);
-        const warningSummary = summarizeExportWarnings([file]);
+        const file = await exportAssets(graph, target, settings);
         if (active() && at.revision === revision && at.visit === view.visit &&
             isEqual(target, exportSettings(view).target)) {
           view.exportResult = { ...at, target, warnings: structuredClone(file.warnings) };
         }
-        return { ...file, warningSummary };
+        return file;
       },
       resolveVariable(nodeId, variableId) {
         if (!active()) return refuse("detached");

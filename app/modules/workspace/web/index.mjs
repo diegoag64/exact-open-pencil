@@ -1252,6 +1252,7 @@ class Workspace {
             <legend></legend><button type="button" class="add-export"></button>
             <small class="mixed-export" hidden></small>
             <div class="export-rows"></div>
+            <button type="button" class="run-export" hidden></button>
           </fieldset>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
@@ -5941,8 +5942,8 @@ class Workspace {
     panel.hidden = !projection;
     if (!projection) return;
     panel.disabled = this.busy;
-    const { target, formats, settings, mixed } = projection;
-    const canDownload = target.scope === "page" ? this.state.rows.length > 0 : target.nodeIds.length === 1;
+    const { target, formats, settings, mixed, exportable } = projection;
+    const canDownload = exportable && (target.scope !== "page" || this.state.rows.length > 0);
     const key = JSON.stringify([this.language, projection, canDownload]);
     if (key === this.exportControlsKey) return;
     this.exportControlsKey = key;
@@ -5955,6 +5956,11 @@ class Workspace {
     const mixedNote = panel.querySelector(".mixed-export");
     mixedNote.textContent = mixedLabel;
     mixedNote.hidden = !mixed;
+    const run = panel.querySelector(".run-export");
+    run.textContent = heading;
+    run.hidden = !settings.length;
+    run.disabled = !canDownload;
+    run.onclick = () => this.downloadExport(target);
     const rows = panel.querySelector(".export-rows");
     rows.replaceChildren(...settings.map((setting, index) => {
       const row = document.createElement("div");
@@ -5992,22 +5998,14 @@ class Workspace {
       removeButton.setAttribute("aria-label", remove);
       removeButton.onclick = () => edit("remove", { index });
       row.append(removeButton);
-      if (setting.format === "svg") {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.textContent = heading + " SVG";
-        button.disabled = !canDownload;
-        button.onclick = () => this.downloadSVG(index, target);
-        row.append(button);
-      }
       return row;
     }));
   }
-  downloadSVG(index, target) {
+  downloadExport(target) {
     return this.run(async () => {
       const { revision, visit } = this.state;
       const tab = this.active;
-      const file = await this.ask(this.worker, { op: "exportSVG", revision, visit, index, target });
+      const file = await this.ask(this.worker, { op: "export", revision, visit, target });
       if (this.closed || this.active !== tab) return;
       const url = URL.createObjectURL(new Blob([file.data], { type: file.mimeType }));
       const link = document.createElement("a");
