@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { flexAlignmentLabels, gapLabels, imageReplacementLabels, paddingLabels, sizingLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, flexAlignmentLabels, gapLabels, imageReplacementLabels, paddingLabels, sizingLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1230,6 +1230,11 @@ class Workspace {
             <div class="named-features" data-section="characterVariants" role="group" hidden></div>
             <div class="named-features" data-section="other" role="group" hidden></div>
           </div>
+          <fieldset class="asset-export" hidden>
+            <legend></legend><button type="button" class="add-export"></button>
+            <small class="mixed-export" hidden></small>
+            <div class="export-rows"></div>
+          </fieldset>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
           <select class="copies" hidden></select><a class="download-copy" hidden></a>
@@ -3621,6 +3626,7 @@ class Workspace {
     this.retainingLabel = !!retained;
     let followUp, failure;
     this.busy = true;
+    this.find(".asset-export").disabled = true;
     this.replaceImageButton.disabled = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
@@ -3884,6 +3890,7 @@ class Workspace {
     this.find("#layers-heading").textContent = this.panelText.layers;
     this.find("#design-heading").textContent = this.panelText.design;
     this.find("#position-heading").textContent = this.panelText.position;
+    this.inspectExport();
     this.labelLayout();
     if (!this.state) this.find("#page").textContent = this.panelText.pages;
     this.updateSelectionName();
@@ -5707,6 +5714,7 @@ class Workspace {
     return automatic;
   }
   inspect() {
+    this.inspectExport();
     this.inspectLink();
     this.replaceImageButton.hidden = !this.state?.imageTarget;
     this.replaceImageButton.disabled = this.replaceImageButton.hidden || this.busy;
@@ -5739,6 +5747,94 @@ class Workspace {
       const pending = this.pendingEdits.findLast(move => move.axis === axis && move.id === row?.id);
       field.value = pending ? pending.value - (row?.panel?.["d" + axis] ?? 0)
         : row?.panel?.[axis] ?? row?.[axis] ?? "";
+    });
+  }
+
+  inspectExport() {
+    const panel = this.find(".asset-export");
+    const projection = this.state?.tour ? undefined : this.state?.exportSettings;
+    panel.hidden = !projection;
+    if (!projection) return;
+    panel.disabled = this.busy;
+    const { target, formats, settings, mixed } = projection;
+    const canDownload = target.scope === "page" ? this.state.rows.length > 0 : target.nodeIds.length === 1;
+    const key = JSON.stringify([this.language, projection, canDownload]);
+    if (key === this.exportControlsKey) return;
+    this.exportControlsKey = key;
+    const [heading, add, remove, formatLabel, scaleLabel, mixedLabel] = assetExportLabels[this.language];
+    panel.querySelector("legend").textContent = heading;
+    const edit = (op, options) => this.apply({ kind: "exportSetting", target, op, ...options });
+    const addButton = panel.querySelector(".add-export");
+    addButton.textContent = add;
+    addButton.onclick = () => edit("add");
+    const mixedNote = panel.querySelector(".mixed-export");
+    mixedNote.textContent = mixedLabel;
+    mixedNote.hidden = !mixed;
+    const rows = panel.querySelector(".export-rows");
+    rows.replaceChildren(...settings.map((setting, index) => {
+      const row = document.createElement("div");
+      row.className = "export-row";
+      const format = document.createElement("select");
+      format.setAttribute("aria-label", formatLabel);
+      for (const id of new Set([setting.format, ...formats])) {
+        const option = new Option(id.toUpperCase(), id, false, id === setting.format);
+        option.disabled = !formats.includes(id);
+        format.add(option);
+      }
+      format.onchange = () => {
+        const chosen = format.value;
+        format.value = setting.format;
+        edit("format", { index, format: chosen });
+      };
+      row.append(format);
+      if (setting.size || setting.scale !== undefined) {
+        const scale = document.createElement("input");
+        scale.type = setting.size ? "text" : "number";
+        scale.step = "any";
+        scale.setAttribute("aria-label", scaleLabel);
+        scale.readOnly = !!setting.size;
+        scale.value = setting.size ? setting.size.value + (setting.size.type === "WIDTH" ? "w" : "h") : setting.scale;
+        scale.onchange = () => {
+          const value = scale.valueAsNumber;
+          scale.value = setting.scale;
+          if (Number.isFinite(value)) edit("scale", { index, scale: value });
+        };
+        row.append(scale);
+      }
+      const removeButton = document.createElement("button");
+      removeButton.type = "button";
+      removeButton.textContent = "−";
+      removeButton.setAttribute("aria-label", remove);
+      removeButton.onclick = () => edit("remove", { index });
+      row.append(removeButton);
+      if (setting.format === "svg") {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = heading + " SVG";
+        button.disabled = !canDownload;
+        button.onclick = () => this.downloadSVG(index, target);
+        row.append(button);
+      }
+      return row;
+    }));
+  }
+  downloadSVG(index, target) {
+    return this.run(async () => {
+      const { revision, visit } = this.state;
+      const tab = this.active;
+      const file = await this.ask(this.worker, { op: "exportSVG", revision, visit, index, target });
+      if (this.closed || this.active !== tab) return;
+      const url = URL.createObjectURL(new Blob([file.data], { type: file.mimeType }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = file.fileName;
+      try { link.click(); }
+      finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+      if (file.warningSummary.length) {
+        const label = assetExportLabels[this.language][6];
+        this.notice(file.warningSummary.map(({ fileName, layers }) =>
+          `${fileName} — ${label}: ${layers.join(", ")}`).join("\n"));
+      } else this.showRevision();
     });
   }
   activeCanvas() {

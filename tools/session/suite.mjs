@@ -86,6 +86,32 @@ test("page discovery preserves document order and skips internal canvases", () =
   equal(session.ready().reason, "closed");
 });
 
+test("export settings follow the active target and replay as one undoable edit", () => {
+  const session = openDocument("exports", ids());
+  const view = session.attach("canvas");
+  const reader = session.attach("reader", "read");
+  const edit = (op, options) => ({
+    kind: "exportSetting", target: view.snapshot().exportSettings.target, op, ...options,
+  });
+  equal(view.snapshot().exportSettings.settings, []);
+  const addPage = edit("add");
+  reject(reader, addPage, "forbidden");
+  equal(send(view, addPage).exportSettings.settings, [{ format: "png", scale: 1 }]);
+  const { created } = send(view, create);
+  send(view, select(created));
+  reject(view, addPage, "stale");
+  send(view, edit("add"));
+  reject(view, edit("scale", { index: 1, scale: 2 }), "invalid");
+  const updated = send(view, edit("format", { index: 0, format: "svg" }));
+  equal(updated.exportSettings.settings, [{ format: "svg" }]);
+  equal(send(view, undo).exportSettings.settings, [{ format: "png", scale: 1 }]);
+  equal(send(view, redo).exportSettings.settings, [{ format: "svg" }]);
+  const restored = replay("exports-replay", session.log(), ids(4243));
+  equal(restored.views.get("canvas").snapshot().exportSettings.settings, updated.exportSettings.settings);
+  restored.session.close();
+  session.close();
+});
+
 test("selection can reach a frame child without granting nested edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -3823,9 +3849,9 @@ test("token import cannot erase baked path lettering", () => {
   passed.push("read-only token stylesheet exports CSS and Tailwind without changing history");
 }
 
-if (passed.length !== 109) throw Error(`incomplete session suite: ${passed.length} of 109`);
+if (passed.length !== 110) throw Error(`incomplete session suite: ${passed.length} of 110`);
 componentCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 115 : 113;
+const expected = typeof WorkerGlobalScope === "undefined" ? 116 : 114;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");

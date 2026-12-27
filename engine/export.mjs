@@ -2,6 +2,7 @@ import { BUILTIN_IO_FORMATS, findPageId, svgFormat } from "@open-pencil/core/io"
 import { fileName, fileNameFits, fileNameKey, fileNameStem } from "@open-pencil/core/io/file-names";
 import { compactExportSetting, EXPORT_FORMAT_IDS, EXPORT_OPTION_DEFAULTS } from "@open-pencil/scene-graph/export-format";
 import { clampExportScale } from "@open-pencil/scene-graph/export-scale";
+import { OPEN_PENCIL_PLUGIN_DATA, withPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { isEqual } from "es-toolkit/predicate";
 
 const SCOPES = {
@@ -110,6 +111,47 @@ export function projectExportSettings(graph, pageId, selectedIds = []) {
     settings: firstRows.map(normalizeExportSetting),
     mixed: otherRows.some((rows) => !isEqual(firstRows, rows)),
   };
+}
+
+const settingLabels = new Map([
+  ["add", "Add export setting"], ["remove", "Remove export setting"],
+  ["format", "Update export format"], ["scale", "Update export scale"],
+]);
+
+export function planExportSettingEdit(graph, projection, { target, op, index, format, scale }) {
+  if (!isEqual(target, projection.target)) return { reason: "stale" };
+  const label = settingLabels.get(op);
+  const setting = projection.settings[index];
+  if (!label || (op !== "add" && (!Number.isInteger(index) || !setting)) ||
+      (op === "format" && !projection.formats.includes(format)) ||
+      (op === "scale" && (!byFormat.get(setting.format).supportsScale || !Number.isFinite(scale))))
+    return { reason: "invalid" };
+  const changes = [];
+  for (const id of target.scope === "page" ? [target.pageId] : target.nodeIds) {
+    const node = graph.getNode(id);
+    const rows = node.exportSettings;
+    let exportSettings;
+    if (op === "add") {
+      const last = rows.at(-1);
+      const nextFormat = last && projection.formats.includes(last.format) ? last.format : "png";
+      exportSettings = [...rows, { format: nextFormat, scale: last ? clampExportScale(last.scale * 2) : 1 }];
+    } else if (op === "remove") {
+      exportSettings = rows.filter((_, i) => i !== index);
+    } else {
+      exportSettings = rows.map((row, i) => {
+        if (i !== index) return row;
+        if (op === "format") return { ...row, format };
+        const { size, ...scalable } = row;
+        return { ...scalable, scale: clampExportScale(scale) };
+      });
+    }
+    if (!isEqual(rows, exportSettings)) changes.push([id, {
+      exportSettings,
+      pluginData: withPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.exportSettings,
+        exportSettings.length ? exportSettings : undefined),
+    }]);
+  }
+  return { label, changes };
 }
 
 export function exportFileName(baseName, setting) {
