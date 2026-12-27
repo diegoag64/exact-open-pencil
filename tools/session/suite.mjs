@@ -4127,7 +4127,7 @@ if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
 motionCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 132 : 126;
+const expected = typeof WorkerGlobalScope === "undefined" ? 133 : 127;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");

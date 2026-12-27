@@ -35,7 +35,7 @@ import {
   componentEdits, componentError, editComponent, editLibrary, libraryEdits, libraryIntent, planLibraryEdit,
   remapComponent, unchangedComponent,
 } from "./components.mjs";
-import { boardEdits, boardError, editBoard, remapBoard, trackConnectorRouting } from "./boards.mjs";
+import { boardEdits, boardError, boardListShorthand, editBoard, remapBoard, trackConnectorRouting } from "./boards.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController } from "./vector.mjs";
@@ -812,6 +812,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return Array.isArray(intent.ids) && intent.ids.every(id => selectable(page, id)) ? null : "unknown-layer";
       case "camera":
         return finite(x, y, zoom) && zoom > 0 ? null : "invalid";
+      case "boardListShorthand": {
+        const node = graph.getNode(id);
+        if (!editableLabel(node, page)) return "unknown-layer";
+        const { reason } = getNodeEditCapability(graph, id);
+        return reason ?? (validOffsets(node.text, intent.caret, intent.caret) ? null : "invalid");
+      }
       case "formatText":
       case "editText":
       case "replaceText": {
@@ -1207,6 +1213,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const settingEdit = kind === "exportSetting" && planExportSettingEdit(graph, exportSettings(view), intent);
     const error = library ? library.reason : settingEdit ? settingEdit.reason : validate(page, intent, view.selection);
     if (error) return refuse(error);
+    const listEdit = kind === "boardListShorthand" && graph.documentKind === "board"
+      ? boardListShorthand(graph.getNode(id), intent.caret) : null;
+    if (kind === "boardListShorthand" && !listEdit) return metadata(view);
     if (library?.unchanged) return metadata(view);
     if (settingEdit) {
       for (const [id] of settingEdit.changes) {
@@ -1366,6 +1375,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         });
         break;
       }
+      case "boardListShorthand":
+        editor.recordEdit({ label: "Turn into list" }, () => graph.updateNode(id, listEdit.changes));
+        break;
       case "formatText": {
         let title = "Toggle " + intent.toggle;
         if (intent.toggle === "fontAxis") title = typeof intent.input.value === "number"
@@ -1503,7 +1515,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId } : { created };
     journal.push({ view: view.token, intent, ...creation,
       ...(imported && { imported: importedTokenIds(graph, imported) }) });
-    return { ...metadata(view), ...creation, ...imported };
+    return { ...metadata(view), ...creation, ...imported, ...(listEdit && { caret: listEdit.caret }) };
   }
 
   function apply(view, request, textBudget, renderContext) {
