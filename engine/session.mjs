@@ -42,7 +42,7 @@ import {
 import { boardEdits, boardError, boardListShorthand, editBoard, remapBoard, trackConnectorRouting } from "./boards.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
-import { createVectorController } from "./vector.mjs";
+import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
 import { sampleMotion, sampleSlideBuild } from "./motion.mjs";
 import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
@@ -709,6 +709,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
     if (editableLabel(node, page, graph)) return true;
+    if (["GROUP", "VECTOR", "TEXT"].includes(node.type) && !node.isMask && vectorArtworkParent(page, node)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
@@ -805,9 +806,20 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return state;
   }
 
-  function vectorTarget(page, id) {
+  function vectorArtworkParent(page, node, forEdit = false) {
+    const seen = new Set([node.id]);
+    for (let parent = graph.getNode(node.parentId); parent && !seen.has(parent.id); parent = graph.getNode(parent.parentId)) {
+      if ((forEdit && parent.locked) || !vectorArtworkChildren(graph, parent)) return false;
+      if (parent.parentId === page) return true;
+      seen.add(parent.id);
+    }
+    return false;
+  }
+
+  function vectorTarget(page, id, nested = true) {
     const node = graph.getNode(id);
-    return node?.parentId === page && !node.locked && !node.internalOnly && !node.isMask;
+    return node && !node.locked && !node.internalOnly && !node.isMask &&
+      (node.parentId === page || (nested && node.type === "VECTOR" && vectorArtworkParent(page, node, true)));
   }
 
   function guideOwner(page, id) {
@@ -846,7 +858,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
         !Array.from(ids).every(key)) return "invalid";
-    return ids.every(id => vectorTarget(page, id)) ? null : "unknown-layer";
+    return ids.every(id => vectorTarget(page, id, op !== "boolean" && op !== "flatten")) ? null : "unknown-layer";
   }
 
   // Validate the whole batch before touching history. Batches group absolute
