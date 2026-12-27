@@ -373,7 +373,13 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
   grid-area:4/1;max-height:30vh;max-width:100%;margin:0
 }
 .compact.drawer-full[data-drawer="layer-panel"] output {margin:0}
-.library-panel {margin-top:12px}
+#visibility-properties,.library-panel {margin-top:12px}
+.visibility-values:not(:empty),.visibility-create:not([hidden]) {display:grid;gap:6px;margin-bottom:8px}
+.visibility-values label {display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--field);overflow-wrap:anywhere}
+.visibility-values label input {flex:none;inline-size:auto}
+.visibility-values small {display:block;color:var(--muted)}
+.visibility-create label {display:grid;gap:4px;min-width:0}
+.visibility-create input,.visibility-create select {inline-size:100%;min-width:0}
 .library-list,.library-assets,.library-changes {display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
 .library-assets-heading {margin:8px 0 4px}
 .library-row {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--field)}

@@ -10,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1364,6 +1364,15 @@ class Workspace {
           <div class="fields" id="instance-swap" hidden>
             <label><span></span><select disabled></select></label>
           </div>
+          <div id="visibility-properties" role="region" aria-labelledby="visibility-properties-heading" hidden>
+            <h3 id="visibility-properties-heading"></h3>
+            <div class="visibility-values"></div>
+            <form class="visibility-create" hidden>
+              <label><span></span><select required></select></label>
+              <label><span></span><input type="text" dir="auto" autocomplete="off" required></label>
+              <button type="submit" disabled></button>
+            </form>
+          </div>
           <div class="library-panel" id="library-panel" hidden>
             <h3 class="library-heading"></h3>
             <div class="library-list"></div>
@@ -1761,6 +1770,17 @@ class Workspace {
         this.apply({ kind: "instanceSwap", id: selection[0], componentId });
     };
     this.bindIconPicker();
+    this.visibilityPanel = this.find("#visibility-properties");
+    this.visibilityForm = this.find(".visibility-create");
+    const source = this.visibilityForm.querySelector("select");
+    const name = this.visibilityForm.querySelector("input");
+    name.oninput = source.onchange = () => this.inspectVisibilityProperties();
+    this.visibilityForm.onsubmit = event => {
+      event.preventDefault();
+      const sources = this.state?.componentVisibility?.sources;
+      if (!this.busy && name.value.trim() && sources?.some(({ id }) => id === source.value))
+        this.apply({ kind: "componentPropertyExpose", id: source.value, field: "VISIBLE", name: name.value });
+    };
     this.libraryPanel = this.find("#library-panel");
     this.libraryList = this.find(".library-list");
     this.libraryPublishButton = this.find("#library-publish");
@@ -4325,6 +4345,7 @@ class Workspace {
     this.libraryCheckButton.disabled = true;
     this.libraryApplyButton.disabled = true;
     this.cropImageButton.disabled = true;
+    this.inspectVisibilityProperties();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
@@ -4834,6 +4855,7 @@ class Workspace {
     this.libraryCheckButton.textContent = libText.check;
     this.libraryApplyButton.textContent = libText.update;
     this.libraryCancelButton.textContent = libText.cancel;
+    this.inspectVisibilityProperties();
     this.inspectLibrary();
     for (const button of this.mobileHistory) {
       button.title = editLabels[code][button.dataset.action];
@@ -7427,6 +7449,7 @@ class Workspace {
       options[0].disabled = true;
       this.instanceSwap.replaceChildren(...options);
     }
+    this.inspectVisibilityProperties();
     this.inspectLibrary();
     this.publishHistory(!!this.positionEdit(this.draft?.field) ||
       this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined) ||
@@ -10434,6 +10457,70 @@ class Workspace {
     this.libraryPreviewBox.hidden = true;
     this.libraryAssets.replaceChildren();
     this.libraryChanges.replaceChildren();
+  }
+  inspectVisibilityProperties() {
+    const panel = this.visibilityPanel;
+    const view = this.state?.componentVisibility;
+    panel.hidden = !view;
+    if (!view) {
+      this.visibilitySelection = null;
+      return;
+    }
+    const [heading, values, form] = panel.children;
+    const [title, layer, choose, nameLabel, create, defaultLabel, inherited, overridden] =
+      visibilityPropertyLabels[this.language];
+    const instance = view.kind === "instancePropertySet";
+    heading.textContent = title;
+    if (values.children.length !== view.properties.length ||
+        view.properties.some(({ id }, i) => values.children[i].dataset.propertyId !== id)) {
+      values.replaceChildren(...view.properties.map(({ id }) => {
+        const label = document.createElement("label");
+        const input = document.createElement("input");
+        const description = document.createElement("span");
+        const name = document.createElement("bdi");
+        const status = document.createElement("small");
+        label.dataset.propertyId = id;
+        input.type = "checkbox";
+        description.append(name, status);
+        label.append(input, description);
+        return label;
+      }));
+    }
+    view.properties.forEach(({ id, name, checked, overridden: assigned, disabled }, i) => {
+      const [input, description] = values.children[i].children;
+      description.firstElementChild.textContent = name;
+      description.lastElementChild.textContent = instance ? (assigned ? overridden : inherited) : defaultLabel;
+      input.checked = checked;
+      input.disabled = disabled;
+      input.setAttribute("aria-disabled", String(disabled || this.busy));
+      input.onchange = () => {
+        const value = String(input.checked);
+        input.checked = checked;
+        if (!this.busy) this.apply({ kind: view.kind, id: view.id, propertyId: id, value });
+      };
+    });
+    const [layerField, nameField, button] = form.children;
+    const [layerText, source] = layerField.children;
+    const [nameText, name] = nameField.children;
+    const selection = [this.active, view.id];
+    const changed = selection.some((value, i) => value !== this.visibilitySelection?.[i]);
+    if (changed || source.options.length !== view.sources.length + 1 ||
+        view.sources.some(({ id, name }, i) => source.options[i + 1].value !== id || source.options[i + 1].text !== name)) {
+      const previous = changed ? "" : source.value;
+      const prompt = new Option(choose, "");
+      prompt.disabled = true;
+      source.replaceChildren(prompt, ...view.sources.map(({ id, name }) => new Option(name, id)));
+      source.value = view.sources.some(({ id }) => id === previous) ? previous : view.sources.length === 1 ? view.sources[0].id : "";
+      if (changed || (previous && source.value !== previous)) name.value = "";
+    }
+    this.visibilitySelection = selection;
+    source.options[0].text = choose;
+    form.hidden = !view.sources.length;
+    layerText.textContent = layer;
+    nameText.textContent = nameLabel;
+    button.textContent = create;
+    source.disabled = name.disabled = this.busy || form.hidden;
+    button.disabled = source.disabled || !source.value || !name.value.trim();
   }
   inspectLibrary() {
     const libraries = this.state?.libraries ?? [];

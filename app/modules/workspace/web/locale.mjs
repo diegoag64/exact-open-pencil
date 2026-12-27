@@ -1831,6 +1831,21 @@ export const componentLabels = {
   "zh-CN": "创建组件|合并为变体|创建实例|重置实例|分离实例|交换实例",
 };
 
+export const visibilityPropertyLabels = {
+  "en": ["Visibility properties", "Layer", "Choose a layer", "Property name", "Create visibility property", "Default", "Inherited", "Override"],
+  "ar": ["خصائص الظهور", "الطبقة", "اختر طبقة", "اسم الخاصية", "إنشاء خاصية ظهور", "افتراضي", "موروث", "تجاوز"],
+  "de": ["Sichtbarkeitseigenschaften", "Ebene", "Ebene auswählen", "Eigenschaftsname", "Sichtbarkeitseigenschaft erstellen", "Standard", "Geerbt", "Überschrieben"],
+  "es": ["Propiedades de visibilidad", "Capa", "Elige una capa", "Nombre de la propiedad", "Crear propiedad de visibilidad", "Valor predeterminado", "Heredado", "Sobrescrito"],
+  "fr": ["Propriétés de visibilité", "Calque", "Choisir un calque", "Nom de la propriété", "Créer une propriété de visibilité", "Par défaut", "Hérité", "Remplacé"],
+  "it": ["Proprietà di visibilità", "Livello", "Scegli un livello", "Nome della proprietà", "Crea proprietà di visibilità", "Predefinito", "Ereditato", "Sovrascritto"],
+  "ja": ["表示プロパティ", "レイヤー", "レイヤーを選択", "プロパティ名", "表示プロパティを作成", "デフォルト", "継承", "上書き"],
+  "ko": ["표시 속성", "레이어", "레이어 선택", "속성 이름", "표시 속성 만들기", "기본값", "상속됨", "재정의됨"],
+  "pl": ["Właściwości widoczności", "Warstwa", "Wybierz warstwę", "Nazwa właściwości", "Utwórz właściwość widoczności", "Domyślna", "Dziedziczona", "Nadpisana"],
+  "pt-BR": ["Propriedades de visibilidade", "Camada", "Escolher uma camada", "Nome da propriedade", "Criar propriedade de visibilidade", "Padrão", "Herdado", "Sobrescrito"],
+  "ru": ["Свойства видимости", "Слой", "Выберите слой", "Имя свойства", "Создать свойство видимости", "По умолчанию", "Унаследовано", "Переопределено"],
+  "zh-CN": ["可见性属性", "图层", "选择图层", "属性名称", "创建可见性属性", "默认", "继承", "覆盖"],
+};
+
 export const homeActions = {
   "en": { newDesign: "New design", open: "Open…", close: "Close", settings: "Settings", tour: "Take the tour" },
   "ar": { newDesign: "تصميم جديد", open: "فتح…", close: "إغلاق", settings: "الإعدادات", tour: "خذ جولة" },
