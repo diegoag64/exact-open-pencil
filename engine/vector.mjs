@@ -1,7 +1,13 @@
 // Framework-neutral vector network and path editing controller (LLP 0208).
 // Wraps @open-pencil/core editor vector/pen/pencil/line-end actions and ports
 // the stroke endpoint inspection, editing and swapping rules out of Vue.
-import { canMakeBooleanSourceNode } from "@open-pencil/core/canvas";
+import { canMakeBooleanSourceNode, flattenNodesToVectorProps } from "@open-pencil/core/canvas";
+import { svgFormat } from "@open-pencil/core/io";
+import {
+  createSVGNodesFromImport,
+  geometryBlobToSVGPath,
+  prepareSVGImport,
+} from "@open-pencil/core/io/formats/svg";
 import {
   deleteVectorParts,
   preprocessForVectorize,
@@ -17,10 +23,13 @@ import {
 import { getNodeLocalMatrix, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
 import { cloneVectorNetwork } from "@open-pencil/scene-graph/copy";
 import { findInstanceAncestor } from "@open-pencil/scene-graph/instances";
+import Matrix from "@open-pencil/scene-graph/matrix";
 import { strokeRuns } from "@open-pencil/scene-graph/paths";
 import {
+  regionSVGPaths,
   straightNetwork,
   transformVectorNetwork,
+  vectorNetworkToSVGPaths,
 } from "@open-pencil/scene-graph/vector-network";
 
 const CHANGE_ENDPOINTS = "Change stroke endpoints";
@@ -38,6 +47,79 @@ const VALID_CAPS = new Set([
 ]);
 
 const vectorizing = new WeakSet();
+
+// Core's SVG importer rounds path data to hundredths, so paths are parsed this much larger.
+const SVG_IMPORT_SCALE = 10_000;
+
+function exactBooleanOutlines(renderer, graph, node) {
+  const flat = flattenNodesToVectorProps(renderer, graph, [node]);
+  if (!flat) return [];
+  const toNode = Matrix.invert(getNodeLocalMatrix(node));
+  if (!toNode) return [];
+  const network = transformVectorNetwork(
+    Matrix.multiply(toNode, [1, 0, flat.x, 0, 1, flat.y, 0, 0, 1]),
+    flat.vectorNetwork,
+  );
+  // A lone open operand leaves segments and no region, which this returns as one open path.
+  return vectorNetworkToSVGPaths(network, null).map((d, index) => ({
+    d,
+    windingRule: network.regions[index]?.windingRule ?? "NONZERO",
+  }));
+}
+
+// Keyed by the hundredth-rounded data Core's exporter writes for the same outline.
+function exactVectorPaths(graph, nodeId) {
+  const paths = new Map();
+  for (const node of [graph.getNode(nodeId), ...graph.flattenTree(nodeId).map((entry) => entry.node)]) {
+    if (node.type !== "VECTOR") continue;
+    for (const { commandsBlob } of node.fillGeometry) {
+      paths.set(geometryBlobToSVGPath(commandsBlob), geometryBlobToSVGPath(commandsBlob, null));
+    }
+    if (!node.vectorNetwork) continue;
+    const exact = regionSVGPaths(node.vectorNetwork, null);
+    regionSVGPaths(node.vectorNetwork).forEach((d, index) => paths.set(d, exact[index]));
+  }
+  return paths;
+}
+
+// SVG of a node whose Boolean outlines and vector fills keep full path precision.
+export async function exportVectorSVG(graph, nodeId, renderer, options = {}) {
+  const { data } = await svgFormat.exportContent(
+    { graph, target: { scope: "node", nodeId } },
+    { ...options, booleanOutlines: (node) => exactBooleanOutlines(renderer, graph, node) },
+  );
+  const paths = exactVectorPaths(graph, nodeId);
+  return data.replace(/(\sd=")([^"]*)"/g, (_, attribute, d) => `${attribute}${paths.get(d) ?? d}"`);
+}
+
+export function importVectorSVG(graph, parentId, source, options = {}) {
+  const own = prepareSVGImport(source, options);
+  if (!own) return null;
+  const scaled = prepareSVGImport(source, {
+    ...options,
+    fit: { width: own.width * SVG_IMPORT_SCALE, height: own.height * SVG_IMPORT_SCALE },
+  });
+  const shrink = 1 / SVG_IMPORT_SCALE;
+  const matrix = [shrink, 0, 0, 0, shrink, 0, 0, 0, 1];
+  const clips = (list) => list?.map((clip) => ({
+    ...clip,
+    shapes: clip.shapes.map((shape) => ({ ...shape, network: transformVectorNetwork(matrix, shape.network) })),
+  }));
+  return createSVGNodesFromImport(graph, parentId, {
+    ...own,
+    paths: scaled.paths.map((path) => ({
+      ...path,
+      vectorNetwork: transformVectorNetwork(matrix, path.vectorNetwork),
+      strokes: path.strokes.map((stroke) => ({ ...stroke, weight: stroke.weight * shrink })),
+      clips: clips(path.clips),
+    })),
+    texts: scaled.texts.map((text) => ({
+      ...text,
+      matrix: Matrix.multiply(matrix, text.matrix),
+      clips: clips(text.clips),
+    })),
+  }, options);
+}
 
 function imageFill(node) {
   if (node?.type !== "RECTANGLE" || node.childIds.length > 0 || node.fills.length !== 1) return null;
