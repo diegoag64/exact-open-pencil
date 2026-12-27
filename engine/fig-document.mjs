@@ -53,7 +53,7 @@ import { WorkspaceTransferController } from "./transfer-workspace.mjs";
 import { movableNestedFrame } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
-import { layerVariableBindings } from "./variables.mjs";
+import { layerVariableBindings, layerVariableValues } from "./variables.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
@@ -822,6 +822,7 @@ async function projection(index = chapter, prepared) {
         effectiveModeId: graph.getNodeVariableModeId(single.id, id),
       })) : [];
     state.variableBindings = single ? layerVariableBindings(graph, single) : [];
+    state.variableValues = single ? layerVariableValues(graph, single) : [];
     state.drawFrames = drawFrames(state.page);
     if (state.selection.length === 1) {
       const node = graph.getNode(state.selection[0]);
@@ -2386,8 +2387,9 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     const textEffect = rasterizer.effectInput && textChanged && shaderEffectChain(node);
     const changedGeometry = layoutOrHistory &&
       ("width" in changes || "height" in changes || "x" in changes || "y" in changes);
+    const changedLook = layoutOrHistory && Object.keys(changes).some(key => key === "visible" || rasterFields.has(key));
     const changedEffectInput = rasterizer.effectInput &&
-      ("fills" in changes || "strokes" in changes || "effects" in changes || "pluginData" in changes || changedGeometry || textChanged) &&
+      ("fills" in changes || "strokes" in changes || "effects" in changes || "pluginData" in changes || changedGeometry || changedLook || textChanged) &&
       graph.closest(id, layer => !!shaderEffectChain(layer));
     const changedPaint = (paintEdit || layoutOrHistory) && redrawLists.some(list =>
       (list in changes || "pluginData" in changes || "width" in changes || "height" in changes) &&
