@@ -4,7 +4,7 @@ import { createAutomationHost, createCliAdapter } from "./automation.mjs";
 
 const refuse = code => ({ ok: false, error: { code } });
 
-function parse(argv, env) {
+export function parseConnection(argv, env) {
   const flags = new Map();
   let index = 0;
   while (argv[index]?.startsWith("--")) {
@@ -26,24 +26,37 @@ function parse(argv, env) {
   }
   const origin = flags.get("--origin"), credential = env.OPENPENCIL_AUTOMATION_CREDENTIAL?.trim() ?? "";
   if (origin && (!/^[\x21-\x7e]+$/.test(origin) || !/^[\x21-\x7e]+$/.test(credential))) return;
-  const [command, name, input, ...extra] = argv.slice(index);
-  if (command === "tools" && name === undefined) return { url, origin, credential };
+  return { url, origin, credential, rest: argv.slice(index) };
+}
+
+function parse(argv, env) {
+  const connection = parseConnection(argv, env);
+  if (!connection) return;
+  const { rest, ...options } = connection;
+  const [command, name, input, ...extra] = rest;
+  if (command === "tools" && name === undefined) return options;
   if (command !== "call" || !name || name.startsWith("-") || extra.length) return;
   const args = input === undefined ? {} : JSON.parse(input);
   if (args === null || typeof args !== "object" || Array.isArray(args)) return;
-  return { url, origin, credential, name, args };
+  return { ...options, name, args };
 }
 
-async function local({ name, args }) {
+export async function openLocalDocument() {
   const { openDocument } = await import("./session.mjs");
   let next = 0;
   const session = openDocument("local", () => "4242:" + ++next);
+  const { doc, incarnation } = session.ready();
+  const target = { docId: doc, incarnation };
+  const host = createAutomationHost({ validateCredential: () => "local" });
+  host.registerSession(session);
+  host.registerClient("local", target, "edit");
+  return { session, host, target };
+}
+
+async function local({ name, args }) {
+  const { session, host, target } = await openLocalDocument();
   try {
-    const { doc, incarnation } = session.ready();
-    const target = { docId: doc, incarnation };
-    const host = createAutomationHost({ validateCredential: () => "local" });
-    host.registerSession(session);
-    host.registerClient("local", target, "edit");
+    const { incarnation } = target;
     const cli = createCliAdapter(host, {});
     const { json } = await (name ? cli.call(target, name, args) : cli.list(target));
     if (json.ok && json.result.incarnation === incarnation) json.result.incarnation = "local";
@@ -57,9 +70,7 @@ async function local({ name, args }) {
   }
 }
 
-async function remote({ url, origin, credential, name, args }) {
-  const method = name ? "tools/call" : "tools/list";
-  const params = name ? { name, arguments: args } : {};
+export async function requestMcpHttp({ url, origin, credential }, method, params) {
   const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: origin, Authorization: "Bearer " + credential },
@@ -73,6 +84,12 @@ async function remote({ url, origin, credential, name, args }) {
   if (typeof code === "string") return refuse(code);
   if (response.ok && Object.hasOwn(reply, "result")) return { ok: true, result: reply.result };
   return refuse("transport_error");
+}
+
+function remote(options) {
+  const { name, args } = options;
+  return name ? requestMcpHttp(options, "tools/call", { name, arguments: args })
+    : requestMcpHttp(options, "tools/list", {});
 }
 
 export async function runCli(argv, { stdout, env } = process) {

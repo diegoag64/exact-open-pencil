@@ -6,6 +6,9 @@ import { shaderOfEffect } from "@open-pencil/scene-graph/shaders";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
 import { receive } from "../../engine/projection.mjs";
+import { figTransferDocument } from "../../engine/fig-transfer.mjs";
+import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
+import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -2088,6 +2091,201 @@ test("replay resolves guides from their creation order", () => {
   doc.close();
 });
 
+// Two collections: a theme with two modes aliasing single-mode primitives.
+function variables() {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const collection = (id, ...modes) => graph.addCollection({
+    id, name: id, variableIds: [], defaultModeId: modes[0],
+    modes: modes.map((modeId) => ({ modeId, name: modeId })),
+  });
+  const variable = (id, type, collectionId, valuesByMode, more) => graph.addVariable({
+    id, name: id, type, collectionId, valuesByMode, description: "", hiddenFromPublishing: false, ...more,
+  });
+  const red = { r: 1, g: 0, b: 0, a: 1 }, blue = { r: 0, g: 0, b: 1, a: 1 };
+  collection("primitives", "base");
+  collection("theme", "light", "dark");
+  variable("red", "COLOR", "primitives", { base: red });
+  variable("blue", "COLOR", "primitives", { base: blue });
+  variable("space", "FLOAT", "primitives", { base: 8 });
+  variable("label", "STRING", "primitives", { base: "Go" });
+  variable("flag", "BOOLEAN", "primitives", { base: true });
+  variable("curve", "EASING", "primitives", { base: { easing: "LINEAR" } });
+  variable("accent", "COLOR", "theme", { light: { aliasId: "red" }, dark: { aliasId: "blue" } });
+  variable("size", "FLOAT", "theme", { light: 40, dark: 60 });
+  const outer = graph.createNode("FRAME", page.id, { name: "outer", width: 200, height: 200 });
+  const inner = graph.createNode("FRAME", outer.id, { name: "inner", width: 100, height: 100 });
+  const leaf = graph.createNode("RECTANGLE", inner.id, { name: "leaf" });
+  return { graph, page: page.id, outer: outer.id, inner: inner.id, leaf: leaf.id, red, blue, variable };
+}
+const setMode = (id, modeId, collectionId = "theme") => ({ kind: "variableMode", id, collectionId, modeId });
+const setValue = (id, modeId, value) => ({ kind: "variableValue", id, modeId, value });
+
+test("nested modes and aliases resolve as pinned Core does through undo and redo", () => {
+  const port = variables(), reference = variables();
+  const source = createEditor({ graph: reference.graph });
+  const doc = bindDocument("variables", port.graph);
+  const view = doc.attach("writer");
+  const nodes = ["page", "outer", "inner", "leaf"];
+  const shown = () => nodes.map((n) => [view.resolveVariable(port[n], "accent").value, view.resolveVariable(port[n], "size").value]);
+  const expected = () => nodes.map((n) => ["accent", "size"].map((id) =>
+    reference.graph.resolveVariableForNode(reference[n], id)));
+  const check = () => {
+    equal(shown(), expected());
+    equal([view.snapshot().undo, view.snapshot().redo], [source.undo.undoLabel, source.undo.redoLabel]);
+  };
+  const mode = (n, modeId) => {
+    send(view, setMode(port[n], modeId));
+    const node = reference.graph.getNode(reference[n]);
+    const { theme, ...others } = node.variableModes;
+    const label = modeId ? "Apply variable mode" : "Remove variable mode";
+    source.updateNodeWithUndo(node.id, { variableModes: modeId ? { ...others, theme: modeId } : others }, label);
+    check();
+  };
+  const value = (id, modeId, next) => {
+    send(view, setValue(id, modeId, next));
+    source.updateVariableValue(id, modeId, next);
+    check();
+  };
+  const { red, blue } = port;
+  check();
+  mode("page", "dark");
+  equal(shown()[3], [blue, 60]);
+  mode("inner", "light");
+  equal(shown(), [[blue, 60], [blue, 60], [red, 40], [red, 40]]);
+  value("accent", "light", { aliasId: "blue" });
+  value("accent", "light", { expression: "COMPOSE_COLOR", color: { aliasId: "red" }, opacity: 50 });
+  equal(shown()[3], [{ ...red, a: 0.5 }, 40]);
+  value("size", "light", { expression: "FORMULA", type: "FLOAT",
+    value: { operator: "multiply", operands: [{ aliasId: "space" }, 3] } });
+  equal(shown()[3], [{ ...red, a: 0.5 }, 24]);
+  value("space", "base", 10);
+  equal(shown()[3], [{ ...red, a: 0.5 }, 30]);
+  mode("inner", null);
+  const edited = shown();
+  for (let i = 0; i < 7; i++) {
+    send(view, undo);
+    source.undo.undo();
+    check();
+  }
+  equal(shown(), nodes.map(() => [red, 40]));
+  const accent = port.graph.variables.get("accent").valuesByMode;
+  equal([accent.light, accent.dark], [{ aliasId: "red" }, { aliasId: "blue" }]);
+  equal(view.snapshot().dirty, false);
+  for (let i = 0; i < 7; i++) {
+    send(view, redo);
+    source.undo.redo();
+    check();
+  }
+  equal(shown(), edited);
+  doc.close();
+});
+
+test("typed variable values are stored and malformed ones refused", () => {
+  const { graph, variable } = variables();
+  const doc = bindDocument("typed", graph);
+  const view = doc.attach("writer");
+  const stored = (id, value) => {
+    send(view, setValue(id, "base", value));
+    equal(graph.variables.get(id).valuesByMode.base, value);
+  };
+  stored("flag", false);
+  stored("label", "Stop");
+  stored("space", -2.5);
+  stored("curve", { easing: "CUSTOM_CUBIC", bezier: { x1: 0, y1: 0, x2: 1, y2: 1 } });
+  stored("label", { expression: "FORMULA", type: "STRING", value: { operator: "text", operands: [{ aliasId: "space" }] } });
+  variable("delay", "TIMING", "primitives", { base: 0 });
+  stored("delay", 0.25);
+  const before = view.snapshot();
+  for (const [id, value] of [
+    ["delay", "250ms"], ["delay", NaN],
+    ["delay", { expression: "FORMULA", type: "FLOAT", value: { operator: "add", operands: [1, 2] } }],
+    ["flag", "yes"], ["label", 1], ["label", "a\0b"], ["label", "\ud800"], ["space", NaN], ["space", 1e39],
+    ["red", { r: 1, g: 0, b: 0 }], ["curve", { easing: "BOUNCY" }],
+    ["space", { expression: "FORMULA", type: "FLOAT", value: { operator: "add", operands: [1] } }],
+    ["space", { expression: "COMPOSE_COLOR", color: { aliasId: "red" }, opacity: 1 }],
+    ["space", undefined],
+    ...["a\0b", "\ud800"].map((text) => ["label", { expression: "FORMULA", type: "STRING",
+      value: { operator: "add", operands: ["x", { operator: "text", operands: [text] }] } }]),
+  ]) reject(view, setValue(id, "base", value),
+    id === "delay" && value?.expression ? "type" : "invalid");
+  variable("locked", "FLOAT", "primitives", { base: 1 }, { key: "library-variable" });
+  graph.variableCollections.get("primitives").key = "library";
+  reject(view, setValue("locked", "base", 2), "read-only");
+  delete graph.variableCollections.get("primitives").key;
+  variable("gone", "FLOAT", "primitives", { base: 1 }, { deleted: true });
+  reject(view, setValue("gone", "base", 2), "unknown-variable");
+  reject(view, setValue("nothing", "base", 2), "unknown-variable");
+  reject(view, setValue("space", "light", 2), "unknown-mode");
+  equal(view.snapshot(), before);
+  doc.close();
+});
+
+test("cycles and missing targets are refused and imported ones diagnosed", () => {
+  const { graph, outer, variable, red } = variables();
+  const doc = bindDocument("diagnostics", graph);
+  const view = doc.attach("writer");
+  const add = (operands) => ({ expression: "FORMULA", type: "FLOAT", value: { operator: "add", operands } });
+  send(view, setValue("size", "light", { aliasId: "space" }));
+  const before = view.snapshot();
+  reject(view, setValue("space", "base", { aliasId: "space" }), "cycle");
+  // Only the light mode points back, and it still refuses the edit.
+  reject(view, setValue("space", "base", { aliasId: "size" }), "cycle");
+  reject(view, setValue("space", "base", add([{ aliasId: "size" }, 1])), "cycle");
+  reject(view, setValue("accent", "dark", { aliasId: "gone" }), "missing-variable");
+  reject(view, setValue("accent", "dark", { aliasId: "space" }), "type");
+  reject(view, setValue("accent", "dark", { expression: "COMPOSE_COLOR", color: { aliasId: "red" }, opacity: { aliasId: "label" } }), "type");
+  reject(view, setValue("space", "base", add([{ aliasId: "label" }, 1])), "formula");
+  reject(view, setValue("space", "base",
+    { expression: "FORMULA", type: "FLOAT", value: { operator: "divide", operands: [1, 0] } }), "formula");
+  equal(view.snapshot(), before);
+  const unresolved = (id) => view.resolveVariable(outer, id).unresolved;
+  variable("a", "FLOAT", "primitives", { base: { aliasId: "b" } });
+  variable("b", "FLOAT", "primitives", { base: { aliasId: "a" } });
+  variable("dangling", "COLOR", "primitives", { base: { aliasId: "gone" } });
+  variable("empty", "FLOAT", "primitives", {});
+  equal(unresolved("a"), { code: "cycle", variableId: "a" });
+  equal(unresolved("dangling"), { code: "missing-variable", variableId: "gone" });
+  equal(unresolved("empty"), { code: "missing-value", variableId: "empty" });
+  equal(view.resolveVariable(outer, "accent").value, red);
+  // A diagnosed definition keeps its reference until someone replaces it.
+  equal(graph.variables.get("dangling").valuesByMode.base, { aliasId: "gone" });
+  send(view, setValue("dangling", "base", red));
+  equal(view.resolveVariable(outer, "dangling").value, red);
+  doc.close();
+});
+
+test("mode edits are scoped to the page, access and attachment", () => {
+  const { graph, page, leaf } = variables();
+  const other = graph.addPage("Other").id;
+  const foreign = graph.createNode("FRAME", other, {}).id;
+  const doc = bindDocument("scope", graph);
+  const view = doc.attach("writer"), mover = doc.attach("mover", "move"), reader = doc.attach("reader", "read");
+  reject(mover, setMode(leaf, "dark"), "forbidden");
+  reject(reader, setValue("space", "base", 1), "forbidden");
+  reject(view, setMode(foreign, "dark"), "unknown-layer");
+  reject(view, setMode("nothing", "dark"), "unknown-layer");
+  reject(view, setMode(leaf, "dim"), "unknown-mode");
+  reject(view, setMode(leaf, "dark", "nothing"), "unknown-collection");
+  reject(view, setMode(leaf, undefined), "unknown-mode");
+  equal(view.resolveVariable(foreign, "size").reason, "unknown-layer");
+  const before = view.snapshot();
+  send(view, setMode(leaf, null));
+  send(view, setValue("size", "dark", 60));
+  equal(view.snapshot(), before);
+  const stale = view.request(setMode(page, "dark"));
+  send(view, setMode(leaf, "dark"));
+  equal(view.apply(stale).reason, "stale");
+  equal(view.snapshot().dirty, true);
+  // A removed mode stays on the layer, resolves as unset, and can still be cleared.
+  graph.getNode(leaf).variableModes = { theme: "removed" };
+  equal(view.resolveVariable(leaf, "size").value, 40);
+  send(view, setMode(leaf, null));
+  equal(graph.getNode(leaf).variableModes, {});
+  doc.close();
+  equal(view.resolveVariable(leaf, "size").reason, "detached");
+});
+
 test("FIG guide identities stay distinct after transfer", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -2227,6 +2425,115 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("resizing modes measure the whole layer and undo dimensions");
 }
 
-if (passed.length !== 66) throw Error(`incomplete session suite: ${passed.length} of 66`);
+{
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const frame = graph.createNode("FRAME", page.id, { name: "Frame", x: 12, y: 30 });
+  const child = graph.createNode("RECTANGLE", frame.id, { x: 5, y: 8 });
+  const session = bindDocument("transfer", graph), canvas = session.attach("canvas");
+  const peer = session.attach("peer");
+  let clipboard, refuseWrite = false;
+  const provider = new BrowserTransferProvider();
+  provider.writeTransfer = async data => {
+    if (refuseWrite) throw Error("denied");
+    clipboard = data;
+  };
+  const controller = new WorkspaceTransferController({ provider });
+  const signal = new AbortController();
+  const doc = (decodeImage) => figTransferDocument({ graph, view: canvas, state: canvas.snapshot(),
+    handleStore: controller.getHandleStore("transfer"), signal: signal.signal, decodeImage });
+  const options = () => ({ doc: doc(), pageId: page.id, selectionIds: canvas.snapshot().selection });
+  const data = () => ({ types: ["text/html"], files: [], getData: () => clipboard.figmaHtml });
+  const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9xkAAAAASUVORK5CYII="), c => c.charCodeAt(0));
+  async function refused(action, expected) {
+    const before = canvas.snapshot();
+    try {
+      await action();
+    } catch (error) {
+      equal(error.message, expected);
+      equal(canvas.snapshot(), before);
+      return;
+    }
+    throw Error("transfer should have failed");
+  }
+  send(canvas, select(frame.id));
+  equal((await controller.copy(options())).copied, [frame.id, child.id]);
+  equal(canvas.snapshot().revision, 0);
+  const paste = await controller.paste({ ...options(), clipboardData: data() });
+  const [copiedFrame, copiedChild] = paste.inserted.map(node => graph.getNode(node.id));
+  equal([copiedFrame.x, copiedFrame.y, copiedChild.parentId, copiedChild.x, copiedChild.y],
+    [28, 46, copiedFrame.id, 5, 8]);
+  equal(receive(peer.snapshot(), peer.sync(0)).rows, canvas.snapshot().rows);
+  equal(canvas.snapshot().undo, "Paste");
+  send(canvas, undo);
+  equal(graph.getChildren(page.id).map(node => node.id), [frame.id]);
+  equal(await controller.copy({ ...options(), selectionIds: [] }), { bypassed: false, copied: [], undoGroupId: null });
+  refuseWrite = true;
+  await refused(() => controller.cut(options()), "denied");
+  refuseWrite = false;
+  await controller.cut(options());
+  equal(graph.getChildren(page.id), []);
+  equal(canvas.snapshot().undo, "Cut");
+  send(canvas, undo);
+  equal(graph.getChildren(frame.id).map(node => node.id), [child.id]);
+
+  const media = { name: "pixel.png", bytes: png, mimeType: "image/png" };
+  const designs = [{ name: "copy.fig" }, { name: "sketch.pen" }];
+  const dropped = await controller.drop({ ...options(), files: [media, media, ...designs] });
+  equal(dropped.deferredDocuments, designs);
+  equal(dropped.inserted.length, 1);
+  const photo = graph.getNode(dropped.inserted[0].id);
+  equal([...graph.images.get(photo.fills[0].imageHash)], [...png]);
+  send(canvas, undo);
+  equal(graph.getNode(photo.id), undefined);
+  send(canvas, redo);
+  equal([...graph.images.get(graph.getNode(photo.id).fills[0].imageHash)], [...png]);
+  send(canvas, undo);
+  await refused(() => controller.drop({ ...options(), files: [media, { ...media, bytes: new Uint8Array(1) }] }),
+    "UNSUPPORTED_FLAVOR");
+  let start, resume;
+  const started = new Promise(resolve => { start = resolve; });
+  const decoding = new Promise(resolve => { resume = resolve; });
+  const dropping = controller.drop({ ...options(), doc: doc(() => { start(); return decoding; }), files: [media],
+    signal: signal.signal });
+  const cancelled = dropping.then(() => { throw Error("late insert"); }, error => error.code);
+  await started;
+  controller.closeTab("transfer");
+  resume();
+  equal(await cancelled, "CANCELLED");
+  equal(graph.getChildren(page.id).map(node => node.id), [frame.id]);
+  const leaf = graph.createNode("RECTANGLE", page.id, { name: "Page leaf" });
+  const second = graph.createNode("SECTION", page.id, { name: "Section" });
+  const order = () => graph.getChildren(page.id).map(node => node.id);
+  await controller.copy({ ...options(), selectionIds: [leaf.id] });
+  const clipboardBeforeRejectedCut = clipboard;
+  send(canvas, select(frame.id));
+  await refused(() => controller.cut(options()), "UNSUPPORTED_FLAVOR");
+  equal(clipboard.plainText, clipboardBeforeRejectedCut.plainText);
+  equal(clipboard.figmaHtml === clipboardBeforeRejectedCut.figmaHtml, true);
+  equal(order(), [frame.id, leaf.id, second.id]);
+  send(canvas, select(frame.id, second.id));
+  await controller.cut(options());
+  equal(order(), [leaf.id]);
+  const restored = await controller.paste({ ...options(), clipboardData: data() });
+  const restoredRoots = restored.inserted.filter(node => node.parentId === page.id).map(node => node.id);
+  equal(order(), [restoredRoots[0], leaf.id, restoredRoots[1]]);
+  send(canvas, undo);
+  equal(order(), [leaf.id]);
+  const oversized = png.slice();
+  new DataView(oversized.buffer).setUint32(16, 4097);
+  graph.images.set("oversized", oversized);
+  graph.updateNode(leaf.id, { fills: [{ type: "IMAGE", imageHash: "oversized", imageScaleMode: "FILL",
+    color: { r: 0, g: 0, b: 0, a: 0 }, visible: true, opacity: 1 }] });
+  send(canvas, select(leaf.id));
+  const previousClipboard = clipboard;
+  await refused(() => controller.cut(options()), "UNSUPPORTED_FLAVOR");
+  equal(clipboard, previousClipboard);
+  equal(order(), [leaf.id]);
+  session.close();
+  passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
+}
+
+if (passed.length !== 71) throw Error(`incomplete session suite: ${passed.length} of 71`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

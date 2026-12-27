@@ -15,6 +15,7 @@ import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
+import { bindWebWorkspace, captureWebTransfer, writeWebSelection } from "./transfer.mjs";
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -2090,13 +2091,34 @@ class Workspace {
     this.drops = [];
     const hasFiles = event => event.dataTransfer?.types.includes("Files");
     const modal = () => document.querySelector("dialog[open]");
+    this.transferBinding = bindWebWorkspace({
+      target: window,
+      getActiveState: (event, action) => {
+        const tab = this.tabs.get(this.active);
+        if (!tab?.worker || tab.state.tour || this.closed || this.busy || this.textSelection?.changed || modal()) return;
+        const canvas = this.activeCanvas();
+        const file = action === "drop" || action === "dragover";
+        if (file ? !event.composedPath().includes(canvas) : root.activeElement !== canvas) return;
+        let point;
+        if (action === "drop") {
+          const pane = this.panes[this.state.activePane ?? 0];
+          const rect = canvas.getBoundingClientRect();
+          point = { x: (event.clientX - rect.left - pane.left) / pane.scale,
+            y: (event.clientY - rect.top - pane.top) / pane.scale };
+        }
+        return { doc: tab, selectionIds: this.state.selection, point };
+      },
+      controller: Object.fromEntries(["copy", "cut", "paste", "drop"].map(action =>
+        [action, options => this.canvasTransfer(action, options)])),
+      onError: error => { if (!this.closed) this.notice(error.message, true); },
+    });
     this.dragFiles = event => {
-      if (!hasFiles(event)) return;
+      if (event.defaultPrevented || !hasFiles(event)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = modal() ? "none" : "copy";
     };
     this.dropFiles = event => {
-      if (!hasFiles(event)) return;
+      if (event.defaultPrevented || !hasFiles(event)) return;
       event.preventDefault();
       if (modal()) return;
       this.drops.push(...event.dataTransfer.files);
@@ -3431,6 +3453,41 @@ class Workspace {
       throw failure;
     });
   }
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point }) {
+    const input = captureWebTransfer(clipboardData ?? dataTransfer);
+    const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
+    const contents = channel && Promise.withResolvers();
+    if (channel) {
+      try {
+        const written = writeWebSelection(contents.promise);
+        channel.port1.onmessage = async ({ data }) => {
+          contents.resolve(data);
+          let ok = false;
+          try {
+            await written;
+            ok = !tab.worker.transferAbort.signal.aborted;
+          } catch { /* The worker must not cut without a confirmed write. */ }
+          channel.port1.postMessage(ok);
+        };
+        written.catch(() => {});
+      } catch (error) {
+        channel.port1.close();
+        channel.port2.close();
+        throw error;
+      }
+    }
+    return this.run(async () => {
+      this.transferring = tab;
+      await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
+        revision: this.state.revision, pane: this.state.activePane });
+    }).finally(() => {
+      this.transferring = null;
+      if (!channel) return;
+      contents.reject(Error("No clipboard data"));
+      channel.port1.close();
+      channel.port2.close();
+    });
+  }
   stepZoom(index, out) {
     const { scale } = this.panes[index];
     // Automatic fit can be smaller than the manual zoom floor.
@@ -3884,6 +3941,11 @@ class Workspace {
       this.afterEdit ??= [name, args];
       return;
     }
+    if (this.busy && this.transferring && !this.closed) {
+      if (name === "closeTab") return this.closeTab(this.active, args.fromMenu, args.middle);
+      if (name === "resolveClose" && args.choice !== "save") return this.resolveClose(args.choice);
+      if (name === "resolveClose") this.afterEdit ??= [name, args];
+    }
     if (this.busy || this.drag || this.resizing || this.closed) return;
     if (name === "contextSelect") {
       this.activeCanvas().focus();
@@ -4180,7 +4242,12 @@ class Workspace {
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
     const pageSwitch = message.op === "previousPage" || message.op === "nextPage";
+    const signal = message.op === "transfer" ? worker.transferAbort.signal : null;
+    let cancel;
     const reply = new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
+      cancel = () => reject(signal.reason);
+      signal?.addEventListener("abort", cancel, { once: true });
       worker.onmessage = ({ data, ports }) => {
         if (data.progress) {
           if (pageSwitch && data.progress.phase === "drawing-shaders") this.host.dataset.phase = data.progress.phase;
@@ -4200,10 +4267,11 @@ class Workspace {
       };
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || message.op === "open" ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
-      else worker.postMessage(message);
+      else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
+    if (signal) return reply.finally(() => signal.removeEventListener("abort", cancel));
     return pageSwitch ? reply.finally(() => { delete this.host.dataset.phase; }) : reply;
   }
   async open(file, sourceKey, tour = false) {
@@ -4218,6 +4286,7 @@ class Workspace {
       next = this.loading = new Worker(new URL("engine/worker.js", document.baseURI), {
         type: "module",
       });
+      next.transferAbort = new AbortController();
       const filename = tour ? "Demo.fig" : file ? file.name : (++this.untitled === 1 ? "Untitled.fig" : "Untitled " + this.untitled + ".fig");
       const state = await this.ask(next, tour ? { op: "tour" } : file ? {
         op: "open",
@@ -4450,7 +4519,11 @@ class Workspace {
     };
     if (tab.missingImages) message.missingImages = tab.missingImages;
     if (intent?.kind === "formatText" && intent.layer) this.activeFormat = intent;
-    const state = await this.ask(this.worker, message);
+    const reply = await this.ask(this.worker, message);
+    if (request?.op === "transfer" && this.tabs.get(this.active) !== tab) return;
+    if (request?.op === "transfer" && reply.deferredDocuments?.length) this.drops.push(...reply.deferredDocuments);
+    const state = request?.op === "transfer" ? reply.state : reply;
+    if (!state) return;
     const preview = this.styleCommitPreview?.intent === intent ? this.styleCommitPreview : null;
     delete tab.missingImages;
     let images, decodeError;
@@ -4464,7 +4537,7 @@ class Workspace {
       images = new Map();
       decodeError = error;
     }
-    if (this.closed) {
+    if (this.closed || (request?.op === "transfer" && this.tabs.get(this.active) !== tab)) {
       for (const { bitmap } of images.values()) bitmap.close();
       return;
     }
@@ -7089,6 +7162,7 @@ class Workspace {
   }
   release(tab) {
     if (tab.picker) return;
+    tab.worker.transferAbort.abort();
     tab.worker.terminate();
     for (const { bitmap } of tab.images.values()) bitmap.close();
     tab.images.clear();
@@ -7121,6 +7195,7 @@ class Workspace {
     document.removeEventListener("contextmenu", this.retargetRecent, true);
     document.removeEventListener("pointerup", this.recentRelease, true);
     window.removeEventListener("storage", this.refreshShelf);
+    this.transferBinding.dispose();
     window.removeEventListener("dragover", this.dragFiles);
     window.removeEventListener("drop", this.dropFiles);
     window.removeEventListener("beforeunload", this.beforeUnload);
