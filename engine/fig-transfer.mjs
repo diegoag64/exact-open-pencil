@@ -1,5 +1,7 @@
 import { isEqual } from "es-toolkit/predicate";
+import { filename } from "pathe/utils";
 import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
+import { createSVGNodes, loadSVGStyles } from "@open-pencil/core/io/formats/svg";
 // The icons barrel also loads symbol fonts, which this worker does not use.
 import { createIconifyProvider } from "../node_modules/@open-pencil/core/dist/icons/provider.js";
 import { placeIcon } from "../node_modules/@open-pencil/core/dist/icons/render.js";
@@ -544,6 +546,31 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         if (parent !== page && !containers.has(parentType) &&
             !(parentType === "CANVAS" && node.type === "COMPONENT")) throw bad();
         if (parent === page) roots.push(node.id);
+        const file = node.kind === "file" && node.assets?.length === 1 && node.assets[0];
+        const svgFile = file && (file.mimeType === "image/svg+xml" || /\.svg$/i.test(node.name));
+        if (node.kind === "svg" || svgFile) {
+          if (parent !== page || (node.kind === "svg" && node.assets?.length)) throw bad();
+          const source = svgFile ? new TextDecoder().decode(handleStore.read(file.handleId)) : node.svg;
+          await loadSVGStyles();
+          ensureActive();
+          const scene = new SceneGraph();
+          scene.documentColorSpace = graph.documentColorSpace;
+          const root = createSVGNodes(scene, scene.getPages()[0].id, source, {
+            name: svgFile && node.name ? filename(node.name) : undefined,
+          });
+          if (!root) throw bad();
+          const ids = new Map([[root.id, node.id]]);
+          const add = ({ id, parentId, childIds, type, ...props }, root = false) => {
+            const placedId = root ? node.id : graph.nextNodeId(issued);
+            ids.set(id, placedId);
+            created.set(placedId, { type, parent: root ? page : ids.get(parentId),
+              props: root ? { ...props, x: node.x, y: node.y } : props });
+          };
+          add(root, true);
+          for (const { node: child } of scene.flattenTree(root.id)) add(child);
+          if (svgFile) handles.push(file.handleId);
+          continue;
+        }
         const imageHashes = new Map();
         for (const asset of node.assets ?? []) {
           const bytes = handleStore.read(asset.handleId);

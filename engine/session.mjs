@@ -42,8 +42,8 @@ import {
 import { boardEdits, boardError, boardListShorthand, editBoard, remapBoard, trackConnectorRouting } from "./boards.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
-import { createVectorController } from "./vector.mjs";
-import { sampleMotion } from "./motion.mjs";
+import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
+import { sampleMotion, sampleSlideBuild } from "./motion.mjs";
 import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
@@ -709,6 +709,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
     if (editableLabel(node, page, graph)) return true;
+    if (["GROUP", "VECTOR", "TEXT"].includes(node.type) && !node.isMask && vectorArtworkParent(page, node)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
@@ -805,9 +806,20 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return state;
   }
 
-  function vectorTarget(page, id) {
+  function vectorArtworkParent(page, node, forEdit = false) {
+    const seen = new Set([node.id]);
+    for (let parent = graph.getNode(node.parentId); parent && !seen.has(parent.id); parent = graph.getNode(parent.parentId)) {
+      if ((forEdit && parent.locked) || !vectorArtworkChildren(graph, parent)) return false;
+      if (parent.parentId === page) return true;
+      seen.add(parent.id);
+    }
+    return false;
+  }
+
+  function vectorTarget(page, id, nested = true) {
     const node = graph.getNode(id);
-    return node?.parentId === page && !node.locked && !node.internalOnly && !node.isMask;
+    return node && !node.locked && !node.internalOnly && !node.isMask &&
+      (node.parentId === page || (nested && node.type === "VECTOR" && vectorArtworkParent(page, node, true)));
   }
 
   function guideOwner(page, id) {
@@ -846,7 +858,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
         !Array.from(ids).every(key)) return "invalid";
-    return ids.every(id => vectorTarget(page, id)) ? null : "unknown-layer";
+    return ids.every(id => vectorTarget(page, id, op !== "boolean" && op !== "flatten")) ? null : "unknown-layer";
   }
 
   // Validate the whole batch before touching history. Batches group absolute
@@ -1901,16 +1913,20 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (specWork) return refuse("spec-busy");
         return { ...header(), slides: presentationSlides(graph, view.page, { timeline: motionTimeline }) };
       },
-      samplePresentation(slideIndex, time) {
+      samplePresentation(slideIndex, time, buildClock) {
         if (!active()) return refuse("detached");
         if (specWork) return refuse("spec-busy");
         if (!Number.isFinite(slideIndex)) return refuse("invalid");
         const slides = presentationSlides(graph, view.page, { timeline: motionTimeline });
         if (!slides.length) return refuse("no-slides");
         const index = Math.min(Math.max(0, Math.trunc(slideIndex)), slides.length - 1);
-        const result = sampleMotion(graph, view.page, slides[index].id, time, resizesText);
+        const { id } = slides[index];
+        const build = buildClock === undefined ? undefined : sampleSlideBuild(graph, id, buildClock);
+        if (build?.reason) return refuse(build.reason);
+        const result = sampleMotion(graph, view.page, id, time, resizesText);
         return result.reason ? refuse(result.reason) : {
           ...header(), slideIndex: index, slideNumber: index + 1, slideCount: slides.length, ...result,
+          ...(build && { build }),
         };
       },
       exportDesignTokens() {

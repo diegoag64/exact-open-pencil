@@ -1,5 +1,6 @@
 """Run the same session suite against pinned packages in Bun and Chromium."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -8,9 +9,13 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
-from run import ROOT, SOURCE, WORK, LEDGER, runtime
+from run import ROOT, SOURCE, WORK, LEDGER, check_asset, runtime
 
 bun = runtime()
+fixtures = json.loads((ROOT / "tools/archive/fixtures.json").read_text())
+for name in ("gold-preview", "variable-override-precedence"):
+    path = f"tests/fixtures/{name}.fig"
+    check_asset(SOURCE / path, fixtures[path])
 with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     work = Path(tmp)
     digest = hashlib.sha256()
@@ -32,7 +37,7 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
             (scoped / path.name).symlink_to(path)
     (scoped / "comark").symlink_to(SOURCE / "packages/comark")
     subprocess.run([bun, "tools/session/suite.mjs"], cwd=work, check=True)
-    subprocess.run([bun, "tools/session/variables.mjs"], cwd=work, check=True,
+    subprocess.run([bun, "tools/session/variables.mjs"], cwd=work, check=True, timeout=120,
                    env=dict(os.environ, FIXTURES=str(SOURCE / "tests/fixtures")))
     shutil.copy(SOURCE / "packages/taffy/dist/taffy.wasm", work)
     subprocess.run([work / "node_modules/.bin/esbuild", "tools/session/suite.mjs", "engine/worker.mjs",
