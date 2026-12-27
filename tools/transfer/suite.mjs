@@ -865,15 +865,19 @@ if (process.platform === "darwin") {
     const provider = new MacOSTransferProvider({ pasteboard });
     const { figmaHtml } = await sourceSelection();
     const plainText = "Instance with photo 日本語";
-    const types = ["public.html", "public.png", "public.utf8-plain-text"];
+    const types = ["public.html", "public.png", "public.utf8-plain-text", "public.svg-image"];
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="20" height="10"/></svg>';
     const folder = await mkdtemp(".transfer-files-");
     try {
-      await pasteboard.write({ [types[0]]: bytes(figmaHtml), [types[1]]: png, [types[2]]: bytes(plainText) });
+      await pasteboard.write({
+        [types[0]]: bytes(figmaHtml), [types[1]]: png, [types[2]]: bytes(plainText), [types[3]]: bytes(svg),
+      });
       const stored = await pasteboard.readTypes();
       assert.ok(types.every(type => stored.types.includes(type)));
       const offers = await provider.readFlavors();
       assert.deepEqual((await provider.readFlavor("image", { offers })).bytes, png);
       assert.equal(await provider.readFlavor("text", { offers }), plainText);
+      assert.equal(await provider.readFlavor("svg", { offers }), svg);
       const digest = await verifyDocumentPaste(provider);
       await provider.writeTransfer({ plainText });
       await assert.rejects(provider.readFlavor("image", { offers }), error("PASTEBOARD_CHANGED"));
@@ -887,7 +891,7 @@ if (process.platform === "darwin") {
       await pasteboard.write({ "public.png": png });
       const bounded = new MacOSTransferProvider({ pasteboard, maxBytes: 1 });
       await refused(new TransferSession({ provider: bounded }), document(), "PAYLOAD_TOO_LARGE");
-      console.log("NSPasteboard proof: HTML + PNG + text; nested coordinates 12,30 / 5,8 / 2,3; SHA-256 " +
+      console.log("NSPasteboard proof: HTML + PNG + text + SVG; nested coordinates 12,30 / 5,8 / 2,3; SHA-256 " +
         digest + "; one-step undo; text fallback; file URL");
     } finally {
       await rm(folder, { recursive: true });

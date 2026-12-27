@@ -1,4 +1,4 @@
-"""Exercise LLP 0208 Step 1 vector and path editing in a disposable checkout."""
+"""Exercise LLP 0208 vector editing and FIG/SVG exchange in a disposable checkout."""
 from pathlib import Path
 import shutil
 import subprocess

@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
-from run import ROOT, WORK
+from run import ROOT, SOURCE, WORK, check_revision, pinned_bun
 
 args = sys.argv[1:]
 if args not in ([], ["--negative-control"]):
@@ -18,4 +18,11 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     for folder in ("engine", "tools/transfer"):
         shutil.copytree(ROOT / folder, work / folder)
     result = subprocess.run(["node", "tools/transfer/suite.mjs", *args], cwd=work)
+    if result.returncode == 0 and not args:
+        if (SOURCE / "packages/core/dist/clipboard.js").is_file():
+            check_revision()
+            (work / "node_modules").symlink_to(SOURCE / "node_modules")
+            result = subprocess.run([pinned_bun(), "tools/transfer/kiwi.mjs"], cwd=work)
+        else:
+            print("SKIP pinned OpenPencil Kiwi exchange (run tools/parity/run.py prepare)", flush=True)
 sys.exit(result.returncode)
