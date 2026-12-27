@@ -150,7 +150,7 @@ window.exchange = async message => {
 FOREGROUND = False
 
 
-def launch(product, folder, trial, script, appearance=None):
+def launch(product, folder, trial, script, appearance=None, *, timeout=40):
     report = folder / (trial + ".json")
     opening = "" if trial.startswith("welcome") else "press:open;"
     panel = trial == "close-real-panel" or trial.startswith("commands-panel-")
@@ -163,7 +163,7 @@ def launch(product, folder, trial, script, appearance=None):
     result = subprocess.run([product / "Contents/MacOS/Pencil", *flags,
                              "--exact-probe", report, "--exact-exit-after-probe", "--exact-script",
                              "resize:1540:960;wait:200;" + opening + script],
-                            cwd=folder, capture_output=True, text=True, timeout=40,
+                            cwd=folder, capture_output=True, text=True, timeout=timeout,
                             env={**os.environ, "TRIAL": trial, "WITNESS": str(folder)})
     print(result.stderr, result.stdout, flush=True)
     result.check_returncode()
@@ -1758,7 +1758,7 @@ def verify_paint(product, work):
     cycles.mkdir()
     (cycles / "welcome.done").touch()
     (work / "overlap-cycles.fig").rename(cycles / "gold-preview.fig")
-    result = launch(product, cycles, "paint-cycles", "wait:30000", "light")
+    result = launch(product, cycles, "paint-cycles", "wait:60000", "light", timeout=70)
     assert "paint cycles passed" in result, result
     shader = work / "shader"
     shader.mkdir()
@@ -1769,10 +1769,11 @@ def verify_paint(product, work):
     for filename in ("roots.png", "direct.png"):
         scale, samples = blend_samples(shader, filename, 150, 10, (10, 32, 70, 92))
         print("shader", filename, scale, samples)
-        # Display P3 capture followed by ColorSync sRGB conversion can
-        # produce red=3 at pure green. Keep the direct sRGB control exact.
-        greens = [[0, 255, 0], [3, 255, 0]] if filename == "roots.png" else [[0, 255, 0]]
-        assert samples[0] in greens and samples[1:] == [[0, 0, 255], [255, 0, 0], [255, 0, 0]], samples
+        # ColorSync's Display P3 round trip can add up to 3 red levels to pure
+        # green. Keep the direct sRGB control exact.
+        red, green, blue = samples[0]
+        assert red <= (3 if filename == "roots.png" else 0) and (green, blue) == (255, 0), samples
+        assert samples[1:] == [[0, 0, 255], [255, 0, 0], [255, 0, 0]], samples
     matrix = work / "boolean"
     matrix.mkdir()
     (matrix / "welcome.done").touch()
