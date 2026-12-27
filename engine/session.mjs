@@ -203,7 +203,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -887,6 +887,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       }
       case "move":
         return moveError(page, id) ?? (finite(x, y) ? null : "invalid");
+      case "duplicate": {
+        const node = graph.getNode(id);
+        if (!node?.parentId || node.type === "CANVAS" || graph.pageOf(id) !== page) return "unknown-layer";
+        if (graph.closest(id, layer => layer.id !== page && layer.locked)) return "locked";
+        if (!node.visible || node.internalOnly || node.isMask || !selectable(page, id) ||
+            !plainFrameAncestry(graph, node.parentId, page)) return "unknown-layer";
+        return finite(x, y) ? null : "invalid";
+      }
       case "resize": {
         const node = graph.getNode(id), { width, height } = intent;
         if (node?.parentId === page && node.locked) return "locked";
@@ -1465,6 +1473,17 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "resize":
         editor.updateNodeWithUndo(id, { x, y, width: intent.width, height: intent.height }, "Resize");
         break;
+      case "duplicate": {
+        const node = graph.getNode(id), { parentId } = node;
+        editor.recordEdit({ label: "Duplicate", selection: "restore" }, () => {
+          const copy = editor.duplicateNode(node, parentId, { x, y });
+          if (copy) {
+            created = copy.id;
+            editor.select([created]);
+          }
+        });
+        break;
+      }
       case "reparent": {
         const siblings = graph.getNode(intent.parentId).childIds;
         const without = siblings.filter(cid => cid !== id);
@@ -1840,7 +1859,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
         : { ...target, nodeIds: target.nodeIds.map(id => ids.get(id) ?? id) } };
     }
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move", "resize", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
+    if (["delete", "opacity", "duplicate", "move", "resize", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "create" && Object.hasOwn(intent, "parentId"))
