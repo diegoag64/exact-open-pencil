@@ -7739,6 +7739,22 @@ class Workspace {
     const pad = guide ? 0 : LAYER_HIT_PAD / pane.scale;
     const hits = r => {
       if (r.hidden || (!includeLocked && r.locked)) return false;
+      if (r.connector) {
+        const { path, weight } = r.connector;
+        if (!path) return false;
+        const reach = weight / 2 + 4 + pad;
+        if (x < r.x - reach || x > r.x + r.width + reach ||
+            y < r.y - reach || y > r.y + r.height + reach) return false;
+        const ctx = pane.canvas.getContext("2d");
+        ctx.save();
+        ctx.resetTransform();
+        ctx.lineWidth = 2 * reach;
+        ctx.lineCap = "round";
+        ctx.setLineDash([]);
+        const hit = ctx.isPointInStroke(new Path2D(path), x, y);
+        ctx.restore();
+        return hit;
+      }
       if (!r.outline) {
         const dx = x - r.x, dy = y - r.y;
         if (r.frame && r.axes) {

@@ -22,6 +22,7 @@ import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
+import { connectorSublayers } from "@open-pencil/scene-graph/connectors";
 import { createStillPaint, paintShows, patternSourceIds, stillFramePixels } from "@open-pencil/scene-graph/paints";
 import { OPEN_PENCIL_PLUGIN_DATA, readPluginData, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints, shaderEffectChain, shaderEffectImages, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
@@ -759,12 +760,24 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       continue;
     }
     if (generatedLeaves.has(n.type)) {
-      row.boxHit = true;
       if (n.type === "SPEC") row.spec = true;
       if (n.type === "CONNECTOR") {
         row.connector = { start: n.connectorStart, end: n.connectorEnd };
+        const line = connectorSublayers(graph, n)?.line;
+        const network = line?.vectorNetwork;
+        if (network) {
+          const [a, c, tx, b, d, ty] = getWorldMatrix(line, graph);
+          const point = (x, y) => `${a * x + c * y + tx} ${b * x + d * y + ty}`;
+          row.connector.path = network.segments.map(({ start, end, tangentStart, tangentEnd }) => {
+            const from = network.vertices[start], to = network.vertices[end];
+            return `M${point(from.x, from.y)}C${point(from.x + tangentStart.x, from.y + tangentStart.y)} ` +
+              `${point(to.x + tangentEnd.x, to.y + tangentEnd.y)} ${point(to.x, to.y)}`;
+          }).join("");
+          row.connector.weight = line.strokes[0]?.weight ?? line.strokeWeight;
+        }
         continue;
       }
+      row.boxHit = true;
       row.hoverOutline = { ...outlineShape(n), fills: [], strokes: [] };
       continue;
     }

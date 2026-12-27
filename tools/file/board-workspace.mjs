@@ -185,6 +185,20 @@ try {
   assert.ok(board.rows.some(row => row.type === "CONNECTOR" && row.connector.start.nodeId));
   assert.ok(board.rows.some(row => row.type === "TEXT" && row.name === "Board item"));
   if (process.env.BOARD_SCREENSHOT) await page.screenshot({ path: process.env.BOARD_SCREENSHOT });
+  const sticky = board.rows.find(row => row.type === "STICKY");
+  const center = { x: sticky.x + sticky.width / 2, y: sticky.y + sticky.height / 2 };
+  await page.evaluate(({ x, y }) => workspace.apply({
+    kind: "connectorCreate", lineType: "STRAIGHT",
+    start: { position: { x: x - 60, y: y - 60 } },
+    end: { position: { x: x + 60, y: y + 60 } },
+  }), center);
+  const diagonal = (await select()).id;
+  await canvas.click({ position: await position({ ...center, width: 0, height: 0 }) });
+  await idle();
+  assert.equal((await select()).id, diagonal);
+  await canvas.click({ position: await position({ x: center.x - 40, y: center.y + 40, width: 0, height: 0 }) });
+  await idle();
+  assert.equal((await select()).id, sticky.id);
   assert.deepEqual(errors, []);
   console.log("Board R/S/X/Shift+S draw board nodes; connector bindings survive move, delete/undo and JAM reopen; typing - Space starts a list");
 } finally {
