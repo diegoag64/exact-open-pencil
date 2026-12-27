@@ -6274,13 +6274,20 @@ class Workspace {
     error.hidden = false;
   }
   async joinRoom(roomId) {
-    const existing = [...this.tabs].find(([, tab]) => tab.room?.id === roomId);
-    const id = existing?.[0] ?? await this.open();
-    if (!id || this.closed) return;
-    if (existing) this.activate(id);
-    else await this.attachRoom(id, roomId, false);
-    if (this.active === id && !this.find("#room-share").matches(":popover-open"))
-      this.find("#room-share").showPopover({ source: this.find(".room-share") });
+    if (this.busy || this.drag || this.resizing || this.closed) throw Error("Workspace is busy");
+    let failure;
+    await this.run(async () => {
+      try {
+        const existing = [...this.tabs].find(([, tab]) => tab.room?.id === roomId);
+        const id = existing?.[0] ?? await this.open();
+        if (!id || this.closed) return;
+        if (existing) this.activate(id);
+        else await this.attachRoom(id, roomId, false);
+        if (this.active === id && !this.find("#room-share").matches(":popover-open"))
+          this.find("#room-share").showPopover({ source: this.find(".room-share") });
+      } catch (error) { failure = error; }
+    }, false, true, true);
+    if (failure) throw failure;
   }
   async attachRoom(id, roomId, seed) {
     const tab = this.tabs.get(id);

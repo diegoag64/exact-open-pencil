@@ -85,6 +85,32 @@ try {
   await hostPanel.getByText("Guest witness", { exact: true }).waitFor();
   await guestPanel.getByText("Host", { exact: true }).waitFor();
   await Promise.all([hostPanel, guestPanel].map(panel => panel.getByText("1 peer", { exact: true }).waitFor()));
+  const roomTab = await guest.evaluate(original => {
+    const roomTab = workspace.active;
+    workspace.command("activate", { key: original });
+    const ask = workspace.ask;
+    const writing = new Promise(resolve => { window.finishSave = resolve; });
+    workspace.ask = async function (worker, message) {
+      if (message.op === "save") {
+        await writing;
+        workspace.ask = ask;
+      }
+      return ask.call(this, worker, message);
+    };
+    workspace.command("saveCopy");
+    return roomTab;
+  }, original);
+  await button(guest, "Join").click();
+  await join.getByRole("textbox", { name: "Room link or ID" }).fill(link);
+  await join.getByRole("button", { name: "Join room" }).click();
+  await join.getByRole("alert").waitFor();
+  assert.equal(await guest.evaluate(() => workspace.active), original, "Join must not switch tabs during Save Copy");
+  await guest.evaluate(() => window.finishSave());
+  await guest.waitForFunction(() => !workspace.busy);
+  await join.getByRole("button", { name: "Join room" }).click();
+  await guestPanel.getByText("Host", { exact: true }).waitFor();
+  assert.equal(await guest.evaluate(() => workspace.active), roomTab);
+  await waitX(guest, 20);
   await host.locator("section:visible canvas[tabindex]").first().hover({ position: { x: 50, y: 80 } });
   await guest.waitForFunction(() => workspace.tabs.get(workspace.active).room.peers.some(peer => peer.presence.cursor));
   await guestPanel.getByRole("button", { name: "Follow Host" }).click();
