@@ -105,7 +105,7 @@ export async function verifyCancellation(negativeControl) {
   const spare = () => view.applySpec(view.request({ kind: "specSetMarkdown" }));
   let during;
   await watching(["svg"], () => { during ??= spare(); controller.abort(); },
-    () => assert.rejects(view.exportCurrent(undefined, { signal: signalled(controller.signal) }), aborted));
+    () => assert.rejects(view.exportCurrent(undefined, undefined, { signal: signalled(controller.signal) }), aborted));
   assert.equal((await during).reason, "spec-busy", "the export must hold the document while it runs");
   assert.notEqual((await spare()).reason, "spec-busy", "a cancelled export must release the document");
   const after = view.snapshot();
