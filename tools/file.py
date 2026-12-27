@@ -419,8 +419,9 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
                             "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
-    if authoring and (os.environ.get("PENCIL_REPEATED_NUDGE") == "1" or
-                      all(os.environ.get(scope) != "1" for scope in ("PENCIL_ALT_DUPLICATE", "PENCIL_SHIFT_RESIZE"))):
+    section_only = os.environ.get("PENCIL_SECTION_COLLAPSE") == "1"
+    if authoring and not section_only and (os.environ.get("PENCIL_REPEATED_NUDGE") == "1" or
+                                          all(os.environ.get(scope) != "1" for scope in ("PENCIL_ALT_DUPLICATE", "PENCIL_SHIFT_RESIZE"))):
         subprocess.run([bun, "-e", """
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { figFormat } from "@open-pencil/core/io";
@@ -433,6 +434,25 @@ for (const [name, x, locked] of [["Nudge", 160, false], ["Locked", 380, true]]) 
 }
 await Bun.write(process.env.NUDGE_FIXTURE, (await figFormat.writeDocument(graph)).data);
 """], cwd=SOURCE, check=True, env={**os.environ, "NUDGE_FIXTURE": str(capture / "nudge.fig")})
+    if authoring and (section_only or all(os.environ.get(scope) != "1" for scope in
+                                         ("PENCIL_REPEATED_NUDGE", "PENCIL_ALT_DUPLICATE", "PENCIL_SHIFT_RESIZE"))):
+        subprocess.run([bun, "-e", """
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { figFormat } from "@open-pencil/core/io";
+const graph = new SceneGraph(), page = graph.getPages()[0].id;
+const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
+const add = (type, parent, name, x, y, width, height, fills) => graph.createNode(type, parent,
+  { name, x, y, width, height, fills }).id;
+const section = add("SECTION", page, "Populated Section", 100, 100, 260, 180, fill(0.86, 0.91, 0.96));
+add("FRAME", section, "Blue Frame", 20, 25, 90, 70, fill(0.13, 0.38, 0.8));
+const frame = add("FRAME", section, "Green Frame", 130, 40, 90, 90, fill(0.17, 0.66, 0.44));
+add("RECTANGLE", frame, "Inset", 20, 20, 30, 30, fill(0.98, 0.77, 0.31));
+add("SECTION", page, "Empty Section", 400, 100, 130, 130, fill(0.9, 0.9, 0.92));
+const target = add("FRAME", page, "Drop Target", 400, 265, 130, 100, fill(0.87, 0.91, 0.94));
+add("RECTANGLE", target, "Existing Child", 15, 20, 30, 30, fill(0.4, 0.45, 0.67));
+add("RECTANGLE", page, "Drop Candidate", 470, 285, 40, 38, fill(0.78, 0.28, 0.57));
+await Bun.write(process.env.SECTION_FIXTURE, (await figFormat.writeDocument(graph)).data);
+"""], cwd=SOURCE, check=True, env={**os.environ, "SECTION_FIXTURE": str(capture / "section.fig")})
     mode = ("--paint-settle-frame" if settle_frame else "--paint-hidden-effects" if hidden_effects
             else "--paint-split-effects" if split_effects
             else "--paint-effect-undo" if effect_undo

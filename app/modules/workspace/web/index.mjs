@@ -465,13 +465,14 @@ function layerRows(row) {
   return [row, ...children.flatMap(layerRows)];
 }
 
-function layerTree(rows, pageId) {
+function layerTree(rows, pageId, collapsed) {
   const items = [];
   const walk = (list, parentId, depth) => {
     list.forEach((row, index) => {
-      items.push({ row, parentId, index, depth });
       const children = row.parts ?? row.contents;
-      if (children?.length) walk(children, row.id, depth + 1);
+      const hasChildren = !!children?.length, closed = collapsed.has(row.id);
+      items.push({ row, parentId, index, depth, hasChildren, collapsed: closed });
+      if (hasChildren && !closed) walk(children, row.id, depth + 1);
     });
   };
   walk(rows, pageId, 0);
@@ -1426,17 +1427,17 @@ class Workspace {
         if (!commit) return;
         this.suppressLayerClick = true;
         setTimeout(() => { this.suppressLayerClick = false; }, 0);
-        const tree = layerTree(this.state.rows, this.state.page);
+        const tree = layerTree(this.state.rows, this.state.page, this.tabs.get(this.active).collapsedLayers);
         const sourceItem = tree.find(item => item.row.id === id);
         const targetItem = tree.find(item => item.row.id === target);
-        if (!targetItem) return;
+        if (!sourceItem || !targetItem) return;
         let parentId, index;
         if (mode === "into") {
           parentId = targetItem.row.id;
           index = 0;
         } else {
           parentId = targetItem.parentId;
-          const same = sourceItem && sourceItem.parentId === parentId && sourceItem.index < targetItem.index;
+          const same = sourceItem.parentId === parentId && sourceItem.index < targetItem.index;
           index = mode === "before" ? (same ? targetItem.index - 1 : targetItem.index) : (same ? targetItem.index : targetItem.index + 1);
         }
         this.apply({ kind: "reparent", id, parentId, index });
@@ -3904,7 +3905,7 @@ class Workspace {
     // Layer rows are uniform. Measure from the first row because the panel
     // also scrolls the page title, zoom control and section heading.
     const panel = this.state && this.find("#layer-panel");
-    const first = panel?.querySelector(".layers button");
+    const first = panel?.querySelector(".layers button[data-layer]");
     const before = first?.getBoundingClientRect();
     const position = before?.height ? (panel.getBoundingClientRect().top - before.top) / before.height : -1;
     this.keepDrawing(() => {
@@ -4848,6 +4849,8 @@ class Workspace {
       }
       this.releaseStylePreview(false);
     }
+    if (intent?.kind === "reparent" && state.revision !== this.state.revision)
+      tab.collapsedLayers?.delete(intent.parentId);
     this.update(state);
     if (decodeError) throw decodeError;
   }
@@ -4978,9 +4981,11 @@ class Workspace {
   }
   update(state) {
     if (this.closed) return;
+    const selectionChanged = this.state?.incarnation !== state.incarnation ||
+      this.state?.selection.length !== state.selection.length ||
+      state.selection.some((id, i) => id !== this.state.selection[i]);
     if (this.state?.page !== state.page || this.state?.visit !== state.visit ||
-        this.state?.activePane !== state.activePane || this.state?.selection.length !== state.selection.length ||
-        state.selection.some((id, i) => id !== this.state.selection[i])) this.clearNudge();
+        this.state?.activePane !== state.activePane || selectionChanged) this.clearNudge();
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane)) this.cancelMove();
     const resize = this.drag?.resizeDraft;
@@ -5020,39 +5025,82 @@ class Workspace {
     this.find(".inspector").setAttribute("aria-labelledby", "design-heading");
     this.find("#page").textContent = pageName;
     this.layoutPanes();
+    this.renderLayers(selectionChanged);
+    if (!this.navigating) this.showRevision();
+    this.inspect();
+    this.paint();
+  }
+  renderLayers(revealSelection = false) {
+    const { rows, page, selection } = this.state;
     const layers = this.find(".layers");
-    const focused = layers.querySelector("button:focus")?.dataset.layer;
-    const tree = layerTree(rows, state.page);
+    const collapsed = this.tabs.get(this.active).collapsedLayers ??= new Set();
+    if (revealSelection && selection.length && collapsed.size) {
+      const reveal = row => {
+        const children = row.parts ?? row.contents ?? [];
+        let selectedBelow = false;
+        for (const child of children) if (reveal(child)) selectedBelow = true;
+        if (selectedBelow) collapsed.delete(row.id);
+        return selectedBelow || selection.includes(row.id);
+      };
+      rows.forEach(reveal);
+    }
+    const tree = layerTree(rows, page, collapsed);
+    const focused = layers.querySelector("button:focus");
+    const focusedId = focused?.parentElement.firstElementChild.dataset.layer;
+    const focusedDisclosure = focused?.classList.contains("layer-disclosure");
     // A blur can commit and redraw between pointerdown and click on
     // another layer. Keep its button mounted when the order is unchanged.
     if (tree.length !== layers.children.length ||
-        tree.some(({ row }, i) => layers.children[i].dataset.layer !== row.id)) {
+        tree.some(({ row }, i) => layers.children[i].firstElementChild.dataset.layer !== row.id)) {
       layers.replaceChildren(...tree.map(({ row: { id } }) => {
-        const button = document.createElement("button");
+        const entry = document.createElement("div"), button = document.createElement("button");
+        entry.className = "layer-row";
+        button.type = "button";
         button.dataset.layer = id;
         button.onclick = () => {
           if (this.suppressLayerClick) return;
           if (this.editing) this.pendingEdits.push({ selection: [id] });
           else this.apply({ kind: "select", ids: [id] });
         };
-        return button;
+        entry.append(button);
+        return entry;
       }));
-      if (focused) ([...layers.children].find(button => button.dataset.layer === focused) || this.activeCanvas()).focus();
     }
-    tree.forEach(({ row, parentId, index, depth }, i) => {
-      const button = layers.children[i];
+    tree.forEach(({ row, parentId, index, depth, hasChildren, collapsed: closed }, i) => {
+      const entry = layers.children[i], button = entry.firstElementChild;
       button.classList.toggle("frame", !!row.frame);
       button.dataset.parent = parentId;
       button.dataset.index = String(index);
       button.dataset.depth = String(depth);
-      if (depth > 0) button.style.setProperty("--depth", String(depth));
-      else button.style.removeProperty("--depth");
+      if (depth > 0) entry.style.setProperty("--depth", String(depth));
+      else entry.style.removeProperty("--depth");
       if (button.textContent !== row.name) button.textContent = row.name;
       button.setAttribute("aria-pressed", selection.includes(row.id));
+      let disclosure = button.nextElementSibling;
+      if (hasChildren) {
+        if (!disclosure) {
+          disclosure = document.createElement("button");
+          disclosure.type = "button";
+          disclosure.className = "layer-disclosure";
+          disclosure.onclick = () => {
+            disclosure.focus({ preventScroll: true });
+            const current = this.tabs.get(this.active).collapsedLayers;
+            if (!current.delete(row.id)) current.add(row.id);
+            this.renderLayers();
+          };
+          entry.append(disclosure);
+        }
+        disclosure.setAttribute("aria-label", row.name);
+        disclosure.setAttribute("aria-expanded", String(!closed));
+      } else {
+        disclosure?.remove();
+      }
     });
-    if (!this.navigating) this.showRevision();
-    this.inspect();
-    this.paint();
+    if (focused && !focused.isConnected) {
+      const entry = layers.children[tree.findIndex(({ row }) => row.id === focusedId)];
+      const button = entry?.firstElementChild;
+      (focusedDisclosure && button?.nextElementSibling || button || this.activeCanvas()).focus({ preventScroll: true });
+    }
   }
   // Path lettering has a separate input target without a typography inspector.
   labelTarget() {
