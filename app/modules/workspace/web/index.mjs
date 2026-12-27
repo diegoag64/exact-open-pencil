@@ -3290,6 +3290,7 @@ class Workspace {
       if (mapPane?.overview) delete mapPane.overview.grab;
       if (this.drag.pan || this.drag.guideAxis || this.drag.resizeDraft || this.drag.canvasSpacing) canvas.style.cursor = "";
       this.drag.canvasSpacing?.preview?.raster?.bitmap.close();
+      this.drag.nestedMove?.preview?.raster?.bitmap.close();
       this.drag.zoomTool?.cancel();
       this.drag = null;
       if (pointer !== undefined && capture.hasPointerCapture(pointer)) capture.releasePointerCapture(pointer);
@@ -9030,7 +9031,10 @@ class Workspace {
     const style = this.styleDraft?.ready ? this.styleDraft : this.styleCommitPreview;
     const spacingEditor = this.canvasSpacingEditor?.canvas === canvas && this.canvasSpacingEditor;
     const canvasSpacing = spacingEditor || (this.drag?.canvas === canvas && this.drag.canvasSpacing);
-    const draft = canvasSpacing?.preview ?? (style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
+    const nestedMove = this.drag?.canvas === canvas && this.drag.nestedMove;
+    const moveDraft = nestedMove?.revision === this.state.revision && nestedMove.visit === this.state.visit &&
+      nestedMove.page === page.page ? nestedMove.preview : null;
+    const draft = moveDraft ?? canvasSpacing?.preview ?? (style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
       style.label === this.textSelection && canvas === this.activeCanvas()
       ? style : this.textSelection?.canvas === canvas ? this.textSelection : null);
     let outlines = [];
@@ -10845,6 +10849,41 @@ class Workspace {
       draft.distance = Math.hypot(vx, vy);
       draft.insertion = flowPlacement(parent, row, dx, dy, (e.offsetX - left) / scale, (e.offsetY - top) / scale);
     };
+    const moveIntent = ({ id, x, y, group, dx, dy, moveOrigin, pageDelta }, duplicate) =>
+      group || pageDelta ? { kind: "translateSelection", ids: group ? [...group] : [id], dx, dy }
+        : { kind: duplicate ? "duplicate" : "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
+    const previewNestedMove = async (drag, draft) => {
+      const live = () => this.drag === drag && drag.nestedMove === draft && this.worker === draft.worker &&
+        this.state.revision === draft.revision && this.state.visit === draft.visit && this.state.page === draft.page;
+      if (draft.painting) return;
+      draft.painting = true;
+      try {
+        while (live() && draft.sampled !== draft.next) {
+          const intent = draft.sampled = draft.next;
+          if (!intent) continue;
+          const { revision, visit, worker } = draft;
+          try {
+            const result = await this.ask(worker, { op: "draftNestedMove", revision, visit, intent });
+            if (!live() || intent !== draft.next) continue;
+            const images = await this.decode(result);
+            if (!live() || intent !== draft.next) {
+              for (const { bitmap } of images.values()) bitmap.close();
+              continue;
+            }
+            const id = result.images[0]?.id ?? result.clearedImages[0];
+            draft.preview?.raster?.bitmap.close();
+            draft.preview = { id, ready: true, raster: images.get(id) };
+          } catch {
+            if (!live() || intent !== draft.next) continue;
+            draft.preview?.raster?.bitmap.close();
+            draft.preview = null;
+          }
+          this.paintPane(pane, index);
+        }
+      } finally {
+        draft.painting = false;
+      }
+    };
     const updateMove = (drag, { clientX, clientY, altKey, shiftKey, ctrlKey }) => {
       drag.duplicate = drag.canDuplicate && altKey;
       const row = drag.origin;
@@ -10866,10 +10905,25 @@ class Workspace {
         if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
         else dx = 0;
       }
+      const changed = drag.dx !== dx || drag.dy !== dy;
       drag.dx = dx;
       drag.dy = dy;
       drag.x = row.x + dx;
       drag.y = row.y + dy;
+      if (this.busy || !(drag.snapParent || row.moveOrigin)) return;
+      const { page: pageId, revision, visit } = this.state;
+      let draft = drag.nestedMove;
+      if (!draft || draft.revision !== revision || draft.visit !== visit || draft.page !== pageId) {
+        draft?.preview?.raster?.bitmap.close();
+        draft = drag.nestedMove = { page: pageId, revision, visit, worker: this.worker };
+      } else if (!changed) return;
+      if (dx || dy) draft.next = moveIntent(drag, false);
+      else {
+        draft.next = null;
+        draft.preview?.raster?.bitmap.close();
+        draft.preview = null;
+      }
+      void previewNestedMove(drag, draft);
     };
     c.onpointermove = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
@@ -11143,8 +11197,10 @@ class Workspace {
       if (this.drag.movePoint && this.drag.duplicate !== e.altKey) {
         updateMove(this.drag, { ...this.drag.movePoint, altKey: e.altKey, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey });
       }
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate, position, pageDelta } = this.drag;
+      const drag = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate, position } = drag;
       const duplicate = canDuplicate && e.altKey;
+      drag.nestedMove?.preview?.raster?.bitmap.close();
       this.drag = null;
       if (removeOnClick && !dragStarted) {
         if (this.busy) this.pendingEdits.push({ selection: removeOnClick });
@@ -11173,8 +11229,7 @@ class Workspace {
       }
       if (dragStarted) {
         if (duplicate && !dx && !dy) return this.paint();
-        const move = group || pageDelta ? { kind: "translateSelection", ids: group ? [...group] : [id], dx, dy }
-          : { kind: duplicate ? "duplicate" : "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
+        const move = moveIntent(drag, duplicate);
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
