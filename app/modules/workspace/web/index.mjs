@@ -5454,12 +5454,12 @@ class Workspace {
     message.fontList = worker.fontList;
     const pageSwitch = message.op === "previousPage" || message.op === "nextPage";
     // Closing the tab terminates its worker, which then never replies.
-    const signal = message.op === "transfer" || message.op === "export" ? worker.transferAbort.signal : null;
+    const { signal } = worker.transferAbort;
     let cancel;
     const reply = new Promise((resolve, reject) => {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       cancel = () => reject(signal.reason);
-      signal?.addEventListener("abort", cancel, { once: true });
+      signal.addEventListener("abort", cancel, { once: true });
       worker.onmessage = ({ data, ports }) => {
         if (data.automationConsent || data.automationConsentCancelled || data.automationChanged || data.automationClosed) return;
         if (data.progress) {
@@ -5485,8 +5485,8 @@ class Workspace {
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
-    if (signal) return reply.finally(() => signal.removeEventListener("abort", cancel));
-    return pageSwitch ? reply.finally(() => { delete this.host.dataset.phase; }) : reply;
+    const settled = reply.finally(() => signal.removeEventListener("abort", cancel));
+    return pageSwitch ? settled.finally(() => { delete this.host.dataset.phase; }) : settled;
   }
   async open(file, sourceKey, tour = false, documentKind = "design") {
     if (file && !workspaceFile.test(file.name))

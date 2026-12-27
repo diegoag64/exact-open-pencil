@@ -381,7 +381,12 @@ try {
   }
   console.log("PASS workspace direct Lottie and dotLottie downloads, keyframes and picture, mixed ZIP, and unchanged history");
 
-  await page.evaluate(() => { workspace.worker.draftReply = new Promise(resolve => { window.release = resolve; }); });
+  // An autosave snapshot still unanswered when its tab goes, with the export queued behind it.
+  await page.evaluate(() => {
+    const worker = workspace.worker, post = worker.postMessage.bind(worker);
+    worker.postMessage = message => message.op === "snapshot" || post(message);
+    void workspace.ask(worker, { op: "snapshot" }).catch(() => {});
+  });
   await download.click();
   await expect(cancel).toBeVisible();
   // This page has no tab strip, so mounting stops before it releases commands.
@@ -400,7 +405,6 @@ try {
   // Discarding terminates the worker the export is waiting on.
   await close("discard");
   assert.equal(await tabs(), openTabs - 1);
-  await page.evaluate(() => window.release());
   await expect(cancel).toBeHidden();
   await expect.poll(() => page.evaluate(() => workspace.busy)).toBe(false);
   await expect(page.locator(".inspector output")).not.toContainText("abort");
