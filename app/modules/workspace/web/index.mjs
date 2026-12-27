@@ -6124,6 +6124,13 @@ class Workspace {
         });
       };
       dialog.oncancel = event => { if (this.busy) event.preventDefault(); };
+      dialog.onkeydown = event => {
+        if (!event.isComposing && event.key.toLowerCase() === "k" && event.ctrlKey !== event.metaKey &&
+            !event.altKey && !event.shiftKey) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      };
       dialog.showModal();
       input.focus();
     });

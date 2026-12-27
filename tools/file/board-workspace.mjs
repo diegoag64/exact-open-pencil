@@ -80,8 +80,20 @@ try {
   assert.ok(await dialog.isVisible());
   assert.equal((await snapshot()).revision, revision);
   await dialog.locator("textarea").fill(markdown);
+  const commandEvents = () => page.evaluate(() => window.commandEvents);
+  await page.evaluate(() => {
+    window.commandEvents = 0;
+    document.addEventListener("keydown", event => {
+      if (event.key.toLowerCase() === "k" && event.ctrlKey !== event.metaKey) window.commandEvents++;
+    });
+  });
+  await page.keyboard.press("ControlOrMeta+k");
+  assert.equal(await commandEvents(), 0);
+  assert.equal(await dialog.locator("textarea").inputValue(), markdown);
   await dialog.getByRole("button", { name: "Apply" }).click();
   await idle();
+  await press("ControlOrMeta+k");
+  assert.equal(await commandEvents(), 1);
   const source = id => page.evaluate(async id => {
     if (workspace.state.specTarget !== id) await workspace.apply({ kind: "select", ids: [id] });
     const { revision, visit } = workspace.state;
