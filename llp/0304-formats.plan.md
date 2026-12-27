@@ -1,9 +1,10 @@
 # LLP 0304: Import external documents and authored content
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
 **Source:** `packages/core/src/io/formats.ts`, `packages/pen/src`, `packages/sketch/src`, `packages/drawio/src`, `packages/mermaid/src`, `packages/pixso/src`, `packages/html-engine/crate`, `packages/core/tests/io/formats`, `tests/e2e/dom-css`
 **Related:** LLP 0207, LLP 0208, LLP 0209
+**Governs:** `engine/formats.mjs`, `engine/pixso.mjs`, `tools/formats.py`, `tools/formats/`
 
 ## Properties
 
@@ -19,3 +20,16 @@
 ## Verification
 
 3. Compare hierarchy, positions, paints, symbol links and warnings with the source fixtures. Round-trip editable draw.io. Try malformed archives, missing fonts, a blocked URL and untrusted markup. Check no script execution, unexpected network request or partial insertion.
+
+## Proof
+
+[Step 1: Document dispatch and write directions](../evidence/0304.md). Core's
+ordered registry routes local document reads and writes. An editable draw.io
+PNG or SVG is a document by its compound name or draw.io MIME type; the
+decoder then checks for the embedded diagram. Plain SVG and raster placement
+are not registry document reads. Pixso remains a standalone archive codec.
+
+Next: Step 2, connect Core orchestration for HTML, captured URLs, JSX and design
+assets without conflating browser capture with headless layout or document
+reads with placement. The full `0304/formats` property remains unmeasured until
+Step 3.

@@ -336,8 +336,9 @@
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::a fill becomes a shader as one undo step",
       "owner": "0205",
       "expected": "a fill becomes a shader as one undo step",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#change-and-undo-a-standalone-shader-fill",
+      "target": "python3 tools/file.py --paint-fill-undo",
+      "result": "matched"
     },
     {
       "id": "paint.shader.preset-image",
@@ -346,8 +347,9 @@
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::changing the preset keeps the paint’s image",
       "owner": "0205",
       "expected": "changing the preset keeps the paint’s image",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#change-and-undo-a-standalone-shader-fill",
+      "target": "python3 tools/file.py --paint-fill-undo",
+      "result": "matched"
     },
     {
       "id": "paint.shader.frame-size",
@@ -366,9 +368,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::draws again after a resize and after undoing a preset change",
       "owner": "0205",
-      "expected": "draws again after a resize and after undoing a preset change",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "Aurora redraws at twice the resized layer size; switching to Swirl and undoing the switch redraw at that same size under the original image key",
+      "evidence": "evidence/0205.md#redraw-a-shader-fill-after-resize-and-preset-undo",
+      "target": "python3 tools/file.py --paint-preset-redraw",
+      "result": "matched"
     },
     {
       "id": "paint.shader.multi-fill",
@@ -377,8 +380,9 @@
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::sets a shader on several layers as one undo step, each with its own image",
       "owner": "0205",
       "expected": "sets a shader on several layers as one undo step, each with its own image",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#apply-a-shader-fill-to-several-layers-in-one-edit",
+      "target": "python3 tools/file.py --paint-multi-fill",
+      "result": "matched"
     },
     {
       "id": "paint.shader.stroke-weight",
@@ -386,9 +390,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::a stroke keeps its weight when it becomes a shader",
       "owner": "0205",
-      "expected": "a stroke keeps its weight when it becomes a shader",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "A centered weight-3 stroke becomes an IMAGE paint with the same weight and alignment; the stored frame stays clipped to the stroke and one Undo restores the original solid",
+      "evidence": "evidence/0205.md#keep-stroke-weight-when-applying-a-shader",
+      "target": "python3 tools/file.py --paint-stroke-weight",
+      "result": "matched"
     },
     {
       "id": "paint.shader.previous-paint",
@@ -396,9 +401,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::a shader keeps the colour or gradient it replaced, for switching back",
       "owner": "0205",
-      "expected": "a shader keeps the colour or gradient it replaced, for switching back",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "Shader image fills retain the original colour, gradient stops and transform; one Undo restores both original fills",
+      "evidence": "evidence/0205.md#keep-the-paint-a-shader-replaces",
+      "target": "python3 tools/file.py --paint-previous-paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.prepare-page",
@@ -505,9 +511,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::draws again when the layer’s content changes, not when it moves",
       "owner": "0205",
-      "expected": "draws again when the layer’s content changes, not when it moves",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "On the same page, card placement reuses the Wave frame and a child fill edit requests and paints one new frame",
+      "evidence": "evidence/0205.md#redraw-a-wave-after-a-live-child-fill-edit",
+      "target": "python3 tools/file.py --paint-content-redraw",
+      "result": "matched"
     },
     {
       "id": "paint.shader.content-redraw-return",
@@ -537,9 +544,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::a copy of the layer draws its frame under an image of its own",
       "owner": "0205",
-      "expected": "a copy of the layer draws its frame under an image of its own",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "The copy shares the original shader frame until its fill changes, then draws and paints a frame under its own image key while the original keeps its frame",
+      "evidence": "evidence/0205.md#draw-a-shader-frame-owned-by-the-copy",
+      "target": "python3 tools/file.py --paint-copy-image",
+      "result": "matched"
     },
     {
       "id": "paint.shader.copy-stale",
@@ -547,9 +555,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::a copy made before its edited original redraws draws a frame of its own",
       "owner": "0205",
-      "expected": "a copy made before its edited original redraws draws a frame of its own",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "A copy made after its original's fill changes but before redraw initially shares the old frame; both layers draw current input, store their own frames and paint distinct replies",
+      "evidence": "evidence/0205.md#redraw-a-copy-made-from-a-stale-shader-frame",
+      "target": "python3 tools/file.py --paint-copy-stale",
+      "result": "matched"
     },
     {
       "id": "paint.shader.exclude-self",

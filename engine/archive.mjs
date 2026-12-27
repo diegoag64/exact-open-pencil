@@ -1,10 +1,8 @@
 // Core owns the original archive, page checkpoints, occurrence IDs and patch journal.
 // Keep that graph alive through saves and lazy loads. Never rebuild it from view rows.
-import { isEqual } from "es-toolkit/predicate";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { shapedAdvancesSync } from "../node_modules/@open-pencil/core/dist/text/font/glyphs.js";
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
-import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import {
@@ -18,10 +16,18 @@ import { recordOwner } from "../node_modules/@open-pencil/core/dist/io/formats/f
 import { guidToString } from "@open-pencil/kiwi/fig/guid";
 import { figArchive, registerFigArchive } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/access.js";
 import { archiveBaseline, archiveChanges } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/changes.js";
-import { readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
-import { parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
+import { loadReaderVariant } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
+import { parseFigBuffer, patchFigArchive, readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
+import { loadFigDataCompressor, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
+import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, withPluginData } from "@open-pencil/scene-graph/plugin-data";
+import { isEqual } from "es-toolkit/predicate";
 
 const MiB = 1024 * 1024;
+const componentReaders = new WeakMap();
+
+export function resolveFigComponent(graph, id) {
+  return graph.getNode(id) ?? componentReaders.get(graph)?.(id);
+}
 
 async function inflatedSize(bytes, limit, signal) {
   const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
@@ -67,7 +73,7 @@ function frameSize(chunk) {
 }
 
 // Bound declared ZIP and Kiwi expansion separately from graph/materialization costs.
-async function preflight(bytes, budget, signal) {
+export async function preflight(bytes, budget, signal) {
   const spend = (size) => {
     budget -= size;
     if (budget < 0) throw Error("FIG expansion budget exceeded");
@@ -196,6 +202,55 @@ function previewBackground(graph) {
   return getPageColor(id ? graph.getNode(id) : undefined);
 }
 
+export async function writeExportSettingsFig(graph, write = () => figFormat.writeDocument(graph)) {
+  const result = await write();
+  const pages = graph.getPages();
+  const edited = page => page.source.editedFields.includes("exportSettings");
+  if (!pages.some(page => page.exportSettings.length || edited(page))) return result;
+  const bytes = result.data;
+  const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes.buffer : bytes.slice().buffer;
+  let manifest = [];
+  const { nodeChanges, thumbnailPNG, metaJSON } = parseFigBuffer(buffer, value => { manifest = value; },
+    { NodeChange: ["guid", "type", "exportSettings", "pluginData"], Message: ["nodeChanges"] });
+  const saved = manifest.filter(page => !page.internalOnly);
+  const records = new Map(nodeChanges.filter(record => record.type === "CANVAS" && record.guid)
+    .map(record => [guidToString(record.guid), record]));
+  const fields = pages.flatMap((page, index) => {
+    if (!page.exportSettings.length && !edited(page)) return [];
+    const entry = page.source.id ? saved.find(value => value.sourceId === page.source.id) : saved[index];
+    const record = records.get(entry?.sourceId);
+    if (!record || (!page.source.id && (saved.length !== pages.length || entry.name !== page.name)))
+      throw Error("Could not locate the page's FIG export settings");
+    // The pinned writer omits export settings on CANVAS records. Patch only
+    // these fields, keeping the rest of the record and unrelated plugin keys.
+    const imported = !edited(page) && page.source.fig.rawNodeFields.exportSettings;
+    const prior = record.pluginData ?? [];
+    const pluginData = withPluginData(prior.map(({ pluginID, key, value }) => ({ pluginId: pluginID, key, value })),
+      OPEN_PENCIL_PLUGIN_DATA.exportSettings, !imported && page.exportSettings.length ? page.exportSettings : undefined)
+      .map(({ pluginId, key, value }) => ({ pluginID: pluginId, key, value }));
+    const patch = { guid: record.guid, set: {}, unset: [] };
+    if (!isEqual(prior, pluginData)) {
+      if (pluginData.length) patch.set.pluginData = pluginData;
+      else patch.unset.push("pluginData");
+    }
+    if (imported && !isEqual(imported, record.exportSettings)) patch.set.exportSettings = imported;
+    if (!imported && record.exportSettings) patch.unset.push("exportSettings");
+    return Object.keys(patch.set).length || patch.unset.length ? [patch] : [];
+  });
+  if (!fields.length) return result;
+  const patched = await readStreamBytes(patchFigArchive(buffer,
+    { fields, records: [], blobs: [], removed: [], replaceVariables: false },
+    { thumbnailPNG, metaJSON, images: [] }, await loadFigDataCompressor()));
+  const canvas = readZipDirectory(patched).find(entry => entry.name === "canvas.fig");
+  const files = readZipDirectory(bytes).map(entry => ({
+    name: entry.name,
+    data: entry.name === "canvas.fig" ? zipEntryContents(patched, canvas) : zipEntryContents(bytes, entry),
+    deflate: entry.method === 8,
+  }));
+  return { ...result, data: await readStreamBytes(zipStream(files)) };
+}
+
 // Core regenerates the preview and supplies default document metadata on edits.
 // Keep the opened document's values, including extension keys inside preview fields.
 async function saveDocument(graph, original, metadata, background, written) {
@@ -307,6 +362,15 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   const graph = await parseFigFile(bytes, {
     populate: "first-page", signal, onPages: pages => { manifest = pages; },
   });
+  let definitions;
+  componentReaders.set(graph, id => {
+    if (typeof id !== "string" || !graph.getPages(true).some(page => isFigPagePending(graph, page.id))) return;
+    definitions ??= new Set(parseFigBuffer(bytes.buffer, undefined, {
+      NodeChange: ["type", "guid", "phase"],
+    }).nodeChanges.flatMap(record =>
+      record.type === "SYMBOL" && record.phase !== "REMOVED" && record.guid ? [guidToString(record.guid)] : []));
+    if (definitions.has(id)) return graph.getNode(loadReaderVariant(graph, id));
+  });
   const written = new Set();
   interceptPatches(graph, written);
   graph.emitter.on("node:updated", (id, changes) => {
@@ -352,6 +416,9 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
       return populateFigPage(graph, id);
     },
     save: () => saveDocument(graph, bytes, metadata, background, written),
-    close: () => stopFigReaderWorker(graph),
+    close() {
+      componentReaders.delete(graph);
+      stopFigReaderWorker(graph);
+    },
   };
 }

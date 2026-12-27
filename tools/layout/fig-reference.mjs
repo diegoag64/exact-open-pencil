@@ -8,7 +8,8 @@ import { getCanvasKit } from "@open-pencil/core/canvaskit";
 import { encodeImage } from "./packages/core/tests/helpers/images.ts";
 import { join } from "node:path";
 
-const [, work] = process.argv;
+const [, work, step] = process.argv;
+const gridGaps = step === "12";
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -16,41 +17,77 @@ const frame = graph.createNode("FRAME", page.id, {
   name: "Column", x: 24, y: 16, width: 100, height: 104,
   layoutMode: "VERTICAL", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
   paddingLeft: 12, paddingTop: 8, paddingBottom: 8, itemSpacing: 4,
+  ...(["8", "9"].includes(step) ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
+  ...(step === "9" ? { paddingRight: 12 } : {}),
+  ...(gridGaps ? { name: "Grid", width: 144, height: 124 } : {}),
   fills: fill(0.2, 0.25, 0.3),
 });
-graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
+if (!gridGaps) graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
 graph.createNode("RECTANGLE", frame.id, { name: "Orange", width: 68, height: 16, fills: fill(1, 0.5, 0) });
-const textFrame = graph.createNode("FRAME", page.id, {
-  name: "Ink overflow", x: 160, y: 16, width: 400, height: 400, layoutMode: "VERTICAL",
-  fills: fill(0.2, 0.25, 0.3),
-});
-graph.createNode("RECTANGLE", textFrame.id, { width: 20, height: 20, fills: fill(0, 0.5, 1) });
-graph.createNode("TEXT", textFrame.id, {
-  width: 350, height: 16, text: "H", textAutoResize: "NONE", fontFamily: "Inter",
-  fontSize: 300, fills: fill(0, 0, 0),
-});
-const shaderFrame = graph.createNode("FRAME", page.id, {
-  name: "Shader column", x: 600, y: 16, width: 100, height: 104, layoutMode: "VERTICAL",
-  itemSpacing: 4, fills: fill(0.2, 0.25, 0.3),
-});
-graph.createNode("RECTANGLE", shaderFrame.id, { width: 52, height: 20, fills: fill(0, 0.5, 1) });
-graph.createNode("RECTANGLE", shaderFrame.id, { width: 68, height: 16, fills: fill(1, 0.5, 0) });
-const { shader, effect } = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
-shader.frame = { width: 100, height: 104, preset: stillContentKey(shader.preset) };
-const pixels = new Uint8Array(100 * 104 * 4);
-for (let y = 0; y < 104; y++) {
-  for (let x = 0; x < 100; x++) {
-    const color = y < 20 && x < 52 ? [0, 128, 255, 255]
-      : y >= 24 && y < 40 && x < 68 ? [255, 128, 0, 255] : [51, 64, 77, 255];
-    pixels.set(color, (y * 100 + x) * 4);
-  }
+if (gridGaps) {
+  for (let i = 0; i < 2; i++)
+    graph.createNode("RECTANGLE", frame.id, { width: 32, height: 18, fills: fill(0.75, 0.5, 0.75) });
+  graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
+  graph.createNode("FRAME", page.id, { name: "Flex", x: 224, y: 16, width: 40, height: 44, layoutMode: "HORIZONTAL" });
 }
-graph.images.set(shader.image, encodeImage(await getCanvasKit(), { width: 100, height: 104, pixels }));
-graph.updateNode(shaderFrame.id, { effects: [effect],
-  pluginData: withShaderPaints(shaderFrame, shaderFrame.fills, [shader], [effect]) });
+if (["5", "7", "8", "9", "10", "11", "12"].includes(step)) {
+  graph.createNode("RECTANGLE", page.id, {
+    name: "Sibling", x: gridGaps ? 180 : 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
+  });
+} else await addWorkerFrames();
+if (step === "10" || step === "11") {
+  if (step === "10") {
+    graph.createNode("FRAME", page.id, { name: "Grid", x: 212, y: 16, width: 88, height: 80, layoutMode: "GRID" });
+  }
+  const row = graph.createNode("FRAME", page.id, { name: "Row", x: 324, y: 16, width: 100, height: 80,
+    layoutMode: "HORIZONTAL", layoutWrap: "WRAP", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
+    ...(step === "11" ? { primaryAxisSizing: "HUG", fills: fill(0.68, 0.38, 0.6) } : {}) });
+  graph.createNode("RECTANGLE", row.id, { width: 24, height: 20, fills: fill(0, 0, 1) });
+}
+if (step === "4") {
+  graph.createNode("VECTOR", page.id, { name: "Hidden vector", width: 30, height: 30, visible: false });
+  graph.createNode("BOOLEAN_OPERATION", page.id, { name: "Hidden Boolean", width: 30, height: 30, visible: false });
+}
+if (step === "11") {
+  graph.createNode("FRAME", page.id, { name: "Plain frame", x: 148, y: 80, width: 48, height: 40, fills: fill(0.9, 0.6, 0.5) });
+  graph.createNode("FRAME", page.id, { name: "Relative frame", x: 212, y: 120, width: 88, height: 40,
+    layoutMode: "HORIZONTAL", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
+    relativeWidth: { percent: 50, basis: "VIEWPORT" }, fills: fill(0.55, 0.72, 0.28) });
+}
 computeAllLayouts(graph);
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "layout.fig"), data);
+
+async function addWorkerFrames() {
+  const textFrame = graph.createNode("FRAME", page.id, {
+    name: "Ink overflow", x: 160, y: 16, width: 400, height: 400, layoutMode: "VERTICAL",
+    fills: fill(0.2, 0.25, 0.3),
+  });
+  graph.createNode("RECTANGLE", textFrame.id, { width: 20, height: 20, fills: fill(0, 0.5, 1) });
+  graph.createNode("TEXT", textFrame.id, {
+    width: 350, height: 16, text: "H", textAutoResize: "NONE", fontFamily: "Inter",
+    fontSize: 300, fills: fill(0, 0, 0),
+  });
+  const shaderFrame = graph.createNode("FRAME", page.id, {
+    name: "Shader column", x: 600, y: 16, width: 100, height: 104, layoutMode: "VERTICAL",
+    itemSpacing: 4, fills: fill(0.2, 0.25, 0.3),
+  });
+  graph.createNode("RECTANGLE", shaderFrame.id, { width: 52, height: 20, fills: fill(0, 0.5, 1) });
+  graph.createNode("RECTANGLE", shaderFrame.id, { width: 68, height: 16, fills: fill(1, 0.5, 0) });
+  const { shader, effect } = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+  shader.frame = { width: 100, height: 104, preset: stillContentKey(shader.preset) };
+  const pixels = new Uint8Array(100 * 104 * 4);
+  for (let y = 0; y < 104; y++) {
+    for (let x = 0; x < 100; x++) {
+      const color = y < 20 && x < 52 ? [0, 128, 255, 255]
+        : y >= 24 && y < 40 && x < 68 ? [255, 128, 0, 255] : [51, 64, 77, 255];
+      pixels.set(color, (y * 100 + x) * 4);
+    }
+  }
+  graph.images.set(shader.image, encodeImage(await getCanvasKit(), { width: 100, height: 104, pixels }));
+  graph.updateNode(shaderFrame.id, { effects: [effect],
+    pluginData: withShaderPaints(shaderFrame, shaderFrame.fills, [shader], [effect]) });
+}
 
 const opened = await figFormat.readDocument({ name: "Layout.fig", data });
 const reference = opened.graph;
@@ -64,17 +101,57 @@ const boxes = () => {
     box(child, root.x + child.x, root.y + child.y))];
 };
 computeAllLayouts(reference);
+if (gridGaps) editor.setLayoutMode(id, "GRID");
 const trace = [boxes()];
-editor.updateNodeWithUndo(id, { itemSpacing: 18 });
-trace.push(boxes());
-editor.updateNodeWithUndo(id, { primaryAxisSizing: "HUG" });
-trace.push(boxes());
-editor.undo.undo();
-trace.push(boxes());
-editor.undo.undo();
-trace.push(boxes());
-editor.undo.redo();
-trace.push(boxes());
-editor.undo.redo();
-trace.push(boxes());
-await Bun.write(join(work, "expected.json"), JSON.stringify(trace));
+if (["8", "9", "10", "11", "12"].includes(step)) {
+  const changes = gridGaps
+    ? [{ gridColumnGap: 18 }, { gridRowGap: 24 }]
+    : step === "11"
+    ? [{ counterAxisSizing: "HUG" }, { primaryAxisSizing: "HUG" },
+       { counterAxisSizing: "FIXED" }, { primaryAxisSizing: "FIXED" }]
+    : step === "10"
+    ? [{ primaryAxisAlign: "MAX", counterAxisAlign: "CENTER" },
+       { primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "CENTER" },
+       { primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "MAX" }]
+    : step === "9"
+    ? [{ paddingLeft: 24, paddingRight: 24 }, { paddingTop: 16, paddingBottom: 16 }]
+    : [{ paddingRight: 19 }, { paddingBottom: 21 }, { paddingLeft: 27 }];
+  for (const update of changes) {
+    editor.updateNodeWithUndo(id, update);
+    trace.push(boxes());
+  }
+  for (let i = 0; i < changes.length; i++) {
+    editor.undo.undo();
+    trace.push(boxes());
+  }
+  for (let i = 0; i < changes.length; i++) {
+    editor.undo.redo();
+    trace.push(boxes());
+  }
+  if (step === "10") {
+    editor.updateNodeWithUndo(id, { primaryAxisAlign: "MIN", counterAxisAlign: "MAX" });
+    trace.push(boxes());
+  }
+} else if (step === "7") {
+  editor.updateNodeWithUndo(id, { paddingTop: 24 });
+  trace.push(boxes());
+  editor.undo.undo();
+  trace.push(boxes());
+  editor.undo.redo();
+  trace.push(boxes());
+} else {
+  editor.updateNodeWithUndo(id, { itemSpacing: 18 });
+  trace.push(boxes());
+  editor.updateNodeWithUndo(id, { primaryAxisSizing: "HUG" });
+  trace.push(boxes());
+  editor.undo.undo();
+  trace.push(boxes());
+  editor.undo.undo();
+  trace.push(boxes());
+  editor.undo.redo();
+  trace.push(boxes());
+  editor.undo.redo();
+  trace.push(boxes());
+}
+await Bun.write(join(work, "expected.json"), JSON.stringify(gridGaps
+  ? trace.map(([frame, orange, , , blue]) => [frame, blue, orange]) : trace));
