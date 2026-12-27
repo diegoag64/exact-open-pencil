@@ -470,6 +470,9 @@ const paddingPairs = new Map([
 
 const gridGapAxes = new Map([["gridColumnGap", "HORIZONTAL"], ["gridRowGap", "VERTICAL"]]);
 const layoutModes = ["NONE", "VERTICAL", "HORIZONTAL", "GRID"];
+const sizingFields = ["widthSizing", "heightSizing"];
+const canSetLayoutSizing = (row, value) =>
+  value === "FIXED" || (value === "HUG" && row.canHug) || (value === "FILL" && row.canFill);
 
 const flexPositions = ["MIN", "CENTER", "MAX"];
 
@@ -1245,10 +1248,10 @@ class Workspace {
           </label>
           <button type="button" class="layout-wrap" aria-pressed="false" disabled hidden></button>
           <div class="fields layout-sizing" hidden>
-            ${["widthSizing", "heightSizing"].map(field => `<label><span></span>
+            ${sizingFields.map(field => `<label><span></span>
               <select data-sizing-field="${field}" disabled>
                 <option value="FIXED"></option><option value="HUG"></option>
-                <option value="RELATIVE" disabled hidden></option>
+                <option value="RELATIVE" disabled hidden></option><option value="FILL"></option>
               </select>
             </label>`).join("")}
           </div>
@@ -5531,7 +5534,8 @@ class Workspace {
         if (layout) {
           const row = findLayer(this.state.rows, layout.id);
           const fields = paddingPairs.get(layout.field) ?? [layout.field];
-          if (fields.every(field => row?.[field] != null) && fields.some(field => row[field] !== layout.value))
+          if (fields.every(field => row?.[field] != null) && fields.some(field => row[field] !== layout.value) &&
+              (!sizingFields.includes(layout.field) || canSetLayoutSizing(row, layout.value)))
             await this.applyOnce(layout);
           continue;
         }
@@ -6294,7 +6298,7 @@ class Workspace {
   setLayoutSizing(menu) {
     const row = this.selected();
     const field = menu.dataset.sizingField, value = menu.value;
-    if (menu.disabled || row?.[field] == null || (value !== "FIXED" && value !== "HUG")) return;
+    if (menu.disabled || row?.[field] == null || !canSetLayoutSizing(row, value)) return;
     const layout = { kind: "layout", id: row.id, field, value };
     if (this.editing) this.pendingEdits.push({ layout });
     else if (row[field] !== value) this.apply(layout);
@@ -6306,7 +6310,10 @@ class Workspace {
       const field = menu.dataset.sizingField;
       const pending = this.pendingEdits.findLast(edit => edit.layout?.field === field && edit.layout.id === row?.id);
       const value = pending?.layout.value ?? row?.[field] ?? "";
-      menu.options[2].hidden = value !== "RELATIVE";
+      for (const option of menu.options) {
+        option.disabled = !row || !canSetLayoutSizing(row, option.value);
+        option.hidden = option.disabled && option.value !== value;
+      }
       menu.value = value;
     }
   }

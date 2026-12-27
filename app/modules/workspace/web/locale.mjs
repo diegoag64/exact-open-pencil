@@ -553,18 +553,18 @@ export const layoutWrapLabels = {
 };
 
 export const sizingLabels = {
-  "en": ["Width", "Height", "Fixed", "Hug", "Relative"],
-  "ar": ["العرض", "الارتفاع", "ثابت", "احتواء", "نسبي"],
-  "de": ["Breite", "Höhe", "Fest", "An Inhalt anpassen", "Relativ"],
-  "es": ["Anchura", "Altura", "Fijo", "Ajustar al contenido", "Relativo"],
-  "fr": ["Largeur", "Hauteur", "Fixe", "Ajuster au contenu", "Relatif"],
-  "it": ["Larghezza", "Altezza", "Fisso", "Adatta al contenuto", "Relativo"],
-  "ja": ["幅", "高さ", "固定", "コンテンツに合わせる", "相対"],
-  "ko": ["너비", "높이", "고정", "맞춤", "상대"],
-  "pl": ["Szerokość", "Wysokość", "Stały", "Dopasuj do zawartości", "Względny"],
-  "pt-BR": ["Largura", "Altura", "Fixo", "Ajustar", "Relativo"],
-  "ru": ["Ширина", "Высота", "Фиксированный", "По содержимому", "Относительный"],
-  "zh-CN": ["宽度", "高度", "固定", "适应内容", "相对"],
+  "en": ["Width", "Height", "Fixed", "Hug", "Relative", "Fill"],
+  "ar": ["العرض", "الارتفاع", "ثابت", "احتواء", "نسبي", "ملء"],
+  "de": ["Breite", "Höhe", "Fest", "An Inhalt anpassen", "Relativ", "Füllen"],
+  "es": ["Anchura", "Altura", "Fijo", "Ajustar al contenido", "Relativo", "Rellenar"],
+  "fr": ["Largeur", "Hauteur", "Fixe", "Ajuster au contenu", "Relatif", "Remplir"],
+  "it": ["Larghezza", "Altezza", "Fisso", "Adatta al contenuto", "Relativo", "Riempi"],
+  "ja": ["幅", "高さ", "固定", "コンテンツに合わせる", "相対", "コンテナを満たす"],
+  "ko": ["너비", "높이", "고정", "맞춤", "상대", "채우기"],
+  "pl": ["Szerokość", "Wysokość", "Stały", "Dopasuj do zawartości", "Względny", "Wypełnij"],
+  "pt-BR": ["Largura", "Altura", "Fixo", "Ajustar", "Relativo", "Preencher"],
+  "ru": ["Ширина", "Высота", "Фиксированный", "По содержимому", "Относительный", "Заполнить"],
+  "zh-CN": ["宽度", "高度", "固定", "适应内容", "相对", "填充"],
 };
 
 export const paddingLabels = {

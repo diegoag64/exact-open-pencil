@@ -52,7 +52,7 @@ import { keepFonts } from "./kept-fonts.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { movableNestedFrame, resizableLayer } from "./session.mjs";
+import { movableNestedFrame, nestedSizingParent, resizableLayer } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerVariableBindings, layerVariableValues } from "./variables.mjs";
@@ -431,9 +431,10 @@ function simpleFrame(c) {
     !c.rotation && !c.skew && !c.flipX && !c.flipY;
 }
 
-function supportedCardChildren(children, auto) {
+function supportedCardChildren(children, auto, nestedFrames = false) {
   return children.every(c => !c.internalOnly && !c.isMask &&
-    (c.type === "RECTANGLE" || (auto && c.type === "TEXT" && !c.skew)));
+    (c.type === "RECTANGLE" || (auto && ((c.type === "TEXT" && !c.skew) ||
+      (nestedFrames && simpleFrame(c))))));
 }
 
 function movableFrame(node, scene) {
@@ -529,6 +530,17 @@ function projectedBox(n, graph, row) {
   return { axes, sizeAnchor, bounds };
 }
 
+function projectSizing(row, node) {
+  const canFill = !!row.nested && !!nestedSizingParent(graph, node, graph.pageOf(node.id));
+  const mode = canFill ? node.layoutMode : row.layoutMode;
+  const canHug = mode != null && mode !== "NONE";
+  if (!canFill && !canHug) return;
+  row.canFill = canFill;
+  row.canHug = canHug;
+  row.widthSizing = axisSizing(graph, node, "HORIZONTAL");
+  row.heightSizing = axisSizing(graph, node, "VERTICAL");
+}
+
 function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, frameDepth = 0, root = null, ox = 0, oy = 0) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
@@ -552,9 +564,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!row.nested && frameTypes.has(n.type) && n.visible && !n.locked &&
         graph.getNode(n.parentId)?.type === "CANVAS" && getNodeEditCapability(graph, n.id).editable)
       row.layoutMode = n.layoutMode;
+    projectSizing(row, n);
     if (row.layoutMode != null && row.layoutMode !== "NONE") {
-      row.widthSizing = axisSizing(graph, n, "HORIZONTAL");
-      row.heightSizing = axisSizing(graph, n, "VERTICAL");
       row.paddingTop = n.paddingTop;
       row.paddingRight = n.paddingRight;
       row.paddingBottom = n.paddingBottom;
@@ -621,7 +632,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!sectionDepth && !row.nested && simpleFrame(n) && (n.layoutMode !== "NONE" || row !== rows[0])) {
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
-      if (children.length && supportedCardChildren(children, auto)) {
+      if (children.length && supportedCardChildren(children, auto, true)) {
         row.clip = clipsChildren(n);
         row.ownsGaps = auto;
         if (!auto) row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
@@ -1532,6 +1543,7 @@ function pickRows(rows, ids) {
     const [a, c, x, b, d, y] = getWorldMatrix(n, graph);
     const row = { id, parentId: n.parentId, name: n.name, nested: true, locked: n.locked,
       x, y, width: n.width, height: n.height };
+    projectSizing(row, n);
     if (n.parentId !== owner.id && graph.getNode(n.parentId)?.type === "FRAME")
       row.selectionParent = n.parentId;
     if (n.type === "TEXT") {
@@ -2359,8 +2371,11 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     });
     intent = { kind: "batch", items };
   }
-  if (["layout", "resize"].includes(intent.kind) && graph.getNode(intent.id)?.parentId === current.page) {
-    const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [intent.id] });
+  const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
+  const layoutRoot = !layoutTarget ? null : layoutTarget.parentId === current.page ? layoutTarget
+    : ["widthSizing", "heightSizing"].includes(intent.field) && nestedSizingParent(graph, layoutTarget, current.page);
+  if (layoutRoot) {
+    const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [layoutRoot.id] });
     const trial = bindDocument(crypto.randomUUID(), preview);
     try {
       const draft = trial.attach("canvas");
@@ -2369,7 +2384,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       if (result.reason) throw Error(result.reason);
       if (intent.kind === "resize" && !supportedBox(preview.getNode(intent.id))) throw new UnsupportedPage();
       await withHeadlessExport(async renderer => {
-        const node = preview.getNode(intent.id);
+        const node = preview.getNode(layoutRoot.id);
         await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
         await renderer.prepareForExport(preview, node.parentId, [node.id]);
         withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
