@@ -402,6 +402,12 @@ def verify_launch_files(product, folder, negative=False):
     assert tabs_named(texts, cold) == 1, ("cold file did not open after the welcome", texts)
     print("PASS first run opens the launched file once the welcome is dismissed")
 
+    subprocess.run(["defaults", "delete", LAUNCH_ID + ".positive", "pencil.welcome.v1"], check=True)
+    texts = launch_through_system(product, folder, "tour", cold,
+                                  script="press:welcome-tour;wait:7000;press:tour-next;")
+    assert tabs_named(texts, cold) == 1 and any("2 · Slots" in text for text in texts), texts
+    print("PASS first-run launch keeps the chosen tour in front")
+
     texts = launch_through_system(product, folder, "cold-warm", cold, later=(warm, cold, warm))
     assert tabs_named(texts, cold) == 1, ("cold file did not open exactly once", texts)
     assert tabs_named(texts, warm) == 1, ("warm file did not open exactly once", texts)

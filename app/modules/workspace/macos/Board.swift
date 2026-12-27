@@ -270,7 +270,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         try? await Task.sleep(nanoseconds: 50_000_000)
       }
       guard let self, !closed else { return }
-      guard active.isEmpty else { return acceptLaunches() }
+      guard active.isEmpty else {
+        acceptLaunches()
+        if state?.tour == true { openDrops(returningTo: active) }
+        return
+      }
       focusHome?()
       restoreDrafts()
     }
@@ -5254,7 +5258,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   // Open dropped files in order, each in a new tab, once other work is done.
   // Opening them must not hide why that work failed.
-  private func openDrops(after earlier: String? = nil) {
+  private func openDrops(after earlier: String? = nil, returningTo tab: String? = nil) {
     guard !drops.isEmpty, !closed, !busy else { return }
     // Commit a typed coordinate to its own document. That move opens the files when it ends.
     if inspectorFocused { window?.makeFirstResponder(self) }
@@ -5281,6 +5285,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           }
         }
       }
+      if let tab { switchTab(tab) }
       if !failures.isEmpty { throw Failure(failures.joined(separator: " ")) }
     }
   }
