@@ -23,7 +23,8 @@ const visualOut = option("--visual-out");
 // Pixels each fixture's SVG exchange may differ from its source, as the pinned exporter does on this backend.
 const SVG_DRIFT_LIMITS = { open_path: 1096, closed_path: 870, resumed_path: 1873, nested_subtraction: 175, vectorized_alpha: 0 };
 const captures = [];
-const hosts = ["chromium", "webkit", "macos"];
+const hosts = ["chromium", "webkit"];
+if (process.argv.includes("--include-macos")) hosts.push("macos");
 const hostCaptures = new Map(hosts.map(host => [host, []]));
 
 const ck = await getCanvasKit();

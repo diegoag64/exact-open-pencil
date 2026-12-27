@@ -1710,6 +1710,26 @@ export const motionScrubLabels = {
   "zh-CN": ["拖动查看动画", "结束动画预览", "时间（秒）", "播放动画", "暂停动画"],
 };
 
+export function speakerNotesLabels(language) {
+  const labels = presentationLabels[language] ?? presentationLabels.en;
+  return { slideLabel: labels[4], notesLabel: labels[8] };
+}
+
+export const slideSkipLabels = {
+  en: ["Skip slide", "Unskip slide"],
+  ar: ["تخطي الشريحة", "إظهار الشريحة في العرض"],
+  de: ["Folie überspringen", "Folie wieder anzeigen"],
+  es: ["Omitir diapositiva", "Volver a mostrar diapositiva"],
+  fr: ["Ignorer la diapositive", "Réinclure la diapositive"],
+  it: ["Salta diapositiva", "Includi di nuovo la diapositiva"],
+  ja: ["スライドをスキップ", "スライドのスキップを解除"],
+  ko: ["슬라이드 건너뛰기", "슬라이드 건너뛰기 해제"],
+  pl: ["Pomiń slajd", "Pokaż ponownie slajd"],
+  "pt-BR": ["Pular slide", "Voltar a exibir slide"],
+  ru: ["Пропустить слайд", "Снова показывать слайд"],
+  "zh-CN": ["跳过幻灯片", "取消跳过幻灯片"],
+};
+
 export const presentationLabels = {
   en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause", "Speaker notes"],
   ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت", "ملاحظات المتحدث"],
@@ -1904,6 +1924,36 @@ export const textPropertyLabels = {
   "pt-BR": ["Propriedades de texto", "Criar propriedade de texto", "Aplicar"],
   "ru": ["Текстовые свойства", "Создать текстовое свойство", "Применить"],
   "zh-CN": ["文本属性", "创建文本属性", "应用"],
+};
+
+export const propertyManagementLabels = {
+  "en": ["Instance swap properties", "Rename property", "Delete property"],
+  "ar": ["خصائص تبديل النسخة", "إعادة تسمية الخاصية", "حذف الخاصية"],
+  "de": ["Eigenschaften zum Instanztausch", "Eigenschaft umbenennen", "Eigenschaft löschen"],
+  "es": ["Propiedades de intercambio de instancias", "Renombrar propiedad", "Eliminar propiedad"],
+  "fr": ["Propriétés de permutation d’instance", "Renommer la propriété", "Supprimer la propriété"],
+  "it": ["Proprietà di sostituzione delle istanze", "Rinomina proprietà", "Elimina proprietà"],
+  "ja": ["インスタンス交換プロパティ", "プロパティ名を変更", "プロパティを削除"],
+  "ko": ["인스턴스 교체 속성", "속성 이름 바꾸기", "속성 삭제"],
+  "pl": ["Właściwości zamiany instancji", "Zmień nazwę właściwości", "Usuń właściwość"],
+  "pt-BR": ["Propriedades de troca de instância", "Renomear propriedade", "Excluir propriedade"],
+  "ru": ["Свойства замены экземпляра", "Переименовать свойство", "Удалить свойство"],
+  "zh-CN": ["实例交换属性", "重命名属性", "删除属性"],
+};
+
+export const nestedInstanceLabels = {
+  "en": ["Nested instances", "Its component has no properties to expose"],
+  "ar": ["النسخ المتداخلة", "لا يحتوي مكوّنها على خصائص لإظهارها"],
+  "de": ["Verschachtelte Instanzen", "Ihre Komponente hat keine Eigenschaften zum Freigeben"],
+  "es": ["Instancias anidadas", "Su componente no tiene propiedades que exponer"],
+  "fr": ["Instances imbriquées", "Son composant n’a aucune propriété à exposer"],
+  "it": ["Istanze nidificate", "Il suo componente non ha proprietà da esporre"],
+  "ja": ["ネストされたインスタンス", "このコンポーネントには公開できるプロパティがありません"],
+  "ko": ["중첩된 인스턴스", "이 컴포넌트에는 노출할 속성이 없습니다"],
+  "pl": ["Zagnieżdżone instancje", "Jej komponent nie ma właściwości do udostępnienia"],
+  "pt-BR": ["Instâncias aninhadas", "O componente dela não tem propriedades para expor"],
+  "ru": ["Вложенные экземпляры", "У его компонента нет свойств, которые можно показать"],
+  "zh-CN": ["嵌套实例", "其组件没有可公开的属性"],
 };
 
 export const homeActions = {

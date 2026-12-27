@@ -62,7 +62,9 @@
 
 **Step 20:** [Placement under a rotated parent](../evidence/0204.md#compare-placement-under-a-transformed-parent) passed in the session suite and Chromium and WebKit replays for rectangles in the frames of a transformed section. A canvas drag maps its page delta into the parent's axes; Layers nudges along those axes and a Properties edit reach the same bounds, order, selection and one-step history. The session suite also covers flipped frames and a rotated section.
 
-Next, preview the dragged pixels of nested layers. During a drag only the selection outlines and snap line follow the pointer; the rectangles repaint on release, in plain frames as well as transformed ones. Page-level rotated frames and rotated rectangle leaves remain read-only, and native AppKit placement is unchecked. The full authoring property remains unmeasured.
+**Step 21:** [Live nested drag repaint](../evidence/0204.md#preview-nested-layer-pixels-during-a-drag) moved both selection outlines and pixels by the snapped page delta while the pointer was held. Chromium and WebKit verified plain and transformed parents, single- and multi-layer drags, and Escape without an edit. The release path still commits one undoable move.
+
+Next, replay equivalent nested placement through the background native AppKit harness once its build blocker is resolved. Page-level rotated frames and rotated rectangle leaves remain read-only. The full authoring property remains unmeasured.
 
 On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
 

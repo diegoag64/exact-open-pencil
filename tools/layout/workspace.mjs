@@ -22,7 +22,8 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "canvas-reorder": { type: "string" }, "suppress-canvas-reorder-paint": { type: "boolean" },
     "canvas-gap": { type: "string" }, "canvas-counter-gap": { type: "string" },
     "suppress-canvas-gap-paint": { type: "boolean" },
-    "canvas-padding": { type: "string" }, "suppress-canvas-padding-paint": { type: "boolean" },
+    "canvas-padding": { type: "string" }, "canvas-padding-editor": { type: "boolean" },
+    "suppress-canvas-padding-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
@@ -230,7 +231,7 @@ try {
     return [row, ...(row.contents ?? [])].map(({ id, name, x, y, width, height }) => ({ id, name, x, y, width, height }));
   }, id);
   const edits = () => page.evaluate(() => window.workspaceIntents.filter(intent => intent.kind !== "select"));
-  if (canvasPadding) {
+  if (canvasPadding) paddingChecks: {
     const { start, value, marks, preview, overlaps } = JSON.parse(await readFile(join(work, "canvas-padding.json"), "utf8"));
     const [root] = expected[0];
     const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
@@ -280,6 +281,116 @@ try {
     if (values["suppress-canvas-padding-paint"]) await canvas.evaluate(c => {
       c.getContext("2d").drawImage = () => {};
     });
+    if (values["canvas-padding-editor"]) {
+      const editorFor = field => page.getByRole("textbox", {
+        name: field === "paddingRight" ? "Right padding" : "Top padding", exact: true,
+      });
+      const editor = editorFor(field);
+      const open = async (mark, padding, target = editor) => {
+        const at = await point(mark);
+        await page.mouse.dblclick(at.x, at.y);
+        await expect(target, "Missing canvas " + canvasPadding + "-padding numeric editor").toBeFocused();
+        await expect(target).toHaveValue(String(padding));
+      };
+      const close = async (key, stage) => {
+        await editor.press(key);
+        await expect(editor).toHaveCount(0);
+        await expect(canvas).toBeFocused();
+        if (stage) {
+          await check(label + " " + stage, 0, start, false);
+          assert.deepEqual(await edits(), []);
+        }
+      };
+      await expect(editor).toHaveCount(0);
+      await open(marks[0], start);
+      const beforePan = await editor.boundingBox();
+      await page.mouse.wheel(-36, 0);
+      await expect.poll(async () => (await editor.boundingBox()).x).toBeGreaterThan(beforePan.x + 20);
+      await idle(0);
+      await expect(editor).toBeFocused();
+      await editor.fill(String(value));
+      await expect.poll(() => page.evaluate(key => window.workspacePreviewBoxes?.[0]?.[key], extent)).toBe(preview[0][extent]);
+      compareBoxes(await page.evaluate(() => window.workspacePreviewBoxes), preview, label + " editor preview");
+      await expect(() => checkPixels(label + " editor preview", 0, preview)).toPass({ timeout: 5000 });
+      await idle(0);
+      await expect(board).toHaveAttribute("data-dirty", "false");
+      await expect(input).toHaveValue(String(start));
+      await expect(undo).toBeDisabled();
+      compareBoxes(await worker(root.id), expected[0], "Live worker during editor preview");
+      assert.deepEqual(await edits(), []);
+      if (visual) await page.screenshot({ path: visual });
+      await close("Escape", "editor Escape");
+      for (const [draft, stage] of [["", "empty"], ["1/0", "invalid"], [String(start), "unchanged"]]) {
+        await open(marks[0], start);
+        await editor.fill(draft);
+        if (stage === "invalid") await expect(editor).toHaveAttribute("aria-invalid", "true");
+        await close("Enter", "editor " + stage);
+      }
+      await open(marks[0], start);
+      await editor.fill(String(value));
+      await close("Enter");
+      await check(label + " editor commit", 1, value, true);
+      await open(marks[1], value);
+      await editor.fill("-9");
+      await expect.poll(() => page.evaluate(key => window.workspacePreviewBoxes?.[0]?.[key], extent)).toBe(expected[2][0][extent]);
+      const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
+      if (right) {
+        const at = await point(await page.evaluate(() => {
+          const { x, y, width, height } = window.workspaceRows.find(row => row.name === "Sibling");
+          return { x: x + width / 2, y: y + height / 2 };
+        }));
+        await page.mouse.click(at.x, at.y);
+      } else await canvas.click({ position: await siblingPoint() });
+      await expect(editor).toHaveCount(0);
+      await expect(sibling).toHaveAttribute("aria-pressed", "true");
+      await column.click();
+      await check(label + " editor clamp", 2, 0, true);
+      if (right) assert.equal(await page.evaluate(({ id, field }) =>
+        window.workspaceRows.find(row => row.id === id).canvasPadding.some(mark => mark.field === field),
+      { id: root.id, field }), false, "Zero right padding still projected a canvas handle");
+      const [clamped] = expected[2];
+      const oldTick = await point(right ? { x: clamped.x + clamped.width - 1, y: clamped.y + clamped.height / 2 } : marks[0]);
+      await page.mouse.dblclick(oldTick.x, oldTick.y);
+      await expect(editor).toHaveCount(0);
+      await column.click();
+      await expect(column).toHaveAttribute("aria-pressed", "true");
+      for (const [button, revision, padding, dirty] of [[undo, 3, value, true], [undo, 4, start, false],
+        [redo, 5, value, true], [redo, 6, 0, true]]) {
+        await button.click();
+        await check(label + " editor history", revision, padding, dirty);
+        if (revision === 4) await expect(undo).toBeDisabled();
+      }
+      assert.deepEqual(await edits(), [command(value), command(0), { kind: "undo" }, { kind: "undo" },
+        { kind: "redo" }, { kind: "redo" }]);
+      if (right) {
+        assert.deepEqual(overlaps.map(({ field }) => field), ["paddingTop", "paddingRight"]);
+        let revision = 6;
+        for (const { id, name, mark, start, field } of overlaps) {
+          const layer = page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
+          await layer.click();
+          await expect(layer).toHaveAttribute("aria-pressed", "true");
+          await idle(revision);
+          const row = await page.evaluate(id => window.workspaceRows.find(row => row.id === id), id);
+          assert.equal(row.canvasPadding?.length, 2, name + ": both padding marks must be projected");
+          assert.equal((await point(mark)).scale, 1, name + ": test requires 100% zoom");
+          const target = editorFor(field);
+          await open(mark, start, target);
+          const before = await edits();
+          await target.fill(String(start + 6));
+          await target.press("Enter");
+          await expect(target).toHaveCount(0);
+          await idle(++revision);
+          assert.deepEqual(await edits(), [...before, { kind: "layout", id, field, value: start + 6 }]);
+          assert.equal(await page.evaluate(({ id, field }) => window.workspaceRows.find(row => row.id === id)[field],
+            { id, field }), start + 6);
+        }
+        console.log("Passed overlapping canvas padding editors against pinned OpenPencil");
+      }
+      assert.deepEqual(errors, []);
+      console.log("Passed workspace canvas " + canvasPadding +
+        "-padding numeric editor, isolated preview and one-step history · Chromium " + browser.version());
+      break paddingChecks;
+    }
     const previewDrag = async () => {
       await page.evaluate(() => { delete window.workspacePreviewBoxes; });
       await page.mouse.down();

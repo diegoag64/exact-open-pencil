@@ -29,7 +29,8 @@ function readPresence(state) {
     cursor: point(cursor), viewport: camera(viewport) };
 }
 
-export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMicrophone, onFollowViewport }) {
+export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMicrophone,
+  onFollowViewport, onDocumentChange, onPresenceChange, onLeave }) {
   if (!isRoomId(roomId) || typeof joinRoom !== "function") throw new TypeError("invalid room");
   let room, left = false, backgrounded = false, loadGeneration = 0;
   let guestName = "Guest", following = null, followedView = null;
@@ -143,17 +144,22 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
       room?.dispose();
     } finally {
       document.close();
+      onLeave?.();
     }
   }
 
   try {
     if (seed) document.loadPages();
     room = openCollabRoom({ roomId, editor: document.editor, joinRoom: () => connection.transport });
-    room.onPresenceChange(followViewport);
+    room.onPresenceChange(() => {
+      followViewport();
+      onPresenceChange?.();
+    });
     room.ydoc.on("afterTransaction", transaction => {
       if (!left && !transaction.local && transaction.changed.size) {
         loadGeneration++;
         document.adopt();
+        onDocumentChange?.();
       }
     });
     connection.connect();

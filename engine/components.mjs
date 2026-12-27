@@ -16,7 +16,7 @@ import {
   updateLibraryDefinitions,
 } from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { componentPropertyDefinitions, exposedInstances, instanceExposureIssue } from "@open-pencil/scene-graph/components";
+import { componentPropertyDefinitions, exposableInstances, exposedInstances, instanceExposureIssue } from "@open-pencil/scene-graph/components";
 import {
   instanceLayerId, instanceMainComponent, isInstanceLayerId, parseInstanceLayerId,
 } from "@open-pencil/scene-graph/instances";
@@ -490,21 +490,49 @@ function propertyExposureOwner(graph, node, field) {
   if (propertyFields.has(field) && context?.fields.includes(field)) return context.owner;
 }
 
+function layerPath(graph, layer, ownerId) {
+  const path = [];
+  graph.closest(layer.id, node => {
+    if (node.id === ownerId) return true;
+    path.unshift(node.name);
+    return false;
+  });
+  return path.join(" / ");
+}
+
+function propertyValues(graph, page, kind, id, projected, definition = false) {
+  const assignments = projected.componentPropertyAssignments;
+  return (projected.componentPropertyDefinitions ?? [])
+    .filter(def => propertyTypes.has(def.type) || (definition && def.type === "INSTANCE_SWAP"))
+    .map(({ id: propertyId, name, defaultValue, type }) => {
+      const assignment = assignments?.[propertyId];
+      const value = assignment ?? defaultValue;
+      const candidate = type === "BOOLEAN" ? String(value !== "true") : value;
+      const manageable = definition &&
+        !propertyError(graph, page, { kind: "componentPropertyDelete", id, propertyId });
+      return { id: propertyId, name, type, value, overridden: assignment !== undefined,
+        disabled: !!propertyError(graph, page, { kind, id, propertyId, value: candidate }),
+        ...(definition && { management: { canRename: manageable, canDelete: manageable } }) };
+    });
+}
+
 export function projectPropertyControls(graph, page, node, projected) {
   if (!node) return;
   const { id, type } = node;
   const instance = type === "INSTANCE";
   const definition = type === "COMPONENT" || type === "COMPONENT_SET";
   const kind = instance ? "instancePropertySet" : "componentPropertyDefault";
-  const assignments = projected.componentPropertyAssignments;
-  const properties = (projected.componentPropertyDefinitions ?? []).filter(def => propertyTypes.has(def.type))
-    .map(({ id: propertyId, name, defaultValue, type }) => {
-      const assignment = assignments?.[propertyId];
-      const value = assignment ?? defaultValue;
-      const candidate = type === "BOOLEAN" ? String(value !== "true") : value;
-      return { id: propertyId, name, type, value, overridden: assignment !== undefined,
-        disabled: !!propertyError(graph, page, { kind, id, propertyId, value: candidate }) };
-    });
+  const properties = propertyValues(graph, page, kind, id, projected, definition);
+  const nestedInstances = (definition ? exposableInstances(graph, id) : []).map(nested => {
+    const exposed = nested.isExposedInstance;
+    const disabled = !!propertyError(graph, page, { kind: "instanceExposureSet", id: nested.id, exposed: !exposed });
+    return { id: nested.id, name: layerPath(graph, nested, id), exposed, disabled,
+      empty: disabled && !exposed && instanceExposureIssue(graph, nested) === "nothing-to-expose" };
+  });
+  const exposedGroups = (instance ? projected.exposedInstances ?? [] : []).map(nested => ({
+    id: nested.id, name: layerPath(graph, graph.getNode(nested.id), id),
+    properties: propertyValues(graph, page, kind, nested.id, nested),
+  })).filter(group => group.properties.length);
   const sources = (definition ? componentBindingNodes(graph, id) : [node]).flatMap(source => {
     const context = componentAuthoringContext(graph, source.id);
     const owner = context?.owner;
@@ -513,15 +541,10 @@ export function projectPropertyControls(graph, page, node, projected) {
     const fields = context.fields.filter(field => propertyFields.has(field) &&
       !source.componentPropertyReferences.some(ref => ref.field === field));
     if (!fields.length) return [];
-    const path = [];
-    graph.closest(source.id, layer => {
-      if (layer.id === owner.id) return true;
-      path.unshift(layer.name);
-      return false;
-    });
-    return [{ id: source.id, name: path.join(" / "), fields }];
+    return [{ id: source.id, name: layerPath(graph, source, owner.id), fields }];
   });
-  if (properties.length || sources.length) return { id, kind, properties, sources };
+  if (properties.length || sources.length || nestedInstances.length || exposedGroups.length)
+    return { id, kind, properties, sources, nestedInstances, exposedGroups };
 }
 
 export function componentError(graph, page, intent, selection) {

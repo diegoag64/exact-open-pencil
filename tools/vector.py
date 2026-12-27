@@ -10,9 +10,8 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
 from run import LEDGER, ROOT, SOURCE, WORK, runtime
 
-def capture_hosts(work, capture):
+def capture_hosts(work, capture, include_macos):
     from file import FIXTURE, PIN, SDK, build
-    from native import launch, package
 
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         sys.exit("Wrong SDK")
@@ -23,6 +22,11 @@ def capture_hosts(work, capture):
     build(web, dist, True)
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
                     "--vector-host-replay"], check=True)
+    if not include_macos:
+        print("Skipped native macOS host replay (requires macOS)", flush=True)
+        return
+    from native import launch, package
+
     native = work / "native"
     native.mkdir()
     product = package(native, native / "product", True, vectors=True)
@@ -69,7 +73,10 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         capture = work / "exchange"
         capture.mkdir()
         subprocess.run([*command, script, "--host-fixtures", str(capture)], cwd=work, check=True)
-        capture_hosts(work, capture)
+        include_macos = sys.platform == "darwin"
+        capture_hosts(work, capture, include_macos)
         suite_args.extend(["--host-outputs", str(capture)])
+        if include_macos:
+            suite_args.append("--include-macos")
     result = subprocess.run([*command, script, *suite_args], cwd=work)
 sys.exit(result.returncode)
