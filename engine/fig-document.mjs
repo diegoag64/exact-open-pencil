@@ -1836,13 +1836,24 @@ async function transfer(message, state, native, rasterizer) {
     validatePage() {
       if (!supported(graph.getNode(state.page))) throw new UnsupportedPage();
     },
-    async validateRaster(created, images) {
+    async validateRaster(created, images, resources) {
       const scene = createDocumentGraph("design", "light");
       scene.documentColorSpace = graph.documentColorSpace;
       const [page] = scene.getPages();
       for (const [hash, { bytes }] of images) scene.images.set(hash, bytes);
       for (const [id, { type, parent, props }] of created)
         scene.createNode(type, parent === state.page ? page.id : parent === graph.rootId ? scene.rootId : parent, props, id);
+      if (resources) {
+        scene.variables = new Map(graph.variables);
+        scene.variableCollections = new Map(graph.variableCollections);
+        for (const collection of resources.collections) scene.addCollection(structuredClone(collection));
+        for (const variable of resources.variables) {
+          const collection = scene.variableCollections.get(variable.collectionId);
+          if (collection === graph.variableCollections.get(variable.collectionId))
+            scene.addCollection(structuredClone(collection));
+          scene.addVariable(structuredClone(variable));
+        }
+      }
       await render(scene.getChildren(page.id), scene);
     },
     async decodeImage(bytes, type) {

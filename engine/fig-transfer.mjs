@@ -7,12 +7,16 @@ import { initCodec } from "@open-pencil/kiwi/fig/codec";
 import { figFileKind, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/container";
 import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
 import { convertColor } from "@open-pencil/scene-graph/color";
 import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
 import { createDefaultNode } from "@open-pencil/scene-graph/node-defaults";
-import { OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
+import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
+import { copyVariableTables, layerDependencies, libraryModeOf, matchLibraryResources,
+  withoutLibraryKey } from "@open-pencil/scene-graph/transfer";
+import { mapVariableValueReferences, variableValueReferences } from "@open-pencil/scene-graph/variables";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { inflateSync } from "fflate";
 import { preflight } from "./archive.mjs";
@@ -22,6 +26,7 @@ import { TransferError } from "./transfer.mjs";
 
 const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
 const types = new Set(["RECTANGLE", "TEXT", ...containers]);
+const variableTypes = new Set(["VARIABLE", "VARIABLE_SET"]);
 const numeric = ["width", "height", "opacity", "rotation", "cornerRadius", "fontSize", "fontWeight"];
 const flags = ["visible", "locked", "flipX", "flipY", "clipsContent", "italic", "autoRename"];
 const strings = ["name", "text", "fontFamily", "fontStyle", "textAlignHorizontal", "textAlignVertical",
@@ -45,6 +50,11 @@ function fields(node, keys, accepts) {
     return [[key, node[key]]];
   }));
 }
+
+const recordOf = accepts => value => value && typeof value === "object" && !Array.isArray(value) &&
+  Object.values(value).every(accepts);
+const referenceRecord = recordOf(value => typeof value === "string" && !!value);
+const bindingFields = ["boundVariables", "variableModes", "variableBindingScales"];
 
 function paint(fill) {
   if (!fill || !["SOLID", "IMAGE"].includes(fill.type)) throw unsupported();
@@ -72,6 +82,8 @@ function layer(node) {
     ...fields(node, numeric, Number.isFinite),
     ...fields(node, flags, x => typeof x === "boolean"),
     ...fields(node, strings, x => typeof x === "string" || x === null),
+    ...fields(node, ["boundVariables", "variableModes"], referenceRecord),
+    ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
   if (!fits(result.width, result.height) || !Array.isArray(node.fills)) throw bad();
   if (result.opacity !== undefined && (result.opacity < 0 || result.opacity > 1)) throw bad();
@@ -103,7 +115,8 @@ function capture(node, graph) {
     throw unsupported();
   const mirroredCorners = !node.independentCorners && cornerKeys.every(key => node[key] === node.cornerRadius);
   const pluginData = node.pluginData.filter(entry => entry.pluginId !== OPEN_PENCIL_PLUGIN_ID ||
-    !((entry.key === "textDirection" && entry.value === node.textDirection) ||
+    !(entry.key === OPEN_PENCIL_PLUGIN_DATA.boundVariables.key ||
+      (entry.key === "textDirection" && entry.value === node.textDirection) ||
       (entry.key === "layoutDirection" && entry.value === "AUTO")));
   const fontFeatures = node.fontFeatures.filter(({ tag, enabled }) => clipboardFontDefaults.get(tag) !== enabled);
   if (Object.entries({ ...node, pluginData, fontFeatures }).some(([key, value]) =>
@@ -121,6 +134,82 @@ function capture(node, graph) {
       return { name, bytes, mimeType: header.type };
     });
   return { kind: "layer", type: node.type, props, assets, claims: claims && [...claims.keys()] };
+}
+
+function reuseOriginals(incoming, existing, assetKey) {
+  const local = new Map();
+  for (const item of existing.values()) if (!item.key) local.set(assetKey(item), item);
+  return incoming.flatMap(item => {
+    const direct = existing.get(item.id);
+    const original = direct && assetKey(direct) === item.key &&
+      (!direct.key || direct.version === item.version) ? direct : local.get(item.key);
+    return original ? [[item, original]] : [];
+  });
+}
+
+function planVariables(graph, { variables, collections }, sameDocument, issued) {
+  const reuse = matchLibraryResources(graph, { variables, collections, styles: [] });
+  if (sameDocument) {
+    for (const [source, original] of reuseOriginals(collections, graph.variableCollections, collectionAssetKey)) {
+      reuse.collections.set(source.id, original.id);
+      for (const mode of source.modes) {
+        const originalMode = original.modes.find(candidate => candidate.modeId === mode.modeId) ??
+          original.modes.find(candidate => libraryModeOf(candidate) === libraryModeOf(mode)) ??
+          original.modes.find(candidate => candidate.name === mode.name);
+        if (originalMode) reuse.modes.set(mode.modeId, originalMode.modeId);
+      }
+    }
+    for (const [source, original] of reuseOriginals(variables, graph.variables, variableAssetKey))
+      reuse.variables.set(source.id, original.id);
+  }
+  // Leave dangling aliases dangling, even if the foreign GUID names something here.
+  const present = new Set(variables.map(variable => variable.id));
+  const missing = new Set();
+  for (const variable of variables)
+    for (const value of Object.values(variable.valuesByMode))
+      for (const id of variableValueReferences(value))
+        if (!present.has(id)) missing.add(id);
+  const reserved = new Set([...issued, ...missing]);
+  const nextId = () => graph.nextNodeId(reserved);
+  const variableIds = new Map(variables.map(({ id }) => [id, reuse.variables.get(id) ?? nextId()]));
+  const collectionIds = new Map(collections.map(({ id }) => [id, reuse.collections.get(id) ?? nextId()]));
+  const modeIds = new Map(collections.flatMap(({ modes }) => modes.map(({ modeId }) =>
+    [modeId, reuse.modes.get(modeId) ?? nextId()])));
+  for (const id of missing)
+    if (graph.isEntityIdTaken(id) || issued.has(id)) variableIds.set(id, nextId());
+  const variable = id => variableIds.get(id) ?? id;
+  const collection = id => collectionIds.get(id) ?? id;
+  const mode = id => modeIds.get(id) ?? id;
+  const own = item => reuse.local.has(item.id) ? withoutLibraryKey(item) : item;
+  return {
+    collections: collections.filter(item => !reuse.collections.has(item.id)).map(item => ({
+      ...own(item), id: collection(item.id), defaultModeId: mode(item.defaultModeId),
+      modes: item.modes.map(entry => ({ ...entry, modeId: mode(entry.modeId),
+        ...(item.key && !reuse.local.has(item.id) && { libraryModeId: libraryModeOf(entry) }),
+      })),
+      variableIds: item.variableIds.map(variable),
+    })),
+    variables: variables.filter(item => !reuse.variables.has(item.id)).map(item => ({
+      ...own(item), id: variable(item.id), collectionId: collection(item.collectionId),
+      valuesByMode: Object.fromEntries(Object.entries(item.valuesByMode).map(([id, value]) =>
+        [mode(id), mapVariableValueReferences(value, variable, mode)])),
+    })),
+    remap(props) {
+      if (props.boundVariables) props.boundVariables = Object.fromEntries(
+        Object.entries(props.boundVariables).map(([field, id]) => [field, variable(id)]));
+      if (props.variableModes) props.variableModes = Object.fromEntries(
+        Object.entries(props.variableModes).map(([id, modeId]) => [collection(id), mode(modeId)]));
+    },
+  };
+}
+
+function copyTransferVariables(source, target, nodes) {
+  const { variables, collections } = layerDependencies(source, nodes);
+  copyVariableTables(target, variables, collections, () => [source]);
+  for (const id of variables) {
+    const variable = source.variables.get(id);
+    if (variable.deleted) target.addVariable(structuredClone(variable));
+  }
 }
 
 function clipboardChunks(binary) {
@@ -169,7 +258,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
     if (message.pasteAssetType != null && message.pasteAssetType !== "UNKNOWN") throw unsupported();
     for (const change of message.nodeChanges) {
       if ((change.type === "COMPONENT" || !types.has(change.type)) &&
-          !["SYMBOL", "DOCUMENT", "CANVAS"].includes(change.type))
+          !variableTypes.has(change.type) && !["SYMBOL", "DOCUMENT", "CANVAS"].includes(change.type))
         throw unsupported();
       if (change.type === "INSTANCE" && !change.symbolData?.symbolID) throw bad();
     }
@@ -218,7 +307,10 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
     nodes.push({ id, parentId, x, y, childIds, name, text, dependencyIds, ...captured });
     for (let i = childIds.length - 1; i >= 0; i--) pending.push([childIds[i], id]);
   }
-  return { sourcePageId, sourceDocId, nodes };
+  const variableResources = graph.variables.size || graph.variableCollections.size ? {
+    collections: [...graph.variableCollections.values()], variables: [...graph.variables.values()],
+  } : undefined;
+  return { sourcePageId, sourceDocId, nodes, variableResources };
 }
 
 export function editableImageFillIndex(graph, node, page) {
@@ -336,6 +428,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
           for (const child of graph.getChildren(node.id).reverse()) subtree.push([child, node.id]);
         }
       }
+      copyTransferVariables(graph, scene, scene.getAllNodes());
       await initCodec();
       const html = await buildFigmaClipboardHTML(roots, scene);
       ensureActive();
@@ -406,7 +499,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       if (imageHandleId !== undefined) handleStore.release(imageHandleId);
       return group;
     },
-    async commitBatch(label, inserted) {
+    async commitBatch(label, inserted, payload) {
       const images = new Map(), created = new Map(), roots = [], handles = [], claims = new Map();
       for (const node of inserted) {
         ensureActive();
@@ -440,6 +533,8 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         if (node.kind === "layer") {
           type = node.type;
           props = layer({ ...node.props, type });
+          if (!payload?.variableResources && bindingFields.some(field => Object.keys(props[field] ?? {}).length))
+            throw bad();
           if (node.claims !== undefined) {
             const address = parseInstanceLayerId(node.id);
             if (type !== "TEXT" || !Array.isArray(node.claims) ||
@@ -472,11 +567,16 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       for (const { type, props } of created.values()) {
         if (type === "INSTANCE" && created.get(props.componentId)?.type !== "COMPONENT") throw bad();
       }
-      await validateRaster?.(created, images);
+      const resources = payload?.variableResources && planVariables(
+        graph, payload.variableResources, payload.sourceDocId === id, issued);
+      if (resources) for (const { props } of created.values()) resources.remap(props);
+      await validateRaster?.(created, images, resources);
       ensureActive();
       const addedImages = [];
       try {
         const group = view.recordTransfer(state, label, () => {
+          for (const collection of resources?.collections ?? []) graph.addCollection(collection);
+          for (const variable of resources?.variables ?? []) graph.addVariable(variable);
           for (const [hash, { bytes }] of images) if (!graph.images.has(hash)) {
             graph.images.set(hash, bytes);
             addedImages.push(hash);
