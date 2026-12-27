@@ -34,6 +34,16 @@ try {
     external.push(route.request().url());
     return route.abort();
   });
+  await tab.addInitScript(() => {
+    // The workspace asks for shader effects only where WebGPU exists.
+    if (!navigator.gpu) Object.defineProperty(navigator, "gpu", { value: {} });
+    window.effectRequests = [];
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...rest) {
+      if (message?.intent?.kind === "variableValue") window.effectRequests.push(message.effectInput === true);
+      return post.call(this, message, ...rest);
+    };
+  });
   await tab.goto(origin);
   await tab.evaluate(async () => {
     const { roster } = await import("/index.mjs");
@@ -206,6 +216,9 @@ try {
   await select("Label");
   assert.equal(await (await field("Title", "Day")).inputValue(), "Longer\ntitle");
   report("Saved and reopened", reopened);
+  // Without it the worker keeps stale shader effects after an edit moves their input.
+  const effectRequests = await tab.evaluate(() => window.effectRequests);
+  assert.ok(effectRequests.length && effectRequests.every(Boolean), "value edits request shader effects");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log("Chromium", browser.version(), "· web workspace variable value editing passed");
