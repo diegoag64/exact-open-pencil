@@ -20,6 +20,8 @@ import { componentPropertyDefinitions, exposedInstances, instanceExposureIssue }
 import {
   instanceLayerId, instanceMainComponent, isInstanceLayerId, parseInstanceLayerId,
 } from "@open-pencil/scene-graph/instances";
+import { canCreateSlot, slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
+import { generatedFrameOwner } from "@open-pencil/scene-graph/generated";
 import { layerDependencies } from "@open-pencil/scene-graph/transfer";
 import * as v from "valibot";
 import { resolveFigComponent } from "./archive.mjs";
@@ -28,9 +30,10 @@ const variantEdits = new Set([
   "variantPropertyAdd", "variantPropertyRename", "variantPropertyRemove",
   "variantValueAdd", "variantValueRename", "variantValueRemove", "variantValueSet",
 ]);
+const slotEdits = new Set(["slotCreate", "slotUpdate", "slotRemove"]);
 
 export const componentEdits = new Set([
-  ...variantEdits,
+  ...variantEdits, ...slotEdits,
   "componentCreate", "componentSetCreate", "instanceCreate", "instanceDetach", "instanceReset", "instanceSwap",
   "componentPropertyExpose", "componentPropertyDefault", "componentPropertyRename", "componentPropertyDelete",
   "instancePropertySet", "instanceExposureSet",
@@ -295,7 +298,71 @@ export function editLibrary(editor, page, { kind, libraryId, assetKey, x, y }, {
 }
 
 // Kiwi strings terminate at NUL, so a FIG cannot save one.
-const trimmed = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0") ? value.trim() : "";
+const figString = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
+const trimmed = value => figString(value) ? value.trim() : "";
+
+function slotTargets({ id, ids }, selection) {
+  return ids !== undefined ? ids : id !== undefined ? [id] : selection;
+}
+
+function slotLayerError(graph, page, node) {
+  if (!node || node.id === page || node.internalOnly || graph.pageOf(node.id) !== page) return "unknown-layer";
+  const capability = getNodeEditCapability(graph, node.id);
+  if (!capability.editable) return capability.reason;
+  return graph.closest(node.id, layer => layer.locked || layer.internalOnly) ? "invalid" : null;
+}
+
+function validSlotPatch(current, patch) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) return false;
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === "name" ? !figString(value) || !value.length
+      : key === "description" ? !figString(value)
+        : key === "preferredValues" ? !Array.isArray(value) || !Array.from(value).every(figString)
+          : key !== "slotSettings") return false;
+  }
+  if (!Object.hasOwn(patch, "slotSettings")) return true;
+  const settings = patch.slotSettings;
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return false;
+  for (const [key, value] of Object.entries(settings)) {
+    if (key === "minChildren" || key === "maxChildren") {
+      if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) return false;
+    } else if (!["allowPreferredValuesOnly", "displayEmptyByDefault", "stretchChildOnInsert"].includes(key) ||
+      typeof value !== "boolean") return false;
+  }
+  const { minChildren, maxChildren } = { ...current.slotSettings, ...settings };
+  return minChildren === undefined || maxChildren === undefined || minChildren <= maxChildren;
+}
+
+function slotError(graph, page, intent, selection) {
+  const { kind, id, ids, propertyId, patch } = intent;
+  if (kind === "slotCreate") {
+    const targets = slotTargets(intent, selection);
+    if ((id !== undefined && ids !== undefined) || !Array.isArray(targets) || !targets.length ||
+      new Set(targets).size !== targets.length || !Array.from(targets).every(id => typeof id === "string")) return "invalid";
+    const nodes = targets.map(id => graph.getNode(id));
+    for (const node of nodes) {
+      const reason = slotLayerError(graph, page, node);
+      if (reason) return reason;
+      if (graph.closest(node.parentId, layer => layer.type === "INSTANCE")) return "invalid";
+    }
+    const [first] = nodes;
+    const owner = slotOwner(graph, first);
+    if (!owner) return "invalid";
+    const reason = slotLayerError(graph, page, owner);
+    if (reason) return reason;
+    if (nodes.length === 1 && canCreateSlot(graph, first)) return figString(first.name) ? null : "invalid";
+    return nodes.every(node => node.parentId === first.parentId && !generatedFrameOwner(graph, node)) &&
+      slotScope(graph, first.parentId).kind === "free" ? null : "invalid";
+  }
+  const owner = typeof id === "string" && graph.getNode(id);
+  const reason = slotLayerError(graph, page, owner);
+  if (reason) return reason;
+  if (owner.type !== "COMPONENT" && owner.type !== "COMPONENT_SET") return "invalid";
+  const current = owner.componentPropertyDefinitions.find(def => def.id === propertyId && def.type === "SLOT");
+  if (!current || (kind === "slotUpdate" && !validSlotPatch(current, patch))) return "invalid";
+  if (kind === "slotRemove" && owner.type === "COMPONENT_SET" && !buildSavedVariants(graph, owner.id)) return "invalid";
+  return null;
+}
 
 function variantError(graph, node, { kind, propertyId, name, value, previousValue, replacement }) {
   const editsVariant = kind === "variantValueSet";
@@ -415,6 +482,7 @@ function propertyError(graph, page, intent) {
 
 export function componentError(graph, page, intent, selection) {
   const { kind, id, componentId, x, y } = intent;
+  if (slotEdits.has(kind)) return slotError(graph, page, intent, selection);
   if (propertyEdits.has(kind)) return propertyError(graph, page, intent);
   if (kind === "instanceCreate") {
     if (!((x === undefined && y === undefined) || (Number.isFinite(x) && Number.isFinite(y)))) return "invalid";
@@ -476,6 +544,20 @@ export function unchangedComponent(graph, intent, selection) {
 export function editComponent(editor, page, intent) {
   const { kind, id, componentId, x, y } = intent;
   switch (kind) {
+    case "slotCreate": {
+      const targets = slotTargets(intent, [...editor.state.selectedIds]);
+      if (targets.length === 1 && canCreateSlot(editor.graph, editor.graph.getNode(targets[0])))
+        return { propertyId: editor.convertToSlot(targets[0]) };
+      editor.select(targets);
+      const propertyId = editor.createSlot();
+      return { propertyId, created: [...editor.state.selectedIds][0] };
+    }
+    case "slotUpdate":
+      editor.updateSlot(id, intent.propertyId, intent.patch);
+      break;
+    case "slotRemove":
+      editor.removeSlot(id, intent.propertyId);
+      break;
     case "componentPropertyExpose":
       return editor.exposeComponentProperty(id, intent.field ?? "VISIBLE", intent.name);
     case "componentPropertyDefault":
@@ -558,5 +640,7 @@ export function remapComponent(intent, ids) {
     }
   }
   if (next.ids) next.ids = next.ids.map(id => ids.get(id) ?? id);
+  if (next.kind === "slotUpdate" && next.patch.preferredValues)
+    next.patch = { ...next.patch, preferredValues: next.patch.preferredValues.map(id => ids.get(id) ?? id) };
   return next;
 }

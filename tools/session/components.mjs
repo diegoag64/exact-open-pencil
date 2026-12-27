@@ -7,6 +7,7 @@ import {
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { componentPropertyDefinitions, createComponentPropertyId, exposedInstances } from "@open-pencil/scene-graph/components";
 import { instanceMainComponent, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
+import { clearSlotContent, instanceSlotFrames, slotPropertyId, slotScope } from "@open-pencil/scene-graph/slots";
 import { receive } from "../../engine/projection.mjs";
 import { bindDocument, replay } from "../../engine/session.mjs";
 
@@ -914,7 +915,200 @@ export function variantArchiveCase(equal, ids, send) {
   });
 }
 
+function slotFixture(ids) {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const other = graph.addPage("Occurrences");
+  const owner = graph.createNode("COMPONENT_SET", page.id, { name: "Cards" });
+  const component = graph.createNode("COMPONENT", owner.id, { name: "Card", width: 120, height: 80 });
+  const notSlot = { id: "prop:variant", name: "State", type: "VARIANT", defaultValue: "Default",
+    variantOptions: ["Default"] };
+  graph.updateNode(owner.id, { componentPropertyDefinitions: [notSlot] });
+  graph.updateNode(component.id, { name: "State=Default", componentPropertyValues: { State: "Default" } });
+  const frame = graph.createNode("FRAME", component.id, { name: "Body", width: 80, height: 32 });
+  const fallback = graph.createNode("RECTANGLE", frame.id, { name: "Default", width: 20, height: 20 });
+  const layers = [40, 64].map(x => graph.createNode("RECTANGLE", component.id,
+    { name: String(x), x, y: 44, width: 12, height: 12 }));
+  const outside = graph.createNode("FRAME", page.id, { name: "Outside" });
+  const protectedComponent = graph.createNode("COMPONENT", page.id, {
+    librarySource: { readOnly: true, sourceNodeId: "source",
+      identity: { libraryId: "library", assetKey: "card", revisionId: "v1" } },
+    componentPropertyDefinitions: [{ id: "prop:protected", name: "Protected", type: "SLOT", defaultValue: "" }],
+  });
+  const protectedFrame = graph.createNode("FRAME", protectedComponent.id);
+  const instances = [page, other].map((p, i) => {
+    const instance = graph.createInstance(component.id, p.id);
+    graph.updateNode(instance.id, { name: i ? "Empty occurrence" : "Owned occurrence" });
+    return instance;
+  });
+  return { graph, page, other, owner, component, frame, fallback, layers, outside, protectedComponent, protectedFrame, instances };
+}
+
+function slotState({ graph, owner, component, instances }) {
+  const definitions = graph.getNode(owner.id).componentPropertyDefinitions;
+  const read = node => graph.getChildren(node.id).map(child => [
+    child.name, child.type, child.layoutMode,
+    definitions.find(def => def.id === slotPropertyId(child))?.name ?? null, read(child),
+  ]);
+  return {
+    definitions: definitions.map(({ id, ...fields }) => fields),
+    localDefinitions: graph.getNode(component.id).componentPropertyDefinitions,
+    component: read(component),
+    instances: instances.map(node => [read(node), definitions.map(def =>
+      Object.hasOwn(graph.getNode(node.id).componentPropertyAssignments, def.id))]),
+  };
+}
+
+function slotCase(equal, ids, send) {
+  const port = slotFixture(ids), core = slotFixture(ids);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("slots", port.graph);
+  const writer = session.attach("writer");
+  const compare = () => {
+    source.flushComponentSync();
+    equal(slotState(port), slotState(core));
+  };
+  const step = (intent, action) => {
+    const revision = writer.snapshot().revision;
+    const result = send(writer, intent);
+    const sourceId = action();
+    equal(result.revision, revision + 1);
+    compare();
+    send(writer, undo);
+    source.undo.undo();
+    compare();
+    send(writer, redo);
+    source.undo.redo();
+    compare();
+    return [result, sourceId];
+  };
+  try {
+    const [{ propertyId }, coreId] = step({ kind: "slotCreate", id: port.frame.id },
+      () => source.convertToSlot(core.frame.id));
+    equal(typeof propertyId, "string");
+    equal(slotPropertyId(port.graph.getNode(port.frame.id)), propertyId);
+    const [{ created: wrapper, propertyId: wrapped }, coreWrapped] = step(
+      { kind: "slotCreate", ids: port.layers.map(node => node.id).reverse() }, () => {
+        source.select(core.layers.map(node => node.id).reverse());
+        return source.createSlot();
+      });
+    equal(slotPropertyId(port.graph.getNode(wrapper)), wrapped);
+    const patch = { name: "Content", description: "Card body", preferredValues: [port.component.id],
+      slotSettings: { minChildren: 1, maxChildren: 2, allowPreferredValuesOnly: true } };
+    const update = { kind: "slotUpdate", id: port.owner.id, propertyId, patch };
+    step(update, () => source.updateSlot(core.owner.id, coreId, patch));
+    const before = writer.snapshot().revision;
+    for (const [intent, reason] of [
+      [{ kind: "slotCreate", ids: [] }, "invalid"],
+      [{ kind: "slotCreate", id: "missing" }, "unknown-layer"],
+      [{ kind: "slotCreate", id: port.outside.id }, "invalid"],
+      [{ kind: "slotCreate", ids: [port.layers[0].id, port.fallback.id] }, "invalid"],
+      [{ kind: "slotCreate", id: instanceSlotFrames(port.graph, port.instances[0])[0].id }, "invalid"],
+      [{ kind: "slotCreate", id: port.protectedFrame.id }, "library-definition"],
+      [{ ...update, propertyId: "missing" }, "invalid"],
+      [{ ...update, propertyId: "prop:variant" }, "invalid"],
+      [{ kind: "slotRemove", id: port.owner.id, propertyId: "prop:variant" }, "invalid"],
+      [{ ...update, patch: { name: "bad\0name" } }, "invalid"],
+      [{ ...update, patch: { description: "\ud800" } }, "invalid"],
+      [{ ...update, patch: { preferredValues: ["bad\0key"] } }, "invalid"],
+      [{ ...update, patch: { slotSettings: { maxChildren: 0 } } }, "invalid"],
+      [{ ...update, patch: { slotSettings: { minChildren: 0.5 } } }, "invalid"],
+      [{ ...update, id: port.protectedComponent.id, propertyId: "prop:protected" }, "library-definition"],
+      [{ kind: "slotRemove", id: port.protectedComponent.id, propertyId: "prop:protected" }, "library-definition"],
+    ]) equal(writer.apply(writer.request(intent)).reason, reason);
+    equal(writer.snapshot().revision, before);
+    // Wrapping also creates a frame ID; use it in a later journal entry.
+    const coreWrapper = core.graph.getChildren(core.component.id).find(node => slotPropertyId(node) === coreWrapped).id;
+    step({ kind: "slotRemove", id: port.owner.id, propertyId: wrapped },
+      () => source.removeSlot(core.owner.id, coreWrapped));
+    const [{ propertyId: rebound }] = step({ kind: "slotCreate", id: wrapper }, () => source.convertToSlot(coreWrapper));
+    const reboundName = port.graph.getNode(port.owner.id).componentPropertyDefinitions.find(def => def.id === rebound).name;
+    const remove = { kind: "slotRemove", id: port.owner.id, propertyId };
+    const copy = slotFixture(ids);
+    const reserved = copy.graph.createNode("RECTANGLE", copy.page.id);
+    copy.graph.deleteNode(reserved.id);
+    const playback = replay("slot replay", session.log(), undefined, copy.graph);
+    try {
+      equal(slotState(copy), slotState(port));
+      const replayed = copy.graph.getNode(copy.owner.id).componentPropertyDefinitions;
+      equal(replayed.find(def => def.name === "Content").id !== propertyId, true);
+      equal(copy.graph.getChildren(copy.component.id).find(node => slotPropertyId(node) ===
+        replayed.find(def => def.name === reboundName).id).id !== wrapper, true);
+    } finally {
+      playback.session.close();
+    }
+    for (const fixture of [port, core]) {
+      for (const [i, instance] of fixture.instances.entries()) {
+        const [frame] = instanceSlotFrames(fixture.graph, instance);
+        clearSlotContent(fixture.graph, slotScope(fixture.graph, frame.id));
+        if (!i) fixture.graph.createNode("RECTANGLE", frame.id, { name: "Owned" });
+      }
+    }
+    step(remove, () => source.removeSlot(core.owner.id, coreId));
+    equal(slotState(port).instances.map(([children]) => children[0][4][0][0]), ["Default", "Default"]);
+    send(writer, undo);
+    equal(slotState(port).instances.map(([children]) => children[0][4].map(child => child[0])), [["Owned"], []]);
+    const [ownedFrame] = instanceSlotFrames(port.graph, port.instances[0]);
+    const nestedDefinition = port.graph.createNode("COMPONENT", ownedFrame.id);
+    const nestedFrame = port.graph.createNode("FRAME", nestedDefinition.id);
+    const nestedBefore = writer.snapshot().revision;
+    equal(writer.apply(writer.request({ kind: "slotCreate", id: nestedFrame.id })).reason, "invalid");
+    equal(writer.snapshot().revision, nestedBefore);
+    equal(slotPropertyId(port.graph.getNode(nestedFrame.id)), undefined);
+    const badName = port.graph.createNode("FRAME", port.component.id, { name: "Bad\0name" });
+    equal(writer.apply(writer.request({ kind: "slotCreate", id: badName.id })).reason, "invalid");
+    equal(slotPropertyId(port.graph.getNode(badName.id)), undefined);
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
+export async function slotArchiveCase(equal, ids, send) {
+  const fixture = slotFixture(ids);
+  const { graph, owner, frame, instances, other } = fixture;
+  const session = bindDocument("author slots", graph);
+  const writer = session.attach("writer");
+  const { propertyId } = send(writer, { kind: "slotCreate", id: frame.id });
+  send(writer, { kind: "slotUpdate", id: owner.id, propertyId,
+    patch: { name: "Content", description: "Card body", slotSettings: { maxChildren: 2 } } });
+  for (const instance of instances) {
+    const [slot] = instanceSlotFrames(graph, instance);
+    clearSlotContent(graph, slotScope(graph, slot.id));
+  }
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const archive = await openArchive((await figFormat.writeDocument(graph)).data);
+  session.close();
+  const bound = bindDocument("remove reopened slot", archive.graph);
+  try {
+    const view = bound.attach("writer");
+    const slot = archive.graph.getNode(owner.id).componentPropertyDefinitions.find(def => def.type === "SLOT");
+    equal([slot.name, slot.description, slot.slotSettings.maxChildren], ["Content", "Card body", 2]);
+    equal(slotPropertyId(archive.graph.getNode(frame.id)), slot.id);
+    equal(archive.graph.getNode(instances[1].id), undefined);
+    send(view, { kind: "slotRemove", id: owner.id, propertyId: slot.id });
+    equal(archive.graph.getNode(instances[1].id).componentPropertyAssignments, {});
+    send(view, undo);
+    equal(Object.hasOwn(archive.graph.getNode(instances[1].id).componentPropertyAssignments, slot.id), true);
+    send(view, redo);
+    const saved = await openArchive((await archive.save()).data);
+    try {
+      saved.load(other.id);
+      equal(saved.graph.getNode(owner.id).componentPropertyDefinitions.some(def => def.type === "SLOT"), false);
+      equal(slotPropertyId(saved.graph.getNode(frame.id)), undefined);
+      for (const { id } of instances) equal(saved.graph.getNode(id).componentPropertyAssignments, {});
+    } finally {
+      saved.close();
+    }
+  } finally {
+    bound.close();
+    archive.close();
+  }
+}
+
 export function componentCases(test, equal, ids, send) {
+  test("Slot authoring matches Core through history and replay", () => slotCase(equal, ids, send));
   test("Variant axes and values match Core through history and replay", () => variantCase(equal, ids, send));
   test("Boolean visibility authoring matches Core through history and replay", () => visibilityCase(equal, ids, send));
   test("Text property authoring matches Core through history and replay", () => textPropertyCase(equal, ids, send));

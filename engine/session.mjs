@@ -29,7 +29,7 @@ import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pen
 import { motionTimeline } from "@open-pencil/scene-graph/motion";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
-import { slotScope } from "@open-pencil/scene-graph/slots";
+import { slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
@@ -708,6 +708,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
+    if (slotOwner(graph, node)?.parentId === page &&
+      !graph.closest(id, layer => layer.internalOnly)) return true;
     if (editableLabel(node, page, graph)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
@@ -1041,6 +1043,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "variantValueRename":
       case "variantValueRemove":
       case "variantValueSet":
+      case "slotCreate":
+      case "slotUpdate":
+      case "slotRemove":
         try {
           return componentError(graph, page, intent, selection);
         } catch {
@@ -1389,7 +1394,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
     const importsTokens = kind === "designTokensImport";
     const mayReshapePath = kind === "variableValue" || kind === "variableMode" || importsTokens;
-    if (kind === "styleBinding" || kind === "componentPropertyDelete" || mayReshapePath) {
+    if (kind === "styleBinding" || kind === "componentPropertyDelete" || kind === "slotRemove" || mayReshapePath) {
       try {
         if (populateAllFigPages(graph)) {
           const error = validate(page, intent, view.selection);
@@ -1689,7 +1694,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       emptied = removed;
       updateRevision(view, previous, kind === "undo" || kind === "redo" ? null : oldest);
     }
-    const creation = kind === "variableCollectionAdd"
+    const creation = kind === "slotCreate" ? created : kind === "variableCollectionAdd"
       ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId }
       : kind === "componentPropertyExpose" || kind === "variantPropertyAdd" ? { propertyId: created } : { created };
     journal.push({ view: view.token, intent, ...creation,
@@ -2057,7 +2062,9 @@ function* replaySteps(session, log, graph) {
     if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
     if (boardEdits.has(intent.kind)) return remapBoard(intent, ids);
     if (asyncSpecEdits.has(intent.kind)) return remapSpec(intent, ids);
-    if (intent.kind === "select" || (intent.kind === "setShaderPaint" && intent.ids !== undefined))
+    if (intent.kind === "select")
+      return { ...intent, ids: intent.ids.map(id => ids.get(id) ?? id) };
+    if (intent.kind === "setShaderPaint" && intent.ids !== undefined)
       return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     if (intent.kind === "exportSetting") {
       const { target } = intent;

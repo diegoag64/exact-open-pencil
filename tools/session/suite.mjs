@@ -15,7 +15,7 @@ import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 import {
   boundTextCase, componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase, variantArchiveCase,
-  nestedExposureCase, propertyRenameDeleteArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
+  nestedExposureCase, propertyRenameDeleteArchiveCase, slotArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
 } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
 import { specArchiveCase, specExchangeCase, specParityCase, specRefusalCase } from "./specs.mjs";
@@ -4325,7 +4325,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 161 : 147;
+const expected = typeof WorkerGlobalScope === "undefined" ? 163 : 148;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
@@ -4347,6 +4347,8 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("Text property definitions, bindings and overrides survive FIG reopen");
   await variantArchiveCase(equal, ids, send);
   passed.push("variant axes, values and compatible overrides survive FIG reopen");
+  await slotArchiveCase(equal, ids, send);
+  passed.push("slot definitions and removal on unopened pages survive FIG reopen");
   await boundTextCase(equal, ids, send, true);
   passed.push("Direct bound-text edits survive FIG reopen");
   await propertyRenameDeleteArchiveCase(equal, ids, send);
