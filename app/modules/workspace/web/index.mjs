@@ -4428,7 +4428,7 @@ class Workspace {
     const refresh = async () => {
       tab.automationRefresh = null;
       if (this.closed || this.tabs.get(id) !== tab) return;
-      if (this.busy || this.drag || this.resizing || this.textSelection?.changed) {
+      if (this.busy || this.drag || this.resizing) {
         tab.automationRefresh = setTimeout(refresh, 50);
         return;
       }
@@ -4462,6 +4462,11 @@ class Workspace {
           tab.state = state;
           this.trackDraft(id);
           this.previews.updated(id);
+        }
+        if (tab.closeAfterAutomationRefresh) {
+          const { owner, fromMenu, middle } = tab.closeAfterAutomationRefresh;
+          delete tab.closeAfterAutomationRefresh;
+          if (owner === this.active) this.closeTab(id, fromMenu, middle);
         }
         if (decodeError) throw decodeError;
       }, false, true, true);
@@ -4513,6 +4518,10 @@ class Workspace {
   closeTab(id, fromMenu = false, middle = false) {
     const tab = this.tabs.get(id);
     if (!tab) return;
+    if (tab.automationRefresh) {
+      tab.closeAfterAutomationRefresh = { owner: this.active, fromMenu, middle };
+      return;
+    }
     if (tab.state?.dirty) {
       this.pendingClose = { id, middle, owner: this.active, revision: tab.state.revision };
       // Chromium can restore focus but leave the selection in the closed dialog.

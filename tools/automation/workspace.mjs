@@ -159,6 +159,52 @@ try {
   await expect(byId("tab-" + a)).toHaveCount(0);
   denied(await request("A", "call", writer.credential, "inspect"), "transport_error");
   await checkRevision(0);
+
+  pending = consent("B", "Background edit witness");
+  await byId("automation-allow-edit").click();
+  const background = success(await pending);
+
+  await byId("tabbar-new").click();
+  const chooser = page.waitForEvent("filechooser");
+  await byId("home-open").click();
+  await (await chooser).setFiles(join(capture, "draft.fig"));
+  await expect(selected).toContainText("draft.fig");
+  await checkRevision(0);
+  await attach("draft", await activeId());
+  pending = consent("draft", "Active edit witness");
+  await byId("automation-allow-edit").click();
+  const editor = success(await pending);
+  const textRows = success(await request("draft", "call", editor.credential, "inspect")).rows;
+  assert.equal(textRows.length, 1);
+  const label = page.locator(`button[data-layer="${textRows[0].id}"]`);
+  const canvas = page.locator("canvas[tabindex]:visible");
+  const input = page.locator("textarea.label-input");
+  await label.click();
+  await expect(board).toHaveAttribute("data-selection", textRows[0].id);
+  await canvas.press("Enter");
+  await expect(input).toBeFocused();
+  const original = await input.inputValue();
+  await input.press("End");
+  await input.press("Shift+x");
+  const draft = await input.inputValue();
+  assert.notEqual(draft, original);
+  assert.equal(success(await create("draft", editor.credential)).revision, 1);
+  await checkRevision(1);
+  await expect(input).toHaveValue(draft);
+  await input.press("Escape");
+  await checkRevision(2);
+  await canvas.press("Enter");
+  await input.press("End");
+  await input.press("Shift+y");
+  await expect(input).toHaveValue(draft + "y");
+
+  assert.equal(success(await create("B", background.credential)).revision, 1);
+  await byId("tab-" + b).click({ button: "middle" });
+  await expect(byId("close-cancel")).toBeVisible();
+  await byId("close-cancel").click();
+  await expect(byId("tab-" + b)).toBeVisible();
+  console.log("Draft typing survives active automation; closing an edited background tab asks before discarding");
+
   assert.deepEqual(errors, []);
   console.log("Wrong origin: wrong_origin; close: transport_error; Tab B still at revision 0");
   console.log("Chromium", browser.version(), "workspace automation passed");

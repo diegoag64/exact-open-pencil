@@ -529,6 +529,10 @@ if __name__ == "__main__":
         elif automation:
             capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
             print("Capture", capture, flush=True)
+            if not options.automation_negative_control:
+                subprocess.run([bun, "-e", (ROOT / "tools/automation/fixture.mjs").read_text()],
+                               cwd=SOURCE, check=True,
+                               env={**os.environ, "AUTOMATION_FIXTURE": str(capture / "draft.fig")})
             result = subprocess.run(["node", ROOT / "tools/automation/workspace.mjs", SOURCE, dist, capture,
                                      *(["--negative-control"] if options.automation_negative_control else [])])
             screenshot = capture / "automation-consent.png"
