@@ -124,12 +124,14 @@ def drawing_members(contract):
     return members
 
 
-def validate_swift_registration(swift):
-    token = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*')
-    uncommented = []
+def swift_code(swift, *, literals=()):
+    token = re.compile(r'(?P<raw>#+)(?:"""[\s\S]*?"""|"[\s\S]*?")(?P=raw)|'
+                       r'"""(?:\\[\s\S]|(?!""")[\s\S])*"""|"(?:\\.|[^"\\])*"|//[^\n]*|/\*')
+    code = []
+    keep = {'"' + value + '"' for value in literals}
     start = 0
     while match := token.search(swift, start):
-        uncommented.append(swift[start:match.start()])
+        code.append(swift[start:match.start()])
         start = match.end()
         if match.group() == "/*":
             depth = 1
@@ -139,9 +141,14 @@ def validate_swift_registration(swift):
                     start = marker.end()
                     break
             require(not depth, "macos: unterminated Swift block comment")
-        uncommented.append(" ")
-    uncommented.append(swift[start:])
-    source = "".join(uncommented)
+        code.append(match.group() if match.group() in keep else
+                    re.sub(r"[^\n]", " ", swift[match.start():start]))
+    code.append(swift[start:])
+    return "".join(code)
+
+
+def validate_swift_registration(swift):
+    source = swift_code(swift)
     for pattern in (r"\bclass WorkspaceModule:\s*ExactModule\b",
                     r"override class var views:\s*\[String:\s*ExactNativeFactory\]",
                     r"\bDrawing\.tag:\s*Drawing\.factory\b",
@@ -326,6 +333,72 @@ def macos_menus(negative):
         return result.returncode
 
 
+def validate_system_state_provider(swift):
+    keys = {
+        "themeKey": "open-pencil:theme",
+        "motionKey": "pencil.animations",
+        "recentKey": "pencil.recent.paths",
+        "limitKey": "pencil.recent.limit",
+    }
+    source = swift_code(swift, literals=("auto", "dark", *keys.values()))
+
+    def body(name):
+        declaration = re.search(rf"(?ms)^  (?:private |override )?func {name}\(\) \{{\n(.*?)^  \}}", source)
+        require(declaration is not None, f"Board.swift: missing {name}()")
+        return declaration[1]
+
+    notification = r"name:\s*NSWorkspace\.accessibilityDisplayOptionsDidChangeNotification,\s*object:\s*nil\)"
+    for method, action, arguments in (
+        ("viewDidMoveToWindow", "addObserver", r"self,\s*selector:\s*#selector\(caretEnvironmentChanged\(_:\)\),\s*"),
+        ("removeCaretObservers", "removeObserver", r"self,\s*"),
+    ):
+        require(re.search(rf"NSWorkspace\.shared\.notificationCenter\.{action}\({arguments}{notification}", body(method)),
+                f"Board.swift: missing accessibility notification {action}")
+    require(re.search(r"(?m)^    removeCaretObservers\(\)\s*$", body("dispose")),
+            "Board.swift: disposal does not remove caret observers")
+    apply = body("applyAppearance")
+    for expression in (r'NSAppearance\(named:\s*themeSetting == "dark" \? \.darkAqua : \.aqua\)',
+                       r'guard !closed, let window, themeSetting != "auto" else \{ restoreAppearance\(\); return \}',
+                       r"window\.appearance = scheme", r"themedContent\?\.appearance = scheme"):
+        require(re.search(expression, apply), "Board.swift: missing appearance switch")
+    restore = body("restoreAppearance")
+    for expression in (r"themedWindow\?\.appearance = inheritedAppearance",
+                       r"themedContent\?\.appearance = inheritedContentAppearance"):
+        require(re.search(expression, restore), "Board.swift: missing appearance restoration")
+    require(re.search(r"(?m)^  private let recentStore = UserDefaults\.standard[ \t]*$", source),
+            "Board.swift: missing UserDefaults store")
+    for label, key in keys.items():
+        require(re.search(rf'(?m)^  private let {label} = "{re.escape(key)}"[ \t]*$', source),
+                f"Board.swift: missing UserDefaults key for {label}: {key}")
+
+
+def macos_system_state(negative):
+    require(sys.platform == "darwin", "the system-state probe requires macOS")
+    validate_system_state_provider((ROOT / MODULE / "macos/Board.swift").read_text())
+    print("PASS Board declares system-state appearance, observer lifecycle and defaults keys", flush=True)
+    source = ROOT / "tools/native/SystemStateTest.swift"
+    expected = "FAIL accessibility notification delivered after close"
+    with tempfile.TemporaryDirectory(dir=ROOT if os.environ.get("PORT_ROOT") else None) as directory:
+        work = Path(directory)
+        if negative:
+            original = source.read_text()
+            removal = "    center.removeObserver(self, name: notification, object: nil)\n"
+            require(original.count(removal) == 1, "expected one accessibility observer removal to omit")
+            source = work / source.name
+            source.write_text(original.replace(removal, ""))
+        binary = work / "system-state-test"
+        compile_result = subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-o", binary, source], cwd=work)
+        require(compile_result.returncode == 0, f"system-state probe did not compile (exit {compile_result.returncode})")
+        if not negative:
+            return subprocess.run([binary], cwd=work, timeout=30).returncode
+        result = subprocess.run([binary], cwd=work, text=True, capture_output=True, timeout=30)
+        print(result.stdout, end="", flush=True)
+        print(result.stderr, end="", file=sys.stderr, flush=True)
+        require(result.returncode == 1 and expected in result.stderr.splitlines(),
+                "system-state negative control did not fail for the expected reason")
+        return result.returncode
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--json", action="store_true", help="format the report as JSON")
@@ -334,6 +407,8 @@ def main():
     probes.add_argument("--macos-fonts-negative-control", action="store_true", help="test without the cache generation guard")
     probes.add_argument("--macos-menus", action="store_true", help="exercise Contract declarations and AppKit menu routing")
     probes.add_argument("--macos-menus-negative-control", action="store_true", help="target the stale window in the menu probe")
+    probes.add_argument("--macos-system-state", action="store_true", help="exercise AppKit appearance, notifications and defaults")
+    probes.add_argument("--macos-system-state-negative-control", action="store_true", help="leave the accessibility observer registered")
     options = args.parse_args()
     check = "Desktop inventory"
     try:
@@ -343,6 +418,9 @@ def main():
         if options.macos_menus or options.macos_menus_negative_control:
             check = "macOS menu probe"
             return macos_menus(options.macos_menus_negative_control)
+        if options.macos_system_state or options.macos_system_state_negative_control:
+            check = "macOS system-state probe"
+            return macos_system_state(options.macos_system_state_negative_control)
         table = json.loads((ROOT / "tools/desktop/capabilities.json").read_text())
         validate_table(ROOT, table)
         manifest = json.loads((ROOT / "app/app.json").read_text())
@@ -351,7 +429,7 @@ def main():
         sdk = sdk_checks(ROOT, table)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"{check} failed: {error}", file=sys.stderr)
-        return 2 if options.macos_menus_negative_control else 1
+        return 2 if options.macos_menus_negative_control or options.macos_system_state_negative_control else 1
     hosts = {host: {"view_admission": row["view_admission_status"],
                     "services": dict(Counter(service["status"] for service in row["services"].values()))}
              for host, row in table.items()}
