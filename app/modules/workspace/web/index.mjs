@@ -2292,6 +2292,14 @@ class Workspace {
       try { mirror = localStorage.getItem(mirrorKey); } catch {}
       this.mirror = mirror !== "off";
       this.events.emit("mirror", this.mirror ? "on" : "off");
+      const official = location.origin === "https://app.openpencil.dev";
+      const report = new URLSearchParams({
+        platform: official ? "Web (app.openpencil.dev)" : "Web (self-hosted or other address)",
+        version: "Exact port",
+        browser: navigator.userAgent,
+        logs: official ? "Host: browser" : "Editor: another address\nHost: browser",
+      });
+      this.events.emit("reportContext", "&" + report.toString());
       this.publishLanguage(resolveLocale(languages, saved));
       const { early } = this;
       this.early = null;

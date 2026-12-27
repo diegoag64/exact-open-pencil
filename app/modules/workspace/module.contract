@@ -96,6 +96,7 @@ module:
     event settingsLabels(value: string)
     event paletteLabels(value: string)
     event fileLabels(value: string)
+    event reportContext(value: string)
     event viewLabels(value: string)
     event rectangleLabel(value: string)
     event undoLabel(value: string)

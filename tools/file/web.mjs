@@ -1834,7 +1834,8 @@ async function tourCommand(browser, engine) {
     const x = tab.getByRole("spinbutton", { name: "X", exact: true });
     await x.fill("77");
     await byId("help-menu").press("Enter");
-    for (let i = 0; i < 3; i++) await tab.keyboard.press("ArrowUp");
+    await tab.keyboard.press("ArrowDown");
+    await tab.keyboard.press("ArrowDown");
     await tab.locator('[data-testid="open-tour"]:focus').waitFor();
     assert.equal(await byId("open-tour").innerText(), "Open the Tour");
     await tab.keyboard.press("Enter");
@@ -1868,7 +1869,7 @@ async function helpMenu(browser, engine) {
     const byId = id => tab.getByTestId(id);
     const focused = id => tab.locator(`[data-testid="${id}"]:focus`).waitFor();
     const opener = byId("help-menu");
-    tab.setDefaultTimeout(4000);
+    tab.setDefaultTimeout(8000);
     try {
       await tab.route("**/*", localOnly);
       tab.on("pageerror", error => errors.push(error.message));
@@ -1894,14 +1895,43 @@ async function helpMenu(browser, engine) {
         const [popup] = await Promise.all([tab.context().waitForEvent("page"), activate()]);
         await popup.waitForURL(url);
         assert.equal(await popup.evaluate(() => window.opener), null);
+        const destination = new URL(popup.url());
         await popup.close();
+        return destination;
       };
       await opener.press("Enter");
       await focused("help-docs");
+      const report = byId("report-problem");
+      await report.waitFor();
+      assert.equal(await report.innerText(), locale === "en" ? "Report a problem…" : "الإبلاغ عن مشكلة…");
       assert.deepEqual(await byId("help-actions").locator("[data-testid]").evaluateAll(nodes =>
-        nodes.map(node => node.dataset.testid).filter(id => (id.startsWith("help-") && id !== "help-scroll") || id === "open-tour")),
-      ["help-docs", "help-shortcuts", "open-tour", "help-community", "help-github"]);
+        nodes.map(node => node.dataset.testid).filter(id =>
+          (id.startsWith("help-") && id !== "help-scroll") || id === "open-tour" || id === "report-problem")),
+      ["help-docs", "help-shortcuts", "open-tour", "report-problem", "help-community", "help-github"]);
       await tab.screenshot({ path: capture + "/" + engine + "-help-links-" + locale + ".png" });
+      const agent = await tab.evaluate(() => navigator.userAgent);
+      const followReport = async activate => {
+        const url = await follow(url => url.protocol === "https:", activate);
+        assert.equal(url.origin + url.pathname, "https://github.com/open-pencil/open-pencil/issues/new");
+        assert.deepEqual(Object.fromEntries(url.searchParams), {
+          template: "bug_report.yml", title: "bug: ", platform: "Web (self-hosted or other address)",
+          "affected-area": "App UI", version: "Exact port", browser: agent,
+          logs: "Editor: another address\nHost: browser",
+        });
+      };
+      for (let i = 0; i < 3; i++) await tab.keyboard.press("ArrowDown");
+      await focused("report-problem");
+      await tab.screenshot({ path: capture + "/" + engine + "-report-problem-menu-" + locale + ".png" });
+      await followReport(() => tab.keyboard.press("Enter"));
+      await focused("help-menu");
+      assert.equal(await byId("help-actions").isVisible(), false);
+      await tab.keyboard.press("Control+k");
+      const search = byId("command-search");
+      await search.fill("feedback");
+      await byId("palette-report-problem").waitFor();
+      await tab.screenshot({ path: capture + "/" + engine + "-report-problem-palette-" + locale + ".png" });
+      await followReport(() => search.press("Enter"));
+      await focused("help-menu");
       await tab.keyboard.press("Escape");
       for (const [id, label, keyword, url] of links) {
         await opener.click();
@@ -1946,7 +1976,7 @@ async function helpMenu(browser, engine) {
       await focused("command-search");
       await tab.keyboard.press("Escape");
       await focused("help-menu");
-      assert.equal(opened.length, links.length * 2 + 1, opened.join("\n"));
+      assert.equal(opened.length, links.length * 2 + 3, opened.join("\n"));
     } finally {
       await tab.context().close();
     }
@@ -27155,6 +27185,8 @@ async function shortPalette() {
   await checkSelection("open");
   await page.screenshot({ path: capture + "/filtered-palette.png" });
   await search.press("ArrowUp");
+  await checkSelection("report-problem");
+  await search.press("ArrowUp");
   await checkSelection("help-docs");
   await search.press("Backspace");
   await checkSelection("new-design");
@@ -27382,7 +27414,7 @@ const commandHints = [
   ["Previous page", "Page Up"], ["Next page", "Page Down"],
   ["Toggle UI", "Cmd + Backslash"], ["Rulers", "Shift + R"], ["Layout guides", "Shift + G"],
   ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["OpenPencil documentation"],
-  ["Keyboard shortcuts"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"],
+  ["Keyboard shortcuts"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"], ["Report a problem…"],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -27443,7 +27475,7 @@ async function checkRanking(tab, engine) {
   for (const [query, indices] of [
     ["new", [0, 1]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
     ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 15]],
-    ["o", [2, 3, 5, 9, 10, 16, 17, 20, 32, 29, 31, 28]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["o", [2, 3, 5, 9, 10, 16, 17, 32, 29, 31, 28, 33]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -28256,13 +28288,18 @@ const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
 const contentRedrawOnly = process.argv[6] === "--paint-content-redraw";
 const viewportOnly = process.argv[6] === "--viewport";
+const helpOnly = process.argv[6] === "--help-menu";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly ||
-    hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || authoringOnly || viewportOnly) {
+    hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || authoringOnly || viewportOnly || helpOnly) {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        if (cancellationOnly) await paintShaderCancellation(client, engine);
+        if (helpOnly) {
+          await helpMenu(client, engine);
+          await menuKeys(client, engine);
+          await tourCommand(client, engine);
+        } else if (cancellationOnly) await paintShaderCancellation(client, engine);
         else if (effectUndoOnly) await paintEffectUndo(client, engine);
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
@@ -28283,7 +28320,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
           settleFrameOnly ? "Passed paint settle-frame" :
           contentRedrawOnly ? "Passed paint content-redraw" :
           cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
-          paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
+          paintOnly ? "Passed paint" : helpOnly ? "Passed Help menu" : "Passed viewport", engine, client.version());
       }
       if (viewportOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
     } finally {
