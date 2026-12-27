@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, paddingLabels, sizingLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, paddingLabels, sizingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1151,6 +1151,7 @@ class Workspace {
             <label data-layout-field="paddingLeft" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <button type="button" class="padding-toggle" aria-pressed="false" hidden></button>
           </div>
+          <div class="fields variable-modes" hidden></div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
             <button type="button" data-property="remove-text-link" hidden>
@@ -2305,6 +2306,20 @@ class Workspace {
     };
     this.autoGap = this.find(".auto-gap");
     this.autoGap.onclick = () => this.setFlexAlignment({ auto: true });
+    this.variableModeGroup = this.find(".variable-modes");
+    this.variableModeGroup.onchange = ({ target }) => {
+      const row = this.selected();
+      if (!row || !target.matches("select")) return;
+      const { collectionId } = target.dataset;
+      const choice = this.state.variableModes?.find(mode => mode.collectionId === collectionId);
+      const modeId = target.value || null;
+      if (!choice || target.disabled || this.busy) {
+        target.value = choice?.explicitModeId ?? "";
+        return;
+      }
+      if (modeId !== choice.explicitModeId)
+        this.apply({ kind: "variableMode", id: row.id, collectionId, modeId });
+    };
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -3981,6 +3996,7 @@ class Workspace {
     this.find("#position-heading").textContent = this.panelText.position;
     this.inspectExport();
     this.labelLayout();
+    this.inspectVariableModes();
     if (!this.state) this.find("#page").textContent = this.panelText.pages;
     this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
@@ -5812,6 +5828,40 @@ class Workspace {
     this.alignmentTabStop(group, group.contains(focused) ? focused : undefined);
     return automatic;
   }
+  inspectVariableModes(row = this.selected()) {
+    const group = this.variableModeGroup;
+    const choices = row ? this.state.variableModes ?? [] : [];
+    const [field, inherit, unavailable] = variableModeLabels[this.language] ?? variableModeLabels.en;
+    group.hidden = !choices.length;
+    if (group.children.length !== choices.length ||
+        choices.some(({ collectionId }, index) => group.children[index].dataset.collectionId !== collectionId)) {
+      group.replaceChildren(...choices.map(({ collectionId }) => {
+        const label = document.createElement("label");
+        label.dataset.collectionId = collectionId;
+        const select = document.createElement("select");
+        select.dataset.collectionId = collectionId;
+        label.append(document.createElement("span"), select);
+        return label;
+      }));
+    }
+    choices.forEach(({ collectionName, modes, explicitModeId }, index) => {
+      const [labelText, select] = group.children[index].children;
+      labelText.textContent = `${field}: ${collectionName}`;
+      const options = [{ id: "", name: inherit }, ...modes];
+      if (explicitModeId !== null && !modes.some(({ id }) => id === explicitModeId))
+        options.push({ id: explicitModeId, name: unavailable, disabled: true });
+      if (select.options.length !== options.length ||
+          options.some(({ id, name, disabled }, i) => select.options[i].value !== id ||
+            select.options[i].text !== name || select.options[i].disabled !== !!disabled))
+        select.replaceChildren(...options.map(({ name, id, disabled }) => {
+          const option = new Option(name, id);
+          option.disabled = !!disabled;
+          return option;
+        }));
+      select.value = explicitModeId ?? "";
+      select.disabled = this.busy;
+    });
+  }
   inspect() {
     this.inspectExport();
     this.inspectLink();
@@ -5832,6 +5882,7 @@ class Workspace {
     }
     this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
     this.updateSelectionName(row);
+    this.inspectVariableModes(row);
     this.inspectLayoutSizing(row);
     const automatic = this.inspectFlexAlignment(row);
     const paired = !this.individualPadding &&
