@@ -5,7 +5,7 @@ import {
   materializeLibraryAsset, publishLibraryInDocument, readPublishedLibraryRevision, serializeLibraryRevision,
 } from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { createComponentPropertyId } from "@open-pencil/scene-graph/components";
+import { componentPropertyDefinitions, createComponentPropertyId, exposedInstances } from "@open-pencil/scene-graph/components";
 import { instanceMainComponent, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
 import { receive } from "../../engine/projection.mjs";
 import { bindDocument, replay } from "../../engine/session.mjs";
@@ -286,9 +286,147 @@ export function textPropertyArchiveCase(equal, ids, send) {
   });
 }
 
+function exposureFixture(ids) {
+  const { graph, component, label, inherited, protectedComponent } = textPropertyFixture(ids);
+  const page = graph.pageOf(component.id);
+  const card = graph.createNode("COMPONENT", page, { name: "Card", width: 150, height: 60 });
+  const frame = graph.createNode("FRAME", card.id, { name: "Body", width: 130, height: 50 });
+  const action = graph.createInstance(component.id, frame.id);
+  const locked = graph.createInstance(component.id, card.id);
+  graph.updateNode(locked.id, { locked: true, isExposedInstance: true });
+  const protectedAction = graph.createInstance(component.id, protectedComponent.id);
+  const plain = graph.createNode("COMPONENT", page, { width: 10, height: 10 });
+  const bare = graph.createInstance(plain.id, frame.id);
+  return { graph, component, label, inherited, card, action, locked, protectedAction, bare };
+}
+
+function nestedExposureState(graph, { action, card }, outer) {
+  const read = node => ({
+    text: graph.getChildren(node.id)[0].text,
+    assignments: componentPropertyDefinitions(graph, node).filter(def => def.type === "TEXT")
+      .map(({ id }) => node.componentPropertyAssignments[id] ?? null),
+  });
+  return {
+    exposed: graph.getNode(action.id).isExposedInstance,
+    shown: exposedInstances(graph, graph.getNode(outer)).map(node => node.name),
+    values: [read(graph.getNode(action.id)), read(graph.getChildren(graph.getChildren(outer)[0].id)[0])],
+    outerComponent: graph.getNode(outer).componentId === card.id,
+  };
+}
+
+async function saveNestedExposure(port, outer, expected, equal) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const reopened = await openArchive((await figFormat.writeDocument(port.graph)).data);
+  try {
+    equal(nestedExposureState(reopened.graph, port, outer), expected);
+  } finally {
+    reopened.close();
+  }
+}
+
+export function nestedExposureCase(equal, ids, send, archive = false) {
+  const port = exposureFixture(ids), core = exposureFixture(ids);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("nested exposure", port.graph);
+  const writer = session.attach("writer");
+  const setExposure = (id, exposed) => ({ kind: "instanceExposureSet", id, exposed });
+  try {
+    const { propertyId } = send(writer, { kind: "componentPropertyExpose", id: port.label.id, field: "TEXT", name: "Label" });
+    const coreProperty = source.exposeComponentProperty(core.label.id, "TEXT", "Label");
+    const { created: outer } = send(writer, { kind: "instanceCreate", componentId: port.card.id });
+    const coreOuter = source.createInstanceFromComponent(core.card.id, 0, 0, core.graph.pageOf(core.card.id));
+    const occurrence = (graph, owner) => graph.getChildren(graph.getChildren(owner)[0].id)[0];
+    const nested = occurrence(port.graph, outer);
+    const coreNested = occurrence(core.graph, coreOuter);
+    const assign = { kind: "instancePropertySet", id: nested.id, propertyId, value: "Upgrade" };
+    const snapshot = () => nestedExposureState(port.graph, port, outer);
+    const compare = () => {
+      source.flushComponentSync();
+      equal(snapshot(), nestedExposureState(core.graph, core, coreOuter));
+    };
+    const step = (intent, direct) => {
+      const before = snapshot(), revision = writer.snapshot().revision;
+      equal(send(writer, intent).revision, revision + 1);
+      direct();
+      compare();
+      const after = snapshot();
+      send(writer, undo);
+      source.undo.undo();
+      compare();
+      equal(snapshot(), before);
+      send(writer, redo);
+      source.undo.redo();
+      compare();
+      equal(snapshot(), after);
+    };
+    const before = writer.snapshot();
+    for (const [intent, reason] of [
+      [assign, "invalid"],
+      [setExposure(nested.id, true), "invalid"],
+      [setExposure(port.inherited.id, true), "invalid"],
+      [setExposure(port.bare.id, true), "invalid"],
+      [setExposure(port.locked.id, false), "invalid"],
+      [setExposure(port.action.id, "true"), "invalid"],
+      [setExposure(port.protectedAction.id, true), "library-definition"],
+      [{ ...assign, id: port.protectedAction.id }, "library-definition"],
+      [setExposure("missing", true), "unknown-layer"],
+      [{ ...assign, id: exposedInstances(port.graph, port.graph.getNode(outer))[0].id }, "invalid"],
+    ]) equal(writer.apply(writer.request(intent)).reason, reason);
+    equal(writer.snapshot(), before);
+    const toggle = exposed => step(setExposure(port.action.id, exposed),
+      () => equal(source.setInstanceExposed(core.action.id, exposed), true));
+    toggle(true);
+    equal(snapshot().shown.length, 2);
+    const exposed = writer.snapshot();
+    for (const invalid of [{ ...assign, propertyId: "missing" }, { ...assign, value: true }])
+      equal(writer.apply(writer.request(invalid)).reason, "invalid");
+    equal(writer.snapshot(), exposed);
+    step(assign, () => source.setInstanceComponentProperty(coreNested.id, coreProperty, "Upgrade"));
+    equal(snapshot().values, [
+      { text: "Button", assignments: [null] }, { text: "Upgrade", assignments: ["Upgrade"] },
+    ]);
+    toggle(false);
+    equal(snapshot().shown.length, 1);
+    const hidden = writer.snapshot();
+    equal(writer.apply(writer.request({ ...assign, value: "Hidden" })).reason, "invalid");
+    equal(writer.snapshot(), hidden);
+    toggle(true);
+    const unchanged = writer.snapshot(), entries = session.log().length;
+    send(writer, setExposure(port.action.id, true));
+    send(writer, assign);
+    equal(writer.snapshot(), unchanged);
+    equal(session.log().length, entries);
+
+    const newId = ids(5252);
+    let replaying = false;
+    const copy = exposureFixture(() => {
+      const fixtureId = ids();
+      return () => replaying ? newId() : fixtureId();
+    });
+    replaying = true;
+    const playback = replay("nested exposure replay", session.log(), undefined, copy.graph);
+    try {
+      const replayed = playback.views.get("writer").snapshot().selection[0];
+      const [definition] = copy.graph.getNode(copy.component.id).componentPropertyDefinitions;
+      equal(replayed !== outer, true);
+      equal(definition.id !== propertyId, true);
+      equal(occurrence(copy.graph, replayed).componentPropertyAssignments, { [definition.id]: "Upgrade" });
+      equal(nestedExposureState(copy.graph, copy, replayed), snapshot());
+    } finally {
+      playback.session.close();
+    }
+    if (archive) return saveNestedExposure(port, outer, snapshot(), equal);
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
 export function componentCases(test, equal, ids, send) {
   test("Boolean visibility authoring matches Core through history and replay", () => visibilityCase(equal, ids, send));
   test("Text property authoring matches Core through history and replay", () => textPropertyCase(equal, ids, send));
+  test("Exposed nested instances match Core through history and replay", () => nestedExposureCase(equal, ids, send));
   for (const acrossPages of [false, true]) {
     test(`component propagation ${acrossPages ? "across pages" : "on one page"}`, () => {
       const fixture = () => {
