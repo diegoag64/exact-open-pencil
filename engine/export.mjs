@@ -11,6 +11,8 @@ const SCOPES = {
   node: "exportNode",
 };
 
+const SINGLE_LAYER_EXPORTS = new Set(["lottie", "dotlottie", "md", "design-md", "spec"]);
+
 const COLOR_SPACES = new Map([
   ["DOCUMENT", undefined],
   ["SRGB", "srgb"],
@@ -98,6 +100,7 @@ export function projectExportSettings(graph, pageId, selectedIds = []) {
   const [firstRows, ...otherRows] = nodes.map((node) => (node?.exportSettings ?? []).map(compactExportSetting));
   const formats = EXPORT_FORMAT_IDS.filter((id) => {
     if (!byFormat.get(id)?.scopes.includes(target.scope)) return false;
+    if (selectedIds.length > 1 && SINGLE_LAYER_EXPORTS.has(id)) return false;
     const { exportsNode } = adapters.get(id);
     return !exportsNode || (target.scope === "selection" && nodes.every((node) => node && exportsNode(node)));
   });

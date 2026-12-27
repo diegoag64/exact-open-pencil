@@ -78,6 +78,20 @@ assert(pageProjection.formats.includes("svg"));
 const spec = graph.createNode("SPEC", second.id);
 assert(projectExportSettings(graph, second.id, [spec.id]).formats.includes("md"));
 assert(!projectExportSettings(graph, second.id, [spec.id, other.id]).formats.includes("md"));
+const otherSpec = graph.createNode("SPEC", second.id);
+for (const [pageId, nodeIds, singleLayerFormats, refusal] of [
+  [first.id, [card.id, label.id], ["lottie", "dotlottie"], /Lottie exports one layer at a time/],
+  [second.id, [spec.id, otherSpec.id], ["md", "design-md", "spec"], /Only a spec exports as/],
+]) {
+  const single = projectExportSettings(graph, pageId, [nodeIds[0]]);
+  const combined = projectExportSettings(graph, pageId, nodeIds);
+  for (const format of singleLayerFormats) {
+    await assert.rejects(io.exportContent(format, { graph, target: combined.target }), refusal);
+    assert(single.formats.includes(format), `${format} is available for one eligible layer`);
+    assert(!combined.formats.includes(format), `${format} cannot export a combined selection`);
+  }
+  assert(combined.formats.includes("svg"));
+}
 graph.updateNode(card.id, { exportSettings: [{ format: "png", scale: 1 }] });
 graph.updateNode(label.id, { exportSettings: [{ format: "png", scale: 1, contentsOnly: true }] });
 assert.equal(projectExportSettings(graph, first.id, [card.id, label.id]).mixed, false);
@@ -93,7 +107,7 @@ for (const target of targets) assert.deepEqual(resolveExportTarget(graph, target
   pageId: first.id, nodeIds: [card.id],
 });
 assert.deepEqual(resolveExportTarget(graph, { scope: "page", pageId: second.id }), {
-  pageId: second.id, nodeIds: [other.id, spec.id],
+  pageId: second.id, nodeIds: [other.id, spec.id, otherSpec.id],
 });
 assert.deepEqual(resolveExportTarget(graph, { scope: "selection", nodeIds: [label.id, card.id] }), {
   pageId: first.id, nodeIds: [label.id, card.id],
