@@ -128,6 +128,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let labels = module.forProperty("assetExportLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 7 {
       board.configureSVGExport(label: labels[0], warning: labels[6])
     }
+    if let labels = module.forProperty("imageCropLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 8 {
+      board.configureImageCrop(labels)
+    }
     board.operationLabels = operations
     board.documentErrors = module.forProperty("documentErrors")?.forProperty(code)?.toDictionary() as? [String: String] ?? [:]
     if let labels = module.forProperty("minimapLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 2 {

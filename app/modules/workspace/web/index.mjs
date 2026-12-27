@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -10,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, nestedInstanceLabels, paddingLabels, photoLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -18,13 +18,15 @@ import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRg
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, iconPreviewUrl, searchIcons, writeWebSelection } from "./transfer.mjs";
+import { createRoomId, createRoomLink, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
+import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, reportStockPhotoUse, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageCropFields = ["x", "y", "width", "height"];
 const boardTools = ["SHAPE_WITH_TEXT", "STICKY", "CONNECTOR", "SECTION", "TEXT"];
 const drawingTools = new Set([...boardTools, "RECTANGLE", "ELLIPSE", "LINE", "FRAME", "POLYGON", "STAR", "PEN", "PENCIL", "SPEC"]);
 const workspaceFile = /\.(fig|jam|deck)$/i;
+const findKinds = ["all", "text", "frame", "component", "instance", "image", "shape", "other"];
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -732,6 +734,7 @@ function strokeLine(ctx, x, y, endX, endY) {
 const canvasSpacingTickHalf = 12;
 const paddingPriorityTickReach = 8;
 const paddingPriorityBandReach = 20;
+const paddingHitOrder = ["paddingTop", "paddingBottom", "paddingLeft", "paddingRight"];
 
 function canvasSpacingMarks(row) {
   return [...(row.canvasGaps ?? []), ...(row.canvasPadding ?? [])];
@@ -742,15 +745,17 @@ function hitCanvasSpacing(row, x, y, scale) {
     x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height &&
     Math.abs(x - tick.x) * scale <= (horizontal ? 8 : canvasSpacingTickHalf) &&
     Math.abs(y - tick.y) * scale <= (horizontal ? canvasSpacingTickHalf : 8);
-  const mark = canvasSpacingMarks(row).find(hits);
-  if (mark?.field !== "paddingTop") return mark;
-  const right = row.canvasPadding.find(candidate => candidate.field === "paddingRight" && hits(candidate));
-  if (!right) return mark;
+  const gap = row.canvasGaps?.find(hits);
+  if (gap) return gap;
+  const padding = row.canvasPadding?.filter(hits) ?? [];
+  if (padding.length < 2) return padding[0];
+  padding.sort((a, b) => paddingHitOrder.indexOf(a.field) - paddingHitOrder.indexOf(b.field));
   const near = tick => Math.abs(x - tick.x) <= paddingPriorityTickReach && Math.abs(y - tick.y) <= paddingPriorityTickReach;
-  if (near(mark.tick) || y <= Math.min(mark.rect.height, paddingPriorityBandReach)) return mark;
-  if (near(right.tick) || row.width - x <= Math.min(right.rect.width, paddingPriorityBandReach))
-    return right;
-  return mark;
+  return padding.find(({ horizontal, direction, rect, tick }) => {
+    const distance = horizontal ? (direction > 0 ? x : row.width - x) : (direction > 0 ? y : row.height - y);
+    const depth = horizontal ? rect.width : rect.height;
+    return near(tick) || distance <= Math.min(depth, paddingPriorityBandReach);
+  }) ?? padding[0];
 }
 
 function drawCanvasSpacing(ctx, row, marks, tick, value, scale) {
@@ -1330,9 +1335,18 @@ class Workspace {
           <button class="find-toggle" aria-controls="workspace-find" aria-expanded="false"></button>
           <div id="workspace-find" role="search" hidden>
             <input type="search" autocomplete="off" />
-            <select><option value="page"></option><option value="document"></option></select>
+            <select class="find-scope"><option value="page"></option><option value="document"></option></select>
+            <select class="find-kind">${findKinds.map(kind => `<option value="${kind}"></option>`).join("")}</select>
             <label><input type="checkbox" class="find-case" /><span></span></label>
             <label><input type="checkbox" class="find-word" /><span></span></label>
+            <label><input type="checkbox" class="find-replace-toggle" /><span></span></label>
+            <div class="find-replace-controls" hidden>
+              <input type="text" class="find-replacement" autocomplete="off" />
+              <div class="find-replace-actions">
+                <button class="find-replace"></button>
+                <button class="find-replace-all"></button>
+              </div>
+            </div>
             <div class="find-navigation">
               <button class="find-previous">↑</button><span role="status"></span><button class="find-next">↓</button>
             </div>
@@ -1362,6 +1376,32 @@ class Workspace {
             <button role="menuitem" tabindex="-1" data-action="open"></button>
             <button role="menuitem" tabindex="-1" data-action="save-copy"></button>
             <button role="menuitem" tabindex="-1" data-action="zoom-fit"></button>
+          </div>
+        </div>
+        <div class="room-controls" role="group" aria-label="Collaboration">
+          <button type="button" class="room-share" popovertarget="room-share" aria-haspopup="dialog">Share</button>
+          <button type="button" class="room-join" popovertarget="room-join" aria-haspopup="dialog">Join</button>
+          <div id="room-share" class="room-panel" popover="auto" role="dialog" aria-labelledby="room-share-title">
+            <h2 id="room-share-title">Share room</h2>
+            <p class="room-error" role="alert" hidden></p>
+            <div class="room-details" hidden>
+              <label>Room link <input class="room-link" readonly dir="ltr"></label>
+              <p>${ROOM_LINK_DISCLOSURE}</p>
+              <button type="button" class="room-copy">Copy link</button>
+              <label>Guest name <input class="room-name" maxlength="40" dir="auto"></label>
+              <p class="room-status" role="status"></p>
+              <p class="room-count" role="status"></p>
+              <ul class="room-peers" aria-label="Peers"></ul>
+              <button type="button" class="room-leave">Leave</button>
+            </div>
+          </div>
+          <div id="room-join" class="room-panel" popover="auto" role="dialog" aria-labelledby="room-join-title">
+            <form>
+              <h2 id="room-join-title">Join room</h2>
+              <label>Room link or ID <input dir="ltr" autocomplete="off" autofocus></label>
+              <p class="room-error" role="alert" hidden></p>
+              <button type="submit">Join room</button>
+            </form>
           </div>
         </div>
         <main>
@@ -1426,12 +1466,25 @@ class Workspace {
               <p class="presentation-notes" role="group" dir="auto" hidden></p>
             </div>
           </div>
+          <div class="slide-notes-editor" hidden>
+            <label><span></span><select></select></label>
+            <label><span></span><textarea rows="3" dir="auto"></textarea></label>
+          </div>
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
           <button type="button" id="insert-icon" aria-controls="icon-picker" aria-expanded="false" disabled></button>
           <form id="icon-picker" role="search" hidden>
             <input type="search" maxlength="64" autocomplete="off" aria-labelledby="insert-icon">
+            <p role="status" hidden></p>
+            <div></div>
+          </form>
+          <button type="button" id="insert-photo" aria-controls="photo-picker" aria-expanded="false" disabled></button>
+          <form id="photo-picker" role="search" aria-labelledby="insert-photo" autocomplete="off" hidden>
+            <label for="photo-provider"><span></span></label>
+            <select id="photo-provider"><option value="unsplash">Unsplash</option><option value="pexels">Pexels</option></select>
+            <label><span></span><input type="password" maxlength="512" autocomplete="off"></label>
+            <label><span></span><input type="search" maxlength="128" autocomplete="off"></label>
             <p role="status" hidden></p>
             <div></div>
           </form>
@@ -1455,6 +1508,11 @@ class Workspace {
               <button type="submit" disabled></button>
             </form>
           </div>`).join("")}
+          <div class="component-properties" id="nested-instances" role="region" aria-labelledby="nested-instances-heading" hidden>
+            <h3 id="nested-instances-heading"></h3>
+            <div class="property-values"></div>
+            <div class="exposed-instances"></div>
+          </div>
           <div class="library-panel" id="library-panel" hidden>
             <h3 class="library-heading"></h3>
             <div class="library-list"></div>
@@ -1853,6 +1911,7 @@ class Workspace {
         this.apply({ kind: "instanceSwap", id: selection[0], componentId });
     };
     this.bindIconPicker();
+    this.bindPhotoPicker();
     this.propertyPanels = propertyPanels.map(config => {
       const panel = this.find("#" + config.key + "-properties");
       const form = panel.querySelector(".property-create");
@@ -1870,6 +1929,7 @@ class Workspace {
       };
       return { ...config, panel };
     });
+    this.nestedPanel = this.find("#nested-instances");
     this.libraryPanel = this.find("#library-panel");
     this.libraryList = this.find(".library-list");
     this.libraryPublishButton = this.find("#library-publish");
@@ -3073,6 +3133,7 @@ class Workspace {
     // show the file itself.
     this.drops = [];
     const hasFiles = event => event.dataTransfer?.types.includes("Files");
+    this.bindRoomControls();
     const modal = () => this.find(".spec-source").open || document.querySelector("dialog[open]");
     this.transferBinding = bindWebWorkspace({
       target: window,
@@ -3226,16 +3287,7 @@ class Workspace {
     document.addEventListener("pointerup", this.recentRelease, true);
     window.addEventListener("storage", this.refreshShelf);
     this.refreshShelf();
-    this.beforeUnload = (event) => {
-      const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
-      const label = this.textSelection;
-      if (working || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
-        event.preventDefault();
-        event.returnValue = true;
-        // Bring drafts up to date in case the person leaves anyway.
-        for (const tab of this.tabs.values()) void tab.draft?.flush().catch(() => {});
-      }
-    };
+    this.beforeUnload = this.beforeUnload.bind(this);
     window.addEventListener("beforeunload", this.beforeUnload);
     this.releaseHand = () => {
       if (this.hand && this.drag?.canvas !== this.hand) this.hand.style.cursor = "";
@@ -3248,6 +3300,7 @@ class Workspace {
     this.cancelMove = () => {
       const pathEdit = this.pathEdit;
       this.pathEdit = null;
+      const spacingEditor = this.closeCanvasSpacingEditor();
       this.drawTool = null;
       this.syncModeTools();
       const pen = this.penDraft;
@@ -3257,7 +3310,7 @@ class Workspace {
       this.cancelWheel();
       this.releaseHand();
       if (!this.drag) {
-        if (pen || pathEdit) this.paint();
+        if (pen || pathEdit || spacingEditor) this.paint();
         return;
       }
       const { canvas, pointer, mapPane } = this.drag;
@@ -3265,6 +3318,7 @@ class Workspace {
       if (mapPane?.overview) delete mapPane.overview.grab;
       if (this.drag.pan || this.drag.guideAxis || this.drag.resizeDraft || this.drag.canvasSpacing) canvas.style.cursor = "";
       this.drag.canvasSpacing?.preview?.raster?.bitmap.close();
+      this.drag.nestedMove?.preview?.raster?.bitmap.close();
       this.drag.zoomTool?.cancel();
       this.drag = null;
       if (pointer !== undefined && capture.hasPointerCapture(pointer)) capture.releasePointerCapture(pointer);
@@ -3343,6 +3397,17 @@ class Workspace {
       this.paint();
     });
     for (const { canvas } of this.panes) this.observer.observe(canvas);
+  }
+  beforeUnload(event) {
+    const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
+    const label = this.textSelection;
+    const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
+    if (working || notesDraft || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
+      event.preventDefault();
+      event.returnValue = true;
+      // Bring drafts up to date in case the person leaves anyway.
+      for (const tab of this.tabs.values()) void tab.draft?.flush().catch(() => {});
+    }
   }
   bindFileMenu() {
     const trigger = this.find(".mobile-file");
@@ -4445,6 +4510,7 @@ class Workspace {
     this.find(".asset-export").disabled = true;
     this.replaceImageButton.disabled = true;
     this.iconButton.disabled = true;
+    this.photoButton.disabled = true;
     this.libraryPublishButton.disabled = true;
     this.libraryCheckButton.disabled = true;
     this.libraryApplyButton.disabled = true;
@@ -4452,6 +4518,7 @@ class Workspace {
     this.inspectPropertyControls();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
+      this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
@@ -4651,6 +4718,132 @@ class Workspace {
       button.focus({ preventScroll: true });
     };
   }
+  bindPhotoPicker() {
+    const button = this.photoButton = this.find("#insert-photo");
+    const form = this.photoPicker = this.find("#photo-picker");
+    const service = form.querySelector("select");
+    const password = form.querySelector('input[type="password"]');
+    const field = form.querySelector('input[type="search"]');
+    const status = form.querySelector("p");
+    const results = form.querySelector("div");
+    const keys = new Map();
+    let timer, request;
+    const report = (index = 0) => {
+      status.hidden = !index;
+      status.dataset.label = index;
+      status.textContent = index ? photoLabels[this.language][index] : "";
+    };
+    const stop = () => {
+      clearTimeout(timer);
+      request?.abort();
+      request = undefined;
+    };
+    const choose = async item => {
+      const tab = this.tabs.get(this.active);
+      if (!tab?.worker || button.disabled) return;
+      stop();
+      const current = request = new AbortController();
+      const apiKey = keys.get(item.provider);
+      report(8);
+      try {
+        const { bytes, mimeType } = await fetchStockPhotoBytes({ item, signal: current.signal });
+        if (request !== current) return;
+        if (this.tabs.get(this.active) !== tab || button.disabled) return report();
+        const canvas = this.activeCanvas();
+        const pane = this.panes[this.state.activePane ?? 0];
+        const point = { x: (canvas.clientWidth / 2 - pane.left) / pane.scale,
+          y: (canvas.clientHeight / 2 - pane.top) / pane.scale };
+        this.closePhotoPicker();
+        canvas.focus({ preventScroll: true });
+        await this.canvasTransfer("insertPhoto", { doc: tab, bytes, mimeType, name: "Stock photo", point,
+          onCommit: () => void reportStockPhotoUse({ item, apiKey }).catch(() => {}) });
+      } catch {
+        if (request === current) report(9);
+      } finally {
+        if (request === current) request = undefined;
+      }
+    };
+    const search = async () => {
+      stop();
+      results.replaceChildren();
+      const provider = service.value;
+      const apiKey = keys.get(provider);
+      if (!apiKey) return report(4);
+      const current = request = new AbortController();
+      report(7);
+      try {
+        const items = await searchStockPhotos({ provider, apiKey, query: field.value, signal: current.signal });
+        if (request !== current) return;
+        results.replaceChildren(...items.map(item => {
+          const tile = document.createElement("div");
+          const choice = document.createElement("button");
+          choice.type = "button";
+          choice.setAttribute("aria-label", item.alt ? `${item.alt} — ${item.author}` : item.author);
+          const preview = Object.assign(document.createElement("img"),
+            { alt: "", loading: "lazy", crossOrigin: "anonymous", referrerPolicy: "no-referrer" });
+          preview.src = item.previewUrl;
+          const credit = Object.assign(document.createElement("a"), {
+            href: item.authorUrl, textContent: item.author, title: item.author, target: "_blank", rel: "noopener noreferrer",
+          });
+          choice.append(preview);
+          choice.onclick = () => choose(item);
+          tile.append(choice, credit);
+          return tile;
+        }));
+        report(items.length ? 0 : 5);
+      } catch {
+        if (request === current) report(6);
+      } finally {
+        if (request === current) request = undefined;
+      }
+    };
+    const queueSearch = () => {
+      stop();
+      results.replaceChildren();
+      if (!keys.get(service.value)) return report(4);
+      report(7);
+      timer = setTimeout(search, 300);
+    };
+    this.closePhotoPicker = () => {
+      stop();
+      form.hidden = true;
+      password.value = "";
+      field.value = "";
+      results.replaceChildren();
+      report();
+      button.setAttribute("aria-expanded", "false");
+    };
+    button.onclick = () => {
+      if (!form.hidden) return this.closePhotoPicker();
+      form.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      password.value = keys.get(service.value) ?? "";
+      void search();
+      (password.value ? field : password).focus({ preventScroll: true });
+    };
+    service.onchange = () => {
+      password.value = keys.get(service.value) ?? "";
+      void search();
+    };
+    password.oninput = () => {
+      const key = password.value.trim();
+      if (key) keys.set(service.value, key);
+      else keys.delete(service.value);
+      queueSearch();
+    };
+    field.oninput = queueSearch;
+    form.onsubmit = event => {
+      event.preventDefault();
+      void search();
+    };
+    form.onkeydown = event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.closePhotoPicker();
+      button.focus({ preventScroll: true });
+    };
+  }
   bindImageCrop() {
     const button = this.cropImageButton = this.find("#crop-image");
     const form = this.imageCropForm = this.find("#image-crop");
@@ -4710,7 +4903,7 @@ class Workspace {
     this.imageCropForm.hidden = true;
     this.cropImageButton.setAttribute("aria-expanded", "false");
   }
-  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name }) {
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name, onCommit }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
     const contents = channel && Promise.withResolvers();
@@ -4740,8 +4933,10 @@ class Workspace {
         await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
           nodeId, crop, bytes, mimeType, resetCrop, name,
           revision: this.state.revision, pane: this.state.activePane });
+        onCommit?.();
       } catch (error) {
         if (action === "insertIcon") throw Error(iconLabels[this.language][4]);
+        if (action === "insertPhoto") throw Error(photoLabels[this.language][9]);
         if (action === "cropImage") throw Error(imageCropLabels[this.language][7]);
         if (action !== "replaceImage") throw error;
         throw Error(imageReplacementLabels[this.language][1]);
@@ -4795,6 +4990,11 @@ class Workspace {
     iconSearch.placeholder = searchIcon;
     const iconStatus = this.iconPicker.querySelector("p");
     if (!iconStatus.hidden) iconStatus.textContent = iconLabels[code][iconStatus.dataset.label];
+    const [insertPhoto, ...photoFields] = photoLabels[code];
+    this.photoButton.textContent = insertPhoto;
+    this.photoPicker.querySelectorAll("label span").forEach((label, index) => label.textContent = photoFields[index]);
+    const photoStatus = this.photoPicker.querySelector("p");
+    if (!photoStatus.hidden) photoStatus.textContent = photoLabels[code][photoStatus.dataset.label];
     this.replaceImageButton.textContent = imageReplacementLabels[code][0];
     const [crop, ...cropLabels] = imageCropLabels[code];
     this.cropImageButton.textContent = crop;
@@ -5572,16 +5772,32 @@ class Workspace {
     const panel = this.find("#workspace-find");
     const field = panel.querySelector("input[type=search]");
     this.findControls = {
-      panel, field, toggle: this.find(".find-toggle"), scope: panel.querySelector("select"),
+      panel, field, toggle: this.find(".find-toggle"), scope: panel.querySelector(".find-scope"),
+      kind: panel.querySelector(".find-kind"),
       matchCase: panel.querySelector(".find-case"), wholeWord: panel.querySelector(".find-word"),
+      replaceToggle: panel.querySelector(".find-replace-toggle"),
+      replaceControls: panel.querySelector(".find-replace-controls"),
+      replacement: panel.querySelector(".find-replacement"),
+      replaceOne: panel.querySelector(".find-replace"),
+      replaceAll: panel.querySelector(".find-replace-all"),
       status: panel.querySelector("[role=status]"), results: panel.querySelector(".find-results"),
       previous: panel.querySelector(".find-previous"), next: panel.querySelector(".find-next"),
     };
-    const { toggle, previous, next } = this.findControls;
+    const { toggle, kind, replaceToggle, replaceControls, replacement, replaceOne, replaceAll, previous, next } = this.findControls;
     toggle.onclick = () => this.documentFind ? this.closeFind(toggle) : this.openFind();
     field.oninput = event => { if (!event.isComposing) this.searchDocument(); };
     field.oncompositionend = () => this.searchDocument();
-    panel.onchange = event => { if (event.target !== field) this.searchDocument(); };
+    replacement.oninput = () => {
+      if (this.documentFind) this.documentFind.tab.findOptions = { ...this.documentFind.tab.findOptions, replacement: replacement.value };
+    };
+    panel.onchange = event => {
+      if (event.target === replaceToggle) {
+        replaceControls.hidden = !replaceToggle.checked;
+        kind.hidden = replaceToggle.checked;
+        if (replaceToggle.checked) replacement.focus({ preventScroll: true });
+      }
+      if (event.target !== field && event.target !== replacement) this.searchDocument();
+    };
     panel.onkeydown = event => {
       if (event.isComposing) return;
       if (event.key === "Escape") {
@@ -5591,14 +5807,19 @@ class Workspace {
       } else if (event.target === field && event.key === "Enter") {
         event.preventDefault();
         this.stepFind(event.shiftKey ? -1 : 1);
+      } else if (event.target === replacement && event.key === "Enter") {
+        event.preventDefault();
+        this.replaceFind(false);
       }
     };
     previous.onclick = () => this.stepFind(-1);
     next.onclick = () => this.stepFind(1);
+    replaceOne.onclick = () => this.replaceFind(false);
+    replaceAll.onclick = () => this.replaceFind(true);
   }
   labelFind() {
-    const { panel, toggle, field, scope, matchCase, wholeWord, previous, next } = this.findControls;
-    const [find, searchIn, page, document, match, word, back, forward] = findLabels[this.language].split("|");
+    const { panel, toggle, field, scope, kind, matchCase, wholeWord, replaceToggle, replacement, replaceOne, replaceAll, previous, next } = this.findControls;
+    const [find, searchIn, page, document, match, word, back, forward, , , replace, replaceWith, replaceAllLabel] = findLabels[this.language].split("|");
     toggle.textContent = find;
     panel.setAttribute("aria-label", find);
     field.setAttribute("aria-label", find);
@@ -5606,8 +5827,14 @@ class Workspace {
     scope.setAttribute("aria-label", searchIn);
     scope.options[0].textContent = page;
     scope.options[1].textContent = document;
+    kind.setAttribute("aria-label", findKindLabels[this.language].split("|")[0]);
     matchCase.nextElementSibling.textContent = match;
     wholeWord.nextElementSibling.textContent = word;
+    replaceToggle.nextElementSibling.textContent = replace;
+    replacement.setAttribute("aria-label", replaceWith);
+    replacement.placeholder = replaceWith;
+    replaceOne.textContent = replace;
+    replaceAll.textContent = replaceAllLabel;
     previous.setAttribute("aria-label", back);
     previous.title = back;
     next.setAttribute("aria-label", forward);
@@ -5616,7 +5843,7 @@ class Workspace {
   }
   openFind() {
     if (!this.state || this.state.tour || this.presentation) return;
-    const { panel, toggle, field, scope, matchCase, wholeWord } = this.findControls;
+    const { panel, toggle, field, scope, kind, matchCase, wholeWord, replaceToggle, replaceControls, replacement } = this.findControls;
     const tab = this.tabs.get(this.active);
     if (this.compact.matches) this.setDrawer("layer-panel");
     else if (tab.collapsed) this.command("toggleUI");
@@ -5625,8 +5852,13 @@ class Workspace {
       const options = tab.findOptions;
       field.value = options?.query ?? "";
       scope.value = options?.scope ?? "page";
+      kind.value = options?.kind ?? "all";
       matchCase.checked = options?.matchCase ?? false;
       wholeWord.checked = options?.wholeWord ?? false;
+      replaceToggle.checked = options?.replace ?? false;
+      kind.hidden = replaceToggle.checked;
+      replaceControls.hidden = !replaceToggle.checked;
+      replacement.value = options?.replacement ?? "";
       panel.hidden = false;
       toggle.setAttribute("aria-expanded", "true");
       this.searchDocument();
@@ -5653,16 +5885,22 @@ class Workspace {
   }
   searchDocument() {
     const search = this.documentFind;
-    const { field, scope, matchCase, wholeWord, results } = this.findControls;
-    const options = { query: field.value, scope: scope.value, matchCase: matchCase.checked, wholeWord: wholeWord.checked };
+    const { field, scope, kind, matchCase, wholeWord, replaceToggle, replacement, results } = this.findControls;
+    const selectedKind = kind.value;
+    const options = {
+      query: field.value, scope: scope.value, matchCase: matchCase.checked,
+      wholeWord: wholeWord.checked, names: !replaceToggle.checked,
+    };
     clearTimeout(search.timer);
-    search.options = search.tab.findOptions = options;
+    search.options = options;
+    search.tab.findOptions = { ...options, kind: selectedKind, replace: replaceToggle.checked, replacement: replacement.value };
     search.context = this.findContext(options.scope);
     if (search.mark) {
       search.mark = null;
       this.paint();
     }
     search.matches = [];
+    search.kindCounts = null;
     search.index = -1;
     search.pending = !!options.query;
     search.error = false;
@@ -5678,8 +5916,15 @@ class Workspace {
       }
       const { revision, visit } = this.state;
       try {
-        const matches = await this.ask(search.tab.worker, { op: "find", options, revision, visit });
+        const allMatches = await this.ask(search.tab.worker, { op: "find", options, revision, visit });
         if (!current()) return;
+        const matches = !options.names || selectedKind === "all"
+          ? allMatches : allMatches.filter(match => match.kind === selectedKind);
+        if (options.names) {
+          const counts = new Map([["all", allMatches.length]]);
+          for (const { kind } of allMatches) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+          search.kindCounts = counts;
+        }
         search.matches = matches;
         search.pending = false;
         const items = document.createDocumentFragment();
@@ -5718,11 +5963,20 @@ class Workspace {
     search.timer = setTimeout(query, 120);
   }
   showFindStatus() {
-    const { status, previous, next, results } = this.findControls;
+    const { status, previous, next, kind, replaceToggle, replaceOne, replaceAll, results } = this.findControls;
     const search = this.documentFind;
     const [, , , , , , , , count, empty] = findLabels[this.language].split("|");
     const total = search?.matches.length ?? 0;
+    const [, ...kindNames] = findKindLabels[this.language].split("|");
+    for (const [index, option] of Array.from(kind.options).entries()) {
+      const matches = search?.kindCounts?.get(option.value);
+      const label = matches ? `${kindNames[index]} (${matches.toLocaleString(this.language)})` : kindNames[index];
+      if (option.textContent !== label) option.textContent = label;
+    }
+    const canReplace = replaceToggle.checked && !search?.pending && total > 0;
     previous.disabled = next.disabled = !total;
+    replaceOne.disabled = !canReplace || search?.matches[search.index]?.field !== "text";
+    replaceAll.disabled = !canReplace || !search?.matches.some(match => match.field === "text");
     status.textContent = search?.error ? operationLabels[this.language].page
       : search?.pending ? operationLabels[this.language].working
       : total ? count.replace("{current}", (search.index + 1).toLocaleString(this.language))
@@ -5731,6 +5985,29 @@ class Workspace {
       if (index === search?.index) button.setAttribute("aria-current", "true");
       else button.removeAttribute("aria-current");
     }
+  }
+  replaceFind(all) {
+    const search = this.documentFind;
+    if (!search || this.busy || search.pending || !search.matches.length) return;
+    const targets = all ? search.matches.filter(match => match.field === "text")
+      : [search.matches[search.index]].filter(match => match?.field === "text");
+    if (!targets.length) return;
+    const { replacement } = this.findControls;
+    this.cancelMove();
+    return this.run(async () => {
+      try {
+        await this.applyOnce({
+          kind: "replaceFindMatches",
+          matches: targets,
+          replacement: replacement.value,
+          keepCase: !search.options.matchCase,
+        });
+      } catch {
+        if (this.documentFind !== search) return;
+        search.error = true;
+        this.showFindStatus();
+      }
+    }, false, true);
   }
   stepFind(direction) {
     const search = this.documentFind;
@@ -5781,7 +6058,10 @@ class Workspace {
       Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
-    const pageSwitch = ["previousPage", "nextPage", "revealFind"].includes(message.op);
+    const localPageSwitch = ["previousPage", "nextPage", "revealFind"].includes(message.op);
+    const pageSwitch = localPageSwitch || message.op === "roomViewport";
+    const tab = this.tabs.get(this.active);
+    if (tab?.worker === worker && (localPageSwitch || message.op === "zoomPane")) this.sendRoom(tab, "roomUnfollow");
     // Closing the tab terminates its worker, which then never replies.
     const { signal } = worker.transferAbort;
     let cancel;
@@ -5790,7 +6070,8 @@ class Workspace {
       cancel = () => reject(signal.reason);
       signal.addEventListener("abort", cancel, { once: true });
       worker.onmessage = ({ data, ports }) => {
-        if (data.automationConsent || data.automationConsentCancelled || data.automationChanged || data.automationClosed) return;
+        if (data.automationConsent || data.automationConsentCancelled || data.automationChanged || data.automationClosed ||
+            data.roomState || data.roomChanged || data.roomViewport || data.roomClosed) return;
         if (data.progress) {
           if (pageSwitch && data.progress.phase === "drawing-shaders") this.host.dataset.phase = data.progress.phase;
           return;
@@ -5810,7 +6091,7 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -5848,6 +6129,7 @@ class Workspace {
       const id = replace ? this.active : crypto.randomUUID();
       this.tabs.set(id, { worker: next, filename, sourceKey, images, state, edited: file?.lastModified });
       this.activate(id);
+      return id;
     } catch (error) {
       next?.terminate();
       if (tour && !this.closed) {
@@ -5872,8 +6154,9 @@ class Workspace {
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
-      if (this.drawTool || this.drag?.canvasSpacing) this.cancelMove();
+      if (this.drawTool || this.drag?.canvasSpacing || this.canvasSpacingEditor) this.cancelMove();
       this.find(".spec-source").close();
+      for (const popup of this.host.shadowRoot.querySelectorAll(".room-panel:popover-open")) popup.hidePopover();
       this.endMotionScrub(false);
       this.endPresentation(false);
       this.clearTextSelection(false);
@@ -5919,9 +6202,220 @@ class Workspace {
       this.find(".layers").replaceChildren();
       this.notice("");
     }
+    this.renderRoom();
     this.inspect();
     this.redrawFonts();
     if (focusTab) this.events.emit("tabFocus", id);
+  }
+  bindRoomControls() {
+    const share = this.find(".room-share");
+    const sharePanel = this.find("#room-share");
+    const joinPanel = this.find("#room-join");
+    const name = this.find(".room-name");
+    for (const panel of [sharePanel, joinPanel]) panel.onbeforetoggle = event => {
+      if (event.newState !== "open") return;
+      const bounds = this.find(".room-controls").getBoundingClientRect();
+      panel.style.setProperty("--room-panel-top", `${bounds.bottom + 6}px`);
+      panel.style.setProperty("--room-panel-right", `${window.innerWidth - bounds.right}px`);
+    };
+    share.onclick = () => {
+      const id = this.active, tab = this.tabs.get(id);
+      this.find("#room-share .room-error").hidden = true;
+      if (tab?.worker && !tab.room && !tab.state.tour) {
+        void this.attachRoom(id, createRoomId(), true).catch(() =>
+          this.roomError(sharePanel, "Could not start the room."));
+      }
+    };
+    this.find(".room-copy").onclick = async () => {
+      try { await navigator.clipboard.writeText(this.find(".room-link").value); }
+      catch {
+        this.find(".room-link").select();
+        this.roomError(sharePanel, "Could not copy the link. Copy it from the Room link field.");
+      }
+    };
+    name.onchange = () => {
+      const tab = this.tabs.get(this.active);
+      if (tab?.room) {
+        tab.room.name = name.value.trim() || "Guest";
+        this.sendRoom(tab, "roomSetGuestName", { name: tab.room.name });
+      }
+    };
+    this.find(".room-leave").onclick = async () => {
+      const tab = this.tabs.get(this.active);
+      if (!tab?.room) return;
+      try { await this.ask(tab.worker, { op: "roomLeave" }); }
+      catch { this.roomError(sharePanel, "Could not leave the room."); }
+    };
+    const form = joinPanel.querySelector("form"), input = form.querySelector("input"), submit = form.querySelector("button");
+    input.oninput = () => { joinPanel.querySelector(".room-error").hidden = true; };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const roomId = parseRoomLink(input.value.trim());
+      if (!roomId) return this.roomError(joinPanel, "Enter a valid room link or ID.");
+      submit.disabled = true;
+      try {
+        await this.joinRoom(roomId);
+        input.value = "";
+      } catch {
+        if (!this.closed) {
+          if (!joinPanel.matches(":popover-open")) joinPanel.showPopover();
+          this.roomError(joinPanel, "Could not join the room.");
+        }
+      } finally { submit.disabled = false; }
+    };
+    this.roomPageHide = event => {
+      for (const tab of this.tabs.values()) {
+        if (event.persisted) this.sendRoom(tab, "roomSetBackgrounded", { backgrounded: true });
+        else this.disposeRoom(tab);
+      }
+    };
+    this.roomPageShow = event => {
+      if (!event.persisted) return;
+      for (const tab of this.tabs.values()) {
+        if (tab.room) this.sendRoom(tab, "roomSetBackgrounded", { backgrounded: false, name: tab.room.name });
+      }
+      this.publishRoomViewport(true);
+    };
+    window.addEventListener("pagehide", this.roomPageHide);
+    window.addEventListener("pageshow", this.roomPageShow);
+    const link = parseRoomLink(location.href);
+    if (link) queueMicrotask(() => {
+      if (!this.closed) void this.joinRoom(link).catch(() => this.notice("Could not join the room.", true));
+    });
+    this.renderRoom();
+  }
+  roomError(panel, message) {
+    const error = panel.querySelector(".room-error");
+    error.textContent = message;
+    error.hidden = false;
+  }
+  async joinRoom(roomId) {
+    if (this.busy || this.drag || this.resizing || this.closed) throw Error("Workspace is busy");
+    let failure;
+    await this.run(async () => {
+      try {
+        const existing = [...this.tabs].find(([, tab]) => tab.room?.id === roomId);
+        const id = existing?.[0] ?? await this.open();
+        if (!id || this.closed) return;
+        if (existing) this.activate(id);
+        else await this.attachRoom(id, roomId, false);
+        if (this.active === id && !this.find("#room-share").matches(":popover-open"))
+          this.find("#room-share").showPopover({ source: this.find(".room-share") });
+      } catch (error) { failure = error; }
+    }, false, true, true);
+    if (failure) throw failure;
+  }
+  async attachRoom(id, roomId, seed) {
+    const tab = this.tabs.get(id);
+    if (!tab?.worker || tab.room) return;
+    const room = tab.room = { id: roomId, name: "Guest", peers: [], hasDocument: seed };
+    try {
+      const { attachWindowRoomTransport, createBroadcastRoomTransport, createTrysteroRoomTransport } = await import("./rooms.mjs");
+      if (this.closed || this.tabs.get(id) !== tab || tab.room !== room) return;
+      const { port1, port2 } = new MessageChannel();
+      const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) || location.hostname.endsWith(".localhost");
+      room.dispose = attachWindowRoomTransport(port1, local ? createBroadcastRoomTransport : createTrysteroRoomTransport, roomId);
+      room.listener = ({ data }) => {
+        if (this.closed || tab.room !== room) return;
+        if (data.roomChanged) this.refreshAutomationTab(id, tab);
+        if (data.roomViewport) {
+          room.followViewport = data.roomViewport;
+          this.refreshAutomationTab(id, tab);
+        }
+        const state = data.roomState;
+        if (state?.roomId !== roomId) return;
+        if (state.left) {
+          this.disposeRoom(tab);
+          if (this.active === id && this.find("#room-share").matches(":popover-open")) this.find("#room-share").hidePopover();
+        } else {
+          room.peers = state.peers;
+          room.following = state.following;
+          room.hasDocument = state.hasDocument;
+        }
+        if (this.active === id) this.renderRoom();
+      };
+      tab.worker.addEventListener("message", room.listener);
+      await this.ask(tab.worker, { op: "roomAttach", roomId, seed, guestName: room.name, transferPort: port2 });
+      if (this.active === id) this.publishRoomViewport(true);
+    } catch (error) {
+      if (tab.room === room) this.disposeRoom(tab);
+      throw error;
+    } finally {
+      if (!this.closed && this.active === id) this.renderRoom();
+    }
+  }
+  sendRoom(tab, op, fields) {
+    if (tab?.room?.listener) tab.worker.postMessage({ op, roomId: tab.room.id, ...fields });
+  }
+  disposeRoom(tab) {
+    const room = tab.room;
+    if (!room) return;
+    if (room.listener) tab.worker.removeEventListener("message", room.listener);
+    if (room.cursorFrame) cancelAnimationFrame(room.cursorFrame);
+    room.dispose?.();
+    delete tab.room;
+  }
+  renderRoom() {
+    const tab = this.tabs.get(this.active);
+    const room = tab?.room;
+    this.find(".room-share").disabled = !tab?.worker || tab.state.tour;
+    this.find(".room-details").hidden = !room;
+    if (!room) return;
+    this.find(".room-link").value = createRoomLink(location.href, room.id);
+    const name = this.find(".room-name");
+    if (this.host.shadowRoot.activeElement !== name) name.value = room.name;
+    this.find(".room-status").textContent = room.hasDocument ? "" : "Waiting for the shared document…";
+    const count = this.find(".room-count");
+    const summary = room.peers.length === 1 ? "1 peer" : `${room.peers.length} peers`;
+    if (count.textContent !== summary) count.textContent = summary;
+    const list = this.find(".room-peers");
+    const prior = new Map([...list.children].map(item => [item.dataset.peer, item]));
+    for (const { peerId, presence } of room.peers) {
+      let item = prior.get(peerId);
+      if (!item) {
+        item = document.createElement("li");
+        item.dataset.peer = peerId;
+        const name = document.createElement("bdi"), follow = document.createElement("button");
+        follow.type = "button";
+        item.append(name, follow);
+        list.append(item);
+      }
+      prior.delete(peerId);
+      const [label, follow] = item.children;
+      if (label.textContent !== presence.name) label.textContent = presence.name;
+      const following = room.following === peerId;
+      follow.textContent = following ? "Unfollow" : "Follow";
+      follow.setAttribute("aria-label", `${follow.textContent} ${presence.name}`);
+      follow.onclick = () => this.sendRoom(tab, following ? "roomUnfollow" : "roomFollowPeer", { peerId });
+    }
+    for (const item of prior.values()) item.remove();
+  }
+  publishRoomViewport(force = false) {
+    const tab = this.tabs.get(this.active);
+    if (!tab?.room?.listener || !this.state) return;
+    const pane = this.panes[this.state.activePane ?? 0];
+    const { canvas, left, top, scale: zoom } = pane;
+    if (!(zoom > 0)) return;
+    const viewport = { x: (canvas.clientWidth / 2 - left) / zoom, y: (canvas.clientHeight / 2 - top) / zoom, zoom };
+    const pageId = this.state.page;
+    const key = JSON.stringify([pageId, viewport]);
+    if (force || tab.room.viewportKey !== key) {
+      tab.room.viewportKey = key;
+      this.sendRoom(tab, "roomSetViewport", { viewport, pageId });
+    }
+  }
+  publishRoomCursor(pane, event) {
+    const tab = this.tabs.get(this.active), room = tab?.room;
+    if (!room?.listener || pane.canvas !== this.activeCanvas() || !(pane.scale > 0)) return;
+    room.cursor = { pageId: this.state.page, point: event ? {
+      x: (event.offsetX - pane.left) / pane.scale, y: (event.offsetY - pane.top) / pane.scale,
+    } : null };
+    if (room.cursorFrame) return;
+    room.cursorFrame = requestAnimationFrame(() => {
+      room.cursorFrame = null;
+      if (!this.closed && tab.room === room && this.tabs.get(this.active) === tab &&
+          room.cursor.pageId === this.state.page) this.sendRoom(tab, "roomSetCursor", room.cursor);
+    });
   }
   attachAutomationPort(tabId, port, { origin = window.location.origin, allowedOrigins = [window.location.origin] } = {}) {
     const tab = this.tabs.get(tabId);
@@ -5980,6 +6474,12 @@ class Workspace {
         return;
       }
       await this.run(async () => {
+        const follow = tab.room?.followViewport;
+        if (follow && this.active === id) {
+          delete tab.room.followViewport;
+          await this.applyOnce(null, { op: "roomViewport", ...follow, revision: this.state.revision });
+          return;
+        }
         const state = await this.ask(tab.worker, { op: "automationSnapshot", missingImages: tab.missingImages });
         delete tab.missingImages;
         let images, decodeError;
@@ -6308,7 +6808,7 @@ class Workspace {
     }
     if (tab?.anchors && request) {
       if (request.op === "zoomPane") delete tab.anchors[request.index];
-      if (["zoomSelection", "previousFrame", "nextFrame", "revealFind"].includes(request.op))
+      if (["zoomSelection", "previousFrame", "nextFrame", "revealFind", "roomViewport"].includes(request.op))
         delete tab.anchors[state.activePane ?? 0];
       if (["splitRight", "splitDown", "closePane"].includes(request.op)) delete tab.anchors;
       else if (state.visit !== this.state.visit && ["nextPage", "previousPage"].includes(request.op))
@@ -6494,11 +6994,12 @@ class Workspace {
     const sameDocument = this.state?.incarnation === state.incarnation;
     const selectionChanged = sameDocument && (this.state.selection.length !== state.selection.length ||
       state.selection.some((id, i) => id !== this.state.selection[i]));
-    if (this.pathEdit && (!sameDocument || selectionChanged || this.state.page !== state.page ||
-        this.state.visit !== state.visit || this.state.activePane !== state.activePane ||
+    const changedPage = this.state?.page !== state.page || this.state?.visit !== state.visit ||
+        this.state?.activePane !== state.activePane || !sameDocument;
+    if (this.pathEdit && (changedPage || selectionChanged ||
         this.state.revision !== state.revision || state.openVectorPath?.id !== this.pathEdit)) this.cancelMove();
-    if (this.state?.page !== state.page || this.state?.visit !== state.visit ||
-        this.state?.activePane !== state.activePane || !sameDocument || selectionChanged) this.clearNudge();
+    if (changedPage) this.closePhotoPicker();
+    if (changedPage || selectionChanged) this.clearNudge();
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane ||
         ((this.penDraft || this.drag?.pencilDraft) && this.state?.revision !== state.revision))) this.cancelMove();
@@ -6514,6 +7015,11 @@ class Workspace {
     if (spacing && (spacing.page !== state.page || spacing.visit !== state.visit ||
         spacing.revision !== state.revision || this.state.activePane !== state.activePane ||
         state.selection.length !== 1 || state.selection[0] !== spacing.row.id)) this.cancelMove();
+    const spacingEditor = this.canvasSpacingEditor;
+    if (spacingEditor && (!sameDocument || state.tour || spacingEditor.page !== state.page ||
+        spacingEditor.visit !== state.visit || spacingEditor.revision !== state.revision ||
+        this.state.activePane !== state.activePane || state.selection.length !== 1 ||
+        state.selection[0] !== spacingEditor.row.id)) this.closeCanvasSpacingEditor();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -6561,6 +7067,7 @@ class Workspace {
     if (!this.navigating) this.showRevision();
     this.inspect();
     this.paint();
+    this.publishRoomViewport();
   }
   selectLayerRow(id, { metaKey, ctrlKey, shiftKey }) {
     if (this.suppressLayerClick || (this.busy && !this.editing)) return;
@@ -6920,7 +7427,7 @@ class Workspace {
   }
   get inspectorInputs() {
     return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
-      this.variableSearch,
+      this.variableSearch, this.slideNotesPicker, this.slideNotesField,
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
   }
@@ -7766,10 +8273,13 @@ class Workspace {
     });
   }
   inspect() {
+    this.syncSlideNotesEditor();
     this.inspectExport();
     this.inspectLink();
     this.iconButton.disabled = !this.state || this.state.tour || this.busy;
     if (this.state?.tour) this.closeIconPicker();
+    this.photoButton.disabled = this.iconButton.disabled;
+    if (!this.state || this.state.tour) this.closePhotoPicker();
     this.replaceImageButton.hidden = !this.state?.imageTarget;
     this.replaceImageButton.disabled = this.replaceImageButton.hidden || this.busy;
     this.cropImageButton.hidden = !this.state?.imageCropWindow;
@@ -8261,7 +8771,25 @@ class Workspace {
     this.presentationPlay = this.presentationBar.querySelector(".presentation-play");
     this.presentationRange = this.presentationBar.querySelector("input");
     this.presentationNotes = this.presentationBar.querySelector(".presentation-notes");
-    this.presentationButton.onclick = () => {
+    this.slideNotesEditor = this.find(".slide-notes-editor");
+    this.slideNotesPicker = this.find(".slide-notes-editor select");
+    this.slideNotesField = this.find(".slide-notes-editor textarea");
+    this.slideNotesPicker.onchange = () => this.syncSlideNotesEditor(this.slideNotesPicker.value);
+    this.slideNotesField.onchange = async () => {
+      const target = this.slideNotesTarget;
+      if (!target || this.presentation || this.busy || this.slideNotesField.disabled) return;
+      const { id } = target, notes = this.slideNotesField.value;
+      if (notes === target.notes) return;
+      this.slideNotesField.value = target.notes;
+      const commit = this.apply({ kind: "slideNotes", id, notes });
+      this.slideNotesCommit = commit;
+      try { await commit; }
+      finally { if (this.slideNotesCommit === commit) this.slideNotesCommit = null; }
+    };
+    this.presentationButton.onclick = async () => {
+      const tab = this.active;
+      if (this.slideNotesCommit) await this.slideNotesCommit;
+      if (this.closed || this.active !== tab) return;
       if (this.presentation) this.endPresentation();
       else this.startPresentation();
     };
@@ -8320,6 +8848,37 @@ class Workspace {
       event.stopPropagation();
     };
   }
+  syncSlideNotesEditor(picked) {
+    const state = this.state;
+    const slides = this.presentation ? [] : state?.presentationSlides?.slides.filter(slide => slide.notesEditable) ?? [];
+    const editor = this.slideNotesEditor, picker = this.slideNotesPicker, field = this.slideNotesField;
+    editor.hidden = !slides.length;
+    if (editor.hidden) {
+      this.slideNotesTarget = null;
+      return;
+    }
+    const { slideLabel, notesLabel } = speakerNotesLabels(this.language ?? "en");
+    this.find(".slide-notes-editor label:first-child span").textContent = slideLabel;
+    this.find(".slide-notes-editor label:last-child span").textContent = notesLabel;
+    picker.setAttribute("aria-label", slideLabel);
+    field.setAttribute("aria-label", notesLabel);
+    this.find(".slide-notes-editor label:first-child").hidden = slides.length === 1;
+    picker.disabled = field.disabled = !!this.busy;
+    const selected = slides.find(slide => state.selection.includes(slide.id))?.id;
+    const previous = this.slideNotesTarget;
+    const samePage = previous?.tab === this.active && previous?.page === state.page && previous?.visit === state.visit;
+    const preferred = picked ?? (samePage && previous.selected === selected ? previous.id : selected);
+    const slide = slides.find(slide => slide.id === preferred) ?? slides[0];
+    const options = JSON.stringify(slides.map(({ id, name }) => [id, name]));
+    if (options !== this.slideNotesOptions) {
+      picker.replaceChildren(...slides.map(({ id, name }) => new Option(name, id)));
+      this.slideNotesOptions = options;
+    }
+    picker.value = slide.id;
+    const notes = typeof slide.notes === "string" ? slide.notes : "";
+    if (!samePage || previous.id !== slide.id || previous.notes !== notes) field.value = notes;
+    this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected, id: slide.id, notes };
+  }
   syncPresentationControl() {
     const language = this.language ?? "en";
     const [open, close, prev, next, slide, time, play, pause, speakerNotes] = presentationLabels[language];
@@ -8336,17 +8895,20 @@ class Workspace {
       pres.slideIndex === 0 && !pres.buildClicks)));
     this.presentationNext.setAttribute("aria-disabled", String(!pres || (pres.buildStartedAt === null && pres.slideIndex === slides.length - 1 &&
       pres.buildClicks + 1 >= (pres.slide.buildDurations?.length ?? 0))));
-    const indicator = pres ? `${slide} ${(pres.slideIndex + 1).toLocaleString(language)} / ${slides.length.toLocaleString(language)}` : "";
+    const displayedIndex = pres?.transition?.slideIndex ?? pres?.slideIndex;
+    const displayedSlide = slides[displayedIndex];
+    const indicator = pres ? `${slide} ${(displayedIndex + 1).toLocaleString(language)} / ${slides.length.toLocaleString(language)}` : "";
     if (this.presentationSlide.textContent !== indicator) this.presentationSlide.textContent = indicator;
     this.presentationPlay.textContent = (pres?.transition ? pres.transition.playing : pres && pres.startedAt !== null) ? pause : play;
     this.presentationPlay.disabled = pres?.transition ? pres.transition.time >= pres.transition.duration : !pres?.slide.duration;
     this.presentationRange.disabled = !pres?.slide.duration;
     this.presentationRange.max = pres?.slide.duration ?? 0;
     this.presentationRange.value = pres?.time ?? 0;
-    const notes = typeof pres?.slide.notes === "string" ? pres.slide.notes : "";
+    const notes = typeof displayedSlide?.notes === "string" ? displayedSlide.notes : "";
     this.presentationNotes.setAttribute("aria-label", speakerNotes);
     this.presentationNotes.hidden = !notes;
     if (this.presentationNotes.textContent !== notes) this.presentationNotes.textContent = notes;
+    this.syncSlideNotesEditor();
   }
   currentPresentation(pres) {
     const { state } = this;
@@ -8615,7 +9177,7 @@ class Workspace {
           this.schedulePresentationFrame(pres);
         }
       }
-      this.presentationBar.dataset.slide = transition ? slideIndex + 1 : result.slideNumber;
+      this.presentationBar.dataset.slide = transition ? transition.slideIndex + 1 : result.slideNumber;
       this.presentationBar.dataset.time = time;
       this.paint();
       if (!transition) this.armPresentationDeadline(pres);
@@ -8719,8 +9281,12 @@ class Workspace {
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
     const style = this.styleDraft?.ready ? this.styleDraft : this.styleCommitPreview;
-    const canvasSpacing = this.drag?.canvas === canvas && this.drag.canvasSpacing;
-    const draft = canvasSpacing?.preview ?? (style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
+    const spacingEditor = this.canvasSpacingEditor?.canvas === canvas && this.canvasSpacingEditor;
+    const canvasSpacing = spacingEditor || (this.drag?.canvas === canvas && this.drag.canvasSpacing);
+    const nestedMove = this.drag?.canvas === canvas && this.drag.nestedMove;
+    const moveDraft = nestedMove?.revision === this.state.revision && nestedMove.visit === this.state.visit &&
+      nestedMove.page === page.page ? nestedMove.preview : null;
+    const draft = moveDraft ?? canvasSpacing?.preview ?? (style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
       style.label === this.textSelection && canvas === this.activeCanvas()
       ? style : this.textSelection?.canvas === canvas ? this.textSelection : null);
     let outlines = [];
@@ -8905,8 +9471,17 @@ class Workspace {
     const spacingHover = this.hover?.index === index && this.hover.spacingRow && this.hover;
     if (canvasSpacing) {
       const { row, mark, preview } = canvasSpacing;
-      drawCanvasSpacing(ctx, row, preview?.marks ?? canvasSpacingMarks(row),
-        preview ? preview.tick ?? mark.tick : mark.tick, preview?.value ?? row[mark.field], displayScale);
+      const tick = preview?.tick ?? mark.tick;
+      drawCanvasSpacing(ctx, row, preview?.marks ?? canvasSpacingMarks(row), spacingEditor ? null : tick,
+        preview?.value ?? row[mark.field], displayScale);
+      if (spacingEditor) {
+        const { input } = spacingEditor;
+        const half = input.offsetWidth / 2;
+        const x = Math.max(half + 4, Math.min(width - half - 4, left + (row.x + tick.x) * scale + 18));
+        const y = Math.max(input.offsetHeight + 4, top + (row.y + tick.y) * scale - 18);
+        input.style.left = canvas.offsetLeft + x + "px";
+        input.style.top = canvas.offsetTop + y + "px";
+      }
     } else if (spacingHover && !this.drag) {
       const { spacingRow, spacingMark } = spacingHover;
       drawCanvasSpacing(ctx, spacingRow, canvasSpacingMarks(spacingRow),
@@ -9442,6 +10017,14 @@ class Workspace {
     this.labelPanes();
     this.paint();
   }
+  closeCanvasSpacingEditor() {
+    const draft = this.canvasSpacingEditor;
+    if (!draft) return;
+    this.canvasSpacingEditor = null;
+    draft.input.remove();
+    draft.preview?.raster?.bitmap.close();
+    return draft;
+  }
   vectorizeCurrent(tab, snapshot) {
     const current = this.state;
     return !this.closed && this.tabs.get(this.active) === tab && current?.incarnation === snapshot.incarnation &&
@@ -9701,6 +10284,7 @@ class Workspace {
       return guideHit(pane, this.state.panePages?.[index] ?? this.state, e.offsetX, e.offsetY);
     };
     c.onpointerleave = () => {
+      this.publishRoomCursor(pane, null);
       delete c.dataset.guideAxis;
       if (this.hover?.index === index || this.hoverPoint?.index === index) this.clearHover();
       if (!this.drag && this.penDraft?.index === index && this.penDraft.cursor) {
@@ -9738,7 +10322,7 @@ class Workspace {
       }, false, true);
       if (draft && this.textSelection === draft) await this.previewLabel(draft);
     };
-    let choosingLayer, pressedBox;
+    let choosingLayer, pressedBox, spacingClick;
     c.onclick = e => {
       const destination = this.switchingLabel;
       if (e.detail >= 3 && destination?.canvas === c && this.selectingText === c) {
@@ -9777,6 +10361,11 @@ class Workspace {
       }
       if (e.button || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || this.drag || this.hand ||
           this.zoomKey || !this.state || this.state.tour || this.resizing || guideTarget(e)) return;
+      if (spacingClick && !this.busy && currentSpacing(spacingClick)) {
+        e.preventDefault();
+        openSpacingEditor(spacingClick);
+        return;
+      }
       const hit = this.canvasHit(index, e, false, true);
       if ((!this.drawTool || this.drawTool === "PEN") && !this.penDraft &&
           (hit ? hit.id === this.state.openVectorPath?.id : openPathStrokeHit(e)) && enterPathEdit()) return;
@@ -9892,6 +10481,8 @@ class Workspace {
       if (snapParent) {
         drag.snapParent = snapParent.id;
         drag.moveOrigin = { x: origin.x - snapParent.x, y: origin.y - snapParent.y };
+        // Transformed rows carry axes. Only the worker can map a page delta into their parent.
+        drag.pageDelta = !!origin.axes;
       }
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const member = selected.includes(hit.id);
@@ -9971,7 +10562,8 @@ class Workspace {
     const scrubSpacing = async (draft, value) => {
       draft.value = value;
       if (draft.drawing) return;
-      const live = () => this.drag?.canvasSpacing === draft && currentSpacing(draft);
+      const live = () => (this.drag?.canvasSpacing === draft || this.canvasSpacingEditor === draft) &&
+        currentSpacing(draft);
       draft.drawing = true;
       try {
         while (live() && draft.sampled !== draft.value) {
@@ -9982,7 +10574,7 @@ class Workspace {
             draft.preview = null;
           } else {
             const { id } = row;
-            const op = field === "paddingTop" || field === "paddingRight" ? "draftCanvasPadding" : "draftCanvasGap";
+            const op = field.startsWith("padding") ? "draftCanvasPadding" : "draftCanvasGap";
             const result = await this.ask(worker, { op, id, field, index, value: sample, revision, visit });
             if (!live() || draft.value !== sample) continue;
             const raster = (await this.decode(result)).get(id);
@@ -10002,7 +10594,51 @@ class Workspace {
         if (live() && draft.sampled !== draft.value) void scrubSpacing(draft, draft.value);
       }
     };
+    const openSpacingEditor = spacing => {
+      const { row, mark: { field } } = spacing;
+      const current = row[field];
+      const input = document.createElement("input");
+      input.className = "canvas-spacing-editor";
+      input.inputMode = "decimal";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.setAttribute("aria-label", (paddingLabels[this.language] ?? paddingLabels.en)[field]);
+      input.value = String(current);
+      const draft = this.canvasSpacingEditor = { ...spacing, canvas: c, input, sampled: current, preview: null };
+      const number = () => {
+        const parsed = evaluateNumberExpression(input.value, { current });
+        const value = parsed.ok ? Math.max(0, parsed.value) : NaN;
+        return Number.isFinite(Math.fround(value)) ? value : undefined;
+      };
+      input.oninput = () => {
+        const value = number();
+        if (value === undefined && input.value.trim()) input.setAttribute("aria-invalid", "true");
+        else input.removeAttribute("aria-invalid");
+        void scrubSpacing(draft, value ?? current);
+      };
+      const finish = (cancel, restoreFocus) => {
+        if (this.canvasSpacingEditor !== draft) return;
+        const value = cancel ? undefined : number();
+        const commit = !this.busy && value !== undefined && value !== current && currentSpacing(draft);
+        this.closeCanvasSpacingEditor();
+        this.paintPane(pane, index);
+        if (restoreFocus) c.focus({ preventScroll: true });
+        if (commit) this.apply({ kind: "layout", id: row.id, field, value });
+      };
+      input.onkeydown = event => {
+        if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) finish(event.key === "Escape", true);
+      };
+      input.onblur = () => finish(false, false);
+      pane.section.append(input);
+      this.paintPane(pane, index);
+      input.focus({ preventScroll: true });
+      input.select();
+    };
     c.onpointerdown = (e) => {
+      spacingClick = null;
       this.endMotionScrub();
       if (this.presentation) {
         this.endPresentation();
@@ -10352,7 +10988,8 @@ class Workspace {
       const value = position?.ids.length === 1 && position.ids[0] === hit?.id
         ? coordinate(hit, position.axis, position.value) : NaN;
       const focused = this.host.shadowRoot.activeElement;
-      const commitsOnBlur = focused === this.linkInput || this.variableValueGroup.contains(focused) ||
+      const commitsOnBlur = focused === this.canvasSpacingEditor?.input ||
+        focused === this.linkInput || this.variableValueGroup.contains(focused) ||
         (this.gridTrackDraft && focused === this.gridTrackDraft.input) ||
         this.layoutFields.some(entry => entry.input === focused) || position?.ids.length > 1;
       c.focus();
@@ -10465,6 +11102,41 @@ class Workspace {
       draft.distance = Math.hypot(vx, vy);
       draft.insertion = flowPlacement(parent, row, dx, dy, (e.offsetX - left) / scale, (e.offsetY - top) / scale);
     };
+    const moveIntent = ({ id, x, y, group, dx, dy, moveOrigin, pageDelta }, duplicate) =>
+      group || pageDelta ? { kind: "translateSelection", ids: group ? [...group] : [id], dx, dy }
+        : { kind: duplicate ? "duplicate" : "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
+    const previewNestedMove = async (drag, draft) => {
+      const live = () => this.drag === drag && drag.nestedMove === draft && this.worker === draft.worker &&
+        this.state.revision === draft.revision && this.state.visit === draft.visit && this.state.page === draft.page;
+      if (draft.painting) return;
+      draft.painting = true;
+      try {
+        while (live() && draft.sampled !== draft.next) {
+          const intent = draft.sampled = draft.next;
+          if (!intent) continue;
+          const { revision, visit, worker } = draft;
+          try {
+            const result = await this.ask(worker, { op: "draftNestedMove", revision, visit, intent });
+            if (!live() || intent !== draft.next) continue;
+            const images = await this.decode(result);
+            if (!live() || intent !== draft.next) {
+              for (const { bitmap } of images.values()) bitmap.close();
+              continue;
+            }
+            const id = result.images[0]?.id ?? result.clearedImages[0];
+            draft.preview?.raster?.bitmap.close();
+            draft.preview = { id, ready: true, raster: images.get(id) };
+          } catch {
+            if (!live() || intent !== draft.next) continue;
+            draft.preview?.raster?.bitmap.close();
+            draft.preview = null;
+          }
+          this.paintPane(pane, index);
+        }
+      } finally {
+        draft.painting = false;
+      }
+    };
     const updateMove = (drag, { clientX, clientY, altKey, shiftKey, ctrlKey }) => {
       drag.duplicate = drag.canDuplicate && altKey;
       const row = drag.origin;
@@ -10486,12 +11158,28 @@ class Workspace {
         if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
         else dx = 0;
       }
+      const changed = drag.dx !== dx || drag.dy !== dy;
       drag.dx = dx;
       drag.dy = dy;
       drag.x = row.x + dx;
       drag.y = row.y + dy;
+      if (this.busy || !(drag.snapParent || row.moveOrigin)) return;
+      const { page: pageId, revision, visit } = this.state;
+      let draft = drag.nestedMove;
+      if (!draft || draft.revision !== revision || draft.visit !== visit || draft.page !== pageId) {
+        draft?.preview?.raster?.bitmap.close();
+        draft = drag.nestedMove = { page: pageId, revision, visit, worker: this.worker };
+      } else if (!changed) return;
+      if (dx || dy) draft.next = moveIntent(drag, false);
+      else {
+        draft.next = null;
+        draft.preview?.raster?.bitmap.close();
+        draft.preview = null;
+      }
+      void previewNestedMove(drag, draft);
     };
     c.onpointermove = (e) => {
+      this.publishRoomCursor(pane, e);
       if (this.extendLabelCaret(c, pane, e)) return;
       const pen = this.penDraft;
       const pencil = this.drag?.pencilDraft;
@@ -10643,6 +11331,7 @@ class Workspace {
         const value = spacingValue(draft, e);
         const { field } = draft.mark;
         this.cancelMove();
+        if (!draft.started && field === "paddingTop") spacingClick = draft;
         if (!this.busy && currentSpacing(draft) && value !== draft.row[field])
           return this.apply({ kind: "layout", id: draft.row.id, field, value });
         return;
@@ -10762,8 +11451,10 @@ class Workspace {
       if (this.drag.movePoint && this.drag.duplicate !== e.altKey) {
         updateMove(this.drag, { ...this.drag.movePoint, altKey: e.altKey, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey });
       }
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate, position } = this.drag;
+      const drag = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate, position } = drag;
       const duplicate = canDuplicate && e.altKey;
+      drag.nestedMove?.preview?.raster?.bitmap.close();
       this.drag = null;
       if (removeOnClick && !dragStarted) {
         if (this.busy) this.pendingEdits.push({ selection: removeOnClick });
@@ -10792,8 +11483,7 @@ class Workspace {
       }
       if (dragStarted) {
         if (duplicate && !dx && !dy) return this.paint();
-        const move = group ? { kind: "translateSelection", ids: [...group], dx, dy }
-          : { kind: duplicate ? "duplicate" : "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
+        const move = moveIntent(drag, duplicate);
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
@@ -11101,13 +11791,28 @@ class Workspace {
   }
   release(tab) {
     if (tab.picker) return;
+    const closeRoom = Boolean(tab.room?.listener);
+    if (tab.room) this.disposeRoom(tab);
+    clearTimeout(tab.automationRefresh);
     tab.worker.transferAbort.abort();
-    if (tab.automationListener) {
-      clearTimeout(tab.automationRefresh);
-      if (this.automationConsent?.tab === tab) this.dismissAutomationConsent();
-      tab.automationCloseTimer = setTimeout(() => this.disposeAutomationWorker(tab), 250);
-      tab.worker.postMessage({ automationClose: true });
-    } else tab.worker.terminate();
+    const closeWorker = () => {
+      if (tab.automationListener) {
+        if (this.automationConsent?.tab === tab) this.dismissAutomationConsent();
+        tab.automationCloseTimer = setTimeout(() => this.disposeAutomationWorker(tab), 250);
+        tab.worker.postMessage({ automationClose: true });
+      } else tab.worker.terminate();
+    };
+    if (closeRoom) {
+      const done = ({ data }) => { if (data.roomClosed) finish(); };
+      const timer = setTimeout(finish, 250);
+      function finish() {
+        clearTimeout(timer);
+        tab.worker.removeEventListener("message", done);
+        closeWorker();
+      }
+      tab.worker.addEventListener("message", done);
+      tab.worker.postMessage({ roomClose: true });
+    } else closeWorker();
     for (const { bitmap } of tab.images.values()) bitmap.close();
     tab.images.clear();
   }
@@ -11128,6 +11833,7 @@ class Workspace {
   }
   inspectPropertyControls() {
     for (const panel of this.propertyPanels) this.inspectPropertyPanel(panel);
+    this.inspectNestedInstances();
   }
   inspectPropertyPanel(config) {
     const { panel, type, field } = config;
@@ -11140,17 +11846,41 @@ class Workspace {
       return;
     }
     const [heading, values, form] = panel.children;
-    const [visibilityTitle, layer, choose, nameLabel, visibilityCreate, defaultLabel, inherited, overridden] =
-      visibilityPropertyLabels[this.language];
-    const text = type === "TEXT";
-    const [title, create, apply] = text ? textPropertyLabels[this.language] : [visibilityTitle, visibilityCreate];
-    const instance = view.kind === "instancePropertySet";
+    const [visibilityTitle, layer, choose, nameLabel, visibilityCreate] = visibilityPropertyLabels[this.language];
+    const [title, create] = type === "TEXT" ? textPropertyLabels[this.language] : [visibilityTitle, visibilityCreate];
     const selection = [this.active, view.id];
     const changed = selection.some((value, i) => value !== config.selection?.[i]);
     heading.textContent = title;
+    this.renderPropertyValues(values, view.kind, view.id, properties, changed);
+    const [layerField, nameField, button] = form.children;
+    const [layerText, source] = layerField.children;
+    const [nameText, name] = nameField.children;
+    if (changed || source.options.length !== sources.length + 1 ||
+        sources.some(({ id, name }, i) => source.options[i + 1].value !== id || source.options[i + 1].text !== name)) {
+      const previous = changed ? "" : source.value;
+      const prompt = new Option(choose, "");
+      prompt.disabled = true;
+      source.replaceChildren(prompt, ...sources.map(({ id, name }) => new Option(name, id)));
+      source.value = sources.some(({ id }) => id === previous) ? previous : sources.length === 1 ? sources[0].id : "";
+      if (changed || (previous && source.value !== previous)) name.value = "";
+    }
+    config.selection = selection;
+    source.options[0].text = choose;
+    form.hidden = !sources.length;
+    layerText.textContent = layer;
+    nameText.textContent = nameLabel;
+    button.textContent = create;
+    source.disabled = name.disabled = this.busy || form.hidden;
+    button.disabled = source.disabled || !source.value || !name.value.trim();
+  }
+  renderPropertyValues(values, kind, target, properties, changed) {
+    const [, , , , , defaultLabel, inherited, overridden] = visibilityPropertyLabels[this.language];
+    const [, , apply] = textPropertyLabels[this.language];
+    const instance = kind === "instancePropertySet";
     if (changed || values.children.length !== properties.length ||
         properties.some(({ id }, i) => values.children[i].dataset.propertyId !== id)) {
-      values.replaceChildren(...properties.map(({ id }) => {
+      values.replaceChildren(...properties.map(({ id, type }) => {
+        const text = type === "TEXT";
         const row = document.createElement(text ? "form" : "label");
         row.dataset.propertyId = id;
         const label = text ? document.createElement("label") : row;
@@ -11171,7 +11901,7 @@ class Workspace {
         return row;
       }));
     }
-    properties.forEach(({ id, name, value, overridden: assigned, disabled }, i) => {
+    properties.forEach(({ id, name, type, value, overridden: assigned, disabled }, i) => {
       const row = values.children[i];
       const input = row.querySelector("input,textarea");
       const description = row.querySelector("span");
@@ -11179,9 +11909,9 @@ class Workspace {
       description.lastElementChild.textContent = instance ? (assigned ? overridden : inherited) : defaultLabel;
       const commit = value => {
         if (!disabled && !this.busy)
-          this.apply({ kind: view.kind, id: view.id, propertyId: id, value });
+          this.apply({ kind, id: target, propertyId: id, value });
       };
-      if (!text) {
+      if (type !== "TEXT") {
         input.checked = value === "true";
         input.disabled = disabled;
         input.setAttribute("aria-disabled", String(disabled || this.busy));
@@ -11220,26 +11950,70 @@ class Workspace {
       };
       update();
     });
-    const [layerField, nameField, button] = form.children;
-    const [layerText, source] = layerField.children;
-    const [nameText, name] = nameField.children;
-    if (changed || source.options.length !== sources.length + 1 ||
-        sources.some(({ id, name }, i) => source.options[i + 1].value !== id || source.options[i + 1].text !== name)) {
-      const previous = changed ? "" : source.value;
-      const prompt = new Option(choose, "");
-      prompt.disabled = true;
-      source.replaceChildren(prompt, ...sources.map(({ id, name }) => new Option(name, id)));
-      source.value = sources.some(({ id }) => id === previous) ? previous : sources.length === 1 ? sources[0].id : "";
-      if (changed || (previous && source.value !== previous)) name.value = "";
+  }
+  inspectNestedInstances() {
+    const panel = this.nestedPanel;
+    const view = this.state?.componentPropertyControls;
+    const candidates = view?.nestedInstances ?? [];
+    const groups = view?.exposedGroups ?? [];
+    panel.hidden = !candidates.length && !groups.length;
+    if (panel.hidden) {
+      this.nestedSelection = null;
+      return;
     }
-    config.selection = selection;
-    source.options[0].text = choose;
-    form.hidden = !sources.length;
-    layerText.textContent = layer;
-    nameText.textContent = nameLabel;
-    button.textContent = create;
-    source.disabled = name.disabled = this.busy || form.hidden;
-    button.disabled = source.disabled || !source.value || !name.value.trim();
+    const [heading, list, exposed] = panel.children;
+    const [title, nothing] = nestedInstanceLabels[this.language];
+    const selection = [this.active, view.id];
+    const changed = selection.some((value, i) => value !== this.nestedSelection?.[i]);
+    this.nestedSelection = selection;
+    heading.textContent = title;
+    if (changed || list.children.length !== candidates.length ||
+        candidates.some(({ id }, i) => list.children[i].dataset.instanceId !== id)) {
+      list.replaceChildren(...candidates.map(({ id }) => {
+        const row = document.createElement("label");
+        row.dataset.instanceId = id;
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        const description = document.createElement("span");
+        description.append(document.createElement("bdi"), document.createElement("small"));
+        row.append(input, description);
+        return row;
+      }));
+    }
+    candidates.forEach(({ id, name, exposed: checked, disabled, empty }, i) => {
+      const [input, description] = list.children[i].children;
+      description.firstElementChild.textContent = name;
+      description.lastElementChild.textContent = empty ? nothing : "";
+      input.checked = checked;
+      input.disabled = disabled;
+      input.setAttribute("aria-disabled", String(disabled || this.busy));
+      input.onchange = () => {
+        const next = input.checked;
+        input.checked = checked;
+        if (!disabled && !this.busy) this.apply({ kind: "instanceExposureSet", id, exposed: next });
+      };
+    });
+    if (changed || exposed.children.length !== groups.length ||
+        groups.some(({ id }, i) => exposed.children[i].dataset.instanceId !== id)) {
+      exposed.replaceChildren(...groups.map(({ id }, i) => {
+        const group = document.createElement("div");
+        group.dataset.instanceId = id;
+        group.setAttribute("role", "group");
+        const name = document.createElement("h4");
+        name.id = "exposed-instance-" + i;
+        name.append(document.createElement("bdi"));
+        group.setAttribute("aria-labelledby", name.id);
+        const values = document.createElement("div");
+        values.className = "property-values";
+        group.append(name, values);
+        return group;
+      }));
+    }
+    groups.forEach(({ id, name, properties }, i) => {
+      const [label, values] = exposed.children[i].children;
+      label.firstElementChild.textContent = name;
+      this.renderPropertyValues(values, view.kind, id, properties, changed);
+    });
   }
   inspectLibrary() {
     const libraries = this.state?.libraries ?? [];
@@ -11385,6 +12159,7 @@ class Workspace {
     this.keptFonts?.close();
     this.cancelMove();
     this.closed = true;
+    this.closePhotoPicker();
     this.clearNudge();
     this.panes.forEach(releaseTiles);
     this.panes.forEach(resetMinimap);
@@ -11399,6 +12174,8 @@ class Workspace {
     window.removeEventListener("dragover", this.dragFiles);
     window.removeEventListener("drop", this.dropFiles);
     window.removeEventListener("beforeunload", this.beforeUnload);
+    window.removeEventListener("pagehide", this.roomPageHide);
+    window.removeEventListener("pageshow", this.roomPageShow);
     this.cancelDrawer();
     window.removeEventListener("blur", this.cancelDrawer);
     this.shortWindow.removeEventListener("change", this.syncHistory);

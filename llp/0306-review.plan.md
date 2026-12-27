@@ -10,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0306/review` | The same graph yields the same diagnostics, navigation targets and reversible repairs. (Step 3) | — | unmeasured |
+| `0306/review` | The same graph yields the same diagnostics, navigation targets and reversible repairs. (Step 4) | — | unmeasured |
 
 ## Implementation
 
@@ -19,8 +19,15 @@
    Find uses Core's ordered text and layer-name matches on the current page or
    across the document. The web workspace navigates to the matched page, selects
    and frames the layer and marks the active text occurrence without editing.
-   Next: connect text replacement to the shared edit history and verify undo and
-   read-only refusal. Layer filters, statuses and design checks remain open.
+   Text replacement runs through the shared `replaceFindMatches` edit-history
+   intent (single match and replace all across pages, including locked text,
+   unopened FIG pages, case preservation, style runs, variable detaching and
+   component-to-instance sync in one undo step), with read-only/move-only
+   refusal and `unmeasured-text` guards. Find filters results by OpenPencil's
+   layer types (`FIND_LAYER_KINDS`), with counts from unfiltered matches in all
+   12 locales. Replace mode hides and bypasses the type filter; returning to
+   Find reapplies it. Next: statuses, followed by design checks, presets, rule
+   configuration, ignores and issue overlays.
 2. Expose fixes through the shared command path with read-only guards. Handle recomputation after edits and deduplicate stale asynchronous results. Compare document reports with the headless linter.
 
 ## Verification
@@ -29,5 +36,6 @@
 
 ## Proof
 
-[Find evidence](../evidence/0306.md) covers the shared session, worker and web
-workspace navigation. The full `0306/review` property remains `unmeasured`.
+[Find and replace evidence](../evidence/0306.md) covers the shared session,
+worker and web workspace navigation, text replacement and layer-type filtering.
+The full `0306/review` property remains `unmeasured`.

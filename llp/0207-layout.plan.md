@@ -61,13 +61,25 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 23. Scrub the right padding of the same eligible frame on the canvas. Drag leftward to increase padding, and compare the transient preview, zero clamp, settled reflow and one-step history with pinned Core.
 
-**Next:** Add the bottom-padding canvas handle. Verify that dragging upward increases padding, and compare the preview, clamp and one-step history with pinned Core. Left padding, deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+24. Scrub the bottom padding of the same eligible frame on the canvas. Drag upward to increase padding. Compare the transient preview, zero clamp, settled reflow and one-step history with pinned Core, and check priority where the padding handles overlap.
+
+25. Scrub the left padding of the same eligible frame on the canvas. Drag rightward to increase padding. Compare the transient preview, zero clamp, settled reflow, one-step history and overlap priority with pinned Core.
+
+26. Double-click the top-padding tick of the same eligible frame to open a numeric editor. Preview reflow without changing the live document, follow canvas panning, cancel with Escape, and commit a valid change as one `paddingTop` edit. Compare preview, settled reflow and history with the pinned padding editor.
+
+**Next:** Extend the numeric editor to the right-padding tick and verify that overlapping handles still select the intended field. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 26 evidence](../evidence/0207.md#step-26-workspace-canvas-top-padding-numeric-editor) covers the top-padding numeric editor, transient reflow, cancellation, click-away commit, clamp and history.
+
+[Step 25 evidence](../evidence/0207.md#step-25-workspace-canvas-left-padding) covers the left-padding scrub, cancellation, clamp, overlap priority, settled reflow and history.
+
+[Step 24 evidence](../evidence/0207.md#step-24-workspace-canvas-bottom-padding) covers the bottom-padding scrub, cancellation, clamp, overlap priority, settled reflow and history.
 
 [Step 23 evidence](../evidence/0207.md#step-23-workspace-canvas-right-padding) covers the right-padding scrub, cancellation, settled reflow and history.
 

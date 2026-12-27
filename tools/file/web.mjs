@@ -12404,18 +12404,22 @@ async function moveNestedFrame(browser, engine) {
     await canvas.click({ position: await at(200, 200), modifiers: ["Meta"] });
     await idle(0).and(selected(label.id)).waitFor();
     await drag(200, 200, 60, 30);
+    await canvas.press("Escape");
     await tab.mouse.up();
     await idle(0).waitFor();
-    assert.deepEqual(await scene(), initial, "nested rectangle is not movable");
+    assert.deepEqual(await scene(), initial, "Escape leaves the nested rectangle in place");
     await canvas.press("Escape");
     await canvas.click({ position: await at(168, 168), modifiers: ["Meta"] });
     await idle(0).and(selected(cell.id)).waitFor();
     await drag(168, 168, 60, 30);
+    await expect.poll(async () => [await pixel(168, 168) > 200, await pixel(253, 198) < 80],
+      { message: engine + " nested frame previews the parent raster before release" }).toEqual([true, true]);
     assert.deepEqual(await scene(), initial, "preview does not modify the graph");
     await canvas.press("Escape");
     await tab.mouse.up();
     await idle(0).waitFor();
     assert.deepEqual(await scene(), initial, "Escape leaves the nested frame in place");
+    assert.ok(await pixel(168, 168) < 80 && await pixel(253, 198) > 200, "Escape restores the parent raster");
     await drag(168, 168, 60, 30);
     await tab.mouse.up();
     await tab.locator('[data-revision][aria-busy="false"]').and(selected(cell.id)).waitFor();
@@ -15204,7 +15208,7 @@ async function paintRetryOutlined(browser, engine) {
     const pending = tab.waitForEvent("download");
     await tab.getByRole("link", { name: "Download FIG" }).click();
     await (await pending).saveAs(capture + "/overlap-" + saved + ".fig");
-  }, { install: () => {
+  }, { persistent: true, install: () => {
     Object.defineProperty(navigator, "gpu", { value: {} });
     window.Worker = class extends Worker {
       constructor(...args) {
@@ -20810,6 +20814,7 @@ async function withLengthFixture(browser, engine, check) {
 
 async function labelLengthScrub(browser, engine) {
   const scrub = tab => async field => {
+    await field.scrollIntoViewIfNeeded();
     const box = await field.boundingBox();
     const x = Math.floor(box.x + box.width / 2), y = Math.floor(box.y + box.height / 2);
     await tab.mouse.move(x, y);
@@ -20867,6 +20872,7 @@ async function labelLengthScrub(browser, engine) {
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
     move = await press(offset);
     await move(-20);
+    await expect(offset).toBeFocused();
     await tab.keyboard.down("Escape");
     await tab.keyboard.down("Escape");
     await tab.keyboard.up("Escape");
@@ -22018,7 +22024,8 @@ async function labelPaintHue(browser, engine) {
     });
     assert.deepEqual(range, [64, 128, 128]);
     await trigger.click();
-    for (const [i, [key, expected]] of [["Shift+ArrowRight", "10"], ["Shift+ArrowLeft", "0"], ["PageUp", "10"], ["PageDown", "0"]].entries()) {
+    assert.equal(await hue.inputValue(), "360");
+    for (const [i, [key, expected]] of [["Shift+ArrowLeft", "350"], ["Shift+ArrowRight", "360"], ["PageDown", "350"], ["PageUp", "360"]].entries()) {
       await hue.press(key);
       await ready(8 + i);
       assert.equal(await hue.inputValue(), expected);
@@ -22206,7 +22213,9 @@ async function labelPaintPicker(browser, engine) {
     if (await design.getAttribute("aria-expanded") !== "true") await design.click();
     await trigger.click();
     await dialog.waitFor();
-    await tab.getByTestId("color-format-select").focus();
+    const format = dialog.getByRole("combobox", { name: "RGB / HSL / HSB", exact: true });
+    await format.focus();
+    await expect(format).toBeFocused();
     await tab.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await design.getAttribute("aria-expanded"), "true");
@@ -27998,6 +28007,174 @@ async function editTextProperty(browser, engine) {
   }
 }
 
+async function exposeNestedInstances(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const open = async file => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const select = async name => {
+      const layer = tab.locator(".layers button[data-layer]").filter({ hasText: new RegExp("^" + name + "$") });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+    };
+    const panel = tab.getByRole("region", { name: "Nested instances" });
+    const action = panel.getByRole("checkbox", { name: "Action" });
+    const group = panel.getByRole("group", { name: "Action" });
+    const caption = group.getByRole("textbox", { name: /^Caption/ });
+    const background = group.getByRole("checkbox", { name: /^Show background/ });
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getPages().flatMap(page => graph.getChildren(page.id));
+      const byName = name => roots.find(node => node.name === name);
+      const nested = owner => graph.getChildren(owner.id)[0];
+      const layers = owner => graph.getChildren(nested(owner).id);
+      const owners = ["Button", "Card", "Inheriting card", "Overridden card"].map(byName);
+      return {
+        exposed: nested(byName("Card")).isExposedInstance,
+        assignments: owners.slice(1).map(owner => Object.values(nested(owner).componentPropertyAssignments)),
+        texts: [graph.getChildren(owners[0].id)[1], ...owners.slice(1).map(owner => layers(owner)[1])]
+          .map(node => node.text),
+        backgrounds: [graph.getChildren(owners[0].id)[0], ...owners.slice(1).map(owner => layers(owner)[0])]
+          .map(node => node.visible),
+      };
+    });
+    const check = async (exposed, assignments, phase) => assert.deepEqual(await snapshot(), {
+      exposed, assignments: [[], [], assignments],
+      texts: ["Continue", "Continue", "Continue", assignments.includes("Upgrade") ? "Upgrade" : "Continue"],
+      backgrounds: [true, true, true, !assignments.includes("false")],
+    }, engine + " " + phase);
+
+    await open("component-nested.fig");
+    await select("Unrelated layer");
+    await expect(panel).toBeHidden();
+    await select("Overridden card");
+    await expect(panel).toBeHidden();
+    await select("Card");
+    await expect(action).toBeEnabled();
+    await expect(action).not.toBeChecked();
+    await expect(panel.getByRole("checkbox", { name: /^Glyph/ })).toBeDisabled();
+    await expect(panel.getByRole("checkbox", { name: /^Glyph/ })).toHaveAccessibleName(
+      "Glyph Its component has no properties to expose");
+    await expect(panel.getByRole("checkbox", { name: "Pinned" })).toBeDisabled();
+    await expect(panel.getByRole("group")).toHaveCount(0);
+    await check(false, [], "not exposed before the toggle");
+    await action.press("Space");
+    await ready(1);
+    await expect(action).toBeChecked();
+    await expect(action).toBeFocused();
+    await check(true, [], "exposed");
+
+    await select("Overridden card");
+    await expect(caption).toHaveValue("Continue");
+    await expect(group.getByText("Inherited", { exact: true })).toHaveCount(2);
+    await caption.fill("Upgrade");
+    await caption.press("Enter");
+    await ready(2);
+    await expect(group.getByText("Override", { exact: true })).toHaveCount(1);
+    await background.click();
+    await ready(3);
+    await expect(background).not.toBeChecked();
+    await check(true, ["Upgrade", "false"], "nested overrides leave the definition and sibling");
+    if (engine === "chromium" && process.env.PENCIL_NESTED_INSTANCES_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_NESTED_INSTANCES_PNG });
+    await select("Inheriting card");
+    await expect(caption).toHaveValue("Continue");
+    await expect(background).toBeChecked();
+    for (const [command, revision, assignments] of [
+      ["undo", 4, ["Upgrade"]], ["undo", 5, []], ["redo", 6, ["Upgrade"]], ["redo", 7, ["Upgrade", "false"]],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(true, assignments, command + " at revision " + revision);
+    }
+
+    await select("Card");
+    await action.click();
+    await ready(8);
+    await check(false, ["Upgrade", "false"], "hidden keeps the overrides");
+    await select("Overridden card");
+    await expect(panel).toBeHidden();
+    await select("Card");
+    await action.click();
+    await ready(9);
+    await select("Overridden card");
+    await expect(caption).toHaveValue("Upgrade");
+    await expect(background).not.toBeChecked();
+    await check(true, ["Upgrade", "false"], "re-exposed");
+
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="9"][aria-busy="false"]').waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-nested-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await open(copy);
+    await select("Overridden card");
+    await expect(caption).toHaveValue("Upgrade");
+    await expect(background).not.toBeChecked();
+    await check(true, ["Upgrade", "false"], "FIG reopen");
+
+    const deep = panel.getByRole("group", { name: "Wrap / Action" });
+    const deepCaption = deep.getByRole("textbox", { name: /^Caption/ });
+    const deepTexts = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getPages().flatMap(page => graph.getChildren(page.id));
+      const first = node => graph.getChildren(node.id)[0];
+      return ["Wrapper", "Panel", "Panel instance"].map(name => {
+        const owner = roots.find(node => node.name === name);
+        const action = name === "Wrapper" ? first(owner) : first(first(owner));
+        return graph.getChildren(action.id)[1].text;
+      });
+    });
+    await select("Panel instance");
+    await expect(panel).toBeHidden();
+    await select("Panel");
+    await panel.getByRole("checkbox", { name: "Wrap" }).click();
+    await ready(1);
+    await select("Panel instance");
+    await expect(deepCaption).toHaveValue("Continue");
+    await deepCaption.fill("Deeper");
+    await deepCaption.press("Enter");
+    await ready(2);
+    await expect(deep.getByText("Override", { exact: true })).toHaveCount(1);
+    assert.deepEqual(await deepTexts(), ["Continue", "Continue", "Deeper"], engine + " deep override");
+    await tab.getByTestId("undo").click();
+    await ready(3);
+    await expect(deepCaption).toHaveValue("Continue");
+    await tab.getByTestId("redo").click();
+    await ready(4);
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="4"][aria-busy="false"]').waitFor();
+    const deepDownload = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const deepCopy = engine + "-nested-deep-copy.fig";
+    await (await deepDownload).saveAs(capture + "/" + deepCopy);
+    await tab.getByTestId("close").click();
+    await open(deepCopy);
+    await select("Panel instance");
+    await expect(deepCaption).toHaveValue("Deeper");
+    assert.deepEqual(await deepTexts(), ["Continue", "Continue", "Deeper"], engine + " deep FIG reopen");
+    console.log("Passed workspace nested instance exposure, isolated overrides, undo/redo, hide, re-expose and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function editBoundText(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "en", viewport: { width: 1200, height: 800 },
@@ -31267,6 +31444,22 @@ async function mixedPosition(browser, engine) {
   }
 }
 
+async function checkNestedDragPixels(canvas, engine, blue, green, oldY, newY) {
+  await expect.poll(() => canvas.evaluate((c, { blue, green, oldY, newY }) => {
+    const ctx = c.getContext("2d");
+    const pixel = (x, y) => {
+      const p = ctx.getTransform().transformPoint({ x, y });
+      return ctx.getImageData(Math.floor(p.x), Math.floor(p.y), 1, 1).data;
+    };
+    const isBlue = ([r, g, b, a]) => b > 180 && g > 65 && g < 145 && r < 80 && a === 255;
+    const isGreen = ([r, g, b, a]) => g > r + 60 && g > b + 30 && a === 255;
+    return [isBlue(pixel(blue, oldY)), isBlue(pixel(blue, newY)),
+      ...(green === null ? [] : [isGreen(pixel(green, oldY)), isGreen(pixel(green, newY))])];
+  }, { blue, green, oldY, newY }), { message: engine + (green === null
+    ? " live nested pixels [old Blue, new Blue]" : " live nested pixels [old Blue, new Blue, old Green, new Green]") })
+    .toEqual([false, true, ...(green === null ? [] : [false, true])]);
+}
+
 async function equivalentPlacement(browser, engine, nested = false) {
   const scope = nested ? "PENCIL_NESTED_PLACEMENT" : "PENCIL_EQUIVALENT_PLACEMENT";
   const negative = process.env[scope + "_NEGATIVE"] === "1";
@@ -31358,7 +31551,7 @@ async function equivalentPlacement(browser, engine, nested = false) {
       const children = rows => nested ? rows[0].parts ?? rows[0].contents : rows;
       const ids = children(pageRows).map(row => row.id);
       const [blue, green, target] = ids, selected = selection(blue, green);
-      const check = async (revision, chosen, y, history) => {
+      const check = async (revision, chosen, y, history, paintedY = y) => {
         await idle(revision, chosen);
         const current = await rows();
         const boxes = children(current).map(({ id, name, parentId, x, y, width, height, panel }) =>
@@ -31384,7 +31577,7 @@ async function equivalentPlacement(browser, engine, nested = false) {
         assert.deepEqual(steps, history, engine + " " + method + " history boundary");
         if (nested) {
           assert.equal(await bluePixel(190), true, engine + " Blue remains painted");
-          assert.equal(await bluePixel(160), y === 150, engine + " Blue pixels follow the committed bounds");
+          assert.equal(await bluePixel(160), paintedY === 150, engine + " Blue pixels follow the painted bounds");
         }
         return { boxes, order, selection: await board.getAttribute("data-selection"), steps };
       };
@@ -31425,7 +31618,8 @@ async function equivalentPlacement(browser, engine, nested = false) {
             await tab.mouse.down();
             await tab.mouse.move(...await point(148, 198));
             assert.equal(await guide(), true, engine + " live magenta snap line at Y 170");
-            await check(0, selected, 150, empty);
+            if (nested) await checkNestedDragPixels(canvas, engine, 148, 302, 160, 228);
+            await check(0, selected, 150, empty, nested ? 170 : 150);
           };
           await drag();
           if (nested) {
@@ -31479,6 +31673,218 @@ async function equivalentPlacement(browser, engine, nested = false) {
   console.log("Passed equivalent canvas, Layers and Properties " + (nested ? "nested " : "") +
     "placement, snap line preview, one-step undo/redo and FIG reopen",
     engine, browser.version());
+}
+
+// The frame is turned 90 degrees, so down the page is right along its X axis.
+async function transformedPlacement(browser, engine) {
+  const negative = process.env.PENCIL_TRANSFORMED_PLACEMENT_NEGATIVE === "1";
+  const holdCommittedRaster = process.env.PENCIL_NESTED_DRAG_NEGATIVE === "1";
+  const route = async method => {
+    const profile = await browser.browserType().launchPersistentContext("", {
+      locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+    });
+    try {
+      await profile.addInitScript(holdCommittedRaster => {
+        window.Worker = class extends Worker {
+          constructor(...args) {
+            super(...args);
+            this.addEventListener("message", ({ data }) => {
+              if (data.result?.rows) window.placementRows = data.result.rows;
+            });
+          }
+          postMessage(message, ...args) {
+            if (holdCommittedRaster && message.op === "draftNestedMove") {
+              queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", {
+                data: { result: { images: [], clearedImages: [] } },
+              })));
+              return;
+            }
+            return super.postMessage(message, ...args);
+          }
+        };
+      }, holdCommittedRaster);
+      await profile.route("**/*", localOnly);
+      const tab = profile.pages()[0] ?? await profile.newPage();
+      tab.setDefaultTimeout(8000);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      const action = id => tab.getByTestId(id).click();
+      await action("welcome-skip");
+      const open = tab.waitForEvent("filechooser");
+      await action("home-open");
+      await (await open).setFiles(capture + (method === "edge" ? "/transformed-edge.fig" : "/transformed-placement.fig"));
+      const board = tab.locator("[data-revision][aria-busy]");
+      const idle = (revision, selected) => board.and(tab.locator(
+        `[data-revision="${revision}"][aria-busy="false"][data-selection="${selected}"]`)).waitFor();
+      const canvas = tab.getByLabel("Drawing");
+      const field = tab.locator(".coordinates input").nth(1);
+      const layer = id => tab.locator(`button[data-layer="${id}"]`);
+      const point = (x, y) => canvas.evaluate((c, [x, y]) => {
+        const p = c.getContext("2d").getTransform().transformPoint({ x, y });
+        const rect = c.getBoundingClientRect();
+        return [rect.left + p.x / devicePixelRatio, rect.top + p.y / devicePixelRatio];
+      }, [x, y]);
+      // Only the snap line crosses the gap between Snap Target and Green.
+      const guide = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { x, y } = ctx.getTransform().transformPoint({ x: 293, y: 210 });
+        const pixels = ctx.getImageData(Math.floor(x), Math.floor(y) - 2, 14, 5).data;
+        for (let i = 0; i < pixels.length; i += 4)
+          if (pixels[i] > 230 && pixels[i + 1] < 30 && pixels[i + 2] > 120 && pixels[i + 2] < 165 &&
+              pixels[i + 3] > 40) return true;
+        return false;
+      });
+      // Below Blue, only its previewed selection outline reaches page Y 248.
+      const outline = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { x, y } = ctx.getTransform().transformPoint({ x: 430, y: 248 });
+        const pixels = ctx.getImageData(Math.floor(x) - 2, Math.floor(y), 5, 5).data;
+        for (let i = 0; i < pixels.length; i += 4)
+          if (pixels[i + 2] - pixels[i] > 60 && pixels[i + 3] > 40) return true;
+        return false;
+      });
+      const bluePixel = y => canvas.evaluate((c, y) => {
+        const ctx = c.getContext("2d"), point = ctx.getTransform().transformPoint({ x: 410, y });
+        const [r, g, b, a] = ctx.getImageData(Math.floor(point.x), Math.floor(point.y), 1, 1).data;
+        return b > 180 && g > 65 && g < 145 && r < 80 && a === 255;
+      }, y);
+      await idle(0, "");
+      if (method === "edge") {
+        // A section does not need its frames' contents inside it to hit them.
+        const rows = () => tab.evaluate(() => window.placementRows[0].parts.map(frame =>
+          [frame.name, frame.contents.map(row => [row.name, row.panel.x, row.panel.y])]));
+        const start = await rows();
+        const blue = await tab.evaluate(() => window.placementRows[0].parts[0].contents[0].id);
+        await layer(blue).click();
+        await idle(0, blue);
+        const x = tab.locator(".coordinates input").first();
+        await x.fill("590");
+        await x.press("Enter");
+        await idle(1, blue);
+        const moved = [["Level Frame", [["Blue", 590, 30]]], start[1]];
+        assert.deepEqual(await rows(), moved, engine + " move past the section edge keeps the subtree");
+        await tab.mouse.click(...await point(400, 400));
+        await idle(1, "");
+        await tab.mouse.click(...await point(665, 120));
+        await idle(1, blue);
+        await action("undo");
+        await idle(2, blue);
+        assert.deepEqual(await rows(), start, engine + " undo restores the layer inside the section");
+        return;
+      }
+      const tree = () => tab.evaluate(() => window.placementRows[0].parts[0]);
+      const frame = await tree();
+      const ids = frame.contents.map(row => row.id);
+      const [blue, green] = ids, selected = blue + "," + green;
+      const layers = () => tab.locator("button[data-layer]").evaluateAll(nodes =>
+        nodes.map(node => [node.dataset.layer, node.dataset.depth]));
+      const order = await layers();
+      assert.deepEqual(order.slice(1), [[frame.id, "1"], ...ids.map(id => [id, "2"])], engine + " Layers order");
+      const check = async (revision, chosen, y, history, paintedY = y) => {
+        await idle(revision, chosen);
+        const round = value => Math.round(value * 1e6) / 1e6;
+        const boxes = (await tree()).contents.map(({ id, parentId, panel, bounds }) =>
+          [id, parentId, panel.x, panel.y, ...["x", "y", "width", "height"].map(key => round(bounds[key]))]);
+        assert.deepEqual(boxes, [
+          [blue, frame.id, 130, y - 150, 390, y, 40, 50],
+          [green, frame.id, 50, y - 150, 310, y, 40, 50],
+          [ids[2], frame.id, 0, 60, 260, 210, 30, 50],
+        ], engine + " " + method + " exact page bounds and panel positions");
+        assert.deepEqual(await layers(), order, engine + " Layers order");
+        const steps = await board.evaluate(node => [!!node.dataset.undo, !!node.dataset.redo]);
+        assert.deepEqual(steps, history, engine + " " + method + " history boundary");
+        assert.equal(await bluePixel(195), paintedY === 190, engine + " Blue leaves its old pixels");
+        assert.equal(await bluePixel(255), paintedY !== 190, engine + " Blue paints its new bounds");
+        return { boxes, selection: await board.getAttribute("data-selection"), steps };
+      };
+      const empty = [false, false], done = [true, false];
+      await check(0, "", 190, empty);
+      if (method === "single") {
+        // One dragged layer takes its own release path, not the group's.
+        await layer(blue).click();
+        await idle(0, blue);
+        await tab.mouse.move(...await point(410, 215));
+        await tab.mouse.down();
+        await tab.mouse.move(...await point(410, 233));
+        await checkNestedDragPixels(canvas, engine, 410, null, 195, 255);
+        await check(0, blue, 190, empty, 210);
+        await tab.mouse.up();
+        await idle(1, blue);
+        assert.deepEqual((await tree()).contents.map(row => [row.panel.x, row.panel.y]),
+          [[130, 60], [50, 40], [0, 60]], engine + " single drag follows the page delta");
+        await action("undo");
+        await check(2, blue, 190, [false, true]);
+        return;
+      }
+      await layer(blue).click();
+      await layer(green).click({ modifiers: ["Meta"] });
+      await check(0, selected, 190, empty);
+      let revision = 1;
+      if (method === "layers") {
+        // A press on a selected layer focuses the canvas and keeps the selection.
+        await tab.mouse.click(...await point(410, 215));
+        await check(0, selected, 190, empty);
+        await tab.keyboard.press("Shift+ArrowRight");
+        await tab.keyboard.press("Shift+ArrowRight");
+        revision = 2;
+      } else if (method === "canvas") {
+        assert.equal(await guide(), false, engine + " no snap line before dragging");
+        assert.equal(await outline(), false, engine + " no outline below Blue before dragging");
+        const drag = async () => {
+          await tab.mouse.move(...await point(410, 215));
+          await tab.mouse.down();
+          await tab.mouse.move(...await point(410, 233));
+          assert.equal(await guide(), true, engine + " live magenta snap line at page Y 210");
+          await idle(0, selected);
+          assert.equal(await outline(), true, engine + " live outline follows the page delta");
+          await checkNestedDragPixels(canvas, engine, 410, 330, 195, 255);
+          await check(0, selected, 190, empty, 210);
+        };
+        await drag();
+        if (engine === "chromium" && process.env.PENCIL_NESTED_DRAG_PNG)
+          await tab.screenshot({ path: process.env.PENCIL_NESTED_DRAG_PNG });
+        await tab.keyboard.press("Escape");
+        await tab.mouse.up();
+        await check(0, selected, 190, empty);
+        await drag();
+        await tab.mouse.up();
+        await idle(1, selected);
+        assert.equal(await guide(), false, engine + " no snap line after release");
+      } else {
+        assert.equal(await field.inputValue(), "40", engine + " shared Properties Y");
+        await field.fill("60");
+        await field.press("Enter");
+      }
+      const settled = await check(revision, selected, negative ? 211 : 210, done);
+      assert.equal(await field.inputValue(), "60", engine + " settled Properties Y");
+      if (method === "canvas" && engine === "chromium" && process.env.PENCIL_TRANSFORMED_PLACEMENT_PNG)
+        await tab.screenshot({ path: process.env.PENCIL_TRANSFORMED_PLACEMENT_PNG });
+      await action("undo");
+      const undone = await check(revision + 1, selected, 190, [false, true]);
+      await action("redo");
+      const redone = await check(revision + 2, selected, 210, done);
+      assert.deepEqual(redone, settled, engine + " " + method + " redo restores the exact result");
+      await action("save");
+      await board.and(tab.locator(`[data-saved="${revision + 2}"]`)).waitFor();
+      const download = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      const copy = `${capture}/${engine}-transformed-placement-${method}.fig`;
+      await (await download).saveAs(copy);
+      await tab.locator("#open-fig-file").setInputFiles(copy);
+      // Reopened layers get new IDs. Compare their geometry.
+      await idle(0, "");
+      const reopened = (await tree()).contents.map(row => [row.panel.x, row.panel.y]);
+      assert.deepEqual(reopened, [[130, 60], [50, 60], [0, 60]], engine + " " + method + " FIG reopen");
+      return { settled: settled.boxes.map(box => box.slice(2)), undone: undone.boxes.map(box => box.slice(2)) };
+    } finally {
+      await profile.close();
+    }
+  };
+  await route("edge");
+  await route("single");
+  const canvas = await route("canvas");
+  assert.deepEqual(await route("layers"), canvas, engine + " Layers placement equals canvas");
+  assert.deepEqual(await route("properties"), canvas, engine + " Properties placement equals canvas");
+  console.log("Passed equivalent canvas, Layers and Properties placement in a turned frame, snap line preview, " +
+    "one-step undo/redo and FIG reopen", engine, browser.version());
 }
 
 async function sectionCollapse(browser, engine) {
@@ -31719,6 +32125,8 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
             process.env.PENCIL_NESTED_PLACEMENT_NEGATIVE === "1")) await equivalentPlacement(client, engine, true);
         else if (authoringOnly && (process.env.PENCIL_EQUIVALENT_PLACEMENT === "1" ||
             process.env.PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE === "1")) await equivalentPlacement(client, engine);
+        else if (authoringOnly && (process.env.PENCIL_TRANSFORMED_PLACEMENT === "1" ||
+            process.env.PENCIL_TRANSFORMED_PLACEMENT_NEGATIVE === "1")) await transformedPlacement(client, engine);
         else if (authoringOnly && process.env.PENCIL_MIXED_POSITION === "1") await mixedPosition(client, engine);
         else if (authoringOnly && process.env.PENCIL_SECTION_COLLAPSE === "1") await sectionCollapse(client, engine);
         else if (authoringOnly) {
@@ -31727,6 +32135,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
             await convertRaster(client, engine);
             await editTextProperty(client, engine);
             await editVisibilityProperty(client, engine);
+            await exposeNestedInstances(client, engine);
             await authorComponents(client, engine);
             await updateLibrary(client, engine);
             await editBoundText(client, engine);
@@ -31746,6 +32155,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
             await mixedPosition(client, engine);
             await equivalentPlacement(client, engine);
             await equivalentPlacement(client, engine, true);
+            await transformedPlacement(client, engine);
           }
         }
         else await viewportTests(client, engine);

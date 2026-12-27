@@ -385,9 +385,9 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 
 [File shortcuts](../evidence/0201.md#file-shortcuts) covers Cmd+N, T, O, S, W and comma, Ctrl+Tab in both directions, and the Mac File menu.
 
-[Save As](../evidence/0201.md#save-as) adds the localized command and Cmd/Ctrl+Shift+S without changing Save Copy. The browser probe passes. On macOS arm64, Swift compilation of `LocalWorkspace` exited on signal 9 with both `main` and the changed app sources under the same witness harness. Next, package the witness on a macOS host that can complete the build and run `verify_file_shortcuts`. Step 3 remains unmeasured.
+[Save As](../evidence/0201.md#save-as) adds the localized command and Cmd/Ctrl+Shift+S without changing Save Copy. The browser probe and the [signed background Mac file-shortcut witness](../evidence/0201.md#background-workspace-key-witness) pass.
 
-[Help links](../evidence/0201.md#help-links) adds OpenPencil documentation, Community on Discord and OpenPencil on GitHub to Help and Commands. Browser checks and a signed Mac build with a stubbed URL opener pass. The `tools/native.py` witness did not build: `swift-frontend` reached about 100 GB compiling `LocalWorkspace` and was killed on a 16 GB host. Run `verify_menu_keys` and `verify_file_shortcuts` on a host that can build the witness.
+[Help links](../evidence/0201.md#help-links) adds OpenPencil documentation, Community on Discord and OpenPencil on GitHub to Help and Commands. Browser checks and a signed Mac build with a stubbed URL opener pass.
 
 [Report a problem](../evidence/0201.md#report-a-problem) adds the pinned no-reports fallback to Help and Commands. `python3 tools/file.py --help-menu` checks the prefilled GitHub form, keyboard focus and localization.
 
@@ -399,7 +399,7 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 
 [Support OpenPencil…](../evidence/0201.md#support-openpencil) opens the pinned funding page from Help and Commands. Locales and keyboard activation pass in the browser. [Native Help link activation](../evidence/0201.md#native-help-link-activation) verifies both links by scripted AppKit press with a stubbed URL opener.
 
-[Return through the AppKit window](../evidence/0201.md#return-through-the-appkit-window) now activates the enabled Help item once and restores focus to Help. The probe delivered a plain Return event through the window; physical keyboard input remains unmeasured. The next native check is to run `verify_menu_keys` and `verify_file_shortcuts` on a host that can compile the full Swift witness: this 16 GiB host lost the `LocalWorkspace` compile to signal 9 before either verifier ran. The full step 3 matrix remains open; Check for Updates… and Diagnostics… keep their separate prerequisites.
+[Return through the AppKit window](../evidence/0201.md#return-through-the-appkit-window) activates the enabled Help item once and restores focus to Help. The [background workspace-key witness](../evidence/0201.md#background-workspace-key-witness) passed three consecutive runs with isolated menu and file-shortcut trials. The [native two-document witness](../evidence/0201.md#native-two-document-workspace) now checks File and Edit availability and focus from first open through Discard in a German background app. Next, repeat this sequence with a physical keyboard and VoiceOver on macOS, checking the menu items and focus announcements at the same checkpoints. Arabic RTL, touch, back navigation, stale deep links and the full Step 3 property remain unmeasured on macOS; Check for Updates… and Diagnostics… keep their separate prerequisites.
 
 [Rulers, layout guides and pixel grid](../evidence/0201.md#rulers-layout-guides-and-pixel-grid) covers their View menu and Commands entries on both hosts.
 
