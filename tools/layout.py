@@ -17,9 +17,9 @@ TAFFY = "taffy-15f262bc037c8d91ec6b6cebdb1a736e65d68389"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–18)")
-    parser.add_argument("--step", choices=tuple(map(str, range(1, 19))), default="1",
-                        help="session suite (1–3), FIG worker (4), or web workspace (5–18)")
+    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–19)")
+    parser.add_argument("--step", choices=tuple(map(str, range(1, 20))), default="1",
+                        help="session suite (1–3), FIG worker (4), or web workspace (5–19)")
     parser.add_argument("--suppress-gap-paint", action="store_true", help="steps 5 and 12 negative control")
     parser.add_argument("--stale-save-bytes", action="store_true", help="steps 6 and 13 negative control")
     parser.add_argument("--suppress-padding-paint", action="store_true", help="steps 7–9 negative control")
@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--suppress-fill-paint", action="store_true", help="step 16 negative control")
     parser.add_argument("--suppress-grid-track-paint", action="store_true", help="step 17 negative control")
     parser.add_argument("--suppress-reorder-paint", action="store_true", help="step 18 negative control")
+    parser.add_argument("--suppress-canvas-reorder-paint", action="store_true", help="step 19 negative control")
     args = parser.parse_args()
     if args.suppress_gap_paint and args.step not in ("5", "12"):
         parser.error("--suppress-gap-paint requires --step 5 or 12")
@@ -51,6 +52,8 @@ def main():
         parser.error("--suppress-grid-track-paint requires --step 17")
     if args.suppress_reorder_paint and args.step != "18":
         parser.error("--suppress-reorder-paint requires --step 18")
+    if args.suppress_canvas_reorder_paint and args.step != "19":
+        parser.error("--suppress-canvas-reorder-paint requires --step 19")
     bun = runtime()
     taffy = SOURCE / "packages/taffy"
     release = json.loads((taffy / "release.json").read_text())
@@ -74,6 +77,20 @@ def main():
                     sys.exit("Wrong SDK")
                 os.environ["EXACT_ROOT"] = str(SDK)
                 build(work, work / "dist", True, edit_content=args.step == "13")
+            if args.step == "19":
+                for mode in ("column", "rtl-row", "wrapped-row"):
+                    case = work / mode
+                    case.mkdir()
+                    (case / "dist").symlink_to(work / "dist")
+                    subprocess.run([bun, "-e", (ROOT / "tools/layout/fig-reference.mjs").read_text(),
+                                    case, args.step, mode], cwd=SOURCE, check=True)
+                    command = ["node", ROOT / "tools/layout/workspace.mjs", SOURCE, case, "--canvas-reorder", mode]
+                    if args.write_visual and mode == "column":
+                        command.append(args.write_visual.resolve())
+                    if args.suppress_canvas_reorder_paint:
+                        command.append("--suppress-canvas-reorder-paint")
+                    subprocess.run(command, check=True)
+                return
             ref_step = "5" if args.step == "6" else args.step
             subprocess.run([bun, "-e", (ROOT / "tools/layout/fig-reference.mjs").read_text(),
                             str(work), ref_step],

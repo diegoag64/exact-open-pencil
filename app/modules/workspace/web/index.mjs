@@ -701,6 +701,62 @@ function strokeLine(ctx, x, y, endX, endY) {
   ctx.stroke();
 }
 
+function flowPlacement(parent, source, dx, dy, x, y) {
+  const horizontal = parent.layoutMode === "HORIZONTAL";
+  const direction = horizontal && parent.layoutRTL ? -1 : 1;
+  const axis = horizontal ? "x" : "y", cross = horizontal ? "y" : "x";
+  const size = horizontal ? "width" : "height", crossSize = horizontal ? "height" : "width";
+  const gap = parent.itemSpacing;
+  const rest = parent.contents.filter(row => row !== source);
+  const wrapped = parent.layoutWrap === "WRAP";
+  // Core counts hidden children in wrapped cursor placement, not in unwrapped flow slots.
+  const siblings = rest.filter(row => !row.absolute && (wrapped || !row.hidden));
+  if (!siblings.length) return;
+  let line = siblings, slot, length, start, value;
+  if (wrapped) {
+    const lines = [];
+    for (const row of siblings) {
+      const last = lines.at(-1), from = row[cross], to = from + row[crossSize];
+      if (last && from < last.end) {
+        last.rows.push(row);
+        last.start = Math.min(last.start, from);
+        last.end = Math.max(last.end, to);
+      } else lines.push({ rows: [row], start: from, end: to });
+    }
+    const cursor = horizontal ? x : y, crossCursor = horizontal ? y : x;
+    const target = lines.find((line, i) => i === lines.length - 1 ||
+      crossCursor < (line.end + lines[i + 1].start) / 2);
+    line = target.rows;
+    start = target.start;
+    length = target.end - start;
+    slot = line.findIndex(row => direction * (cursor - row[axis] - row[size] / 2) < 0);
+    if (slot < 0) slot = line.length;
+    const next = siblings[siblings.indexOf(line[0]) + slot];
+    value = next ? rest.indexOf(next) : rest.length;
+  } else {
+    const home = parent.contents.slice(0, source.childOrderIndex).filter(row => !row.absolute && !row.hidden).length;
+    const delta = direction * (horizontal ? dx : dy);
+    let passed = 0;
+    slot = home;
+    while (delta > 0 && slot < siblings.length && delta > passed + gap + siblings[slot][size] / 2)
+      passed += gap + siblings[slot++][size];
+    while (delta < 0 && slot > 0 && -delta > passed + gap + siblings[slot - 1][size] / 2)
+      passed += gap + siblings[--slot][size];
+    if (slot === home) return;
+    value = slot < siblings.length ? rest.indexOf(siblings[slot]) : rest.indexOf(siblings.at(-1)) + 1;
+    const inset = horizontal ? parent.paddingTop : parent.paddingLeft;
+    start = parent[cross] + inset;
+    length = parent[crossSize] - inset - (horizontal ? parent.paddingBottom : parent.paddingRight);
+  }
+  if (value === source.childOrderIndex) return;
+  const leading = row => row[axis] + (direction === -1 ? row[size] : 0);
+  const trailing = row => row[axis] + (direction === 1 ? row[size] : 0);
+  const position = slot === 0 ? leading(line[0]) - direction * gap / 2
+    : slot === line.length ? trailing(line.at(-1)) + direction * gap / 2
+      : (trailing(line[slot - 1]) + leading(line[slot])) / 2;
+  return { value, horizontal, position, start, length };
+}
+
 const booleanOperations = new Map([
   ["booleanUnion", "UNION"], ["booleanSubtract", "SUBTRACT"],
   ["booleanIntersect", "INTERSECT"], ["booleanExclude", "EXCLUDE"],
@@ -5834,6 +5890,10 @@ class Workspace {
     if (resize && (resize.page !== state.page || resize.visit !== state.visit ||
         resize.revision !== state.revision || this.state.activePane !== state.activePane ||
         state.selection.length !== 1 || state.selection[0] !== resize.row.id)) this.cancelMove();
+    const reorder = this.drag?.reorderDraft;
+    if (reorder && (reorder.page !== state.page || reorder.visit !== state.visit ||
+        reorder.revision !== state.revision || this.state.activePane !== state.activePane ||
+        state.selection.length !== 1 || state.selection[0] !== this.drag.id)) this.cancelMove();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -7049,7 +7109,7 @@ class Workspace {
     const displayScale = preview?.zoom ?? scale;
     ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio,
       (preview ? preview.left : left) * ratio, (preview ? preview.top : top) * ratio);
-    const moving = this.drag ?? this.pendingMove;
+    const moving = this.drag?.reorderDraft ? null : this.drag ?? this.pendingMove;
     const selection = this.drag?.canvas === canvas && this.drag.boxIds
       || this.state.paneSelections?.[index] || this.state.selection;
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
@@ -7176,6 +7236,16 @@ class Workspace {
         else { ctx.moveTo(from, position); ctx.lineTo(to, position); }
         ctx.stroke();
       }
+      ctx.restore();
+    }
+    const insertion = this.drag?.canvas === canvas && this.drag.reorderDraft?.insertion;
+    if (insertion) {
+      const { horizontal, position, start, length } = insertion;
+      ctx.save();
+      ctx.strokeStyle = selectionColor;
+      ctx.lineWidth = 2 / displayScale;
+      if (horizontal) strokeLine(ctx, position, start, position, start + length);
+      else strokeLine(ctx, start, position, start + length, position);
       ctx.restore();
     }
     const vector = this.penDraft ?? this.drag?.pencilDraft;
@@ -8002,7 +8072,7 @@ class Workspace {
       if (drag?.canvas !== c || !drag.id || drag.touch) return;
       e.preventDefault();
       this.cancelMove();
-      if (drag.moveOrigin) {
+      if (drag.moveOrigin || drag.reorderDraft) {
         const hit = this.canvasHit(index, e, false, true, false, true);
         if (hit && hit.id !== drag.id) {
           this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
@@ -8024,10 +8094,11 @@ class Workspace {
       this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
       this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
     };
-    const beginMove = (e, hit, activate, origin = hit) => {
+    const beginMove = (e, hit, activate, origin = hit, reorderDraft) => {
       c.setPointerCapture(e.pointerId);
       const drag = this.drag = { ...origin, origin, touch: e.pointerType === "touch",
         canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
+      if (reorderDraft) drag.reorderDraft = reorderDraft;
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const member = selected.includes(hit.id);
       const page = this.state.panePages?.[index] ?? this.state;
@@ -8394,6 +8465,16 @@ class Workspace {
       }
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
+      if (!this.busy && e.pointerType === "mouse" && !e.altKey && !e.ctrlKey && !e.metaKey &&
+          hit?.childOrderIndex !== undefined && pressIds.length === 1) {
+        const rows = (this.state.panePages?.[index] ?? this.state).rows;
+        const parent = rows.find(row => row.id === hit.parentId && row.flexLayout && row.contents?.includes(hit));
+        if (parent) {
+          const { left, top, scale } = pane;
+          return beginMove(e, hit, false, hit, { parent, left, top, scale, tab: this.active,
+            worker: this.worker, page: this.state.page, visit: this.state.visit, revision: this.state.revision });
+        }
+      }
       const nestedMove = hit?.moveOrigin && prior.length === 1 && prior[0] === hit.id;
       if (!hit || (hit.nested && !nestedMove) || (e.pointerType === "touch" && hit !== this.selected()) ||
           (hit.frame && !hit.movableFrame)) {
@@ -8447,6 +8528,26 @@ class Workspace {
       if (drag?.canvas !== c || !drag.resizeDraft?.point) return;
       drag.resizeDraft.box = resizeDraftBounds(drag, ...drag.resizeDraft.point, shift);
       this.paintPane(pane, index);
+    };
+    const reorderCurrent = draft => this.active === draft.tab && this.worker === draft.worker && index === (this.state.activePane ?? 0) &&
+      this.state.page === draft.page && this.state.visit === draft.visit && this.state.revision === draft.revision &&
+      pane.left === draft.left && pane.top === draft.top && pane.scale === draft.scale;
+    const previewReorder = (drag, e) => {
+      const draft = drag.reorderDraft;
+      draft.insertion = null;
+      if (!reorderCurrent(draft)) return;
+      const { parent, left, top, scale } = draft;
+      const row = drag.origin, box = row.bounds ?? row;
+      const vx = (e.clientX - drag.startX) / scale, vy = (e.clientY - drag.startY) / scale;
+      const dx = e.shiftKey && Math.abs(vx) < Math.abs(vy) ? 0 : vx;
+      const dy = e.shiftKey && Math.abs(vx) >= Math.abs(vy) ? 0 : vy;
+      const pastX = Math.max(parent.x - (box.x + box.width + dx), box.x + dx - parent.x - parent.width);
+      const pastY = Math.max(parent.y - (box.y + box.height + dy), box.y + dy - parent.y - parent.height);
+      const horizontal = parent.layoutMode === "HORIZONTAL";
+      draft.leftFlow ||= e.ctrlKey || pastX > (horizontal ? 15 : 5) || pastY > (horizontal ? 5 : 15);
+      if (draft.leftFlow) return;
+      draft.distance = Math.hypot(vx, vy);
+      draft.insertion = flowPlacement(parent, row, dx, dy, (e.offsetX - left) / scale, (e.offsetY - top) / scale);
     };
     c.onpointermove = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
@@ -8557,6 +8658,10 @@ class Workspace {
         if (!isPastPointerDragThreshold(this.drag.startX, this.drag.startY, e.clientX, e.clientY)) return;
         this.drag.dragStarted = true;
       }
+      if (this.drag.reorderDraft) {
+        previewReorder(this.drag, e);
+        return this.paintPane(pane, index);
+      }
       if (this.drag.toggleOnly) return;
       const row = this.drag.origin;
       let dx = e.clientX - this.drag.startX, dy = e.clientY - this.drag.startY;
@@ -8665,6 +8770,20 @@ class Workspace {
         this.paintPane(pane, index);
         if (index !== (this.state.activePane ?? 0)) return this.command("focusPane", { index, ids });
         return this.command("contextSelect", { ids });
+      }
+      if (this.drag.reorderDraft) {
+        const { id, reorderDraft, dragStarted } = this.drag;
+        const selection = choosingLayer?.id === id ? choosingLayer.selection : null;
+        this.drag = null;
+        if (!dragStarted) this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
+        this.paintPane(pane, index);
+        if (!reorderDraft.insertion || (reorderDraft.parent.layoutWrap === "WRAP" && reorderDraft.distance < 3)) return;
+        const commit = () => {
+          if (!this.closed && !this.busy && reorderCurrent(reorderDraft) &&
+              this.state.selection.length === 1 && this.state.selection[0] === id)
+            return this.apply({ kind: "layout", id, field: "childOrder", value: reorderDraft.insertion.value });
+        };
+        return selection ? selection.then(commit) : commit();
       }
       // Like OpenPencil onMouseUp, commit the last displayed move or pan.
       if (!this.drag.id && !this.drag.pan) c.onpointermove(e);
