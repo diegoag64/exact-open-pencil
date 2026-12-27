@@ -27689,6 +27689,108 @@ async function updateLibrary(browser, engine) {
   }
 }
 
+async function editBoundText(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const openFile = async (button, file) => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId(button).click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const canvas = tab.getByLabel("Drawing");
+    const input = tab.locator("textarea.label-input");
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getChildren(graph.getPages()[0].id);
+      const names = ["Bound component", "Inheriting instance", "Overridden instance", "Other inheriting instance"];
+      const [main, ...instances] = names.map(name => roots.find(node => node.name === name));
+      const property = main.componentPropertyDefinitions.find(def => def.name === "Caption" && def.type === "TEXT");
+      return {
+        defaultValue: property.defaultValue,
+        assignments: instances.map(node => node.componentPropertyAssignments?.[property.id] ?? null),
+        texts: [main, ...instances].map(node => {
+          const children = graph.getChildren(node.id);
+          return ["Title", "Caption"].map(name => children.find(child => child.name === name).text);
+        }),
+      };
+    });
+    const check = async (expected, phase) => assert.deepEqual(await snapshot(), expected, engine + " " + phase);
+    const start = async x => {
+      const point = await canvas.evaluate((c, x) => {
+        const rect = c.getBoundingClientRect(), m = c.getContext("2d").getTransform();
+        const p = m.transformPoint({ x, y: 93 });
+        return [rect.left + p.x * rect.width / c.width, rect.top + p.y * rect.height / c.height];
+      }, x);
+      await tab.mouse.dblclick(...point);
+      await expect(input).toHaveAttribute("aria-label", "Title");
+      await expect(input).toBeFocused();
+    };
+    const initial = {
+      defaultValue: "Buy", assignments: [null, "Upgrade", null],
+      texts: [["Buy", "Buy"], ["Buy", "Buy"], ["Upgrade", "Upgrade"], ["Buy", "Buy"]],
+    };
+    const main = {
+      defaultValue: "Buy now", assignments: [null, "Upgrade", null],
+      texts: [["Buy now", "Buy now"], ["Buy now", "Buy now"], ["Upgrade", "Upgrade"], ["Buy now", "Buy now"]],
+    };
+    const occurrence = {
+      ...main, assignments: ["Later", "Upgrade", null],
+      texts: [main.texts[0], ["Later", "Later"], ...main.texts.slice(2)],
+    };
+    await openFile("home-open", "bound-text.fig");
+    await check(initial, "initial bindings");
+    await start(36);
+    await input.fill("Do not save");
+    await expect(input).toHaveValue("Do not save");
+    await ready(0);
+    await check(initial, "uncommitted draft must not change bound text or the default");
+    await input.fill("Buy now");
+    await input.press("Escape");
+    await ready(1);
+    await check(main, "main-component edit must propagate to linked and inheriting layers");
+
+    await start(176);
+    await input.fill("Later");
+    await input.press("Escape");
+    await ready(2);
+    await check(occurrence, "instance edit must be isolated");
+    await tab.screenshot({ path: capture + "/" + engine + "-bound-text.png" });
+    for (const [command, revision, expected] of [
+      ["undo", 3, main], ["undo", 4, initial], ["redo", 5, main], ["redo", 6, occurrence],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(expected, command + " at revision " + revision);
+    }
+
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="6"][aria-busy="false"]').waitFor()
+      .catch(async error => { throw Error(`Bound text save: ${await tab.locator("output").textContent()}`, { cause: error }); });
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-bound-text-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await openFile("home-open", copy);
+    await expect(tab.getByTestId("document")).toContainText(copy);
+    await check(occurrence, "FIG reopen");
+    console.log("Passed workspace direct bound-text editing, draft isolation, undo/redo and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function drawVectors(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
   try {
@@ -30580,6 +30682,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
             await authorComponents(client, engine);
             await updateLibrary(client, engine);
+            await editBoundText(client, engine);
             await drawVectors(client, engine);
             if (process.env.PENCIL_SHIFT_RESIZE !== "1") {
               await drawRectangle(client, engine);
