@@ -2984,6 +2984,7 @@ test("range binding refuses bad targets and removes stale bindings without recor
     [bindRange(label, 0, 1, "fontSize", "accent"), "type"],
     [bindRange(label, 0, 1, "paragraphSpacing", "size"), "unloaded-font"],
     [bindRange(arc.id, 0, 1, "fontStyle", "label"), "invalid"],
+    [bindRange(arc.id, 0, 1, "fills/0/color", "accent"), "invalid"],
   ]) measured(() => reject(view, intent, reason));
   const size = bindRange(label, 0, 1, "fontSize", "size");
   reject(view, size, "unmeasured-text");

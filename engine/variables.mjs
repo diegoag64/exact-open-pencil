@@ -177,7 +177,7 @@ export function bindingError(graph, page, intent) {
     const color = rangeFill(field) !== undefined;
     if (!type && !color) return "unknown-field";
     if (variableId === null) return null;
-    if (node.textPathData && type) return "invalid";
+    if (node.textPathData) return "invalid";
     const error = bindingVariableError(graph, variableId, [type ?? "COLOR"]);
     if (error) return error;
     if (TEXT_PARAGRAPH_SPACING_FIELDS.includes(field) &&
