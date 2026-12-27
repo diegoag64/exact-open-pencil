@@ -2150,7 +2150,7 @@ async function transfer(message, state, native, rasterizer) {
   }
 }
 
-async function applyVariables(request) {
+async function applyVariableOrStyleEdit(request) {
   return withHeadlessExport(async renderer => {
     const textIds = [...graph.getAllNodes()].filter(node => node.type === "TEXT").map(node => node.id);
     const options = { treatUnknownCoverageAsMissing: true };
@@ -2164,8 +2164,8 @@ async function applyVariables(request) {
     };
     const result = withTextMeasurer(measure, () => view.apply(request));
     if (!result.reason && pending.size) {
-      // The edit itself can introduce a new face or script, like a text style
-      // or a string token. Retry only the text measured before its fonts were ready.
+      // Edits can introduce faces or scripts or load unopened pages. Retry only
+      // the text measured before its fonts were ready.
       await prepareGraphFonts(graph, [...pending], options);
       renderer.syncFontGeneration();
       withTextMeasurer((node, width) => renderer.measureTextNode(node, width), () =>
@@ -2734,7 +2734,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
           : applyVector()
         : componentEdits.has(intent.kind) || intent.kind === "libraryInsert" ? await applyComponent(request, current, intent)
           : asyncSpecEdits.has(intent.kind) ? await view.applySpec(request)
-            : laysVariables ? await applyVariables(request) : view.apply(request);
+            : laysVariables ? await applyVariableOrStyleEdit(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);
   } finally {
     if (release) release();

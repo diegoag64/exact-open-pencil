@@ -348,6 +348,56 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
   linked(await loadAll(undone), 1);
   for (const item of [session, port, reopened, updated, undone]) item.close();
   console.log("styles", JSON.stringify({ updatedOnUnopenedPage: true }));
+
+  const exact = await openArchive(saved);
+  const core = await parseFigFile(saved, { populate: "first-page" });
+  const project = (graph, keepsStyle, label) => {
+    const nodes = [...graph.getAllNodes()];
+    const brand = nodes.filter(node => node.sharedStyleType === "FILL" && node.name === "Brand");
+    equal(brand.length, Number(keepsStyle), label + " style catalog");
+    return ["near", "far"].map(name => {
+      const node = nodes.find(node => node.name === name);
+      equal(node.fillStyleId, brand[0]?.source.id ?? null, label + " " + name + " link");
+      equal(node.fills[0].color.r, 1, label + " " + name + " paint");
+      return [node.fills, node.boundVariables];
+    });
+  };
+  session = bindDocument("remove style", exact.graph);
+  try {
+    view = session.attach("writer");
+    await exact.load(page);
+    const farPage = exact.graph.getPages().find(page => page.name === "far page").id;
+    equal(exact.pending(farPage), true, "removal starts with far page unopened");
+    const exactId = exact.graph.getChildren(page)[0].fillStyleId;
+    populateAllFigPages(core);
+    const editor = createEditor({ graph: core });
+    const figma = new FigmaAPI(core);
+    const coreStyle = figma.getStyleById(core.getChildren(page)[0].fillStyleId);
+    send(view, { kind: "styleRemove", styleId: exactId });
+    measured(() => editor.recordEdit({ label: "Remove style", pageId: page }, () => coreStyle.remove()));
+    for (const keepsStyle of [false, true]) {
+      if (keepsStyle) {
+        send(view, { kind: "undo" });
+        measured(() => editor.undo.undo());
+      }
+      const portCopy = await openArchive((await exact.save()).data);
+      const coreCopy = await parseFigFile((await figFormat.writeDocument(core)).data, { populate: "first-page" });
+      try {
+        populateAllFigPages(portCopy.graph);
+        populateAllFigPages(coreCopy);
+        const label = keepsStyle ? "reopened undo" : "reopened removal";
+        equal(project(portCopy.graph, keepsStyle, label), project(coreCopy, keepsStyle, "Core " + label), label);
+      } finally {
+        portCopy.close();
+        stopFigReaderWorker(coreCopy);
+      }
+    }
+    console.log("styles: removal and undo match Core after independent FIG reopen on two pages");
+  } finally {
+    session.close();
+    exact.close();
+    stopFigReaderWorker(core);
+  }
 }
 
 // Independent plugin edits and archive round trips for a range and its shared style.
@@ -458,7 +508,7 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
   }
 }
 
-// A value edit or token import can reach baked path lettering on an unopened page.
+// Variable and style edits can reach baked path lettering on an unopened page.
 {
   const seed = await open("circle-text");
   let port;
@@ -474,7 +524,13 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
       id: "900:3", collectionId: "900:1", name: "Size", type: "FLOAT",
       valuesByMode: { "900:2": path.fontSize }, description: "", hiddenFromPublishing: false,
     });
-    seed.graph.updateNode(path.id, { boundVariables: { ...path.boundVariables, fontSize: "900:3" } });
+    const style = new FigmaAPI(seed.graph).createTextStyle();
+    style.name = "Path lettering witness";
+    seed.graph.updateNode(path.id, {
+      boundVariables: { ...path.boundVariables, fontSize: "900:3" },
+      styleRuns: [{ start: 0, length: path.text.length, style: { textStyleId: style.id } }],
+      derivedTextGlyphs: path.derivedTextGlyphs,
+    });
     const { data } = await seed.save();
     port = await openArchive(data);
     equal(port.pending(late), true, "path lettering page initially unopened");
@@ -525,6 +581,24 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
     } finally {
       tokenDoc.close();
       tokens.close();
+    }
+    const removal = await openArchive(data);
+    const styleDoc = bindDocument("unopened lettering style", removal.graph);
+    try {
+      const view = styleDoc.attach("writer"), before = view.snapshot();
+      const styleId = [...removal.graph.getAllNodes()].find(node =>
+        node.sharedStyleType === "TEXT" && node.name === "Path lettering witness").source.id;
+      equal(removal.pending(late), true, "removal begins before the path page loads");
+      reject(view, { kind: "styleRemove", styleId }, "invalid");
+      const lettering = removal.graph.getNode(path.id), expected = port.graph.getNode(path.id);
+      equal(lettering.styleRuns.some(run => run.style.textStyleId === styleId), true, "FIG holds the range style");
+      equal([lettering.textPathData, lettering.derivedTextGlyphs], [expected.textPathData, expected.derivedTextGlyphs]);
+      equal(new FigmaAPI(removal.graph).getStyleById(styleId)?.name, "Path lettering witness");
+      equal(view.snapshot(), before, "removal refusal leaves the current view and history unchanged");
+      console.log("Unopened FIG page: styleRemove refused; range link and baked lettering preserved");
+    } finally {
+      styleDoc.close();
+      removal.close();
     }
   } finally {
     port?.close();
