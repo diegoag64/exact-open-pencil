@@ -253,7 +253,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -941,6 +941,29 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         const { reason } = getNodeEditCapability(graph, id);
         return reason ?? (validOffsets(node.text, intent.caret, intent.caret) ? null : "invalid");
       }
+      case "replaceFindMatches": {
+        const { matches, replacement, keepCase } = intent;
+        if (!Array.isArray(matches) || !validTextInput(replacement) || typeof keepCase !== "boolean") return "invalid";
+        const byNode = new Map();
+        for (const match of matches) {
+          if (!match || typeof match !== "object" || Array.isArray(match)) return "invalid";
+          const { pageId, nodeId, field, start, end, text } = match;
+          if (!key(pageId) || !key(nodeId) || (field !== "text" && field !== "name") ||
+              typeof text !== "string" || !validOffsets(text, start, end)) return "invalid";
+          if (field !== "text") continue;
+          const group = byNode.get(nodeId);
+          if (!group) byNode.set(nodeId, { text, ranges: [[start, end]] });
+          else {
+            if (group.text !== text) return "invalid";
+            group.ranges.push([start, end]);
+          }
+        }
+        for (const { ranges } of byNode.values()) {
+          ranges.sort((a, b) => a[0] - b[0]);
+          for (let i = 1; i < ranges.length; i++) if (ranges[i][0] < ranges[i - 1][1]) return "invalid";
+        }
+        return null;
+      }
       case "formatText":
       case "editText":
       case "replaceText": {
@@ -1247,6 +1270,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   const variableEntries = new WeakSet();
+  const measuredEntries = new WeakSet();
 
   // Only the same view, visit and editing session may continue typing
   // in an emptied label. Any intervening document edit forgets its style.
@@ -1476,7 +1500,27 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return refuse("page-load");
       }
     }
-    if (laysVariables(kind) && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
+    if (kind !== "replaceFindMatches" && laysVariables(kind) && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
+    if (((kind === "undo" && measuredEntries.has(history.peekUndo())) ||
+        (kind === "redo" && measuredEntries.has(history.peekRedo()))) && !getTextMeasurer()) return refuse("unmeasured-text");
+    let findReplaceMeasured = false;
+    if (kind === "replaceFindMatches") {
+      try {
+        for (const pageId of new Set(intent.matches.filter(m => m.field === "text").map(m => m.pageId))) {
+          if (graph.getNode(pageId)?.type === "CANVAS") populateFigPage(graph, pageId);
+        }
+      } catch {
+        return refuse("page-load");
+      }
+      for (const match of intent.matches) {
+        if (match.field !== "text") continue;
+        const node = graph.getNode(match.nodeId);
+        if (!node || node.type !== "TEXT" || node.text !== match.text) continue;
+        if (node.textPathData && !isPathTextEditable(node)) continue;
+        if (node.textAutoResize !== "NONE") findReplaceMeasured = true;
+      }
+      if (findReplaceMeasured && !getTextMeasurer()) return refuse("unmeasured-text");
+    }
     const tokenImport = importsTokens ? planDesignTokens(graph, intent.files) : null;
     if (mayReshapePath && losesPathLettering(graph, tokenImport ? { kind, plan: tokenImport.plan } : intent, page))
       return refuse("invalid");
@@ -1522,6 +1566,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const oldest = history.stacks.undo[0];
     const previous = kind === "select" ? null : rows(page);
     let created;
+    let replaced;
     let imported;
     if (kind !== "opacity" && kind !== "select") picker = null;
     const typed = kind === "replaceText" && key(intent.textSession) && key(intent.typing);
@@ -1631,6 +1676,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         } else editor.updateNodeWithUndo(id, content, title);
         break;
       }
+      case "replaceFindMatches":
+        replaced = editor.replaceTextMatches(intent.matches, intent.replacement, { keepCase: intent.keepCase });
+        break;
       case "editText":
       case "replaceText": {
         const replace = ({ start, end, text }) => editor.replaceTextMatches(
@@ -1765,15 +1813,19 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         moveOwners.set(step, view.token);
       }
       if (variableEdits.has(kind)) variableEntries.add(history.peekUndo());
+      if (findReplaceMeasured) measuredEntries.add(history.peekUndo());
       emptied = removed;
       updateRevision(view, previous, kind === "undo" || kind === "redo" ? null : oldest);
     }
     const creation = kind === "slotCreate" ? created : kind === "variableCollectionAdd"
       ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId }
       : kind === "componentPropertyExpose" || kind === "variantPropertyAdd" ? { propertyId: created } : { created };
-    journal.push({ view: view.token, intent, ...creation,
-      ...(imported && { imported: importedTokenIds(graph, imported) }) });
-    return { ...metadata(view), ...creation, ...imported, ...(listEdit && { caret: listEdit.caret }) };
+    if (kind !== "replaceFindMatches" || cursor() !== before) {
+      journal.push({ view: view.token, intent, ...creation,
+        ...(imported && { imported: importedTokenIds(graph, imported) }) });
+    }
+    return { ...metadata(view), ...creation, ...imported,
+      ...(replaced !== undefined && { replaced }), ...(listEdit && { caret: listEdit.caret }) };
   }
 
   function checkRequest(view, request) {
@@ -1855,9 +1907,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function laysVariables(kind) {
-    return variableEdits.has(kind) ||
-      (kind === "undo" && variableEntries.has(history.peekUndo())) ||
-      (kind === "redo" && variableEntries.has(history.peekRedo()));
+    return variableEdits.has(kind) || kind === "replaceFindMatches" ||
+      (kind === "undo" && (variableEntries.has(history.peekUndo()) || measuredEntries.has(history.peekUndo()))) ||
+      (kind === "redo" && (variableEntries.has(history.peekRedo()) || measuredEntries.has(history.peekRedo())));
   }
 
   function attach(id, access = "edit") {
@@ -2178,8 +2230,18 @@ function* replaySteps(session, log, graph) {
         : { ...target, nodeIds: target.nodeIds.map(id => ids.get(id) ?? id) } };
     }
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "duplicate", "move", "resize", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
-      return { ...intent, id: ids.get(intent.id) };
+    if (["delete", "opacity", "duplicate", "move", "resize", "layout", "replaceText", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
+      return { ...intent, id: ids.get(intent.id) ?? intent.id };
+    }
+    if (intent.kind === "replaceFindMatches") {
+      return {
+        ...intent,
+        matches: intent.matches.map(match => ({
+          ...match,
+          pageId: ids.get(match.pageId) ?? session.ready().pageIds[0],
+          nodeId: ids.get(match.nodeId) ?? match.nodeId,
+        })),
+      };
     }
     if (intent.kind === "create" && Object.hasOwn(intent, "parentId"))
       return { ...intent, parentId: ids.get(intent.parentId) };

@@ -168,6 +168,152 @@ test("Find returns ordered Core matches without editing or moving the view", () 
   equal(editor.find(query).reason, "detached");
 });
 
+test("Find text replacement shares history, matches Core and refuses read-only edits", () => {
+  const build = () => {
+    const graph = new SceneGraph(ids());
+    const [first] = graph.getPages();
+    const second = graph.addPage("Other");
+    const bold = { fontWeight: 700 };
+    const link = { hyperlink: { type: "URL", value: "https://example.com" } };
+    const styled = graph.createNode("TEXT", first.id, {
+      text: "a pencil b link", textAutoResize: "NONE", width: 200, height: 40,
+      styleRuns: [{ start: 2, length: 3, style: bold }, { start: 11, length: 4, style: link }],
+    });
+    const locked = graph.createNode("TEXT", second.id, {
+      text: "Pencil and PENCIL and pEnCil", locked: true, textAutoResize: "NONE", width: 260, height: 40,
+    });
+    const named = graph.createNode("RECTANGLE", first.id, { name: "pencil card" });
+    const component = graph.createNode("COMPONENT", first.id, { name: "Badge" });
+    const compLabel = graph.createNode("TEXT", component.id, {
+      text: "pencil", textAutoResize: "NONE", width: 120, height: 32,
+    });
+    const follows = graph.createInstance(component.id, second.id);
+    const differs = graph.createInstance(component.id, second.id);
+    const [followsLabel] = graph.getChildren(follows.id);
+    const [differsLabel] = graph.getChildren(differs.id);
+    const collection = graph.createCollection("Copy");
+    const variable = graph.createVariable("label", "STRING", collection.id, "pencil");
+    const bound = graph.createNode("TEXT", first.id, {
+      text: "pencil", textAutoResize: "NONE", width: 120, height: 32,
+      boundVariables: { text: { type: "VARIABLE_ALIAS", id: variable.id } },
+    });
+    const missingPath = graph.createNode("TEXT", first.id, {
+      text: "pencil", textAutoResize: "NONE", width: 120, height: 32, fontFamily: "No Such Font",
+      textPathData: { network: { vertices: [], segments: [], regions: [] }, normalizedSize: { x: 1, y: 1 }, tValue: 0, forward: true },
+    });
+    return { graph, first, second, styled, locked, named, compLabel, follows, followsLabel, differsLabel, bound, missingPath };
+  };
+  const port = build();
+  const ref = build();
+  const core = createEditor({ graph: ref.graph });
+  // Give the second instance its own overridden text before searching.
+  core.updateNodeWithUndo(ref.differsLabel.id, { text: "my pencil" });
+  const seed = createEditor({ graph: port.graph });
+  seed.updateNodeWithUndo(port.differsLabel.id, { text: "my pencil" });
+  seed.dispose();
+  const session = bindDocument("find-replace", port.graph);
+  const writer = session.attach("writer");
+  const reader = session.attach("reader", "read");
+  const mover = session.attach("mover", "move");
+  const sendAs = (view, intent) => send(view, intent);
+
+  const allMatches = writer.find({ query: "pencil", scope: "document" }).matches;
+  const replaceAll = { kind: "replaceFindMatches", matches: allMatches, replacement: "pen", keepCase: true };
+  reject(reader, replaceAll, "forbidden");
+  reject(mover, replaceAll, "forbidden");
+  for (const invalid of [
+    { kind: "replaceFindMatches", matches: "bad", replacement: "pen", keepCase: true },
+    { kind: "replaceFindMatches", matches: allMatches, replacement: "bad\0text", keepCase: true },
+    { kind: "replaceFindMatches", matches: allMatches, replacement: "pen", keepCase: "yes" },
+    { kind: "replaceFindMatches", matches: [{ pageId: port.first.id, nodeId: port.styled.id, field: "text", start: 4, end: 2, text: port.styled.text }], replacement: "pen", keepCase: true },
+    { kind: "replaceFindMatches", matches: [
+      { pageId: port.first.id, nodeId: port.styled.id, field: "text", start: 2, end: 6, text: port.styled.text },
+      { pageId: port.first.id, nodeId: port.styled.id, field: "text", start: 5, end: 8, text: port.styled.text },
+    ], replacement: "pen", keepCase: true },
+  ]) reject(writer, invalid, "invalid");
+
+  const refMatches = [ref.first, ref.second].flatMap(page =>
+    findOnPage(ref.graph, page.id, textSearchPattern("pencil", { matchCase: false, wholeWord: false }), { names: true }));
+  const refReplaced = core.replaceTextMatches(refMatches, "pen", { keepCase: true });
+  const applied = sendAs(writer, replaceAll);
+  equal(applied.replaced, refReplaced);
+  equal(applied.undo, "Replace text");
+  equal(applied.dirty, true);
+  equal(port.graph.getNode(port.named.id).name, "pencil card");
+  const snapshotTexts = (g, s) => [
+    g.getNode(s.styled.id).text,
+    g.getNode(s.styled.id).styleRuns,
+    g.getNode(s.locked.id).text,
+    g.getNode(s.compLabel.id).text,
+    g.getNode(s.followsLabel.id).text,
+    g.getNode(s.follows.id).instanceOverrides.layers.size,
+    g.getNode(s.differsLabel.id).text,
+    g.getNode(s.bound.id).text,
+    g.getNode(s.bound.id).boundVariables,
+    g.getNode(s.missingPath.id).text,
+  ];
+  equal(snapshotTexts(port.graph, port), snapshotTexts(ref.graph, ref));
+  equal(port.graph.getNode(port.locked.id).text, "Pen and PEN and pen");
+  equal(port.graph.getNode(port.bound.id).boundVariables, {});
+  equal(port.graph.getNode(port.missingPath.id).text, "pencil");
+
+  // Stale match text is left alone without advancing revision or history.
+  const revBeforeStale = writer.snapshot().revision;
+  const staleResult = sendAs(writer, {
+    kind: "replaceFindMatches",
+    matches: [{ pageId: port.first.id, nodeId: port.styled.id, field: "text", start: 2, end: 8, text: "a pencil b link" }],
+    replacement: "chalk", keepCase: true,
+  });
+  equal(staleResult.replaced, 0);
+  equal(staleResult.revision, revBeforeStale);
+
+  // One undo restores every replaced layer across pages and the variable binding.
+  sendAs(writer, { kind: "undo" });
+  core.undo.undo();
+  core.flushComponentSync();
+  equal(snapshotTexts(port.graph, port), snapshotTexts(ref.graph, ref));
+  equal(writer.snapshot().dirty, false);
+  equal(writer.snapshot().undo, null);
+  equal(writer.snapshot().redo, "Replace text");
+
+  // keepCase: false inserts replacement literally even on uppercase match.
+  const upperMatch = writer.find({ query: "PENCIL", scope: "document", matchCase: true, names: false }).matches;
+  const literal = sendAs(writer, { kind: "replaceFindMatches", matches: upperMatch, replacement: "pen", keepCase: false });
+  equal(literal.replaced, 1);
+  equal(port.graph.getNode(port.locked.id).text, "Pencil and pen and pEnCil");
+
+  // Auto-resizing text refuses unmeasured-text without a measurer, succeeds with one.
+  const auto = port.graph.createNode("TEXT", port.first.id, { text: "pencil", textAutoResize: "WIDTH_AND_HEIGHT" });
+  const autoMatch = writer.find({ query: "pencil", scope: "page", matchCase: true, names: false }).matches
+    .filter(m => m.nodeId === auto.id);
+  const autoReplace = { kind: "replaceFindMatches", matches: autoMatch, replacement: "pen", keepCase: false };
+  reject(writer, autoReplace, "unmeasured-text");
+  const measured = (run) => withTextMeasurer(node => ({ width: node.width, height: node.height }), run);
+  equal(measured(() => sendAs(writer, autoReplace)).replaced, 1);
+  equal(port.graph.getNode(auto.id).text, "pen");
+  reject(writer, { kind: "undo" }, "unmeasured-text");
+  measured(() => sendAs(writer, { kind: "undo" }));
+  equal(port.graph.getNode(auto.id).text, "pencil");
+
+  core.dispose();
+  session.close();
+
+  // Journal replay remaps node and page IDs and reproduces the same replacement and undo.
+  const r1 = openDocument("replace-replay", ids(7100));
+  const v1 = r1.attach("v");
+  const t1 = send(v1, { kind: "create", shape: "TEXT", name: "T", x: 0, y: 0, width: 120, height: 32 }).created;
+  measured(() => send(v1, { kind: "replaceText", id: t1, start: 0, end: 0, text: "Pencil" }));
+  const m1 = v1.find({ query: "pencil", names: false }).matches;
+  measured(() => send(v1, { kind: "replaceFindMatches", matches: m1, replacement: "pen", keepCase: true }));
+  measured(() => send(v1, { kind: "undo" }));
+  measured(() => send(v1, { kind: "redo" }));
+  const replayed = measured(() => replay("replace-replay-copy", r1.log(), ids(8100)));
+  const v2 = replayed.session.attach("check", "read");
+  equal(v2.find({ query: "Pen", matchCase: true, names: false }).matches.length, 1);
+  r1.close();
+  replayed.session.close();
+});
+
 test("export settings follow the active target and replay as one undoable edit", () => {
   const session = openDocument("exports", ids());
   const view = session.attach("canvas");
@@ -4671,7 +4817,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 126 : 125;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 127 : 126;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -4682,7 +4828,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 175 : 159;
+const expected = typeof WorkerGlobalScope === "undefined" ? 177 : 160;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
@@ -4702,6 +4848,25 @@ if (typeof WorkerGlobalScope === "undefined") {
   equal(view.snapshot(), before);
   session.close();
   passed.push("Document Find includes an unopened FIG page without visiting it");
+
+  const reopenedEdit = await parseFigFile(data, { populate: "first-page" });
+  const [, unopenedEdit] = reopenedEdit.getPages();
+  equal(reopenedEdit.getChildren(unopenedEdit.id).length, 0);
+  const editSession = bindDocument("find-replace-unopened-page", reopenedEdit);
+  const editView = editSession.attach("editor");
+  const readView = editSession.attach("reader", "read");
+  const unopenedFound = editView.find({ query: "Find me", scope: "document", names: false }).matches;
+  equal(unopenedFound.length, 1);
+  const replaceUnopened = { kind: "replaceFindMatches", matches: unopenedFound, replacement: "Found you", keepCase: false };
+  reject(readView, replaceUnopened, "forbidden");
+  const replacedUnopened = withTextMeasurer(node => ({ width: node.width, height: node.height }),
+    () => send(editView, replaceUnopened));
+  equal(replacedUnopened.replaced, 1);
+  equal(editView.find({ query: "Found you", scope: "document", names: false }).matches.length, 1);
+  withTextMeasurer(node => ({ width: node.width, height: node.height }), () => send(editView, { kind: "undo" }));
+  equal(editView.find({ query: "Find me", scope: "document", names: false }).matches.length, 1);
+  editSession.close();
+  passed.push("Document Find replacement edits an unopened FIG page in one undo step");
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
   await nestedComponentArchiveCase(equal, ids, send);
