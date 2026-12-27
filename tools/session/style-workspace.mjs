@@ -6,7 +6,8 @@ import { extname, join } from "node:path";
 import { parseArgs } from "node:util";
 
 const [source, work, ...args] = process.argv.slice(2);
-const { values } = parseArgs({ args, options: { "write-visual": { type: "string" }, "write-range-visual": { type: "string" } } });
+const { values } = parseArgs({ args, options: { "write-visual": { type: "string" }, "write-range-visual": { type: "string" },
+  "write-binding-visual": { type: "string" } } });
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
   ".ttf": "font/ttf", ".woff2": "font/woff2", ".fig": "application/octet-stream" };
@@ -328,6 +329,132 @@ try {
   await editor.press("Escape");
   await settled();
   console.log("Range styles: IME preedit ignored, collapsed selection used the layer, and pending UTF-16 typing committed before the range");
+
+  await tab.evaluate(() => workspace.open(window.beforeRangeStyles));
+  await select("Range label");
+  const bindings = tab.locator(".variable-bindings");
+  const binding = field => bindings.locator(`select[data-field="${field}"]`);
+  const fill = binding("fills/0/color"), size = binding("fontSize");
+  const coral = "910:3", displaySize = "910:4";
+  const revision = () => tab.evaluate(() => workspace.state.revision);
+  const setVariable = (id, value) => apply({ kind: "variableValue", id, modeId: "910:2", value });
+  const saveAndReopen = () => tab.evaluate(async () => {
+    const { visit, revision } = workspace.state;
+    const { data } = await workspace.ask(workspace.worker, { op: "save", visit, revision });
+    await workspace.open(new File([data], "Bound characters.fig"));
+  });
+  const bindRange = async (menu, variableId) => {
+    await selectCharacters();
+    await menu.focus();
+    await menu.selectOption(variableId);
+    await settled();
+    assert.equal(await editor.count(), 1, "a binding control keeps the character selection active");
+    assert.equal(await menu.locator("option:checked").textContent(), "—", "a character range shows no layer binding");
+  };
+  const leave = async () => {
+    await editor.press("Escape");
+    await settled();
+  };
+  const unbound = await captureRange();
+  assert.equal(unbound.image, plain.image);
+
+  await bindRange(fill, coral);
+  const colored = await captureRange();
+  assert.ok(colored.red.length && colored.red[2] < colored.black[0], "only the selected word takes the color variable");
+  await bindRange(size, displaySize);
+  const bound = await captureRange();
+  assert.ok(bound.red[2] < bound.black[0], "the selected word keeps its color variable");
+  assert.ok(height(bound.red) > height(colored.red), "the selected word takes the size variable");
+  assert.equal(height(bound.black), height(unbound.black), "unselected characters keep their size");
+  if (values["write-binding-visual"]) await tab.screenshot({ path: values["write-binding-visual"] });
+  await size.press("Escape");
+  assert.ok(await editor.evaluate(input => input.getRootNode().activeElement === input), "Escape returns to the text");
+  await leave();
+  await apply({ kind: "undo" });
+  assert.equal((await captureRange()).image, colored.image);
+  await apply({ kind: "undo" });
+  assert.equal((await captureRange()).image, unbound.image);
+  await apply({ kind: "redo" });
+  await apply({ kind: "redo" });
+  assert.equal((await captureRange()).image, bound.image);
+
+  await saveAndReopen();
+  await select("Range label");
+  assert.equal((await captureRange()).image, bound.image, "reopened FIG keeps both character values");
+  assert.deepEqual([await fill.inputValue(), await size.inputValue()], ["", ""], "the layer stays unbound");
+  await setVariable(coral, { r: 0, g: 0, b: 1, a: 1 });
+  await setVariable(displaySize, 48);
+  const followed = await captureRange();
+  assert.deepEqual(followed.red, [], "the selected characters follow the color variable");
+  assert.notEqual(followed.image, bound.image);
+  assert.equal(height(followed.black), height(unbound.black), "unselected characters do not follow either variable");
+  await setVariable(coral, { r: 1, g: 0, b: 0, a: 1 });
+  const resized = await captureRange();
+  assert.ok(height(resized.red) > height(bound.red), "the selected characters follow the size variable");
+
+  await selectCharacters();
+  await editor.press("End");
+  for (const _ of "Untouched") await editor.press("Shift+ArrowLeft");
+  const clean = await revision();
+  for (const menu of [fill, size]) {
+    await menu.focus();
+    await menu.selectOption("");
+    await settled();
+  }
+  assert.equal(await revision(), clean, "unselected characters have no bindings to remove");
+  await leave();
+  await bindRange(fill, "");
+  await bindRange(size, "");
+  assert.equal((await captureRange()).image, resized.image, "unbinding keeps the values");
+  await leave();
+  await setVariable(coral, { r: 0, g: 0, b: 1, a: 1 });
+  await setVariable(displaySize, 18);
+  assert.equal((await captureRange()).image, resized.image, "unbound characters no longer follow");
+  console.log("Range bindings: selected glyphs", bound.red, "unselected glyphs", bound.black,
+    "· values and bindings survived undo, redo and FIG reopen; unselected characters stayed unbound");
+
+  await tab.evaluate(() => workspace.open(window.beforeRangeStyles));
+  await select("Range label");
+  await selectCharacters();
+  await editor.dispatchEvent("compositionstart");
+  const preedit = await revision();
+  await fill.selectOption(coral);
+  await settled();
+  assert.equal(await revision(), preedit, "a binding control does not bind IME preedit");
+  assert.equal(await fill.inputValue(), "__range__");
+  await editor.dispatchEvent("compositionend", { data: "" });
+  await editor.press("End");
+  await tab.waitForFunction(() => {
+    const label = workspace.textSelection;
+    return label && !label.point && label.input.selectionStart === label.input.selectionEnd;
+  });
+  await fill.focus();
+  await fill.selectOption(coral);
+  await settled();
+  assert.equal(await editor.count(), 1);
+  assert.equal(await fill.inputValue(), coral, "a collapsed selection binds the layer");
+  assert.deepEqual((await captureRange()).black, [], "the layer binding affects both words");
+  await leave();
+  await apply({ kind: "undo" });
+  assert.equal((await captureRange()).image, plain.image);
+
+  await selectCharacters();
+  await tab.keyboard.insertText("😊Typed");
+  await editor.press("Shift+End");
+  await tab.waitForFunction(() => {
+    const draft = workspace.textSelection;
+    const input = draft?.input;
+    return input && !draft.point && input.value.slice(input.selectionStart, input.selectionEnd) === " Untouched";
+  });
+  await fill.focus();
+  await fill.selectOption(coral);
+  await settled();
+  const bindingTyped = await captureRange();
+  assert.equal(await editor.inputValue(), "😊Typed Untouched");
+  assert.ok(bindingTyped.black[2] < bindingTyped.red[0],
+    `binding offsets apply after pending UTF-16 input: black ${bindingTyped.black}, red ${bindingTyped.red}`);
+  await leave();
+  console.log("Range bindings: IME preedit ignored, collapsed selection bound the layer, and pending UTF-16 typing committed before the range");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log("Chromium", browser.version(), "· web workspace shared style editing passed");
