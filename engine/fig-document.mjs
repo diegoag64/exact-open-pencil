@@ -40,7 +40,7 @@ import { readIcon } from "@open-pencil/scene-graph/icons";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { populateAllFigPages } from "@open-pencil/core/io/formats/fig";
 import { flowGaps, gapTick, layOutPreparedText } from "@open-pencil/core/layout";
-import { placeSlide } from "@open-pencil/core/present";
+import { drawPresentation, placeSlide } from "@open-pencil/core/present";
 import {
   createLibraryUpdatePreview, findLibraryDefinition, publishLibraryInDocument, readPublishedLibraryRevision,
   readSourceLibraryPublication, serializeLibraryRevision, validateLibraryRevision, writeSourceLibraryPublication,
@@ -61,6 +61,8 @@ import {
 import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
+import { resolvePresentationTransition } from "./motion.mjs";
+import { presentationSlides } from "./presentation.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
@@ -1059,12 +1061,15 @@ async function projection(index = chapter, prepared) {
     state.motionTarget = motionTarget(state);
     const presentation = view.presentationSlides();
     if (!presentation.reason) state.presentationSlides = { ...presentation, slides: presentation.slides.map(slide => {
+      const node = graph.getNode(slide.id);
+      const transition = graph.getNode(node.parentId)?.type === "SLIDE_ROW" && resolvePresentationTransition(graph, node);
       const steps = timedBuild(graph, slide.id);
       const durations = steps.map(({ seconds, layers }) =>
         layers.at(-1)?.seconds === 0 && Number.isFinite(seconds)
           ? Math.max(seconds + Number.EPSILON * seconds, Number.MIN_VALUE) : seconds);
       if (steps[0]?.onClick) durations.unshift(0);
       return { ...slide, duration: animatesUnder(graph, slide.id) ? slide.duration : 0,
+        ...(transition && { transition: { type: transition.style, duration: transition.seconds } }),
         ...(durations.length && { buildDurations: durations }) };
     }) };
     const selected = state.selection.map(id => graph.getNode(id));
@@ -2449,24 +2454,33 @@ async function inspectLocalLibrary(data) {
 export const automationSession = () => chapters ? null : session;
 export const canRunAutomation = () => !ticket;
 
-async function renderMotionSample(state, viewport, takeSample, slideId) {
-  const { x, y, width, height, scale } = viewport ?? {};
+function motionViewport(viewport = {}) {
+  const { x, y, width, height, scale } = viewport;
   if (![x, y, scale].every(Number.isFinite) || scale <= 0 ||
       !Number.isInteger(width) || !Number.isInteger(height) || !fitsRaster(width, height))
     throw Error("Invalid motion viewport");
+  return viewport;
+}
 
-  const { graph: scene } = extractExportGraph(graph,
-    slideId ? { scope: "selection", nodeIds: [slideId] } : { scope: "page", pageId: state.page });
-  if (slideId) {
-    const slide = scene.getNode(slideId);
-    if (slide.type === "SLIDE" && slide.parentId !== state.page) {
-      preserveRenderVariableModes(graph, scene, slide);
-      // A deck presents each slide independently of its row's layout and clipping.
-      scene.getNode(state.page).childIds = [slideId];
-      slide.parentId = state.page;
-      scene.clearAbsPosCache();
-    } else prepareSelectionRenderGraph(graph, scene, state.page, [slideId]);
+function isolatedDeckSlides(pageId, ids) {
+  const { graph: scene } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
+  // Slides retain their inherited modes, but not their row's layout and clipping.
+  scene.getNode(pageId).childIds = ids;
+  for (const id of ids) {
+    const slide = scene.getNode(id);
+    preserveRenderVariableModes(graph, scene, slide);
+    slide.parentId = pageId;
   }
+  scene.clearAbsPosCache();
+  return scene;
+}
+
+async function renderMotionSample(state, viewport, takeSample, slideId) {
+  const { x, y, width, height, scale } = motionViewport(viewport ?? undefined);
+  const nestedSlide = slideId && graph.getNode(slideId).type === "SLIDE" && graph.getNode(slideId).parentId !== state.page;
+  const scene = nestedSlide ? isolatedDeckSlides(state.page, [slideId]) : extractExportGraph(graph,
+    slideId ? { scope: "selection", nodeIds: [slideId] } : { scope: "page", pageId: state.page }).graph;
+  if (slideId && !nestedSlide) prepareSelectionRenderGraph(graph, scene, state.page, [slideId]);
   return withHeadlessExport(async (renderer, ck) => {
     const ids = scene.getNode(state.page).childIds;
     await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
@@ -2529,15 +2543,69 @@ async function samplePresentation(state, { slideIndex, time, buildClock, viewpor
     ...(sample.build && { buildClock: { clicks: sample.build.clicks, time: sample.build.time } }) };
 }
 
+function renderPresentationTransition(renderer, ck, scene, sample, width, height) {
+  const surface = ck.MakeSurface(width, height);
+  if (!surface) throw Error("Cannot render presentation transition");
+  const saved = { surface: renderer.surface, viewportWidth: renderer.viewportWidth, viewportHeight: renderer.viewportHeight,
+    dpr: renderer.dpr, documentSurface: renderer.documentSurface, documentColorSpace: renderer.documentColorSpace };
+  const detailScale = renderer.images.detailScale;
+  Object.assign(renderer, { surface, viewportWidth: width, viewportHeight: height, dpr: 1, documentSurface: null });
+  try {
+    const indexed = layers => new Map(layers.map(({ id, ...layer }) => [id, layer]));
+    drawPresentation(renderer, scene, {
+      slides: sample.slides, motion: indexed(sample.motion), layers: indexed(sample.layers),
+    });
+    const image = surface.makeImageSnapshot();
+    try {
+      const data = image.encodeToBytes(ck.ImageFormat.PNG, 100);
+      if (!data) throw Error("Cannot render presentation transition");
+      return data;
+    } finally {
+      image.delete();
+    }
+  } finally {
+    renderer.documentSurface?.surface.dispose();
+    Object.assign(renderer, saved);
+    renderer.images.detailScale = detailScale;
+    surface.dispose();
+  }
+}
+
+async function samplePresentationTransition(state, { fromSlideId, time, options, viewport, activePane }) {
+  if (activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
+      typeof fromSlideId !== "string" || !Number.isFinite(time) || time < 0) throw Error("Invalid presentation target");
+  const { width, height } = motionViewport(viewport ?? undefined);
+  const slides = presentationSlides(graph, state.page, { deckOnly: true });
+  if (!slides.length) throw Error("no-slides");
+  const index = slides.findIndex(({ id }) => id === fromSlideId);
+  if (index < 0) throw Error("unknown-slide");
+  const to = slides[index + 1];
+  if (!to) throw Error("no-next-slide");
+  const ids = [fromSlideId, to.id];
+  const scene = isolatedDeckSlides(state.page, ids);
+  return withHeadlessExport(async (renderer, ck) => {
+    await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
+    renderer.syncFontGeneration();
+    const sample = withTextMeasurer((node, maxWidth) => renderer.measureTextNode(node, maxWidth),
+      () => withTextBaselineMeasurer(node => renderer.measureTextBaseline(node),
+        () => view.samplePresentationTransition(fromSlideId, time, options)));
+    if (sample.reason) throw Error(sample.reason);
+    const { toSlideId, slideIndex, slideNumber, slideCount, time: at, duration, revision } = sample;
+    const data = renderPresentationTransition(renderer, ck, scene, sample, width, height);
+    return { fromSlideId, toSlideId, slideIndex, slideNumber, slideCount, time: at, duration,
+      completed: at === duration, revision, visit: state.visit, data };
+  });
+}
+
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
-  if (message.op === "scrubMotion" || message.op === "samplePresentation") {
-    const presenting = message.op === "samplePresentation";
-    if (!view || chapters) throw Error(presenting ? "No presentation view" : "No motion view");
+  if (["scrubMotion", "samplePresentation", "samplePresentationTransition"].includes(message.op)) {
+    if (!view || chapters) throw Error(message.op === "scrubMotion" ? "No motion view" : "No presentation view");
     const current = view.snapshot();
     if (current.reason) throw Error(current.reason);
     if (message.revision !== current.revision) throw Error("Revision changed");
     if (message.visit !== current.visit) throw Error("Page changed");
-    return presenting ? samplePresentation(current, message) : scrubMotion(current, message);
+    if (message.op === "samplePresentationTransition") return samplePresentationTransition(current, message);
+    return message.op === "samplePresentation" ? samplePresentation(current, message) : scrubMotion(current, message);
   }
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
