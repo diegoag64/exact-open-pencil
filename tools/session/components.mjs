@@ -286,6 +286,93 @@ export function textPropertyArchiveCase(equal, ids, send) {
   });
 }
 
+export function boundTextCase(equal, ids, send, save = false) {
+  const fixture = () => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const propertyId = createComponentPropertyId();
+    const component = graph.createNode("COMPONENT", page.id, {
+      componentPropertyDefinitions: [{ id: propertyId, name: "Caption", type: "TEXT", defaultValue: "Buy" }],
+    });
+    const label = (name, bound = true) => graph.createNode("TEXT", component.id, {
+      name, text: "Buy", width: 100, height: 20, textAutoResize: "NONE",
+      componentPropertyReferences: bound ? [{ propertyId, field: "TEXT" }] : [],
+    });
+    const labels = [label("Title"), label("Caption"), label("Unbound", false)];
+    const instances = [graph.createInstance(component.id, page.id), graph.createInstance(component.id, page.id)];
+    return { graph, component, propertyId, labels, instances };
+  };
+  const port = fixture(), core = fixture();
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("bound text", port.graph);
+  const writer = session.attach("writer");
+  const state = (graph, { component, instances }) => ({
+    defaultValue: graph.getNode(component.id).componentPropertyDefinitions[0].defaultValue,
+    texts: [component, ...instances].map(({ id }) => graph.getChildren(id).map(node => node.text)),
+    assignments: instances.map(({ id }) => Object.values(graph.getNode(id).componentPropertyAssignments)),
+  });
+  const check = (expected) => {
+    source.flushComponentSync();
+    equal(state(port.graph, port), expected);
+    equal(state(core.graph, core), expected);
+  };
+  const edit = (portNode, coreNode, text, ordered = false) => {
+    const before = writer.snapshot().revision;
+    const change = { start: 0, end: portNode.text.length, text };
+    equal(send(writer, choose(portNode.id)).reason, undefined);
+    const result = send(writer, ordered
+      ? { kind: "editText", id: portNode.id, text, changes: [change] }
+      : { kind: "replaceText", id: portNode.id, ...change });
+    equal(result.reason, undefined);
+    equal(result.revision, before + 1);
+    source.replaceTextMatches([{ field: "text", nodeId: coreNode.id, start: change.start, end: change.end,
+      text: coreNode.text }], text, { keepCase: false });
+  };
+  try {
+    send(writer, { kind: "instancePropertySet", id: port.instances[1].id, propertyId: port.propertyId, value: "Upgrade" });
+    source.setInstanceComponentProperty(core.instances[1].id, core.propertyId, "Upgrade");
+    const expected = (value, inherited, assignments) => ({
+      defaultValue: value, texts: [[value, value, "Buy"], [inherited, inherited, "Buy"], ["Upgrade", "Upgrade", "Buy"]],
+      assignments: [assignments, ["Upgrade"]],
+    });
+    const initial = expected("Buy", "Buy", []);
+    const main = expected("Buy now", "Buy now", []);
+    const occurrence = expected("Buy now", "Later", ["Later"]);
+    check(initial);
+    const before = writer.snapshot().revision;
+    equal(writer.apply(writer.request({ kind: "replaceText", id: port.labels[2].id, start: 0, end: 3, text: "No" })).reason,
+      "unknown-layer");
+    equal(writer.snapshot().revision, before);
+    edit(port.labels[0], core.labels[0], "Buy now", true);
+    check(main);
+    edit(port.graph.getChildren(port.instances[0].id)[0], core.graph.getChildren(core.instances[0].id)[0], "");
+    check(expected("Buy now", "", [""]));
+    edit(port.graph.getChildren(port.instances[0].id)[0], core.graph.getChildren(core.instances[0].id)[0], "Later");
+    check(occurrence);
+    const empty = expected("Buy now", "", [""]);
+    for (const snapshot of [empty, main, initial]) {
+      send(writer, undo);
+      source.undo.undo();
+      check(snapshot);
+    }
+    for (const snapshot of [main, empty, occurrence]) {
+      send(writer, redo);
+      source.undo.redo();
+      check(snapshot);
+    }
+    if (save) return (async () => {
+      const { openArchive } = await import("../../engine/archive.mjs");
+      const reopened = await openArchive((await figFormat.writeDocument(port.graph)).data);
+      try { equal(state(reopened.graph, port), occurrence); }
+      finally { reopened.close(); }
+    })();
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
 function propertyRenameDeleteCase(equal, ids, send, save) {
   const port = textPropertyFixture(ids), core = textPropertyFixture(ids);
   const source = createEditor({ graph: core.graph });
@@ -635,6 +722,7 @@ export function nestedExposureCase(equal, ids, send, archive = false) {
 export function componentCases(test, equal, ids, send) {
   test("Boolean visibility authoring matches Core through history and replay", () => visibilityCase(equal, ids, send));
   test("Text property authoring matches Core through history and replay", () => textPropertyCase(equal, ids, send));
+  test("Direct bound-text edits match Core through history", () => boundTextCase(equal, ids, send));
   test("Component property rename and delete match Core through history and replay", () => propertyRenameDeleteCase(equal, ids, send));
   test("Component set property mutations match Core's types and name scope", () => propertySetMutationCase(equal, ids, send));
   test("Exposed nested instances match Core through history and replay", () => nestedExposureCase(equal, ids, send));

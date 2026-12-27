@@ -3,6 +3,7 @@
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { createEditor, getNodeEditCapability } from "@open-pencil/core";
+import { componentAuthoringContext } from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
 import { PEN_CLOSE_MIN_POINTS } from "@open-pencil/core/constants";
 import { exportDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
 import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/formats/fig";
@@ -21,6 +22,7 @@ import { isEqual } from "es-toolkit/predicate";
 import { exportAssets, planExportSettingEdit, projectExportSettings } from "./export.mjs";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
 import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
@@ -593,11 +595,23 @@ export function validPathText(text) {
   return typeof text === "string" && !!text.trim() && !/[\r\n]/.test(text);
 }
 
-export function editableLabel(node, page) {
-  return node?.type === "TEXT" && node.parentId === page && !node.locked && node.visible &&
+export function editableLabel(node, page, graph) {
+  return node?.type === "TEXT" && !node.locked && node.visible &&
     !node.internalOnly && !node.isMask && !node.textPathData && (node.textAutoResize === "NONE" ||
       ((node.textAutoResize === "HEIGHT" || node.textAutoResize === "WIDTH_AND_HEIGHT") &&
-        canResizeLabel(node)));
+        canResizeLabel(node))) && (node.parentId === page || (graph && boundTextTarget(graph, node, page)));
+}
+
+function boundTextTarget(graph, node, page) {
+  const propertyId = node.componentPropertyReferences.find(reference => reference.field === "TEXT")?.propertyId;
+  if (!propertyId || graph.pageOf(node.id) !== page ||
+      graph.closest(node.id, layer => layer.id !== page &&
+        (layer.locked || !layer.visible || layer.internalOnly || layer.isMask)) ||
+      !getNodeEditCapability(graph, node.id).editable) return false;
+  const defines = definitions => definitions.some(definition => definition.id === propertyId && definition.type === "TEXT");
+  const context = componentAuthoringContext(graph, node.id);
+  return context ? context.owners.some(owner => defines(owner.componentPropertyDefinitions))
+    : !!graph.closest(node.parentId, item => item.type === "INSTANCE" && defines(componentPropertyDefinitions(graph, item)));
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -684,6 +698,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
+    if (editableLabel(node, page, graph)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
@@ -887,7 +902,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "editText":
       case "replaceText": {
         const node = graph.getNode(id);
-        if (!editableLabel(node, page) && !(kind === "replaceText" && replaceablePath(node, page)))
+        if (!editableLabel(node, page, graph) && !(kind === "replaceText" && replaceablePath(node, page)))
           return "unknown-layer";
         if (kind === "formatText") {
           const { toggle, start, end } = intent;

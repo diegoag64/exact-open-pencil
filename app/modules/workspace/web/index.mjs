@@ -648,7 +648,7 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
     const { x, y } = moving?.group?.has(row.id)
       ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
       : moving?.id === row.id ? moving : row;
-    const raster = draft?.ready && draft.id === row.id ? draft.raster : images.get(row.id);
+    const raster = draft?.ready && (draft.rasterId ?? draft.id) === row.id ? draft.raster : images.get(row.id);
     if (moving?.duplicate && moving.id === row.id && (x !== row.x || y !== row.y)) {
       draw(row, raster, row.x, row.y);
       copy = { row, raster, x, y };
@@ -3720,13 +3720,13 @@ class Workspace {
             text, changes: original ? undefined : label && labelChanges(label, text), start: original ? 0 : label?.input.selectionStart ?? 0,
             end: original ? text.length : label?.input.selectionEnd ?? 0, [key === "decorationColor" ? "colorPreview" : "lengthPreview"]: { toggle: key, input, layer: !label } });
           if (!current() || draft.next !== undefined) continue;
-          const raster = (await this.decode(result, true)).get(id);
+          const raster = (await this.decode(result, true)).get(result.rasterId ?? id);
           if (!current() || draft.next !== undefined) {
             raster?.bitmap.close();
             continue;
           }
           draft.raster?.bitmap.close();
-          Object.assign(draft, { ready: true, raster, box: result.box, caret: result.caret, rects: result.rects });
+          Object.assign(draft, { ready: true, raster, rasterId: result.rasterId, box: result.box, caret: result.caret, rects: result.rects });
           this.paint();
         } catch (error) {
           if (current() && draft.next === undefined) this.notice(error.message, true);
@@ -3815,13 +3815,13 @@ class Workspace {
             continue;
           }
           if (this.textSelection !== selection || !selection.changed || input.hasAttribute("aria-invalid") || selection.next) continue;
-          const raster = (await this.decode(result, true)).get(id);
+          const raster = (await this.decode(result, true)).get(result.rasterId ?? id);
           if (this.textSelection !== selection || !selection.changed || input.hasAttribute("aria-invalid") || selection.next) {
             raster?.bitmap.close();
             continue;
           }
           selection.raster?.bitmap.close();
-          Object.assign(selection, { raster, ready: true, box: result.box, caret: result.caret, rects: result.rects,
+          Object.assign(selection, { raster, rasterId: result.rasterId, ready: true, box: result.box, caret: result.caret, rects: result.rects,
             pathCaret: result.pathCaret, pathQuads: result.pathQuads });
           selection.caseStyle = result.caseStyle;
           if (!selection.formats) delete selection.pendingPaint;
@@ -7615,7 +7615,8 @@ class Workspace {
     const rows = (this.state.panePages?.[index] ?? this.state).rows;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
-      if (!guide && row.contents && !row.hidden && (includeLocked || !row.locked) &&
+      if (!guide && !(includeLocked && row.boundTextContents) &&
+          row.contents && !row.hidden && (includeLocked || !row.locked) &&
           (row.clip ? hits(row) : !row.childrenInside ||
             (x >= row.x - pad && x <= row.x + row.width + pad &&
              y >= row.y - pad && y <= row.y + row.height + pad))) {
@@ -8294,9 +8295,12 @@ class Workspace {
       if (e.button || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || this.drag || this.hand ||
           this.zoomKey || !this.state || this.state.tour || this.resizing || guideTarget(e)) return;
       const hit = this.canvasHit(index, e, false, true);
-      if (!hit || hit.nested || hit.frame) return;
+      if (!hit || (hit.nested && !hit.editableText) || hit.frame) return;
       // A fast second click can land while the first is still selecting.
-      if (choosingLayer && choosingLayer.id === hit.id) {
+      if (hit.nested && this.labelTarget() !== hit.id && !this.busy) {
+        if (index === (this.state?.activePane ?? 0) && this.host.shadowRoot.activeElement === c)
+          await this.apply({ kind: "select", ids: [hit.id] });
+      } else if (choosingLayer && choosingLayer.id === hit.id) {
         this.selectingText = c;
         await choosingLayer.selection;
         if (this.selectingText !== c) return;
@@ -8750,8 +8754,14 @@ class Workspace {
           this.drag = { canvas: c, pointer: e.pointerId, touch: true, tap: ids };
         } else if (hit?.nested && e.pointerType === "mouse") {
           this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
-          nestedPress = hit.id;
-          this.apply({ kind: "select", ids }).finally(() => { nestedPress = null; });
+          if (hit.editableText) {
+            const selection = this.apply({ kind: "select", ids });
+            choosingLayer = { id: hit.id, selection };
+            selection.finally(() => { if (choosingLayer?.selection === selection) choosingLayer = null; });
+          } else {
+            nestedPress = hit.id;
+            this.apply({ kind: "select", ids }).finally(() => { nestedPress = null; });
+          }
         } else this.apply({ kind: "select", ids });
         return;
       }
