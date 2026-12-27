@@ -23831,6 +23831,7 @@ async function paintWavePages(browser, engine) {
 
 function captureWaveInputs(answer = false) {
   if (answer) Object.defineProperty(navigator, "gpu", { value: {} });
+  const holdRedraw = answer === "hold-redraw";
   window.waveInputs = [];
   window.waveReplies = [];
   window.Worker = class extends Worker {
@@ -23851,14 +23852,22 @@ function captureWaveInputs(answer = false) {
           ctx.fillStyle = "blue";
           ctx.fillRect(0, 0, surface.width, surface.height);
           if (window.waveInputs.length > 1) {
-            ctx.fillStyle = "yellow";
+            ctx.fillStyle = holdRedraw && window.waveInputs.length === 3 ? "magenta" : "yellow";
             ctx.fillRect(0, 0, surface.width / 4, surface.height / 2);
           }
           bytes = Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0));
         }
-        window.waveReplies.push(bytes && [...bytes]);
-        event.ports[0].postMessage(bytes);
-        event.ports[0].close();
+        const reply = () => {
+          window.waveReplies.push(bytes && [...bytes]);
+          event.ports[0].postMessage(bytes);
+          event.ports[0].close();
+        };
+        if (holdRedraw && window.waveInputs.length === 2) {
+          window.releaseWaveRedraw = () => {
+            delete window.releaseWaveRedraw;
+            reply();
+          };
+        } else reply();
       });
     }
   };
@@ -24687,20 +24696,48 @@ async function paintSettleFrame(browser, engine) {
   }
 }
 
+function readShaderCopyLayers(worker) {
+  return worker.evaluate(() => {
+    const graph = self.viewportTestGraph();
+    const [page] = graph.getPages();
+    const [board] = graph.getChildren(page.id);
+    return graph.getChildren(board.id).map(node => {
+      const { image, preset } = self.testShaderOfEffect(node, node.effects[0]);
+      const bytes = graph.images.get(image);
+      return { id: node.id, x: node.x, fill: node.fills[0], image, preset,
+        effectImage: node.effects[0].shader.image, bytes: bytes ? [...bytes] : null };
+    });
+  });
+}
+
+// Mirror Core's graph copy, not the separate clipboard format.
+function copyShaderLayer(worker, id, beforeRedraw = false) {
+  return worker.evaluate(({ id, beforeRedraw }) => {
+    const graph = self.viewportTestGraph();
+    const copy = () => {
+      const node = graph.getNode(id);
+      graph.createNode("FRAME", node.parentId, {
+        name: "Copy", x: 70, y: node.y, width: node.width, height: node.height,
+        fills: structuredClone(node.fills), effects: structuredClone(node.effects),
+        pluginData: structuredClone(node.pluginData),
+      });
+    };
+    if (!beforeRedraw) copy();
+    else {
+      // The web edit snapshots the layers to redraw after committing the fill.
+      const off = graph.emitter.on("node:updated", (updated, changes) => {
+        if (updated !== id || !("fills" in changes)) return;
+        off();
+        copy();
+      });
+    }
+  }, { id, beforeRedraw });
+}
+
 async function paintCopyImage(browser, engine) {
   await withPaintFixture(browser, engine, "copy-image", async (canvas, tab) => {
     const worker = tab.workers()[0];
-    const read = () => worker.evaluate(() => {
-      const graph = self.viewportTestGraph();
-      const [page] = graph.getPages();
-      const [board] = graph.getChildren(page.id);
-      return graph.getChildren(board.id).map(node => {
-        const { image, preset } = self.testShaderOfEffect(node, node.effects[0]);
-        const bytes = graph.images.get(image);
-        return { id: node.id, x: node.x, fill: node.fills[0], image, preset,
-          effectImage: node.effects[0].shader.image, bytes: bytes ? [...bytes] : null };
-      });
-    });
+    const read = () => readShaderCopyLayers(worker);
     const red = [255, 0, 0, 255], green = [0, 255, 0, 255];
     const blue = [0, 0, 255, 255], yellow = [255, 255, 0, 255];
     const samples = () => waveSamples(tab, [[10, 10], [70, 30]]);
@@ -24712,15 +24749,7 @@ async function paintCopyImage(browser, engine) {
     assert.equal(original.effectImage, original.image, engine + " original effect key");
     assert.deepEqual([original.bytes], await replies(), engine + " original frame bytes");
 
-    // Mirror Core's graph copy, not the separate clipboard format.
-    await worker.evaluate(id => {
-      const graph = self.viewportTestGraph(), node = graph.getNode(id);
-      graph.createNode("FRAME", node.parentId, {
-        name: "Copy", x: 70, y: node.y, width: node.width, height: node.height,
-        fills: structuredClone(node.fills), effects: structuredClone(node.effects),
-        pluginData: structuredClone(node.pluginData),
-      });
-    }, original.id);
+    await copyShaderLayer(worker, original.id);
     const [, copy] = await read();
     assert.notEqual(copy.id, original.id, engine + " copy layer identity");
     assert.deepEqual(copy, { ...original, id: copy.id, x: 70 }, engine + " copy starts with the original frame");
@@ -24748,6 +24777,61 @@ async function paintCopyImage(browser, engine) {
     console.log(engine, "shader copy shares the original frame, then owns its redraw",
       "(red → green input; blue original, yellow/blue copy)");
   }, { install: captureWaveInputs, installArg: true });
+}
+
+async function paintCopyStale(browser, engine) {
+  await withPaintFixture(browser, engine, "copy-image", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const samples = () => waveSamples(tab, [[10, 10], [70, 30]]);
+    const replies = () => tab.evaluate(() => window.waveReplies);
+    const red = [255, 0, 0, 255], green = [0, 255, 0, 255];
+    const blue = [0, 0, 255, 255], yellow = [255, 255, 0, 255], magenta = [255, 0, 255, 255];
+    const redInput = { ...waveRequest, samples: [red, red] };
+    const greenInput = { ...waveRequest, samples: [green, green] };
+
+    const initial = await readShaderCopyLayers(worker);
+    assert.equal(initial.length, 1, engine + " expected only the original layer before copying");
+    const [original] = initial;
+    assert.deepEqual(await samples(), [redInput], engine + " settled original Wave input");
+    assert(original.image && original.bytes?.length, engine + " original frame missing");
+    assert.deepEqual(await replies(), [original.bytes], engine + " original frame bytes");
+    const fill = { ...original.fill, color: { r: 0, g: 1, b: 0, a: 1 } };
+
+    await copyShaderLayer(worker, original.id, true);
+    await tab.evaluate(({ id, fill }) => { window.testEditContent(id, { fills: [fill] }); },
+      { id: original.id, fill });
+    await tab.waitForFunction(() => typeof window.releaseWaveRedraw === "function");
+    const [edited, copy] = await readShaderCopyLayers(worker);
+    assert.deepEqual(edited, { ...original, fill }, engine + " edited original still shows the old frame");
+    assert(copy && copy.id !== edited.id, engine + " copy must exist before the redraw reply");
+    assert.deepEqual(copy, { ...edited, id: copy.id, x: 70 }, engine + " copy starts with the stale shared frame");
+    assert.deepEqual(await samples(), [redInput, greenInput], engine + " held original Wave input");
+    assert.deepEqual(await replies(), [original.bytes], engine + " redraw replied before the copy existed");
+
+    await tab.evaluate(() => window.releaseWaveRedraw());
+    await tab.locator('[data-revision="1"][data-dirty="true"][aria-busy="false"]').waitFor();
+    assert.deepEqual(await samples(), [redInput, greenInput, greenInput], engine + " both layers redraw from green");
+    const [redrawn, redrawnCopy] = await readShaderCopyLayers(worker);
+    assert.notEqual(redrawn.image, redrawnCopy.image, engine + " redrawn layers share an image key");
+    for (const [before, after] of [[edited, redrawn], [copy, redrawnCopy]]) {
+      assert(after.image && after.bytes?.length, engine + " settled frame missing");
+      assert.equal(after.effectImage, after.image, engine + " effect and preset reference different images");
+      assert.deepEqual(after, { ...before, image: after.image, effectImage: after.image, bytes: after.bytes },
+        engine + " redraw changed layer properties");
+    }
+    assert.notDeepEqual(redrawn.bytes, redrawnCopy.bytes, engine + " redrawn layers store the same bytes");
+    assert.deepEqual(await replies(), [original.bytes, redrawn.bytes, redrawnCopy.bytes],
+      engine + " each layer stores its own rasterizer reply");
+
+    const pixels = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [[15, 25], [40, 35], [75, 25], [100, 35]].map(([x, y]) =>
+        [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+    });
+    assert.deepEqual(pixels, [yellow, blue, magenta, blue], engine + " settled original and copy canvas pixels");
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-copy-stale.png" });
+    console.log(engine, "stale shader copy redraws both layers (red → green, green input; yellow/blue original, magenta/blue copy)");
+  }, { install: captureWaveInputs, installArg: "hold-redraw" });
 }
 
 async function paintPendingWave(browser, engine) {
@@ -28266,9 +28350,11 @@ const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
 const contentRedrawOnly = process.argv[6] === "--paint-content-redraw";
 const copyImageOnly = process.argv[6] === "--paint-copy-image";
+const copyStaleOnly = process.argv[6] === "--paint-copy-stale";
 const viewportOnly = process.argv[6] === "--viewport";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly ||
-    hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || authoringOnly || viewportOnly) {
+    hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
+    authoringOnly || viewportOnly) {
   try {
     const wk = await webkit.launch();
     try {
@@ -28280,6 +28366,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         else if (settleFrameOnly) await paintSettleFrame(client, engine);
         else if (contentRedrawOnly) await paintContentRedraw(client, engine);
         else if (copyImageOnly) await paintCopyImage(client, engine);
+        else if (copyStaleOnly) await paintCopyStale(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
         else if (authoringOnly) {
@@ -28295,6 +28382,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
           settleFrameOnly ? "Passed paint settle-frame" :
           contentRedrawOnly ? "Passed paint content-redraw" :
           copyImageOnly ? "Passed paint copy-image" :
+          copyStaleOnly ? "Passed paint copy-stale" :
           cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
           paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
