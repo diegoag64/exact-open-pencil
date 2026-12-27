@@ -19,6 +19,7 @@ import { archiveBaseline, archiveChanges } from "../node_modules/@open-pencil/co
 import { loadReaderVariant } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
 import { parseFigBuffer, readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
 import { parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
+import { restoreFigGrids, saveFigGrids } from "./fig-grid.mjs";
 
 const MiB = 1024 * 1024;
 const componentReaders = new WeakMap();
@@ -155,6 +156,7 @@ async function restoreBaselines(graph, original, written = []) {
   for (const id of written) if (late.has(id)) owners.add(id);
   if (owners.size) {
     const source = await parseFigFile(original, { populate: "first-page" });
+    const stopGrids = restoreFigGrids(source, original);
     try {
       const snapshots = new Map();
       for (const id of owners) {
@@ -189,6 +191,7 @@ async function restoreBaselines(graph, original, written = []) {
       for (const [id, node] of snapshots) baseline.before.set(id, node);
       for (const id of owners) late.delete(id);
     } finally {
+      stopGrids();
       stopFigReaderWorker(source);
     }
   }
@@ -211,6 +214,7 @@ async function saveDocument(graph, original, metadata, background, written) {
     written.clear();
     result = await figFormat.writeDocument(graph);
   } while (await restoreBaselines(graph, original, written));
+  result = await saveFigGrids(graph, result, original);
   const bytes = result.data;
   if (!metadata || (bytes.length === original.length && bytes.every((b, i) => b === original[i])))
     return result;
@@ -278,6 +282,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   const graph = await parseFigFile(bytes, {
     populate: "first-page", signal, onPages: pages => { manifest = pages; },
   });
+  const stopGrids = restoreFigGrids(graph, bytes);
   let definitions;
   componentReaders.set(graph, id => {
     if (typeof id !== "string" || !graph.getPages(true).some(page => isFigPagePending(graph, page.id))) return;
@@ -333,6 +338,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
     },
     save: () => saveDocument(graph, bytes, metadata, background, written),
     close() {
+      stopGrids();
       componentReaders.delete(graph);
       stopFigReaderWorker(graph);
     },

@@ -41,6 +41,39 @@ const bytes = writeFigArchive({
   thumbnailPNG: parsed.thumbnailPNG, metaJSON: JSON.stringify(meta),
   compress: deflateSync,
 });
+{
+  const nodeChanges = structuredClone(parsed.nodeChanges);
+  const grid = nodeChanges.find(record => record.name === frame.name);
+  const child = nodeChanges.find(record => record.name === "Unopened");
+  const track = { sessionID: 0, localID: 1000 };
+  grid.stackMode = "GRID";
+  grid.gridColumns = { entries: [{ id: track, position: "!" }] };
+  child.parentIndex.guid = grid.guid;
+  child.gridColumnAnchor = track;
+  child.gridColumnSpan = 2;
+  const input = writeFigArchive({
+    schemaDeflated: deflateSync(encodeBinarySchema(schema)),
+    kiwiData: codec.encodeMessage({ type: "NODE_CHANGES", sessionID: 0, ackID: 0, nodeChanges }),
+    thumbnailPNG: parsed.thumbnailPNG, metaJSON: JSON.stringify(meta),
+    compress: deflateSync,
+  });
+  const opened = await openArchive(input);
+  try {
+    assert.deepEqual((await opened.save()).data, input, "Unchanged native grid preserves the archive bytes");
+    opened.graph.updateNode(frame.id, { gridColumnGap: 18 });
+    const result = parseFigBuffer((await opened.save()).data.slice().buffer).nodeChanges;
+    const savedGrid = result.find(record => record.name === frame.name);
+    const savedChild = result.find(record => record.name === "Unopened");
+    assert.equal(savedGrid.gridColumnGap, 18);
+    assert.equal(savedGrid.gridRows, undefined);
+    assert.deepEqual(savedChild.gridColumnAnchor, track);
+    assert.equal(savedChild.gridColumnSpan, 2);
+    assert.equal(savedChild.futureValue, child.futureValue);
+    console.log("Passed native grid gap edit with implicit rows, a column-only anchor and an opaque field");
+  } finally {
+    opened.close();
+  }
+}
 const indexed = await openArchive(bytes);
 const pages = bindDocument("pages", indexed.graph);
 assert(indexed.pending(second.id));
