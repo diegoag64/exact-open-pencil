@@ -41,6 +41,7 @@ export const listTools = () => structuredClone(tools);
 const byName = new Map(tools.map(entry => [entry.name, entry]));
 
 const key = value => typeof value === "string" && value.length > 0;
+const validAccess = value => typeof value === "string" && Object.hasOwn(accessRank, value);
 const validClientName = value =>
   typeof value === "string" && value.trim().length > 0 && [...value].length <= 128 && !/[\x00-\x1f\x7f]/.test(value);
 const record = value => value !== null && typeof value === "object" &&
@@ -117,7 +118,7 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
   }
 
   function bindClient(id, target, access, { origin = null, credential = null } = {}) {
-    if (!key(id) || clients.has(id) || !validTarget(target) || !Object.hasOwn(accessRank, access))
+    if (!key(id) || clients.has(id) || !validTarget(target) || !validAccess(access))
       throw new Error("invalid automation client");
     const { docId, incarnation, tabId = null } = target;
     const entry = sessions.get(docId);
@@ -202,7 +203,7 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
       return invalid();
     }
     if (!record(copy) || !Object.keys(copy).every(name => ["clientName", "target", "access"].includes(name)) ||
-        !validClientName(copy.clientName) || !validTarget(copy.target) || !Object.hasOwn(accessRank, copy.access))
+        !validClientName(copy.clientName) || !validTarget(copy.target) || !validAccess(copy.access))
       return invalid();
     const { clientName, access } = copy;
     const target = { docId: copy.target.docId, incarnation: copy.target.incarnation,
@@ -228,7 +229,7 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
     if (decision === true) grantedAccess = access;
     else if (record(decision) && decision.approved === true) grantedAccess = decision.access ?? access;
     else return refuse("consent_denied");
-    if (!Object.hasOwn(accessRank, grantedAccess) || accessRank[grantedAccess] > accessRank[access])
+    if (!validAccess(grantedAccess) || accessRank[grantedAccess] > accessRank[access])
       return refuse("consent_denied");
     if (sessions.get(target.docId) !== entry || entry.incarnation !== target.incarnation || entry.session.ready().reason)
       return refuse("wrong_session");

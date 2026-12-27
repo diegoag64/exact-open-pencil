@@ -715,6 +715,7 @@ test("consent grants scoped credentials only after owner approval", () => using(
           { clientName: "", target: g.doc, access: "read" },
           { clientName: "bad\nname", target: g.doc, access: "read" },
           { clientName: "witness", target: g.doc, access: "admin" },
+          { clientName: "witness", target: g.doc, access: ["read"] },
           { clientName: "witness", target: g.doc, access: "read", extra: true },
         ]) {
           assert.deepEqual(await http(server.consentUrl, bad, { auth: null }),
