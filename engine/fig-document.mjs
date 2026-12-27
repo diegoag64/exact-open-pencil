@@ -56,6 +56,7 @@ import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentF
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { boardEdits, boardProfile, supportedShapeWithTextSize } from "./boards.mjs";
+import { statusEdits } from "./statuses.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
   componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, projectPropertyControls, switchedVariant, unchangedComponent,
@@ -1066,8 +1067,8 @@ async function projection(index = chapter, prepared) {
     state.activePane = panes.indexOf(view);
     const snapshots = panes.map(pane => pane === view ? state : pane.snapshot());
     if (snapshots.some(snapshot => snapshot.page !== state.page)) {
-      state.panePages = snapshots.map(({ page, rows, guides }) => ({
-        page, rows, guides, pageColor: getPageColor(graph.getNode(page)), name: graph.getNode(page).name, framed: framedPage(page),
+      state.panePages = snapshots.map(({ page, rows, guides, statusLabels }) => ({
+        page, rows, guides, statusLabels, pageColor: getPageColor(graph.getNode(page)), name: graph.getNode(page).name, framed: framedPage(page),
       }));
     }
     state.paneSelections = snapshots.map(snapshot => snapshot.selection);
@@ -2846,6 +2847,11 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   if (message.op === "draftCanvasGap") return draftCanvasSpacing(current, message, rasterizer);
   if (message.op === "draftCanvasPadding") return draftCanvasPadding(current, message, rasterizer);
   if (message.op === "draftNestedMove") return draftNestedMove(current, message.intent);
+  if (message.op === "statusReview") {
+    const review = view.statusReview(message.workflow, message.moves);
+    if (review.reason) throw Error(review.reason);
+    return { usage: review.usage, impact: review.impact, presets: review.presets };
+  }
   if (message.op === "browseVariable") {
     if (message.id !== null && !documentVariableCatalog(graph).some(variable => variable.id === message.id))
       throw Error("unknown-variable");
@@ -3056,7 +3062,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   let { intent } = message;
   if (
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
-      !boardEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
+      !boardEdits.has(intent.kind) && !statusEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
       !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
       !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "slideNotes", "slideSkip", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||

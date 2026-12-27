@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/lint`, `packages/core/src/editor/find`, `packages/core/src/editor/issues.ts`, `src/components/design-check`, `src/components/statuses`, `tests/e2e/design-check`, `tests/e2e/find`
 **Related:** LLP 0301, LLP 0208
-**Governs:** `engine/session.mjs`, `engine/worker.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`
+**Governs:** `engine/session.mjs`, `engine/statuses.mjs`, `engine/worker.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/statuses.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`
 
 ## Properties
 
@@ -26,8 +26,14 @@
    refusal and `unmeasured-text` guards. Find filters results by OpenPencil's
    layer types (`FIND_LAYER_KINDS`), with counts from unfiltered matches in all
    12 locales. Replace mode hides and bypasses the type filter; returning to
-   Find reapplies it. Next: statuses, followed by design checks, presets, rule
-   configuration, ignores and issue overlays.
+   Find reapplies it. Statuses use Core's `setStatus` and `setStatusWorkflow`
+   through the shared `setStatus` and `statusWorkflow` intents: the inspector
+   Status section, canvas labels with their menu, the document's states and the
+   Statuses dialog (presets, rename, color, add, delete with a destination,
+   reorder, impact and discard confirmation), each edit one undo step, saved in
+   FIG. Status presets are part of this; labels do not follow a drag until it
+   commits. Next: design checks, followed by lint presets, rule configuration,
+   ignores and issue overlays.
 2. Expose fixes through the shared command path with read-only guards. Handle recomputation after edits and deduplicate stale asynchronous results. Compare document reports with the headless linter.
 
 ## Verification
@@ -36,6 +42,6 @@
 
 ## Proof
 
-[Find and replace evidence](../evidence/0306.md) covers the shared session,
-worker and web workspace navigation, text replacement and layer-type filtering.
+[Review evidence](../evidence/0306.md) covers the shared session, worker and
+web workspace navigation, text replacement, layer-type filtering and statuses.
 The full `0306/review` property remains `unmeasured`.

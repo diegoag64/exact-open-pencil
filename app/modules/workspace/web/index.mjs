@@ -10,6 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
+import { Statuses } from "./statuses.mjs";
 import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
@@ -1421,6 +1422,8 @@ class Workspace {
             <button type="button"></button>
           </div></div>
           <div class="mode-tools" role="group" hidden></div>
+          <dialog class="statuses-dialog" aria-labelledby="statuses-heading"></dialog>
+          <div class="status-menu" role="menu" popover="auto"></div>
           <dialog class="spec-source" aria-labelledby="spec-source-title">
             <form>
               <h2 id="spec-source-title"></h2>
@@ -1593,6 +1596,7 @@ class Workspace {
           <div class="fields variable-values" hidden></div>
           <select class="variable-formula-menu" hidden></select>
           <div class="shared-styles" hidden></div>
+          <div class="statuses" hidden></div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
             <button type="button" data-property="remove-text-link" hidden>
@@ -1739,6 +1743,7 @@ class Workspace {
       try { localStorage.setItem(gamutKey, "true"); } catch {}
       this.activeCanvas().focus();
     };
+    this.statuses = new Statuses(this);
     this.fonts = this.find(".fonts");
     this.fonts.addEventListener("focusout", event => {
       const dialog = event.relatedTarget?.closest("dialog[open]");
@@ -3138,7 +3143,7 @@ class Workspace {
     this.drops = [];
     const hasFiles = event => event.dataTransfer?.types.includes("Files");
     this.bindRoomControls();
-    const modal = () => this.find(".spec-source").open || document.querySelector("dialog[open]");
+    const modal = () => this.find(".spec-source").open || this.find(".statuses-dialog").open || document.querySelector("dialog[open]");
     this.transferBinding = bindWebWorkspace({
       target: window,
       getActiveState: (event, action) => {
@@ -4985,6 +4990,7 @@ class Workspace {
   publishLanguage(code) {
     this.language = code;
     this.labelFind();
+    if (this.state) this.statuses.inspect();
     this.syncModeTools();
     this.syncMotionControl();
     this.syncPresentationControl();
@@ -6162,6 +6168,7 @@ class Workspace {
       if (this.drawTool || this.drag?.canvasSpacing || this.canvasSpacingEditor) this.cancelMove();
       this.find(".spec-source").close();
       for (const popup of this.host.shadowRoot.querySelectorAll(".room-panel:popover-open")) popup.hidePopover();
+      this.statuses.close();
       this.endMotionScrub(false);
       this.endPresentation(false);
       this.clearTextSelection(false);
@@ -8307,6 +8314,7 @@ class Workspace {
   }
   inspect() {
     this.syncSlideNotesEditor();
+    this.statuses.inspect();
     this.inspectExport();
     this.inspectLink();
     this.iconButton.disabled = !this.state || this.state.tour || this.busy;
@@ -8564,7 +8572,8 @@ class Workspace {
         return { element: pair, width, height };
       };
       this.find("main").replaceChildren(this.find(".notices"), build(this.state.layout, []).element,
-        this.find(".mode-tools"), this.find(".spec-source"));
+        this.find(".mode-tools"), this.find(".spec-source"),
+        this.find(".statuses-dialog"), this.find(".status-menu"));
       this.labelPanes();
     }
     this.panes.slice(0, count).forEach(({ section, activate }, index) => {
@@ -9361,6 +9370,7 @@ class Workspace {
       }
       pane.map.hidden = true;
       resetMinimap(pane);
+      this.statuses.place(pane, [], 0, 0, 1);
       delete canvas.dataset.guideAxis;
       drawGuides(canvas.previousElementSibling, height, displayScale, left, top, []);
       canvas.nextElementSibling.style.display = "none";
@@ -9382,6 +9392,8 @@ class Workspace {
         { panX: preview?.left ?? left, panY: preview?.top ?? top, zoom: displayScale },
         width, height, color, wide, page.page, () => this.paintPane(pane, index));
     }
+    this.statuses.place(pane, this.state.tour || sample ? [] : page.statusLabels ?? [],
+      preview?.left ?? left, preview?.top ?? top, displayScale);
     const guidesHidden = this.state.tour || this.tabs.get(this.active)?.hideGuides;
     if (guidesHidden || index !== (this.state.activePane ?? 0)) delete canvas.dataset.guideAxis;
     const guideLabels = drawGuides(canvas.previousElementSibling, height, displayScale, preview?.left ?? left, preview?.top ?? top,

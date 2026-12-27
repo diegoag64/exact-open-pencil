@@ -732,6 +732,7 @@ if __name__ == "__main__":
     mode.add_argument("--motion-negative-control", action="store_true", help="run the frozen-clock motion control")
     mode.add_argument("--help-menu", action="store_true", help="run only Help and menu keyboard tests on Chromium and WebKit")
     mode.add_argument("--find", action="store_true", help="check workspace Find on Chromium and WebKit")
+    mode.add_argument("--statuses", action="store_true", help="check layer statuses on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
@@ -781,6 +782,17 @@ if __name__ == "__main__":
               agents_refresh_control=options.agents_negative_control)
         if out:
             print(dist)
+        elif options.statuses:
+            capture = work / "statuses"
+            capture.mkdir()
+            subprocess.run([bun, "-e", (ROOT / "tools/file/statuses-fixture.mjs").read_text(),
+                            str(capture / "statuses.fig")], cwd=SOURCE, check=True)
+            subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture, "--statuses"],
+                           check=True)
+            if "PENCIL_STATUSES_PNG" in os.environ:
+                shutil.copyfile(capture / "chromium-statuses.png", os.environ["PENCIL_STATUSES_PNG"])
+            if "PENCIL_STATUSES_DIALOG_PNG" in os.environ:
+                shutil.copyfile(capture / "chromium-statuses-dialog.png", os.environ["PENCIL_STATUSES_DIALOG_PNG"])
         elif options.find:
             capture = work / "find"
             capture.mkdir()

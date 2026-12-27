@@ -359,6 +359,40 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-formula-menu {display:block;margin-top:8px;text-overflow:ellipsis}
 .variable-values textarea {display:block;width:100%;margin-top:4px;resize:vertical;font:inherit;color:var(--surface);background:var(--field);border:0;border-radius:6px;padding:8px}
 .variable-values input[type=checkbox] {width:auto}
+.statuses {margin-block:12px}
+.statuses small {display:block;margin-top:4px;color:var(--muted)}
+.status-heading {display:flex;align-items:center;gap:4px;margin:12px 0 9px}
+.status-heading h3 {flex:1;margin:0}
+.status-choice {display:flex;align-items:center;gap:6px}
+.status-states {list-style:none;margin:0;padding:0}
+.status-states li {display:flex;align-items:center;gap:6px;padding-block:2px}
+.status-dot {display:inline-block;flex:none;width:10px;height:10px;border-radius:50%}
+.status-labels {position:absolute;overflow:hidden;pointer-events:none}
+.status-label {
+  position:absolute;transform:translateY(calc(-100% - 3px));display:flex;align-items:center;gap:4px;
+  padding:1px 6px;font-size:11px;white-space:nowrap;pointer-events:auto;border:1px solid var(--border);border-radius:8px
+}
+.status-label span {overflow:hidden;text-overflow:ellipsis}
+.status-menu {position:fixed;box-sizing:border-box;max-height:calc(100dvh - 8px);overflow:auto;inset:auto;margin:0;padding:4px;min-width:180px;max-width:90vw;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 24px #18244126}
+.status-menu button {display:flex;align-items:center;gap:6px;width:100%;background:var(--panel);color:var(--surface);text-align:start}
+.status-menu button:disabled {color:var(--muted)}
+.status-menu button:is(:focus,:hover) {background:var(--selected)}
+.status-menu [aria-checked=true]::after {content:"✓";margin-inline-start:auto}
+.statuses-dialog {
+  width:min(30rem,calc(100% - 24px));max-height:calc(100% - 24px);padding:16px;color:var(--surface);
+  background:var(--panel);border:1px solid var(--border);border-radius:12px
+}
+.statuses-dialog h2 {font-size:1rem;margin:0 0 8px}
+.statuses-dialog h3 {font-size:.875rem;margin:8px 0 4px}
+.statuses-dialog ul {list-style:none;margin:8px 0;padding:0}
+.status-row, .status-new {display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:4px}
+.status-row input:not([type=color]), .status-new input {flex:1;width:auto;margin:0}
+.status-row input[type=color] {width:32px;height:32px;margin:0;padding:4px}
+.status-row small {flex-basis:100%;color:var(--muted)}
+.status-removed {margin-block:8px}
+.status-removed label {display:block;margin-block:4px}
+.statuses-dialog [role=alert] {color:var(--error)}
+.status-actions {display:flex;justify-content:flex-end;gap:4px;margin-top:12px}
 .shared-styles {margin-block:12px}
 .shared-styles > div {margin-block:8px}
 .shared-styles select {display:block;margin-top:4px;text-overflow:ellipsis}

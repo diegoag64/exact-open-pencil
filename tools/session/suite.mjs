@@ -315,6 +315,97 @@ test("Find text replacement shares history, matches Core and refuses read-only e
   replayed.session.close();
 });
 
+test("statuses follow Core's placement, workflow moves, access and history", () => {
+  const graph = new SceneGraph();
+  const [first] = graph.getPages();
+  const second = graph.createNode("CANVAS", graph.rootId, { name: "Second" });
+  const box = { x: 0, y: 0, width: 100, height: 80 };
+  const frame = graph.createNode("FRAME", first.id, { ...box, name: "Frame" });
+  const nested = graph.createNode("FRAME", frame.id, { ...box, name: "Nested" });
+  const rect = graph.createNode("RECTANGLE", first.id, { ...box, name: "Rect" });
+  const section = graph.createNode("SECTION", first.id, { ...box, x: 200, name: "Outer" });
+  const inner = graph.createNode("FRAME", section.id, { ...box, name: "Inner" });
+  const away = graph.createNode("FRAME", second.id, { ...box, name: "Away" });
+  const session = bindDocument("statuses", graph);
+  const writer = session.attach("writer");
+  const reader = session.attach("reader", "read");
+  const mover = session.attach("mover", "move");
+  const shown = () => writer.snapshot().statusLabels.map(({ id, state }) => [id, state]);
+  equal(writer.snapshot().statusWorkflow.states.map(state => state.id), ["ready-for-dev", "completed"]);
+
+  send(writer, { kind: "select", ids: [frame.id, rect.id] });
+  equal(writer.snapshot().statusSelection, { targets: [frame.id], eligible: [frame.id], state: "", mixed: false, hidden: null });
+  const set = { kind: "setStatus", ids: [frame.id, rect.id, nested.id], state: "ready-for-dev" };
+  reject(reader, set, "forbidden");
+  reject(mover, set, "forbidden");
+  reject(writer, { ...set, state: "unknown" }, "invalid");
+  reject(writer, { ...set, ids: [] }, "invalid");
+  reject(writer, { ...set, ids: [frame.id, frame.id] }, "invalid");
+  reject(writer, { ...set, ids: [away.id] }, "unknown-layer");
+  const stale = writer.request(set);
+  send(writer, set);
+  equal(writer.apply({ ...stale, requestId: "stale" }).reason, "stale");
+  equal([graph.getNode(frame.id).status, graph.getNode(rect.id).status, graph.getNode(nested.id).status],
+    ["ready-for-dev", null, null]);
+  equal(shown(), [[frame.id, "ready-for-dev"]]);
+  equal(writer.snapshot().undo, "Set status");
+  const revision = writer.snapshot().revision;
+  send(writer, set);
+  equal(writer.snapshot().revision, revision);
+
+  // A section with a status hides the ones inside it without losing them.
+  send(writer, { kind: "setStatus", ids: [inner.id], state: "completed" });
+  send(writer, { kind: "setStatus", ids: [section.id], state: "ready-for-dev" });
+  send(writer, { kind: "select", ids: [inner.id] });
+  equal(writer.snapshot().statusSelection.hidden, { state: "Completed", inside: "Outer" });
+  equal(shown(), [[frame.id, "ready-for-dev"], [section.id, "ready-for-dev"]]);
+  send(writer, { kind: "setStatus", ids: [section.id], state: null });
+  equal(shown(), [[frame.id, "ready-for-dev"], [inner.id, "completed"]]);
+  send(writer, { kind: "page", id: second.id });
+  send(writer, { kind: "setStatus", ids: [away.id], state: "completed" });
+  send(writer, { kind: "page", id: first.id });
+
+  const color = { r: 0, g: 0, b: 1, a: 1 };
+  const next = { states: [{ id: "completed", name: "Done", color }, { id: "s_new", name: "  Blocked ", color }] };
+  const edit = { kind: "statusWorkflow", workflow: next, moves: { "ready-for-dev": "s_new" } };
+  reject(reader, edit, "forbidden");
+  reject(mover, edit, "forbidden");
+  reject(writer, { ...edit, moves: {} }, "invalid");
+  reject(writer, { ...edit, moves: { completed: null } }, "invalid");
+  reject(writer, { ...edit, moves: { "ready-for-dev": "gone" } }, "invalid");
+  reject(writer, { ...edit, workflow: { states: [] } }, "invalid");
+  reject(writer, { ...edit, workflow: { states: [next.states[0], next.states[0]] } }, "invalid");
+  equal(writer.statusReview(next, edit.moves).impact, [
+    { from: "Ready for dev", to: "Blocked", count: 1 },
+    { from: "Completed", to: "Done", count: 2 },
+  ]);
+  equal(writer.statusReview(next, {}).usage, { "ready-for-dev": 1, completed: 2 });
+  send(writer, edit);
+  equal(writer.snapshot().statusWorkflow.states.map(state => state.name), ["Done", "Blocked"]);
+  equal([graph.getNode(frame.id).status, graph.getNode(inner.id).status, graph.getNode(away.id).status],
+    ["s_new", "completed", "completed"]);
+  equal(writer.snapshot().undo, "Edit statuses");
+  send(writer, { kind: "undo" });
+  equal(writer.snapshot().statusWorkflow.states.map(state => state.id), ["ready-for-dev", "completed"]);
+  equal(graph.getNode(frame.id).status, "ready-for-dev");
+  send(writer, { kind: "redo" });
+  equal(graph.getNode(frame.id).status, "s_new");
+  const applied = writer.snapshot().revision;
+  send(writer, { ...edit, moves: {}, workflow: writer.snapshot().statusWorkflow });
+  equal(writer.snapshot().revision, applied);
+  session.close();
+
+  // Journal replay remaps the layers a status was set on.
+  const original = openDocument("status-replay", ids(7200));
+  const author = original.attach("v");
+  const made = send(author, { kind: "create", shape: "FRAME", name: "F", x: 0, y: 0, width: 80, height: 60 }).created;
+  send(author, { kind: "setStatus", ids: [made], state: "completed" });
+  const replayed = replay("status-replay-copy", original.log(), ids(8200));
+  equal(replayed.session.attach("check", "read").snapshot().statusLabels.map(({ state }) => state), ["completed"]);
+  original.close();
+  replayed.session.close();
+});
+
 test("export settings follow the active target and replay as one undoable edit", () => {
   const session = openDocument("exports", ids());
   const view = session.attach("canvas");
@@ -4899,7 +4990,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 129 : 128;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 130 : 129;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -4910,7 +5001,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 182 : 165;
+const expected = typeof WorkerGlobalScope === "undefined" ? 183 : 166;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
