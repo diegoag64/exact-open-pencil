@@ -19261,12 +19261,16 @@ function labelTransfer(canvas, type, value = "") {
 
 
 async function labelClipboard(browser, engine) {
-  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+  const pasted = "A\u0301 😀\nNext";
+  const selectLabel = async canvas => {
     const position = await canvas.evaluate(c => {
       const { e, f } = c.getContext("2d").getTransform();
       return { x: e + 100, y: f + 170 };
     });
     await canvas.click({ position });
+  };
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    await selectLabel(canvas);
     const wait = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"][data-selection]:not([data-selection=""])`).waitFor();
     await wait(0);
     const clipboard = (type, value) => labelTransfer(canvas, type, value);
@@ -19279,8 +19283,6 @@ async function labelClipboard(browser, engine) {
       return ctx.getImageData(e + 63, f + 94, 54, 150).data.reduce((hash, byte) => Math.imul(hash ^ byte, 16777619), 0);
     });
     const originalImage = await pixels();
-    const pasted = "A\u0301 😀\nNext";
-    assert.equal(await clipboard("paste", pasted), null);
     await canvas.press("Enter");
     await wait(0);
     assert.equal(await clipboard("paste"), null);
@@ -19290,7 +19292,6 @@ async function labelClipboard(browser, engine) {
     const pastedImage = await pixels();
     assert.notEqual(pastedImage, originalImage);
     await canvas.screenshot({ path: capture + "/" + engine + "-pasted.png" });
-    assert.equal(await clipboard("cut"), null);
     await canvas.press("Enter");
     await wait(1);
     assert.equal(await clipboard("cut"), pasted);
@@ -19307,6 +19308,28 @@ async function labelClipboard(browser, engine) {
       await tab.locator(`[data-dirty="${revision !== 4}"]`).waitFor();
     }
     console.log(engine, "plain text paste, cut and history");
+  });
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    await selectLabel(canvas);
+    const settled = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"][data-selection]:not([data-selection=""])`);
+    const layers = () => tab.workers()[0].evaluate(() => {
+      const g = self.viewportTestGraph();
+      return g.getChildren(g.getPages()[0].id).map(({ id, type, text }) => ({ id, type, text }));
+    });
+    await settled(0).waitFor();
+    assert(await canvas.evaluate(c => c.getRootNode().activeElement === c));
+    const before = await layers();
+    const labelId = await settled(0).getAttribute("data-selection");
+    assert.equal(before.find(layer => layer.id === labelId)?.text, "Turn 0");
+
+    assert.equal(await labelTransfer(canvas, "paste", pasted), pasted);
+    await settled(1).waitFor();
+    const after = await layers();
+    assert.equal(after.find(layer => layer.id === labelId)?.text, "Turn 0");
+    const inserted = after.filter(layer => !before.some(original => original.id === layer.id));
+    assert.equal(after.length, before.length + 1);
+    assert.deepEqual(inserted, [{ id: await settled(1).getAttribute("data-selection"), type: "TEXT", text: pasted }]);
+    console.log(engine, "canvas paste adds a text layer without editing the label");
   });
 }
 
@@ -29106,6 +29129,7 @@ const commandHints = [
   ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["OpenPencil documentation"],
   ["Keyboard shortcuts"], ["What’s new"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"], ["Report a problem…"],
   ["Support OpenPencil…"],
+  ["Union selection", ""], ["Subtract selection", ""], ["Intersect selection", ""], ["Exclude selection", ""],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -29165,7 +29189,7 @@ async function checkRanking(tab, engine) {
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
     ["new", [0, 1, 30]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
-    ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 15]],
+    ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 36, 37, 38, 39, 15]],
     ["o", [2, 3, 5, 9, 10, 35, 33, 29, 30, 32, 28, 34]], ["donate", [35]], ["save as", [4]],
     ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
