@@ -1886,11 +1886,13 @@ async function helpMenu(browser, engine) {
       const links = locale === "en" ? [
         ["help-docs", "OpenPencil documentation", "manual", "https://openpencil.dev/getting-started"],
         ["help-community", "Community on Discord", "chat", "https://discord.gg/4wXc9fuZfm"],
-        ["help-github", "OpenPencil on GitHub", "repository", "https://github.com/open-pencil/open-pencil"]
+        ["help-github", "OpenPencil on GitHub", "repository", "https://github.com/open-pencil/open-pencil"],
+        ["support-openpencil", "Support OpenPencil…", "donate", "https://ko-fi.com/dannote"]
       ] : [
         ["help-docs", "وثائق OpenPencil", "manual", "https://openpencil.dev/getting-started"],
         ["help-community", "المجتمع على Discord", "chat", "https://discord.gg/4wXc9fuZfm"],
-        ["help-github", "OpenPencil على GitHub", "repository", "https://github.com/open-pencil/open-pencil"]
+        ["help-github", "OpenPencil على GitHub", "repository", "https://github.com/open-pencil/open-pencil"],
+        ["support-openpencil", "ادعم OpenPencil…", "donate", "https://ko-fi.com/dannote"]
       ];
       const follow = async (url, activate) => {
         const [popup] = await Promise.all([tab.context().waitForEvent("page"), activate()]);
@@ -1915,8 +1917,8 @@ async function helpMenu(browser, engine) {
       assert.equal(await report.innerText(), locale === "en" ? "Report a problem…" : "الإبلاغ عن مشكلة…");
       assert.deepEqual(await byId("help-actions").locator("[data-testid]").evaluateAll(nodes =>
         nodes.map(node => node.dataset.testid).filter(id =>
-          (id.startsWith("help-") && id !== "help-scroll") || id === "open-tour" || id === "report-problem")),
-      ["help-docs", "help-shortcuts", "help-whats-new", "open-tour", "report-problem", "help-community", "help-github"]);
+          (id.startsWith("help-") && id !== "help-scroll") || ["open-tour", "report-problem", "support-openpencil"].includes(id))),
+      ["help-docs", "help-shortcuts", "help-whats-new", "open-tour", "report-problem", "help-community", "help-github", "support-openpencil"]);
       await tab.screenshot({ path: capture + "/" + engine + "-help-links-" + locale + ".png" });
       await tab.keyboard.press("ArrowDown");
       await tab.keyboard.press("ArrowDown");
@@ -1957,14 +1959,31 @@ async function helpMenu(browser, engine) {
       await focused("help-menu");
       await tab.keyboard.press("Escape");
       for (const [id, label, keyword, url] of links) {
-        await opener.click();
+        const support = id === "support-openpencil";
+        if (support) await opener.press("Enter");
+        else await opener.click();
         assert.equal(await byId(id).innerText(), label);
-        await follow(url, () => byId(id).click());
+        if (support) {
+          await focused("help-docs");
+          await tab.keyboard.press("ArrowUp");
+          await focused(id);
+          await tab.screenshot({ path: capture + "/" + engine + "-support-openpencil-menu-" + locale + ".png" });
+          const destination = await follow(target => target.protocol === "https:", () => tab.keyboard.press("Enter"));
+          assert.equal(destination.href, url);
+        } else {
+          await follow(url, () => byId(id).click());
+        }
         await focused("help-menu");
         assert.equal(await byId("help-actions").isVisible(), false);
         await tab.keyboard.press("Control+k");
-        await byId("command-search").fill(keyword);
-        await follow(url, () => byId("palette-" + id).click());
+        await search.fill(keyword);
+        if (support) {
+          await byId("palette-" + id).waitFor();
+          await tab.screenshot({ path: capture + "/" + engine + "-support-openpencil-palette-" + locale + ".png" });
+          await follow(url, () => search.press("Enter"));
+        } else {
+          await follow(url, () => byId("palette-" + id).click());
+        }
         await byId("palette").waitFor({ state: "hidden" });
         await focused("help-menu");
       }
@@ -27697,6 +27716,7 @@ const commandHints = [
   ["Toggle UI", "Cmd + Backslash"], ["Rulers", "Shift + R"], ["Layout guides", "Shift + G"],
   ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["OpenPencil documentation"],
   ["Keyboard shortcuts"], ["What’s new"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"], ["Report a problem…"],
+  ["Support OpenPencil…"],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -27757,7 +27777,8 @@ async function checkRanking(tab, engine) {
   for (const [query, indices] of [
     ["new", [0, 1, 30]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
     ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 15]],
-    ["o", [2, 3, 5, 9, 10, 16, 33, 29, 30, 32, 28, 34]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["o", [2, 3, 5, 9, 10, 35, 33, 29, 30, 32, 28, 34]], ["donate", [35]], ["save as", [4]],
+    ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
