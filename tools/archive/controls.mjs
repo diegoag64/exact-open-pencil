@@ -425,3 +425,55 @@ for (const late of [true, false]) {
   }
   console.log("Passed unknown fields on layers edited after a late page load");
 }
+
+{
+  // A redone move carries its edited-field marks, so a save writes the position the canvas shows.
+  const source = new SceneGraph(), page = source.getPages()[0].id;
+  const box = { width: 40, height: 24 };
+  const ids = [
+    source.createNode("RECTANGLE", page, { ...box, name: "Box", x: 10, y: 10 }),
+    source.createNode("TEXT", page, { ...box, name: "Label", text: "Hi", textAutoResize: "NONE", x: 100, y: 10 }),
+  ].map(node => node.id);
+  const data = (await figFormat.writeDocument(source)).data;
+  const fade = id => ({ kind: "opacity", id, value: 0.5, gesture: "picker" });
+  const move = (id, step) => ({ kind: "move", id, x: 200 + step, y: 150 + step });
+  const both = step => ({ kind: "batch", items: ids.map(id => move(id, step)) });
+  const resize = { kind: "formatText", id: ids[1], toggle: "fontSize", layer: true, start: 0, end: 0, input: 24 };
+  const orders = {
+    "move alone": ids.map(id => move(id, 0)),
+    "fade, then moves": [...ids.map(fade), ...ids.map(id => move(id, 0))],
+    "move, fade, move": [move(ids[0], 0), fade(ids[0]), move(ids[0], 7), move(ids[1], 0), fade(ids[1]), move(ids[1], 7)],
+    "fades, then two layers together": [...ids.map(fade), both(0)],
+    "font size, then a move": [resize, move(ids[1], 0)],
+  };
+  const state = archive => ids.map(id => {
+    const { x, y, opacity } = archive.graph.getNode(id);
+    return [x, y, Math.round(opacity * 100)];
+  });
+  for (const [order, steps] of Object.entries(orders)) for (const early of [false, true]) {
+    const opened = await openArchive(data);
+    const doc = bindDocument(order, opened.graph);
+    const view = doc.attach("writer");
+    const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined, order);
+    const reopened = async () => {
+      const copy = await openArchive((await opened.save()).data);
+      const values = state(copy);
+      copy.close();
+      return values;
+    };
+    const first = state(opened);
+    steps.forEach(send);
+    const edited = state(opened);
+    if (early) assert.deepEqual(await reopened(), edited, order);
+    for (const round of [1, 2]) {
+      steps.forEach(() => send({ kind: "undo" }));
+      assert.deepEqual(await reopened(), first, `${order}: undone, round ${round}`);
+      steps.forEach(() => send({ kind: "redo" }));
+      assert.deepEqual(state(opened), edited, order);
+      assert.deepEqual(await reopened(), edited, `${order}: redone, round ${round}${early ? ", saved before Undo" : ""}`);
+    }
+    doc.close();
+    opened.close();
+  }
+  console.log("Passed redone moves, text and opacity in saved FIGs");
+}
