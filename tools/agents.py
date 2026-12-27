@@ -1,4 +1,4 @@
-"""Check agent settings, process lifecycle and scoped edit replay in a disposable checkout."""
+"""Check agent settings, process lifecycle, scoped edit replay and host wiring in a disposable checkout."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,6 +13,7 @@ controls = (
     "--negative-control", "--negative-control-process", "--negative-control-workspace",
     "--negative-control-subagents", "--negative-control-reconnect",
     "--negative-control-replay-scope", "--negative-control-replay-redact",
+    "--negative-control-host",
 )
 if args and (len(args) != 1 or args[0] not in controls):
     sys.exit("usage: tools/agents.py [" + " | ".join(controls) + "]")
@@ -65,8 +66,14 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         )
         assert code.count(invariant) == 1, "negative control no longer matches the replay invariant"
         module.write_text(code.replace(invariant, replacement))
+    if args == ["--negative-control-host"]:
+        module = work / "engine/agent-host.mjs"
+        code = module.read_text()
+        gate = "apply: message => ready() ? view.apply(message) : { reason: \"busy\" },"
+        assert code.count(gate) == 1, "negative control no longer matches the save gate"
+        module.write_text(code.replace(gate, "apply: message => view.apply(message),"))
     bun = pinned_bun()
-    for suite in ("suite.mjs", "process-suite.mjs", "replay-suite.mjs"):
+    for suite in ("suite.mjs", "process-suite.mjs", "replay-suite.mjs", "host-suite.mjs"):
         result = subprocess.run(
             [bun, "tools/agents/" + suite, str(SOURCE.resolve())], cwd=work, timeout=120
         )

@@ -670,11 +670,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private enum InspectorEdit {
     case vectorRadius(index: Int, radius: Double)
-    case positionSelection(axis: String, value: Double)
+    case positionSelection(ids: [String], axis: String, value: Double)
     case link(String)
     case typography(String, TypographyValue)
   }
-  private var inspectorEdits = [InspectorEdit]()
+  private var inspectorEdits = [(String?, InspectorEdit)]()
   private var pendingLink: String?
   private var invalidLinkDraft: String?
   // The field takes focus immediately, even before the queued caret
@@ -981,6 +981,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         let angle = atan2(dy, dx) * 180 / .pi
         return ShapeGeometry(box: CGRect(x: x, y: y, width: hypot(dx, dy), height: 0),
                              rotation: constrain && shape == .line ? floor(angle / 45 + 0.5) * 45 : angle)
+      }
+      if shape == .sticky {
+        let size = max(abs(dx), abs(dy))
+        return ShapeGeometry(box: CGRect(x: dx < 0 ? x - size : x, y: dy < 0 ? y - size : y,
+                                         width: size, height: size))
       }
       if constrain {
         let size = max(abs(dx), abs(dy))
@@ -5539,10 +5544,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return update.typingRecorded
   }
 
-  private func apply(_ intent: [String: Any]) {
+  private func apply(_ intent: [String: Any], startTyping: Bool = false) {
     guard state != nil else { return }
     let visibility = guideVisibility
-    run { [self] in
+    let onSuccess: (() -> Void)? = startTyping ? { [weak self] in
+      guard let self, !self.closed, let id = self.state?.labelTarget, let engine = self.engine else { return }
+      self.requestLabelSelection(id, engine: engine)
+    } : nil
+    run(onSuccess: onSuccess) { [self] in
       if let kind = intent["kind"] as? String, ["addPageGuide", "addFrameGuide"].contains(kind),
          state?.selection.isEmpty == false {
         try await submit(["kind": "select", "ids": [String]()])
@@ -5977,26 +5986,27 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   // A Tab can submit both a position and a link before the first edit
   // returns. Keep their Undo order, then run the command that ended editing.
-  private func queueInspector(_ edit: InspectorEdit, id: String?) {
-    inspectorEdits.append(edit)
+  private func queueInspector(_ edit: InspectorEdit, id: String? = nil) {
+    inspectorEdits.append((id, edit))
     guard !editingInspector else { return }
-    let ids = state?.selection ?? []
     editingInspector = true
     run { [self] in
-      while !closed, state?.selection == ids, !inspectorEdits.isEmpty {
-        switch inspectorEdits.removeFirst() {
+      while !closed, !inspectorEdits.isEmpty {
+        let (id, edit) = inspectorEdits.removeFirst()
+        switch edit {
         case .vectorRadius(let index, let radius):
           guard let id, state?.selected?.id == id else { continue }
           try await submit(["kind": "vector", "op": "setVertexCornerRadius", "id": id,
                             "vertexIndex": index, "radius": radius])
-        case .positionSelection(let axis, let value):
+        case .positionSelection(let ids, let axis, let value):
+          guard state?.selection == ids else { continue }
           try await submit(["kind": "positionSelection", "ids": ids, "axis": axis, "value": value])
         case .typography(let toggle, let value):
-          guard let id, state?.selected?.id == id else { continue }
+          guard let id, state?.textTarget == id else { continue }
           try await submit(["kind": "formatText", "id": id, "toggle": toggle, "layer": true,
                             "start": 0, "end": 0, "input": value.input])
         case .link(let input):
-          guard let id, state?.selected?.id == id else { continue }
+          guard let id, state?.textTarget == id else { continue }
           try await submit(["kind": "formatText", "id": id, "toggle": "link", "start": 0, "end": 0, "input": input])
           // Return can leave the shared field editor active. Normalize
           // its text only if the user has not started the next draft.
@@ -6020,7 +6030,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let axis = field === xField ? "x" : "y"
     guard let row = state?.selected, row.id == rangeLengthBlurTarget else {
       if !busy || editingInspector {
-        queueInspector(.positionSelection(axis: axis, value: number), id: state?.selected?.id)
+        queueInspector(.positionSelection(ids: state?.selection ?? [], axis: axis, value: number))
       }
       return
     }
@@ -6055,18 +6065,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
     let letter = typesOther(event, comma: false)
-      ? [1: "s", 2: "d", 3: "f", 7: "x", 15: "r", 17: "t", 31: "o", 35: "p", 37: "l"][Int(event.keyCode)]
+      ? [1: "s", 2: "d", 3: "f", 7: "x", 9: "v", 15: "r", 17: "t", 31: "o", 35: "p", 37: "l"][Int(event.keyCode)]
       : key?.lowercased()
     let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line, "f": .frame]
     let shortcut = letter.map { (flags == [.shift] ? "Shift+" : "") + $0.uppercased() }
-    let modeTool = shortcut.flatMap { state.toolProfile?.toolKeys[$0] }.flatMap(DrawShape.init(rawValue:))
+    let modeKey = shortcut.flatMap { state.toolProfile?.toolKeys[$0] }
+    let modeTool = modeKey.flatMap(DrawShape.init(rawValue:))
     var shape: DrawShape?
     if flags.isEmpty || flags == [.shift] {
       if state.boardMode || modeTool == .spec { shape = modeTool }
       else if flags == [.shift] { shape = letter == "s" ? .section : nil }
       else { shape = letter.flatMap { shapes[$0] } }
     }
-    if !state.boardMode, (flags.isEmpty || flags == [.shift]), letter == "p" {
+    if state.boardMode, flags.isEmpty, modeKey == "SELECT" {
+      if !event.isARepeat && drawTool != nil { cancelOperation(nil) }
+    } else if !state.boardMode, (flags.isEmpty || flags == [.shift]), letter == "p" {
       if !event.isARepeat { armVector(flags == [.shift] ? .pencil : .pen) }
     } else if let shape {
       if !event.isARepeat { armShape(shape) }
@@ -7406,7 +7419,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func placeLabelCaret(_ event: NSEvent, preview: LabelPreview?) -> Bool {
     guard canReplaceText, !hand, zoomKey == nil, panDrag == nil, resizing == nil,
           !sendingWheel || resumeWheelLabel != nil || afterEdit == nil,
-          let state, let id = destinationLabel ?? state.labelTarget, let row = state.rows.layer(id),
+          let state, let id = destinationLabel ?? state.labelTarget,
+          let row = state.rows.layer(id) ?? (state.textTarget == id ? state.selected : nil),
           let engine else { return false }
     let index = state.activePane ?? 0
     let surfaces = panes.isEmpty ? [singlePane] : panes
@@ -7615,18 +7629,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard !busy, start == nil, pane.scale >= minZoom,
             window?.makeFirstResponder(self) == true, let shape = drawTool, !busy else { return }
       selectedGuide = nil
-      if shape == .sticky || shape == .spec {
-        var point = pane.unproject(p)
-        if shape == .sticky {
-          // A click puts the note's corner there; stickyCreate takes its centre.
-          let step = snapToPixels ? state.toolProfile?.snapGrid ?? 1 : nil
-          if let step {
-            point = CGPoint(x: floor(point.x / step + 0.5) * step, y: floor(point.y / step + 0.5) * step)
-          }
-          point = CGPoint(x: point.x + 120, y: point.y + 120)
-        }
+      if shape == .spec {
+        let point = pane.unproject(p)
         cancelOperation(nil)
-        apply(["kind": shape == .sticky ? "stickyCreate" : "specCreate", "x": point.x, "y": point.y])
+        apply(["kind": "specCreate", "x": point.x, "y": point.y])
         return
       }
       if shape == .pen || shape == .pencil {
@@ -7674,7 +7680,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       start = p
       let parent = shape == .rectangle ? DrawFrame.target(in: state.drawFrames ?? [], at: pane.unproject(p)) : nil
       let snapGrid = state.boardMode
-        ? (shape == .shapeWithText ? state.toolProfile?.snapGrid : nil)
+        ? (shape == .shapeWithText || shape == .sticky ? state.toolProfile?.snapGrid : nil)
         : 1
       shapeDraft = ShapeDraft(shape: shape, tab: active, page: state.page, index: index,
                               visit: state.visit, revision: state.revision, pane: pane,
@@ -8158,14 +8164,29 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                                   constrain: event.modifierFlags.contains(.shift))
       let box = geometry.box
       let surfaces = panes.isEmpty ? [singlePane] : panes
+      let keepConnector = draw.connectorStart != nil
       cancelOperation(nil)
+      if keepConnector { drawTool = .connector }
       guard !busy, let state, active == draw.tab, state.page == draw.page, state.visit == draw.visit,
             state.revision == draw.revision, (state.activePane ?? 0) == draw.index,
             surfaces.indices.contains(draw.index), surfaces[draw.index] == draw.pane else { return }
       if let connectorStart = draw.connectorStart {
         guard box.width * draw.pane.scale >= 3 else { return }
-        apply(["kind": "connectorCreate", "start": connectorStart,
+        apply(["kind": "connectorCreate", "start": connectorStart, "clearSelection": true,
                "end": connectorEndpoint(end, pane: draw.pane, index: draw.index, state: state)])
+        return
+      }
+      if draw.shape == .sticky {
+        var origin = draw.pane.unproject(start)
+        if let step = draw.snapGrid {
+          origin = CGPoint(x: floor(origin.x / step + 0.5) * step, y: floor(origin.y / step + 0.5) * step)
+        }
+        var intent: [String: Any] = ["kind": "stickyCreate", "x": origin.x + 120, "y": origin.y + 120]
+        if box.width >= 2 {
+          intent["scale"] = box.width / 240
+          intent["position"] = ["x": box.minX, "y": box.minY]
+        }
+        apply(intent, startTyping: true)
         return
       }
       if draw.shape == .shapeWithText {
@@ -8174,7 +8195,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           intent["width"] = box.width
           intent["height"] = box.height
         }
-        apply(intent)
+        apply(intent, startTyping: true)
         return
       }
       if draw.shape == .text {

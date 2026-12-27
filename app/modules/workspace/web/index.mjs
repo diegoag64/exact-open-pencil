@@ -6076,6 +6076,7 @@ class Workspace {
       worker.onmessage = ({ data, ports }) => {
         if (data.automationConsent || data.automationConsentCancelled || data.automationChanged || data.automationClosed ||
             data.roomState || data.roomChanged || data.roomViewport || data.roomClosed) return;
+        if (data.agentState || data.agentChanged || data.agentClosed) return;
         if (data.progress) {
           if (pageSwitch && data.progress.phase === "drawing-shaders") this.host.dataset.phase = data.progress.phase;
           return;
@@ -6459,6 +6460,31 @@ class Workspace {
     tab.worker.postMessage({ automationAttach: { origin, tabId, allowedOrigins } }, [port]);
     return true;
   }
+  attachAgentPort(tabId, port) {
+    const tab = this.tabs.get(tabId);
+    if (this.closed || !tab?.worker || tab.state.tour) {
+      port.close();
+      return false;
+    }
+    if (!tab.agentListener) {
+      tab.agentListener = ({ data }) => {
+        // Automation shares the worker and disposes of it after both have closed.
+        if (data.agentClosed && !tab.automationListener) return this.disposeAutomationWorker(tab);
+        if (this.closed || this.tabs.get(tabId) !== tab) return;
+        if (data.agentState) tab.agent = data.agentState;
+        if (data.agentChanged) this.refreshAutomationTab(tabId, tab);
+      };
+      tab.worker.addEventListener("message", tab.agentListener);
+    }
+    tab.worker.postMessage({ agentAttach: true }, [port]);
+    return true;
+  }
+  agentControl(tabId, action, prompt) {
+    const tab = this.tabs.get(tabId);
+    if (this.closed || !tab?.agentListener) return false;
+    tab.worker.postMessage({ agentControl: { action, prompt } });
+    return true;
+  }
   dismissAutomationConsent() {
     this.automationConsent = null;
     this.events.emit("automationConsent", "");
@@ -6531,6 +6557,7 @@ class Workspace {
   disposeAutomationWorker(tab) {
     clearTimeout(tab.automationCloseTimer);
     tab.worker.removeEventListener("message", tab.automationListener);
+    tab.worker.removeEventListener("message", tab.agentListener);
     tab.worker.terminate();
   }
   async recoverDrafts() {
@@ -11822,10 +11849,12 @@ class Workspace {
     clearTimeout(tab.automationRefresh);
     tab.worker.transferAbort.abort();
     const closeWorker = () => {
-      if (tab.automationListener) {
+      if (tab.automationListener || tab.agentListener) {
         if (this.automationConsent?.tab === tab) this.dismissAutomationConsent();
         tab.automationCloseTimer = setTimeout(() => this.disposeAutomationWorker(tab), 250);
-        tab.worker.postMessage({ automationClose: true });
+        // The agent ends its provider request before automation reports closed.
+        if (tab.agentListener) tab.worker.postMessage({ agentClose: true });
+        if (tab.automationListener) tab.worker.postMessage({ automationClose: true });
       } else tab.worker.terminate();
     };
     if (closeRoom) {

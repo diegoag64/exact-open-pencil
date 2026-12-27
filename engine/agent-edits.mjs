@@ -1,4 +1,4 @@
-import { redactText } from "./agent-process.mjs";
+import { redactText } from "./redact.mjs";
 
 const stopped = Symbol();
 const maxText = 64 * 1024;
@@ -27,7 +27,7 @@ function sameTarget(left, right) {
     left.incarnation === right.incarnation && left.page === right.page;
 }
 
-export function createAgentEdits({ view, resolveCredential, openStream }) {
+export function createAgentEdits({ view, resolveCredential, openStream, schedule = work => work() }) {
   if (!["move", "edit"].includes(view.sync(-1).access)) throw new TypeError("Agent edit attachment required");
   let granted = true;
   let credentialRevision = 0;
@@ -56,7 +56,7 @@ export function createAgentEdits({ view, resolveCredential, openStream }) {
     turn.controller.abort();
   }
 
-  function updateCall(turn, event) {
+  async function updateCall(turn, event) {
     const { callId } = event;
     if (typeof callId !== "string" || !callId || callId.length > 256) return;
     const prior = turn.calls.get(callId);
@@ -74,6 +74,12 @@ export function createAgentEdits({ view, resolveCredential, openStream }) {
       finish(turn, "failed");
       return;
     }
+    let renderable = true;
+    if (intent && event.type === "commit" && view.checkMove && view.canMove(intent.id)) {
+      try { await view.checkMove(intent); }
+      catch { renderable = false; }
+      if (current !== turn) return;
+    }
     const call = prior ?? { requestId: crypto.randomUUID(), tool: "move" };
     turn.calls.set(callId, call);
     const state = view.sync(-1);
@@ -85,7 +91,7 @@ export function createAgentEdits({ view, resolveCredential, openStream }) {
       return;
     }
     call.signature = signature;
-    if (!intent) {
+    if (!intent || !renderable) {
       call.state = "refused";
       call.reason = "invalid";
       return;
@@ -147,8 +153,9 @@ export function createAgentEdits({ view, resolveCredential, openStream }) {
           return !reason;
         }
         const event = next.value;
-        if (event?.type === "preview" || event?.type === "commit") updateCall(turn, event);
-        else if (event?.type === "text" && typeof event.text === "string") {
+        if (event?.type === "preview" || event?.type === "commit") {
+          await schedule(() => current === turn && updateCall(turn, event));
+        } else if (event?.type === "text" && typeof event.text === "string") {
           if (turn.text.length + event.text.length > maxText) {
             diagnostics.push("text_limit");
             finish(turn, "failed");
