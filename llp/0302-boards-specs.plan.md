@@ -33,6 +33,6 @@
 
 [Step 5 evidence](../evidence/0302.md#step-5-native-macos-workspace) records the native AppKit workspace wiring and background checks.
 
-[Step 6 evidence](../evidence/0302.md#step-6-compare-r-in-design-and-board) verifies that pressing R and dragging in either mode produces the same tool, node type, board shape kind and bounds in OpenPencil and AppKit. AppKit now uses the board grid for Shape with text when pixel snapping is enabled.
+[Step 6 evidence](../evidence/0302.md#step-6-compare-r-in-design-and-board) verifies that pressing R and dragging in either mode produces the same tool, node type, board shape kind and bounds in OpenPencil and AppKit. AppKit uses the board grid for Shape with text when pixel snapping is enabled. A thin shape keeps its zero-size axis, including when Exact saves and reopens the board as JAM.
 
 `0302/boards-specs` remains `unmeasured` for the full property. The next comparison is moving a connected shape, then deleting and undoing it. Compare the connector bindings and route after each edit. Markdown editing, the generated spec tree and bounds, and FIG/JAM reopen still need a side-by-side comparison.

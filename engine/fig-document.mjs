@@ -53,7 +53,7 @@ import { setHTMLEngineLocator } from "@open-pencil/html-engine/styles";
 import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
-import { boardEdits, boardProfile } from "./boards.mjs";
+import { boardEdits, boardProfile, supportedShapeWithTextSize } from "./boards.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
   componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, switchedVariant, unchangedComponent,
@@ -371,6 +371,7 @@ function motionTarget(state) {
 
 function supportedBox(n) {
   if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
+  if (n.type === "SHAPE_WITH_TEXT") return supportedShapeWithTextSize(n.width, n.height);
   if (vectorLayer(n) || n.type === "GROUP" || n.type === "CONNECTOR") return n.width >= 0 && n.height >= 0 &&
     fitsRaster(Math.max(1, n.width), Math.max(1, n.height));
   return n.width > 0 && n.height > 0 && ((n.width <= 4096 && n.height <= 4096) ||

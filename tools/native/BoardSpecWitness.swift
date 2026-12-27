@@ -263,7 +263,19 @@ extension Board {
       try await settle()
       lists[row.id] = try await node(row)
     }
+    key(15, "r")
+    guard let thinTool = drawTool, thinTool == .shapeWithText else {
+      throw Failure("Board R must arm Shape for a thin drag")
+    }
+    try await draw(CGPoint(x: 250, y: 420), CGPoint(x: 365, y: 422))
+    let thin = try await selected("SHAPE_WITH_TEXT")
+    try await recordMode(thinTool, thin, thin: true)
+    let thinNode = try await node(thin)
     try await reopen("jam")
+    guard let reopenedThin = state?.rows.layer(thin.id) else { throw Failure("JAM lost the thin shape") }
+    let reopenedThinNode = try await node(reopenedThin)
+    try expect(reopenedThinNode == thinNode, "JAM changed the thin shape")
+    print("JAM reopen preserves thin shape bounds")
     let reopened = state?.rows.layer(connector.id)?.connector
     try expect(state?.boardMode == true && reopened?.start?.nodeId == a.id && reopened?.end?.nodeId == b.id &&
                reopened?.path == path, "JAM lost document kind, connector bindings or route")
@@ -274,11 +286,5 @@ extension Board {
     }
     try capture("0302-macos-board.png")
     print("Board R/S/X/Shift+S create board nodes; move and delete/undo restore connector routing; six typed lists and JAM reopen preserve metadata")
-    key(15, "r")
-    guard let thinTool = drawTool, thinTool == .shapeWithText else {
-      throw Failure("Board R must arm Shape for a thin drag")
-    }
-    try await draw(CGPoint(x: 250, y: 420), CGPoint(x: 365, y: 422))
-    try await recordMode(thinTool, selected("SHAPE_WITH_TEXT"), thin: true)
   }
 }
