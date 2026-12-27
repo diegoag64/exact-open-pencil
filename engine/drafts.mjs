@@ -81,13 +81,13 @@ export function documentDrafts({
       })();
       ready.catch(error => onError?.(error));
       return {
-        // The first state seen is what Open, New or recovery produced. Only later changes are edits.
         changed() {
           const next = current();
           const first = seen === undefined;
           if (next === seen) return;
           seen = next;
-          if (!first) void ready.then(async () => {
+          if (!first || state().dirty) void ready.then(async () => {
+            if (first && doc.draft !== null) return;
             controller?.notifyEdit();
             if (closed || state().dirty) return;
             // beforeunload flushes only dirty tabs, so a clean one drops its draft now,
@@ -96,7 +96,10 @@ export function documentDrafts({
             await controller.flush();
           }).catch(error => { if (!closed) onError?.(error); });
         },
-        flush: () => ready.then(() => controller?.flush()),
+        flush: () => ready.then(() => {
+          if (controller && controller.state().status !== "idle") controller.notifyEdit();
+          return controller?.flush();
+        }),
         async discard() {
           closed = true;
           pendingNames.delete(id);

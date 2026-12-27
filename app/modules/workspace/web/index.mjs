@@ -4844,6 +4844,10 @@ class Workspace {
     });
     let key;
     try {
+      if (tab.state.dirty) {
+        const draft = await tab.draft.flush();
+        if (!draft.ok) throw draft.error ?? Error("Draft was not written");
+      }
       key = await storeCopy(new File([data], name, { type: "application/octet-stream" }));
     } catch (error) {
       throw new DocumentFailure("write", error);

@@ -6,8 +6,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 
 from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, check_asset, bundle
@@ -127,6 +129,35 @@ window.exchange = async message => {
         storage = module / "ScopedFiles.swift"
         storage.write_text(storage.read_text().replace("URL.applicationSupportDirectory",
                            'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)'))
+        if scoped_files:
+            for original, replacement in (
+                ("      do { try FileManager.default.linkItem",
+                 "      try ScopedFilesRace.beforeLink()\n      do { try FileManager.default.linkItem"),
+                ('        case "replace":', '''        case "witness-edit-queued":
+          try ScopedFilesRace.mark("edit-queued")
+          data = nil
+        case "replace":'''),
+                ('          try await store.replace(grant, expected: body["expected"] as? String, bytes: bytes)',
+                 '''          try await store.replace(grant, expected: body["expected"] as? String, bytes: bytes)
+          if ScopedFilesRace.trial == "scoped-files-after-link" {
+            try await ScopedFilesRace.hold("after-link")
+          }'''),
+                ('          try await store.put(id, bytes: bytes, name: body["name"] as? String)',
+                 '''          if ScopedFilesRace.trial == "scoped-files-revision-race",
+             body["name"] != nil, !ScopedFilesRace.exists("draft-held") {
+            try await ScopedFilesRace.hold("draft-held")
+          }
+          try await store.put(id, bytes: bytes, name: body["name"] as? String)
+          if ScopedFilesRace.trial == "scoped-files-revision-race", body["name"] != nil,
+             ScopedFilesRace.exists("edit-queued"), ScopedFilesRace.exists("first-draft-written") {
+            try ScopedFilesRace.mark("second-draft-written")
+          } else if ScopedFilesRace.trial == "scoped-files-revision-race", body["name"] != nil {
+            try ScopedFilesRace.mark("first-draft-written")
+          }'''),
+            ):
+                source = storage.read_text()
+                assert source.count(original) == 1, original
+                storage.write_text(source.replace(original, replacement))
         engine = module / "Engine.swift"
         address = "URLRequest(url: url)"
         if engine.read_text().count(address) != 1:
@@ -141,6 +172,17 @@ window.exchange = async message => {
                           .replace("  func request<T: Decodable>", "  var witnessNativeReply: (@MainActor ([String: Any]) async -> Void)?\n\n  func request<T: Decodable>")
                           .replace("    return try JSONDecoder().decode(T.self, from: Data(json.utf8))",
                                    "    await witnessNativeReply?(request)\n    return try JSONDecoder().decode(T.self, from: Data(json.utf8))"))
+        if scoped_files:
+            source = engine.read_text()
+            exchange = "try { await window.loaded; return await window.exchange(message) }"
+            assert source.count(exchange) == 1
+            engine.write_text(source.replace(exchange, """try {
+        await window.loaded;
+        const reply = window.exchange(message);
+        if (message.intent?.kind === "move")
+          await window.webkit.messageHandlers.scopedFiles.postMessage({ op: "witness-edit-queued", id: "" });
+        return await reply;
+      }"""))
         provider = module / "Workspace.swift"
         provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
                             .replace("board.startRecents()", "board.startRecents(); board.testFieldTraversal()")
@@ -161,7 +203,7 @@ FOREGROUND = False
 
 def launch(product, folder, trial, script, appearance=None):
     report = folder / (trial + ".json")
-    opening = "" if trial.startswith("welcome") or trial == "scoped-files-relaunch" else "press:open;"
+    opening = "" if trial.startswith("welcome") or (trial.startswith("scoped-files-") and trial.endswith("-relaunch")) else "press:open;"
     panel = trial == "close-real-panel" or trial.startswith("commands-panel-")
     if panel and not FOREGROUND:
         raise RuntimeError("Real panels require --check-panel")
@@ -195,6 +237,65 @@ def verify_scoped_files(product, folder):
     assert "scoped-files workspace passed" in output
     assert (folder / "scoped-files-relaunch-host.png").stat().st_size > 0
     assert (folder / "scoped-files-restored.png").stat().st_size > 0
+    verify_scoped_file_races(product, folder)
+
+
+def wait_scoped_marker(process, folder, name):
+    deadline = time.monotonic() + 20
+    while not (folder / name).is_file():
+        assert process.poll() is None, f"app exited before {name}; see {folder / 'interruption.log'}"
+        assert time.monotonic() < deadline, f"timed out waiting for {name}; see {folder / 'interruption.log'}"
+        time.sleep(0.02)
+
+
+def verify_scoped_file_races(product, capture):
+    original = (SOURCE / FIXTURE).read_bytes()
+    for case, marker in (("before-link", "before-link"), ("after-link", "after-link"),
+                         ("external-race", "before-link"), ("revision-race", "draft-held")):
+        trial = "scoped-files-" + case
+        folder = capture / case
+        folder.mkdir()
+        (folder / "welcome.done").touch()
+        source = folder / "gold-preview.fig"
+        source.write_bytes(original)
+        copy = folder / "copy.fig"
+        log = folder / "interruption.log"
+        with log.open("w") as output, subprocess.Popen([
+            product / "Contents/MacOS/Pencil", "--exact-background",
+            "--exact-probe", folder / "interruption.json",
+            "--exact-script", "resize:1540:960;wait:200;press:open",
+        ], cwd=folder, stdout=output, stderr=subprocess.STDOUT,
+            env={**os.environ, "TRIAL": trial, "WITNESS": str(folder)}) as process:
+            try:
+                wait_scoped_marker(process, folder, marker)
+                if case == "external-race":
+                    assert not copy.exists(), "destination already existed at the pre-link gate"
+                    with copy.open("xb") as writer:
+                        writer.write(b"independent writer")
+                    (folder / "before-link.release").touch()
+                    wait_scoped_marker(process, folder, "conflict-held-dirty")
+                if case == "revision-race":
+                    wait_scoped_marker(process, folder, "edit-queued")
+                    (folder / "draft-held.release").touch()
+                    wait_scoped_marker(process, folder, "second-edit-dirty")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+            assert process.wait(timeout=10) == -signal.SIGKILL, trial
+        print(log.read_text(), end="", flush=True)
+        assert source.read_bytes() == original, f"{trial}: original changed"
+        partials = list(folder.glob(".pencil-*.partial"))
+        assert len(partials) == (1 if case == "before-link" else 0), (trial, partials)
+        if case in ("before-link", "revision-race"):
+            assert not copy.exists(), f"{trial}: copy unexpectedly published"
+        elif case == "after-link":
+            assert copy.read_bytes().startswith(b"PK\x03\x04"), f"{trial}: missing FIG archive"
+        else:
+            assert copy.read_bytes() == b"independent writer", f"{trial}: independent bytes changed"
+        print(trial, "SIGKILL observed; staging leftovers:", len(partials), flush=True)
+        output = launch(product, folder, trial + "-relaunch", "wait:10000", "light")
+        assert "scoped-files race relaunch passed" in output, trial
+        assert (folder / "scoped-files-restored.png").stat().st_size > 0
 
 
 def verify_palette_history(product, folder):

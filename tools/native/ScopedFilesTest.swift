@@ -76,6 +76,9 @@ import Foundation
       FileHandle.standardError.write(Data("FAIL independent bytes were replaced\n".utf8))
       exit(1)
     }
+    guard try !FileManager.default.contentsOfDirectory(atPath: root.path).contains(where: { $0.hasSuffix(".partial") }) else {
+      fatalError("refused publication left staging bytes")
+    }
     print("PASS no-clobber leaves independent bytes intact")
     try FileManager.default.removeItem(at: output)
     try await store.replace(writeGrant, expected: nil, bytes: edited)
