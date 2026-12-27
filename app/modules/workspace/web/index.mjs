@@ -3252,16 +3252,7 @@ class Workspace {
     document.addEventListener("pointerup", this.recentRelease, true);
     window.addEventListener("storage", this.refreshShelf);
     this.refreshShelf();
-    this.beforeUnload = (event) => {
-      const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
-      const label = this.textSelection;
-      if (working || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
-        event.preventDefault();
-        event.returnValue = true;
-        // Bring drafts up to date in case the person leaves anyway.
-        for (const tab of this.tabs.values()) void tab.draft?.flush().catch(() => {});
-      }
-    };
+    this.beforeUnload = this.beforeUnload.bind(this);
     window.addEventListener("beforeunload", this.beforeUnload);
     this.releaseHand = () => {
       if (this.hand && this.drag?.canvas !== this.hand) this.hand.style.cursor = "";
@@ -3369,6 +3360,17 @@ class Workspace {
       this.paint();
     });
     for (const { canvas } of this.panes) this.observer.observe(canvas);
+  }
+  beforeUnload(event) {
+    const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
+    const label = this.textSelection;
+    const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
+    if (working || notesDraft || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
+      event.preventDefault();
+      event.returnValue = true;
+      // Bring drafts up to date in case the person leaves anyway.
+      for (const tab of this.tabs.values()) void tab.draft?.flush().catch(() => {});
+    }
   }
   bindFileMenu() {
     const trigger = this.find(".mobile-file");

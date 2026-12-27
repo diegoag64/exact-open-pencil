@@ -21,6 +21,7 @@ const mutations = {
   "transition-display": ["const displayedIndex = pres?.transition?.slideIndex ?? pres?.slideIndex;",
     "const displayedIndex = pres?.slideIndex;"],
   "notes-edit": ['this.apply({ kind: "slideNotes", id, notes })', 'this.apply({ kind: "slideNotes", id, notes: "" })'],
+  "notes-reload": ["working || notesDraft ||", "working ||"],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
@@ -841,7 +842,15 @@ ws.applyOnce = async intent => {
   ws.update({ ...projection(nextSlides), revision: 7 + edits.length });
 };
 const editedNotes = "Edited cue\n第二行";
+function beforeUnloadPrevented() {
+  const event = new Event("beforeunload", { cancelable: true });
+  ws.beforeUnload(event);
+  return event.defaultPrevented;
+}
+assert.equal(beforeUnloadPrevented(), false, "saved notes do not block reload");
 field.value = editedNotes;
+assert.equal(beforeUnloadPrevented(), true, "a notes draft blocks reload even on a clean document");
+console.log("PASS reload warns only when the clean document has a speaker-notes draft");
 await Promise.all([field.onchange(), toggle.onclick()]);
 assert.deepEqual(edits, [{ kind: "slideNotes", id: "blue", notes: editedNotes }], "notes editor forwards the edited value");
 assert.equal(editor.hidden, true);
