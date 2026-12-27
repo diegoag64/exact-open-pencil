@@ -81,13 +81,13 @@ export function documentDrafts({
       })();
       ready.catch(error => onError?.(error));
       return {
-        // The first state seen is what Open, New or recovery produced. Only later changes are edits.
         changed() {
           const next = current();
           const first = seen === undefined;
           if (next === seen) return;
           seen = next;
-          if (!first) void ready.then(async () => {
+          if (!first || state().dirty) void ready.then(async () => {
+            if (first && doc.draft !== null) return;
             controller?.notifyEdit();
             if (closed || state().dirty) return;
             // beforeunload flushes only dirty tabs, so a clean one drops its draft now,
