@@ -16,14 +16,23 @@ extension Board {
 
   func testOpen() {
     let source = folder.appendingPathComponent("gold-preview.fig")
-    if trial == "scoped-files-edit" { open(source) }
     Task { @MainActor in
       do {
         try await waitForStorage()
         let original = try Data(contentsOf: source)
         let store = ScopedFileRecords.shared
         if trial == "scoped-files-edit" {
-          guard filename == "gold-preview.fig", state?.dirty == false else { throw Failure("Missing source tab") }
+          guard let token = recentFiles.first(where: { $0.path == source.path })?.token,
+                try await store.reopen(path: source.path) == nil else {
+            throw Failure("Missing legacy path-only recent")
+          }
+          reopen(token)
+          try await waitForStorage()
+          guard filename == "gold-preview.fig", state?.dirty == false,
+                try await store.reopen(path: source.path) != nil else {
+            throw Failure("Legacy recent did not reopen and acquire a bookmark")
+          }
+          print("scoped-files migrated path-only recent")
           insert()
           try await waitForStorage()
           guard let edited = state?.rows.last, state?.dirty == true else { throw Failure("Missing edit") }

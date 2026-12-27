@@ -298,10 +298,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  private func remember(_ url: URL, replacing previous: String? = nil) async {
+  private func remember(_ url: URL, replacing previous: String? = nil, refreshBookmark: Bool = false) async {
     let store = ScopedFileRecords.shared
     let path = url.standardizedFileURL.path
-    if previous != path {
+    if refreshBookmark || previous != path {
       do { try await store.remember(url) }
       catch { return }
     }
@@ -337,11 +337,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let store = ScopedFileRecords.shared
       let grant: ScopedFile
       let data: Data
+      let needsBookmark: Bool
       do {
-        guard let resolved = try await store.reopen(path: item.path), let bytes = try await store.read(resolved) else {
+        let resolved = try await store.reopen(path: item.path)
+        needsBookmark = resolved == nil
+        grant = resolved ?? ScopedFile(URL(fileURLWithPath: item.path), access: .read)
+        guard let bytes = try await store.read(grant) else {
           throw CocoaError(.fileReadNoSuchFile)
         }
-        grant = resolved
         data = bytes
       } catch {
         guard !closed else { return }
@@ -356,7 +359,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       } else {
         try await loadDocument(url, name: url.lastPathComponent, bytes: data, rememberFile: false)
       }
-      await remember(url, replacing: item.path)
+      await remember(url, replacing: item.path, refreshBookmark: needsBookmark)
     }
   }
 

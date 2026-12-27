@@ -185,8 +185,11 @@ def launch(product, folder, trial, script, appearance=None):
 
 def verify_scoped_files(product, folder):
     (folder / "welcome.done").touch()
-    shutil.copyfile(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    source = folder / "gold-preview.fig"
+    shutil.copyfile(SOURCE / FIXTURE, source)
+    (folder / "recent-paths.json").write_text(json.dumps([str(source)]))
     output = launch(product, folder, "scoped-files-edit", "wait:10000")
+    assert "scoped-files migrated path-only recent" in output
     assert "scoped-files draft ready for relaunch" in output
     output = launch(product, folder, "scoped-files-relaunch", "wait:10000", "light")
     assert "scoped-files workspace passed" in output
