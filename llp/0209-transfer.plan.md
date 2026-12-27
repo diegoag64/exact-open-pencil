@@ -115,8 +115,17 @@ the in-memory key, as Unsplash's API terms require. A refused placement, Undo,
 Redo and Pexels photos report nothing, and a failed report leaves the photo
 in place.
 
-Next open step: verify search, placement and reporting in the web picker with
-live service keys, and extend the packaged native media controls.
+[Step 15 macOS workspace crop](../evidence/0209.md#step-15): edit the
+image-space window of a selected image fill in the native Design inspector.
+Apply uses the shared FIG crop transaction without resizing the layer.
+Cancel, Escape, invalid bounds and a stale target do not commit.
+The packaged crop probe passed; it failed on the base and when Apply
+dispatch was omitted. The broader native transfer witness still fails
+at its field-focus assertion after Paste Redo on both the change and base.
+
+Next open implementation step: expose image replacement in the macOS
+Design inspector. Verify search, placement and reporting in the web picker
+when live service keys are available.
 Selecting and editing vectors inside frames, vector layers in the clipboard
 codec, the native icon picker and verification against live Figma remain open.
 For the outstanding clipboard
