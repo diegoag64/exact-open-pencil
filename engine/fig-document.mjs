@@ -797,8 +797,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       if (n.type === "SPEC") row.spec = true;
       if (n.type === "CONNECTOR") {
         row.connector = { start: n.connectorStart, end: n.connectorEnd };
-        const { line, label } = connectorSublayers(graph, n) ?? {};
-        if (label?.visible && label.text) row.connector.label = getAxisAlignedWorldBounds(label, graph);
+        const { line, labelBackground } = connectorSublayers(graph, n) ?? {};
+        if (labelBackground?.visible) row.connector.label = getAxisAlignedWorldBounds(labelBackground, graph);
         const network = line?.vectorNetwork;
         if (network) {
           const [a, c, tx, b, d, ty] = getWorldMatrix(line, graph);

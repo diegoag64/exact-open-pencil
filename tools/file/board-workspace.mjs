@@ -210,6 +210,11 @@ try {
   await canvas.click({ position: await position(labeled.connector.label) });
   await idle();
   assert.equal((await select()).id, labeled.id);
+  await press("Escape");
+  const labelEdge = { ...labeled.connector.label, y: labeled.connector.label.y + 1, height: 0 };
+  await canvas.click({ position: await position(labelEdge) });
+  await idle();
+  assert.equal((await select()).id, labeled.id);
   console.log("Connector hits follow the routed stroke and label; empty bounding-box space selects the sticky behind it");
   assert.deepEqual(errors, []);
   console.log("Board R/S/X/Shift+S draw board nodes; connector bindings survive move, delete/undo and JAM reopen; typing - Space starts a list");
