@@ -231,13 +231,13 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
-        if trial == "authoring-rectangle" {
+        if trial == "authoring-rectangle" || trial == "authoring-polygon" {
           newDesign()
           try await settle()
           insert()
           try await settle()
           guard let before = state, let first = before.rows.first, let window,
-                window.makeFirstResponder(self) else { throw Failure("Rectangle fixture") }
+                window.makeFirstResponder(self) else { throw Failure("Authoring fixture") }
           @MainActor func key(_ code: UInt16, _ text: String, _ modifiers: NSEvent.ModifierFlags = []) {
             keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
               timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
@@ -252,6 +252,43 @@ extension Board {
             if type == .leftMouseDown { mouseDown(with: event) }
             else if type == .leftMouseDragged { mouseDragged(with: event) }
             else { mouseUp(with: event) }
+          }
+          if trial == "authoring-polygon" {
+            armPolygon()
+            pointer(.leftMouseDown, 480, 320)
+            pointer(.leftMouseDragged, 400, 270)
+            try await settle()
+            guard state?.revision == before.revision else { throw Failure("Polygon draft committed") }
+            pointer(.leftMouseUp, 400, 270, .shift)
+            try await settle()
+            let square = CGRect(x: 400, y: 240, width: 80, height: 80)
+            guard let polygon = state?.selected, polygon.outline?.type == "POLYGON", polygon.name == "Polygon",
+                  state?.rows.map(\.id) == [first.id, polygon.id],
+                  state?.revision == before.revision + 1, state?.undo == "Create polygon",
+                  polygon.box == square else { throw Failure("Polygon creation") }
+            for (x, y, expected) in [(407.0, 248.0, [String]()), (440.0, 277.0, [polygon.id])] {
+              pointer(.leftMouseDown, x, y)
+              pointer(.leftMouseUp, x, y)
+              try await settle()
+              guard state?.selection == expected else { throw Failure("Polygon canvas hit") }
+            }
+            history("undo")
+            try await settle()
+            guard state?.rows.map(\.id) == [first.id] else { throw Failure("Polygon creation undo") }
+            history("redo")
+            try await settle()
+            guard state?.rows.last?.box == square else { throw Failure("Polygon creation redo") }
+            for cancel in [true, false] {
+              armPolygon()
+              pointer(.leftMouseDown, 430, 330)
+              pointer(.leftMouseDragged, cancel ? 470 : 430, 360)
+              if cancel { key(53, "\u{1b}") }
+              pointer(.leftMouseUp, cancel ? 470 : 430, 360)
+              try await settle()
+              guard state?.revision == before.revision + 3 else { throw Failure("Cancelled or empty polygon") }
+            }
+            print("Passed background polygon authoring")
+            return
           }
           key(15, "r")
           pointer(.leftMouseDown, 245, 166)

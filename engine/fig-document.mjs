@@ -11,7 +11,7 @@ import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
 import { createSceneGeometry, panelNumber, panelPosition, selectionPath } from "@open-pencil/core/geometry";
-import { DEFAULT_FRAME_FILL, SECTION_CORNER_RADIUS, SECTION_DEFAULT_FILLS, SECTION_DEFAULT_STROKE } from "@open-pencil/core/constants";
+import { DEFAULT_FRAME_FILL, DEFAULT_SHAPE_FILL, SECTION_CORNER_RADIUS, SECTION_DEFAULT_FILLS, SECTION_DEFAULT_STROKE } from "@open-pencil/core/constants";
 import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/core/dist/text/checkbox.js";
 import { detectTextDirection } from "@open-pencil/scene-graph/text/direction";
@@ -214,12 +214,14 @@ function insertShape(editor, page, intent) {
           width,
           height,
           ...(shape === "FRAME" && { clipsContent: true }),
+          ...(shape === "POLYGON" && { pointCount: 3 }),
           ...(shape === "SECTION" && {
             cornerRadius: SECTION_CORNER_RADIUS,
             strokes: [structuredClone(SECTION_DEFAULT_STROKE)],
           }),
           fills: shape === "FRAME" ? [structuredClone(DEFAULT_FRAME_FILL)]
             : shape === "SECTION" ? [structuredClone(SECTION_DEFAULT_FILLS.light)]
+            : shape === "POLYGON" ? [structuredClone(DEFAULT_SHAPE_FILL)]
             : [{ type: "SOLID", color: { r: 0.25, g: 0.5, b: 0.75, a: 1 }, opacity: 1, visible: true }],
         },
         id,
@@ -273,12 +275,17 @@ function vectorLayer(node) {
     !node.internalOnly && !node.isMask;
 }
 
+function simplePolygon(node) {
+  return node?.type === "POLYGON" && node.pointCount === 3 && !node.cornerRadius &&
+    !node.isMask && !node.internalOnly && !node.fillGeometry.length && !node.strokes.some(paintShows);
+}
+
 // Page leaves move by their saved origin. A sticky owns its generated
 // text and author as part of one raster, with no child editing.
 // Path lettering needs the saved glyphs. Core places them relative to
 // the path box, which can differ from the enclosing selection box.
 function pageLeaf(node) {
-  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || vectorLayer(node) ||
+  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || simplePolygon(node) || vectorLayer(node) ||
     (node?.type === "STICKY" && !node.isMask && !node.internalOnly && !node.skew) ||
     (node?.type === "TEXT" && !node.isMask && !node.internalOnly &&
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
@@ -326,7 +333,7 @@ async function open({ name, data, recovered }) {
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles, simple ellipses and lines, vectors, Boolean layers, text, sticky notes, empty frames and pages starting with a frame, section, component or instance");
+    throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, empty frames and pages starting with a frame, section, component or instance");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
@@ -475,6 +482,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL" || n.layoutMode === "GRID")) {
       row.layoutMode = n.layoutMode;
       row.paddingTop = n.paddingTop;
+      row.paddingRight = n.paddingRight;
+      row.paddingBottom = n.paddingBottom;
+      row.paddingLeft = n.paddingLeft;
       if (n.layoutMode !== "GRID") row.itemSpacing = n.itemSpacing;
     }
     // Frame padding uses rectangular hits even outside a painted corner.
@@ -589,8 +599,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       }
       continue;
     }
-    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse && !line) continue;
-    if (!world && (line || n.rotation || n.skew || ((circle || ellipse || n.type === "TEXT") && (n.flipX || n.flipY)))) {
+    const polygon = simplePolygon(n) && graph.getNode(n.parentId)?.type === "CANVAS";
+    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse && !line && !polygon) continue;
+    if (!world && (line || n.rotation || n.skew || ((circle || ellipse || polygon || n.type === "TEXT") && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
       Object.assign(row, projectedBox(n, graph, row));
@@ -621,6 +632,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
     };
     if (line) row.outline.strokeCap = n.strokeCap;
+    if (polygon) row.outline.pointCount = n.pointCount;
     if (world) row.worldOutline = true;
     if (circle || ellipse) {
       row.outline.arcData = n.arcData;
@@ -1746,7 +1758,7 @@ export function nativeDocumentStorage() {
   return { session, snapshot: serialize, projection, state: () => view.snapshot() };
 }
 
-async function transfer(message, state, native) {
+async function transfer(message, state, native, rasterizer) {
   const panes = tree ? leaves(tree) : [view];
   if ((message.pane ?? 0) !== panes.indexOf(view)) throw Error("Pane changed");
   const { action, input, point, transferPort } = message;
@@ -1795,6 +1807,13 @@ async function transfer(message, state, native) {
       if (action === "copy") return {};
     } else if (action === "paste") {
       await controller.paste(options);
+    } else if (action === "cropImage" || action === "replaceImage") {
+      const { nodeId, crop, bytes, mimeType, resetCrop } = message;
+      const undoGroupId = action === "cropImage"
+        ? await controller.applyImageCrop({ ...options, nodeId, crop })
+        : (await controller.replaceImageAsset({ ...options, nodeId, bytes, mimeType, resetCrop: resetCrop === true })).undoGroupId;
+      if (undoGroupId && rasterizer?.effectInput && graph.closest(nodeId, layer => !!shaderEffectChain(layer)))
+        await refreshShaders(state.page, rasterizer);
     } else if (action === "drop") {
       const { deferredDocuments, inserted } = await controller.drop({
         ...options, dataTransfer: data, files: transferFiles, point,
@@ -1857,7 +1876,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
-  if (message.op === "transfer") return transfer(message, current, nativeTransfer);
+  if (message.op === "transfer") return transfer(message, current, nativeTransfer, rasterizer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
     const { x, y, scale, page } = message;
     if (page !== current.page || !Number.isFinite(x) || !Number.isFinite(y) ||
@@ -2133,11 +2152,14 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   } finally {
     if (release) release();
   }
-  for (const [page, changedTextIds] of redraw) {
-    // The edit has already committed. A renderer failure must not hide
-    // its new revision from the host.
-    try { await drawPageFrames(page, rasterizer, { changedTextIds: [...changedTextIds] }); }
-    catch (error) { console.warn("Could not refresh shaders", error); }
-  }
+  for (const [page, changedTextIds] of redraw)
+    await refreshShaders(page, rasterizer, { changedTextIds: [...changedTextIds] });
   return projection();
+}
+
+async function refreshShaders(page, rasterizer, options) {
+  // The edit has already committed. A renderer failure must not hide
+  // its new revision from the host.
+  try { await drawPageFrames(page, rasterizer, options); }
+  catch (error) { console.warn("Could not refresh shaders", error); }
 }

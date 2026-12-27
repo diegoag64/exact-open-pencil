@@ -262,6 +262,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       const node = queue.pop();
       const item = { id: node.id, parentId: node.parentId, childIds: node.childIds,
         pageId: page, x: node.x, y: node.y, name: node.name, text: node.text };
+      Object.defineProperty(item, "fills", { get: () => structuredClone(node.fills) });
       let captured;
       for (const field of ["kind", "type", "props", "assets", "claims"]) {
         Object.defineProperty(item, field, { enumerable: true,
@@ -344,6 +345,47 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       if (graph.isEntityIdTaken(copy)) throw bad();
       issued.add(copy);
       return copy;
+    },
+    async updateNode(id, { fills }, label, { signal: editSignal, mimeType } = {}) {
+      ensureActive();
+      const node = graph.getNode(id);
+      if (!node || graph.pageOf(id) !== page || overrideTarget(graph, node) ||
+          graph.closest(id, ancestor => ancestor.locked || ancestor.internalOnly || ancestor.isMask)) throw unsupported();
+      const index = node.fills.findIndex(fill => fill.type === "IMAGE");
+      if (index < 0 || fills[index]?.type !== "IMAGE") throw bad();
+      const { imageHandleId, imageDigest, editableLink, cropRect, ...fill } = fills[index];
+      const bytes = imageHandleId === undefined ? graph.images.get(fill.imageHash) : handleStore.read(imageHandleId);
+      const header = bytes && imageHeader(bytes);
+      if (!header || (imageHandleId !== undefined && !fits(header.width, header.height)) ||
+          (mimeType && mimeType !== header.type)) throw unsupported();
+      if (imageHandleId !== undefined) fill.imageHash = computeImageHash(bytes);
+      paint(fill);
+      await decodeImage?.(bytes, header.type);
+      await validateRaster?.(new Map([[id, { parent: page, type: "RECTANGLE", props: {
+        width: node.width, height: node.height, fills: [fill],
+      } }]]), new Map([[fill.imageHash, { bytes, header }]]));
+      ensureActive();
+      if (editSignal?.aborted) throw new TransferError("CANCELLED");
+      let added = false;
+      let group;
+      try {
+        group = view.recordTransfer(state, label, () => {
+          if (!graph.images.has(fill.imageHash)) {
+            graph.images.set(fill.imageHash, bytes);
+            added = true;
+          }
+          const next = node.fills.slice();
+          next[index] = fill;
+          graph.updateNode(id, { fills: next });
+          validatePage?.();
+          return view.snapshot().selection;
+        });
+      } catch (error) {
+        if (added) graph.images.delete(fill.imageHash);
+        throw error;
+      }
+      if (imageHandleId !== undefined) handleStore.release(imageHandleId);
+      return group;
     },
     async commitBatch(label, inserted) {
       const images = new Map(), created = new Map(), roots = [], handles = [], claims = new Map();

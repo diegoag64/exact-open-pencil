@@ -130,9 +130,14 @@ const autoModes = [...flexModes, "GRID"];
 const layoutModes = ["NONE", ...autoModes];
 const alignments = ["MIN", "CENTER", "MAX"];
 const sizingAxes = new Map([["widthSizing", "HORIZONTAL"], ["heightSizing", "VERTICAL"]]);
+const paddingPairs = new Map([
+  ["paddingHorizontal", ["paddingLeft", "paddingRight"]],
+  ["paddingVertical", ["paddingTop", "paddingBottom"]],
+]);
 const layoutLengths = new Map([
   ["itemSpacing", flexModes], ["gridColumnGap", ["GRID"]], ["gridRowGap", ["GRID"]],
   ["paddingTop", autoModes], ["paddingRight", autoModes], ["paddingBottom", autoModes], ["paddingLeft", autoModes],
+  ...[...paddingPairs.keys()].map(field => [field, autoModes]),
 ]);
 const visibleSolid = fill => fill.visible && fill.type === "SOLID";
 
@@ -709,9 +714,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             height === 0 && Math.abs(intent.rotation) <= 180 ? null : "invalid";
         }
         return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" ||
-          intent.shape === "FRAME" || intent.shape === "SECTION") &&
+          intent.shape === "FRAME" || intent.shape === "SECTION" || intent.shape === "POLYGON") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
-          ((intent.shape !== "ELLIPSE" && intent.shape !== "FRAME" && intent.shape !== "SECTION") ||
+          ((intent.shape === undefined || intent.shape === "RECTANGLE") ||
             (width <= 4096 && height <= 4096)) &&
           canCreateShape(intent)
           ? null
@@ -1096,8 +1101,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       const node = graph.getNode(id);
       const { field, value } = intent;
       const axis = sizingAxes.get(field);
+      const sides = paddingPairs.get(field);
       layoutChange = field === "alignment" ? { primaryAxisAlign: value.primary, counterAxisAlign: value.counter }
-        : axis ? axisSizingUpdates(graph, node, axis, value) : { [field]: value };
+        : axis ? axisSizingUpdates(graph, node, axis, value)
+        : sides ? Object.fromEntries(sides.map(side => [side, value])) : { [field]: value };
       if (Object.entries(layoutChange).every(([prop, next]) => node[prop] === next)) return metadata(view);
       // Core would estimate the size of any auto-resizing text it lays out again.
       if (!getTextMeasurer() && resizesText(id)) return refuse("unmeasured-text");
@@ -1178,9 +1185,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
         const title = field === "widthSizing" ? "Set width sizing" : field === "heightSizing" ? "Set height sizing" : `Change ${field}`;
         const change = () => editor.updateNodeWithUndo(id, layoutChange, title);
-        if (!graph.getNode(id).boundVariables[field]) change();
+        const bound = graph.getNode(id).boundVariables;
+        const bindings = (paddingPairs.get(field) ?? [field]).filter(prop => bound[prop]);
+        if (!bindings.length) change();
         else history.runBatch(title, () => {
-          editor.unbindVariable(id, field);
+          for (const prop of bindings) editor.unbindVariable(id, prop);
           change();
         });
         break;

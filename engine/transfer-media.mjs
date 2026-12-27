@@ -199,7 +199,7 @@ export function normalizeCropRect(crop) {
   if (!isObject(crop)) throw malformed();
   const { x, y, width, height } = crop;
   if (![x, y, width, height].every(value => Number.isFinite(value) && value >= 0 && value <= 1) ||
-      width === 0 || height === 0 || x + width > 1 || y + height > 1) throw malformed();
+      Math.fround(width) === 0 || Math.fround(height) === 0 || x + width > 1 || y + height > 1) throw malformed();
   return { x, y, width, height };
 }
 
@@ -221,7 +221,7 @@ export function applyImageCrop({ doc, nodeId, crop, signal }) {
   const cropRect = normalizeCropRect(crop);
   const imageTransform = cropRectToImageTransform(cropRect);
   const next = fills.map((fill, i) => i === index ? { ...fill, imageScaleMode: "CROP", imageTransform, cropRect } : fill);
-  return doc.updateNode(nodeId, { fills: next }, "Crop image");
+  return doc.updateNode(nodeId, { fills: next }, "Crop image", { signal });
 }
 
 export async function replaceImageAsset({
@@ -235,7 +235,7 @@ export async function replaceImageAsset({
   if (editableLink != null && !isObject(editableLink)) throw malformed();
   const link = editableLinkFor(editableLink, editableLink?.url);
   let undoGroupId;
-  const { handleId, digest, byteLength } = await handleStore.acquire(bytes, { mimeType, signal }, asset => {
+  const { handleId, digest, byteLength } = await handleStore.acquire(bytes, { mimeType, signal }, async asset => {
     const { fills, index } = imageTarget(doc, nodeId);
     const next = fills.slice();
     const fill = { ...fills[index], imageHandleId: asset.handleId, imageDigest: asset.digest, editableLink: link };
@@ -245,7 +245,7 @@ export async function replaceImageAsset({
       delete fill.cropRect;
     }
     next[index] = fill;
-    undoGroupId = doc.updateNode(nodeId, { fills: next }, "Replace image");
+    undoGroupId = await doc.updateNode(nodeId, { fills: next }, "Replace image", { signal, mimeType });
   });
   return { handleId, digest, byteLength, mimeType, editableLink: link, undoGroupId };
 }

@@ -228,6 +228,8 @@ button:disabled {cursor:default;color:var(--muted)}
 .text-link button {display:grid;place-items:center}
 .fields {display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .flex-gap {margin-top:12px}
+.padding-toggle {grid-column:1/-1;justify-self:start;font-size:12px}
+.padding-toggle[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 input:enabled {color:var(--surface)}
 input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums}
 small,label,output {color:var(--muted);font-size:12px}
