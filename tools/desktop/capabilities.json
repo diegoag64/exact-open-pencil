@@ -14,7 +14,7 @@
       "deep_links": {"status": "unimplemented", "provider": null, "notes": "No native OpenPencil URL scheme or launch routing."},
       "menu_ownership": {"status": "partial", "provider": "app/app.contract", "notes": "A standalone background probe verifies File and App shortcut declarations and AppKit responder routing across two hidden windows with modeled focus. Exact-generated system menu ownership across real key windows remains unqualified."},
       "fonts": {"status": "partial", "provider": "app/modules/workspace/macos/FontCache.swift", "notes": "A background probe verifies CoreText family discovery and the system UI font, plus FontCache storage, validation and generation fencing. Workspace font rendering and parity are not qualified."},
-      "system_state": {"status": "partial", "provider": "app/modules/workspace/macos/Board.swift", "notes": "Reads AppKit accessibility preferences and persists recents; broader system state is not qualified."},
+      "system_state": {"status": "partial", "provider": "app/modules/workspace/macos/Board.swift", "notes": "A background probe checks Board declarations and exercises AppKit appearance, accessibility observer teardown and isolated defaults; the running workspace and live system changes are not qualified."},
       "credential_storage": {"status": "unimplemented", "provider": null, "notes": "No native credential storage adapter in the port."},
       "local_network": {"status": "unimplemented", "provider": null, "notes": "No local network desktop adapter; outbound font fetching is not one."},
       "updater": {"status": "unimplemented", "provider": null, "notes": "No desktop update channel or invalid-update handling."},

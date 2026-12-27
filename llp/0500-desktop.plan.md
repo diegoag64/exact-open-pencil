@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `tools/desktop.py`, `tools/desktop/capabilities.json`, `tools/native/FontCacheTest.swift`, `tools/native/MenuRoutingTest.swift`, `evidence/0500.md`
+**Governs:** `tools/desktop.py`, `tools/desktop/capabilities.json`, `tools/native/FontCacheTest.swift`, `tools/native/MenuRoutingTest.swift`, `tools/native/SystemStateTest.swift`, `evidence/0500.md`
 **Source:** `desktop/AGENTS.md`, `desktop/capabilities`, `desktop/src/launch`, `desktop/src/menu`, `desktop/src/updates.rs`, `packaging`, `tests/e2e/native`
 **Related:** LLP 0104, LLP 0202, LLP 0209
 
@@ -10,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0500/desktop` | Every claimed desktop target can install, edit, save, recover and upgrade through its own supported host. (Step 4) | — | unmeasured |
+| `0500/desktop` | Every claimed desktop target can install, edit, save, recover and upgrade through its own supported host. (Step 5) | — | unmeasured |
 
 ## Implementation
 
@@ -22,6 +22,8 @@ test whether the macOS host can mount two Exact workspaces in one process.
 Verify the generated File menu action and shortcut before and after a real
 key-window change. With the same inputs rerun the background workspace witness
 (`python3 tools/parity/scratch.py run python3 tools/native.py --scoped-files`).
+Verify appearance, accessibility notifications and preferences in the
+running workspace.
 Real Open and Save panels, security-scoped bookmark revival and revocation,
 and signed sandboxed delivery remain open.
 
@@ -56,3 +58,9 @@ verifies the File and App shortcut declarations and AppKit responder and
 key-equivalent dispatch in two standalone hidden windows with modeled focus.
 It does not exercise the production Board, Exact-generated menu ownership
 or OS key-window changes. macOS menu ownership remains partial.
+
+[Step 5 macOS system state](../evidence/0500.md#step-5-macos-system-state)
+checks the Board declarations and exercises appearance restoration,
+accessibility observer teardown and defaults reload in a hidden AppKit
+window. It does not launch the workspace or observe a real system settings
+change. macOS system state remains partial.
