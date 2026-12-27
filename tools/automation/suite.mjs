@@ -16,10 +16,11 @@ import { serveMcpStdio } from "../../engine/automation-stdio.mjs";
 import { startMcpHttpServer } from "../../engine/automation-transport.mjs";
 
 const control = process.argv[2] === "--negative-control";
-let engine;
+let engine, SceneGraph;
 let realSession = false;
 try {
   engine = await import("../../engine/session.mjs");
+  ({ SceneGraph } = await import("@open-pencil/scene-graph"));
   realSession = true;
   console.log("Session: real engine/session.mjs");
 } catch (error) {
@@ -41,15 +42,17 @@ try {
 const origin = "http://localhost:1234", foreignOrigin = "http://localhost:5678";
 const shape = { name: "Witness", x: 16, y: 20, width: 80, height: 60 };
 const denied = code => ({ ok: false, error: { code } });
-const discoveryHash = "58ac3afc9e9c204a426358c731ca45c5879821aabd49745d570ffad4708e15b5";
+const discoveryHash = "1973f4349509dd4e007b69ba35288c72ba4fe3b67d9ce95c4fa7d159975f3bda";
 const hashDiscovery = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const exec = promisify(execFile);
 const cases = [];
 const test = (name, run) => cases.push({ name, run });
 let guid = 0;
 
-function fixture(options) {
-  const session = engine.openDocument("document", () => "4242:" + ++guid);
+function fixture({ observeGraph = false, ...options }) {
+  const generateId = () => "4242:" + ++guid;
+  const graph = observeGraph && SceneGraph ? new SceneGraph(generateId) : null;
+  const session = graph ? engine.bindDocument("document", graph) : engine.openDocument("document", generateId);
   const other = engine.openDocument("other", () => "4242:" + ++guid);
   const targetOf = session => ({ docId: session.ready().doc, incarnation: session.ready().incarnation });
   const doc = targetOf(session), second = targetOf(other);
@@ -84,6 +87,7 @@ function fixture(options) {
   return {
     doc, second, tab, nextTab, host, sdk, browser, cli, stdio, http, writer, inspect, revoke, unregister, session, other,
     state: async () => ({ views: await inspect(), other: witness.snapshot() }),
+    children: id => graph ? graph.getChildren(id) : session.children(id),
   };
 }
 
@@ -231,6 +235,8 @@ test("inventory and deterministic MCP discovery", () => using({}, async f => {
     [name, access, optIn, inputSchema.required]), [
     ["inspect", "read", false, []], ["select", "read", false, ["ids"]],
     ["create", "edit", false, ["name", "x", "y", "width", "height"]], ["move", "move", false, ["id", "x", "y"]],
+    ["resize", "edit", false, ["id", "x", "y", "width", "height"]], ["duplicate", "edit", false, ["id", "x", "y"]],
+    ["reparent", "edit", false, ["id", "parentId"]],
     ["batch", "move", false, ["items"]], ["delete", "edit", false, ["id"]],
     ["opacity", "edit", false, ["id", "value"]], ["undo", "move", false, []], ["redo", "move", false, []],
     ["export", "read", false, ["format"]], ["eval", "read", true, ["code"]],
@@ -238,7 +244,7 @@ test("inventory and deterministic MCP discovery", () => using({}, async f => {
   const discovery = await success(f.stdio.request(f.doc, "tools/list"));
   assert.equal(JSON.stringify(await success(f.http.request(f.doc, "tools/list"))), JSON.stringify(discovery));
   assert.equal(createHash("sha256").update(JSON.stringify(discovery)).digest("hex"),
-    "58ac3afc9e9c204a426358c731ca45c5879821aabd49745d570ffad4708e15b5");
+    discoveryHash);
   discovery.tools[0].inputSchema.additionalProperties = true;
   assert.equal(listTools()[0].inputSchema.additionalProperties, false);
   const before = await f.state();
@@ -995,22 +1001,23 @@ function assertConcreteResult(surface, reply, result, tool, message) {
 }
 
 function assertConcreteRefusal(surface, reply, reason) {
-  const toolError = reason === "unknown-layer";
-  const error = stdioError(create.id, -32000, reason);
-  const expected = { sdk: denied(reason), browser: denied(reason), cli: { exitCode: 1, json: denied(reason) },
+  const toolError = !["wrong_origin", "invalid_credential", "wrong_session", "forbidden"].includes(reason);
+  const usage = reason === "invalid_usage";
+  const error = stdioError(create.id, usage ? -32602 : -32000, reason);
+  const expected = { sdk: denied(reason), browser: denied(reason), cli: { exitCode: usage ? 2 : 1, json: denied(reason) },
     http: { status: toolError ? 200 : 403, message: error },
     stdio: toolError ? { jsonrpc: "2.0", id: create.id, result: { ...content({ error: reason }), isError: true } } : error };
   assert.deepEqual(reply, expected[surface], `${surface} ${reason} envelope`);
 }
 
-function assertConcreteCommit(surface, tool, reply, witness, before, { rows, changed, selection, created }) {
+function assertConcreteCommit(surface, tool, reply, witness, before, { rows, changed, selection, created, removed = [] }) {
   const { doc, incarnation, revision, sequence, page, visit, dirty, undo, redo } = witness.snapshot();
   const message = `${surface} ${tool} trace`;
   assert.equal(revision, before.revision + 1, message);
   assert.equal(sequence, before.sequence + 1, message);
   assert.deepEqual(witness.snapshot().rows, rows, message);
   assert.deepEqual(witness.sync(before.revision, before.visit).delta,
-    { page, changed, removed: [], order: rows.map(row => row.id) }, message);
+    { page, changed, removed, order: rows.map(row => row.id) }, message);
   assertConcreteResult(surface, reply, { docId: doc, incarnation, revision, sequence, page, visit,
     selection, rows, dirty, undo, redo, ...(created === undefined ? {} : { created }) }, true, message);
 }
@@ -1077,6 +1084,104 @@ test("concrete transport Step 3 parity and batch undo", () => using({}, f => wit
         { rows, changed: rows.filter((layer, index) => layer !== moved[index]), selection });
       assert.equal(witness.snapshot().undo, stable[0].undo, `${surface} undo did not restore the prior history boundary`);
       assert.deepEqual(other.snapshot(), otherBefore, `${surface} batch or undo changed the other document`);
+    }
+  }))));
+
+const broaderEditing = "concrete transport Step 9 broader layer editing parity";
+test(broaderEditing, () => using({ observeGraph: true }, f => withHttp(f, url =>
+  withBrowser(f, {}, async browser => {
+    const witness = f.session.attach("step-9-witness", "edit");
+    const other = f.other.attach("step-9-other", "edit");
+    const otherBefore = other.snapshot();
+    const page = witness.snapshot().page;
+    const layers = parent => f.children(parent).map(({ id, type, parentId, name, x, y, width, height }) =>
+      ({ id, type, parentId, name, x, y, width, height }));
+
+    for (const [surface, call] of Object.entries(concreteCalls(f, url, browser))) {
+      const commit = async (name, args, expected) => {
+        const before = witness.snapshot();
+        const reply = await call(name, args);
+        if (control && surface === "sdk" && name === "resize") reply.result.rows.at(-1).width++;
+        assertConcreteCommit(surface, name, reply, witness, before, expected(before));
+        assert.deepEqual(other.snapshot(), otherBefore, `${surface} ${name} changed the other document`);
+      };
+      const refuse = async (name, args, reason, options) => {
+        const before = witness.snapshot();
+        const graphBefore = [layers(page), layers(frame.id)];
+        assertConcreteRefusal(surface, await call(name, args, options), reason);
+        assert.deepEqual([layers(page), layers(frame.id)], graphBefore);
+        assert.deepEqual([witness.snapshot(), other.snapshot()], [before, otherBefore]);
+      };
+      const frameArgs = { ...shape, name: "Frame", shape: "FRAME", x: 8, y: 12, width: 300, height: 240 };
+      const { shape: frameType, ...frameBox } = frameArgs;
+      let frame, rect, child;
+      await commit("create", frameArgs, ({ rows }) => {
+        const created = layers(page).at(-1).id;
+        frame = { id: created, parentId: page, ...frameBox, opacity: 1, emptyFrame: true };
+        assert.deepEqual(layers(page).at(-1), { id: created, type: frameType, parentId: page, ...frameBox });
+        return { rows: [...rows, frame], changed: [frame], selection: [created], created };
+      });
+      await commit("create", { ...shape, shape: "RECTANGLE" }, ({ rows }) => {
+        const created = layers(page).at(-1).id;
+        rect = { id: created, parentId: page, ...shape, opacity: 1 };
+        return { rows: [...rows, rect], changed: [rect], selection: [created], created };
+      });
+
+      await refuse("create", { ...shape, shape: "TRIANGLE" }, "invalid_usage");
+      await refuse("resize", { id: rect.id, x: 29, y: 37, width: 0, height: 70 }, "invalid_usage");
+      const geometry = { id: rect.id, x: 29, y: 37, width: 102, height: 70 };
+      await commit("resize", geometry, ({ rows }) => {
+        rect = { ...rect, ...geometry };
+        return { rows: [...rows.slice(0, -1), rect], changed: [rect], selection: [rect.id] };
+      });
+      const copyPosition = { x: 146, y: 85 };
+      await commit("duplicate", { id: rect.id, ...copyPosition }, ({ rows }) => {
+        const created = layers(page).at(-1).id;
+        assert.notEqual(created, rect.id);
+        const copy = { ...rect, ...copyPosition, id: created };
+        return { rows: [...rows, copy], changed: [copy], selection: [created], created };
+      });
+
+      const childBox = { ...shape, name: "Child", x: 2, y: 4 };
+      const { emptyFrame, ...filled } = frame;
+      await commit("create", { ...childBox, parentId: frame.id }, ({ rows }) => {
+        const created = layers(frame.id)[0].id;
+        child = { id: created, type: "RECTANGLE", parentId: frame.id, ...childBox };
+        assert.deepEqual(layers(frame.id), [child]);
+        return { rows: rows.map(row => row.id === frame.id ? filled : row), changed: [filled],
+          selection: [created], created };
+      });
+      for (const index of [-1, 0.5])
+        await refuse("reparent", { id: rect.id, parentId: frame.id, index }, "invalid_usage");
+      if (surface !== "browser") {
+        for (const [name, args] of [["resize", geometry], ["duplicate", { id: rect.id, ...copyPosition }],
+          ["reparent", { id: rect.id, parentId: frame.id }]]) {
+          await refuse(name, args, "forbidden", { credential: "move" });
+        }
+      }
+
+      const prior = witness.snapshot();
+      const reparented = prior.rows.filter(row => row.id !== rect.id);
+      const nested = { id: rect.id, type: "RECTANGLE", parentId: frame.id, name: rect.name,
+        x: geometry.x - frame.x, y: geometry.y - frame.y, width: geometry.width, height: geometry.height };
+      await commit("reparent", { id: rect.id, parentId: frame.id, index: 0 }, () => {
+        assert.deepEqual(layers(frame.id), [nested, child]);
+        return { rows: reparented, changed: [], removed: [rect.id], selection: [child.id] };
+      });
+      await refuse("reparent", { id: frame.id, parentId: rect.id }, "cycle");
+      await commit("undo", {}, () => {
+        assert.deepEqual(layers(frame.id), [child]);
+        return { rows: prior.rows, changed: [rect], selection: [child.id] };
+      });
+      assert.equal(witness.snapshot().undo, prior.undo, `${surface} undo did not restore the prior history boundary`);
+      await commit("redo", {}, () => {
+        assert.deepEqual(layers(frame.id), [nested, child]);
+        return { rows: reparented, changed: [], removed: [rect.id], selection: [child.id] };
+      });
+      await commit("reparent", { id: rect.id, parentId: frame.id }, () => {
+        assert.deepEqual(layers(frame.id), [child, nested]);
+        return { rows: reparented, changed: [], selection: [child.id] };
+      });
     }
   }))));
 
@@ -1379,7 +1484,7 @@ test("roots are validated, narrowed by consent, and scoped across browser, HTTP 
 });
 
 const selected = cases.filter(({ name }) => !control || name.startsWith("wrong origin") ||
-  name === "concrete transport Step 3 parity and batch undo");
+  name === "concrete transport Step 3 parity and batch undo" || name === broaderEditing);
 let failures = 0;
 for (const { name, run } of selected) {
   try {
