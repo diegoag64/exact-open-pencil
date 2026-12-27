@@ -333,8 +333,12 @@ export class Statuses {
         .map(entry => [entry.id, this.removals.get(entry.id)]));
     });
   }
+  canApply() {
+    return this.writable() && this.dirty() && !!this.review && !this.unresolved() &&
+      sameStates(this.app.state.statusWorkflow, this.saved);
+  }
   async apply() {
-    if (!this.writable() || !this.dirty() || !this.review || this.unresolved()) return;
+    if (!this.canApply()) return;
     const intent = { kind: "statusWorkflow", workflow: this.next(), moves: this.moves() };
     const { revision } = this.app.state;
     await this.app.apply(intent);
@@ -359,10 +363,13 @@ export class Statuses {
     if (!preset) return;
     preset.value = this.next().preset ?? (sameStates(this.draft, this.saved.states) ? this.saved.preset ?? "" : "");
     part('[data-status="cancel"]').disabled = !this.dirty();
-    part('[data-status="apply"]').disabled = !this.writable() || !this.dirty() || !this.review || this.unresolved();
+    part('[data-status="apply"]').disabled = !this.canApply();
     for (const option of this.dialog.querySelectorAll(".status-removed option"))
       option.textContent = this.draft.find(entry => entry.id === option.value)?.name ?? option.textContent;
-    part("p[role=alert]").hidden = !this.unresolved();
+    const stale = !sameStates(this.app.state.statusWorkflow, this.saved);
+    const alert = part("p[role=alert]");
+    alert.textContent = stale ? text.workflowChanged : text.chooseWhere;
+    alert.hidden = !stale && !this.unresolved();
     const impact = part(".status-impact");
     const changes = this.dirty() ? this.review?.impact ?? [] : [];
     impact.hidden = !changes.length;
