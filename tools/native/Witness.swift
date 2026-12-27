@@ -8490,6 +8490,13 @@ extension Board {
       }
       print("workspace menus \(stage): File enabled, Undo \(undo), Redo \(redo), focus file-new-design → \(editFocus)")
     }
+    func accessible(_ id: String, role: NSAccessibility.Role, contains text: String, selected: Bool? = nil) throws {
+      guard let element = view(id, in: root), element.accessibilityRole() == role,
+            let label = element.accessibilityLabel(), label.contains(text),
+            selected.map({ element.isAccessibilitySelected() == $0 }) ?? true else {
+        throw Failure("Workspace accessibility \(id): expected \(role.rawValue), label containing \(text), selected \(String(describing: selected))")
+      }
+    }
     let first = active
     guard state?.undo == nil, state?.dirty == false, window.firstResponder === self else {
       throw Failure("First document")
@@ -8503,6 +8510,9 @@ extension Board {
     }
     guard window.firstResponder === self else { throw Failure("Open focus") }
     try await menus("second open", undo: false, redo: false)
+    try accessible("tab-\(first)", role: .button, contains: "gold-preview.fig", selected: false)
+    try accessible("tab-\(second)", role: .button, contains: "Plan.fig", selected: true)
+    try accessible("dismiss-\(first)", role: .button, contains: "Schließen · gold-preview.fig")
     split(down: false)
     try await settle()
     guard panes.count == 2, window.firstResponder === self else { throw Failure("Split focus") }
