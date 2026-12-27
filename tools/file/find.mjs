@@ -50,7 +50,7 @@ export async function checkFind(browser, origin, capture, engine, expect) {
       second.right < second.width - 1, "second occurrence paints a different range in the same layer");
     await field.press("Shift+Enter");
     await expect(status).toHaveText("1 of 2");
-    await panel.getByRole("combobox").selectOption("document");
+    await panel.getByRole("combobox", { name: "Search in" }).selectOption("document");
     await expect(status).toHaveText("1 of 4");
     await panel.getByRole("button", { name: "A PENCIL" }).click();
     await expect(page.locator("#page")).toHaveText("Find Destination");
@@ -98,8 +98,29 @@ export async function checkFind(browser, origin, capture, engine, expect) {
     await page.keyboard.press("ControlOrMeta+f");
     await field.fill("pencil");
     await expect(status).toHaveText("1 of 4");
+    const kind = panel.getByRole("combobox", { name: "Find options" });
+    const results = panel.locator(".find-results button");
+    await expect(kind.locator('option[value="all"]')).toHaveText("All (4)");
+    await expect(kind.locator('option[value="text"]')).toHaveText("Text (3)");
+    await expect(kind.locator('option[value="frame"]')).toHaveText("Frame / Group (1)");
+    await panel.getByRole("button", { name: "A PENCIL" }).click();
+    await expect(layer("Locked label")).toHaveAttribute("aria-pressed", "true");
+    await kind.selectOption("frame");
+    await expect(results).toHaveCount(1);
+    await expect(results.first()).toHaveAccessibleName("Pencil card");
+    await expect(status).toHaveText("1 of 1");
+    await expect(layer("Pencil card")).toHaveAttribute("aria-pressed", "true");
+    await expect(kind.locator('option[value="text"]')).toHaveText("Text (3)");
+    if (engine === "chromium") await page.screenshot({ path: process.env.PENCIL_FIND_FILTER_PNG ?? capture + "/chromium-find-filter.png" });
+    await kind.selectOption("component");
+    await expect(status).toHaveText("No matches");
+    await expect(results).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "Next match" })).toBeDisabled();
+    await kind.selectOption("frame");
+    await expect(status).toHaveText("1 of 1");
     const replaceToggle = panel.getByRole("checkbox", { name: "Replace", exact: true });
     await replaceToggle.check();
+    await expect(kind).toBeHidden();
     const replacement = panel.getByRole("textbox", { name: "Replace with" });
     await expect(replacement).toBeFocused();
     await expect(status).toHaveText("1 of 3");
@@ -151,11 +172,16 @@ export async function checkFind(browser, origin, capture, engine, expect) {
     await panel.getByRole("checkbox", { name: "Match case" }).uncheck();
     await replaceToggle.uncheck();
     await field.fill("pencil");
+    await expect(kind).toHaveValue("frame");
+    await expect(results).toHaveCount(1);
+    await expect(results.first()).toHaveAccessibleName("Pencil card");
+    await expect(status).toHaveText("1 of 1");
+    await kind.selectOption("all");
     await expect(status).toHaveText("1 of 4");
     await field.press("Escape");
     await expect(panel).toBeHidden();
     assert.deepEqual(errors, []);
-    console.log(`Passed workspace Find & Replace: page, layer, occurrence pixels, wrap, locked text, name, options, unsupported destination, empty, replace, replace all, undo/redo and match-case (${engine} ${browser.version()})`);
+    console.log(`Passed workspace Find & Replace: page, layer, occurrence pixels, wrap, locked text, name, options, layer-type filtering, unsupported destination, empty, replace, replace all, undo/redo and match-case (${engine} ${browser.version()})`);
   } finally {
     await context.close();
   }

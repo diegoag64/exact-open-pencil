@@ -181,6 +181,7 @@ button:disabled {cursor:default;color:var(--muted)}
 .mirrored #workspace-find {direction:rtl}
 #workspace-find label {display:flex;align-items:center;gap:4px}
 #workspace-find input[type=checkbox] {width:auto;margin:0}
+.find-kind {inline-size:100%;text-overflow:ellipsis}
 .find-navigation {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:4px;text-align:center}
 .find-replace-controls {display:grid;gap:4px}
 .find-replace-controls[hidden] {display:none}
