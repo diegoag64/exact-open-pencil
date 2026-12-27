@@ -276,6 +276,7 @@ export function boardError(graph, page, intent, selection) {
       return editableTargets(graph, page, ids, "SECTION");
     }
     case "connectorCreate": {
+      if (intent.clearSelection !== undefined && typeof intent.clearSelection !== "boolean") return "invalid";
       const startError = validEndpoint(graph, page, intent.start);
       if (startError) return startError;
       const endError = validEndpoint(graph, page, intent.end);
@@ -391,7 +392,8 @@ export function editBoard(editor, page, intent, selection) {
           ...(intent.text !== undefined && { text: intent.text }),
         });
         editor.runLayoutForNode(connector.id);
-        editor.clearSelection();
+        if (intent.clearSelection) editor.clearSelection();
+        else editor.select([connector.id]);
         return connector.id;
       });
       return id;

@@ -376,7 +376,7 @@ export function boardCases(test, equal, ids, send, reject) {
       const a = send(view, { kind: "shapeWithTextCreate", x: 0, y: 0, width: 120, height: 80 }).created;
       const b = send(view, { kind: "shapeWithTextCreate", x: 300, y: 0, width: 120, height: 80 }).created;
       const conn = send(view, {
-        kind: "connectorCreate",
+        kind: "connectorCreate", clearSelection: true,
         start: { nodeId: a, magnet: "RIGHT" },
         end: { nodeId: b, magnet: "LEFT" },
         lineType: "ELBOWED",

@@ -891,8 +891,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       if shape == .sticky {
         let size = max(abs(dx), abs(dy))
-        let extent = max(size, 1)
-        return ShapeGeometry(box: CGRect(x: end.x < x ? x - extent : x, y: end.y < y ? y - extent : y,
+        return ShapeGeometry(box: CGRect(x: dx < 0 ? x - size : x, y: dy < 0 ? y - size : y,
                                          width: size, height: size))
       }
       if constrain {
@@ -5953,8 +5952,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       else if flags == [.shift] { shape = letter == "s" ? .section : nil }
       else { shape = letter.flatMap { shapes[$0] } }
     }
-    if flags.isEmpty, (modeKey == "SELECT" || (!state.boardMode && letter == "v")) {
-      if !event.isARepeat && (drawTool != nil || penDraft != nil || pathEdit != nil) { cancelOperation(nil) }
+    if state.boardMode, flags.isEmpty, modeKey == "SELECT" {
+      if !event.isARepeat && drawTool != nil { cancelOperation(nil) }
     } else if !state.boardMode, (flags.isEmpty || flags == [.shift]), letter == "p" {
       if !event.isARepeat { armVector(flags == [.shift] ? .pencil : .pen) }
     } else if let shape {
@@ -7964,7 +7963,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             surfaces.indices.contains(draw.index), surfaces[draw.index] == draw.pane else { return }
       if let connectorStart = draw.connectorStart {
         guard box.width * draw.pane.scale >= 3 else { return }
-        apply(["kind": "connectorCreate", "start": connectorStart,
+        apply(["kind": "connectorCreate", "start": connectorStart, "clearSelection": true,
                "end": connectorEndpoint(end, pane: draw.pane, index: draw.index, state: state)])
         return
       }
