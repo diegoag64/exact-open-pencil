@@ -2,8 +2,8 @@ import { getNodeEditCapability } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { populateFigInternalPages } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
 import {
-  deserializeLibraryRevision, libraryDefinitionSource, libraryDependencyRoots, serializeLibraryRevision,
-  serializedLibraryRevisionSchema, updateLibraryDefinitions,
+  deserializeLibraryRevision, heldAssetHashes, libraryDefinitionSource, libraryDependencyRoots,
+  libraryIdentityForComponent, serializeLibraryRevision, serializedLibraryRevisionSchema, updateLibraryDefinitions,
 } from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import {
@@ -35,6 +35,117 @@ function libraryDefinitions(graph, libraryId) {
   return graph.getPages(true).filter(page => page.internalOnly)
     .flatMap(page => graph.getChildren(page.id))
     .filter(node => node.sharedStyleType === null && node.librarySource?.identity.libraryId === libraryId);
+}
+
+function libraryInstanceStats(graph, libraryId) {
+  const counts = new Map();
+  const previewIds = new Map();
+  const insideComponent = id => !!graph.closest(id, node => node.type === "COMPONENT" || node.type === "COMPONENT_SET");
+  for (const node of graph.getAllNodes()) {
+    if (node.type !== "INSTANCE" || !node.componentId || node.internalOnly) continue;
+    const page = graph.getNode(graph.pageOf(node.id));
+    if (!page || page.internalOnly) continue;
+    const identity = libraryIdentityForComponent(graph, node.componentId);
+    if (!identity || (libraryId !== undefined && identity.libraryId !== libraryId)) continue;
+    const key = libraryId !== undefined ? identity.assetKey : `${identity.libraryId}\0${identity.assetKey}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    const current = previewIds.get(key);
+    if (!current || (insideComponent(current) && !insideComponent(node.id))) previewIds.set(key, node.id);
+  }
+  return { counts, previewIds };
+}
+
+export function projectLibraries(graph) {
+  if (!graph.enabledLibraries.size) return [];
+  try {
+    populateFigInternalPages(graph);
+  } catch {
+    // Keep bindings visible even when an internal page cannot be hydrated.
+  }
+  const { counts } = libraryInstanceStats(graph);
+  return [...graph.enabledLibraries.values()].map(binding => {
+    const definitions = libraryDefinitions(graph, binding.libraryId);
+    return {
+      libraryId: binding.libraryId,
+      name: binding.name ?? binding.libraryId,
+      revisionId: binding.revisionId,
+      enabled: binding.enabled !== false,
+      assets: definitions.map(node => {
+        const { assetKey, revisionId } = node.librarySource.identity;
+        return {
+          key: assetKey,
+          name: node.name,
+          type: node.type,
+          revisionId,
+          contentHash: node.librarySource.contentHash ?? null,
+          instanceCount: counts.get(`${binding.libraryId}\0${assetKey}`) ?? 0,
+        };
+      }),
+    };
+  });
+}
+
+export function inspectLibraryRevision(graph, revision) {
+  const { libraryId, name, revisionId, assets } = revision.manifest;
+  const binding = graph.enabledLibraries.get(libraryId);
+  if (binding) {
+    try {
+      populateFigInternalPages(graph);
+    } catch {
+      return {
+        libraryId, name, revisionId, bound: true, enabled: binding.enabled !== false,
+        currentRevisionId: binding.revisionId, expectedRevisionId: binding.revisionId, stale: true, changes: [],
+      };
+    }
+  }
+  const definitions = binding ? libraryDefinitions(graph, libraryId) : [];
+  const heldHash = binding ? heldAssetHashes(graph, libraryId) : () => undefined;
+  const latestByKey = new Map(assets.map(asset => [asset.key, asset]));
+  const { counts, previewIds } = binding ? libraryInstanceStats(graph, libraryId) : { counts: new Map(), previewIds: new Map() };
+  const changes = definitions.map(node => {
+    const { assetKey, revisionId: currentRevisionId } = node.librarySource.identity;
+    const latest = latestByKey.get(assetKey);
+    const instanceCount = counts.get(assetKey) ?? 0;
+    const previewInstanceId = previewIds.get(assetKey) ?? null;
+    if (!latest) {
+      return {
+        key: assetKey, name: node.name, type: node.type, kind: "removed",
+        currentRevisionId, latestRevisionId: revisionId, instanceCount, previewInstanceId, updatable: false,
+      };
+    }
+    if (latest.type !== node.type) {
+      return {
+        key: assetKey, name: latest.name, type: latest.type, kind: "incompatible",
+        currentRevisionId, latestRevisionId: revisionId, instanceCount, previewInstanceId, updatable: false,
+      };
+    }
+    const previousHash = heldHash(currentRevisionId, assetKey) ?? node.librarySource.contentHash;
+    const sameRevision = currentRevisionId === revisionId;
+    const kind = sameRevision
+      ? "unchanged"
+      : previousHash !== latest.contentHash
+        ? "modified"
+        : node.name !== latest.name
+          ? "renamed"
+          : "unchanged";
+    const updatable = binding.enabled !== false && revisionId !== binding.revisionId && !sameRevision && kind !== "unchanged";
+    return {
+      key: assetKey, name: latest.name, type: latest.type, kind,
+      currentRevisionId, latestRevisionId: revisionId, instanceCount, previewInstanceId, updatable,
+    };
+  });
+  const stale = !!binding && (revisionId === binding.revisionId || !changes.some(change => change.updatable));
+  return {
+    libraryId,
+    name,
+    revisionId,
+    bound: !!binding,
+    enabled: binding ? binding.enabled !== false : false,
+    currentRevisionId: binding?.revisionId ?? null,
+    expectedRevisionId: binding?.revisionId ?? null,
+    stale,
+    changes,
+  };
 }
 
 export function planLibraryEdit(graph, { kind, libraryId, revision, assetKeys, expectedRevisionId }) {
