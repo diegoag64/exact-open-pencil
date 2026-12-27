@@ -16,6 +16,7 @@
 | `0205/shader-split-effects` | Setting several shader presets creates one effect per preset in a single web edit; Undo and Redo restore the effect list and repaint it. (Step 3) | `python3 tools/file.py --paint-split-effects` | holds |
 | `0205/shader-hidden-effects` | Splitting a hidden shader keeps both effects hidden and the ordinary fill and shadow visible through Undo and Redo, without requesting shader frames. (Step 3) | `python3 tools/file.py --paint-hidden-effects` | holds |
 | `0205/shader-settle-frame` | During a web effect edit, settlement waits for the active rasterizer and the returned frame is already stored when settlement resolves. (Step 3) | `python3 tools/file.py --paint-settle-frame` | holds |
+| `0205/shader-content-redraw` | On the same web page, card placement reuses its shader frame, and changing a child's fill draws, stores and paints one new frame. (Step 3) | `python3 tools/file.py --paint-content-redraw` | holds |
 
 ## Implementation
 
@@ -26,13 +27,15 @@
 
 3. Compare the visual suites at 1× and 2×, zoom boundaries, sRGB and Display P3. Force a late tile after page switch and a font or image arriving mid-pan. Check pixels, no handles in export, no missing tiles at settlement and no leaking GPU resources.
 
-The next shader check is `paint.shader.content-redraw`: without switching pages, verify that moving a layer reuses its shader frame and changing a child's fill draws a new one. The page-return check covers a separate path.
+The next shader check is `paint.shader.copy-image`: verify that a copied layer draws its shader frame under an image of its own.
 
-The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe on macOS most recently stopped in Chromium at `styledLabelKeys`, before `labelPaintArea` and the settle-frame probe. To diagnose it, inspect focus after `startRange` presses Enter on the canvas. An earlier run reached `labelPaintArea` and timed out waiting for revision 13 with the original production files.
+The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe on macOS stopped in Chromium at `selectLabelText` before reaching the shader checks. A scratch run of the same test on the base revision reproduced the failure. Earlier runs stopped at `styledLabelKeys` and `labelPaintArea`.
 
 The background `python3 tools/parity/scratch.py run python3 tools/native.py --paint` probe passed the Exact checks and tests, but `exact build macos` stopped before launch when the `LocalWorkspace` Swift compilation was killed by signal 9. Reproduce packaging without concurrent browser activity and record the compiler process's resource use before attributing the kill to a cause.
 
 ## Proof
+
+[Redraw a Wave after a live child fill edit](../evidence/0205.md#redraw-a-wave-after-a-live-child-fill-edit) checks same-page placement and redraw independently of page return.
 
 [Select a layer under another rectangle](../evidence/0205.md#select-a-layer-under-another-rectangle) checks web scene order and the selected edge against Core at 1× and 2×.
 

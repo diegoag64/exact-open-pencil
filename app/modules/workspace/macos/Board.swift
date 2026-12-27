@@ -2647,6 +2647,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     caseMenu.action = #selector(changeCase(_:))
     for view in [linkLabel, linkField, unlink, caseLabel, caseMenu] as [NSView] { inspectorContent.addSubview(view) }
     title.lineBreakMode = .byTruncatingTail
+    notice.isSelectable = false
     for view in [title, xLabel, xField, yLabel, yField, notice] { addSubview(view) }
     for button in headers + closes {
       button.target = self
@@ -4005,6 +4006,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       editingInspector = false
       applyingHistory = false
       afterEdit = nil
+      let finishTransfer = afterTransfer
+      afterTransfer = nil
       if !closed {
         if let state { publishHistory(state) }
         inspect()
@@ -4017,6 +4020,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         drawDecorationPreview()
         if flushCommittedWheel { flushWheel(then: followUp) }
         else { followUp?() }
+        finishTransfer?()
         openDrops(after: failure)
       }
     }
@@ -4080,6 +4084,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   func closeTab(prompt: ((String) -> Void)? = nil) {
+    if let transfer = canvasTransfer, !closed, let engine {
+      engine.cancelTransfer(transfer)
+      afterTransfer = { [weak self] in self?.closeTab(prompt: prompt) }
+      return
+    }
     guard !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
     if let state, state.dirty {
       pendingClose = (active, state.revision, active)
@@ -4208,20 +4217,109 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   // Exact's own drop host takes only text fields, so files land on the canvas.
   var documentErrors: [String: String] = [:]
   private var drops: [URL] = []
+  private var canvasTransfer: String?
+  private var afterTransfer: (() -> Void)?
+  private var canTransferCanvas: Bool {
+    !closed && !busy && start == nil && !hasMarkedText() && window?.attachedSheet == nil &&
+      state?.tour == false && engine != nil
+  }
+
+  private func transferCanvas(_ action: String, board: NSPasteboard? = nil, files: [URL] = [],
+                              drop: (pane: Int, page: String, point: CGPoint)? = nil,
+                              opening: [URL] = []) {
+    guard canTransferCanvas, let state, let engine else { return }
+    let id = UUID().uuidString
+    let owner = active
+    let pasteboardVersion = action == "paste" ? board?.changeCount : nil
+    run { [self] in
+      defer {
+        canvasTransfer = nil
+        if !closed, afterTransfer == nil, active == owner, self.engine === engine {
+          drops += opening
+        }
+      }
+      guard !closed, afterTransfer == nil else { return }
+      var message: [String: Any] = ["op": "transfer", "action": action, "transferId": id,
+        "revision": state.revision, "visit": state.visit, "pane": state.activePane ?? 0]
+      if let drop {
+        message["dropPane"] = drop.pane
+        message["dropPage"] = drop.page
+        message["point"] = ["x": drop.point.x, "y": drop.point.y]
+      }
+      var urls = files
+      if action == "paste", let board {
+        guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
+        let entries = try CanvasPasteboard.entries(on: board)
+        message["entries"] = entries
+        if entries.keys.allSatisfy({ $0 == NSPasteboard.PasteboardType.string.rawValue }) {
+          urls = CanvasPasteboard.files(on: board)
+        }
+        guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
+      }
+      if !urls.isEmpty {
+        let reading = Task.detached { [urls] in try CanvasPasteboard.read(urls, deferringDesign: action == "drop") }
+        let input = try await reading.value
+        guard !closed, afterTransfer == nil else { return }
+        message["files"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
+      }
+      let reply: CanvasTransferReply
+      do {
+        reply = try await engine.transfer(message, id: id, writingTo: action == "paste" ? nil : board)
+      } catch where afterTransfer != nil || closed {
+        return
+      }
+      guard !closed, active == owner, self.engine === engine else { return }
+      if let next = reply.state { try show(next) }
+      else { showRevision(state) }
+      if afterTransfer == nil {
+        for file in reply.deferredDocuments ?? [] where urls.indices.contains(file.index) {
+          drops.append(urls[file.index])
+        }
+      }
+    }
+    // Mark the operation before the task starts so Close can cancel it immediately.
+    if busy { canvasTransfer = id }
+  }
+
   private func droppedFiles(_ sender: NSDraggingInfo) -> [URL] {
     guard !closed, window?.attachedSheet == nil, sender.draggingSourceOperationMask.contains(.copy) else { return [] }
-    return sender.draggingPasteboard.readObjects(
-      forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    return CanvasPasteboard.files(on: sender.draggingPasteboard)
   }
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    droppedFiles(sender).isEmpty ? [] : .copy
+    acceptsDrop(droppedFiles(sender), at: sender.draggingLocation) ? .copy : []
+  }
+  private func acceptsDrop(_ files: [URL], at location: CGPoint) -> Bool {
+    !files.isEmpty && (!files.contains(where: CanvasPasteboard.isMedia) || mediaDropTarget(at: location) != nil)
+  }
+  private func mediaDropTarget(at location: CGPoint) -> (pane: Int, page: String, point: CGPoint)? {
+    guard canDropMedia, let state else { return nil }
+    layoutSubtreeIfNeeded()
+    let p = convert(location, from: nil)
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return nil }
+    let pane = surfaces[index], delta = displayedPan(in: index)
+    let point = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
+                        y: (p.y - pane.origin.y - delta.y) / pane.scale)
+    return (index, state.panePages?[index].page ?? state.page, point)
+  }
+  private var canDropMedia: Bool {
+    canTransferCanvas && !inspectorFocused && !canReplaceText
   }
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     let files = droppedFiles(sender)
-    drops += files
-    openDrops()
-    return !files.isEmpty
+    guard !files.isEmpty else { return false }
+    let media = files.filter(CanvasPasteboard.isMedia)
+    if !media.isEmpty {
+      guard let target = mediaDropTarget(at: sender.draggingLocation) else { return false }
+      transferCanvas("drop", files: media, drop: target, opening: files.filter { !CanvasPasteboard.isMedia($0) })
+    } else if canDropMedia, files.allSatisfy(CanvasPasteboard.isDesign) {
+      transferCanvas("drop", files: files)
+    } else {
+      drops += files
+      openDrops()
+    }
+    return true
   }
   // Open dropped files in order, each in a new tab, once other work is done.
   // Opening them must not hide why that work failed.
@@ -4257,14 +4355,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   // A toolbar press can end field editing before its command reaches the module.
-  func afterInspector(_ command: @escaping () -> Void) {
+  func afterInspector(interruptingTransfer: Bool = false, _ command: @escaping () -> Void) {
     finishMarkedInput()
     if inspectorFocused {
       window?.makeFirstResponder(self)
     }
     if editingInspector || sendingWheel || measuringLabel {
       if afterEdit == nil { afterEdit = command }
-    } else if !busy && !closed {
+    } else if !closed && (!busy || (interruptingTransfer && canvasTransfer != nil)) {
       command()
     }
   }
@@ -5506,8 +5604,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
     case #selector(NSText.copy(_:)), #selector(NSText.cut(_:)):
-      return canReplaceText && (requestingText || selectedText?.selectedString != nil)
-    case #selector(NSText.paste(_:)): return canReplaceText
+      return canReplaceText ? requestingText || selectedText?.selectedString != nil
+        : canvasTransferFocused && state?.selection.isEmpty == false
+    case #selector(NSText.paste(_:)): return canReplaceText || canvasTransferFocused
     default: return true
     }
   }
@@ -5515,8 +5614,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     NSPasteboard.general.clearContents()
     return NSPasteboard.general.writeObjects([item])
   }
-  @objc func copy(_ sender: Any?) { transferLabel(cut: false, write: Self.writeText) }
-  @objc func cut(_ sender: Any?) { transferLabel(cut: true, write: Self.writeText) }
+  private var canvasTransferFocused: Bool {
+    canTransferCanvas && window?.firstResponder === self
+  }
+  var canvasClipboard: () -> NSPasteboard = { .general }
+  @objc func copy(_ sender: Any?) {
+    if canReplaceText { transferLabel(cut: false, write: Self.writeText) }
+    else if canvasTransferFocused, state?.selection.isEmpty == false { transferCanvas("copy", board: canvasClipboard()) }
+  }
+  @objc func cut(_ sender: Any?) {
+    if canReplaceText { transferLabel(cut: true, write: Self.writeText) }
+    else if canvasTransferFocused, state?.selection.isEmpty == false { transferCanvas("cut", board: canvasClipboard()) }
+  }
   private func transferLabel(cut: Bool, write: @escaping (NSPasteboardItem) -> Bool) {
     finishMarkedInput()
     guard canReplaceText, let id = state?.labelTarget, let engine else { return }
@@ -5527,8 +5636,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   @objc func paste(_ sender: Any?) {
-    guard canReplaceText else { return }
-    pasteLabel(NSPasteboard.general.string(forType: .string))
+    if canReplaceText { pasteLabel(NSPasteboard.general.string(forType: .string)) }
+    else if canvasTransferFocused { transferCanvas("paste", board: canvasClipboard()) }
   }
   private func pasteLabel(_ read: @autoclosure @escaping () -> String?) {
     guard canReplaceText, let id = state?.labelTarget, let engine else { return }
@@ -5545,7 +5654,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
     if hasMarkedText(), modifiers.isDisjoint(with: [.command, .control]) { return false }
     if !modifiers.isEmpty, moveLabel(event) { return true }
-    if modifiers == .command, canReplaceText {
+    if modifiers == .command, canReplaceText || canvasTransferFocused {
       if textShortcut(event, "x", code: 7) {
         if !event.isARepeat { cut(nil) }
         return true
@@ -5559,7 +5668,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // with a formatting command. Keep the platform Copy action first.
     if window?.attachedSheet == nil, modifiers == .command,
        copyKey(event), window?.firstResponder === self,
-       requestingText || selectedText?.selectedString != nil {
+       requestingText || selectedText?.selectedString != nil ||
+       (canvasTransferFocused && state?.selection.isEmpty == false) {
       if !event.isARepeat { copy(nil) }
       return true
     }

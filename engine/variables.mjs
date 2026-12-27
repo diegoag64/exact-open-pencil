@@ -123,10 +123,68 @@ export function setValue(editor, intent) {
   editor.updateVariableValue(intent.id, intent.modeId, variableDefinition(editor.graph, intent).value);
 }
 
+export const collectionEdits = new Set([
+  "variableCollectionAdd", "variableCollectionRename", "variableCollectionRemove",
+  "variableCollectionModeAdd", "variableCollectionModeDuplicate", "variableCollectionModeRename",
+  "variableCollectionModeDefault", "variableCollectionModeRemove",
+]);
+
+const validName = name => typeof name === "string" && name.trim().length > 0 && text(name);
+
+export function collectionError(graph, { kind, collectionId, modeId, name }) {
+  if (kind === "variableCollectionAdd")
+    return name === undefined || validName(name) ? null : "invalid";
+  const collection = graph.variableCollections.get(collectionId);
+  if (!collection || collection.deleted) return "unknown-collection";
+  if (isLibraryCollection(collection)) return "read-only";
+  if (kind === "variableCollectionRename") return validName(name) ? null : "invalid";
+  if (kind === "variableCollectionRemove") return null;
+  if (kind === "variableCollectionModeAdd")
+    return name === undefined || validName(name) ? null : "invalid";
+  if (!collection.modes.some(mode => mode.modeId === modeId)) return "unknown-mode";
+  if (kind === "variableCollectionModeRename" && !validName(name)) return "invalid";
+  if (kind === "variableCollectionModeRemove" && collection.modes.length <= 1) return "last-mode";
+  return null;
+}
+
+export function editCollection(editor, { kind, collectionId, modeId, name }) {
+  switch (kind) {
+    case "variableCollectionAdd": {
+      const id = editor.graph.nextNodeId();
+      const defaultModeId = editor.graph.nextNodeId(new Set([id]));
+      editor.addCollection({ id, name: name?.trim() ?? "New collection", defaultModeId,
+        modes: [{ modeId: defaultModeId, name: "Mode 1" }], variableIds: [] });
+      return id;
+    }
+    case "variableCollectionRename":
+      return editor.renameCollection(collectionId, name.trim());
+    case "variableCollectionRemove":
+      return editor.removeCollection(collectionId);
+    case "variableCollectionModeAdd":
+      return editor.addMode(collectionId, name?.trim());
+    case "variableCollectionModeDuplicate":
+      return editor.duplicateMode(collectionId, modeId);
+    case "variableCollectionModeRename":
+      return editor.renameMode(collectionId, modeId, name.trim());
+    case "variableCollectionModeDefault":
+      return editor.setDefaultMode(collectionId, modeId);
+    case "variableCollectionModeRemove":
+      return editor.removeMode(collectionId, modeId);
+  }
+}
+
 // An accepted intent that would leave the document as it is records nothing.
 export function unchangedVariable(graph, intent) {
   if (intent.kind === "variableMode")
     return (graph.getNode(intent.id).variableModes[intent.collectionId] ?? null) === intent.modeId;
+  if (collectionEdits.has(intent.kind)) {
+    const collection = graph.variableCollections.get(intent.collectionId);
+    if (intent.kind === "variableCollectionRename") return collection.name === intent.name.trim();
+    if (intent.kind === "variableCollectionModeRename")
+      return collection.modes.find(mode => mode.modeId === intent.modeId).name === intent.name.trim();
+    if (intent.kind === "variableCollectionModeDefault") return collection.defaultModeId === intent.modeId;
+    return false;
+  }
   return intent.kind === "variableValue" && isEqual(
     graph.variables.get(intent.id).valuesByMode[intent.modeId], variableDefinition(graph, intent).value);
 }
