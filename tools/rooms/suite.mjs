@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { readComments } from "@open-pencil/scene-graph/comments";
+import { openArchive } from "../../engine/archive.mjs";
 import { bindDocument, openDocument } from "../../engine/session.mjs";
 import {
   createLocalRoomRelay, createRoomId, createRoomLink, isRoomId, openRoom, parseRoomLink, ROOM_LINK_DISCLOSURE,
@@ -25,17 +27,17 @@ const comment = (id, pageId, text) => ({
   updatedAt: "2026-01-01T00:00:00Z", resolved: false, replies: [],
 });
 
-function using(run) {
+async function using(run) {
   const relay = createLocalRoomRelay(), roomId = createRoomId();
   let hostGuid = 0, guestGuid = 0;
   const graphA = new SceneGraph(() => "4242:" + ++hostGuid);
   const graphB = new SceneGraph(() => "4243:" + ++guestGuid);
   const first = bindDocument("host", graphA), second = bindDocument("guest", graphB);
   const a = first.attach("view"), b = second.attach("view");
-  const join = (session, peerId, seed) => openRoom({ session, roomId, peerId, seed, joinRoom: relay.joinRoom });
+  const join = (session, peerId, seed, options) => openRoom({ session, roomId, peerId, seed, joinRoom: relay.joinRoom, ...options });
   try {
-    run({ relay, a, b, first, second, graphA, graphB,
-      host: () => join(first, "host", true), guest: () => join(second, "guest") });
+    await run({ relay, a, b, first, second, graphA, graphB,
+      host: options => join(first, "host", true, options), guest: options => join(second, "guest", false, options) });
   } finally {
     first.close();
     second.close();
@@ -339,6 +341,284 @@ test("leave removes the peer and prevents subsequent room edits changing its loc
   assert.equal(rows(a)[0].x, 86);
 }));
 
+test("guest cursor, camera and following stay outside the document and end on local navigation or peer exit", () => using(f => {
+  const pageId = f.a.snapshot().page, other = f.graphA.addPage("Other page").id;
+  const follows = [];
+  const host = f.host({ onFollowViewport: update => follows.push(update) }), guest = f.guest();
+  const before = host.snapshot(), view = f.a.snapshot();
+  const viewport = { x: 12, y: -3, zoom: 2 }, cursor = { x: 10, y: 20 };
+  assert.equal(host.getLocalPresence(), null);
+  assert.equal(host.followPeer("missing"), false);
+  assert.equal(host.getFollowingPeerId(), null);
+  guest.setGuestName("  Zoë\u0000  ");
+  assert.equal(guest.getLocalPresence().name, "Zoë");
+  assert.equal(host.getPeers()[0].presence.name, "Zoë");
+  guest.setGuestName(" \t ");
+  assert.equal(guest.getLocalPresence().name, "Guest");
+  guest.setCursor(cursor, pageId);
+  guest.setViewport(viewport, pageId);
+  assert.deepEqual(guest.getLocalPresence(), { name: "Guest", pageId, cursor, viewport });
+  assert.equal(host.followPeer("guest"), true);
+  assert.deepEqual(follows, [{ peerId: "guest", pageId, viewport }]);
+  guest.setCursor({ x: 1, y: 2 }, pageId);
+  assert.equal(follows.length, 1);
+  guest.setViewport(viewport, other);
+  assert.deepEqual(follows.at(-1), { peerId: "guest", pageId: other, viewport });
+  assert.equal(guest.getLocalPresence().cursor, null);
+  host.setViewport(viewport, other, { localInteraction: false });
+  assert.equal(host.getFollowingPeerId(), "guest");
+  host.setViewport(viewport, other);
+  assert.equal(host.getFollowingPeerId(), null);
+  assert.equal(guest.setViewport({ ...viewport, zoom: 0 }, other), false);
+  host.followPeer("guest");
+  host.unfollow();
+  assert.equal(host.getFollowingPeerId(), null);
+  host.followPeer("guest");
+  guest.disconnect();
+  assert.equal(host.getFollowingPeerId(), null);
+  assert.deepEqual(host.getPeers(), []);
+  assert.equal(guest.getLocalPresence(), null);
+  guest.reconnect();
+  assert.deepEqual(host.getPeers(), []);
+  guest.setViewport(viewport, pageId);
+  host.followPeer("guest");
+  assert.equal(guest.followPeer("host"), true);
+  guest.leave();
+  assert.equal(host.getFollowingPeerId(), null);
+  assert.equal(guest.getFollowingPeerId(), null);
+  assert.equal(guest.getLocalPresence(), null);
+  assert.deepEqual(host.snapshot(), before);
+  assert.deepEqual(f.a.snapshot(), view);
+  assert.equal(host.localSaveEditCount(), 0);
+  console.log("Presence proof:", JSON.stringify({ pageChanges: follows.length, stored: false, followingAfterLeave: host.getFollowingPeerId() }));
+}));
+
+test("local comments, replies and resolution use saveable document threads, not room presence", () => using(f => {
+  const pageId = f.a.snapshot().page, other = f.graphA.addPage("Other page").id;
+  const layer = edit(f.a, { ...shape, name: "Comment target" }).created;
+  const host = f.host(), guest = f.guest();
+  assert.deepEqual(host.getComments(), []);
+  assert.throws(() => host.addComment({ pageId, text: "  " }), /comment text/);
+  assert.throws(() => host.addComment({ pageId: "missing", text: "Draft" }), /comment/);
+  assert.throws(() => host.replyToComment("missing", "Reply"), /unknown comment/);
+  host.setGuestName("Reviewer");
+  const id = host.addComment({ pageId, x: 6, y: 8, text: "  Check spacing  " });
+  const [thread] = guest.getComments({ pageId });
+  assert.deepEqual({ id: thread.id, x: thread.x, y: thread.y, author: thread.author, text: thread.text },
+    { id, x: 6, y: 8, author: "Reviewer", text: "Check spacing" });
+  assert.deepEqual(guest.getComments({ pageId: other }), []);
+  host.resolveComment(id);
+  assert.deepEqual(guest.getComments({ pageId }), []);
+  assert.equal(guest.getComments({ pageId, includeResolved: true })[0].resolved, true);
+  guest.setGuestName("Guest reviewer");
+  guest.replyToComment(id, "  Fixed  ");
+  const [replied] = host.getComments();
+  assert.equal(replied.resolved, false);
+  assert.deepEqual(replied.replies.map(({ author, text }) => ({ author, text })), [{ author: "Guest reviewer", text: "Fixed" }]);
+  host.resolveComment(id);
+  guest.reopenComment(id);
+  assert.equal(host.getComments()[0].resolvedAt, null);
+  edit(f.a, { kind: "undo" });
+  assert.equal(f.graphA.getNode(layer), undefined);
+  assert.deepEqual(readComments(f.graphA), readComments(f.graphB));
+  assert.deepEqual(host.getComments(), readComments(f.graphA));
+  assert.equal(f.a.snapshot().dirty, true);
+  assert.equal(f.first.beginSave().complete(true), true);
+  assert.equal(f.a.snapshot().dirty, false);
+  guest.leave();
+  assert.deepEqual(readComments(f.graphB), host.getComments());
+  assert.throws(() => guest.reopenComment(id), /room document unavailable/);
+}));
+
+test("concurrent offline replies to one document thread survive reconnection", () => using(f => {
+  const host = f.host(), guest = f.guest();
+  const id = host.addComment({ pageId: f.a.snapshot().page, text: "Thread" });
+  host.disconnect();
+  guest.disconnect();
+  host.replyToComment(id, "Host reply");
+  guest.replyToComment(id, "Guest reply");
+  replay(f.relay, host, guest);
+  assert.deepEqual(guest.getComments(), host.getComments());
+  const replies = host.getComments()[0].replies.map(reply => reply.text).sort();
+  assert.deepEqual(replies, ["Guest reply", "Host reply"]);
+  guest.disconnect();
+  const [thread] = host.getComments();
+  host.setComment({ ...thread, replies: thread.replies.filter(reply => reply.text === "Host reply") });
+  guest.reconnect();
+  f.relay.flush({ reverse: true, duplicate: true });
+  assert.deepEqual(guest.getComments(), host.getComments());
+  assert.deepEqual(guest.getComments()[0].replies.map(reply => reply.text), ["Host reply"]);
+  console.log("Comment proof:", JSON.stringify({ replies }));
+}));
+
+test("offline replies preserve concurrent comment text and resolution edits", async () => {
+  for (const initiallyResolved of [false, true]) await using(f => {
+    const host = f.host(), guest = f.guest();
+    const [editing, replying] = initiallyResolved ? [guest, host] : [host, guest];
+    const pageId = f.a.snapshot().page;
+    const id = host.addComment({ pageId, text: "Old text" });
+    if (initiallyResolved) host.resolveComment(id);
+    host.disconnect();
+    guest.disconnect();
+    const [thread] = editing.getComments({ includeResolved: true });
+    editing.setComment({ ...thread, text: "Edited offline" });
+    if (!initiallyResolved) editing.resolveComment(id);
+    const other = replying.addComment({ pageId, text: "Advance the replying peer's clock" });
+    replying.resolveComment(other);
+    replying.replyToComment(id, "Offline reply");
+    replay(f.relay, host, guest);
+    const options = { includeResolved: true };
+    assert.deepEqual(guest.getComments(options), host.getComments(options));
+    const merged = host.getComments(options).find(comment => comment.id === id);
+    assert.equal(merged.text, "Edited offline");
+    assert.equal(merged.resolved, !initiallyResolved);
+    assert.equal(merged.replies[0].text, "Offline reply");
+  });
+});
+
+const deferred = () => {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+};
+
+function microphone() {
+  let stops = 0;
+  const track = { enabled: true, stop() { stops++; } };
+  return { track, stream: { getTracks: () => [track] }, stops: () => stops };
+}
+
+test("microphone denial and missing provider do not interrupt editing, and mute affects only local tracks", () => using(async f => {
+  const mic = microphone();
+  let attempts = 0;
+  const host = f.host({ requestMicrophone() {
+    if (++attempts === 1) return Promise.reject(new DOMException("No microphone permission", "NotAllowedError"));
+    return Promise.resolve(mic.stream);
+  } }), guest = f.guest();
+  const before = host.snapshot();
+  assert.equal(await guest.joinVoice(), false);
+  assert.equal(guest.getVoiceState().status, "unavailable");
+  assert.equal(await host.joinVoice(), false);
+  assert.deepEqual(host.getVoiceState(), { status: "denied", muted: false });
+  assert.deepEqual(host.snapshot(), before);
+  edit(f.a, { ...shape, name: "Edit after denial" });
+  compareDocuments(host, guest, f.a, f.b);
+  assert.equal(await host.joinVoice(), true);
+  assert.deepEqual(host.getVoiceState(), { status: "active", muted: false });
+  host.setMuted(true);
+  assert.equal(mic.track.enabled, false);
+  assert.deepEqual(host.getVoiceState(), { status: "active", muted: true });
+  host.setMuted(false);
+  assert.equal(mic.track.enabled, true);
+  assert.deepEqual(guest.getPeers(), []);
+  compareDocuments(host, guest, f.a, f.b);
+  host.leaveVoice();
+  assert.equal(mic.stops(), 1);
+  assert.deepEqual(host.getVoiceState(), { status: "idle", muted: false });
+  console.log("Voice proof:", JSON.stringify({ denied: true, roomSync: true, stoppedTracks: mic.stops() }));
+}));
+
+test("voice teardown stops active and late tracks, and foreground reconnect publishes offline edits", async () => {
+  const teardown = {
+    leaveVoice: room => room.leaveVoice(),
+    disconnect: room => room.disconnect(),
+    background: room => room.setBackgrounded(true),
+    leave: room => room.leave(),
+  };
+  for (const [action, stop] of Object.entries(teardown)) {
+    for (const pending of [false, true]) await using(async f => {
+      const mic = microphone(), permission = deferred();
+      let requests = 0;
+      const host = f.host({ requestMicrophone() {
+        requests++;
+        return pending ? permission.promise : Promise.resolve(mic.stream);
+      } }), guest = f.guest();
+      const id = edit(f.a, { ...shape, name: "Reconnect edit" }).created;
+      host.setGuestName("Present");
+      const joining = host.joinVoice();
+      if (pending) {
+        const alsoJoining = host.joinVoice();
+        await Promise.resolve();
+        assert.equal(requests, 1);
+        assert.equal(host.getVoiceState().status, "requesting");
+        stop(host);
+        permission.resolve(mic.stream);
+        assert.equal(await joining, false, action);
+        assert.equal(await alsoJoining, false, action);
+      } else {
+        assert.equal(await joining, true, action);
+        stop(host);
+      }
+      assert.equal(mic.stops(), 1, action);
+      assert.deepEqual(host.getVoiceState(), { status: "idle", muted: false }, action);
+      if (action === "leaveVoice") {
+        assert.equal(guest.getPeers().length, 1);
+        return;
+      }
+      assert.equal(host.getLocalPresence(), null);
+      assert.deepEqual(guest.getPeers(), []);
+      assert.equal(await host.joinVoice(), false);
+      if (action === "background") {
+        host.reconnect();
+        guest.setGuestName("Remote");
+        assert.deepEqual(host.getPeers(), []);
+        edit(f.a, move(id, 72));
+        assert.equal(rows(f.b)[0].x, 16);
+        host.setBackgrounded(false);
+        compareDocuments(host, guest, f.a, f.b);
+        assert.equal(rows(f.b)[0].x, 72);
+        assert.equal(requests, 1);
+        assert.equal(host.getVoiceState().status, "idle");
+      }
+    });
+  }
+});
+
+test("a stale FIG page load cannot touch a newer room snapshot or a detached local copy", async () => {
+  const source = new SceneGraph();
+  const first = source.createNode("RECTANGLE", source.getPages()[0].id, { x: 16 });
+  const later = source.addPage("Later"), last = source.addPage("Last");
+  const layer = source.createNode("RECTANGLE", later.id, { name: "Loaded only on demand" });
+  source.createNode("RECTANGLE", last.id, { name: "Still detached" });
+  const archive = await openArchive((await figFormat.writeDocument(source)).data);
+  const session = bindDocument("archive host", archive.graph), guestSession = fixtureSession("archive guest", 4244);
+  const a = session.attach("view"), b = guestSession.attach("view");
+  const { joinRoom } = createLocalRoomRelay(), roomId = createRoomId();
+  try {
+    const host = openRoom({ session, roomId, peerId: "host", seed: true, joinRoom });
+    const guest = openRoom({ session: guestSession, roomId, peerId: "guest", joinRoom });
+    const delayed = deferred();
+    const stale = host.loadPage(later.id, () => delayed.promise);
+    edit(b, move(first.id, 120));
+    const newer = host.snapshot();
+    delayed.resolve();
+    assert.equal(await stale, false);
+    assert.equal(archive.pending(later.id), true);
+    assert.deepEqual(host.snapshot(), newer);
+    assert.equal(archive.graph.getNode(layer.id), undefined);
+    assert.equal(await host.loadPage("missing"), false);
+    await assert.rejects(host.loadPage(later.id, () => Promise.reject(Error("reader unavailable"))), /reader unavailable/);
+    assert.equal(await host.loadPage(later.id), true);
+    assert.equal(archive.pending(later.id), false);
+    assert.equal(archive.graph.getNode(layer.id).name, "Loaded only on demand");
+    assert.equal(host.localSaveEditCount(), 0);
+    assert.equal(rows(a)[0].x, 120);
+    compareDocuments(host, guest, a, b);
+    const detached = deferred();
+    const late = host.loadPage(last.id, () => detached.promise);
+    host.leave();
+    detached.resolve();
+    assert.equal(await late, false);
+    assert.equal(archive.pending(last.id), true);
+    assert.equal(archive.load(last.id), true);
+    console.log("File-load proof:", JSON.stringify({ newerX: rows(a)[0].x, currentApplied: true, detachedApplied: false }));
+  } finally {
+    session.close();
+    guestSession.close();
+    archive.close();
+  }
+});
+
 const negative = () => using(f => {
   const id = edit(f.a, { ...shape, name: "Negative control" }).created;
   const host = f.host(), guest = f.guest();
@@ -360,7 +640,7 @@ globalThis.fetch = () => {
 console.log("Session: real engine/session.mjs");
 for (const { name, run } of control ? [{ name: "dropped update is detected", run: negative }] : tests) {
   try {
-    run();
+    await run();
     console.log("PASS", name);
     passed++;
   } catch (error) {

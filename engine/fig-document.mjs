@@ -2411,6 +2411,8 @@ async function transfer(message, state, native, rasterizer) {
         await refreshShaders(state.page, rasterizer);
     } else if (action === "insertIcon") {
       await doc.insertIcon({ name: message.name, point, signal: transferSignal });
+    } else if (action === "insertPhoto") {
+      await doc.insertPhoto({ bytes: message.bytes, mimeType: message.mimeType, name: message.name, point });
     } else if (action === "drop") {
       const { deferredDocuments, inserted } = await controller.drop({
         ...options, dataTransfer: data, files: transferFiles, point,
@@ -2992,7 +2994,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
       !boardEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
       !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
-      !["formatText", "editText", "replaceText", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
@@ -3053,7 +3055,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       if (result.reason) return result;
       if (!supported(preview.getNode(current.page), preview)) throw new UnsupportedPage();
       const ids = result.created ? [result.created]
-        : ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
+        : ["closeOpenPath", "reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
       for (const id of ids) {
         const node = preview.getNode(id);
         if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))

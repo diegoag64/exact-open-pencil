@@ -51,11 +51,11 @@ extension Board {
             charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
         }
         @MainActor func pointer(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat,
-                                _ modifiers: NSEvent.ModifierFlags = []) {
+                                _ modifiers: NSEvent.ModifierFlags = [], clicks: Int = 1) {
           let point = singlePane.project(CGRect(x: x, y: y, width: 0, height: 0)).origin
           let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: modifiers,
             timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
-            clickCount: 1, pressure: 1)!
+            clickCount: clicks, pressure: 1)!
           switch type {
           case .leftMouseDown: mouseDown(with: event)
           case .leftMouseDragged: mouseDragged(with: event)
@@ -63,12 +63,13 @@ extension Board {
           default: mouseUp(with: event)
           }
         }
-        @MainActor func snapshot(_ view: NSView) throws -> Data {
+        @MainActor func snapshot(_ view: NSView, in area: CGRect? = nil) throws -> Data {
           view.layoutSubtreeIfNeeded()
-          guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+          let rect = area ?? view.bounds
+          guard let bitmap = view.bitmapImageRepForCachingDisplay(in: rect) else {
             throw Failure("Missing bitmap capture")
           }
-          view.cacheDisplay(in: view.bounds, to: bitmap)
+          view.cacheDisplay(in: rect, to: bitmap)
           guard let png = bitmap.representation(using: .png, properties: [:]) else {
             throw Failure("Missing PNG representation")
           }
@@ -369,6 +370,7 @@ extension Board {
               dx > 0, dy > 0 else {
           throw Failure("Open pen commit failed")
         }
+        guard let openPathID = state?.openVectorPath?.id else { throw Failure("Missing open path") }
 
         // 4. Closed pen path by clicking within 8 screen px of first anchor.
         key(35, "p")
@@ -428,6 +430,84 @@ extension Board {
         history("redo")
         try await settleVector()
         guard state?.rows.count == 3 else { throw Failure("Pencil redo failed") }
+
+        apply(["kind": "select", "ids": [openPathID]])
+        try await settleVector()
+        guard let current = state, let network = current.openVectorPath,
+              let from = network.endpoints.first, let to = network.endpoints.last else {
+          throw Failure("Missing selected open path endpoints")
+        }
+        let count = intents.count
+        let area = singlePane.project(CGRect(x: 70, y: 70, width: 175, height: 90)).integral
+        let open = try snapshot(self, in: area)
+        key(35, "p")
+        pointer(.leftMouseDown, 80, 145)
+        pointer(.leftMouseUp, 80, 145)
+        pointer(.leftMouseDown, from.x, from.y)
+        pointer(.leftMouseUp, from.x, from.y)
+        pointer(.leftMouseDown, from.x, from.y, clicks: 2)
+        pointer(.leftMouseUp, from.x, from.y, clicks: 2)
+        guard penDraft?.points.count == 3, pathEdit == nil, intents.count == count else {
+          throw Failure("Double-click replaced an ordinary Pen draft")
+        }
+        key(53, "\u{1b}")
+        guard try snapshot(self, in: area) == open else { throw Failure("Escape left an ordinary Pen draft") }
+
+        key(36, "\r")
+        key(35, "p")
+        pointer(.leftMouseDown, from.x, from.y)
+        pointer(.leftMouseUp, from.x, from.y)
+        pointer(.mouseMoved, 225, 155)
+        guard try snapshot(self, in: area) != open, intents.count == count else { throw Failure("Missing local resume preview") }
+        key(53, "\u{1b}")
+        guard try snapshot(self, in: area) == open else { throw Failure("Escape left a resumed preview") }
+
+        key(36, "\r")
+        key(35, "p")
+        pointer(.leftMouseDown, from.x, from.y)
+        pointer(.leftMouseUp, from.x, from.y)
+        guard penDraft?.path?.id == openPathID else { throw Failure("Path did not resume before selection change") }
+        apply(["kind": "select", "ids": [String]()])
+        try await settleVector()
+        guard penDraft == nil, pathEdit == nil, state?.revision == current.revision,
+              intents.count == count else { throw Failure("Selection change did not discard the local draft") }
+        apply(["kind": "select", "ids": [openPathID]])
+        try await settleVector()
+
+        pointer(.leftMouseDown, from.x, from.y, clicks: 2)
+        pointer(.leftMouseUp, from.x, from.y, clicks: 2)
+        key(35, "p")
+        pointer(.leftMouseDown, from.x, from.y)
+        pointer(.leftMouseUp, from.x, from.y)
+        pointer(.leftMouseDown, to.x, to.y)
+        pointer(.leftMouseDragged, to.x + 10 / singlePane.scale, to.y)
+        pointer(.leftMouseUp, to.x + 10 / singlePane.scale, to.y)
+        guard intents.count == count else { throw Failure("Release outside the close target dispatched") }
+        pointer(.leftMouseDown, to.x, to.y)
+        guard intents.count == count else { throw Failure("Close dispatched before release") }
+        let dragX = to.x + 3 / singlePane.scale, dragY = to.y + 4 / singlePane.scale
+        pointer(.leftMouseDragged, dragX, dragY)
+        pointer(.leftMouseUp, dragX, dragY)
+        try await settleVector()
+        guard state?.revision == current.revision + 1, state?.selection == [openPathID],
+              state?.rows.count == 3, state?.openVectorPath == nil, intents.count == count + 1,
+              let close = intents.last, close["op"] as? String == "closeOpenPath",
+              close["id"] as? String == openPathID, close["endpoint"] as? Int == from.index,
+              let drag = close["tangent"] as? [String: CGFloat], drag["dx", default: 0] > 0,
+              drag["dy", default: 0] > 0 else { throw Failure("Resumed in-place closure failed") }
+        let closed = try snapshot(self, in: area)
+        guard closed != open else { throw Failure("In-place closure did not repaint") }
+        try closed.write(to: folder.appendingPathComponent("vector-resumed-close.png"))
+        history("undo")
+        try await settleVector()
+        guard state?.openVectorPath?.id == openPathID, try snapshot(self, in: area) == open else {
+          throw Failure("Closure undo did not restore the open path")
+        }
+        history("redo")
+        try await settleVector()
+        guard state?.openVectorPath == nil, try snapshot(self, in: area) == closed else {
+          throw Failure("Closure redo did not restore the closed path")
+        }
 
         print("Passed background vector gestures")
       } catch {

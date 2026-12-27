@@ -15204,7 +15204,7 @@ async function paintRetryOutlined(browser, engine) {
     const pending = tab.waitForEvent("download");
     await tab.getByRole("link", { name: "Download FIG" }).click();
     await (await pending).saveAs(capture + "/overlap-" + saved + ".fig");
-  }, { install: () => {
+  }, { persistent: true, install: () => {
     Object.defineProperty(navigator, "gpu", { value: {} });
     window.Worker = class extends Worker {
       constructor(...args) {
@@ -22018,7 +22018,8 @@ async function labelPaintHue(browser, engine) {
     });
     assert.deepEqual(range, [64, 128, 128]);
     await trigger.click();
-    for (const [i, [key, expected]] of [["Shift+ArrowRight", "10"], ["Shift+ArrowLeft", "0"], ["PageUp", "10"], ["PageDown", "0"]].entries()) {
+    assert.equal(await hue.inputValue(), "360");
+    for (const [i, [key, expected]] of [["Shift+ArrowLeft", "350"], ["Shift+ArrowRight", "360"], ["PageDown", "350"], ["PageUp", "360"]].entries()) {
       await hue.press(key);
       await ready(8 + i);
       assert.equal(await hue.inputValue(), expected);
@@ -22206,7 +22207,9 @@ async function labelPaintPicker(browser, engine) {
     if (await design.getAttribute("aria-expanded") !== "true") await design.click();
     await trigger.click();
     await dialog.waitFor();
-    await tab.getByTestId("color-format-select").focus();
+    const format = dialog.getByRole("combobox", { name: "RGB / HSL / HSB", exact: true });
+    await format.focus();
+    await expect(format).toBeFocused();
     await tab.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await design.getAttribute("aria-expanded"), "true");
@@ -28335,6 +28338,54 @@ async function drawVectors(browser, engine) {
     assert.equal(await radius.inputValue(), "12");
     assert.equal(await pixels(), rounded);
     await tab.screenshot({ path: capture + "/" + engine + "-vector-inspector.png" });
+
+    const openId = (await vectors()).at(-1).id;
+    const beforeClose = (await vectors()).length;
+    await canvas.press("p");
+    await click(350, 275);
+    await tab.mouse.dblclick(x + 380, y + 230);
+    const ordinaryDraft = await pixels();
+    await move(450, 262);
+    assert.notEqual(await pixels(), ordinaryDraft, "Double-click replaced an ordinary Pen draft");
+    await canvas.press("Escape");
+    assert.equal(await pixels(), rounded, "Escape left an ordinary Pen draft");
+    assert.equal((await vectors()).length, beforeClose);
+
+    await canvas.press("Enter");
+    await canvas.press("p");
+    await click(380, 230);
+    await move(450, 262);
+    assert.notEqual(await pixels(), rounded, "Resumed path did not paint a preview");
+    assert.equal((await vectors()).length, beforeClose);
+    await canvas.press("Escape");
+    assert.equal(await pixels(), rounded, "Escape left a resumed path preview");
+    await tab.mouse.dblclick(x + 380, y + 230);
+    await canvas.press("p");
+    await click(380, 230);
+    await move(520, 230);
+    await tab.mouse.down();
+    await move(530, 230);
+    await tab.mouse.up();
+    assert.equal((await vectors()).length, beforeClose, "Release outside the close target dispatched");
+    await move(520, 230);
+    await tab.mouse.down();
+    assert.equal((await vectors()).length, beforeClose, "Close dispatched before release");
+    await move(523, 234);
+    await tab.mouse.up();
+    await ready(15);
+    const closure = (await vectors()).at(-1);
+    assert.equal(closure.op, "closeOpenPath");
+    assert.equal(closure.id, openId);
+    assert.ok(closure.tangent?.dx > 0 && closure.tangent?.dy > 0);
+    const closed = await pixels();
+    assert.notEqual(closed, rounded, "In-place close did not change the canvas");
+    await tab.screenshot({ path: capture + "/" + engine + "-vector-resumed-close.png" });
+    await tab.getByTestId("undo").click();
+    await ready(16);
+    assert.equal(await pixels(), rounded);
+    await tab.getByTestId("redo").click();
+    await ready(17);
+    assert.equal(await pixels(), closed);
     console.log("Passed canvas vector authoring", engine, browser.version());
 
     await tab.locator("#open-fig-file").setInputFiles(capture + "/vector-inspector.fig");
