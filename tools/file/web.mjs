@@ -24641,6 +24641,92 @@ async function paintFillUndo(browser, engine) {
   }, { install, disableGPU: true });
 }
 
+async function paintPresetRedraw(browser, engine) {
+  const install = () => {
+    window.redrawRequests = [];
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          const { data, ports } = event;
+          if (!data.procedural) return;
+          event.stopImmediatePropagation();
+          const { components, width, height, input } = data.procedural;
+          const type = components[0].type;
+          window.redrawRequests.push({ type, width, height, input: !!input });
+          const surface = document.createElement("canvas");
+          surface.width = width;
+          surface.height = height;
+          const ctx = surface.getContext("2d");
+          ctx.fillStyle = type === "Swirl" ? "#00ff00" : height === 160 ? "#0000ff" : "#ff00ff";
+          ctx.fillRect(0, 0, width, height);
+          const bytes = Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0));
+          ports[0].postMessage(bytes);
+          ports[0].close();
+        });
+      }
+    };
+  };
+  await withPaintFixture(browser, engine, "preset-redraw", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = () => worker.evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [card] = graph.getChildren(graph.getPages()[0].id);
+      const [paint] = card.fills;
+      const shader = self.testShaderOfPaint(card, paint);
+      return { id: card.id, width: card.width, height: card.height,
+        image: paint.imageHash, preset: shader?.preset ?? null };
+    });
+    const pixel = y => canvas.evaluate((c, y) => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [...ctx.getImageData(e + 140 * a, f + y * a, 1, 1).data];
+    }, y);
+    const ready = revision => tab.locator(
+      `[data-revision="${revision}"][data-dirty="true"][aria-busy="false"]`).waitFor();
+    const preset = type => ({ components: [{ type }] });
+    const initial = await read();
+    assert.deepEqual([initial.width, initial.height, initial.preset], [120, 80, null]);
+    const set = type => tab.evaluate(intent => window.testSetShaderPaint(intent),
+      { kind: "setShaderPaint", id: initial.id, list: "fills", index: 0, preset: preset(type) });
+    const box = await canvas.boundingBox();
+    const card = await canvas.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + 80 * a, y: f + 80 * a, width: 120 * a, height: 120 * a };
+    });
+    const clip = { x: box.x + card.x - 24, y: box.y + card.y - 24,
+      width: card.width + 48, height: card.height + 48 };
+    const requests = [];
+    const check = async (revision, type, height, image, stage, y, rgba) => {
+      await ready(revision);
+      requests.push({ type, width: 240, height: height * 2, input: false });
+      assert.deepEqual(await tab.evaluate(() => window.redrawRequests), requests,
+        `${engine} ${stage} rasterizer requests`);
+      const state = await read();
+      assert.deepEqual(state, { id: initial.id, width: 120, height, image: image ?? state.image, preset: preset(type) },
+        `${engine} ${stage} worker state`);
+      assert(state.image, `${engine} ${stage} image key`);
+      assert.deepEqual(await pixel(y), rgba, `${engine} ${stage} settled pixel`);
+      await tab.screenshot({ clip, path: `${capture}/${engine}-preset-redraw-${stage}.png` });
+      return state.image;
+    };
+
+    const beforeResize = await pixel(180);
+    await set("Aurora");
+    const image = await check(1, "Aurora", 80, null, "initial", 120, [0, 0, 255, 255]);
+    assert.deepEqual(await pixel(180), beforeResize, engine + " initial Aurora stays inside the frame");
+    await tab.locator(".layers button").filter({ hasText: /^Redraw card$/ }).click();
+    const top = tab.getByRole("spinbutton", { name: "Top padding", exact: true });
+    await top.fill("60");
+    await top.press("Enter");
+    await check(2, "Aurora", 120, image, "resize", 180, [255, 0, 255, 255]);
+    await set("Swirl");
+    await check(3, "Swirl", 120, image, "swirl", 180, [0, 255, 0, 255]);
+    await tab.getByTestId("undo").click();
+    await check(4, "Aurora", 120, image, "undo", 180, [255, 0, 255, 255]);
+    console.log(engine, "paint.shader.preset-redraw: 4 draws (240x160, then 3 at 240x240); stable key and resized pixels through preset Undo");
+  }, { install, disableGPU: true });
+}
+
 async function paintSplitEffects(browser, engine) {
   await withPaintFixture(browser, engine, "effect-undo", async (canvas, tab) => {
     const worker = tab.workers()[0];
@@ -28800,6 +28886,7 @@ const preparePageOnly = process.argv[6] === "--paint-prepare-page";
 const cancellationOnly = process.argv[6] === "--paint-cancellation";
 const effectUndoOnly = process.argv[6] === "--paint-effect-undo";
 const fillUndoOnly = process.argv[6] === "--paint-fill-undo";
+const presetRedrawOnly = process.argv[6] === "--paint-preset-redraw";
 const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
 const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
@@ -28808,7 +28895,7 @@ const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const copyStaleOnly = process.argv[6] === "--paint-copy-stale";
 const viewportOnly = process.argv[6] === "--viewport";
 const helpOnly = process.argv[6] === "--help-menu";
-if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || splitEffectsOnly ||
+if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
     authoringOnly || viewportOnly || helpOnly) {
   try {
@@ -28822,6 +28909,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         } else if (cancellationOnly) await paintShaderCancellation(client, engine);
         else if (effectUndoOnly) await paintEffectUndo(client, engine);
         else if (fillUndoOnly) await paintFillUndo(client, engine);
+        else if (presetRedrawOnly) await paintPresetRedraw(client, engine);
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
         else if (settleFrameOnly) await paintSettleFrame(client, engine);
@@ -28839,6 +28927,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         assert.deepEqual(external, []);
         if (!authoringOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
           fillUndoOnly ? "Passed paint fill-undo" :
+          presetRedrawOnly ? "Passed paint preset-redraw" :
           splitEffectsOnly ? "Passed paint split-effects" :
           hiddenEffectsOnly ? "Passed paint hidden-effects" :
           settleFrameOnly ? "Passed paint settle-frame" :

@@ -188,6 +188,7 @@ const rasterFields = new Set([
   "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius",
   "pluginData", "isMask", "maskType", "blendMode", "effects", "opacity", "fills", "strokes", "independentStrokeWeights",
   "borderTopWeight", "borderRightWeight", "borderBottomWeight", "borderLeftWeight",
+  "vectorNetwork", "fillGeometry", "strokeGeometry", "strokeCap", "strokeJoin",
 ]);
 
 // Headless rendering can allocate its own graph. Give only user insertions
@@ -249,13 +250,13 @@ function container(node) {
 
 // A transformed section can expose ordinary frames and rectangle leaves.
 // Keep other rotated container trees outside the editable page subset.
-function transformedSection(n) {
+function transformedSection(n, scene = graph) {
   if (n.type !== "SECTION" || n.skew || n.isMask || n.internalOnly || n.layoutMode !== "NONE") return false;
-  const frames = graph.getChildren(n.id);
+  const frames = scene.getChildren(n.id);
   return frames.length > 0 && (n.rotation || n.flipX || n.flipY ||
     frames.some(f => f.rotation || f.flipX || f.flipY)) &&
     frames.every(f => f.type === "FRAME" && !f.skew && !f.isMask && !f.internalOnly &&
-      f.layoutMode === "NONE" && graph.getChildren(f.id).every(c =>
+      f.layoutMode === "NONE" && scene.getChildren(f.id).every(c =>
         c.type === "RECTANGLE" && !c.skew && !c.isMask && !c.internalOnly));
 }
 
@@ -271,6 +272,11 @@ function simpleLine(node) {
       (stroke.weight ?? node.strokeWeight) === 1));
 }
 
+function vectorLayer(node) {
+  return (node?.type === "VECTOR" || node?.type === "BOOLEAN_OPERATION") &&
+    !node.internalOnly && !node.isMask;
+}
+
 function simplePolygon(node) {
   return node?.type === "POLYGON" && node.pointCount === 3 && !node.cornerRadius &&
     !node.isMask && !node.internalOnly && !node.fillGeometry.length && !node.strokes.some(paintShows);
@@ -281,20 +287,20 @@ function simplePolygon(node) {
 // Path lettering needs the saved glyphs. Core places them relative to
 // the path box, which can differ from the enclosing selection box.
 function pageLeaf(node) {
-  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || simplePolygon(node) ||
+  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || simplePolygon(node) || vectorLayer(node) ||
     (node?.type === "STICKY" && !node.isMask && !node.internalOnly && !node.skew) ||
     (node?.type === "TEXT" && !node.isMask && !node.internalOnly &&
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
 }
 
-function emptyPageFrame(node) {
+function emptyPageFrame(node, scene = graph) {
   return node && container(node) && !node.isMask && !node.internalOnly &&
     !node.rotation && !node.skew && !node.flipX && !node.flipY && node.visible &&
-    node.layoutMode === "NONE" && node.childIds.length === 0 && graph.getNode(node.parentId)?.type === "CANVAS";
+    node.layoutMode === "NONE" && node.childIds.length === 0 && scene.getNode(node.parentId)?.type === "CANVAS";
 }
 
-function movableLayer(node) {
-  return pageLeaf(node) || emptyPageFrame(node);
+function movableLayer(node, scene = graph) {
+  return pageLeaf(node) || emptyPageFrame(node, scene);
 }
 
 function framedPage(page) {
@@ -304,18 +310,20 @@ function framedPage(page) {
 
 function supportedBox(n) {
   if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
+  if (vectorLayer(n)) return n.width >= 0 && n.height >= 0 &&
+    fitsRaster(Math.max(1, n.width), Math.max(1, n.height));
   return n.width > 0 && n.height > 0 && ((n.width <= 4096 && n.height <= 4096) ||
     (container(n) && fitsRaster(n.width, n.height)));
 }
 
-function supported(page) {
-  const layers = page && graph.getChildren(page.id);
+function supported(page, scene = graph) {
+  const layers = page && scene.getChildren(page.id);
   return !(
     !layers ||
     layers.some(
       (n, i) =>
-        (!movableLayer(n) && (!container(n) || !n.visible || (i !== 0 && !container(layers[0])) ||
-          (n.rotation && !(i === 0 && transformedSection(n))))) ||
+        (!movableLayer(n, scene) && (!container(n) || !n.visible || (i !== 0 && !container(layers[0])) ||
+          (n.rotation && !(i === 0 && transformedSection(n, scene))))) ||
         !supportedBox(n),
     )
   );
@@ -327,7 +335,7 @@ async function open({ name, data, recovered }) {
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, text, sticky notes, empty frames and pages starting with a frame, section, component or instance");
+    throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, empty frames and pages starting with a frame, section, component or instance");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
@@ -585,6 +593,14 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     const circle = coverage && n.type === "ELLIPSE";
     const ellipse = simpleEllipse(n) && graph.getNode(n.parentId)?.type === "CANVAS";
     const line = simpleLine(n) && graph.getNode(n.parentId)?.type === "CANVAS";
+    if (vectorLayer(n)) {
+      if (!n.visible) row.hidden = true;
+      else if (n.type === "VECTOR" && (n.width === 0 || n.height === 0) && n.strokes.some(paintShows)) {
+        if (!world && (n.rotation || n.skew)) Object.assign(row, projectedBox(n, graph, row));
+        row.boxHit = true;
+      }
+      continue;
+    }
     const polygon = simplePolygon(n) && graph.getNode(n.parentId)?.type === "CANVAS";
     if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse && !line && !polygon) continue;
     if (!world && (line || n.rotation || n.skew || ((circle || ellipse || polygon || n.type === "TEXT") && (n.flipX || n.flipY)))) {
@@ -2048,7 +2064,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   let { intent } = message;
   if (
     (!variableEdits.has(intent.kind) &&
-      !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector"].includes(intent.kind)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
@@ -2085,6 +2101,31 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     }
   }
   const request = view.request(intent, message.requestId, message.revision);
+  function applyVector(renderContext) {
+    // A vector can grow beyond the workspace raster budget. Check a copy
+    // before publishing an edit that the host would be unable to display.
+    const { graph: preview } = extractExportGraph(graph, { scope: "page", pageId: current.page });
+    const trial = bindDocument(crypto.randomUUID(), preview);
+    try {
+      const draft = trial.attach("canvas");
+      visit(draft, current.page);
+      const result = draft.apply(draft.request(intent), renderContext);
+      if (result.reason) return result;
+      if (!supported(preview.getNode(current.page), preview)) throw new UnsupportedPage();
+      const ids = result.created ? [result.created]
+        : ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
+      for (const id of ids) {
+        const node = preview.getNode(id);
+        if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))
+          throw new UnsupportedPage();
+        checkRasterBounds(rasterBounds(preview, node));
+      }
+    } finally {
+      trial.close();
+      renderContext?.renderer.nodePaths.clear();
+    }
+    return view.apply(request, renderContext);
+  }
   // History can change text or shaders without naming their layer.
   // Watch the committed graph only, never a draft or a placement edit.
   const redraw = new Map();
@@ -2131,7 +2172,11 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       ? await withHeadlessExport(async renderer => view.applyText(request,
         async (edit, style) => !!(await prepareReplacement(renderer, edit, style)),
         (node, width) => renderer.measureTextNode(node, width)))
-      : laysVariables ? await applyVariables(request) : view.apply(request);
+      : intent.kind === "vector"
+        ? intent.op === "flatten"
+          ? await withHeadlessExport(async (renderer, ck) => applyVector({ renderer, ck }))
+          : applyVector()
+        : laysVariables ? await applyVariables(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);
   } finally {
     if (release) release();
