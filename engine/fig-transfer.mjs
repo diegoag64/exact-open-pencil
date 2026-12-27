@@ -1,6 +1,7 @@
 import { isEqual } from "es-toolkit/predicate";
 import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
 import { materializeFigFragment } from "@open-pencil/fig";
+import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
 import { convertFontFeatures, FONT_FEATURE_DEFAULTS, forEachImageReference } from "@open-pencil/fig/node-change";
 import { initCodec } from "@open-pencil/kiwi/fig/codec";
 import { figFileKind, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/container";
@@ -314,6 +315,11 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       }, binary });
       checkSize(clipboard.length, maxBytes);
       return clipboard;
+    },
+    async sameClipboard(before, after) {
+      const [previous, current] = await Promise.all([parseFigmaClipboard(before), parseFigmaClipboard(after)]);
+      return previous !== null && current !== null && previous.assetType === current.assetType &&
+        isEqual(previous.nodes, current.nodes) && isEqual(previous.blobs, current.blobs);
     },
     decodeClipboard: (envelope, options) => decodeClipboard(envelope, options, graph.documentColorSpace),
     get nodes() { return transferNodes(); },

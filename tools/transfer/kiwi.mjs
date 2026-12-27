@@ -303,6 +303,44 @@ try {
     checkCard(graph, definitionId, holderId);
   }
   console.log("PASS reopened FIG components and hidden definitions copy with saved default metadata");
+
+  for (let i = 0; i < 48; i++) assert.ok(createInstance(fixture, component.id, holder.id, { x: 5, y: 8 }));
+  await controller.copy({ ...sourceOptions, selectionIds: [holder.id] });
+  const maxBytes = written.figmaHtml.length + 64;
+  const shared = new WorkspaceTransferController({ provider, maxBytes });
+  const cutSession = bindDocument("shared-photos", fixture);
+  const cutView = cutSession.attach("canvas");
+  const cutOptions = () => ({
+    doc: figTransferDocument({
+      graph: fixture, state: cutView.snapshot(), view: cutView,
+      handleStore: shared.getHandleStore("shared-photos"),
+    }),
+    pageId: page.id, selectionIds: [holder.id],
+  });
+  try {
+    await shared.copy(cutOptions());
+    assert.ok(written.figmaHtml.length <= maxBytes);
+    const normalWrite = provider.writeTransfer;
+    provider.writeTransfer = async data => {
+      await normalWrite(data);
+      fixture.updateNode(holder.id, { name: "Changed during write" });
+    };
+    try {
+      await assert.rejects(shared.cut(cutOptions()), { code: "CANCELLED" });
+      assert.equal(fixture.getNode(holder.id).name, "Changed during write");
+    } finally {
+      provider.writeTransfer = normalWrite;
+      fixture.updateNode(holder.id, { name: "Instance holder" });
+    }
+    assert.ok((await shared.cut(cutOptions())).undoGroupId);
+    assert.equal(fixture.getNode(holder.id), undefined);
+    assert.equal(cutView.apply(cutView.request({ kind: "undo" })).reason, undefined);
+    assert.equal(fixture.getChildren(holder.id).length, 49);
+  } finally {
+    shared.dispose();
+    cutSession.close();
+  }
+  console.log("PASS shared-image Kiwi Cut fits the Copy budget, cancels stale writes and undoes in one step");
 } finally {
   controller.dispose();
   session.close();
