@@ -1,0 +1,37 @@
+export const LOCAL_ORIGIN = Symbol("room local edit");
+export const FILE_LOAD_ORIGIN = Symbol("room file load");
+export const ROOM_LINK_DISCLOSURE = "Anyone holding this link can edit this document.";
+
+const webUrl = value => {
+  const url = new URL(value);
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password)
+    throw new TypeError("room link must be an HTTP(S) URL without credentials");
+  return url;
+};
+
+export const createRoomId = () => crypto.randomUUID();
+export const isRoomId = id => typeof id === "string" && /^[\w-]{16,128}$/.test(id);
+
+export function createRoomLink(base, roomId = createRoomId()) {
+  if (!isRoomId(roomId)) throw new TypeError("invalid room id");
+  const url = webUrl(base);
+  url.searchParams.set("room", roomId);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  if (fragment.has("room")) {
+    fragment.delete("room");
+    url.hash = fragment.toString();
+  }
+  return url.href;
+}
+
+export function parseRoomLink(value) {
+  if (isRoomId(value)) return value;
+  if (typeof value !== "string") return null;
+  try {
+    const url = webUrl(/^[?#]/.test(value) ? "https://room.invalid/" + value : value);
+    const ids = [...url.searchParams.getAll("room"), ...new URLSearchParams(url.hash.slice(1)).getAll("room")];
+    return ids.length === 1 && isRoomId(ids[0]) ? ids[0] : null;
+  } catch {
+    return null;
+  }
+}

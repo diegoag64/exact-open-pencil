@@ -181,7 +181,11 @@ button:disabled {cursor:default;color:var(--muted)}
 .mirrored #workspace-find {direction:rtl}
 #workspace-find label {display:flex;align-items:center;gap:4px}
 #workspace-find input[type=checkbox] {width:auto;margin:0}
+.find-kind {inline-size:100%;text-overflow:ellipsis}
 .find-navigation {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:4px;text-align:center}
+.find-replace-controls {display:grid;gap:4px}
+.find-replace-controls[hidden] {display:none}
+.find-replace-actions {display:grid;grid-template-columns:1fr 1fr;gap:4px}
 .find-results {max-block-size:12em;overflow:auto;overscroll-behavior:contain}
 .find-results button {display:grid;width:100%;gap:2px;margin-bottom:2px;text-align:start}
 .find-results button[aria-current=true] {background:var(--selected)}

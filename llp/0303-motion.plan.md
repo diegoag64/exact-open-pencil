@@ -50,7 +50,9 @@ Step 15 ran the packaged browser checks on a host with the pinned runtimes, the 
 
 Step 16 shows the incoming slide number and speaker notes as soon as a manual or timed transition starts, matching pinned Core. The outgoing slide still owns rendering, its timeline and builds until arrival. The Node probes and an isolated headless Chrome capture verified the display; the updated packaged DECK probe could not run on this host.
 
-Next open step: run the packaged held-clock DECK probe with the pinned SDK and reference runtime, then exercise the presenter keyboard routes in WebKit. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, DECK authoring (including notes editing), the filmstrip and the separate speaker window remain open.
+Step 17 ran the packaged held-clock DECK probe with the pinned Exact SDK and OpenPencil runtime. The probe now waits for the transition to finish before advancing the clock toward the next slide's deadline. Chromium verified the incoming slide counter and speaker notes at manual and timed midpoints, along with unchanged saved DECK and FIG fields. WebKit runs the same keyboard checks from the presenter bar, buttons and timeline range.
+
+Next open step: add a reversible DECK speaker notes edit and verify it after save and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, DECK authoring (including notes editing), the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -73,3 +75,4 @@ Next open step: run the packaged held-clock DECK probe with the pinned SDK and r
 - [Step 14: read-only speaker notes in the web presenter](../evidence/0303.md#step-14-read-only-speaker-notes-in-the-web-presenter)
 - [Step 15: DECK notes and keyboard routes in the browser](../evidence/0303.md#step-15-deck-notes-and-keyboard-routes-in-the-browser)
 - [Step 16: live slide counter and speaker notes during transitions](../evidence/0303.md#step-16-live-slide-counter-and-speaker-notes-during-transitions)
+- [Step 17: packaged DECK transitions and WebKit presenter keyboard routes](../evidence/0303.md#step-17-packaged-deck-transitions-and-webkit-presenter-keyboard-routes)

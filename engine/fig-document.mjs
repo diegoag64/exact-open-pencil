@@ -68,7 +68,7 @@ import { presentationSlides } from "./presentation.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { childOrderParent, movableNestedFrame, movableNestedRectangle, nestedSizingParent, resizableLayer, selectionTranslation } from "./session.mjs";
+import { childOrderParent, movableNestedFrame, movableNestedRectangle, nestedSizingParent, resizableLayer, selectionTranslation, transformedSection } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
@@ -282,18 +282,6 @@ function container(node) {
   return ["FRAME", "SECTION", "COMPONENT", "COMPONENT_SET", "INSTANCE", "SLIDE"].includes(node?.type);
 }
 
-// A transformed section can expose ordinary frames and rectangle leaves.
-// Keep other rotated container trees outside the editable page subset.
-function transformedSection(n, scene = graph) {
-  if (n.type !== "SECTION" || n.skew || n.isMask || n.internalOnly || n.layoutMode !== "NONE") return false;
-  const frames = scene.getChildren(n.id);
-  return frames.length > 0 && (n.rotation || n.flipX || n.flipY ||
-    frames.some(f => f.rotation || f.flipX || f.flipY)) &&
-    frames.every(f => f.type === "FRAME" && !f.skew && !f.isMask && !f.internalOnly &&
-      f.layoutMode === "NONE" && scene.getChildren(f.id).every(c =>
-        c.type === "RECTANGLE" && !c.skew && !c.isMask && !c.internalOnly));
-}
-
 function simpleEllipse(node) {
   return node?.type === "ELLIPSE" && !node.isMask && !node.internalOnly &&
     isWholeEllipse(node) && !node.fillGeometry.length && !node.strokes.some(paintShows);
@@ -395,7 +383,7 @@ function supported(page, scene = graph) {
           !wholePageFrame(n, scene) && !shapeFrame(n, scene) &&
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
-            (n.rotation && !(i === 0 && transformedSection(n, scene))))) ||
+            (n.rotation && !(i === 0 && transformedSection(scene, n))))) ||
         !supportedBox(n),
     )
   );
@@ -607,6 +595,18 @@ function canvasPaddingMarks(node) {
     field: "paddingTop", horizontal: false, direction: 1, index: 0,
     rect: { x: 0, y: 0, width: node.width, height: top },
     tick: { x: node.width / 2, y: top / 2 },
+  });
+  const bottom = Math.min(node.paddingBottom, node.height);
+  if (bottom > 0) marks.push({
+    field: "paddingBottom", horizontal: false, direction: -1, index: 0,
+    rect: { x: 0, y: node.height - bottom, width: node.width, height: bottom },
+    tick: { x: node.width / 2, y: node.height - bottom / 2 },
+  });
+  const left = Math.min(node.paddingLeft, node.width);
+  if (left > 0) marks.push({
+    field: "paddingLeft", horizontal: true, direction: 1, index: 0,
+    rect: { x: 0, y: 0, width: left, height: node.height },
+    tick: { x: left / 2, y: node.height / 2 },
   });
   const right = Math.min(node.paddingRight, node.width);
   if (right > 0) marks.push({
@@ -828,7 +828,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         continue;
       }
     }
-    const world = transformed || (n.type === "SECTION" && transformedSection(n));
+    const world = transformed || (n.type === "SECTION" && transformedSection(graph, n));
     if (world) {
       // Raster offsets remain relative to the saved origin. Store the
       // complete local-to-page placement relative to that same origin.
@@ -1837,6 +1837,8 @@ function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, pa
       const marks = [...canvasGapMarks(frame, preview), ...canvasPaddingMarks(frame)];
       const tick = marks.find(mark => mark.field === field && mark.index === index)?.tick ??
         (field === "paddingTop" ? { x: width / 2, y: 0 }
+          : field === "paddingBottom" ? { x: width / 2, y: height }
+          : field === "paddingLeft" ? { x: 0, y: height / 2 }
           : field === "paddingRight" ? { x: width, y: height / 2 }
           : field === "itemSpacing" ? gapTick(frame, preview, index)
           : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
@@ -1887,7 +1889,8 @@ async function checkNestedPlacement(current, intent) {
     if (result.reason) throw Error(result.reason);
     if (!result.revision) return;
     const leading = graph.getNode(current.rows[0]?.id);
-    if (leading && roots.has(leading.id)) {
+    // Section hit testing does not need a frame to contain its layers.
+    if (leading && leading.type !== "SECTION" && roots.has(leading.id)) {
       const next = preview.getNode(leading.id);
       for (const child of graph.getChildren(leading.id)) {
         if (!child.clipsContent && containedFrame(graph, child, 2, leading, child.x, child.y) &&
@@ -2980,7 +2983,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
       !boardEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
       !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
-      !["formatText", "editText", "replaceText", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))

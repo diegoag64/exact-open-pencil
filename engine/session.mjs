@@ -25,7 +25,7 @@ import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt,
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { readComments, writeComments } from "@open-pencil/scene-graph/comments";
 import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
-import { isTransformed } from "@open-pencil/scene-graph/coordinate";
+import { getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
 import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { motionTimeline } from "@open-pencil/scene-graph/motion";
@@ -49,7 +49,7 @@ import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransitio
 import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
-import { FILE_LOAD_ORIGIN, LOCAL_ORIGIN, REMOTE_ORIGIN } from "./rooms.mjs";
+import { FILE_LOAD_ORIGIN, LOCAL_ORIGIN } from "./room-info.mjs";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -74,10 +74,37 @@ export function movableNestedFrame(graph, node, page) {
   return graph.closest(node.id, frame => !plainFrame(frame))?.id === page;
 }
 
+// A transformed section can expose ordinary frames and rectangle leaves.
+// Keep other rotated container trees outside the editable page subset.
+export function transformedSection(scene, n) {
+  if (n.type !== "SECTION" || n.skew || n.isMask || n.internalOnly || n.layoutMode !== "NONE") return false;
+  const frames = scene.getChildren(n.id);
+  return frames.length > 0 && (n.rotation || n.flipX || n.flipY ||
+    frames.some(f => f.rotation || f.flipX || f.flipY)) &&
+    frames.every(f => f.type === "FRAME" && !f.skew && !f.isMask && !f.internalOnly &&
+      f.layoutMode === "NONE" && scene.getChildren(f.id).every(c =>
+        c.type === "RECTANGLE" && !c.skew && !c.isMask && !c.internalOnly));
+}
+
+function transformedSectionFrame(graph, id, page) {
+  const frame = graph.getNode(id), section = graph.getNode(frame?.parentId);
+  return section?.parentId === page && section.visible && !section.locked &&
+    frame.visible && !frame.locked && transformedSection(graph, section);
+}
+
 export function movableNestedRectangle(graph, node, page) {
   return node?.type === "RECTANGLE" && node.parentId !== page &&
     node.visible && !node.locked && !node.isMask && !node.internalOnly && !isTransformed(node) &&
-    plainFrameAncestry(graph, node.parentId, page);
+    (plainFrameAncestry(graph, node.parentId, page) || transformedSectionFrame(graph, node.parentId, page));
+}
+
+// Canvas drags arrive in page axes. Layer positions use their parent's.
+function parentDelta(graph, node, dx, dy) {
+  const parent = graph.getNode(node.parentId);
+  if (parent.type === "CANVAS") return { x: dx, y: dy };
+  const [a, b, , c, d] = getWorldMatrix(parent, graph);
+  const det = a * d - b * c;
+  return { x: (d * dx - b * dy) / det, y: (a * dy - c * dx) / det };
 }
 
 export function selectionTranslation(graph, { page, selection }, intent, canNudge, movableLayer) {
@@ -92,7 +119,9 @@ export function selectionTranslation(graph, { page, selection }, intent, canNudg
   const items = ids.map(id => {
     const node = graph.getNode(id);
     if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
-    return { kind: "move", id, x: node.x + dx, y: node.y + dy };
+    // Arrow keys step along the parent's axes, as OpenPencil's nudge does.
+    const delta = nudge ? { x: dx, y: dy } : parentDelta(graph, node, dx, dy);
+    return { kind: "move", id, x: node.x + delta.x, y: node.y + delta.y };
   });
   if (!nudge && ids.some(id => movableNestedRectangle(graph, graph.getNode(id), page))) {
     const parent = graph.getNode(ids[0]).parentId;
@@ -265,7 +294,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -687,6 +716,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   // A move-only attachment can reverse its own moves, never a step that
   // predates its grant or contains another writer's unrestricted changes.
   const moveOwners = new WeakMap();
+  const trackedUndoSteps = new WeakMap();
+  const stopTrackingUndo = editor.onEditorEvent("history:changed", (change, step) => {
+    const tracked = trackedUndoSteps.get(step);
+    if (!tracked) return;
+    if (change === "undo") tracked.state = "undone";
+    if (change === "redo") tracked.state = "applied";
+  });
   const views = new Map();
   const replies = new Map();
   const journal = [];
@@ -972,6 +1008,29 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!editableLabel(node, page)) return "unknown-layer";
         const { reason } = getNodeEditCapability(graph, id);
         return reason ?? (validOffsets(node.text, intent.caret, intent.caret) ? null : "invalid");
+      }
+      case "replaceFindMatches": {
+        const { matches, replacement, keepCase } = intent;
+        if (!Array.isArray(matches) || !validTextInput(replacement) || typeof keepCase !== "boolean") return "invalid";
+        const byNode = new Map();
+        for (const match of matches) {
+          if (!match || typeof match !== "object" || Array.isArray(match)) return "invalid";
+          const { pageId, nodeId, field, start, end, text } = match;
+          if (!key(pageId) || !key(nodeId) || (field !== "text" && field !== "name") ||
+              typeof text !== "string" || !validOffsets(text, start, end)) return "invalid";
+          if (field !== "text") continue;
+          const group = byNode.get(nodeId);
+          if (!group) byNode.set(nodeId, { text, ranges: [[start, end]] });
+          else {
+            if (group.text !== text) return "invalid";
+            group.ranges.push([start, end]);
+          }
+        }
+        for (const { ranges } of byNode.values()) {
+          ranges.sort((a, b) => a[0] - b[0]);
+          for (let i = 1; i < ranges.length; i++) if (ranges[i][0] < ranges[i - 1][1]) return "invalid";
+        }
+        return null;
       }
       case "formatText":
       case "editText":
@@ -1279,6 +1338,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   const variableEntries = new WeakSet();
+  const measuredEntries = new WeakSet();
 
   // Only the same view, visit and editing session may continue typing
   // in an emptied label. Any intervening document edit forgets its style.
@@ -1520,7 +1580,27 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return refuse("page-load");
       }
     }
-    if (laysVariables(kind) && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
+    if (kind !== "replaceFindMatches" && laysVariables(kind) && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
+    if (((kind === "undo" && measuredEntries.has(history.peekUndo())) ||
+        (kind === "redo" && measuredEntries.has(history.peekRedo()))) && !getTextMeasurer()) return refuse("unmeasured-text");
+    let findReplaceMeasured = false;
+    if (kind === "replaceFindMatches") {
+      try {
+        for (const pageId of new Set(intent.matches.filter(m => m.field === "text").map(m => m.pageId))) {
+          if (graph.getNode(pageId)?.type === "CANVAS") populateFigPage(graph, pageId);
+        }
+      } catch {
+        return refuse("page-load");
+      }
+      for (const match of intent.matches) {
+        if (match.field !== "text") continue;
+        const node = graph.getNode(match.nodeId);
+        if (!node || node.type !== "TEXT" || node.text !== match.text) continue;
+        if (node.textPathData && !isPathTextEditable(node)) continue;
+        if (node.textAutoResize !== "NONE") findReplaceMeasured = true;
+      }
+      if (findReplaceMeasured && !getTextMeasurer()) return refuse("unmeasured-text");
+    }
     const tokenImport = importsTokens ? planDesignTokens(graph, intent.files) : null;
     if (mayReshapePath && losesPathLettering(graph, tokenImport ? { kind, plan: tokenImport.plan } : intent, page))
       return refuse("invalid");
@@ -1566,6 +1646,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const oldest = history.stacks.undo[0];
     const previous = kind === "select" ? null : rows(page);
     let created;
+    let replaced;
     let imported;
     if (kind !== "opacity" && kind !== "select") picker = null;
     const typed = kind === "replaceText" && key(intent.textSession) && key(intent.typing);
@@ -1675,6 +1756,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         } else editor.updateNodeWithUndo(id, content, title);
         break;
       }
+      case "replaceFindMatches":
+        replaced = editor.replaceTextMatches(intent.matches, intent.replacement, { keepCase: intent.keepCase });
+        break;
       case "editText":
       case "replaceText": {
         const replace = ({ start, end, text }) => editor.replaceTextMatches(
@@ -1809,15 +1893,19 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         moveOwners.set(step, view.token);
       }
       if (variableEdits.has(kind)) variableEntries.add(history.peekUndo());
+      if (findReplaceMeasured) measuredEntries.add(history.peekUndo());
       emptied = removed;
       updateRevision(view, previous, kind === "undo" || kind === "redo" ? null : oldest);
     }
     const creation = kind === "slotCreate" ? created : kind === "variableCollectionAdd"
       ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId }
       : kind === "componentPropertyExpose" || kind === "variantPropertyAdd" ? { propertyId: created } : { created };
-    journal.push({ view: view.token, intent, ...creation,
-      ...(imported && { imported: importedTokenIds(graph, imported) }) });
-    return { ...metadata(view), ...creation, ...imported, ...(listEdit && { caret: listEdit.caret }) };
+    if (kind !== "replaceFindMatches" || cursor() !== before) {
+      journal.push({ view: view.token, intent, ...creation,
+        ...(imported && { imported: importedTokenIds(graph, imported) }) });
+    }
+    return { ...metadata(view), ...creation, ...imported,
+      ...(replaced !== undefined && { replaced }), ...(listEdit && { caret: listEdit.caret }) };
   }
 
   function checkRequest(view, request) {
@@ -1899,9 +1987,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function laysVariables(kind) {
-    return variableEdits.has(kind) ||
-      (kind === "undo" && variableEntries.has(history.peekUndo())) ||
-      (kind === "redo" && variableEntries.has(history.peekRedo()));
+    return variableEdits.has(kind) || kind === "replaceFindMatches" ||
+      (kind === "undo" && (variableEntries.has(history.peekUndo()) || measuredEntries.has(history.peekUndo()))) ||
+      (kind === "redo" && (variableEntries.has(history.peekRedo()) || measuredEntries.has(history.peekRedo())));
   }
 
   function attach(id, access = "edit") {
@@ -1935,6 +2023,27 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return {
       request,
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
+      canMove: id => active() && !specWork && allowed(view, "move") && !moveError(view.page, id, view.selection),
+      undoStep: () => active() ? history.peekUndo()?.id : undefined,
+      trackUndoStep(id) {
+        const step = active() && history.peekUndo();
+        if (!step || step.id !== id) return null;
+        const tracked = trackedUndoSteps.get(step) ?? { state: "applied" };
+        trackedUndoSteps.set(step, tracked);
+        return () => tracked.state;
+      },
+      undoSteps(ids) {
+        if (!active() || specWork || saving || !ids.length ||
+            !ids.every((id, index) => {
+              const step = history.peekUndo(ids.length - 1 - index);
+              return step && step.id === id && (access === "edit" || moveOwners.get(step) === view.token);
+            })) return false;
+        for (const id of ids.toReversed()) {
+          if (history.peekUndo()?.id !== id || apply(view, request({ kind: "undo" })).reason)
+            return false;
+        }
+        return true;
+      },
       applySpec: message => applySpec(view, message),
       laysVariables,
       recordTransfer({ revision: expected, page, visit }, label, edit) {
@@ -2129,113 +2238,103 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     };
   }
 
-  function readRoomDocument() {
-    const nodes = Array.from(graph.getAllNodes(), node => {
-      if (node.id === graph.rootId) return null;
-      const { id, type, parentId, childIds, source, expanded, ...fields } = node;
-      return { id, type, parentId: parentId === graph.rootId ? null : parentId,
-        pageId: graph.pageOf(id), orderKey: graph.getNode(parentId)?.childIds.indexOf(id) ?? 0, fields };
-    }).filter(Boolean);
-    return structuredClone({ nodes, comments: readComments(graph) });
-  }
-
-  function bindRoomDocument({ onEdit, onClose, seed }) {
+  function assertCanJoinRoom(seed) {
     assertReadable();
     if (closed || roomBinding) throw new Error("document cannot join another room");
     const first = graph.getNode(firstPage);
     if (!seed && (revision || graph.nodes.size !== 2 || first?.name !== "Page 1" ||
         graph.images.size || graph.variables.size || readComments(graph).length || graph.figSchemaDeflated))
       throw new Error("joining a room needs a fresh document");
-    let reordered = new Set();
-    const unsubscribe = graph.onNodeEvents({
-      reordered(id) {
-        if (!graph.isApplyingPeerChanges && !graph.isApplyingImportedState) reordered.add(id);
-      },
-    });
-    const binding = {
-      onEdit(origin) {
-        const moved = reordered;
-        reordered = new Set();
-        onEdit(origin, moved);
-      },
-      onClose,
-    };
+  }
+
+  // Peers' changes are no undo step here, but they invalidate drafts and may remove pages.
+  function adoptRoomChanges() {
+    const pages = new Set(graph.getPages().map(page => page.id));
+    firstPage = graph.getPages()[0].id;
+    if (!pages.has(editor.state.currentPageId)) editor.state.currentPageId = firstPage;
+    revision++;
+    delta = null;
+    picker = typing = moveGesture = emptied = null;
+    for (const view of views.values()) {
+      if (!pages.has(view.page)) {
+        view.page = firstPage;
+        view.visit++;
+      }
+      view.selection = view.selection.filter(id => selectable(view.page, id));
+      view.draft = null;
+    }
+  }
+
+  function setRoomComment(thread) {
+    assertReadable();
+    const comments = readComments(graph);
+    const existing = comments.findIndex(comment => comment.id === thread.id);
+    if (existing < 0) comments.push(thread);
+    else if (isEqual(comments[existing], thread)) return;
+    else comments[existing] = thread;
+    graph.runOutsideEdits(() => writeComments(graph, comments));
+    commentEdits++;
+    revision++;
+    delta = null;
+    roomBinding.onEdit(LOCAL_ORIGIN);
+  }
+
+  // The pinned room follows the Core editor itself; this is what it needs of one.
+  function bindCollabEditor({ seed, isReadOnly, onEdit, onClose }) {
+    assertCanJoinRoom(seed);
+    const binding = { onEdit, onClose };
     roomBinding = binding;
     const active = () => {
       if (roomBinding !== binding) throw new Error("room document detached");
     };
     return {
-      read() {
+      editor: {
+        get graph() { return graph; },
+        isReadOnly,
+        onEditorEvent: editor.onEditorEvent,
+        requestRender: editor.requestRender,
+        refreshVariables: scope => editor.refreshVariables(scope),
+        refreshDocumentSettings: () => editor.refreshDocumentSettings(),
+        adoptChanges: apply => apply(),
+        get currentPageId() { return editor.state.currentPageId; },
+        switchPage: async id => { editor.state.currentPageId = id; },
+        // Sessions have no document name to share.
+        documentName: "",
+        setDocumentName() {},
+        onDocumentRenamed: () => () => {},
+      },
+      // A shared file must hold every page before peers can see it.
+      loadPages() {
         active();
-        return readRoomDocument();
+        for (const page of graph.getPages(true)) loadPage(page.id);
       },
       loadPage(id) {
         active();
         assertReadable();
         return graph.getNode(id)?.type === "CANVAS" && loadPage(id);
       },
-      apply({ nodes, comments }, origin) {
+      getComments() {
         active();
-        if (origin !== REMOTE_ORIGIN && origin !== FILE_LOAD_ORIGIN) throw new TypeError("room apply origin");
-        const incoming = new Set(nodes.map(node => node.id));
-        graph.applyPeerChangesDuring(() => graph.applyImportedStateDuring(() => graph.withBufferedEvents(() => {
-          const indexes = new Map();
-          for (const { id, type, parentId, fields } of nodes) {
-            const parent = parentId ?? graph.rootId;
-            const index = indexes.get(parent) ?? 0;
-            indexes.set(parent, index + 1);
-            const node = graph.getNode(id);
-            if (!node) graph.createNode(type, parent, structuredClone(fields), id);
-            if (graph.getNode(parent).childIds[index] !== id) graph.insertChildAt(id, parent, index);
-            if (node) {
-              const patch = Object.fromEntries(Object.entries(fields).filter(([name, value]) => !isEqual(node[name], value)));
-              if (node.type !== type) patch.type = type;
-              if (Object.keys(patch).length) graph.updateNode(id, structuredClone(patch));
-            }
-          }
-          for (const id of graph.nodes.keys())
-            if (id !== graph.rootId && !incoming.has(id)) graph.deleteNode(id);
-          if (!isEqual(readComments(graph), comments)) writeComments(graph, comments);
-        })));
-        firstPage = graph.getPages()[0].id;
-        if (!graph.getNode(editor.state.currentPageId)) editor.state.currentPageId = firstPage;
-        revision++;
-        delta = null;
-        picker = typing = moveGesture = emptied = null;
-        for (const view of views.values()) {
-          if (!graph.getNode(view.page)) {
-            view.page = firstPage;
-            view.visit++;
-          }
-          view.selection = view.selection.filter(id => selectable(view.page, id));
-          view.draft = null;
-        }
+        assertReadable();
+        return readComments(graph);
+      },
+      adopt() {
+        active();
+        adoptRoomChanges();
       },
       setComment(thread) {
         active();
-        assertReadable();
-        const comments = readComments(graph);
-        const existing = comments.findIndex(comment => comment.id === thread.id);
-        if (existing < 0) comments.push(thread);
-        else if (isEqual(comments[existing], thread)) return;
-        else comments[existing] = thread;
-        graph.runOutsideEdits(() => writeComments(graph, comments));
-        commentEdits++;
-        revision++;
-        delta = null;
-        binding.onEdit(LOCAL_ORIGIN);
+        setRoomComment(thread);
       },
       close() {
-        if (roomBinding !== binding) return;
-        unsubscribe();
-        roomBinding = undefined;
+        if (roomBinding === binding) roomBinding = undefined;
       },
     };
   }
 
   return {
     attach,
-    bindRoomDocument,
+    bindCollabEditor,
     noteShaderFrameAlias(id, image, next) {
       if (!shaderFrameAliases.has(id)) shaderFrameAliases.set(id, new Map());
       const aliases = shaderFrameAliases.get(id);
@@ -2300,6 +2399,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       replies.clear();
       shaderFrameAliases.clear();
       journal.length = 0;
+      stopTrackingUndo();
       editor.dispose();
       editor.releaseGraphResources();
       graph = editor = flushConnectors = vector = history = delta = saving = null;
@@ -2329,8 +2429,18 @@ function* replaySteps(session, log, graph) {
         : { ...target, nodeIds: target.nodeIds.map(id => ids.get(id) ?? id) } };
     }
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "duplicate", "move", "resize", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
-      return { ...intent, id: ids.get(intent.id) };
+    if (["delete", "opacity", "duplicate", "move", "resize", "layout", "replaceText", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
+      return { ...intent, id: ids.get(intent.id) ?? intent.id };
+    }
+    if (intent.kind === "replaceFindMatches") {
+      return {
+        ...intent,
+        matches: intent.matches.map(match => ({
+          ...match,
+          pageId: ids.get(match.pageId) ?? session.ready().pageIds[0],
+          nodeId: ids.get(match.nodeId) ?? match.nodeId,
+        })),
+      };
     }
     if (intent.kind === "create" && Object.hasOwn(intent, "parentId"))
       return { ...intent, parentId: ids.get(intent.parentId) };
