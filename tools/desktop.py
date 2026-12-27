@@ -264,26 +264,94 @@ def macos_fonts(negative):
         return result.returncode
 
 
+def validate_menu_contract(contract):
+    source = "\n".join(line for line in contract.splitlines() if not line.lstrip().startswith("//"))
+    commands = re.search(r"(?ms)^  derive fileCommands = \[\n(.*?)^  \]", source)
+    require(commands is not None, "app.contract: missing fileCommands")
+    entries = []
+    for line in commands[1].splitlines():
+        entry = re.fullmatch(r'\s*EditorCommand\(id="([^"]+)", group="File", .*?, keys="([^"]+)", .*\),?', line)
+        require(entry is not None, "app.contract: malformed File command")
+        entries.append(entry.groups())
+    expected = {
+        "new-design": "Cmd + N", "new-tab": "Cmd + T", "open": "Cmd + O",
+        "save-copy": "Cmd + S", "save-as": "Cmd + Shift + S", "close-tab": "Cmd + W",
+        "previous-tab": "Ctrl + Shift + Tab", "next-tab": "Ctrl + Tab", "settings": "Cmd + ,",
+    }
+    require(len(entries) == len(expected) and dict(entries) == expected,
+            "app.contract: File command roster or shortcut changed")
+    bindings = re.findall(
+        r'(?m)^        for item in fileCommands key=item.id:\n'
+        r'          if item.id == "settings":\n'
+        r'            (button\([^\n]+\))\n'
+        r'          else:\n'
+        r'            (button\([^\n]+\))$', source)
+    require(len(bindings) == 1, "app.contract: missing unique Settings and File menu branches")
+    for menu, button in zip(("app", "file"), bindings[0]):
+        for attribute in (f'-exact-menu="{menu}"', "aria-label=item.label",
+                          "aria-keyshortcuts=chord(item.keys, commandKey)", "press=runShortcut(item.id)"):
+            require(re.search(r"[(,]\s*" + re.escape(attribute) + r"\s*(?:,|\)$)", button),
+                    f"app.contract: {menu} menu button missing {attribute}")
+    require(len(re.findall(r"(?m)^\s*button\([^\n]*-exact-menu=", source)) == 2,
+            "app.contract: unexpected additional menu bindings")
+    require('  state commandKey = "Meta"\n' in source and
+            'keys.split(" + ").join("+").split("Cmd").join(command).split("Ctrl").join("Control")' in source,
+            "app.contract: macOS chord conversion changed")
+
+
+def macos_menus(negative):
+    require(sys.platform == "darwin", "the menu probe requires macOS")
+    validate_menu_contract((ROOT / "app/app.contract").read_text())
+    print("PASS Contract declares eight File menu shortcuts and Settings in the App menu", flush=True)
+    source = ROOT / "tools/native/MenuRoutingTest.swift"
+    expected = "FAIL Workspace B menu action changed the wrong workspace"
+    with tempfile.TemporaryDirectory(dir=ROOT if os.environ.get("PORT_ROOT") else None) as directory:
+        work = Path(directory)
+        if negative:
+            original = source.read_text()
+            action = "let window = focusedWindow"
+            require(original.count(action) == 1, "expected one menu action to retarget")
+            source = work / source.name
+            source.write_text(original.replace(action, "let window: ProbeWindow? = firstWindow"))
+        binary = work / "menu-routing-test"
+        compile_result = subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-o", binary, source], cwd=work)
+        require(compile_result.returncode == 0, f"menu probe did not compile (exit {compile_result.returncode})")
+        if not negative:
+            return subprocess.run([binary], cwd=work, timeout=30).returncode
+        result = subprocess.run([binary], cwd=work, text=True, capture_output=True, timeout=30)
+        print(result.stdout, end="", flush=True)
+        print(result.stderr, end="", file=sys.stderr, flush=True)
+        require(result.returncode == 1 and expected in result.stderr.splitlines(),
+                "menu negative control did not fail for the expected reason")
+        return result.returncode
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--json", action="store_true", help="format the report as JSON")
     probes = args.add_mutually_exclusive_group()
     probes.add_argument("--macos-fonts", action="store_true", help="exercise CoreText and the native font cache")
     probes.add_argument("--macos-fonts-negative-control", action="store_true", help="test without the cache generation guard")
+    probes.add_argument("--macos-menus", action="store_true", help="exercise Contract declarations and AppKit menu routing")
+    probes.add_argument("--macos-menus-negative-control", action="store_true", help="target the stale window in the menu probe")
     options = args.parse_args()
+    check = "Desktop inventory"
     try:
         if options.macos_fonts or options.macos_fonts_negative_control:
+            check = "macOS font probe"
             return macos_fonts(options.macos_fonts_negative_control)
+        if options.macos_menus or options.macos_menus_negative_control:
+            check = "macOS menu probe"
+            return macos_menus(options.macos_menus_negative_control)
         table = json.loads((ROOT / "tools/desktop/capabilities.json").read_text())
         validate_table(ROOT, table)
         manifest = json.loads((ROOT / "app/app.json").read_text())
         members = validate_admission(ROOT, manifest)
         negatives = negative_controls(ROOT, table)
         sdk = sdk_checks(ROOT, table)
-    except (OSError, ValueError) as error:
-        check = "macOS font probe" if options.macos_fonts or options.macos_fonts_negative_control else "Desktop inventory"
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"{check} failed: {error}", file=sys.stderr)
-        return 1
+        return 2 if options.macos_menus_negative_control else 1
     hosts = {host: {"view_admission": row["view_admission_status"],
                     "services": dict(Counter(service["status"] for service in row["services"].values()))}
              for host, row in table.items()}
