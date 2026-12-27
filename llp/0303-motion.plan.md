@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
+**Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/scene-graph/src/slides`, `packages/fig/src/node-change/slides`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
 **Related:** LLP 0301, LLP 0205
 **Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `tools/session/motion.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
 
@@ -36,7 +36,9 @@ Step 8 connects top-level slide builds to the web presenter. Automatic steps pla
 
 Step 9 admits imported DECKs to the web workspace and presents the slides in the first grid's row and child order, omitting skipped slides. The Node probes verify deck order and workspace navigation; the real-file browser and session checks are blocked on the verification host's missing runtimes.
 
-Next open step: run the imported DECK browser and session checks on a host with the pinned runtimes. Then verify imported slide transitions at a fixed clock. Interactive states, overlays, Lottie, DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 10 adds read-only, held-clock sampling from an imported DECK slide to the next presented slide. It uses the outgoing slide's transition and returns ordered frames and build and timeline overlays. The standalone Node probes passed; the Core comparison and imported-file browser checks remain blocked on this host. This does not play transitions in the web presenter.
+
+Next open step: run the DECK session and browser checks on a host with the pinned runtimes, then connect transition sampling to the web presenter and verify composited pixels and interruption. Interactive states, overlays, Lottie, DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -52,3 +54,4 @@ Next open step: run the imported DECK browser and session checks on a host with 
 - [Step 7: held-clock slide builds](../evidence/0303.md#step-7-held-clock-slide-builds)
 - [Step 8: web presenter build playback](../evidence/0303.md#step-8-web-presenter-build-playback)
 - [Step 9: imported DECK order](../evidence/0303.md#step-9-imported-deck-order)
+- [Step 10: held-clock imported slide transitions](../evidence/0303.md#step-10-held-clock-imported-slide-transitions)

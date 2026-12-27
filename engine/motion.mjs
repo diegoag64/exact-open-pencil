@@ -1,8 +1,10 @@
-import { animatedLayersAt, motionTimeline } from "@open-pencil/scene-graph/motion";
-import { layerAtRest, layerFrameAt, timedBuild } from "@open-pencil/scene-graph/slides";
-import { resolveMotion } from "@open-pencil/scene-graph/variables";
+import { timelinePosition } from "@open-pencil/core/present";
+import { animatedLayersAt, animatesUnder, motionTimeline } from "@open-pencil/scene-graph/motion";
+import { layerAtRest, layerFrameAt, resolveSlideTransition, slideBuild, timedBuild, transitionFrames } from "@open-pencil/scene-graph/slides";
+import { easingPosition, easingSeconds, resolveMotion } from "@open-pencil/scene-graph/variables";
 import { getTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { withMotionLayout } from "../node_modules/@open-pencil/core/dist/layout/motion.js";
+import { sampleDeckTransition } from "./presentation.mjs";
 
 // The animated fields for which Core lays a copy of the frame out again.
 const layoutFields = ["width", "height", "itemSpacing", "counterAxisSpacing", "paddingLeft", "paddingTop",
@@ -52,4 +54,44 @@ export function sampleSlideBuild(graph, slideId, input) {
     return { id, ...frame };
   }));
   return { clicks, clickCount, time: at, layers };
+}
+
+// At departure, elapsed is time since the outgoing slide appeared and played
+// counts settled build steps, including its automatic first step, if played.
+export function sampleSlideTransition(graph, page, fromSlideId, time, resizesText, options = {}) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) return { reason: "invalid" };
+  const { outgoingElapsed = 0, outgoingBuildPlayed } = options;
+  if (!Number.isFinite(outgoingElapsed) || outgoingElapsed < 0 ||
+      (outgoingBuildPlayed !== undefined && (!Number.isSafeInteger(outgoingBuildPlayed) || outgoingBuildPlayed < 0)))
+    return { reason: "invalid" };
+  const sample = sampleDeckTransition(graph, page, fromSlideId, time, {
+    resolve(slide) {
+      const transition = resolveSlideTransition(graph, slide);
+      return transition && { ...transition, seconds: easingSeconds(transition.easing, transition.duration) };
+    },
+    frames: ({ style, easing, duration }, at) => transitionFrames(style, easingPosition(easing, at, duration)),
+  });
+  if (sample.reason) return sample;
+  const outgoingBuild = slideBuild(graph, fromSlideId);
+  const played = outgoingBuildPlayed ?? outgoingBuild.length;
+  if (played > outgoingBuild.length) return { reason: "invalid" };
+  const motion = [], layers = [];
+  function addOverlays(id, build, played, elapsed) {
+    if (!Number.isFinite(elapsed)) return { reason: "invalid" };
+    if (animatesUnder(graph, id)) {
+      const frame = graph.getNode(id);
+      const at = timelinePosition(motionTimeline(frame), elapsed);
+      const held = sampleFrameMotion(graph, frame, at, resizesText);
+      if (held.reason) return held;
+      for (const layer of held.layers) motion.push(layer);
+    }
+    for (const [index, step] of build.entries())
+      for (const { id, animation } of step.layers) layers.push({ id, ...layerAtRest(animation, index < played) });
+  }
+  if (sample.time < sample.duration) {
+    const outgoing = addOverlays(fromSlideId, outgoingBuild, played, outgoingElapsed + sample.time);
+    if (outgoing) return outgoing;
+  }
+  const incoming = addOverlays(sample.toSlideId, slideBuild(graph, sample.toSlideId), 0, 0);
+  return incoming ?? { ...sample, motion, layers };
 }

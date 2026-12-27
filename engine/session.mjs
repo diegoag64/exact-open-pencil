@@ -44,7 +44,7 @@ import { boardEdits, boardError, boardListShorthand, editBoard, remapBoard, trac
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
-import { sampleFrameMotion, sampleMotion, sampleSlideBuild } from "./motion.mjs";
+import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransition } from "./motion.mjs";
 import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
@@ -1997,6 +1997,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           ...header(), slideIndex: index, slideNumber: index + 1, slideCount: slides.length, ...result,
           ...(build && { build }),
         };
+      },
+      samplePresentationTransition(fromSlideId, time, options) {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        const result = sampleSlideTransition(graph, view.page, fromSlideId, time, resizesText, options);
+        return result.reason ? refuse(result.reason) : { ...header(), ...result };
       },
       exportDesignTokens() {
         return !active() ? refuse("detached") : specWork ? refuse("spec-busy") : exportDesignTokens(graph);
