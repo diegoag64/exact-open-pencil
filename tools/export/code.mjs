@@ -180,11 +180,18 @@ async function assertAnimation() {
   const { nodeId } = importLottie(graph, graph.getPages()[0].id, animation, { name: "Spinner", x: 0, y: 0 });
   const frame = graph.getNode(nodeId);
   const target = { scope: "node", nodeId: frame.id };
+  // A child that laying its page out would move.
+  const stack = graph.createNode("FRAME", graph.getPages()[0].id,
+    { name: "Stack", x: 200, width: 100, height: 100, layoutMode: "VERTICAL", paddingTop: 10, paddingLeft: 10 });
+  const child = graph.createNode("RECTANGLE", stack.id, { width: 20, height: 20 });
   for (const extension of ["json", "lottie"]) {
     if (extension === "lottie") graph.updateNode(graph.getChildren(frame.id)[0].id, { opacity: 0.5 });
     for (const framework of ["html", "vue", "react"]) {
       const files = artifactFiles(await exportCode(graph, target, { framework }));
+      const { x, y } = graph.getNode(child.id);
+      assert.deepEqual([x, y], [0, 0], `${framework} ${extension}: export must not lay out the open page`);
       const core = await layerCode(graph, [frame.id], { framework, styling: "css" });
+      graph.updateNode(child.id, { x: 0, y: 0 });
       assert.deepEqual(Object.keys(files).sort(), core.map(file => file.path).sort());
       const text = Object.values(files).map(content => decode(content)).join("\n");
       assert.match(text, /dotlottie/i, `${framework}: the animation plays through a dotLottie player`);

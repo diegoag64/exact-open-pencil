@@ -320,7 +320,10 @@ export async function exportCode(graph, target, { framework = "html", styling = 
   if (!CODE_FRAMEWORKS.includes(framework)) throw new Error(`Unknown code framework: ${framework}`);
   if (!COMPONENT_STYLINGS.includes(styling)) throw new Error(`Unknown code styling: ${styling}`);
   const { nodeIds } = resolveExportTarget(graph, target);
-  const files = await layerCode(graph, nodeIds, { framework, styling });
+  // Rebuilding a marked animation lays out its page, so Core draws copied layers.
+  const { graph: drawn } = extractExportGraph(graph, { scope: "document" });
+  Object.assign(drawn, { images: graph.images, variables: graph.variables, variableCollections: graph.variableCollections });
+  const files = await layerCode(drawn, nodeIds, { framework, styling });
   // HTML always has its page, which is empty when no layer is drawn.
   if (!files.some(({ content }) => content.length)) throw new Error("Nothing to export");
   const report = { warnings: [], warningSummary: [] };
