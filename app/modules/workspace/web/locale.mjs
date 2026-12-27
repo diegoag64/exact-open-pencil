@@ -381,6 +381,21 @@ export const panelLabels = {
   "zh-CN": {"navigation": "移动面板导航", "layers": "图层", "pages": "页面", "design": "设计", "position": "位置", "noSelection": "未选择任何内容"},
 };
 
+export const gapLabels = {
+  "en": { HORIZONTAL: "Horizontal gap", VERTICAL: "Vertical gap" },
+  "ar": { HORIZONTAL: "المسافة الأفقية", VERTICAL: "المسافة العمودية" },
+  "de": { HORIZONTAL: "Horizontaler Abstand", VERTICAL: "Vertikaler Abstand" },
+  "es": { HORIZONTAL: "Espaciado horizontal", VERTICAL: "Espaciado vertical" },
+  "fr": { HORIZONTAL: "Espacement horizontal", VERTICAL: "Espacement vertical" },
+  "it": { HORIZONTAL: "Spaziatura orizzontale", VERTICAL: "Spaziatura verticale" },
+  "ja": { HORIZONTAL: "水平方向の間隔", VERTICAL: "垂直方向の間隔" },
+  "ko": { HORIZONTAL: "가로 간격", VERTICAL: "세로 간격" },
+  "pl": { HORIZONTAL: "Odstep poziomy", VERTICAL: "Odstep pionowy" },
+  "pt-BR": { HORIZONTAL: "Espaçamento horizontal", VERTICAL: "Espaçamento vertical" },
+  "ru": { HORIZONTAL: "Горизонтальный отступ", VERTICAL: "Вертикальный отступ" },
+  "zh-CN": { HORIZONTAL: "水平间距", VERTICAL: "垂直间距" },
+};
+
 // The Mac port saves a separate FIG and refuses to overwrite an existing file.
 const savePanelText = {
   en: [" copy", "Choose a new filename. Existing files cannot be replaced."],
