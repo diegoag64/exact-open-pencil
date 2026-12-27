@@ -381,6 +381,21 @@ export const panelLabels = {
   "zh-CN": {"navigation": "移动面板导航", "layers": "图层", "pages": "页面", "design": "设计", "position": "位置", "noSelection": "未选择任何内容"},
 };
 
+export const imageReplacementLabels = {
+  "en": ["Replace image", "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."],
+  "ar": ["استبدال الصورة", "تعذّر استبدال الصورة. اختر صورة PNG أو JPEG أو WebP صالحة."],
+  "de": ["Bild ersetzen", "Das Bild konnte nicht ersetzt werden. Wähle ein gültiges PNG-, JPEG- oder WebP-Bild."],
+  "es": ["Reemplazar imagen", "No se pudo reemplazar la imagen. Elige una imagen PNG, JPEG o WebP válida."],
+  "fr": ["Remplacer l’image", "Impossible de remplacer l’image. Choisissez une image PNG, JPEG ou WebP valide."],
+  "it": ["Sostituisci immagine", "Impossibile sostituire l’immagine. Scegli un’immagine PNG, JPEG o WebP valida."],
+  "ja": ["画像を置き換え", "画像を置き換えられませんでした。有効な PNG、JPEG、WebP 画像を選択してください。"],
+  "ko": ["이미지 바꾸기", "이미지를 바꿀 수 없습니다. 올바른 PNG, JPEG 또는 WebP 이미지를 선택하세요."],
+  "pl": ["Zastąp obraz", "Nie udało się zastąpić obrazu. Wybierz prawidłowy obraz PNG, JPEG lub WebP."],
+  "pt-BR": ["Substituir imagem", "Não foi possível substituir a imagem. Escolha uma imagem PNG, JPEG ou WebP válida."],
+  "ru": ["Заменить изображение", "Не удалось заменить изображение. Выберите корректный файл PNG, JPEG или WebP."],
+  "zh-CN": ["替换图片", "无法替换图片。请选择有效的 PNG、JPEG 或 WebP 图片。"],
+};
+
 export const gapLabels = {
   "en": { HORIZONTAL: "Horizontal gap", VERTICAL: "Vertical gap" },
   "ar": { HORIZONTAL: "المسافة الأفقية", VERTICAL: "المسافة العمودية" },
@@ -394,6 +409,36 @@ export const gapLabels = {
   "pt-BR": { HORIZONTAL: "Espaçamento horizontal", VERTICAL: "Espaçamento vertical" },
   "ru": { HORIZONTAL: "Горизонтальный отступ", VERTICAL: "Вертикальный отступ" },
   "zh-CN": { HORIZONTAL: "水平间距", VERTICAL: "垂直间距" },
+};
+
+export const flexAlignmentLabels = {
+  "en": ["Alignment", "Auto", "Align top", "Align center vertically", "Align bottom", "Align left", "Align center horizontally", "Align right"],
+  "ar": ["المحاذاة", "تلقائي", "محاذاة للأعلى", "توسيط عمودي", "محاذاة للأسفل", "محاذاة لليسار", "توسيط أفقي", "محاذاة لليمين"],
+  "de": ["Ausrichtung", "Automatisch", "Oben ausrichten", "Vertikal zentrieren", "Unten ausrichten", "Links ausrichten", "Horizontal zentrieren", "Rechts ausrichten"],
+  "es": ["Alineación", "Auto", "Alinear arriba", "Centrar verticalmente", "Alinear abajo", "Alinear a la izquierda", "Centrar horizontalmente", "Alinear a la derecha"],
+  "fr": ["Alignement", "Auto", "Aligner en haut", "Centrer verticalement", "Aligner en bas", "Aligner à gauche", "Centrer horizontalement", "Aligner à droite"],
+  "it": ["Allineamento", "Auto", "Allinea in alto", "Centra verticalmente", "Allinea in basso", "Allinea a sinistra", "Centra orizzontalmente", "Allinea a destra"],
+  "ja": ["整列", "自動", "上揃え", "垂直方向の中央揃え", "下揃え", "左揃え", "水平方向の中央揃え", "右揃え"],
+  "ko": ["정렬", "자동", "위쪽 정렬", "세로 가운데 정렬", "아래쪽 정렬", "왼쪽 정렬", "가로 가운데 정렬", "오른쪽 정렬"],
+  "pl": ["Wyrównanie", "Auto", "Wyrównaj do góry", "Wyśrodkuj pionowo", "Wyrównaj do dołu", "Wyrównaj do lewej", "Wyśrodkuj poziomo", "Wyrównaj do prawej"],
+  "pt-BR": ["Alinhamento", "Automático", "Alinhar ao topo", "Centralizar verticalmente", "Alinhar à base", "Alinhar à esquerda", "Centralizar horizontalmente", "Alinhar à direita"],
+  "ru": ["Выравнивание", "Авто", "Выровнять по верхнему краю", "Выровнять по центру по вертикали", "Выровнять по нижнему краю", "Выровнять по левому краю", "Выровнять по центру по горизонтали", "Выровнять по правому краю"],
+  "zh-CN": ["对齐", "自动", "顶部对齐", "垂直居中", "底部对齐", "左对齐", "水平居中", "右对齐"],
+};
+
+export const sizingLabels = {
+  "en": ["Width", "Height", "Fixed", "Hug", "Relative"],
+  "ar": ["العرض", "الارتفاع", "ثابت", "احتواء", "نسبي"],
+  "de": ["Breite", "Höhe", "Fest", "An Inhalt anpassen", "Relativ"],
+  "es": ["Anchura", "Altura", "Fijo", "Ajustar al contenido", "Relativo"],
+  "fr": ["Largeur", "Hauteur", "Fixe", "Ajuster au contenu", "Relatif"],
+  "it": ["Larghezza", "Altezza", "Fisso", "Adatta al contenuto", "Relativo"],
+  "ja": ["幅", "高さ", "固定", "コンテンツに合わせる", "相対"],
+  "ko": ["너비", "높이", "고정", "맞춤", "상대"],
+  "pl": ["Szerokość", "Wysokość", "Stały", "Dopasuj do zawartości", "Względny"],
+  "pt-BR": ["Largura", "Altura", "Fixo", "Ajustar", "Relativo"],
+  "ru": ["Ширина", "Высота", "Фиксированный", "По содержимому", "Относительный"],
+  "zh-CN": ["宽度", "高度", "固定", "适应内容", "相对"],
 };
 
 export const paddingLabels = {
@@ -1475,18 +1520,33 @@ export const settingsLabels = {
 };
 
 export const editLabels = {
-  "en": { rectangle: "Rectangle", polygon: "Polygon", undo: "Undo", redo: "Redo", selectAll: "Select all", selectInverse: "Select inverse" },
-  "ar": { rectangle: "مستطيل", polygon: "مضلّع", undo: "تراجع", redo: "إعادة", selectAll: "تحديد الكل", selectInverse: "عكس التحديد" },
-  "de": { rectangle: "Rechteck", polygon: "Polygon", undo: "Rückgängig", redo: "Wiederholen", selectAll: "Alles auswählen", selectInverse: "Auswahl umkehren" },
-  "es": { rectangle: "Rectángulo", polygon: "Polígono", undo: "Deshacer", redo: "Rehacer", selectAll: "Seleccionar todo", selectInverse: "Invertir selección" },
-  "fr": { rectangle: "Rectangle", polygon: "Polygone", undo: "Annuler", redo: "Rétablir", selectAll: "Tout sélectionner", selectInverse: "Inverser la sélection" },
-  "it": { rectangle: "Rettangolo", polygon: "Poligono", undo: "Annulla", redo: "Ripeti", selectAll: "Seleziona tutto", selectInverse: "Inverti selezione" },
-  "ja": { rectangle: "長方形", polygon: "多角形", undo: "元に戻す", redo: "やり直し", selectAll: "すべて選択", selectInverse: "選択範囲を反転" },
-  "ko": { rectangle: "사각형", polygon: "다각형", undo: "실행 취소", redo: "다시 실행", selectAll: "모두 선택", selectInverse: "선택 반전" },
-  "pl": { rectangle: "Prostokąt", polygon: "Wielokąt", undo: "Cofnij", redo: "Ponów", selectAll: "Zaznacz wszystko", selectInverse: "Odwróć zaznaczenie" },
-  "pt-BR": { rectangle: "Retângulo", polygon: "Polígono", undo: "Desfazer", redo: "Refazer", selectAll: "Selecionar tudo", selectInverse: "Inverter seleção" },
-  "ru": { rectangle: "Прямоугольник", polygon: "Многоугольник", undo: "Отменить", redo: "Повторить", selectAll: "Выделить всё", selectInverse: "Инвертировать выделение" },
-  "zh-CN": { rectangle: "矩形", polygon: "多边形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
+  "en": { rectangle: "Rectangle", polygon: "Polygon", star: "Star", undo: "Undo", redo: "Redo", selectAll: "Select all", selectInverse: "Select inverse" },
+  "ar": { rectangle: "مستطيل", polygon: "مضلّع", star: "نجمة", undo: "تراجع", redo: "إعادة", selectAll: "تحديد الكل", selectInverse: "عكس التحديد" },
+  "de": { rectangle: "Rechteck", polygon: "Polygon", star: "Stern", undo: "Rückgängig", redo: "Wiederholen", selectAll: "Alles auswählen", selectInverse: "Auswahl umkehren" },
+  "es": { rectangle: "Rectángulo", polygon: "Polígono", star: "Estrella", undo: "Deshacer", redo: "Rehacer", selectAll: "Seleccionar todo", selectInverse: "Invertir selección" },
+  "fr": { rectangle: "Rectangle", polygon: "Polygone", star: "Étoile", undo: "Annuler", redo: "Rétablir", selectAll: "Tout sélectionner", selectInverse: "Inverser la sélection" },
+  "it": { rectangle: "Rettangolo", polygon: "Poligono", star: "Stella", undo: "Annulla", redo: "Ripeti", selectAll: "Seleziona tutto", selectInverse: "Inverti selezione" },
+  "ja": { rectangle: "長方形", polygon: "多角形", star: "スター", undo: "元に戻す", redo: "やり直し", selectAll: "すべて選択", selectInverse: "選択範囲を反転" },
+  "ko": { rectangle: "사각형", polygon: "다각형", star: "별", undo: "실행 취소", redo: "다시 실행", selectAll: "모두 선택", selectInverse: "선택 반전" },
+  "pl": { rectangle: "Prostokąt", polygon: "Wielokąt", star: "Gwiazda", undo: "Cofnij", redo: "Ponów", selectAll: "Zaznacz wszystko", selectInverse: "Odwróć zaznaczenie" },
+  "pt-BR": { rectangle: "Retângulo", polygon: "Polígono", star: "Estrela", undo: "Desfazer", redo: "Refazer", selectAll: "Selecionar tudo", selectInverse: "Inverter seleção" },
+  "ru": { rectangle: "Прямоугольник", polygon: "Многоугольник", star: "Звезда", undo: "Отменить", redo: "Повторить", selectAll: "Выделить всё", selectInverse: "Инвертировать выделение" },
+  "zh-CN": { rectangle: "矩形", polygon: "多边形", star: "星形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
+};
+
+export const vectorLabels = {
+  "en": "Pen|Pencil|Union selection|Subtract selection|Intersect selection|Exclude selection|Flatten|Swap start and end points|Reverse open path",
+  "ar": "القلم|قلم الرصاص|دمج التحديد|طرح التحديد|تقاطع التحديد|استبعاد التحديد|تسطيح|تبديل البداية والنهاية|عكس المسار المفتوح",
+  "de": "Stift|Bleistift|Auswahl vereinen|Auswahl subtrahieren|Auswahl schneiden|Auswahl ausschließen|Abflachen|Start- und Endpunkt tauschen|Offenen Pfad umkehren",
+  "es": "Pluma|Lápiz|Selección de unión|Selección de sustracción|Selección de intersección|Selección de exclusión|Aplanar|Intercambiar inicio y fin|Invertir trazado abierto",
+  "fr": "Plume|Crayon|Union de la sélection|Soustraire la sélection|Intersection de la sélection|Exclure la sélection|Aplatir|Inverser le début et la fin|Inverser le tracé ouvert",
+  "it": "Penna|Matita|Unisci selezione|Sottrai selezione|Interseca selezione|Escludi selezione|Appiattisci|Scambia inizio e fine|Inverti tracciato aperto",
+  "ja": "ペンツール|鉛筆|選択範囲を結合 (合体)|選択範囲を型抜き (型抜き)|選択範囲を交差 (交差)|選択範囲を中抜き (除外)|フラット化|始点と終点を入れ替え|開いたパスを反転",
+  "ko": "펜|연필|선택 항목 합치기|선택 항목 빼기|선택 항목 교차|선택 항목 제외|평탄화|시작점과 끝점 바꾸기|열린 패스 뒤집기",
+  "pl": "Pióro|Ołówek|Połącz zaznaczenie|Odejmij zaznaczenie|Przetnij zaznaczenie|Wyklucz zaznaczenie|Spłaszcz|Zamień początek i koniec|Odwróć otwartą ścieżkę",
+  "pt-BR": "Caneta|Lápis|Unir seleção|Subtrair seleção|Interseccionar seleção|Excluir seleção|Achatar|Trocar início e fim|Inverter caminho aberto",
+  "ru": "Перо|Карандаш|Объединить выделение|Вычесть выделение|Пересечь выделение|Исключить выделение|Сгладить|Поменять начало и конец местами|Развернуть открытый контур",
+  "zh-CN": "钢笔|铅笔|合并所选内容|减去所选内容|相交所选内容|排除所选内容|扁平化|交换起点和终点|反转开放路径",
 };
 
 export const homeActions = {
