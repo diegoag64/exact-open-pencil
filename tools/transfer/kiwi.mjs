@@ -484,7 +484,7 @@ function swatch(graph, name, variableId, variableModes = {}) {
   });
 }
 
-async function withClipboard(source, target, run, validatePage) {
+async function withClipboard(source, target, run, validatePage, isWholeLayer) {
   const owner = new WorkspaceTransferController({ provider });
   const sourceSession = bindDocument("source", source);
   const targetSession = source === target ? sourceSession : bindDocument("target", target);
@@ -492,10 +492,11 @@ async function withClipboard(source, target, run, validatePage) {
   const targetView = source === target ? sourceView : targetSession.attach("clipboard");
   const doc = (graph, view) => figTransferDocument({
     graph, view, state: view.snapshot(), handleStore: owner.getHandleStore(view.snapshot().doc),
-    validatePage,
+    validatePage, isWholeLayer,
   });
   try {
     await run({
+      doc: () => doc(target, targetView),
       view: targetView,
       copy: async nodes => {
         await owner.copy({
@@ -515,39 +516,36 @@ async function withClipboard(source, target, run, validatePage) {
 }
 
 async function existingPageOrder() {
-  const scene = types => {
+  const scene = names => {
     const graph = new SceneGraph();
     const [page] = graph.getPages();
-    for (const type of types) {
-      const node = graph.createNode(type, page.id, { name: type, width: 40, height: 40 });
-      if (type !== "RECTANGLE") graph.createNode("RECTANGLE", node.id, { name: "Child", width: 10, height: 10 });
+    for (const name of names) {
+      const type = name.replace("EMPTY_", "");
+      const node = graph.createNode(type, page.id, { name, width: 40, height: 40 });
+      if (name === type && type !== "RECTANGLE") graph.createNode("RECTANGLE", node.id, { width: 10, height: 10 });
     }
     return graph;
   };
-  for (const [existing, pasted, expected] of [
-    [["RECTANGLE", "FRAME"], "RECTANGLE", ["RECTANGLE", "FRAME", "RECTANGLE"]],
-    [["RECTANGLE", "FRAME"], "FRAME", ["RECTANGLE", "FRAME", "FRAME"]],
-    [["RECTANGLE"], "FRAME", ["FRAME", "RECTANGLE"]],
-    [["RECTANGLE", "FRAME"], "SECTION", ["SECTION", "RECTANGLE", "FRAME"]],
+  const names = graph => graph.getChildren(graph.getPages()[0].id).map(node => node.name);
+  for (const [existing, pasted, expected, cut, refused] of [
+    [["RECTANGLE", "FRAME"], "RECTANGLE", ["RECTANGLE", "FRAME", "RECTANGLE"], 2],
+    [["RECTANGLE", "FRAME"], "FRAME", ["RECTANGLE", "FRAME", "FRAME"], 2],
+    [["RECTANGLE"], "FRAME", ["FRAME", "RECTANGLE"], 0],
+    [["RECTANGLE", "FRAME"], "SECTION", ["SECTION", "RECTANGLE", "FRAME"], 0],
+    [["RECTANGLE", "FRAME"], "EMPTY_SECTION", ["RECTANGLE", "FRAME", "EMPTY_SECTION"], 2],
+    [["RECTANGLE"], "EMPTY_SECTION", ["RECTANGLE", "EMPTY_SECTION"], 1],
+    [["FRAME", "RECTANGLE"], "SECTION", ["FRAME", "RECTANGLE", "SECTION"], 0, true],
   ]) {
     const source = scene([pasted]), target = scene(existing);
-    const [page] = target.getPages();
-    await withClipboard(source, target, async ({ copy, paste, view }) => {
+    await withClipboard(source, target, async ({ copy, paste, doc }) => {
       await paste(await copy(source.getChildren(source.getPages()[0].id)));
-      const layers = target.getChildren(page.id);
-      assert.deepEqual(layers.map(node => node.type), expected, `Paste a ${pasted} onto ${existing}`);
-      const owner = new WorkspaceTransferController({ provider });
-      const doc = figTransferDocument({
-        graph: target, view, state: view.snapshot(), handleStore: owner.getHandleStore(view.snapshot().doc),
-      });
-      if (layers[0].type === "RECTANGLE") doc.validateRemove([layers.at(-1).id]);
-      else if (layers.slice(1).some(node => node.type !== "RECTANGLE")) {
-        assert.throws(() => doc.validateRemove([layers[0].id]), { code: "UNSUPPORTED_FLAVOR" });
-      }
-      owner.dispose();
-    });
+      assert.deepEqual(names(target), expected, `Paste ${pasted} onto ${existing}`);
+      const remove = () => doc().validateRemove([target.getChildren(target.getPages()[0].id)[cut].id]);
+      if (refused) assert.throws(remove, { code: "UNSUPPORTED_FLAVOR" });
+      else assert.doesNotThrow(remove, `Cut after pasting ${pasted} onto ${existing}`);
+    }, undefined, node => node.childIds.length === 0);
   }
-  console.log("PASS paste keeps existing frames above plain layers");
+  console.log("PASS paste and cut keep the page order the validator requires");
 }
 
 async function reopen(archive, verify) {

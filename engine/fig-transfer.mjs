@@ -344,8 +344,9 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
   const ensureActive = () => {
     if (signal?.aborted || handleStore.disposed) throw new TransferError("CANCELLED");
   };
-  // Whole-layer frames may sit above plain layers, so they do not fix the page order.
   const framing = node => containers.has(node.type) && !isWholeLayer?.(node);
+  // As the page validator does: only a section that does not stand alone needs a container first.
+  const needsFramedPage = node => node.type === "SECTION" && !isWholeLayer?.(node);
   const validateRemove = ids => {
     ensureActive();
     const selected = new Set(ids);
@@ -364,9 +365,8 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         if (selected.has(node.componentId) && !selected.has(node.id)) throw unsupported();
       }
     }
-    const layers = graph.getChildren(page);
-    const remaining = layers.filter(node => !selected.has(node.id));
-    if (containers.has(layers[0]?.type) && !containers.has(remaining[0]?.type) && remaining.some(framing))
+    const remaining = graph.getChildren(page).filter(node => !selected.has(node.id));
+    if (!containers.has(remaining[0]?.type) && remaining.some(needsFramedPage))
       throw unsupported();
     return roots;
   };
@@ -374,9 +374,9 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
     const layers = graph.getChildren(page);
     if (containers.has(layers[0]?.type)) return;
     const added = new Set(inserted);
-    // Existing frames keep their order, but a pasted section cannot follow a plain first layer.
+    // A pasted frame leads a page that had none; otherwise move only what the validator requires.
     const lead = layers.find(layers.some(node => !added.has(node.id) && framing(node))
-      ? node => added.has(node.id) && node.type === "SECTION" : framing);
+      ? node => added.has(node.id) && needsFramedPage(node) : framing);
     if (lead) graph.insertChildAt(lead.id, page, 0);
   };
   const transferNodes = () => {
