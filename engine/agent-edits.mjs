@@ -56,7 +56,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     turn.controller.abort();
   }
 
-  function updateCall(turn, event) {
+  async function updateCall(turn, event) {
     const { callId } = event;
     if (typeof callId !== "string" || !callId || callId.length > 256) return;
     const prior = turn.calls.get(callId);
@@ -74,6 +74,12 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       finish(turn, "failed");
       return;
     }
+    let renderable = true;
+    if (intent && event.type === "commit" && view.checkMove && view.canMove(intent.id)) {
+      try { await view.checkMove(intent); }
+      catch { renderable = false; }
+      if (current !== turn) return;
+    }
     const call = prior ?? { requestId: crypto.randomUUID(), tool: "move" };
     turn.calls.set(callId, call);
     const state = view.sync(-1);
@@ -85,7 +91,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       return;
     }
     call.signature = signature;
-    if (!intent) {
+    if (!intent || !renderable) {
       call.state = "refused";
       call.reason = "invalid";
       return;
@@ -148,7 +154,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
         }
         const event = next.value;
         if (event?.type === "preview" || event?.type === "commit") {
-          await schedule(() => { if (current === turn) updateCall(turn, event); });
+          await schedule(() => current === turn && updateCall(turn, event));
         } else if (event?.type === "text" && typeof event.text === "string") {
           if (turn.text.length + event.text.length > maxText) {
             diagnostics.push("text_limit");

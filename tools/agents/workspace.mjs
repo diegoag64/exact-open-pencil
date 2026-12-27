@@ -172,6 +172,18 @@ async function run(engine, origin) {
     await next("B", "abort");
     console.log("Close tab mid-stream: provider aborted");
 
+    await page.locator("#open-fig-file").setInputFiles(join(capture, "nested.fig"));
+    await checkRevision(0);
+    const nested = { id: await activeId(), layer: await readFile(join(capture, "nested.id"), "utf8") };
+    await attach("nested", nested.id);
+    await control(nested.id, "send", "Move a nested frame");
+    current = await turn("nested");
+    await current.commit("overflow", move(nested, 10000));
+    await current.commit("safe", move(nested, 20));
+    await current.done();
+    assert.deepEqual(await settled(nested.id, 1), [{ state: "completed", calls: ["refused", "committed"] }]);
+    await checkRevision(1);
+
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
   } finally {

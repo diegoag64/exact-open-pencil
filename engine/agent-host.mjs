@@ -105,11 +105,11 @@ export function createAgentHost({ view, visible, enqueue, ready, publish, change
   }
 
   function act(work) {
-    return enqueue(() => {
+    return enqueue(async () => {
       if (closed) return;
       const { revision } = view.sync(-1);
       try {
-        work();
+        await work();
       } finally {
         if (view.sync(-1).revision !== revision) changed();
         report();

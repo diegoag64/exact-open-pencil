@@ -815,6 +815,18 @@ if __name__ == "__main__":
         elif options.agents or options.agents_negative_control:
             capture = Path(tempfile.mkdtemp(prefix="agents-", dir=WORK))
             print("Capture", capture, flush=True)
+            subprocess.run([bun, "-e", """
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { figFormat } from "@open-pencil/core/io";
+const graph = new SceneGraph(), page = graph.getPages()[0];
+const parent = graph.createNode("FRAME", page.id, { width: 200, height: 200, clipsContent: false });
+graph.createNode("FRAME", parent.id, { width: 50, height: 50 });
+const { data } = await figFormat.writeDocument(graph);
+await Bun.write(process.argv[1] + "/nested.fig", data);
+const { graph: saved } = await figFormat.readDocument({ name: "nested.fig", data });
+const root = saved.getChildren(saved.getPages()[0].id)[0];
+await Bun.write(process.argv[1] + "/nested.id", root.childIds[0]);
+""", str(capture)], cwd=SOURCE, check=True)
             result = subprocess.run(["node", ROOT / "tools/agents/workspace.mjs", SOURCE, dist, capture])
             if "AGENTS_SCREENSHOTS" in os.environ:
                 shutil.copytree(capture, os.environ["AGENTS_SCREENSHOTS"], dirs_exist_ok=True)
