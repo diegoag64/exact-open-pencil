@@ -35,7 +35,7 @@
 
 3. Compare the visual suites at 1× and 2×, zoom boundaries, sRGB and Display P3. Force a late tile after page switch and a font or image arriving mid-pan. Check pixels, no handles in export, no missing tiles at settlement and no leaking GPU resources.
 
-The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe passes on arm64 macOS in headless Chromium and WebKit, including the shader checks. Chromium has no WebGPU adapter there and skips the live GPU checks. Earlier runs stopped at `selectLabelText`, `styledLabelKeys` or `labelPaintArea`. The `styledLabelKeys` timeout did not recur and its cause is unknown.
+The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe passes on arm64 macOS in headless Chromium and WebKit, including the shader checks. Chromium has no WebGPU adapter there and skips the live GPU checks. Earlier runs stopped at `selectLabelText`, `styledLabelKeys` or `labelPaintArea`. WebKit is intermittent: one run timed out opening a label editor in `styledLabelPointer` and another crashed the page in `paintOpacityScale`, both undiagnosed. If either recurs, record the case and repeat it alone before changing it.
 
 Next: reproduce the macOS packaging failure below.
 
