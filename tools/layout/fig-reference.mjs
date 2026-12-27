@@ -22,11 +22,17 @@ const frame = graph.createNode("FRAME", page.id, {
 });
 graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
 graph.createNode("RECTANGLE", frame.id, { name: "Orange", width: 68, height: 16, fills: fill(1, 0.5, 0) });
-if (["5", "7", "8", "9"].includes(step)) {
+if (["5", "7", "8", "9", "10"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
+if (step === "10") {
+  graph.createNode("FRAME", page.id, { name: "Grid", x: 212, y: 16, width: 88, height: 80, layoutMode: "GRID" });
+  const row = graph.createNode("FRAME", page.id, { name: "Row", x: 324, y: 16, width: 100, height: 80,
+    layoutMode: "HORIZONTAL", layoutWrap: "WRAP", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED" });
+  graph.createNode("RECTANGLE", row.id, { width: 24, height: 20, fills: fill(0, 0, 1) });
+}
 if (step === "4") {
   graph.createNode("VECTOR", page.id, { name: "Hidden vector", width: 30, height: 30, visible: false });
   graph.createNode("BOOLEAN_OPERATION", page.id, { name: "Hidden Boolean", width: 30, height: 30, visible: false });
@@ -79,8 +85,12 @@ const boxes = () => {
 };
 computeAllLayouts(reference);
 const trace = [boxes()];
-if (["8", "9"].includes(step)) {
-  const changes = step === "9"
+if (["8", "9", "10"].includes(step)) {
+  const changes = step === "10"
+    ? [{ primaryAxisAlign: "MAX", counterAxisAlign: "CENTER" },
+       { primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "CENTER" },
+       { primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "MAX" }]
+    : step === "9"
     ? [{ paddingLeft: 24, paddingRight: 24 }, { paddingTop: 16, paddingBottom: 16 }]
     : [{ paddingRight: 19 }, { paddingBottom: 21 }, { paddingLeft: 27 }];
   for (const update of changes) {
@@ -93,6 +103,10 @@ if (["8", "9"].includes(step)) {
   }
   for (let i = 0; i < changes.length; i++) {
     editor.undo.redo();
+    trace.push(boxes());
+  }
+  if (step === "10") {
+    editor.updateNodeWithUndo(id, { primaryAxisAlign: "MIN", counterAxisAlign: "MAX" });
     trace.push(boxes());
   }
 } else if (step === "7") {

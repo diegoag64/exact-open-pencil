@@ -411,6 +411,21 @@ export const gapLabels = {
   "zh-CN": { HORIZONTAL: "水平间距", VERTICAL: "垂直间距" },
 };
 
+export const flexAlignmentLabels = {
+  "en": ["Alignment", "Auto", "Align top", "Align center vertically", "Align bottom", "Align left", "Align center horizontally", "Align right"],
+  "ar": ["المحاذاة", "تلقائي", "محاذاة للأعلى", "توسيط عمودي", "محاذاة للأسفل", "محاذاة لليسار", "توسيط أفقي", "محاذاة لليمين"],
+  "de": ["Ausrichtung", "Automatisch", "Oben ausrichten", "Vertikal zentrieren", "Unten ausrichten", "Links ausrichten", "Horizontal zentrieren", "Rechts ausrichten"],
+  "es": ["Alineación", "Auto", "Alinear arriba", "Centrar verticalmente", "Alinear abajo", "Alinear a la izquierda", "Centrar horizontalmente", "Alinear a la derecha"],
+  "fr": ["Alignement", "Auto", "Aligner en haut", "Centrer verticalement", "Aligner en bas", "Aligner à gauche", "Centrer horizontalement", "Aligner à droite"],
+  "it": ["Allineamento", "Auto", "Allinea in alto", "Centra verticalmente", "Allinea in basso", "Allinea a sinistra", "Centra orizzontalmente", "Allinea a destra"],
+  "ja": ["整列", "自動", "上揃え", "垂直方向の中央揃え", "下揃え", "左揃え", "水平方向の中央揃え", "右揃え"],
+  "ko": ["정렬", "자동", "위쪽 정렬", "세로 가운데 정렬", "아래쪽 정렬", "왼쪽 정렬", "가로 가운데 정렬", "오른쪽 정렬"],
+  "pl": ["Wyrównanie", "Auto", "Wyrównaj do góry", "Wyśrodkuj pionowo", "Wyrównaj do dołu", "Wyrównaj do lewej", "Wyśrodkuj poziomo", "Wyrównaj do prawej"],
+  "pt-BR": ["Alinhamento", "Automático", "Alinhar ao topo", "Centralizar verticalmente", "Alinhar à base", "Alinhar à esquerda", "Centralizar horizontalmente", "Alinhar à direita"],
+  "ru": ["Выравнивание", "Авто", "Выровнять по верхнему краю", "Выровнять по центру по вертикали", "Выровнять по нижнему краю", "Выровнять по левому краю", "Выровнять по центру по горизонтали", "Выровнять по правому краю"],
+  "zh-CN": ["对齐", "自动", "顶部对齐", "垂直居中", "底部对齐", "左对齐", "水平居中", "右对齐"],
+};
+
 export const paddingLabels = {
   "en": { paddingTop: "Top padding", paddingRight: "Right padding", paddingBottom: "Bottom padding", paddingLeft: "Left padding",
     paddingHorizontal: "Horizontal padding", paddingVertical: "Vertical padding", individualPadding: "Individual padding" },
