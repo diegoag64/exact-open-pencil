@@ -5,6 +5,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import sys
@@ -399,6 +400,79 @@ def macos_system_state(negative):
         return result.returncode
 
 
+def macos_launch(negative):
+    require(sys.platform == "darwin", "the launch routing probe requires macOS")
+    source = ROOT / MODULE / "macos/LaunchRouting.swift"
+    expected = "FAIL disposed router accepted launch intent after teardown"
+    with tempfile.TemporaryDirectory(dir=ROOT if os.environ.get("PORT_ROOT") else None) as directory:
+        work = Path(directory)
+        if negative:
+            original = source.read_text()
+            guard = "    guard !disposed else { return [] }\n"
+            require(original.count(guard) == 1, "expected one LaunchRouter disposal guard to remove")
+            source = work / source.name
+            source.write_text(original.replace(guard, ""))
+        app = work / "LaunchRoutingProbe.app"
+        binary = app / "Contents/MacOS/launch-routing-test"
+        binary.parent.mkdir(parents=True)
+        compile_result = subprocess.run(
+            ["xcrun", "swiftc", "-parse-as-library", "-o", binary, source,
+             ROOT / "tools/native/LaunchRoutingTest.swift"], cwd=work)
+        require(compile_result.returncode == 0, f"launch probe did not compile (exit {compile_result.returncode})")
+        plist_path = app / "Contents/Info.plist"
+        plist_path.write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "dev.exact.openpencil.launch-probe",
+            "CFBundleExecutable": binary.name,
+            "CFBundlePackageType": "APPL",
+            "LSBackgroundOnly": True,
+            "CFBundleDocumentTypes": [
+                {
+                    "CFBundleTypeName": "OpenPencil Document",
+                    "CFBundleTypeRole": "Editor",
+                    "LSHandlerRank": "Alternate",
+                    "LSItemContentTypes": ["dev.exact.openpencil.fig", "dev.exact.openpencil.jam"],
+                }
+            ],
+            "UTImportedTypeDeclarations": [
+                {
+                    "UTTypeIdentifier": "dev.exact.openpencil.fig",
+                    "UTTypeDescription": "OpenPencil FIG Document",
+                    "UTTypeConformsTo": ["public.data"],
+                    "UTTypeTagSpecification": {"public.filename-extension": ["fig"]},
+                },
+                {
+                    "UTTypeIdentifier": "dev.exact.openpencil.jam",
+                    "UTTypeDescription": "OpenPencil JAM Document",
+                    "UTTypeConformsTo": ["public.data"],
+                    "UTTypeTagSpecification": {"public.filename-extension": ["jam"]},
+                },
+            ],
+            "CFBundleURLTypes": [
+                {
+                    "CFBundleURLName": "dev.exact.openpencil.url",
+                    "CFBundleURLSchemes": ["openpencil"],
+                }
+            ],
+        }))
+        lint = subprocess.run(["plutil", "-lint", plist_path], cwd=work, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        require(lint.returncode == 0, f"Info.plist lint failed: {lint.stdout.strip()}")
+        sign = subprocess.run(["codesign", "--force", "--sign", "-", app], cwd=work, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        require(sign.returncode == 0, f"ad-hoc signing failed: {sign.stdout.strip()}")
+        verify = subprocess.run(["codesign", "--verify", "--strict", app], cwd=work, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        require(verify.returncode == 0, f"signature verification failed: {verify.stdout.strip()}")
+        if not negative:
+            return subprocess.run([binary], cwd=work, timeout=30).returncode
+        result = subprocess.run([binary], cwd=work, text=True, capture_output=True, timeout=30)
+        print(result.stdout, end="", flush=True)
+        print(result.stderr, end="", file=sys.stderr, flush=True)
+        require(result.returncode == 1 and expected in result.stderr.splitlines(),
+                "launch negative control did not fail for the expected reason")
+        return result.returncode
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--json", action="store_true", help="format the report as JSON")
@@ -409,6 +483,8 @@ def main():
     probes.add_argument("--macos-menus-negative-control", action="store_true", help="target the stale window in the menu probe")
     probes.add_argument("--macos-system-state", action="store_true", help="exercise AppKit appearance, notifications and defaults")
     probes.add_argument("--macos-system-state-negative-control", action="store_true", help="leave the accessibility observer registered")
+    probes.add_argument("--macos-launch", action="store_true", help="exercise macOS file-association and deep-link launch routing")
+    probes.add_argument("--macos-launch-negative-control", action="store_true", help="omit the LaunchRouter disposal guard")
     options = args.parse_args()
     check = "Desktop inventory"
     try:
@@ -421,6 +497,9 @@ def main():
         if options.macos_system_state or options.macos_system_state_negative_control:
             check = "macOS system-state probe"
             return macos_system_state(options.macos_system_state_negative_control)
+        if options.macos_launch or options.macos_launch_negative_control:
+            check = "macOS launch probe"
+            return macos_launch(options.macos_launch_negative_control)
         table = json.loads((ROOT / "tools/desktop/capabilities.json").read_text())
         validate_table(ROOT, table)
         manifest = json.loads((ROOT / "app/app.json").read_text())
@@ -429,7 +508,8 @@ def main():
         sdk = sdk_checks(ROOT, table)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"{check} failed: {error}", file=sys.stderr)
-        return 2 if options.macos_menus_negative_control or options.macos_system_state_negative_control else 1
+        return 2 if (options.macos_menus_negative_control or options.macos_system_state_negative_control or
+                     options.macos_launch_negative_control) else 1
     hosts = {host: {"view_admission": row["view_admission_status"],
                     "services": dict(Counter(service["status"] for service in row["services"].values()))}
              for host, row in table.items()}
