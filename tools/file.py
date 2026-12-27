@@ -432,9 +432,9 @@ def verify_aurora_photo(capture):
 
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
            cancellation=False, effect_undo=False, split_effects=False, hidden_effects=False,
-           settle_frame=False, content_redraw=False, copy_image=False, authoring=False):
+           settle_frame=False, content_redraw=False, copy_image=False, authoring=False, help_menu=False):
     focused = (prepare_page or cancellation or effect_undo or split_effects or hidden_effects or
-               settle_frame or content_redraw or copy_image or authoring)
+               settle_frame or content_redraw or copy_image or authoring or help_menu)
     if (viewport or paint or focused) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
@@ -446,14 +446,15 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
         if native is None:
             subprocess.run([bun, str(ROOT / "tools/file/chunks.mjs")], cwd=capture, check=True)
         boolean_matrix(bun, capture)
-    if not (viewport or authoring):
+    if not (viewport or authoring or help_menu):
         subprocess.run([bun, "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "PAINT": str(capture / "overlap"),
                                                "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
-    if not (paint or focused):
+    if help_menu or not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/locale.mjs").read_text()], cwd=SOURCE, check=True,
                        env={**os.environ, "LANGUAGE_OPTIONS": str(capture / "languages.json"),
                             "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
+    if not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
     mode = ("--paint-copy-image" if copy_image else "--paint-content-redraw" if content_redraw
@@ -463,7 +464,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
             else "--paint-effect-undo" if effect_undo
             else "--paint-cancellation" if cancellation
             else "--paint-prepare-page" if prepare_page else "--paint" if paint
-            else "--viewport" if viewport else "--authoring" if authoring else native)
+            else "--viewport" if viewport else "--authoring" if authoring
+            else "--help-menu" if help_menu else native)
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
                     *([mode] if mode else [])], check=True)
     if not mode:
@@ -490,6 +492,7 @@ if __name__ == "__main__":
     mode = args.add_mutually_exclusive_group()
     mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
     mode.add_argument("--authoring", action="store_true", help="run only shape drawing tests on Chromium and WebKit")
+    mode.add_argument("--help-menu", action="store_true", help="run only Help and menu keyboard tests on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
@@ -521,4 +524,4 @@ if __name__ == "__main__":
                    effect_undo=options.paint_effect_undo, split_effects=options.paint_split_effects,
                    hidden_effects=options.paint_hidden_effects, settle_frame=options.paint_settle_frame,
                    content_redraw=options.paint_content_redraw, copy_image=options.paint_copy_image,
-                   authoring=options.authoring)
+                   authoring=options.authoring, help_menu=options.help_menu)
