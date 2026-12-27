@@ -3,6 +3,7 @@ import { createEditor } from "@open-pencil/core";
 import { computeAllLayouts, computeLayout } from "@open-pencil/core/layout";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { fitEnclosingGroups } from "@open-pencil/scene-graph/group-bounds";
+import { axisSizing, axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { constrainedChildRect, collectResizeDescendants, computeConstrainedResizeChanges } from "@open-pencil/scene-graph/resize";
 
 function fixture(build, graph = new SceneGraph(), page = graph.getPages()[0]) {
@@ -622,6 +623,62 @@ const step3 = [];
   assert.deepEqual(state(target), before);
   session.close();
   console.log("Grid sizing: hug and fixed matched Core; invalid alignment and fill left no history");
+}
+
+for (const mode of ["VERTICAL", "GRID"]) {
+  const { target, reference, core, view, edit, send, settled, session } = transaction((frame, add, page) => {
+    const root = frame("Container", page, { layoutMode: mode });
+    add("Child", root, { width: 30, height: 20 });
+    add("Absolute", root, { width: 10, height: 10, layoutPositioning: "ABSOLUTE" });
+    add("Locked", root, { width: 10, height: 10, locked: true });
+    add("Hidden", root, { width: 10, height: 10, visible: false });
+    const auto = frame("Auto", root, { layoutMode: "HORIZONTAL" });
+    add("Content", auto, { width: 21, height: 19 });
+    const plain = frame("Plain", page);
+    add("Freeform child", plain, { width: 22, height: 18 });
+    return root;
+  });
+  const before = state(target);
+  assert.equal(edit("widthSizing", "FIXED", "Child").revision, 0, "unchanged child sizing");
+  assert.equal(edit("widthSizing", "HUG", "Child").reason, "invalid");
+  assert.equal(edit("widthSizing", "FILL").reason, "invalid");
+  for (const name of ["Absolute", "Locked", "Hidden", "Freeform child"])
+    assert.equal(edit("widthSizing", "FILL", name).reason, "unknown-layer", name);
+  assert.deepEqual(state(target), before);
+  assert.equal(view.snapshot().undo, null);
+  for (const [name, field, axis, value] of [["Child", "widthSizing", "HORIZONTAL", "FILL"],
+    ["Child", "heightSizing", "VERTICAL", "FILL"], ["Auto", "widthSizing", "HORIZONTAL", "HUG"]]) {
+    const node = reference.graph.getNode(reference.nodes[name].id);
+    core.updateNodeWithUndo(node.id, axisSizingUpdates(reference.graph, node, axis, value));
+    assert.equal(edit(field, value, name).reason, undefined);
+    assert.equal(axisSizing(target.graph, target.graph.getNode(target.nodes[name].id), axis), value);
+    settled(mode + " " + name + " " + field);
+  }
+  for (let i = 0; i < 3; i++) {
+    core.undo.undo();
+    assert.equal(send({ kind: "undo" }).reason, undefined);
+    settled(mode + " child sizing undo " + i);
+  }
+  assert.deepEqual(state(target), before);
+  assert.equal(view.snapshot().undo, null);
+  session.close();
+  console.log(mode + " child sizing: Fill on both axes, Hug on nested auto layout, and ineligible edits refused");
+}
+
+{
+  const { target, view, edit, session } = withTextMeasurer(() => ({ width: 81, height: 21 }), () =>
+    transaction((frame, add, page) => {
+      const root = frame("Row", page, { layoutMode: "HORIZONTAL" });
+      add("Child", root, { width: 30, height: 20 });
+      add("Caption", root, { text: "Measured", textAutoResize: "WIDTH_AND_HEIGHT", width: 40, height: 17 }, "TEXT");
+      return root;
+    }));
+  const before = state(target);
+  assert.equal(edit("widthSizing", "FILL", "Child").reason, "unmeasured-text");
+  assert.deepEqual(state(target), before);
+  assert.equal(view.snapshot().undo, null);
+  session.close();
+  console.log("Child sizing: refused without a measurer when a sibling resizes text");
 }
 
 {

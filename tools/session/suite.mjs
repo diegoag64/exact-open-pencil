@@ -14,6 +14,8 @@ import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 import { componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase } from "./components.mjs";
+import { boardArchiveCase, boardCases } from "./boards.mjs";
+import { motionArchiveCase, motionCases } from "./motion.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -212,6 +214,157 @@ test("move a nested frame in its parent without moving its children locally", ()
   send(view, redo);
   equal(state(), moved);
   doc.close();
+});
+
+test("resize a layer with one undo step and replay the journal", () => {
+  const doc = openDocument("resize", ids());
+  const view = doc.attach("canvas");
+  const moveOnly = doc.attach("move-only", "move");
+  const [page] = doc.ready().pageIds;
+  const initial = { x: 200, y: 150, width: 200, height: 100 };
+  const resized = { x: 200, y: 125, width: 300, height: 150 };
+  const { created: id } = send(view, { ...create, ...initial });
+  const edit = { kind: "resize", id, ...resized };
+  const bounds = ({ x, y, width, height }) => ({ x, y, width, height });
+  const start = view.snapshot(), originalLog = doc.log();
+  equal(bounds(start.rows[0]), initial);
+  send(view, { ...edit, ...initial });
+  reject(view, { ...edit, id: "missing" }, "unknown-layer");
+  reject(view, { ...edit, id: page }, "unknown-layer");
+  reject(view, { ...edit, width: 0 }, "invalid");
+  reject(view, { ...edit, height: -1 }, "invalid");
+  reject(view, { ...edit, x: Infinity }, "invalid");
+  reject(moveOnly, edit, "forbidden");
+  equal(view.snapshot(), start);
+  equal(doc.log(), originalLog);
+  send(view, edit);
+  const changed = view.snapshot();
+  equal(bounds(changed.rows[0]), resized);
+  equal(changed.selection, start.selection);
+  equal(changed.rows[0].parentId, start.rows[0].parentId);
+  equal([changed.revision, changed.undo], [start.revision + 1, "Resize"]);
+  send(view, undo);
+  equal(bounds(view.snapshot().rows[0]), initial);
+  equal(view.snapshot().undo, start.undo);
+  send(view, redo);
+  equal(bounds(view.snapshot().rows[0]), resized);
+  const copy = replay("resize-copy", doc.log(), ids(5252));
+  const reopened = copy.views.get("canvas").snapshot();
+  equal(bounds(reopened.rows[0]), resized);
+  equal(reopened.selection, [reopened.rows[0].id]);
+  equal(reopened.revision, view.snapshot().revision);
+  copy.session.close();
+  doc.close();
+
+  const graph = new SceneGraph(ids());
+  const locked = graph.createNode("RECTANGLE", graph.getPages()[0].id, { ...initial, locked: true });
+  const imported = bindDocument("locked-resize", graph);
+  const other = imported.attach("canvas");
+  const lockedStart = other.snapshot(), lockedLog = imported.log();
+  reject(other, { ...edit, id: locked.id }, "locked");
+  equal(other.snapshot(), lockedStart);
+  equal(imported.log(), lockedLog);
+  imported.close();
+});
+
+test("reverse parent frames while preserving world bounds, order and cycle rejection", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const board = graph.createNode("FRAME", page.id, { name: "Board", x: 100, y: 100, width: 300, height: 300 });
+  const grid = graph.createNode("FRAME", board.id, { name: "Grid", x: 20, y: 20, width: 260, height: 260 });
+  const cell = graph.createNode("FRAME", grid.id, { name: "Cell", x: 40, y: 40, width: 80, height: 80 });
+  const label = graph.createNode("RECTANGLE", cell.id, { name: "Label", x: 20, y: 20, width: 40, height: 40 });
+  const locked = graph.createNode("FRAME", board.id, { name: "Locked", x: 10, y: 10, width: 50, height: 50, locked: true });
+  const chip = graph.createNode("RECTANGLE", board.id, { name: "Chip", x: 200, y: 10, width: 20, height: 20 });
+  const doc = bindDocument("parent-reversal", graph);
+  const view = doc.attach("canvas");
+  const state = () => ({
+    page: [...graph.getNode(page.id).childIds],
+    nodes: [board.id, grid.id, cell.id, label.id, locked.id, chip.id].map(id => {
+      const { parentId, childIds, x, y, width, height } = graph.getNode(id);
+      const abs = graph.getAbsolutePosition(id);
+      return { parentId, childIds: [...childIds], x, y, width, height, world: [abs.x, abs.y] };
+    }),
+  });
+  send(view, select(cell.id));
+  const initial = state();
+  const logBefore = doc.log().length;
+  // Reject cycles, locked layers/targets, non-containers and invalid indices with zero delta.
+  reject(view, { kind: "reparent", id: grid.id, parentId: cell.id }, "cycle");
+  reject(view, { kind: "reparent", id: board.id, parentId: cell.id }, "cycle");
+  reject(view, { kind: "reparent", id: grid.id, parentId: grid.id }, "cycle");
+  reject(view, { kind: "reparent", id: locked.id, parentId: grid.id }, "locked");
+  reject(view, { kind: "reparent", id: cell.id, parentId: locked.id }, "locked");
+  reject(view, { kind: "reparent", id: cell.id, parentId: chip.id }, "unknown-layer");
+  reject(view, { kind: "reparent", id: cell.id, parentId: board.id, index: -1 }, "invalid");
+  reject(view, { kind: "reparent", id: cell.id, parentId: board.id, index: 1.5 }, "invalid");
+  equal(state(), initial);
+  equal(view.snapshot().revision, 0);
+  equal(doc.log().length, logBefore);
+  equal(view.snapshot().undo, null);
+  // No-op reparent into the current parent and index leaves revision and history untouched.
+  send(view, { kind: "reparent", id: cell.id, parentId: grid.id, index: 0 });
+  equal(view.snapshot().revision, 0);
+  equal(view.snapshot().undo, null);
+  // Promote Cell to Board at index 0, preserving world bounds.
+  send(view, { kind: "reparent", id: cell.id, parentId: board.id, index: 0 });
+  const promoted = state();
+  equal(promoted.nodes[0].childIds, [cell.id, grid.id, locked.id, chip.id]);
+  equal(promoted.nodes[1].childIds, []);
+  equal(promoted.nodes[2].parentId, board.id);
+  equal([promoted.nodes[2].x, promoted.nodes[2].y], [60, 60]);
+  equal(promoted.nodes[2].world, [160, 160]);
+  equal(promoted.nodes[3].world, [180, 180]);
+  equal(view.snapshot().selection, [cell.id]);
+  equal(view.snapshot().revision, 1);
+  // Reverse parent: move Grid into Cell at index 0 (before Label), preserving world bounds.
+  send(view, { kind: "reparent", id: grid.id, parentId: cell.id, index: 0 });
+  const reversed = state();
+  equal(reversed.nodes[0].childIds, [cell.id, locked.id, chip.id]);
+  equal(reversed.nodes[2].childIds, [grid.id, label.id]);
+  equal(reversed.nodes[1].parentId, cell.id);
+  equal([reversed.nodes[1].x, reversed.nodes[1].y], [-40, -40]);
+  equal(reversed.nodes[1].world, [120, 120]);
+  equal(reversed.nodes[2].world, [160, 160]);
+  equal(reversed.nodes[3].world, [180, 180]);
+  equal(view.snapshot().revision, 2);
+  // After reversal, Cell -> Grid is now a cycle and must be rejected with zero delta.
+  reject(view, { kind: "reparent", id: cell.id, parentId: grid.id }, "cycle");
+  equal(state(), reversed);
+  equal(view.snapshot().revision, 2);
+  // Reorder sibling Grid after Label within Cell without moving world bounds.
+  send(view, { kind: "reparent", id: grid.id, parentId: cell.id, index: 1 });
+  const reordered = state();
+  equal(reordered.nodes[2].childIds, [label.id, grid.id]);
+  equal(reordered.nodes[1].world, [120, 120]);
+  equal(view.snapshot().revision, 3);
+  // Undo all three steps cleanly and redo back to the reversed state.
+  send(view, undo);
+  equal(state(), reversed);
+  send(view, undo);
+  equal(state(), promoted);
+  send(view, undo);
+  equal(state(), initial);
+  equal(view.snapshot().undo, null);
+  send(view, redo);
+  equal(state(), promoted);
+  send(view, redo);
+  equal(state(), reversed);
+  send(view, redo);
+  equal(state(), reordered);
+  doc.close();
+  // Replay a fresh openDocument journal containing reparent to frame and back to page.
+  const src = openDocument("reparent-replay", ids());
+  const sv = src.attach("canvas");
+  const outer = send(sv, { kind: "create", shape: "FRAME", name: "Outer", x: 100, y: 100, width: 200, height: 200 }).created;
+  const inner = send(sv, { kind: "create", shape: "FRAME", name: "Inner", x: 140, y: 140, width: 80, height: 80 }).created;
+  send(sv, { kind: "reparent", id: inner, parentId: outer, index: 0 });
+  send(sv, { kind: "reparent", id: inner, parentId: src.ready().pageIds[0], index: 0 });
+  const replayed = replay("reparent-replay-copy", src.log(), ids());
+  equal(replayed.views.get("canvas").snapshot().rows.map(r => [r.name, r.x, r.y]),
+    sv.snapshot().rows.map(r => [r.name, r.x, r.y]));
+  replayed.session.close();
+  src.close();
 });
 
 test("frames in nested sections can be selected for navigation only", () => {
@@ -3969,10 +4122,12 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 113 : 112;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 115 : 114;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 120 : 116;
+boardCases(test, equal, ids, send, reject);
+motionCases(test, equal, ids, send);
+const expected = typeof WorkerGlobalScope === "undefined" ? 133 : 127;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
@@ -3980,6 +4135,10 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("nested swaps and resets match Core with text, variable and slot overrides");
   await libraryComponentArchiveCase(equal, ids, send);
   passed.push("local library updates and protected provenance survive FIG reopen");
+  await boardArchiveCase(equal, ids, send);
+  passed.push("board JAM save and reopen preserves document kind, board nodes, and connector bindings");
+  await motionArchiveCase(equal, ids);
+  passed.push("motion samples survive FIG save and reopen");
 }
 if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });

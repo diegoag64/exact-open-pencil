@@ -226,8 +226,64 @@ try {
         inspectedDisconnected: [inspectedDisconnected.enabled, inspectedDisconnected.changes.every(c => !c.updatable)],
         refusedDisconnected, reconnectedOnUndo, reopenedDisconnected,
       };
+      start();
+      await send("open", { name: "Panes.fig", data });
+      const wrongRevision = (await ask("publishLibrary", { revision: state.revision + 1 })).error;
+      const wrongVisit = (await ask("publishLibrary", { visit: state.visit + 1 })).error;
+      const beforePublishing = state.revision;
+      const publication = await send("publishLibrary");
+      await send("refreshImages");
+      const unchangedPublisher = [state.revision === beforePublishing, state.dirty];
+      await rectangle("Uncommitted asset", 250, 64);
+      await apply("componentCreate");
+      const beforeRepublishing = state.revision;
+      const republished = await send("publishLibrary");
+      await send("refreshImages");
+      const unchangedRepublisher = [state.revision === beforeRepublishing, state.dirty];
+      const original = await send("snapshot");
+      const originalNotPublished = (await ask("inspectLibrary", { data: original.data })).error;
+      start();
+      await send("new");
+      const emptyLibrary = (await ask("publishLibrary")).error;
+      const browse = (await send("inspectLibrary", { data: publication.data })).library;
+      const insert = { libraryId: browse.libraryId, revisionId: browse.revisionId, assetKey: "unopened", x: 5, y: 10 };
+      const absent = (await ask("apply", { intent: { kind: "libraryInsert", ...insert, assetKey: "absent" } })).error;
+      await apply("libraryInsert", insert);
+      const insertedId = state.selection[0];
+      const definitionId = layer(insertedId).componentId;
+      const placed = [layer(insertedId).x, layer(insertedId).y, await painted(insertedId), state.libraries[0].revisionId];
+      await apply("undo");
+      const undoneInsert = [state.rows.length, state.libraries.length];
+      await apply("redo");
+      const redoneInsert = [state.selection[0], layer(insertedId).componentId, await painted(insertedId)];
+      const next = (await send("inspectLibrary", { data: republished.data })).library;
+      const staleInsert = (await ask("apply", { intent: { kind: "libraryInsert", ...insert, revisionId: next.revisionId } })).error;
+      const savedInsert = await send("save");
+      start();
+      await send("open", { name: "Inserted.fig", data: savedInsert.data });
+      const reopenedInsert = [layer(insertedId).componentId, state.libraries[0].revisionId, await painted(insertedId)];
+      const reopenedPng = Array.from(image(insertedId).data);
+      await send("inspectLibrary", { data: publication.data });
+      await apply("libraryInsert", insert);
+      const deduplicated = layer(state.selection[0]).componentId === definitionId;
+      await apply("libraryInsert", { ...insert, assetKey: "unopened-set", x: 80 });
+      const insertedSet = await painted(state.selection[0]);
+      await apply("libraryDisconnect", { libraryId: browse.libraryId });
+      const disabled = (await send("inspectLibrary", { data: publication.data })).library;
+      const blockedInsert = (await ask("apply", { intent: { kind: "libraryInsert", ...insert } })).error;
+      const publishing = {
+        wrongRevision, wrongVisit, unchangedPublisher, unchangedRepublisher, originalNotPublished, emptyLibrary, browse,
+        sameLibrary: publication.manifest.libraryId === republished.manifest.libraryId,
+        followsPublication: republished.manifest.previousRevisionId === publication.manifest.revisionId,
+        newAsset: republished.manifest.assets.some(asset => asset.name === "Uncommitted asset"),
+        publicationRevision: publication.manifest.revisionId,
+        absent, placed, undoneInsert, insertedId, definitionId, redoneInsert, reopenedInsert,
+        staleInsert, staleAsset: next.assets.find(asset => asset.assetKey === "unopened"),
+        deduplicated, insertedSet, reopenedPng, blockedInsert,
+        disabledAsset: disabled.assets.find(asset => asset.assetKey === "unopened"),
+      };
       return { empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
-        swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow };
+        swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing };
     } finally {
       worker?.terminate();
     }
@@ -280,14 +336,45 @@ try {
   assert.equal(libraryFlow.refusedDisconnected, "library-disconnected");
   assert.equal(libraryFlow.reconnectedOnUndo, true);
   assert.equal(libraryFlow.reopenedDisconnected, false);
+  const publication = trace.publishing;
+  assert.deepEqual([publication.wrongRevision, publication.wrongVisit], ["Revision changed", "Page changed"]);
+  assert.deepEqual(publication.unchangedPublisher, [true, false]);
+  assert.deepEqual(publication.unchangedRepublisher, [true, true]);
+  assert.equal(publication.originalNotPublished, "not-a-library");
+  assert.equal(publication.emptyLibrary, "empty-library");
+  assert.deepEqual([publication.browse.name, publication.browse.bound], ["Panes", false]);
+  assert.equal(publication.browse.assets.length, 3);
+  const unopened = { assetKey: "unopened", name: "Unopened asset", kind: "COMPONENT", insertable: true, blocked: null };
+  assert.deepEqual(publication.browse.assets.find(asset => asset.assetKey === "unopened"), unopened);
+  assert.equal(publication.browse.assets.find(asset => asset.assetKey === "unopened-set").kind, "COMPONENT_SET");
+  assert.equal(publication.sameLibrary && publication.followsPublication, true);
+  assert.equal(publication.newAsset, true);
+  assert.equal(publication.absent, "unknown-library-asset");
+  assert.deepEqual(publication.placed, [5, 10, [48, 32], publication.publicationRevision]);
+  assert.deepEqual(publication.undoneInsert, [0, 0]);
+  assert.deepEqual(publication.redoneInsert, [publication.insertedId, publication.definitionId, [48, 32]]);
+  assert.deepEqual(publication.reopenedInsert, [publication.definitionId, publication.publicationRevision, [48, 32]]);
+  assert.equal(publication.deduplicated, true);
+  assert.deepEqual(publication.insertedSet, [54, 38]);
+  assert.equal(publication.staleInsert, "stale-library-update");
+  assert.deepEqual(publication.staleAsset, { ...unopened, insertable: false, blocked: "stale-library-update" });
+  assert.equal(publication.blockedInsert, "library-disconnected");
+  assert.deepEqual(publication.disabledAsset, { ...unopened, insertable: false, blocked: "library-disconnected" });
   if (process.env.STEP5_CAPTURE_DIR && libraryFlow.previewCheck.currentPng && libraryFlow.previewCheck.updatedPng) {
     await mkdir(process.env.STEP5_CAPTURE_DIR, { recursive: true });
     await writeFile(join(process.env.STEP5_CAPTURE_DIR, "library-before.png"), Uint8Array.from(libraryFlow.previewCheck.currentPng));
     await writeFile(join(process.env.STEP5_CAPTURE_DIR, "library-after.png"), Uint8Array.from(libraryFlow.previewCheck.updatedPng));
   }
+  if (process.env.STEP7_CAPTURE_DIR) {
+    await mkdir(process.env.STEP7_CAPTURE_DIR, { recursive: true });
+    const file = join(process.env.STEP7_CAPTURE_DIR, "0301-library-insert.png");
+    await writeFile(file, Uint8Array.from(publication.reopenedPng));
+    console.log("Reopened library instance raster:", file);
+  }
   console.log("Passed FIG component commands, swap raster, undo/redo, refusals and FIG reopen in Chromium", browser.version());
   console.log("Passed component propagation to a second visible page on edit, undo and redo");
   console.log("Passed local FIG library discovery, preview PNGs, selective update, disconnect, undo/redo and reopen");
+  console.log("Passed local FIG library publishing, republishing, hidden-page asset discovery, insertion, refusals, undo/redo and reopen");
 } finally {
   await browser.close();
   server.close();
