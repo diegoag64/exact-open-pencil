@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { motionScrubLabels } from "./locale.mjs";
+import { motionScrubLabels, presentationLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -1133,6 +1133,16 @@ class Workspace {
               <button type="button"></button><label><span></span><input type="range" min="0" step="any" dir="ltr"></label>
             </div>
           </div>
+          <div class="presentation-control" hidden>
+            <button type="button" aria-expanded="false" aria-controls="presentation-bar"></button>
+            <div id="presentation-bar" hidden tabindex="-1">
+              <button type="button" class="presentation-prev"></button>
+              <span class="presentation-slide" role="status"></span>
+              <button type="button" class="presentation-next"></button>
+              <button type="button" class="presentation-play"></button>
+              <label><span></span><input type="range" min="0" step="0.01" dir="ltr"></label>
+            </div>
+          </div>
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
@@ -1340,6 +1350,7 @@ class Workspace {
       this.endMotionScrub();
       this.motionButton.focus();
     };
+    this.bindPresentationControl();
     this.gamut = this.find(".gamut");
     const gamutKey = "wide-gamut-banner-dismissed";
     try { this.gamutDismissed = localStorage.getItem(gamutKey) === "true"; } catch {}
@@ -4250,6 +4261,7 @@ class Workspace {
   publishLanguage(code) {
     this.language = code;
     this.syncMotionControl();
+    this.syncPresentationControl();
     const [insertIcon, searchIcon] = iconLabels[code];
     this.iconButton.textContent = insertIcon;
     const iconSearch = this.iconPicker.querySelector("input");
@@ -5128,6 +5140,7 @@ class Workspace {
       // WebKit can reattach a focused canvas without sending blur.
       if (this.drawTool) this.cancelMove();
       this.endMotionScrub(false);
+      this.endPresentation(false);
       this.clearTextSelection(false);
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
@@ -5158,6 +5171,7 @@ class Workspace {
       this.panes.forEach(resetMinimap);
       this.worker = this.state = this.filename = undefined;
       this.syncMotionControl();
+      this.syncPresentationControl();
       this.images = new Map();
       for (const key of Object.keys(this.host.dataset)) delete this.host.dataset[key];
       for (const { canvas } of this.panes) canvas.width = canvas.width;
@@ -5693,7 +5707,9 @@ class Workspace {
     this.panes.forEach(releaseTiles);
     this.state = state;
     if (this.motionScrub && !this.currentMotion(this.motionScrub)) this.endMotionScrub(false);
+    if (this.presentation && !this.currentPresentation(this.presentation)) this.endPresentation(false);
     this.syncMotionControl();
+    this.syncPresentationControl();
     this.hangingChecklists = state.rows.filter(row => row.textBox && this.images.get(row.id)?.checks?.hanging);
     // The default 2D canvas presents scene images in sRGB even on a P3 display.
     this.gamut.hidden = this.gamutDismissed || state.colorSpace !== "display-p3";
@@ -6652,6 +6668,8 @@ class Workspace {
     const viewport = this.motionViewport(this.panes[activePane]);
     if (![viewport.x, viewport.y, viewport.scale].every(Number.isFinite) ||
         !viewport.width || !viewport.height) return;
+    const repaint = Boolean(this.presentation);
+    this.endPresentation(false);
     const { frameId, duration, autoplay, loop } = motionTarget;
     const scrub = this.motionScrub = {
       tab: this.active, worker: this.worker, page, visit, revision, activePane,
@@ -6665,6 +6683,7 @@ class Workspace {
       this.requestMotion(scrub);
     }
     this.motionRange.focus();
+    if (repaint) this.paint();
   }
   startMotionPlayback(scrub) {
     if (!this.currentMotion(scrub)) return;
@@ -6728,10 +6747,194 @@ class Workspace {
       }
     } finally {
       worker.motionPending = false;
-      const current = this.motionScrub;
-      if (current?.worker === worker && (current !== scrub || current.seek !== seek || current.time !== time))
-        this.requestMotion(current);
+      this.resumeMotionSampling(worker, scrub, seek, time);
     }
+  }
+  bindPresentationControl() {
+    this.presentationControl = this.find(".presentation-control");
+    this.presentationButton = this.presentationControl.querySelector("button");
+    this.presentationBar = this.find("#presentation-bar");
+    this.presentationPrev = this.presentationBar.querySelector(".presentation-prev");
+    this.presentationNext = this.presentationBar.querySelector(".presentation-next");
+    this.presentationSlide = this.presentationBar.querySelector(".presentation-slide");
+    this.presentationPlay = this.presentationBar.querySelector(".presentation-play");
+    this.presentationRange = this.presentationBar.querySelector("input");
+    this.presentationButton.onclick = () => {
+      if (this.presentation) this.endPresentation();
+      else this.startPresentation();
+    };
+    this.presentationPrev.onclick = () => this.stepPresentation(-1);
+    this.presentationNext.onclick = () => this.stepPresentation(1);
+    this.presentationPlay.onclick = () => {
+      const pres = this.presentation;
+      if (!pres || !pres.slide.duration) return;
+      if (pres.startedAt === null) this.startPresentationPlayback(pres);
+      else {
+        this.stopPresentationPlayback(pres);
+        this.syncPresentationControl();
+      }
+    };
+    this.presentationRange.oninput = () => {
+      const pres = this.presentation;
+      const time = this.presentationRange.valueAsNumber;
+      if (!pres || !Number.isFinite(time)) return;
+      this.stopPresentationPlayback(pres);
+      pres.time = Math.min(Math.max(time, 0), pres.slide.duration);
+      pres.seek++;
+      this.syncPresentationControl();
+      this.requestPresentation(pres);
+    };
+    this.presentationBar.onkeydown = event => {
+      if (event.key === "Escape") {
+        this.endPresentation();
+        this.presentationButton.focus();
+      } else if (event.key === "ArrowRight" || event.key === "PageDown") this.stepPresentation(1);
+      else if (event.key === "ArrowLeft" || event.key === "PageUp") this.stepPresentation(-1);
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+  }
+  syncPresentationControl() {
+    const language = this.language ?? "en";
+    const [open, close, prev, next, slide, time, play, pause] = presentationLabels[language];
+    const pres = this.presentation;
+    const slides = this.state?.presentationSlides?.slides ?? [];
+    this.presentationControl.hidden = !slides.length;
+    this.presentationButton.textContent = pres ? close : open;
+    this.presentationButton.setAttribute("aria-expanded", String(Boolean(pres)));
+    this.presentationBar.hidden = !pres;
+    this.presentationBar.querySelector("label span").textContent = time;
+    this.presentationPrev.textContent = prev;
+    this.presentationNext.textContent = next;
+    this.presentationPrev.setAttribute("aria-disabled", String(!pres || pres.slideIndex === 0));
+    this.presentationNext.setAttribute("aria-disabled", String(!pres || pres.slideIndex === slides.length - 1));
+    const indicator = pres ? `${slide} ${(pres.slideIndex + 1).toLocaleString(language)} / ${slides.length.toLocaleString(language)}` : "";
+    if (this.presentationSlide.textContent !== indicator) this.presentationSlide.textContent = indicator;
+    this.presentationPlay.textContent = pres && pres.startedAt !== null ? pause : play;
+    this.presentationPlay.disabled = this.presentationRange.disabled = !pres?.slide.duration;
+    this.presentationRange.max = pres?.slide.duration ?? 0;
+    this.presentationRange.value = pres?.time ?? 0;
+  }
+  currentPresentation(pres) {
+    const { state } = this;
+    return !this.closed && this.presentation === pres && this.active === pres.tab &&
+      this.worker === pres.worker && state?.revision === pres.revision && state.visit === pres.visit &&
+      state.page === pres.page && (state.activePane ?? 0) === pres.activePane &&
+      state.presentationSlides?.slides[pres.slideIndex]?.id === pres.slide.id;
+  }
+  startPresentation() {
+    const { presentationSlides, page, visit, revision, activePane = 0 } = this.state ?? {};
+    if (!presentationSlides?.slides.length || !this.worker || this.drag) return;
+    const viewport = this.motionViewport(this.panes[activePane]);
+    if (![viewport.x, viewport.y, viewport.scale].every(Number.isFinite) ||
+        !viewport.width || !viewport.height) return;
+    this.endMotionScrub(false);
+    this.presentation = {
+      tab: this.active, worker: this.worker, page, visit, revision, activePane, viewport,
+      slideIndex: -1, time: 0, seek: 0, startedAt: null, frame: null,
+    };
+    this.goToPresentationSlide(0);
+    this.presentationBar.focus();
+  }
+  goToPresentationSlide(index) {
+    const pres = this.presentation;
+    if (!pres) return;
+    const { slides } = this.state.presentationSlides;
+    const slideIndex = Math.min(Math.max(index, 0), slides.length - 1);
+    if (slideIndex === pres.slideIndex) return;
+    this.stopPresentationPlayback(pres);
+    pres.bitmap?.close();
+    pres.bitmap = null;
+    delete this.presentationBar.dataset.slide;
+    delete this.presentationBar.dataset.time;
+    pres.slideIndex = slideIndex;
+    pres.slide = slides[slideIndex];
+    pres.time = 0;
+    pres.seek++;
+    if (pres.slide.duration && pres.slide.autoplay) this.startPresentationPlayback(pres);
+    else {
+      this.syncPresentationControl();
+      this.requestPresentation(pres);
+    }
+    this.paint();
+  }
+  stepPresentation(delta) {
+    if (this.presentation) this.goToPresentationSlide(this.presentation.slideIndex + delta);
+  }
+  startPresentationPlayback(pres) {
+    if (!this.currentPresentation(pres) || !pres.slide.duration) return;
+    const { duration, loop } = pres.slide;
+    if (pres.time >= duration) {
+      pres.time = 0;
+      pres.seek++;
+    }
+    pres.startedAt = performance.now() - pres.time * 1000;
+    const step = () => {
+      pres.frame = null;
+      if (!this.currentPresentation(pres) || pres.startedAt === null) return;
+      const elapsed = Math.max(0, (performance.now() - pres.startedAt) / 1000);
+      pres.time = loop ? elapsed % duration : Math.min(elapsed, duration);
+      this.presentationRange.value = pres.time;
+      if (!loop && elapsed >= duration) {
+        this.stopPresentationPlayback(pres);
+        this.syncPresentationControl();
+      } else pres.frame = requestAnimationFrame(step);
+      this.requestPresentation(pres);
+    };
+    this.syncPresentationControl();
+    pres.frame = requestAnimationFrame(step);
+    this.requestPresentation(pres);
+  }
+  stopPresentationPlayback(pres) {
+    if (pres.frame !== null) cancelAnimationFrame(pres.frame);
+    pres.frame = pres.startedAt = null;
+  }
+  endPresentation(repaint = true) {
+    const pres = this.presentation;
+    if (!pres) return;
+    this.presentation = null;
+    this.stopPresentationPlayback(pres);
+    pres.bitmap?.close();
+    delete this.presentationBar.dataset.slide;
+    delete this.presentationBar.dataset.time;
+    this.syncPresentationControl();
+    if (repaint) this.paint();
+  }
+  async requestPresentation(pres) {
+    const { time, seek, viewport, slide, slideIndex, revision, visit, activePane, worker } = pres;
+    if (worker.motionPending || !this.currentPresentation(pres)) return;
+    worker.motionPending = true;
+    const currentSample = () => this.currentPresentation(pres) && pres.seek === seek &&
+      (pres.startedAt !== null || pres.time === time);
+    try {
+      const result = await this.ask(worker, { op: "samplePresentation", slideIndex, revision, visit, activePane, time, viewport });
+      if (!currentSample()) return;
+      if (result.slideIndex !== slideIndex || result.slideId !== slide.id ||
+          result.revision !== revision || result.visit !== visit || result.time !== time)
+        throw Error("Stale presentation sample");
+      const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
+      if (!currentSample()) return bitmap.close();
+      pres.bitmap?.close();
+      pres.bitmap = bitmap;
+      this.presentationBar.dataset.slide = result.slideNumber;
+      this.presentationBar.dataset.time = time;
+      this.paint();
+    } catch (error) {
+      if (currentSample()) {
+        this.endPresentation();
+        this.notice(error.message, true);
+      }
+    } finally {
+      worker.motionPending = false;
+      this.resumeMotionSampling(worker, pres, seek, time);
+    }
+  }
+  resumeMotionSampling(worker, sampled, seek, time) {
+    const current = this.presentation ?? this.motionScrub;
+    if (current?.worker !== worker || (current === sampled && current.seek === seek && current.time === time)) return;
+    if (this.presentation) this.requestPresentation(current);
+    else this.requestMotion(current);
   }
   paint() {
     if (!this.state) return;
@@ -6819,17 +7022,32 @@ class Workspace {
       style.label === this.textSelection && canvas === this.activeCanvas()
       ? style : this.textSelection?.canvas === canvas ? this.textSelection : null;
     let outlines = [];
-    let scrub = this.motionScrub;
-    if (scrub?.activePane === index) {
+    let sample = this.presentation ?? this.motionScrub;
+    if (sample?.activePane === index) {
       const viewport = this.motionViewport(pane);
-      if (preview || Object.keys(viewport).some(key => viewport[key] !== scrub.viewport[key])) {
-        this.endMotionScrub(false);
-        scrub = null;
+      if (preview || Object.keys(viewport).some(key => viewport[key] !== sample.viewport[key])) {
+        if (this.presentation) this.endPresentation(false);
+        else this.endMotionScrub(false);
+        sample = null;
       }
     }
-    if (scrub?.activePane === index && scrub.bitmap) {
+    if (this.presentation && sample?.activePane === index) {
       ctx.resetTransform();
-      ctx.drawImage(scrub.bitmap, 0, 0, canvas.width, canvas.height);
+      if (sample.bitmap) ctx.drawImage(sample.bitmap, 0, 0, canvas.width, canvas.height);
+      else {
+        ctx.fillStyle = "black";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      pane.map.hidden = true;
+      resetMinimap(pane);
+      delete canvas.dataset.guideAxis;
+      drawGuides(canvas.previousElementSibling, height, displayScale, left, top, []);
+      canvas.nextElementSibling.style.display = "none";
+      return;
+    }
+    if (sample?.activePane === index && sample.bitmap) {
+      ctx.resetTransform();
+      ctx.drawImage(sample.bitmap, 0, 0, canvas.width, canvas.height);
       ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio, left * ratio, top * ratio);
     } else if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
@@ -7845,6 +8063,10 @@ class Workspace {
     };
     c.onpointerdown = (e) => {
       this.endMotionScrub();
+      if (this.presentation) {
+        this.endPresentation();
+        return;
+      }
       wholeLabelPress = null;
       pressedBox = false;
       // Another press on the opening label must not cancel its full
@@ -8806,6 +9028,7 @@ class Workspace {
   }
   destroy() {
     this.endMotionScrub(false);
+    this.endPresentation(false);
     this.clearLibraryPreview();
     this.cancelLayerDrag();
     this.styleDraft?.raster?.bitmap.close();

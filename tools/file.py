@@ -594,6 +594,8 @@ if __name__ == "__main__":
                 shutil.copyfile(capture / "midpoint.png", os.environ["MOTION_SCREENSHOT"])
             if "MOTION_PLAYBACK_SCREENSHOT" in os.environ:
                 shutil.copyfile(capture / "playback.png", os.environ["MOTION_PLAYBACK_SCREENSHOT"])
+            if "PRESENTATION_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "presentation.png", os.environ["PRESENTATION_SCREENSHOT"])
         elif automation:
             capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
             print("Capture", capture, flush=True)
