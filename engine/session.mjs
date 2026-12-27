@@ -21,6 +21,7 @@ import { isEqual } from "es-toolkit/predicate";
 import { exportSVG, planExportSettingEdit, projectExportSettings, summarizeExportWarnings } from "./export.mjs";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
@@ -43,6 +44,13 @@ const finite = (...values) => values.every(Number.isFinite);
 const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
+
+export function movableNestedFrame(graph, node, page) {
+  const plain = frame => frame.type === "FRAME" && frame.visible && !frame.locked &&
+    !frame.isMask && !frame.internalOnly && frame.layoutMode === "NONE" && !isTransformed(frame);
+  if (!node || !plain(node) || graph.getNode(node.parentId)?.type !== "FRAME") return false;
+  return graph.closest(node.id, frame => !plain(frame))?.id === page;
+}
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
 const boxTitles = new Map([
@@ -608,6 +616,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (graph.getNode(id)?.parentId !== page) return "unknown-layer";
     return getNodeEditCapability(graph, id).reason ?? null;
   }
+  function moveError(page, id) {
+    return movableNestedFrame(graph, graph.getNode(id), page)
+      ? getNodeEditCapability(graph, id).reason ?? null : liveError(page, id);
+  }
   function shaderLayer(page, id) {
     const node = graph.getNode(id);
     return node && id !== page && graph.pageOf(id) === page &&
@@ -818,7 +830,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return null;
       }
       case "move":
-        return liveError(page, id) ?? (finite(x, y) ? null : "invalid");
+        return moveError(page, id) ?? (finite(x, y) ? null : "invalid");
       case "batch":
         if (!Array.isArray(items) || !items.length) return "invalid";
         for (const item of items) {
@@ -1586,7 +1598,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       },
       beginDrag(layer, baseRevision = revision, visit = view.visit) {
         if (baseRevision !== revision || visit !== view.visit || !active() ||
-            access === "read" || liveError(view.page, layer))
+            access === "read" || moveError(view.page, layer))
           return null;
         const draft = { intent: null };
         view.draft = draft;

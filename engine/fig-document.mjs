@@ -44,6 +44,7 @@ import { keepFonts } from "./kept-fonts.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
+import { movableNestedFrame } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
@@ -525,7 +526,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (container(n)) row.frame = true;
     if (["COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(n.type)) row.type = n.type;
     if (n.type === "INSTANCE") row.componentId = n.componentId;
-    if (movableFrame(n, graph)) row.movableFrame = true;
+    if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
+      row.movableFrame = true;
+    if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
     if (!row.nested && frameTypes.has(n.type) &&
         (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL" || n.layoutMode === "GRID")) {
       row.layoutMode = n.layoutMode;
@@ -2206,7 +2209,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   if (
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) &&
       !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
-    (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)))
+    (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
+      !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
   ) {
     throw Error("Unsupported action");
   }
