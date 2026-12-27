@@ -553,8 +553,8 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
       rotation: 0, skew: 0, flipX: false, flipY: false };
     if (ids.has(row.id)) {
       if (drag.duplicate) targets.push({ ...node });
-      node.x += origin.x - row.x + dx;
-      node.y += origin.y - row.y + dy;
+      node.x += origin.x - row.x + dx + positionOffset(row, drag.position, "x");
+      node.y += origin.y - row.y + dy + positionOffset(row, drag.position, "y");
       boxes.push(node);
     } else targets.push(node);
   }
@@ -650,7 +650,8 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
   let copy;
   for (const row of candidates) {
     const { x, y } = moving?.group?.has(row.id)
-      ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
+      ? { x: row.x + (moving.dx ?? 0) + positionOffset(row, moving.position, "x"),
+          y: row.y + (moving.dy ?? 0) + positionOffset(row, moving.position, "y") }
       : moving?.id === row.id ? moving : row;
     const raster = draft?.ready && (draft.rasterId ?? draft.id) === row.id ? draft.raster : images.get(row.id);
     if (moving?.duplicate && moving.id === row.id && (x !== row.x || y !== row.y)) {
@@ -1097,6 +1098,11 @@ function drawPixelGrid(ctx, step, left, top, page) {
 function coordinate(row, axis, value, preserveRounded = true) {
   if (!row?.panel || !Number.isFinite(value)) return value;
   return preserveRounded && row.panel[axis] === value ? row[axis] : value + row.panel["d" + axis];
+}
+
+function positionOffset(row, position, axis) {
+  return position?.axis === axis && row.positionable && position.ids.includes(row.id)
+    ? coordinate(row, axis, position.value, position.ids.length === 1) - row[axis] : 0;
 }
 
 const layoutKey = "open-pencil:editor-layout";
@@ -4309,6 +4315,7 @@ class Workspace {
       if (!this.closed) this.notice(error instanceof DocumentFailure ? error : error.message, true);
     } finally {
       if (retained && (failure || !retained.next)) delete retained.pendingPaint;
+      if (failure && this.drag?.position) this.cancelMove();
       this.formatDestination = null;
       this.activeFormat = null;
       this.pendingEdits.length = 0;
@@ -5935,6 +5942,10 @@ class Workspace {
     if (request?.op === "previousPage" || request?.op === "nextPage") this.cancelWheel();
     this.activeFormat = null;
     if (intent === this.pendingMove?.move) this.pendingMove = null;
+    if (intent?.kind === "positionSelection") {
+      if (this.drag?.position === intent) delete this.drag.position;
+      if (this.pendingMove?.position === intent) delete this.pendingMove.position;
+    }
     // A new or transferred guide is appended. A move within its owner
     // retains the same index, even if its coordinate did not change.
     // Hiding then showing guides while the worker is busy also clears selection.
@@ -8109,8 +8120,8 @@ class Workspace {
         for (const row of page.rows.flatMap(layerRows)) {
           if (!missing.delete(row.id)) continue;
           const moves = moving?.group?.has(row.id);
-          members.push({ x: row.x + (moves ? moving.dx ?? 0 : 0),
-            y: row.y + (moves ? moving.dy ?? 0 : 0), row });
+          members.push({ x: row.x + (moves ? (moving.dx ?? 0) + positionOffset(row, moving.position, "x") : 0),
+            y: row.y + (moves ? (moving.dy ?? 0) + positionOffset(row, moving.position, "y") : 0), row });
         }
       }
       if (members.length === selection.length) drawSelectionSize(ctx, members, displayScale, ratio);
@@ -9417,6 +9428,16 @@ class Workspace {
         this.layoutFields.some(entry => entry.input === focused) || position?.ids.length > 1;
       c.focus();
       if (commitsOnBlur && this.editing) {
+        if (position?.ids.length > 1 && e.pointerType === "mouse" && !e.shiftKey &&
+            hit?.positionable && prior.includes(hit.id)) {
+          const page = this.state.panePages?.[index] ?? this.state;
+          if (!prior.some(id => parentOf(page.rows, id)) &&
+              !page.rows.some(row => row.frame && !row.locked && !row.movableFrame && prior.includes(row.id))) {
+            beginMove(e, hit, false);
+            this.drag.position = position;
+            return;
+          }
+        }
         // Preserve the click that ended the edit.
         const ids = hit && e.shiftKey && e.pointerType === "mouse" && !hit.locked
           ? prior.includes(hit.id) ? prior.filter(id => id !== hit.id) : [...prior, hit.id]
@@ -9627,9 +9648,7 @@ class Workspace {
         this.drag.boxIds = (this.drag.scope ?? page.rows).filter(item => {
           if (item.hidden || item.locked) return false;
           const box = item.bounds ?? item;
-          const row = edit?.ids.includes(item.id) && item.positionable
-            ? { ...box, [edit.axis]: box[edit.axis] +
-                (coordinate(item, edit.axis, edit.value, edit.ids.length === 1) - item[edit.axis]) } : box;
+          const row = edit ? { ...box, [edit.axis]: box[edit.axis] + positionOffset(item, edit, edit.axis) } : box;
           if (!this.drag.scope && item.frame && !item.emptyFrame)
             return row.x >= x && row.y >= y && row.x + row.width <= x + width && row.y + row.height <= y + height;
           return row.x < x + width && row.x + row.width > x && row.y < y + height && row.y + row.height > y;
@@ -9780,7 +9799,7 @@ class Workspace {
       if (this.drag.movePoint && this.drag.duplicate !== e.altKey) {
         updateMove(this.drag, { ...this.drag.movePoint, altKey: e.altKey, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey });
       }
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate } = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate, position } = this.drag;
       const duplicate = canDuplicate && e.altKey;
       this.drag = null;
       if (removeOnClick && !dragStarted) {
@@ -9815,7 +9834,7 @@ class Workspace {
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
-          this.pendingMove = { move, id, x, y, group, dx, dy, duplicate };
+          this.pendingMove = { move, id, x, y, group, dx, dy, duplicate, position };
           this.queuedMove = true;
           this.pendingEdits.push({ id, move });
         } else if (this.state.selection.includes(id)) this.apply(move);

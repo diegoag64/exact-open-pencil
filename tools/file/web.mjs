@@ -30565,8 +30565,39 @@ async function mixedPosition(browser, engine) {
 
     const png = capture + "/" + engine + "-mixed-position.png";
     await tab.screenshot({ path: png });
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.intent?.kind !== "positionSelection") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseMixedPosition = () => post.call(this, message, ...args);
+      };
+    });
+    const point = async (x, y) => {
+      const bounds = await canvas.boundingBox();
+      const [left, top] = await canvas.evaluate((c, [x, y]) => {
+        const p = c.getContext("2d").getTransform().transformPoint({ x, y });
+        return [p.x / devicePixelRatio, p.y / devicePixelRatio];
+      }, [x, y]);
+      await tab.mouse.move(bounds.x + left, bounds.y + top);
+    };
+    await y.fill("310");
+    await point(30, 227);
+    await tab.mouse.down();
+    await tab.waitForFunction(() => !!window.releaseMixedPosition);
+    await point(62, 227);
+    await tab.mouse.up();
+    await tab.evaluate(() => window.releaseMixedPosition());
+    await idle(11).waitFor();
+    const translatedX = (await rows()).find(row => row.name === "Blue").x;
+    assert.ok(Math.abs(translatedX - 32) <= 2, engine + " dragging after blur translates the selected group");
+    await check(11, moved(translatedX, 310));
+    await action("undo");
+    await check(12, moved(0, 310));
+    await action("undo");
+    await check(13, moved(0, 204.25));
     await action("save");
-    await idle(9).and(tab.locator('[data-saved="9"]')).waitFor();
+    await idle(13).and(tab.locator('[data-saved="13"]')).waitFor();
     const download = tab.waitForEvent("download");
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-mixed-position.fig";
