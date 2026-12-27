@@ -3,6 +3,7 @@ import { fontVerticalMetricsSync, shapedAdvancesSync } from "../node_modules/@op
 import { alignedInk, measureInk } from "./text-ink.mjs";
 import { pathTextEditChanges } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { renderShaderEffectInput } from "../node_modules/@open-pencil/core/dist/editor/shaders/input.js";
+import { variantPropertyValues } from "../node_modules/@open-pencil/core/dist/editor/components/variants/saved.js";
 import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/layout/text/auto-resize.js";
 import { withTextBaselineMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
@@ -385,14 +386,16 @@ function supported(page, scene = graph) {
 function projectComponentProperties(node) {
   const instance = node.type === "INSTANCE";
   const definitions = instance ? componentPropertyDefinitions(graph, node) : node.componentPropertyDefinitions;
+  const main = instance ? instanceMainComponent(graph, node) : undefined;
   const supportedDefinitions = definitions.filter(def =>
     def.type === "BOOLEAN" || def.type === "TEXT" || def.type === "INSTANCE_SWAP" || def.type === "VARIANT")
-    .map(({ id, name, type, defaultValue, variantOptions }) =>
-      ({ id, name, type, defaultValue, ...(type === "VARIANT" && { variantOptions }) }));
+    .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue,
+      // A FIG can keep a property's values only on the variants.
+      ...(type === "VARIANT" && { variantOptions: variantPropertyValues(graph, instance ? main?.parentId : node.id, id) }) }));
   const properties = { componentPropertyDefinitions: supportedDefinitions };
   if (instance) {
     // A variant instance shows its component's values, not an assignment.
-    const values = instanceMainComponent(graph, node)?.componentPropertyValues;
+    const values = main?.componentPropertyValues;
     properties.componentPropertyAssignments = Object.fromEntries(supportedDefinitions.flatMap(({ id, name, type }) => {
       const source = type === "VARIANT" ? values : node.componentPropertyAssignments;
       const key = type === "VARIANT" ? name : id;

@@ -1,6 +1,9 @@
 import { createDocumentGraph, createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
+import { buildFigKiwi, decompressFigKiwiData, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
+import { compileSchema, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { recordInstanceOverride } from "@open-pencil/scene-graph/instances";
+import { inflateSync, unzipSync, zipSync } from "fflate";
 
 const graph = createDocumentGraph("design", "light");
 const [page] = graph.getPages();
@@ -32,6 +35,19 @@ for (const [i, name] of ["Inheriting instance", "Overridden instance"].entries()
   }
 }
 const editor = createEditor({ graph });
-await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+const saved = (await figFormat.writeDocument(graph)).data;
+await Bun.write(process.argv[1], saved);
+
+// A set saved without its value lists keeps them only on its variants.
+const files = unzipSync(saved);
+const [schema, data] = parseFigKiwiChunks(files["canvas.fig"]);
+const codec = compileSchema(decodeBinarySchema(inflateSync(schema)));
+const message = codec.decodeMessage(decompressFigKiwiData(data));
+for (const change of message.nodeChanges) {
+  delete change.stateGroupPropertyValueOrders;
+  for (const def of change.componentPropDefs ?? []) delete def.preferredValues;
+}
+files["canvas.fig"] = buildFigKiwi(schema, codec.encodeMessage(message));
+await Bun.write(process.argv[2], zipSync(files, { level: 0 }));
 editor.dispose();
 editor.releaseGraphResources();

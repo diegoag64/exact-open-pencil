@@ -660,9 +660,18 @@ try {
       const reopened = await read();
       await choose(1, "State", "Over");
       const reswitched = await read();
+      const png = [...rasters.get(root(1).id)];
+      await open(new Uint8Array(await (await fetch("/variants-unlisted.fig")).arrayBuffer()));
+      const unlisted = [(await read()).axes];
+      await choose(1, "State", "Hover");
+      const unlistedValues = (await read()).values;
+      await send("nextPage");
+      updateRasters();
+      await act("select", { ids: [state.rows.find(row => row.name === "Button").id] });
+      unlisted.push(state.componentPropertyDefinitions.map(({ name, variantOptions }) => [name, variantOptions]));
       return { initial, hovered, undone, redone, bothHovered, components, instances, authored, variantValues,
         refusals, refusedRevision, undoneValues, redoneValues, renamed, restored, reopened, reswitched,
-        png: [...rasters.get(root(1).id)] };
+        unlisted, unlistedValues, png };
     }
 
     async function probeNestedExposure() {
@@ -953,6 +962,8 @@ try {
     { axes: authoredAxes, values: [over, ["Default", "Large"]], rasters: [hovered, custom] });
   assert.deepEqual(variant.reopened, variant.restored);
   assert.deepEqual(variant.reswitched, variant.renamed);
+  assert.deepEqual(variant.unlisted, [axes, axes]);
+  assert.deepEqual(variant.unlistedValues, [["Default"], ["Hover"]]);
   console.log("Variant authoring and compatible override after FIG reopen:", JSON.stringify(variant.reopened));
   if (process.env.STEP13_CAPTURE_DIR) {
     const file = join(process.env.STEP13_CAPTURE_DIR, "0301-variant-override.png");
