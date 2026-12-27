@@ -16,7 +16,8 @@ from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, ch
 
 
 def package(work, out, test, scoped_files=False, automation=False, vectors=False, board_specs=False,
-            negative_control=False, automation_projection_control=False, automation_reopen_control=False):
+            negative_control=False, automation_projection_control=False, automation_reopen_control=False,
+            image_crop_negative_control=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
@@ -39,8 +40,10 @@ window.exchange = async message => {
   if (message.op !== "testBoardSpecNode") return boardSpecExchange(message);
   const graph = self.viewportTestGraph();
   const visit = id => {
-    const { type, text, x, y, width, height, childIds, textParagraphs, shapeWithTextType } = graph.getNode(id);
+    const { type, text, x, y, width, height, childIds, textParagraphs, shapeWithTextType,
+      connectorStart, connectorEnd } = graph.getNode(id);
     return { type, text, box: [x, y, width, height], shapeKind: shapeWithTextType,
+      start: connectorStart, end: connectorEnd,
       children: childIds.map(visit),
       lists: textParagraphs.map(p => p.listType + (p.checked ? "+" : "")) };
   };
@@ -139,6 +142,10 @@ window.exchange = async message => {
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native" / focused).read_text())
         board_source = board.read_text()
+        if image_crop_negative_control:
+            dispatch = 'transferCanvas("cropImage", imageCrop: (choice.layer, crop))'
+            assert board_source.count(dispatch) == 1
+            board_source = board_source.replace(dispatch, "_ = crop")
         if automation_projection_control:
             anchor = 'let next: Snapshot = try await target.request(["op": "automationSnapshot"])'
             assert board_source.count(anchor) == 1
@@ -839,6 +846,18 @@ def verify_transfer(product, folder, bun, visual_out=None):
         shutil.copyfile(folder / "canvas-transfer-host.png", proof)
 
 
+def verify_image_crop(product, folder, visual_out):
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    (folder / "welcome.done").touch()
+    result = launch(product, folder, "image-crop", "wait:25000", "light")
+    assert "Passed background image crop" in result, result
+    proof = folder / "image-crop-inspector.png"
+    assert proof.stat().st_size > 0
+    if visual_out is not None:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(proof, visual_out / proof.name)
+
+
 def verify_search(product, folder):
     for appearance in ["light", "dark"]:
         for place, opening in [("home", ""), ("new", "press:tabbar-new;wait:450;")]:
@@ -1142,7 +1161,7 @@ def verify_view_menu(product, folder):
             assert report["focused_test_id"] == expected, trial
 
 
-def verify_workspace_scenario(product, folder):
+def verify_workspace_scenario(product, folder, visual_out=None):
     work = folder / "workspace-scenario"
     work.mkdir()
     (work / "welcome.done").touch()
@@ -1151,16 +1170,14 @@ def verify_workspace_scenario(product, folder):
     geometry = work / "Plan.fig"
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
-    # Move from File to Edit after discarding the dirty split document.
-    # The restored clean document has no history, so focus skips to Select all.
-    script = ("wait:4800;press:undo;wait:1000;press:close;wait:550;press:close-cancel;"
-              "wait:500;press:close;wait:550;press:close-discard;wait:900;"
-              "press:file-menu;wait:500;key:\uf703:124;wait:450")
-    result = launch(product, work, "workspace-scenario", script, "light")
+    result = launch(product, work, "workspace-scenario", "wait:12000", "light")
     assert "workspace scenario passed" in result, result
     report = json.loads((work / "workspace-scenario.json").read_text())
-    assert report["dialogs_presented"] == 4 and report["dialogs_open"] == 1, report
+    assert report["dialogs_presented"] == 19 and report["dialogs_open"] == 1, report
     assert report["focused_test_id"] == "edit-select-all", report["focused_test_id"]
+    if visual_out is not None:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(work / "workspace-scenario-host.png", visual_out / "workspace-scenario-host.png")
 
 
 def verify_minimap_marker(folder):
@@ -3050,6 +3067,17 @@ def verify_welcome_language(product, folder):
 
 def verify_vectors(product, folder, bun, visual_out=None):
     (folder / "welcome.done").touch()
+    image_folder = folder / "vectorize-image"
+    image_folder.mkdir()
+    (image_folder / "welcome.done").touch()
+    web.vectorize_fixture(bun, image_folder / "vectorize.fig")
+    result = launch(product, image_folder, "vectorize-image", "wait:6500", "light")
+    screenshot = image_folder / "native-image-vectorized.png"
+    assert "Passed background canvas image vectorization, refusals and history" in result and screenshot.exists(), result
+    assert "Passed background nested vectorization sibling and transformed path hits" in result, result
+    if visual_out is not None:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(screenshot, visual_out / screenshot.name)
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     result = launch(product, folder, "vector-gestures", "wait:6000", "light")
     assert "Passed background vector gestures" in result, result
@@ -3121,7 +3149,9 @@ def verify_board_specs(product, folder, visual_out):
     output = launch(product, folder, "board-specs", "wait:18000", "light")
     assert "Passed background macOS boards and Markdown specs" in output, output
     for name in ("0302-macos-board.png", "0302-macos-spec.png",
-                 "0302-macos-design-r.png", "0302-macos-board-r.png"):
+                 "0302-macos-design-r.png", "0302-macos-board-r.png",
+                 "0302-macos-connected.png", "0302-macos-moved.png",
+                 "0302-macos-deleted.png", "0302-macos-restored.png"):
         capture = folder / name
         assert capture.is_file(), f"Missing {name}"
         if visual_out:
@@ -3382,6 +3412,7 @@ if __name__ == "__main__":
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
     mode.add_argument("--vectors", action="store_true", help="run only the background vector drawing and command tests")
     mode.add_argument("--workspace-keys", action="store_true", help="run the background workspace menu and file keys")
+    mode.add_argument("--workspace-scenario", action="store_true", help="run the background two-document workspace scenario")
     mode.add_argument("--board-specs", action="store_true", help="run the background board and Markdown spec workflows")
     mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
@@ -3389,6 +3420,8 @@ if __name__ == "__main__":
     mode.add_argument("--automation-projection-control", action="store_true", help="drop the reparent workspace refresh")
     mode.add_argument("--automation-reopen-control", action="store_true", help="mint the same credential after reopen")
     mode.add_argument("--transfer", action="store_true", help="run background canvas and File Open drop tests")
+    mode.add_argument("--image-crop", action="store_true", help="verify background image cropping")
+    mode.add_argument("--image-crop-negative-control", action="store_true", help="drop the image crop Apply dispatch")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
@@ -3399,6 +3432,7 @@ if __name__ == "__main__":
     out = args.build
     automation = (args.automation or args.automation_negative_control or args.automation_projection_control
                   or args.automation_reopen_control)
+    image_crop = args.image_crop or args.image_crop_negative_control
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -3408,12 +3442,14 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring or args.vectors or args.workspace_keys or args.board_specs or args.scoped_files or args.transfer or automation:
+        if (args.viewport or args.paint or args.authoring or args.vectors or args.workspace_keys or args.workspace_scenario
+                or args.board_specs or args.scoped_files or args.transfer or automation or image_crop):
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
                           automation_projection_control=args.automation_projection_control,
-                          automation_reopen_control=args.automation_reopen_control)
+                          automation_reopen_control=args.automation_reopen_control,
+                          image_crop_negative_control=args.image_crop_negative_control)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
@@ -3430,11 +3466,15 @@ if __name__ == "__main__":
                 verify_vectors(product, folder, bun, visual_out=args.visual_out.resolve() if args.visual_out else None)
             elif args.workspace_keys:
                 verify_workspace_keys(product, folder, args.visual_out.resolve() if args.visual_out else None)
+            elif args.workspace_scenario:
+                verify_workspace_scenario(product, folder, args.visual_out.resolve() if args.visual_out else None)
             elif args.board_specs:
                 verify_board_specs(product, folder, args.visual_out.resolve() if args.visual_out else None)
             elif args.transfer:
                 verify_transfer(product, folder, bun)
                 verify_drop(product, folder)
+            elif image_crop:
+                verify_image_crop(product, folder, args.visual_out)
             elif args.viewport:
                 verify_page_visits(product, folder)
                 print("Passed macOS page and viewport tests", flush=True)

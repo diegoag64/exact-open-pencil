@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -10,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, photoLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, nestedInstanceLabels, paddingLabels, photoLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1412,6 +1412,7 @@ class Workspace {
               <svg class="rulers" aria-hidden="true"></svg>
               <div class="minimap" hidden role="img"><canvas aria-hidden="true"></canvas><div></div></div>
               <div class="map-menu" role="menu" popover="auto"><button role="menuitem"></button></div>
+              <div class="vectorize-menu" role="menu" popover="manual"><button role="menuitem">Convert to vector</button></div>
             </section>`).join("")}
         </main>
         <div class="drawer">
@@ -1437,6 +1438,10 @@ class Workspace {
               <label><span></span><input type="range" min="0" step="0.01" dir="ltr"></label>
               <p class="presentation-notes" role="group" dir="auto" hidden></p>
             </div>
+          </div>
+          <div class="slide-notes-editor" hidden>
+            <label><span></span><select></select></label>
+            <label><span></span><textarea rows="3" dir="auto"></textarea></label>
           </div>
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
@@ -1476,6 +1481,11 @@ class Workspace {
               <button type="submit" disabled></button>
             </form>
           </div>`).join("")}
+          <div class="component-properties" id="nested-instances" role="region" aria-labelledby="nested-instances-heading" hidden>
+            <h3 id="nested-instances-heading"></h3>
+            <div class="property-values"></div>
+            <div class="exposed-instances"></div>
+          </div>
           <div class="library-panel" id="library-panel" hidden>
             <h3 class="library-heading"></h3>
             <div class="library-list"></div>
@@ -1763,7 +1773,7 @@ class Workspace {
     this.bindFileMenu();
     // Chromium does not always light-dismiss a popover on secondary press.
     this.dismissMapMenu = e => {
-      const menu = this.find(".map-menu:popover-open");
+      const menu = this.find(".map-menu:popover-open, .vectorize-menu:popover-open");
       if (menu && !e.composedPath().includes(menu)) menu.hidePopover();
     };
     document.addEventListener("pointerdown", this.dismissMapMenu, true);
@@ -1892,6 +1902,7 @@ class Workspace {
       };
       return { ...config, panel };
     });
+    this.nestedPanel = this.find("#nested-instances");
     this.libraryPanel = this.find("#library-panel");
     this.libraryList = this.find(".library-list");
     this.libraryPublishButton = this.find("#library-publish");
@@ -3248,16 +3259,7 @@ class Workspace {
     document.addEventListener("pointerup", this.recentRelease, true);
     window.addEventListener("storage", this.refreshShelf);
     this.refreshShelf();
-    this.beforeUnload = (event) => {
-      const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
-      const label = this.textSelection;
-      if (working || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
-        event.preventDefault();
-        event.returnValue = true;
-        // Bring drafts up to date in case the person leaves anyway.
-        for (const tab of this.tabs.values()) void tab.draft?.flush().catch(() => {});
-      }
-    };
+    this.beforeUnload = this.beforeUnload.bind(this);
     window.addEventListener("beforeunload", this.beforeUnload);
     this.releaseHand = () => {
       if (this.hand && this.drag?.canvas !== this.hand) this.hand.style.cursor = "";
@@ -3270,6 +3272,7 @@ class Workspace {
     this.cancelMove = () => {
       const pathEdit = this.pathEdit;
       this.pathEdit = null;
+      const spacingEditor = this.closeCanvasSpacingEditor();
       this.drawTool = null;
       this.syncModeTools();
       const pen = this.penDraft;
@@ -3279,7 +3282,7 @@ class Workspace {
       this.cancelWheel();
       this.releaseHand();
       if (!this.drag) {
-        if (pen || pathEdit) this.paint();
+        if (pen || pathEdit || spacingEditor) this.paint();
         return;
       }
       const { canvas, pointer, mapPane } = this.drag;
@@ -3366,6 +3369,17 @@ class Workspace {
       this.paint();
     });
     for (const { canvas } of this.panes) this.observer.observe(canvas);
+  }
+  beforeUnload(event) {
+    const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
+    const label = this.textSelection;
+    const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
+    if (working || notesDraft || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
+      event.preventDefault();
+      event.returnValue = true;
+      // Bring drafts up to date in case the person leaves anyway.
+      for (const tab of this.tabs.values()) void tab.draft?.flush().catch(() => {});
+    }
   }
   bindFileMenu() {
     const trigger = this.find(".mobile-file");
@@ -4476,6 +4490,7 @@ class Workspace {
     this.inspectPropertyControls();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
+      this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
@@ -5413,7 +5428,7 @@ class Workspace {
     if (this.busy || this.drag || this.resizing || this.closed) return;
     if (name === "contextSelect") {
       this.activeCanvas().focus();
-      if (args.ids !== this.state.selection) this.apply({ kind: "select", ids: args.ids });
+      if (args.ids !== this.state.selection) return this.apply({ kind: "select", ids: args.ids });
       return;
     }
     if (name === "newTab") {
@@ -6106,7 +6121,7 @@ class Workspace {
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
-      if (this.drawTool || this.drag?.canvasSpacing) this.cancelMove();
+      if (this.drawTool || this.drag?.canvasSpacing || this.canvasSpacingEditor) this.cancelMove();
       this.find(".spec-source").close();
       this.endMotionScrub(false);
       this.endPresentation(false);
@@ -6749,6 +6764,11 @@ class Workspace {
     if (spacing && (spacing.page !== state.page || spacing.visit !== state.visit ||
         spacing.revision !== state.revision || this.state.activePane !== state.activePane ||
         state.selection.length !== 1 || state.selection[0] !== spacing.row.id)) this.cancelMove();
+    const spacingEditor = this.canvasSpacingEditor;
+    if (spacingEditor && (!sameDocument || state.tour || spacingEditor.page !== state.page ||
+        spacingEditor.visit !== state.visit || spacingEditor.revision !== state.revision ||
+        this.state.activePane !== state.activePane || state.selection.length !== 1 ||
+        state.selection[0] !== spacingEditor.row.id)) this.closeCanvasSpacingEditor();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -7155,7 +7175,7 @@ class Workspace {
   }
   get inspectorInputs() {
     return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
-      this.variableSearch,
+      this.variableSearch, this.slideNotesPicker, this.slideNotesField,
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
   }
@@ -8001,6 +8021,7 @@ class Workspace {
     });
   }
   inspect() {
+    this.syncSlideNotesEditor();
     this.inspectExport();
     this.inspectLink();
     this.iconButton.disabled = !this.state || this.state.tour || this.busy;
@@ -8498,7 +8519,25 @@ class Workspace {
     this.presentationPlay = this.presentationBar.querySelector(".presentation-play");
     this.presentationRange = this.presentationBar.querySelector("input");
     this.presentationNotes = this.presentationBar.querySelector(".presentation-notes");
-    this.presentationButton.onclick = () => {
+    this.slideNotesEditor = this.find(".slide-notes-editor");
+    this.slideNotesPicker = this.find(".slide-notes-editor select");
+    this.slideNotesField = this.find(".slide-notes-editor textarea");
+    this.slideNotesPicker.onchange = () => this.syncSlideNotesEditor(this.slideNotesPicker.value);
+    this.slideNotesField.onchange = async () => {
+      const target = this.slideNotesTarget;
+      if (!target || this.presentation || this.busy || this.slideNotesField.disabled) return;
+      const { id } = target, notes = this.slideNotesField.value;
+      if (notes === target.notes) return;
+      this.slideNotesField.value = target.notes;
+      const commit = this.apply({ kind: "slideNotes", id, notes });
+      this.slideNotesCommit = commit;
+      try { await commit; }
+      finally { if (this.slideNotesCommit === commit) this.slideNotesCommit = null; }
+    };
+    this.presentationButton.onclick = async () => {
+      const tab = this.active;
+      if (this.slideNotesCommit) await this.slideNotesCommit;
+      if (this.closed || this.active !== tab) return;
       if (this.presentation) this.endPresentation();
       else this.startPresentation();
     };
@@ -8557,6 +8596,37 @@ class Workspace {
       event.stopPropagation();
     };
   }
+  syncSlideNotesEditor(picked) {
+    const state = this.state;
+    const slides = this.presentation ? [] : state?.presentationSlides?.slides.filter(slide => slide.notesEditable) ?? [];
+    const editor = this.slideNotesEditor, picker = this.slideNotesPicker, field = this.slideNotesField;
+    editor.hidden = !slides.length;
+    if (editor.hidden) {
+      this.slideNotesTarget = null;
+      return;
+    }
+    const { slideLabel, notesLabel } = speakerNotesLabels(this.language ?? "en");
+    this.find(".slide-notes-editor label:first-child span").textContent = slideLabel;
+    this.find(".slide-notes-editor label:last-child span").textContent = notesLabel;
+    picker.setAttribute("aria-label", slideLabel);
+    field.setAttribute("aria-label", notesLabel);
+    this.find(".slide-notes-editor label:first-child").hidden = slides.length === 1;
+    picker.disabled = field.disabled = !!this.busy;
+    const selected = slides.find(slide => state.selection.includes(slide.id))?.id;
+    const previous = this.slideNotesTarget;
+    const samePage = previous?.tab === this.active && previous?.page === state.page && previous?.visit === state.visit;
+    const preferred = picked ?? (samePage && previous.selected === selected ? previous.id : selected);
+    const slide = slides.find(slide => slide.id === preferred) ?? slides[0];
+    const options = JSON.stringify(slides.map(({ id, name }) => [id, name]));
+    if (options !== this.slideNotesOptions) {
+      picker.replaceChildren(...slides.map(({ id, name }) => new Option(name, id)));
+      this.slideNotesOptions = options;
+    }
+    picker.value = slide.id;
+    const notes = typeof slide.notes === "string" ? slide.notes : "";
+    if (!samePage || previous.id !== slide.id || previous.notes !== notes) field.value = notes;
+    this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected, id: slide.id, notes };
+  }
   syncPresentationControl() {
     const language = this.language ?? "en";
     const [open, close, prev, next, slide, time, play, pause, speakerNotes] = presentationLabels[language];
@@ -8586,6 +8656,7 @@ class Workspace {
     this.presentationNotes.setAttribute("aria-label", speakerNotes);
     this.presentationNotes.hidden = !notes;
     if (this.presentationNotes.textContent !== notes) this.presentationNotes.textContent = notes;
+    this.syncSlideNotesEditor();
   }
   currentPresentation(pres) {
     const { state } = this;
@@ -8958,7 +9029,8 @@ class Workspace {
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
     const style = this.styleDraft?.ready ? this.styleDraft : this.styleCommitPreview;
-    const canvasSpacing = this.drag?.canvas === canvas && this.drag.canvasSpacing;
+    const spacingEditor = this.canvasSpacingEditor?.canvas === canvas && this.canvasSpacingEditor;
+    const canvasSpacing = spacingEditor || (this.drag?.canvas === canvas && this.drag.canvasSpacing);
     const nestedMove = this.drag?.canvas === canvas && this.drag.nestedMove;
     const moveDraft = nestedMove?.revision === this.state.revision && nestedMove.visit === this.state.visit &&
       nestedMove.page === page.page ? nestedMove.preview : null;
@@ -9147,8 +9219,17 @@ class Workspace {
     const spacingHover = this.hover?.index === index && this.hover.spacingRow && this.hover;
     if (canvasSpacing) {
       const { row, mark, preview } = canvasSpacing;
-      drawCanvasSpacing(ctx, row, preview?.marks ?? canvasSpacingMarks(row),
-        preview ? preview.tick ?? mark.tick : mark.tick, preview?.value ?? row[mark.field], displayScale);
+      const tick = preview?.tick ?? mark.tick;
+      drawCanvasSpacing(ctx, row, preview?.marks ?? canvasSpacingMarks(row), spacingEditor ? null : tick,
+        preview?.value ?? row[mark.field], displayScale);
+      if (spacingEditor) {
+        const { input } = spacingEditor;
+        const half = input.offsetWidth / 2;
+        const x = Math.max(half + 4, Math.min(width - half - 4, left + (row.x + tick.x) * scale + 18));
+        const y = Math.max(input.offsetHeight + 4, top + (row.y + tick.y) * scale - 18);
+        input.style.left = canvas.offsetLeft + x + "px";
+        input.style.top = canvas.offsetTop + y + "px";
+      }
     } else if (spacingHover && !this.drag) {
       const { spacingRow, spacingMark } = spacingHover;
       drawCanvasSpacing(ctx, spacingRow, canvasSpacingMarks(spacingRow),
@@ -9275,6 +9356,20 @@ class Workspace {
       // Frame children are already in page coordinates.
       return hitsShape(null, { ...r.outline, x: r.x, y: r.y }, x, y, pad);
     };
+    const drillContents = child => {
+      const selected = pendingSelection ?? this.state.paneSelections?.[index] ?? this.state.selection;
+      const deep = !includeLocked && (e.metaKey || e.ctrlKey);
+      let current = child, enter = drill;
+      while (!guide && current.contents && !current.locked) {
+        const open = current.contents.some(part => layerRows(part).some(item => selected.includes(item.id)));
+        if (!enter && !deep && !open) break;
+        const next = current.contents.findLast(hits);
+        if (!next) break;
+        current = next;
+        enter = enter && open;
+      }
+      return current;
+    };
     const rows = (this.state.panePages?.[index] ?? this.state).rows;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
@@ -9284,10 +9379,9 @@ class Workspace {
             (x >= row.x - pad && x <= row.x + row.width + pad &&
              y >= row.y - pad && y <= row.y + row.height + pad))) {
         const item = row.firstOnTop ? row.contents.find(hits) : row.contents.findLast(hits);
-        if (item) return row.locked ? row : item;
+        if (item) return row.locked ? row : row.layoutMode === "NONE" ? drillContents(item) : item;
       }
-      if (row.parts && (includeLocked || !row.locked) && (!row.clip ||
-          (x >= row.x && x <= row.x + row.width && y >= row.y && y <= row.y + row.height))) {
+      if (row.parts && (includeLocked || !row.locked) && (!row.clip || hits(row))) {
         // A frame in a section is already open. Its empty interior starts
         // a local marquee, while a secondary press selects the frame.
         if (row.section) {
@@ -9368,18 +9462,7 @@ class Workspace {
           if (row.locked) return row;
           // Keep ancestors of the selection open. A double-click enters
           // the first closed frame, while Command follows the full path.
-          const selected = pendingSelection ?? this.state.paneSelections?.[index] ?? this.state.selection;
-          const deep = !includeLocked && (e.metaKey || e.ctrlKey);
-          let current = child, enter = drill;
-          while (!guide && current.contents && !current.locked) {
-            const open = current.contents.some(part => layerRows(part).some(item => selected.includes(item.id)));
-            if (!enter && !deep && !open) break;
-            const next = current.contents.findLast(hits);
-            if (!next) break;
-            current = next;
-            enter = enter && open;
-          }
-          return current;
+          return drillContents(child);
         }
       }
       if (hits(row)) {
@@ -9682,6 +9765,41 @@ class Workspace {
     this.labelPanes();
     this.paint();
   }
+  closeCanvasSpacingEditor() {
+    const draft = this.canvasSpacingEditor;
+    if (!draft) return;
+    this.canvasSpacingEditor = null;
+    draft.input.remove();
+    draft.preview?.raster?.bitmap.close();
+    return draft;
+  }
+  vectorizeCurrent(tab, snapshot) {
+    const current = this.state;
+    return !this.closed && this.tabs.get(this.active) === tab && current?.incarnation === snapshot.incarnation &&
+      current.visit === snapshot.visit && current.page === snapshot.page && current.activePane === snapshot.activePane &&
+      current.revision === snapshot.revision && current.canVectorizeImage &&
+      current.selection.length === 1 && current.selection[0] === snapshot.selection[0];
+  }
+  async convertToVector(tab, snapshot) {
+    const provider = globalThis.openPencilVectorizeProvider;
+    if (typeof provider !== "function" || tab.vectorizing || this.busy || !this.vectorizeCurrent(tab, snapshot)) return;
+    tab.vectorizing = true;
+    try {
+      const prepared = await this.ask(tab.worker, { op: "prepareVectorizeImage", id: snapshot.selection[0],
+        revision: snapshot.revision, visit: snapshot.visit });
+      if (!prepared || !this.vectorizeCurrent(tab, snapshot)) return;
+      const svg = await provider(prepared.pngBytes);
+      if (this.busy || !this.vectorizeCurrent(tab, snapshot)) return;
+      await this.run(() => {
+        if (this.vectorizeCurrent(tab, snapshot)) return this.applyOnce({ kind: "vector", op: "vectorizeImage",
+          id: prepared.id, imageHash: prepared.imageHash, svg });
+      });
+    } catch (error) {
+      if (this.vectorizeCurrent(tab, snapshot)) this.notice(error.message ?? String(error), true);
+    } finally {
+      delete tab.vectorizing;
+    }
+  }
   bindMinimap(pane, index) {
     const { canvas, map } = pane;
     const menu = pane.section.querySelector(".map-menu");
@@ -9951,7 +10069,7 @@ class Workspace {
       }, false, true);
       if (draft && this.textSelection === draft) await this.previewLabel(draft);
     };
-    let choosingLayer, pressedBox;
+    let choosingLayer, pressedBox, spacingClick;
     c.onclick = e => {
       const destination = this.switchingLabel;
       if (e.detail >= 3 && destination?.canvas === c && this.selectingText === c) {
@@ -9990,6 +10108,11 @@ class Workspace {
       }
       if (e.button || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || this.drag || this.hand ||
           this.zoomKey || !this.state || this.state.tour || this.resizing || guideTarget(e)) return;
+      if (spacingClick && !this.busy && currentSpacing(spacingClick)) {
+        e.preventDefault();
+        openSpacingEditor(spacingClick);
+        return;
+      }
       const hit = this.canvasHit(index, e, false, true);
       if ((!this.drawTool || this.drawTool === "PEN") && !this.penDraft &&
           (hit ? hit.id === this.state.openVectorPath?.id : openPathStrokeHit(e)) && enterPathEdit()) return;
@@ -10062,14 +10185,40 @@ class Workspace {
         else this.apply({ kind: "select", ids });
       }
     };
-    c.oncontextmenu = e => {
+    const vectorizeMenu = pane.section.querySelector(".vectorize-menu");
+    const convert = vectorizeMenu.firstElementChild;
+    vectorizeMenu.onkeydown = e => {
+      if (e.key === "Escape" || e.key === "Tab") {
+        if (e.key === "Escape") e.preventDefault();
+        vectorizeMenu.hidePopover();
+        c.focus({ preventScroll: true });
+      }
+    };
+    c.oncontextmenu = async e => {
       if (e.button !== 2 || !this.state || this.state.tour || this.drag || this.resizing) return;
+      e.preventDefault();
       this.cancelWheel();
       const hit = this.canvasHit(index, e, true, true);
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const ids = !hit ? [] : selected.includes(hit.id) ? selected : [hit.id];
+      const tab = this.tabs.get(this.active);
+      const page = (this.state.panePages?.[index] ?? this.state).page;
+      const { clientX, clientY } = e;
       this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
-      this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
+      await this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
+      const snapshot = this.state;
+      if (!hit || (snapshot?.activePane ?? 0) !== index || snapshot?.page !== page ||
+          snapshot.selection[0] !== hit.id || this.busy || !this.vectorizeCurrent(tab, snapshot) ||
+          tab.vectorizing || typeof globalThis.openPencilVectorizeProvider !== "function") return;
+      convert.onclick = () => {
+        vectorizeMenu.hidePopover();
+        c.focus({ preventScroll: true });
+        void this.convertToVector(tab, snapshot);
+      };
+      if (!vectorizeMenu.matches(":popover-open")) vectorizeMenu.showPopover();
+      vectorizeMenu.style.left = Math.max(4, Math.min(clientX, innerWidth - vectorizeMenu.offsetWidth - 4)) + "px";
+      vectorizeMenu.style.top = Math.max(4, Math.min(clientY, innerHeight - vectorizeMenu.offsetHeight - 4)) + "px";
+      convert.focus({ preventScroll: true });
     };
     const beginMove = (e, hit, activate, origin = hit, reorderDraft, snapParent) => {
       c.setPointerCapture(e.pointerId);
@@ -10160,7 +10309,8 @@ class Workspace {
     const scrubSpacing = async (draft, value) => {
       draft.value = value;
       if (draft.drawing) return;
-      const live = () => this.drag?.canvasSpacing === draft && currentSpacing(draft);
+      const live = () => (this.drag?.canvasSpacing === draft || this.canvasSpacingEditor === draft) &&
+        currentSpacing(draft);
       draft.drawing = true;
       try {
         while (live() && draft.sampled !== draft.value) {
@@ -10191,7 +10341,51 @@ class Workspace {
         if (live() && draft.sampled !== draft.value) void scrubSpacing(draft, draft.value);
       }
     };
+    const openSpacingEditor = spacing => {
+      const { row, mark: { field } } = spacing;
+      const current = row[field];
+      const input = document.createElement("input");
+      input.className = "canvas-spacing-editor";
+      input.inputMode = "decimal";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.setAttribute("aria-label", (paddingLabels[this.language] ?? paddingLabels.en)[field]);
+      input.value = String(current);
+      const draft = this.canvasSpacingEditor = { ...spacing, canvas: c, input, sampled: current, preview: null };
+      const number = () => {
+        const parsed = evaluateNumberExpression(input.value, { current });
+        const value = parsed.ok ? Math.max(0, parsed.value) : NaN;
+        return Number.isFinite(Math.fround(value)) ? value : undefined;
+      };
+      input.oninput = () => {
+        const value = number();
+        if (value === undefined && input.value.trim()) input.setAttribute("aria-invalid", "true");
+        else input.removeAttribute("aria-invalid");
+        void scrubSpacing(draft, value ?? current);
+      };
+      const finish = (cancel, restoreFocus) => {
+        if (this.canvasSpacingEditor !== draft) return;
+        const value = cancel ? undefined : number();
+        const commit = !this.busy && value !== undefined && value !== current && currentSpacing(draft);
+        this.closeCanvasSpacingEditor();
+        this.paintPane(pane, index);
+        if (restoreFocus) c.focus({ preventScroll: true });
+        if (commit) this.apply({ kind: "layout", id: row.id, field, value });
+      };
+      input.onkeydown = event => {
+        if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) finish(event.key === "Escape", true);
+      };
+      input.onblur = () => finish(false, false);
+      pane.section.append(input);
+      this.paintPane(pane, index);
+      input.focus({ preventScroll: true });
+      input.select();
+    };
     c.onpointerdown = (e) => {
+      spacingClick = null;
       this.endMotionScrub();
       if (this.presentation) {
         this.endPresentation();
@@ -10541,7 +10735,8 @@ class Workspace {
       const value = position?.ids.length === 1 && position.ids[0] === hit?.id
         ? coordinate(hit, position.axis, position.value) : NaN;
       const focused = this.host.shadowRoot.activeElement;
-      const commitsOnBlur = focused === this.linkInput || this.variableValueGroup.contains(focused) ||
+      const commitsOnBlur = focused === this.canvasSpacingEditor?.input ||
+        focused === this.linkInput || this.variableValueGroup.contains(focused) ||
         (this.gridTrackDraft && focused === this.gridTrackDraft.input) ||
         this.layoutFields.some(entry => entry.input === focused) || position?.ids.length > 1;
       c.focus();
@@ -10882,6 +11077,7 @@ class Workspace {
         const value = spacingValue(draft, e);
         const { field } = draft.mark;
         this.cancelMove();
+        if (!draft.started && field === "paddingTop") spacingClick = draft;
         if (!this.busy && currentSpacing(draft) && value !== draft.row[field])
           return this.apply({ kind: "layout", id: draft.row.id, field, value });
         return;
@@ -11368,6 +11564,7 @@ class Workspace {
   }
   inspectPropertyControls() {
     for (const panel of this.propertyPanels) this.inspectPropertyPanel(panel);
+    this.inspectNestedInstances();
   }
   inspectPropertyPanel(config) {
     const { panel, type, field } = config;
@@ -11380,17 +11577,41 @@ class Workspace {
       return;
     }
     const [heading, values, form] = panel.children;
-    const [visibilityTitle, layer, choose, nameLabel, visibilityCreate, defaultLabel, inherited, overridden] =
-      visibilityPropertyLabels[this.language];
-    const text = type === "TEXT";
-    const [title, create, apply] = text ? textPropertyLabels[this.language] : [visibilityTitle, visibilityCreate];
-    const instance = view.kind === "instancePropertySet";
+    const [visibilityTitle, layer, choose, nameLabel, visibilityCreate] = visibilityPropertyLabels[this.language];
+    const [title, create] = type === "TEXT" ? textPropertyLabels[this.language] : [visibilityTitle, visibilityCreate];
     const selection = [this.active, view.id];
     const changed = selection.some((value, i) => value !== config.selection?.[i]);
     heading.textContent = title;
+    this.renderPropertyValues(values, view.kind, view.id, properties, changed);
+    const [layerField, nameField, button] = form.children;
+    const [layerText, source] = layerField.children;
+    const [nameText, name] = nameField.children;
+    if (changed || source.options.length !== sources.length + 1 ||
+        sources.some(({ id, name }, i) => source.options[i + 1].value !== id || source.options[i + 1].text !== name)) {
+      const previous = changed ? "" : source.value;
+      const prompt = new Option(choose, "");
+      prompt.disabled = true;
+      source.replaceChildren(prompt, ...sources.map(({ id, name }) => new Option(name, id)));
+      source.value = sources.some(({ id }) => id === previous) ? previous : sources.length === 1 ? sources[0].id : "";
+      if (changed || (previous && source.value !== previous)) name.value = "";
+    }
+    config.selection = selection;
+    source.options[0].text = choose;
+    form.hidden = !sources.length;
+    layerText.textContent = layer;
+    nameText.textContent = nameLabel;
+    button.textContent = create;
+    source.disabled = name.disabled = this.busy || form.hidden;
+    button.disabled = source.disabled || !source.value || !name.value.trim();
+  }
+  renderPropertyValues(values, kind, target, properties, changed) {
+    const [, , , , , defaultLabel, inherited, overridden] = visibilityPropertyLabels[this.language];
+    const [, , apply] = textPropertyLabels[this.language];
+    const instance = kind === "instancePropertySet";
     if (changed || values.children.length !== properties.length ||
         properties.some(({ id }, i) => values.children[i].dataset.propertyId !== id)) {
-      values.replaceChildren(...properties.map(({ id }) => {
+      values.replaceChildren(...properties.map(({ id, type }) => {
+        const text = type === "TEXT";
         const row = document.createElement(text ? "form" : "label");
         row.dataset.propertyId = id;
         const label = text ? document.createElement("label") : row;
@@ -11411,7 +11632,7 @@ class Workspace {
         return row;
       }));
     }
-    properties.forEach(({ id, name, value, overridden: assigned, disabled }, i) => {
+    properties.forEach(({ id, name, type, value, overridden: assigned, disabled }, i) => {
       const row = values.children[i];
       const input = row.querySelector("input,textarea");
       const description = row.querySelector("span");
@@ -11419,9 +11640,9 @@ class Workspace {
       description.lastElementChild.textContent = instance ? (assigned ? overridden : inherited) : defaultLabel;
       const commit = value => {
         if (!disabled && !this.busy)
-          this.apply({ kind: view.kind, id: view.id, propertyId: id, value });
+          this.apply({ kind, id: target, propertyId: id, value });
       };
-      if (!text) {
+      if (type !== "TEXT") {
         input.checked = value === "true";
         input.disabled = disabled;
         input.setAttribute("aria-disabled", String(disabled || this.busy));
@@ -11460,26 +11681,70 @@ class Workspace {
       };
       update();
     });
-    const [layerField, nameField, button] = form.children;
-    const [layerText, source] = layerField.children;
-    const [nameText, name] = nameField.children;
-    if (changed || source.options.length !== sources.length + 1 ||
-        sources.some(({ id, name }, i) => source.options[i + 1].value !== id || source.options[i + 1].text !== name)) {
-      const previous = changed ? "" : source.value;
-      const prompt = new Option(choose, "");
-      prompt.disabled = true;
-      source.replaceChildren(prompt, ...sources.map(({ id, name }) => new Option(name, id)));
-      source.value = sources.some(({ id }) => id === previous) ? previous : sources.length === 1 ? sources[0].id : "";
-      if (changed || (previous && source.value !== previous)) name.value = "";
+  }
+  inspectNestedInstances() {
+    const panel = this.nestedPanel;
+    const view = this.state?.componentPropertyControls;
+    const candidates = view?.nestedInstances ?? [];
+    const groups = view?.exposedGroups ?? [];
+    panel.hidden = !candidates.length && !groups.length;
+    if (panel.hidden) {
+      this.nestedSelection = null;
+      return;
     }
-    config.selection = selection;
-    source.options[0].text = choose;
-    form.hidden = !sources.length;
-    layerText.textContent = layer;
-    nameText.textContent = nameLabel;
-    button.textContent = create;
-    source.disabled = name.disabled = this.busy || form.hidden;
-    button.disabled = source.disabled || !source.value || !name.value.trim();
+    const [heading, list, exposed] = panel.children;
+    const [title, nothing] = nestedInstanceLabels[this.language];
+    const selection = [this.active, view.id];
+    const changed = selection.some((value, i) => value !== this.nestedSelection?.[i]);
+    this.nestedSelection = selection;
+    heading.textContent = title;
+    if (changed || list.children.length !== candidates.length ||
+        candidates.some(({ id }, i) => list.children[i].dataset.instanceId !== id)) {
+      list.replaceChildren(...candidates.map(({ id }) => {
+        const row = document.createElement("label");
+        row.dataset.instanceId = id;
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        const description = document.createElement("span");
+        description.append(document.createElement("bdi"), document.createElement("small"));
+        row.append(input, description);
+        return row;
+      }));
+    }
+    candidates.forEach(({ id, name, exposed: checked, disabled, empty }, i) => {
+      const [input, description] = list.children[i].children;
+      description.firstElementChild.textContent = name;
+      description.lastElementChild.textContent = empty ? nothing : "";
+      input.checked = checked;
+      input.disabled = disabled;
+      input.setAttribute("aria-disabled", String(disabled || this.busy));
+      input.onchange = () => {
+        const next = input.checked;
+        input.checked = checked;
+        if (!disabled && !this.busy) this.apply({ kind: "instanceExposureSet", id, exposed: next });
+      };
+    });
+    if (changed || exposed.children.length !== groups.length ||
+        groups.some(({ id }, i) => exposed.children[i].dataset.instanceId !== id)) {
+      exposed.replaceChildren(...groups.map(({ id }, i) => {
+        const group = document.createElement("div");
+        group.dataset.instanceId = id;
+        group.setAttribute("role", "group");
+        const name = document.createElement("h4");
+        name.id = "exposed-instance-" + i;
+        name.append(document.createElement("bdi"));
+        group.setAttribute("aria-labelledby", name.id);
+        const values = document.createElement("div");
+        values.className = "property-values";
+        group.append(name, values);
+        return group;
+      }));
+    }
+    groups.forEach(({ id, name, properties }, i) => {
+      const [label, values] = exposed.children[i].children;
+      label.firstElementChild.textContent = name;
+      this.renderPropertyValues(values, view.kind, id, properties, changed);
+    });
   }
   inspectLibrary() {
     const libraries = this.state?.libraries ?? [];

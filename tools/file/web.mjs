@@ -20814,6 +20814,7 @@ async function withLengthFixture(browser, engine, check) {
 
 async function labelLengthScrub(browser, engine) {
   const scrub = tab => async field => {
+    await field.scrollIntoViewIfNeeded();
     const box = await field.boundingBox();
     const x = Math.floor(box.x + box.width / 2), y = Math.floor(box.y + box.height / 2);
     await tab.mouse.move(x, y);
@@ -20871,6 +20872,7 @@ async function labelLengthScrub(browser, engine) {
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
     move = await press(offset);
     await move(-20);
+    await expect(offset).toBeFocused();
     await tab.keyboard.down("Escape");
     await tab.keyboard.down("Escape");
     await tab.keyboard.up("Escape");
@@ -28005,6 +28007,174 @@ async function editTextProperty(browser, engine) {
   }
 }
 
+async function exposeNestedInstances(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const open = async file => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const select = async name => {
+      const layer = tab.locator(".layers button[data-layer]").filter({ hasText: new RegExp("^" + name + "$") });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+    };
+    const panel = tab.getByRole("region", { name: "Nested instances" });
+    const action = panel.getByRole("checkbox", { name: "Action" });
+    const group = panel.getByRole("group", { name: "Action" });
+    const caption = group.getByRole("textbox", { name: /^Caption/ });
+    const background = group.getByRole("checkbox", { name: /^Show background/ });
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getPages().flatMap(page => graph.getChildren(page.id));
+      const byName = name => roots.find(node => node.name === name);
+      const nested = owner => graph.getChildren(owner.id)[0];
+      const layers = owner => graph.getChildren(nested(owner).id);
+      const owners = ["Button", "Card", "Inheriting card", "Overridden card"].map(byName);
+      return {
+        exposed: nested(byName("Card")).isExposedInstance,
+        assignments: owners.slice(1).map(owner => Object.values(nested(owner).componentPropertyAssignments)),
+        texts: [graph.getChildren(owners[0].id)[1], ...owners.slice(1).map(owner => layers(owner)[1])]
+          .map(node => node.text),
+        backgrounds: [graph.getChildren(owners[0].id)[0], ...owners.slice(1).map(owner => layers(owner)[0])]
+          .map(node => node.visible),
+      };
+    });
+    const check = async (exposed, assignments, phase) => assert.deepEqual(await snapshot(), {
+      exposed, assignments: [[], [], assignments],
+      texts: ["Continue", "Continue", "Continue", assignments.includes("Upgrade") ? "Upgrade" : "Continue"],
+      backgrounds: [true, true, true, !assignments.includes("false")],
+    }, engine + " " + phase);
+
+    await open("component-nested.fig");
+    await select("Unrelated layer");
+    await expect(panel).toBeHidden();
+    await select("Overridden card");
+    await expect(panel).toBeHidden();
+    await select("Card");
+    await expect(action).toBeEnabled();
+    await expect(action).not.toBeChecked();
+    await expect(panel.getByRole("checkbox", { name: /^Glyph/ })).toBeDisabled();
+    await expect(panel.getByRole("checkbox", { name: /^Glyph/ })).toHaveAccessibleName(
+      "Glyph Its component has no properties to expose");
+    await expect(panel.getByRole("checkbox", { name: "Pinned" })).toBeDisabled();
+    await expect(panel.getByRole("group")).toHaveCount(0);
+    await check(false, [], "not exposed before the toggle");
+    await action.press("Space");
+    await ready(1);
+    await expect(action).toBeChecked();
+    await expect(action).toBeFocused();
+    await check(true, [], "exposed");
+
+    await select("Overridden card");
+    await expect(caption).toHaveValue("Continue");
+    await expect(group.getByText("Inherited", { exact: true })).toHaveCount(2);
+    await caption.fill("Upgrade");
+    await caption.press("Enter");
+    await ready(2);
+    await expect(group.getByText("Override", { exact: true })).toHaveCount(1);
+    await background.click();
+    await ready(3);
+    await expect(background).not.toBeChecked();
+    await check(true, ["Upgrade", "false"], "nested overrides leave the definition and sibling");
+    if (engine === "chromium" && process.env.PENCIL_NESTED_INSTANCES_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_NESTED_INSTANCES_PNG });
+    await select("Inheriting card");
+    await expect(caption).toHaveValue("Continue");
+    await expect(background).toBeChecked();
+    for (const [command, revision, assignments] of [
+      ["undo", 4, ["Upgrade"]], ["undo", 5, []], ["redo", 6, ["Upgrade"]], ["redo", 7, ["Upgrade", "false"]],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(true, assignments, command + " at revision " + revision);
+    }
+
+    await select("Card");
+    await action.click();
+    await ready(8);
+    await check(false, ["Upgrade", "false"], "hidden keeps the overrides");
+    await select("Overridden card");
+    await expect(panel).toBeHidden();
+    await select("Card");
+    await action.click();
+    await ready(9);
+    await select("Overridden card");
+    await expect(caption).toHaveValue("Upgrade");
+    await expect(background).not.toBeChecked();
+    await check(true, ["Upgrade", "false"], "re-exposed");
+
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="9"][aria-busy="false"]').waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-nested-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await open(copy);
+    await select("Overridden card");
+    await expect(caption).toHaveValue("Upgrade");
+    await expect(background).not.toBeChecked();
+    await check(true, ["Upgrade", "false"], "FIG reopen");
+
+    const deep = panel.getByRole("group", { name: "Wrap / Action" });
+    const deepCaption = deep.getByRole("textbox", { name: /^Caption/ });
+    const deepTexts = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getPages().flatMap(page => graph.getChildren(page.id));
+      const first = node => graph.getChildren(node.id)[0];
+      return ["Wrapper", "Panel", "Panel instance"].map(name => {
+        const owner = roots.find(node => node.name === name);
+        const action = name === "Wrapper" ? first(owner) : first(first(owner));
+        return graph.getChildren(action.id)[1].text;
+      });
+    });
+    await select("Panel instance");
+    await expect(panel).toBeHidden();
+    await select("Panel");
+    await panel.getByRole("checkbox", { name: "Wrap" }).click();
+    await ready(1);
+    await select("Panel instance");
+    await expect(deepCaption).toHaveValue("Continue");
+    await deepCaption.fill("Deeper");
+    await deepCaption.press("Enter");
+    await ready(2);
+    await expect(deep.getByText("Override", { exact: true })).toHaveCount(1);
+    assert.deepEqual(await deepTexts(), ["Continue", "Continue", "Deeper"], engine + " deep override");
+    await tab.getByTestId("undo").click();
+    await ready(3);
+    await expect(deepCaption).toHaveValue("Continue");
+    await tab.getByTestId("redo").click();
+    await ready(4);
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="4"][aria-busy="false"]').waitFor();
+    const deepDownload = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const deepCopy = engine + "-nested-deep-copy.fig";
+    await (await deepDownload).saveAs(capture + "/" + deepCopy);
+    await tab.getByTestId("close").click();
+    await open(deepCopy);
+    await select("Panel instance");
+    await expect(deepCaption).toHaveValue("Deeper");
+    assert.deepEqual(await deepTexts(), ["Continue", "Continue", "Deeper"], engine + " deep FIG reopen");
+    console.log("Passed workspace nested instance exposure, isolated overrides, undo/redo, hide, re-expose and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function editBoundText(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "en", viewport: { width: 1200, height: 800 },
@@ -28180,6 +28350,141 @@ async function placeSvgVectors(browser, engine) {
   } finally {
     await tab.close();
   }
+}
+
+async function convertRaster(browser, engine) {
+  const page = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  try {
+    await page.route("**/*", localOnly);
+    await page.addInitScript(() => {
+      window.conversion = { calls: 0, commits: 0, mode: "failure" };
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.intent?.op === "vectorizeImage") window.conversion.commits++;
+        return post.call(this, message, ...args);
+      };
+    });
+    await page.goto(origin);
+    await page.getByTestId("welcome-skip").click();
+    await page.locator("#open-fig-file").setInputFiles(capture + "/vectorize.fig");
+    const ready = revision => page.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const canvas = page.getByLabel("Drawing", { exact: true });
+    const layer = name => page.locator(".layers button[data-layer]").filter({ hasText: name });
+    const raster = layer(/^Raster artwork$/);
+    const item = page.getByRole("menuitem", { name: "Convert to vector" });
+    const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
+    const pixels = async () => {
+      await page.mouse.move(1, 1);
+      return canvas.evaluate(el => el.toDataURL());
+    };
+    const artworkPosition = async color => {
+      return canvas.evaluate((el, color) => {
+        const { width, height } = el;
+        const { data } = el.getContext("2d").getImageData(0, 0, width, height);
+        let count = 0, x = 0, y = 0;
+        for (let i = 0; i < width * height; i++) {
+          if (color.some((channel, j) => Math.abs(data[4 * i + j] - channel) > 4)) continue;
+          ++count;
+          x += i % width;
+          y += Math.floor(i / width);
+        }
+        if (!count) throw Error("Missing rendered artwork color " + color);
+        return { x: x * el.clientWidth / (count * width), y: y * el.clientHeight / (count * height) };
+      }, color);
+    };
+    const clickRaster = async () => canvas.click({ button: "right", position: await artworkPosition([215, 35, 45]) });
+    const clickPath = async () => canvas.click({
+      position: await artworkPosition([255, 209, 67]), modifiers: ["ControlOrMeta"]
+    });
+    const convert = async () => { await clickRaster(); await item.click(); };
+    await ready(0);
+    await clickRaster();
+    await expect(raster).toHaveAttribute("aria-pressed", "true");
+    await expect(item).toBeHidden();
+    const original = await pixels();
+    const id = await raster.getAttribute("data-layer");
+    await page.evaluate(() => {
+      const conversion = window.conversion;
+      const svg = '<svg viewBox="0 0 96 72"><path fill="#275adb" d="M4 4H92V68H4Z"/><path fill="#ffd143" d="M12 24H28V40H12Z"/></svg>';
+      window.openPencilVectorizeProvider = async png => {
+        conversion.calls++;
+        if (!(png instanceof Uint8Array) || png[0] !== 137 || png[1] !== 80) throw Error("Missing prepared PNG");
+        if (conversion.mode === "failure") throw Error("Fixture vectorization failed");
+        if (conversion.mode === "invalid") return "not SVG";
+        if (conversion.mode === "wait") return new Promise(resolve => { conversion.release = () => resolve(svg); });
+        return svg;
+      };
+    });
+    await convert();
+    await expect(page.getByText("Fixture vectorization failed", { exact: true })).toBeVisible();
+    await ready(0);
+    await expect(undo).toBeDisabled();
+    await expect(raster).toHaveAttribute("aria-pressed", "true");
+    await page.evaluate(() => { window.conversion.mode = "invalid"; });
+    await convert();
+    await expect(page.getByText("vector-refused", { exact: true })).toBeVisible();
+    await ready(0);
+    await expect(undo).toBeDisabled();
+    assert.equal(await pixels(), original);
+
+    await page.evaluate(() => { window.conversion.mode = "wait"; });
+    await convert();
+    await expect.poll(() => page.evaluate(() => !!window.conversion.release)).toBe(true);
+    await clickRaster();
+    await expect(item).toBeHidden();
+    await canvas.press("PageDown");
+    await expect(layer(/^Other artwork$/)).toBeVisible();
+    await canvas.press("PageUp");
+    await expect(raster).toHaveAttribute("data-layer", id);
+    await clickRaster();
+    await expect(raster).toHaveAttribute("aria-pressed", "true");
+    await expect(item).toBeHidden();
+    await page.evaluate(() => { window.conversion.release(); window.conversion.mode = "success"; });
+    await ready(0);
+    await expect(undo).toBeDisabled();
+    assert.deepEqual(await page.evaluate(() => [window.conversion.calls, window.conversion.commits]), [3, 1]);
+
+    await convert();
+    await ready(1);
+    await expect(raster).toHaveClass(/\bframe\b/);
+    await expect(raster).not.toHaveAttribute("data-layer", id);
+    await expect(raster).toHaveAttribute("aria-pressed", "true");
+    const first = layer(/^path 1$/);
+    await expect(layer(/^path [12]$/)).toHaveCount(2);
+    const replacement = await pixels();
+    assert.notEqual(replacement, original);
+    const visual = process.env.PENCIL_VECTORIZE_VISUAL_OUT ?? capture;
+    await mkdir(visual, { recursive: true });
+    await page.screenshot({ path: visual + "/" + engine + "-image-vectorized.png" });
+    await clickPath();
+    await expect(layer(/^path 2$/)).toHaveAttribute("aria-pressed", "true");
+    await first.click();
+    await expect(page.locator(".vector-inspector [data-vertex]")).toBeVisible();
+    await undo.click();
+    await ready(2);
+    await expect(raster).toHaveAttribute("data-layer", id);
+    await expect(raster).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await pixels(), original);
+    await redo.click();
+    await ready(3);
+    await expect(raster).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await pixels(), replacement);
+    console.log("Passed canvas image vectorization, refusals and history", engine, browser.version());
+
+    await canvas.press("PageDown");
+    await expect(layer(/^Other artwork$/)).toBeVisible();
+    await canvas.press("PageDown");
+    await expect(layer(/^Existing sibling$/)).toBeVisible();
+    await convert();
+    await ready(4);
+    await expect(layer(/^Plain frame$/)).toBeVisible();
+    await expect(layer(/^Existing sibling$/)).toBeVisible();
+    await expect(raster).toHaveClass(/\bframe\b/);
+    await expect(layer(/^path [12]$/)).toHaveCount(2);
+    await clickPath();
+    await expect(layer(/^path 2$/)).toHaveAttribute("aria-pressed", "true");
+    console.log("Passed nested vectorization sibling and transformed path hits", engine, browser.version());
+  } finally { await page.close(); }
 }
 
 async function drawVectors(browser, engine) {
@@ -31827,8 +32132,10 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (authoringOnly) {
           const nudgeOnly = process.env.PENCIL_REPEATED_NUDGE === "1";
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
+            await convertRaster(client, engine);
             await editTextProperty(client, engine);
             await editVisibilityProperty(client, engine);
+            await exposeNestedInstances(client, engine);
             await authorComponents(client, engine);
             await updateLibrary(client, engine);
             await editBoundText(client, engine);

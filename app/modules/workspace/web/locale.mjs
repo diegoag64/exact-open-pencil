@@ -1710,6 +1710,11 @@ export const motionScrubLabels = {
   "zh-CN": ["拖动查看动画", "结束动画预览", "时间（秒）", "播放动画", "暂停动画"],
 };
 
+export function speakerNotesLabels(language) {
+  const labels = presentationLabels[language] ?? presentationLabels.en;
+  return { slideLabel: labels[4], notesLabel: labels[8] };
+}
+
 export const presentationLabels = {
   en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause", "Speaker notes"],
   ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت", "ملاحظات المتحدث"],
@@ -1904,6 +1909,21 @@ export const textPropertyLabels = {
   "pt-BR": ["Propriedades de texto", "Criar propriedade de texto", "Aplicar"],
   "ru": ["Текстовые свойства", "Создать текстовое свойство", "Применить"],
   "zh-CN": ["文本属性", "创建文本属性", "应用"],
+};
+
+export const nestedInstanceLabels = {
+  "en": ["Nested instances", "Its component has no properties to expose"],
+  "ar": ["النسخ المتداخلة", "لا يحتوي مكوّنها على خصائص لإظهارها"],
+  "de": ["Verschachtelte Instanzen", "Ihre Komponente hat keine Eigenschaften zum Freigeben"],
+  "es": ["Instancias anidadas", "Su componente no tiene propiedades que exponer"],
+  "fr": ["Instances imbriquées", "Son composant n’a aucune propriété à exposer"],
+  "it": ["Istanze nidificate", "Il suo componente non ha proprietà da esporre"],
+  "ja": ["ネストされたインスタンス", "このコンポーネントには公開できるプロパティがありません"],
+  "ko": ["중첩된 인스턴스", "이 컴포넌트에는 노출할 속성이 없습니다"],
+  "pl": ["Zagnieżdżone instancje", "Jej komponent nie ma właściwości do udostępnienia"],
+  "pt-BR": ["Instâncias aninhadas", "O componente dela não tem propriedades para expor"],
+  "ru": ["Вложенные экземпляры", "У его компонента нет свойств, которые можно показать"],
+  "zh-CN": ["嵌套实例", "其组件没有可公开的属性"],
 };
 
 export const homeActions = {

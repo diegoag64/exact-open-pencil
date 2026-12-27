@@ -17,6 +17,12 @@ extension Board {
   private func holdDialogSave() async throws {}
   func testSave() { saveCopy() }
 
+  private struct Endpoint: Decodable, Equatable {
+    struct Point: Decodable, Equatable { let x, y: CGFloat }
+    let nodeId: String?
+    let magnet: String
+    let position: Point
+  }
   private struct GraphNode: Decodable, Equatable {
     let type: String
     let text: String?
@@ -24,6 +30,7 @@ extension Board {
     let children: [GraphNode]
     let lists: [String]
     let shapeKind: String?
+    let start, end: Endpoint?
   }
   private struct SpecSource: Decodable { let markdown: String }
   private struct ModeTrace: Encodable {
@@ -31,6 +38,22 @@ extension Board {
     let thin: Bool
     let box: [CGFloat]
     let shapeKind: String
+  }
+
+  private struct ConnectorTrace: Encodable {
+    struct End: Encodable {
+      let node: String?
+      let magnet: String
+      let position: [CGFloat]
+    }
+    struct Route: Encodable {
+      let box: [CGFloat]
+      let start, end: End?
+      let path: String
+    }
+    let phase: String
+    let a, b: [CGFloat]?
+    let connector: Route?
   }
 
   func testOpen() {
@@ -126,6 +149,27 @@ extension Board {
       if !thin { try capture("0302-macos-" + mode + "-r.png") }
       print("0302 R " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
     }
+    func recordConnector(_ phase: String, _ a: Layer, _ b: Layer, _ connector: Layer) async throws {
+      func box(_ row: Layer) async throws -> [CGFloat]? {
+        guard let current = state?.rows.layer(row.id) else { return nil }
+        return try await node(current).box
+      }
+      func end(_ value: Endpoint?) -> ConnectorTrace.End? {
+        value.map {
+          ConnectorTrace.End(node: $0.nodeId == a.id ? "a" : $0.nodeId == b.id ? "b" : $0.nodeId,
+                             magnet: $0.magnet, position: [$0.position.x, $0.position.y])
+        }
+      }
+      var route: ConnectorTrace.Route?
+      if let row = state?.rows.layer(connector.id) {
+        guard let path = row.connector?.path else { throw Failure("Connector shows no route") }
+        let graph = try await node(row)
+        route = ConnectorTrace.Route(box: graph.box, start: end(graph.start), end: end(graph.end), path: path)
+      }
+      let entry = try await ConnectorTrace(phase: phase, a: box(a), b: box(b), connector: route)
+      try capture("0302-macos-" + phase + ".png")
+      print("0302 C " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+    }
     func reopen(_ ext: String) async throws {
       let url = folder.appendingPathComponent(savePanel.suggestion(for: filename, fileExtension: ext))
       let tab = active
@@ -211,6 +255,7 @@ extension Board {
     let connector = try await selected("CONNECTOR")
     try expect(connector.connector?.start?.nodeId == a.id && connector.connector?.end?.nodeId == b.id,
                "Connector did not bind both nodes")
+    try await recordConnector("connected", a, b, connector)
     let p = center(a)
     try await draw(p, CGPoint(x: p.x + 15, y: p.y + 42))
     guard let moved = state?.rows.layer(a.id), moved.y != a.y,
@@ -218,15 +263,18 @@ extension Board {
           path != connector.connector?.path, routed.start?.nodeId == a.id, routed.end?.nodeId == b.id else {
       throw Failure("Move did not synchronously reroute the connector")
     }
+    try await recordConnector("moved", a, b, connector)
     key(117, "\u{7f}")
     try await settle()
     try expect(state?.rows.layer(a.id) == nil && state?.rows.layer(connector.id) == nil,
                "Delete did not remove shape and dependent connector")
+    try await recordConnector("deleted", a, b, connector)
     key(6, "z", .command)
     try await settle()
     let restored = state?.rows.layer(connector.id)?.connector
     try expect(restored?.start?.nodeId == a.id && restored?.end?.nodeId == b.id && restored?.path == path,
                "Undo did not restore the connector's bindings and route")
+    try await recordConnector("restored", a, b, connector)
     key(1, "S", .shift)
     try expect(drawTool == .section, "Board Shift+S must arm Section")
     try await draw(CGPoint(x: 65, y: 320), CGPoint(x: 235, y: 445))
