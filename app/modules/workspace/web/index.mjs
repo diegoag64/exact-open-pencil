@@ -1129,10 +1129,15 @@ class Workspace {
           <div class="library-panel" id="library-panel" hidden>
             <h3 class="library-heading"></h3>
             <div class="library-list"></div>
-            <button type="button" id="library-check" disabled></button>
+            <div class="library-actions">
+              <button type="button" id="library-publish" disabled></button>
+              <button type="button" id="library-check" disabled></button>
+            </div>
             <input type="file" id="library-file" accept=".fig" hidden>
             <div class="library-preview" hidden>
               <div class="library-preview-status"></div>
+              <h4 class="library-assets-heading"></h4>
+              <div class="library-assets"></div>
               <div class="library-changes"></div>
               <div class="library-actions">
                 <button type="button" id="library-apply" disabled></button>
@@ -1460,18 +1465,42 @@ class Workspace {
     };
     this.libraryPanel = this.find("#library-panel");
     this.libraryList = this.find(".library-list");
+    this.libraryPublishButton = this.find("#library-publish");
     this.libraryCheckButton = this.find("#library-check");
     this.libraryFile = this.find("#library-file");
     this.libraryPreviewBox = this.find(".library-preview");
     this.libraryPreviewStatus = this.find(".library-preview-status");
+    this.libraryAssets = this.find(".library-assets");
     this.libraryChanges = this.find(".library-changes");
     this.libraryApplyButton = this.find("#library-apply");
     this.libraryCancelButton = this.find("#library-cancel");
     this.libraryPreview = null;
+    this.libraryPublishButton.onclick = () => {
+      const tab = this.tabs.get(this.active);
+      if (!tab?.worker || !this.state || this.state.tour || this.busy) return;
+      const { revision, visit } = this.state;
+      this.run(async () => {
+        const labels = libraryLabels[this.language];
+        let file;
+        try {
+          file = await this.ask(tab.worker, { op: "publishLibrary", revision, visit });
+        } catch (error) {
+          throw error.message === "empty-library" ? Error(labels.empty) : error;
+        }
+        if (this.closed || this.tabs.get(this.active) !== tab) return;
+        const url = URL.createObjectURL(new Blob([file.data], { type: "application/octet-stream" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = tab.filename.replace(/\.fig$/i, "") + "-library.fig";
+        try { link.click(); }
+        finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+        this.notice(`${labels.published} ${file.manifest.name}`);
+      });
+    };
     let libraryChoice;
     this.libraryCheckButton.onclick = () => {
       const tab = this.tabs.get(this.active);
-      if (!this.state?.libraries?.length || !tab?.worker || this.busy) return;
+      if (!tab?.worker || !this.state || this.state.tour || this.busy) return;
       const { revision, visit } = this.state;
       libraryChoice = { tab, worker: tab.worker, revision, visit };
       this.libraryFile.click();
@@ -1503,7 +1532,7 @@ class Workspace {
         const selected = new Set(library.changes
           .filter(change => change.updatable && change.kind !== "unchanged")
           .map(change => change.key));
-        this.libraryPreview = { tab, worker, revision: this.state.revision, summary: library, selected, urls: [] };
+        this.libraryPreview = { tab, worker, revision, visit, summary: library, selected, urls: [] };
         this.inspectLibrary();
       });
     };
@@ -3762,6 +3791,7 @@ class Workspace {
     this.busy = true;
     this.find(".asset-export").disabled = true;
     this.replaceImageButton.disabled = true;
+    this.libraryPublishButton.disabled = true;
     this.libraryCheckButton.disabled = true;
     this.libraryApplyButton.disabled = true;
     this.cropImageButton.disabled = true;
@@ -4161,6 +4191,8 @@ class Workspace {
     this.find("#instance-swap span").textContent = componentLabels[code].split("|")[5];
     const libText = libraryLabels[code];
     this.find(".library-heading").textContent = libText.heading;
+    this.find(".library-assets-heading").textContent = libText.assets;
+    this.libraryPublishButton.textContent = libText.publish;
     this.libraryCheckButton.textContent = libText.check;
     this.libraryApplyButton.textContent = libText.update;
     this.libraryCancelButton.textContent = libText.cancel;
@@ -8306,16 +8338,18 @@ class Workspace {
       this.libraryPreview = null;
     }
     this.libraryPreviewBox.hidden = true;
+    this.libraryAssets.replaceChildren();
     this.libraryChanges.replaceChildren();
   }
   inspectLibrary() {
     const libraries = this.state?.libraries ?? [];
-    this.libraryPanel.hidden = !libraries.length;
-    if (!libraries.length) {
+    this.libraryPanel.hidden = !this.state || this.state.tour;
+    if (this.libraryPanel.hidden) {
       this.clearLibraryPreview();
       return;
     }
     const labels = libraryLabels[this.language];
+    this.libraryPublishButton.disabled = this.busy;
     this.libraryCheckButton.disabled = this.busy;
     this.libraryList.replaceChildren(...libraries.map(library => {
       const row = document.createElement("div");
@@ -8349,7 +8383,7 @@ class Workspace {
     }));
     const preview = this.libraryPreview;
     if (preview && (preview.tab !== this.tabs.get(this.active) || preview.worker !== this.worker ||
-        preview.revision !== this.state.revision)) {
+        preview.revision !== this.state.revision || preview.visit !== this.state.visit)) {
       this.clearLibraryPreview();
       return;
     }
@@ -8362,12 +8396,32 @@ class Workspace {
     const { summary } = preview;
     this.libraryPreviewBox.hidden = false;
     this.libraryPreviewStatus.textContent = !summary.bound
-      ? labels.notBound
+      ? `${summary.name} · ${labels.notBound}`
       : !summary.enabled
         ? labels.disconnected
         : summary.stale
           ? labels.upToDate
           : summary.name;
+    this.libraryAssets.replaceChildren(...summary.assets.map(asset => {
+      const row = document.createElement("div");
+      row.className = "library-row";
+      row.dataset.libraryAsset = asset.assetKey;
+      const name = document.createElement("span");
+      name.textContent = asset.name;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = labels.insert;
+      button.disabled = this.busy || !asset.insertable;
+      if (asset.blocked) button.title = asset.blocked === "library-disconnected" ? labels.disconnected : labels.otherRevision;
+      button.onclick = () => {
+        if (this.busy || this.libraryPreview !== preview || !asset.insertable) return;
+        const { libraryId, revisionId } = summary;
+        this.apply({ kind: "libraryInsert", libraryId, revisionId, assetKey: asset.assetKey });
+      };
+      row.append(name, button);
+      return row;
+    }));
+    if (!summary.assets.length) this.libraryAssets.textContent = labels.noAssets;
     this.libraryChanges.replaceChildren(...summary.changes.map(change => {
       const card = document.createElement("div");
       card.className = "library-change";

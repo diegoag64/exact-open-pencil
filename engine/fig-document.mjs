@@ -29,9 +29,11 @@ import { indexedPathGlyphs, openArchive, writeExportSettingsFig } from "./archiv
 import { createDocumentGraph, getNodeEditCapability, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
+import { populateAllFigPages } from "@open-pencil/core/io/formats/fig";
 import { layOutPreparedText } from "@open-pencil/core/layout";
 import {
-  createLibraryUpdatePreview, readPublishedLibraryRevision, serializeLibraryRevision,
+  createLibraryUpdatePreview, findLibraryDefinition, publishLibraryInDocument, readPublishedLibraryRevision,
+  readSourceLibraryPublication, serializeLibraryRevision, validateLibraryRevision, writeSourceLibraryPublication,
 } from "@open-pencil/core/library";
 import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
@@ -41,7 +43,7 @@ import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentF
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import {
-  componentEdits, componentError, inspectLibraryRevision, libraryEdits, projectLibraries, unchangedComponent,
+  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, unchangedComponent,
 } from "./components.mjs";
 import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -345,12 +347,15 @@ function supported(page, scene = graph) {
 }
 
 const discoveredLibraries = new Map();
+let lastPublication, documentName;
 
 async function open({ name, data, recovered }) {
   if (session || !name.toLowerCase().endsWith(".fig")) throw Error("Choose a .fig document");
   discoveredLibraries.clear();
+  lastPublication = null;
   archive = data === undefined ? null : await openArchive(data);
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
+  documentName = name.replace(/\.fig$/i, "");
   const [page] = graph.getPages();
   if (!supported(page)) {
     throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, components, component sets, instances and supported section pages");
@@ -1861,6 +1866,29 @@ async function serialize() {
   return (await writeExportSettingsFig(graph, write)).data;
 }
 
+async function publishLocalLibrary() {
+  // A publication is a download, not an overwrite or a save acknowledgement.
+  const file = await openArchive(await serialize());
+  try {
+    populateAllFigPages(file.graph);
+    const previous = lastPublication ?? readSourceLibraryPublication(file.graph);
+    if (lastPublication) writeSourceLibraryPublication(file.graph, lastPublication);
+    const revision = await publishLibraryInDocument(file.graph, {
+      libraryId: previous?.libraryId ?? crypto.randomUUID(),
+      name: previous?.name ?? (documentName.trim() || "Untitled"),
+    });
+    const { manifest } = revision;
+    if (!manifest.assets.length) throw Error("empty-library");
+    await validateLibraryRevision(revision);
+    const { data } = await writeExportSettingsFig(file.graph, file.save);
+    const { libraryId, revisionId, name } = manifest;
+    lastPublication = { libraryId, revisionId, name };
+    return { data, manifest };
+  } finally {
+    file.close();
+  }
+}
+
 export function nativeDocumentStorage() {
   if (!session || chapters) return null;
   return { session, snapshot: serialize, projection, state: () => view.snapshot() };
@@ -1974,12 +2002,20 @@ async function applyVariables(request) {
 
 async function applyComponent(request, current, intent) {
   const { page, selection } = current;
-  const reason = componentError(graph, page, intent, selection);
-  if (reason || unchangedComponent(graph, intent, selection)) return view.apply(request);
+  const inserting = intent.kind === "libraryInsert";
+  let definition;
+  if (inserting) {
+    const { reason, source } = planLibraryEdit(graph, intent);
+    if (reason) return { reason };
+    definition = findLibraryDefinition(graph, intent.libraryId, intent.assetKey, source.manifest.revisionId);
+  } else if (componentError(graph, page, intent, selection) || unchangedComponent(graph, intent, selection)) {
+    return view.apply(request);
+  }
   // Wrapping distant layers or swapping to a larger definition must not
   // commit a document that the workspace cannot render or reopen.
   const targets = intent.ids ?? (intent.id ? [intent.id] : selection);
-  const ids = [page, ...targets, ...(intent.componentId ? [intent.componentId] : [])];
+  const componentId = definition?.id ?? intent.componentId;
+  const ids = [page, ...targets, ...(componentId ? [componentId] : [])];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   const trial = bindDocument(crypto.randomUUID(), preview);
   try {
@@ -2020,11 +2056,11 @@ async function inspectLocalLibrary(data) {
   }
   if (!revision) throw Error("not-a-library");
   const summary = inspectLibraryRevision(graph, revision);
+  const cacheKey = `${summary.libraryId}\0${summary.revisionId}`;
+  if (discoveredLibraries.size >= 16 && !discoveredLibraries.has(cacheKey))
+    discoveredLibraries.delete(discoveredLibraries.keys().next().value);
+  discoveredLibraries.set(cacheKey, serializeLibraryRevision(revision));
   if (summary.bound && summary.enabled && !summary.stale) {
-    const cacheKey = `${summary.libraryId}\0${summary.revisionId}`;
-    if (discoveredLibraries.size >= 16 && !discoveredLibraries.has(cacheKey))
-      discoveredLibraries.delete(discoveredLibraries.keys().next().value);
-    discoveredLibraries.set(cacheKey, serializeLibraryRevision(revision));
     for (const change of summary.changes) {
       if (!change.updatable || change.kind === "unchanged" || !change.previewInstanceId) continue;
       try {
@@ -2170,6 +2206,10 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   if (message.op === "textPoint") return textPoint(message, current.page);
   if (message.op === "refreshImages") return projection();
+  if (message.op === "publishLibrary") {
+    if (!session || chapters) throw Error("Unsupported action");
+    return publishLocalLibrary();
+  }
   if (message.op === "inspectLibrary") {
     if (!session || chapters) throw Error("Unsupported action");
     if (!message.data) throw Error("Missing FIG data");
@@ -2279,7 +2319,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   ) {
     throw Error("Unsupported action");
   }
-  if (intent.kind === "libraryUpdate" && intent.revision === undefined && typeof intent.revisionId === "string") {
+  if ((intent.kind === "libraryUpdate" || intent.kind === "libraryInsert") &&
+      intent.revision === undefined && typeof intent.revisionId === "string") {
     intent = { ...intent, revision: discoveredLibraries.get(`${intent.libraryId}\0${intent.revisionId}`) ?? null };
   }
   if (intent.kind === "translateSelection") {
@@ -2393,7 +2434,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         ? intent.op === "flatten"
           ? await withHeadlessExport(async (renderer, ck) => applyVector({ renderer, ck }))
           : applyVector()
-        : componentEdits.has(intent.kind) ? await applyComponent(request, current, intent)
+        : componentEdits.has(intent.kind) || intent.kind === "libraryInsert" ? await applyComponent(request, current, intent)
           : laysVariables ? await applyVariables(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);
   } finally {

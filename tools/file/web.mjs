@@ -27511,6 +27511,48 @@ async function updateLibrary(browser, engine) {
     assert.deepEqual(await sizes(), [[120, 48], [64, 32]]);
     console.log("Passed workspace Libraries: open, preview, selective update, undo/redo, disconnect and FIG reopen",
       engine, browser.version());
+
+    await choose(tab.getByTestId("open"), "open-fig-file", "library-plain.fig");
+    await ready(0);
+    const publish = panel.getByRole("button", { name: "Publish local library" });
+    await publish.click();
+    await expect(tab.locator("output.error")).toHaveText("This document has no publishable library assets.");
+    await tab.locator("button[data-layer]").filter({ hasText: "Plain" }).click();
+    await tab.getByTestId("edit-menu").click();
+    await tab.getByTestId("edit-componentCreate").click();
+    await ready(1);
+    const published = tab.waitForEvent("download");
+    await publish.click();
+    const publication = engine + "-published-library.fig";
+    const file = await published;
+    assert.equal(file.suggestedFilename(), "library-plain-library.fig");
+    await file.saveAs(capture + "/" + publication);
+    await expect(tab.locator("output")).toHaveText("Published local library: library-plain");
+    await ready(1);
+
+    const consumer = engine + "-unbound-consumer.fig";
+    await writeFile(capture + "/" + consumer, await readFile(capture + "/library-plain.fig"));
+    await choose(tab.getByTestId("open"), "open-fig-file", consumer);
+    await ready(0);
+    await choose(check, "library-file", publication);
+    await expect(panel.getByRole("heading", { name: "Assets" })).toBeVisible();
+    const insert = panel.locator("[data-library-asset]").filter({ hasText: "Plain" })
+      .getByRole("button", { name: "Insert" });
+    await expect(insert).toBeEnabled();
+    if (engine === "chromium") await panel.screenshot({ path: capture + "/chromium-library-assets.png" });
+    await insert.click();
+    await ready(1);
+    const instances = () => tab.evaluate(() => window.libraryProjection
+      .filter(row => row.type === "INSTANCE").map(({ width, height }) => [width, height]));
+    assert.deepEqual(await instances(), [[48, 48]]);
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    assert.deepEqual(await instances(), []);
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    assert.deepEqual(await instances(), [[48, 48]]);
+    console.log("Passed workspace local FIG library publishing, browsing, insertion and undo/redo",
+      engine, browser.version());
   } finally {
     await profile.close();
   }
