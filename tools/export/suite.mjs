@@ -26,6 +26,8 @@ import {
 import { readPDF } from "./pdf.mjs";
 import { readPPTX } from "./pptx.mjs";
 import { readDotLottie, readLottie } from "./lottie.mjs";
+import { verifyJSX } from "./jsx.mjs";
+import { verifyCode } from "./code.mjs";
 
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
@@ -680,4 +682,13 @@ if (visualOut) {
     await browser.close();
   }
 }
-console.log("14 export checks passed");
+await verifyJSX(io, {
+  negativeControl: args.includes("--jsx-negative-control"),
+  visualOut: args[0] === "--jsx-out" ? args[1] : null,
+});
+await verifyCode(io, {
+  picture,
+  negativeControl: args.includes("--code-negative-control"),
+  visualOut: args[0] === "--code-out" ? args[1] : null,
+});
+console.log("19 export checks passed");

@@ -431,12 +431,138 @@ try {
         undoTextAssignments, restoredTextDefault, redoneTextDefault, redoneTextAssignment, reopenedText,
         reopenedTextDefinition, reopenedTextAssignments, textPropertyPng,
       };
+      const propertyTarget = { id: textComponent, propertyId: reopenedTextDefinition.id };
+      const rename = { kind: "componentPropertyRename", ...propertyTarget, name: " Caption " };
+      const remove = { kind: "componentPropertyDelete", ...propertyTarget };
+      await applyText("select", { ids: [textComponent] });
+      const propertyState = async () => {
+        const definition = state.componentPropertyDefinitions;
+        await applyText("select", { ids: [textOverridden] });
+        const assignments = state.componentPropertyAssignments;
+        await applyText("select", { ids: [textComponent] });
+        return { definition, assignments, raster: await hashes() };
+      };
+      const beforeMutation = await propertyState();
+      const mutationRevision = state.revision;
+      const mutationRefusals = [];
+      for (const intent of [
+        { ...rename, name: " " },
+        { ...rename, propertyId: "missing" },
+        { ...remove, propertyId: "missing" },
+        { ...remove, id: textOverridden },
+        { ...remove, id: "missing" },
+      ]) mutationRefusals.push((await ask("apply", { intent })).error);
+      const revisionAfterRefusals = (await send("refreshImages")).revision;
+      await applyText(rename.kind, rename);
+      const renamedRevision = state.revision, renamed = await propertyState();
+      await applyText(rename.kind, rename);
+      const renameNoOpRevision = state.revision;
+      await applyText("undo");
+      const undoneRename = await propertyState();
+      await applyText("redo");
+      const redoneRename = await propertyState();
+      await applyText(remove.kind, remove);
+      const deleted = await propertyState();
+      await applyText("undo");
+      const undoneDelete = await propertyState();
+      await applyText("redo");
+      const redoneDelete = await propertyState();
+      const savedDelete = await send("save");
+      start();
+      rasters.clear();
+      await send("open", { name: "Button.fig", data: savedDelete.data });
+      for (const { id, data } of state.images) rasters.set(id, data);
+      await applyText("select", { ids: [textComponent] });
+      const reopenedDelete = await propertyState();
+      const mutation = { beforeMutation, mutationRevision, mutationRefusals, revisionAfterRefusals,
+        renamed, renamedRevision, renameNoOpRevision, undoneRename, redoneRename, deleted, undoneDelete,
+        redoneDelete, reopenedDelete, png: [...rasters.get(textOverridden)] };
       const nestedExposure = await probeNestedExposure();
+      const boundText = await probeBoundText();
       return { empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
         swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing,
-        visibility, textProperty, nestedExposure };
+        visibility, textProperty, mutation, nestedExposure, boundText };
     } finally {
       worker?.terminate();
+    }
+
+    async function probeBoundText() {
+      const rasters = new Map();
+      const names = ["Bound component", "Inheriting instance", "Overridden instance"];
+      const updateRasters = () => {
+        for (const id of state.clearedImages) rasters.delete(id);
+        for (const { id, data } of state.images) rasters.set(id, data);
+      };
+      const open = async data => {
+        start();
+        rasters.clear();
+        await send("open", { name: "Bound text.fig", data });
+        updateRasters();
+      };
+      const root = i => state.rows.find(row => row.name === names[i]);
+      const label = (i, name = "Title") => {
+        const found = root(i).contents?.find(row => row.name === name && row.editableText);
+        if (!found) throw Error("Missing editable bound " + name + " in " + names[i]);
+        return found;
+      };
+      const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+        byte => byte.toString(16).padStart(2, "0")).join("");
+      const applyBound = async (kind, fields) => {
+        await apply(kind, fields);
+        updateRasters();
+      };
+      const read = async () => {
+        const result = { defaultValue: null, assignments: [], texts: [], raster: [] };
+        for (let i = 0; i < names.length; i++) {
+          await applyBound("select", { ids: [root(i).id] });
+          const [definition] = state.componentPropertyDefinitions;
+          if (i === 0) result.defaultValue = definition.defaultValue;
+          else result.assignments.push(state.componentPropertyAssignments[definition.id] ?? null);
+          const texts = [];
+          for (const name of ["Title", "Caption"]) {
+            const { id, x, y } = label(i, name);
+            await applyBound("select", { ids: [id] });
+            if (state.textTarget !== id) throw Error("Missing text target for " + name);
+            const selection = await send("selectText", { id, point: { x: x + 2, y: y + 4, word: false } });
+            texts.push(selection.text);
+          }
+          result.texts.push(texts);
+          result.raster.push(await digest(rasters.get(root(i).id)));
+        }
+        return result;
+      };
+      await open(new Uint8Array(await (await fetch("/bound-text.fig")).arrayBuffer()));
+      const initial = await read();
+      const beforeRevision = state.revision;
+      const id = label(0).id;
+      await applyBound("select", { ids: [id] });
+      const change = { start: 0, end: 3, text: "Buy now" };
+      const draft = await send("draftText", { id, text: change.text, changes: [change] });
+      const draftImage = draft.images.find(image => image.id === root(0).id);
+      const draftPoint = await send("draftPoint", { id, x: label(0).x + 2, y: label(0).y + 4,
+        text: change.text, changes: [change], word: false });
+      const draftIsIsolated = (await read()).raster.every((hash, i) => hash === initial.raster[i]);
+      const draftRevision = state.revision;
+      await applyBound("editText", { id, text: change.text, changes: [change] });
+      const main = await read();
+      await applyBound("replaceText", { id: label(1).id, start: 0, end: 7, text: "Later" });
+      const occurrence = await read();
+      await applyBound("undo");
+      const undoOccurrence = await read();
+      await applyBound("undo");
+      const undoMain = await read();
+      await applyBound("redo");
+      const redoMain = await read();
+      await applyBound("redo");
+      const redoOccurrence = await read();
+      const unboundOffered = root(0).contents.some(row => row.name === "Unbound");
+      const boundTextContents = names.every((_, i) => root(i).boundTextContents);
+      const saved = await send("save");
+      await open(saved.data);
+      const reopened = await read();
+      return { initial, main, occurrence, undoOccurrence, undoMain, redoMain, redoOccurrence,
+        unboundOffered, boundTextContents, reopened, draftIsIsolated, draftRevision, beforeRevision, draftOffset: draftPoint.offset,
+        draftRaster: draftImage && await digest(draftImage.data), png: [...rasters.get(root(1).id)] };
     }
 
     async function probeNestedExposure() {
@@ -648,6 +774,61 @@ try {
     await writeFile(file, Uint8Array.from(textProperty.textPropertyPng));
     console.log("Reopened text property instance raster:", file);
   }
+  const mutation = trace.mutation;
+  const beforeMutation = {
+    definition: [textProperty.reopenedTextDefinition],
+    assignments: textProperty.reopenedTextAssignments,
+    raster: textProperty.reopenedText,
+  };
+  const renamed = { ...beforeMutation, definition: [{ ...beforeMutation.definition[0], name: "Caption" }] };
+  const deleted = { definition: [], assignments: {}, raster: textProperty.changedText };
+  assert.deepEqual(mutation.beforeMutation, beforeMutation);
+  assert.deepEqual(mutation.mutationRefusals, ["invalid", "invalid", "invalid", "invalid", "unknown-layer"]);
+  assert.equal(mutation.revisionAfterRefusals, mutation.mutationRevision);
+  assert.equal(mutation.renamedRevision, mutation.mutationRevision + 1);
+  assert.equal(mutation.renameNoOpRevision, mutation.renamedRevision);
+  assert.deepEqual(mutation.renamed, renamed);
+  assert.deepEqual(mutation.undoneRename, beforeMutation);
+  assert.deepEqual(mutation.redoneRename, renamed);
+  assert.deepEqual(mutation.deleted, deleted);
+  assert.deepEqual(mutation.undoneDelete, renamed);
+  assert.deepEqual(mutation.redoneDelete, deleted);
+  assert.deepEqual(mutation.reopenedDelete, { ...deleted, raster: beforeMutation.raster });
+  const bound = trace.boundText;
+  const withState = ({ raster, ...state }) => state;
+  assert.deepEqual(withState(bound.initial), {
+    defaultValue: "Buy", assignments: [null, "Upgrade"], texts: [["Buy", "Buy"], ["Buy", "Buy"], ["Upgrade", "Upgrade"]],
+  });
+  assert.deepEqual(withState(bound.main), {
+    defaultValue: "Buy now", assignments: [null, "Upgrade"], texts: [["Buy now", "Buy now"], ["Buy now", "Buy now"], ["Upgrade", "Upgrade"]],
+  });
+  assert.deepEqual(withState(bound.occurrence), {
+    defaultValue: "Buy now", assignments: ["Later", "Upgrade"], texts: [["Buy now", "Buy now"], ["Later", "Later"], ["Upgrade", "Upgrade"]],
+  });
+  assert.notEqual(bound.main.raster[0], bound.initial.raster[0]);
+  assert.notEqual(bound.main.raster[1], bound.initial.raster[1]);
+  assert.equal(bound.main.raster[2], bound.initial.raster[2]);
+  assert.notEqual(bound.occurrence.raster[1], bound.main.raster[1]);
+  assert.equal(bound.occurrence.raster[0], bound.main.raster[0]);
+  assert.equal(bound.occurrence.raster[2], bound.main.raster[2]);
+  assert.deepEqual(bound.undoOccurrence, bound.main);
+  assert.deepEqual(bound.undoMain, bound.initial);
+  assert.deepEqual(bound.redoMain, bound.main);
+  assert.deepEqual(bound.redoOccurrence, bound.occurrence);
+  assert.deepEqual(bound.reopened, bound.occurrence);
+  assert.equal(bound.unboundOffered, false);
+  assert.equal(bound.boundTextContents, true);
+  assert.equal(typeof bound.draftRaster, "string");
+  assert.notEqual(bound.draftRaster, bound.initial.raster[0]);
+  assert.equal(bound.draftIsIsolated, true);
+  assert.equal(bound.draftRevision, bound.beforeRevision);
+  assert.equal(typeof bound.draftOffset, "number");
+  console.log("Direct bound text history and FIG reopen:", JSON.stringify(bound.reopened));
+  if (process.env.STEP12_CAPTURE_DIR) {
+    const file = join(process.env.STEP12_CAPTURE_DIR, "0301-direct-bound-text.png");
+    await writeFile(file, Uint8Array.from(bound.png));
+    console.log("Reopened directly edited instance raster:", file);
+  }
   const nested = trace.nestedExposure;
   assert.deepEqual(nested.emptyDefinition, []);
   assert.deepEqual(nested.emptyOccurrence, []);
@@ -678,6 +859,11 @@ try {
     await writeFile(file, Uint8Array.from(nested.png));
     console.log("Reopened exposed nested instance raster:", file);
   }
+  if (process.env.STEP11_CAPTURE_DIR) {
+    const file = join(process.env.STEP11_CAPTURE_DIR, "0301-property-rename-delete.png");
+    await writeFile(file, Uint8Array.from(mutation.png));
+    console.log("Reopened instance raster after deleting its text property:", file);
+  }
   console.log("Passed FIG component commands, swap raster, undo/redo, refusals and FIG reopen in Chromium", browser.version());
   console.log("Passed component propagation to a second visible page on edit, undo and redo");
   console.log("Passed local FIG library discovery, preview PNGs, selective update, disconnect, undo/redo and reopen");
@@ -685,6 +871,7 @@ try {
   console.log("Passed Boolean visibility defaults, instance assignments, raster pixels, refusals, undo/redo and FIG reopen");
   console.log("Passed Text property defaults, instance assignments, raster pixels, refusals, undo/redo and FIG reopen");
   console.log("Passed nested instance exposure, isolated property assignment, raster SHA-256, history and FIG reopen");
+  console.log("Passed component property rename and delete, raster SHA-256, history, refusals and FIG reopen");
 } finally {
   await browser.close();
   server.close();

@@ -3,7 +3,10 @@
 import { readFileSync } from "node:fs";
 import { createEditor, executeAtomicTool } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
+import { figFormat } from "@open-pencil/core/io";
+import { parseFigFile, populateAllFigPages, stopFigReaderWorker } from "@open-pencil/core/io/formats/fig";
 import { fontManager } from "@open-pencil/core/text";
+import { resolveVariableInModes } from "@open-pencil/scene-graph/variables";
 import { characterStyles } from "../../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { openArchive } from "../../engine/archive.mjs";
@@ -26,6 +29,7 @@ const reject = (view, intent, reason) =>
   equal(measured(() => view.apply(view.request(intent))).reason, reason, "refusal");
 const open = (name) => openArchive(readFileSync(process.env.FIXTURES + "/" + name + ".fig"));
 const setValue = (id, modeId, value) => ({ kind: "variableValue", id, modeId, value });
+const fieldValue = (node, field) => field.split("/").reduce((value, key) => value?.[key], node);
 
 // What the variables decide, and the links that say which variable decides it.
 function state(graph) {
@@ -33,12 +37,17 @@ function state(graph) {
     text: node.text, width: node.width, height: node.height,
     paints: [...node.fills, ...node.strokes].map((paint) => paint.color),
     effects: node.effects.map((effect) => effect.color),
-    bound: node.boundVariables, modes: node.variableModes, styles: [node.fillStyleId, node.textStyleId],
-    computed: Object.values(node.boundVariables).map((id) => graph.resolveVariableForNode(node.id, id)),
+    bound: node.boundVariables, modes: node.variableModes,
+    styles: [node.fillStyleId, node.strokeStyleId, node.textStyleId, node.effectStyleId, node.gridStyleId],
+    fields: Object.fromEntries(Object.keys(node.boundVariables).map(field => [field, fieldValue(node, field)])),
+    computed: Object.fromEntries(Object.entries(node.boundVariables).map(([field, id]) =>
+      [field, graph.resolveVariableForNode(node.id, id) ?? null])),
   }]).sort(([a], [b]) => (a < b ? -1 : 1));
-  const variables = [...graph.variables.values()].map(({ id, valuesByMode }) => [id, valuesByMode])
+  const variables = [...graph.variables.values()].map(({ id, valuesByMode, deleted }) => [id, valuesByMode, !!deleted])
     .sort(([a], [b]) => (a < b ? -1 : 1));
-  return { layers, variables };
+  const collections = [...graph.variableCollections.values()].map(({ id, deleted }) => [id, !!deleted])
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+  return { layers, variables, collections };
 }
 // Saving can load further layers, so compare the layers the earlier state had.
 const among = (before, after) => {
@@ -46,7 +55,32 @@ const among = (before, after) => {
   return before.layers.map(([id]) => [id, now.get(id)]);
 };
 const changed = (before, after) => among(before, after).filter((layer, i) =>
-  JSON.stringify(layer) !== JSON.stringify(before.layers[i])).length;
+  JSON.stringify(layer) !== JSON.stringify(before.layers[i]));
+
+async function compareExports(port, reference, name, label) {
+  const exact = await openArchive((await port.save()).data);
+  try {
+    const core = await parseFigFile((await figFormat.writeDocument(reference.graph)).data, { populate: "first-page" });
+    try {
+      for (const page of exact.graph.getPages()) await exact.load(page.id);
+      populateAllFigPages(core);
+      const { layers, ...resources } = state(exact.graph);
+      const { layers: expected, ...coreResources } = state(core);
+      equal(resources, coreResources, name + " " + label + " resources");
+      equal(layers.map(([id]) => id), expected.map(([id]) => id), name + " " + label + " layer IDs");
+      for (const [i, [id, { styles, ...layer }]] of layers.entries()) {
+        const { styles: coreStyles, ...coreLayer } = expected[i][1];
+        equal(styles, coreStyles, name + " " + label + " style links " + id);
+        equal(layer, coreLayer, name + " " + label + " layer " + id);
+      }
+      return { layers, ...resources };
+    } finally {
+      stopFigReaderWorker(core);
+    }
+  } finally {
+    exact.close();
+  }
+}
 
 async function run(name, setup, edit) {
   const port = await open(name), reference = await open(name);
@@ -66,25 +100,44 @@ async function run(name, setup, edit) {
     send(view, intent);
     measured(() => {
       if (intent.kind === "variableValue") return source.updateVariableValue(intent.id, intent.modeId, intent.value);
+      if (intent.kind === "variableCollectionRemove") return source.removeCollection(intent.collectionId);
       const node = reference.graph.getNode(intent.id);
       source.updateNodeWithUndo(intent.id, { variableModes: { ...node.variableModes, [intent.collectionId]: intent.modeId } });
     });
     edits++;
     equal(state(port.graph), state(reference.graph), "edit " + edits);
   };
-  const computed = edit({ graph: port.graph, view, both });
-  const edited = state(port.graph);
-  const reopened = await openArchive((await port.save()).data);
-  for (const page of reopened.graph.getPages()) await reopened.load(page.id);
-  // Saving can load layers into the graph, so the reference saves too.
-  await reference.save();
-  equal(state(reopened.graph).variables, edited.variables, "reopened values");
-  const kept = new Map(state(reopened.graph).layers);
-  for (const [id, layer] of edited.layers) {
-    const { bound, modes, styles, computed } = layer;
-    const { bound: b, modes: m, styles: s, computed: c } = kept.get(id) ?? {};
-    equal([b, m, s, c], [bound, modes, styles, computed], "reopened " + id);
-  }
+  const cycle = (nodeId, id, modeId) => {
+    const before = state(port.graph), history = view.snapshot();
+    const value = { aliasId: id };
+    reject(view, setValue(id, modeId, value), "cycle");
+    equal(view.snapshot(), history, "cycle leaves history unchanged");
+    equal(state(port.graph), before, "cycle leaves the graph unchanged");
+    const graph = reference.graph;
+    let diagnostic;
+    try {
+      resolveVariableInModes(graph, id, collection => graph.getNodeVariableModeId(nodeId, collection),
+        new Set(), undefined, new Map([[id, value]]));
+    } catch (error) {
+      diagnostic = error.code;
+    }
+    equal(diagnostic, "cycle", "Core cycle");
+  };
+  const checkpoint = async label => {
+    const edited = state(port.graph);
+    const reopened = await compareExports(port, reference, name, label);
+    equal(reopened.variables, edited.variables, "reopened values");
+    equal(reopened.collections, edited.collections, "reopened collections");
+    const kept = new Map(reopened.layers);
+    for (const [id, layer] of edited.layers) {
+      const { bound, modes, styles, computed } = layer;
+      const { bound: b, modes: m, styles: s, computed: c } = kept.get(id) ?? {};
+      equal([b, m, s, c], [bound, modes, styles, computed], "reopened " + id);
+    }
+    return edited;
+  };
+  const computed = await edit({ graph: port.graph, view, both, cycle, checkpoint });
+  const edited = await checkpoint("reopened edits");
   equal(view.apply(view.request({ kind: "undo" })).reason, "unmeasured-text", "unmeasured undo");
   for (let i = 0; i < edits; i++) {
     send(view, { kind: "undo" });
@@ -95,19 +148,23 @@ async function run(name, setup, edit) {
   }
   const restored = state(port.graph);
   equal(restored.variables, original.variables, "undone values");
+  equal(restored.collections, original.collections, "undone collections");
   // Core lays bound layers out again on undo, so a layer whose saved geometry
   // its own layout does not reproduce stays reflowed. Count those.
   const links = (state) => among(original, state).map(([id, { paints, effects, bound, modes, styles, computed }]) =>
     [id, paints, effects, bound, modes, styles, computed]);
   equal(links(restored), links(original), "undone links");
-  computed.reflowedAfterUndo = changed(original, restored);
+  computed.reflowedAfterUndo = changed(original, restored).length;
   equal(view.snapshot().dirty, false, "dirty");
-  const undone = await openArchive((await port.save()).data);
-  for (const page of undone.graph.getPages()) await undone.load(page.id);
-  equal(state(undone.graph).variables, original.variables, "reopened undo");
-  equal(links(state(undone.graph)), links(original), "reopened undo links");
-  for (const item of [session, port, reference, reopened, undone]) item.close();
-  console.log(name, JSON.stringify({ edits, affectedLayers: changed(original, edited), ...computed }));
+  const undone = await compareExports(port, reference, name, "reopened undo");
+  equal(undone.variables, original.variables, "reopened undo");
+  equal(undone.collections, original.collections, "reopened undo collections");
+  equal(links(undone), links(original), "reopened undo links");
+  const affected = changed(original, edited);
+  const affectedStyled = affected.filter(([, layer]) => layer.styles.some(Boolean)).length;
+  if (name === "gold-preview" && !affectedStyled) throw Error("No affected layers linked to a style");
+  for (const item of [session, port, reference]) item.close();
+  console.log(name, JSON.stringify({ edits, affectedLayers: affected.length, affectedStyled, ...computed }));
 }
 
 // The file's collections are library copies, so the alias that changes is a
@@ -126,7 +183,7 @@ await run("gold-preview", graph => {
   const fill = graph.createNode("RECTANGLE", frame.id, {
     fills: [{ type: "SOLID", color: graph.resolveVariable("1:11"), opacity: 1, visible: true }] }, "900:4");
   graph.bindVariable(fill.id, "fills/0/color", "900:3");
-}, ({ graph, view, both }) => {
+}, async ({ graph, view, both, cycle, checkpoint }) => {
   const [page] = graph.getPages();
   const frame = graph.getChildren(page.id).find((node) => node.childIds.length);
   const theme = "1:8", primary = "1:14", blue = "1:11", fuchsia = "1:12", amber = "1:13", local = "900:3";
@@ -139,6 +196,8 @@ await run("gold-preview", graph => {
   mode(page.id, "291946:0");
   mode(frame.id, "292051:0");
   equal(seen(), [color(fuchsia), color(amber)], "nested modes");
+  both(setValue(local, "900:2", { aliasId: fuchsia }));
+  equal(seen(), [color(fuchsia), color(fuchsia)], "retargeted alias");
   both(setValue(local, "900:2", { aliasId: blue }));
   equal(seen(), [color(blue), color(blue)], "first alias");
   equal(alias()?.id, blue, "projected retarget");
@@ -150,11 +209,18 @@ await run("gold-preview", graph => {
   both(setValue(local, "900:2", { expression: "COMPOSE_COLOR", color: { aliasId: primary }, opacity: 50 }));
   equal(seen(), [fuchsia, amber].map((id) => ({ ...color(id), a: 0.5 })), "second alias");
   reject(view, setValue(primary, "292051:0", { aliasId: blue }), "read-only");
-  reject(view, setValue(local, "900:2", { aliasId: local }), "cycle");
-  return { before, after: seen() };
+  cycle(fill.id, local, "900:2");
+  const after = seen();
+  await checkpoint("reopened mode and alias edits");
+  both({ kind: "variableCollectionRemove", collectionId: "900:1" });
+  equal(graph.variableCollections.get("900:1")?.deleted, true, "collection marked deleted");
+  equal(graph.variables.get(local)?.deleted, true, "alias marked deleted");
+  equal(seen(), after, "deleted collection keeps resolution");
+  reject(view, setValue(local, "900:2", { aliasId: blue }), "unknown-variable");
+  return { before, after, cycle: "refused", deletedCollection: "retained" };
 });
 
-await run("variable-override-precedence", () => {}, ({ graph, view, both }) => {
+await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => {
   const [label] = graph.variables.keys();
   const [collection] = graph.variableCollections.values();
   const bound = [...graph.getAllNodes()].filter((node) => node.boundVariables.text === label);
@@ -162,7 +228,7 @@ await run("variable-override-precedence", () => {}, ({ graph, view, both }) => {
   const before = texts();
   both(setValue(label, collection.defaultModeId, "Button-md"));
   both(setValue(label, collection.defaultModeId, "Button-lg"));
-  reject(view, setValue(label, collection.defaultModeId, { aliasId: label }), "cycle");
+  cycle(bound[0].id, label, collection.defaultModeId);
   return { before, after: texts() };
 });
 

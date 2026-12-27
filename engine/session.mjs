@@ -3,6 +3,7 @@
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { createEditor, getNodeEditCapability } from "@open-pencil/core";
+import { componentAuthoringContext } from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
 import { PEN_CLOSE_MIN_POINTS } from "@open-pencil/core/constants";
 import { exportDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
 import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/formats/fig";
@@ -21,6 +22,7 @@ import { isEqual } from "es-toolkit/predicate";
 import { exportAssets, planExportSettingEdit, projectExportSettings } from "./export.mjs";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
 import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
@@ -40,8 +42,8 @@ import {
 import { boardEdits, boardError, boardListShorthand, editBoard, remapBoard, trackConnectorRouting } from "./boards.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
-import { createVectorController } from "./vector.mjs";
-import { sampleMotion } from "./motion.mjs";
+import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
+import { sampleMotion, sampleSlideBuild } from "./motion.mjs";
 import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
@@ -603,11 +605,23 @@ export function validPathText(text) {
   return typeof text === "string" && !!text.trim() && !/[\r\n]/.test(text);
 }
 
-export function editableLabel(node, page) {
-  return node?.type === "TEXT" && node.parentId === page && !node.locked && node.visible &&
+export function editableLabel(node, page, graph) {
+  return node?.type === "TEXT" && !node.locked && node.visible &&
     !node.internalOnly && !node.isMask && !node.textPathData && (node.textAutoResize === "NONE" ||
       ((node.textAutoResize === "HEIGHT" || node.textAutoResize === "WIDTH_AND_HEIGHT") &&
-        canResizeLabel(node)));
+        canResizeLabel(node))) && (node.parentId === page || (graph && boundTextTarget(graph, node, page)));
+}
+
+function boundTextTarget(graph, node, page) {
+  const propertyId = node.componentPropertyReferences.find(reference => reference.field === "TEXT")?.propertyId;
+  if (!propertyId || graph.pageOf(node.id) !== page ||
+      graph.closest(node.id, layer => layer.id !== page &&
+        (layer.locked || !layer.visible || layer.internalOnly || layer.isMask)) ||
+      !getNodeEditCapability(graph, node.id).editable) return false;
+  const defines = definitions => definitions.some(definition => definition.id === propertyId && definition.type === "TEXT");
+  const context = componentAuthoringContext(graph, node.id);
+  return context ? context.owners.some(owner => defines(owner.componentPropertyDefinitions))
+    : !!graph.closest(node.parentId, item => item.type === "INSTANCE" && defines(componentPropertyDefinitions(graph, item)));
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -694,6 +708,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
+    if (editableLabel(node, page, graph)) return true;
+    if (["GROUP", "VECTOR", "TEXT"].includes(node.type) && !node.isMask && vectorArtworkParent(page, node)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
@@ -790,9 +806,20 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return state;
   }
 
-  function vectorTarget(page, id) {
+  function vectorArtworkParent(page, node, forEdit = false) {
+    const seen = new Set([node.id]);
+    for (let parent = graph.getNode(node.parentId); parent && !seen.has(parent.id); parent = graph.getNode(parent.parentId)) {
+      if ((forEdit && parent.locked) || !vectorArtworkChildren(graph, parent)) return false;
+      if (parent.parentId === page) return true;
+      seen.add(parent.id);
+    }
+    return false;
+  }
+
+  function vectorTarget(page, id, nested = true) {
     const node = graph.getNode(id);
-    return node?.parentId === page && !node.locked && !node.internalOnly && !node.isMask;
+    return node && !node.locked && !node.internalOnly && !node.isMask &&
+      (node.parentId === page || (nested && node.type === "VECTOR" && vectorArtworkParent(page, node, true)));
   }
 
   function guideOwner(page, id) {
@@ -831,7 +858,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
         !Array.from(ids).every(key)) return "invalid";
-    return ids.every(id => vectorTarget(page, id)) ? null : "unknown-layer";
+    return ids.every(id => vectorTarget(page, id, op !== "boolean" && op !== "flatten")) ? null : "unknown-layer";
   }
 
   // Validate the whole batch before touching history. Batches group absolute
@@ -874,7 +901,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
         return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" ||
           intent.shape === "FRAME" || intent.shape === "SECTION" || intent.shape === "POLYGON" ||
-          intent.shape === "STAR") &&
+          intent.shape === "STAR" || intent.shape === "TEXT") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
           ((intent.shape === undefined || intent.shape === "RECTANGLE") ||
             (width <= 4096 && height <= 4096)) &&
@@ -897,7 +924,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "editText":
       case "replaceText": {
         const node = graph.getNode(id);
-        if (!editableLabel(node, page) && !(kind === "replaceText" && replaceablePath(node, page)))
+        if (!editableLabel(node, page, graph) && !(kind === "replaceText" && replaceablePath(node, page)))
           return "unknown-layer";
         if (kind === "formatText") {
           const { toggle, start, end } = intent;
@@ -1015,6 +1042,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "instanceSwap":
       case "componentPropertyExpose":
       case "componentPropertyDefault":
+      case "componentPropertyRename":
+      case "componentPropertyDelete":
       case "instancePropertySet":
       case "instanceExposureSet":
         try {
@@ -1365,7 +1394,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
     const importsTokens = kind === "designTokensImport";
     const mayReshapePath = kind === "variableValue" || kind === "variableMode" || importsTokens;
-    if (kind === "styleBinding" || mayReshapePath) {
+    if (kind === "styleBinding" || kind === "componentPropertyDelete" || mayReshapePath) {
       try {
         if (populateAllFigPages(graph)) {
           const error = validate(page, intent, view.selection);
@@ -1877,16 +1906,20 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (specWork) return refuse("spec-busy");
         return { ...header(), slides: presentationSlides(graph, view.page, { timeline: motionTimeline }) };
       },
-      samplePresentation(slideIndex, time) {
+      samplePresentation(slideIndex, time, buildClock) {
         if (!active()) return refuse("detached");
         if (specWork) return refuse("spec-busy");
         if (!Number.isFinite(slideIndex)) return refuse("invalid");
         const slides = presentationSlides(graph, view.page, { timeline: motionTimeline });
         if (!slides.length) return refuse("no-slides");
         const index = Math.min(Math.max(0, Math.trunc(slideIndex)), slides.length - 1);
-        const result = sampleMotion(graph, view.page, slides[index].id, time, resizesText);
+        const { id } = slides[index];
+        const build = buildClock === undefined ? undefined : sampleSlideBuild(graph, id, buildClock);
+        if (build?.reason) return refuse(build.reason);
+        const result = sampleMotion(graph, view.page, id, time, resizesText);
         return result.reason ? refuse(result.reason) : {
           ...header(), slideIndex: index, slideNumber: index + 1, slideCount: slides.length, ...result,
+          ...(build && { build }),
         };
       },
       exportDesignTokens() {
