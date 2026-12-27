@@ -108,13 +108,17 @@ export function placeRasterImage(graph, parentId, { bytes, name, width, height, 
   requirePlacementParent(graph, parentId);
   const header = bytes instanceof Uint8Array ? imageHeader(bytes) : null;
   if (!header) throw new Error("Invalid raster image");
-  if (width == null && height == null && Math.max(header.width, header.height) > IMAGE_MAX_DIMENSION) {
-    const ratio = Math.min(IMAGE_MAX_DIMENSION / header.width, IMAGE_MAX_DIMENSION / header.height);
-    width = Math.round(header.width * ratio);
-    height = Math.round(header.height * ratio);
+  const { orientation = 1 } = header;
+  const swapsAxes = orientation >= 5 && orientation <= 8;
+  const displayWidth = swapsAxes ? header.height : header.width;
+  const displayHeight = swapsAxes ? header.width : header.height;
+  if (width == null && height == null && Math.max(displayWidth, displayHeight) > IMAGE_MAX_DIMENSION) {
+    const ratio = Math.min(IMAGE_MAX_DIMENSION / displayWidth, IMAGE_MAX_DIMENSION / displayHeight);
+    width = Math.round(displayWidth * ratio);
+    height = Math.round(displayHeight * ratio);
   }
-  width ??= header.width;
-  height ??= header.height;
+  width ??= displayWidth;
+  height ??= displayHeight;
   if (![width, height, x, y].every(Number.isFinite) || width <= 0 || height <= 0) {
     throw new RangeError("Invalid raster placement geometry");
   }

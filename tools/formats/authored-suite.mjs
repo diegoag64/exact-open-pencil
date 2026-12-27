@@ -241,6 +241,13 @@ assert.equal(open.images.size, 1);
 const widePNG = grayscalePNG(8192, 7);
 assert.deepEqual(box(placeRasterImage(open, page.id, { bytes: widePNG })), [0, 0, 4096, 4]);
 assert.deepEqual(box(placeRasterImage(open, page.id, { bytes: widePNG, width: 5000, height: 15 })), [0, 0, 5000, 15]);
+// SOI, Exif orientation 6, and a baseline JPEG frame header storing 640 × 480.
+const rotatedJPEG = Buffer.from(
+  "ffd8ffe1002245786966000049492a0008000000010012010300010000000600000000000000" +
+  "ffc000110801e0028003011100021101031101",
+  "hex",
+);
+assert.deepEqual(box(placeRasterImage(open, page.id, { bytes: rotatedJPEG })), [0, 0, 480, 640]);
 assert.equal(findDocumentReader("Tile.png", "image/png"), null);
 assert.equal(findDocumentReader("Mark.svg", "image/svg+xml"), null);
 const children = [...page.childIds];
