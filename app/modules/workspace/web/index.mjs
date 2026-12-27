@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { gapLabels, paddingLabels } from "./locale.mjs";
+import { flexAlignmentLabels, gapLabels, paddingLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -464,6 +464,26 @@ const paddingPairs = new Map([
   ["paddingHorizontal", ["paddingLeft", "paddingRight"]],
   ["paddingVertical", ["paddingTop", "paddingBottom"]],
 ]);
+
+const flexPositions = ["MIN", "CENTER", "MAX"];
+
+function flexAlignmentValue(row, index) {
+  const vertical = row.layoutMode === "VERTICAL";
+  const x = flexPositions[index % 3], y = flexPositions[Math.floor(index / 3)];
+  return { primary: vertical ? y : x, counter: vertical ? x : y };
+}
+
+function flexAlignmentIntent(row, action) {
+  if (row?.id !== action.id || !row.primaryAxisAlign) return;
+  if (action.auto && (row.layoutWrap === "WRAP" || !flexPositions.includes(row.counterAxisAlign))) return;
+  const automatic = row.layoutWrap !== "WRAP" && row.primaryAxisAlign === "SPACE_BETWEEN";
+  const value = action.auto
+    ? { primary: automatic ? "MIN" : "SPACE_BETWEEN", counter: row.counterAxisAlign }
+    : flexAlignmentValue(row, action.index);
+  if (automatic && !action.auto) value.primary = "SPACE_BETWEEN";
+  if (value.primary !== row.primaryAxisAlign || value.counter !== row.counterAxisAlign)
+    return { kind: "layout", id: row.id, field: "alignment", value };
+}
 
 function layoutFieldValue(row, field) {
   const pair = paddingPairs.get(field);
@@ -1015,8 +1035,14 @@ class Workspace {
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
-          <div class="fields flex-gap" data-layout-field="itemSpacing" hidden>
-            <label><span></span><input type="number" step="any" min="0" disabled></label>
+          <div class="flex-alignment fields" hidden>
+            <div class="flex-align-grid" role="group" dir="ltr"></div>
+            <div>
+              <div data-layout-field="itemSpacing" hidden>
+                <label><span></span><input type="number" step="any" min="0" disabled></label>
+              </div>
+              <button type="button" class="auto-gap" aria-pressed="false" disabled hidden></button>
+            </div>
           </div>
           <div class="fields">
             <label data-layout-field="paddingHorizontal" hidden><span></span><input type="number" step="any" min="0" disabled></label>
@@ -2103,6 +2129,34 @@ class Workspace {
       this.individualPadding = !this.individualPadding;
       this.inspect();
     };
+    this.flexAlignment = this.find(".flex-alignment");
+    const flexGrid = this.flexAlignment.firstElementChild;
+    this.flexAlignButtons = Array.from({ length: 9 }, (_, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.onclick = () => this.setFlexAlignment({ index });
+      return button;
+    });
+    flexGrid.append(...this.flexAlignButtons);
+    flexGrid.addEventListener("focusin", event => this.alignmentTabStop(flexGrid, event.target));
+    flexGrid.addEventListener("focusout", event => {
+      if (!flexGrid.contains(event.relatedTarget)) this.alignmentTabStop(flexGrid);
+    });
+    flexGrid.onkeydown = event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const index = this.flexAlignButtons.indexOf(event.target);
+      if (index < 0 || event.target.disabled) return;
+      const x = index % 3, y = Math.floor(index / 3);
+      const next = { ArrowLeft: index - Number(x > 0), ArrowRight: index + Number(x < 2),
+        ArrowUp: index - 3 * Number(y > 0), ArrowDown: index + 3 * Number(y < 2),
+        Home: 0, End: 8 }[event.key];
+      if (typeof next !== "number") return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.flexAlignButtons[next].focus();
+    };
+    this.autoGap = this.find(".auto-gap");
+    this.autoGap.onclick = () => this.setFlexAlignment({ auto: true });
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -3437,6 +3491,8 @@ class Workspace {
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
       this.paddingToggle.disabled = true;
+      for (const button of this.flexAlignButtons) button.disabled = true;
+      this.autoGap.disabled = true;
     }
     this.navigating = navigating;
     this.editing = editing;
@@ -4563,7 +4619,12 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, alignment } = this.pendingEdits.shift();
+        if (alignment) {
+          const intent = flexAlignmentIntent(this.selected(), alignment);
+          if (intent) await this.applyOnce(intent);
+          continue;
+        }
         if (layout) {
           const row = findLayer(this.state.rows, layout.id);
           const fields = paddingPairs.get(layout.field) ?? [layout.field];
@@ -5282,16 +5343,52 @@ class Workspace {
   labelLayout(row = this.selected()) {
     const gap = gapLabels[this.language] ?? gapLabels.en;
     const padding = paddingLabels[this.language] ?? paddingLabels.en;
+    const [alignment, auto, ...positions] = flexAlignmentLabels[this.language] ?? flexAlignmentLabels.en;
     for (const { input, field } of this.layoutFields) {
       input.previousElementSibling.textContent = field === "itemSpacing" ? gap[row?.layoutMode] ?? "" : padding[field];
     }
     this.paddingToggle.textContent = padding.individualPadding;
+    this.flexAlignment.firstElementChild.setAttribute("aria-label", alignment);
+    this.autoGap.textContent = auto;
+    this.autoGap.setAttribute("aria-label", (gap[row?.layoutMode] ?? "") + ": " + auto);
+    for (const [index, button] of this.flexAlignButtons.entries())
+      button.setAttribute("aria-label", positions[Math.floor(index / 3)] + ", " + positions[3 + index % 3]);
+  }
+  setFlexAlignment(choice) {
+    const row = this.selected();
+    if (!row?.primaryAxisAlign || (this.busy && !this.editing)) return;
+    const alignment = { ...choice, id: row.id };
+    if (this.editing) this.pendingEdits.push({ alignment });
+    else {
+      const intent = flexAlignmentIntent(row, alignment);
+      if (intent) this.apply(intent);
+    }
+  }
+  inspectFlexAlignment(row) {
+    const visible = row?.primaryAxisAlign != null;
+    const disabled = !visible || (this.busy && !this.editing);
+    const automatic = visible && row.layoutWrap !== "WRAP" && row.primaryAxisAlign === "SPACE_BETWEEN";
+    this.flexAlignment.hidden = !visible;
+    this.autoGap.hidden = !visible || row.layoutWrap === "WRAP";
+    this.autoGap.disabled = disabled || this.autoGap.hidden || !flexPositions.includes(row?.counterAxisAlign);
+    this.autoGap.setAttribute("aria-pressed", String(automatic));
+    const group = this.flexAlignment.firstElementChild;
+    for (const [index, button] of this.flexAlignButtons.entries()) {
+      button.disabled = disabled;
+      const value = visible && flexAlignmentValue(row, index);
+      button.setAttribute("aria-pressed", String(visible &&
+        value.primary === (automatic ? "CENTER" : row.primaryAxisAlign) && value.counter === row.counterAxisAlign));
+    }
+    const focused = this.host.shadowRoot.activeElement;
+    this.alignmentTabStop(group, group.contains(focused) ? focused : undefined);
+    return automatic;
   }
   inspect() {
     this.inspectLink();
     const row = this.selected();
     this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
     this.updateSelectionName(row);
+    const automatic = this.inspectFlexAlignment(row);
     const paired = !this.individualPadding &&
       layoutFieldValue(row, "paddingHorizontal") != null && layoutFieldValue(row, "paddingVertical") != null;
     this.paddingToggle.hidden = row?.layoutMode == null;
@@ -5299,7 +5396,7 @@ class Workspace {
     this.paddingToggle.setAttribute("aria-pressed", String(this.individualPadding));
     for (const entry of this.layoutFields) {
       const current = layoutFieldValue(row, entry.field);
-      entry.group.hidden = current == null || (entry.field !== "itemSpacing" && paddingPairs.has(entry.field) !== paired);
+      entry.group.hidden = current == null || (entry.field === "itemSpacing" ? automatic : paddingPairs.has(entry.field) !== paired);
       entry.input.disabled = (this.busy && !this.editing) || entry.group.hidden;
       if (entry.input.disabled || entry.draft?.tab !== this.active || entry.draft?.id !== row?.id) {
         const pending = this.pendingEdits.findLast(edit => edit.layout?.field === entry.field && edit.layout.id === row?.id);
