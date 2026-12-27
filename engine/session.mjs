@@ -38,6 +38,7 @@ import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
   onPage, planDesignTokens, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles, variableDefinition } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
+import { editStatus, projectStatuses, statusEdits, statusError, statusReview, unchangedStatus } from "./statuses.mjs";
 import {
   componentEdits, componentError, editComponent, editLibrary, libraryEdits, libraryIntent, planLibraryEdit,
   remapComponent, unchangedComponent,
@@ -295,7 +296,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -854,6 +855,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       selection: [...view.selection],
       canVectorizeImage: canVectorizeSelection(view),
       exportSettings: exportSettings(view),
+      ...projectStatuses(graph, view.page, view.selection),
       camera: { ...view.camera },
       dirty: cursor() !== saved || commentEdits !== savedCommentEdits,
       undo: allowed(view, "undo") ? history.undoLabel : null,
@@ -1027,6 +1029,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         const { reason } = getNodeEditCapability(graph, id);
         return reason ?? (validOffsets(node.text, intent.caret, intent.caret) ? null : "invalid");
       }
+      case "setStatus":
+      case "statusWorkflow":
+        return statusError(graph, page, intent);
       case "replaceFindMatches": {
         const { matches, replacement, keepCase } = intent;
         if (!Array.isArray(matches) || !validTextInput(replacement) || typeof keepCase !== "boolean") return "invalid";
@@ -1586,10 +1591,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (node.parentId === intent.parentId && siblings.indexOf(id) === at) return metadata(view);
     }
     if (componentEdits.has(kind) && unchangedComponent(graph, intent, view.selection)) return metadata(view);
-    if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
+    if (statusEdits.has(kind) ? unchangedStatus(graph, intent)
+        : styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
     const importsTokens = kind === "designTokensImport";
     const mayReshapePath = kind === "variableValue" || kind === "variableMode" || importsTokens;
-    if (kind === "styleBinding" || kind === "styleRemove" || kind === "componentPropertyDelete" || kind === "slotRemove" || mayReshapePath) {
+    if (kind === "styleBinding" || kind === "styleRemove" || kind === "componentPropertyDelete" || kind === "slotRemove" || kind === "statusWorkflow" || mayReshapePath) {
       try {
         let populated = populateAllFigPages(graph);
         if (kind === "styleRemove") {
@@ -1782,6 +1788,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         } else editor.updateNodeWithUndo(id, content, title);
         break;
       }
+      case "setStatus":
+      case "statusWorkflow":
+        editStatus(editor, intent);
+        break;
       case "replaceFindMatches":
         replaced = editor.replaceTextMatches(intent.matches, intent.replacement, { keepCase: intent.keepCase });
         break;
@@ -2184,6 +2194,17 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
         return { ...header(), matches: pages.flatMap(page => findOnPage(graph, page, pattern, { names })) };
       },
+      statusReview(workflow, moves) {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        try {
+          populateAllFigPages(graph);
+        } catch {
+          return refuse("page-load");
+        }
+        const review = statusReview(graph, workflow, moves);
+        return review ? { ...header(), ...review } : refuse("invalid");
+      },
       sampleMotion(frameId, time) {
         if (!active()) return refuse("detached");
         if (specWork) return refuse("spec-busy");
@@ -2473,6 +2494,7 @@ function* replaySteps(session, log, graph) {
     if (["delete", "opacity", "duplicate", "move", "resize", "layout", "replaceText", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) ?? intent.id };
     }
+    if (intent.kind === "setStatus") return { ...intent, ids: intent.ids.map(id => ids.get(id) ?? id) };
     if (intent.kind === "replaceFindMatches") {
       return {
         ...intent,

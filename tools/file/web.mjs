@@ -32092,15 +32092,17 @@ const copyStaleOnly = process.argv[6] === "--paint-copy-stale";
 const viewportOnly = process.argv[6] === "--viewport";
 const helpOnly = process.argv[6] === "--help-menu";
 const findOnly = process.argv[6] === "--find";
+const statusesOnly = process.argv[6] === "--statuses";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly ||
     multiFillOnly || strokeWeightOnly || previousPaintOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
-    authoringOnly || viewportOnly || helpOnly || findOnly || vectorHostReplay) {
+    authoringOnly || viewportOnly || helpOnly || findOnly || statusesOnly || vectorHostReplay) {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
         if (findOnly) await (await import("./find.mjs")).checkFind(client, origin, capture, engine, expect);
+        else if (statusesOnly) await (await import("./statuses.mjs")).checkStatuses(client, origin, capture, engine, expect);
         else if (vectorHostReplay) await captureVectorOutputs(client, engine);
         else if (helpOnly) {
           await helpMenu(client, engine);
@@ -32161,7 +32163,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        if (!authoringOnly && !vectorHostReplay && !findOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
+        if (!authoringOnly && !vectorHostReplay && !findOnly && !statusesOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
           fillUndoOnly ? "Passed paint fill-undo" :
           presetRedrawOnly ? "Passed paint preset-redraw" :
           multiFillOnly ? "Passed paint multi-fill" :
