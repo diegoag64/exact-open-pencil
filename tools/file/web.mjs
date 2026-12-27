@@ -1836,6 +1836,7 @@ async function tourCommand(browser, engine) {
     await byId("help-menu").press("Enter");
     await tab.keyboard.press("ArrowDown");
     await tab.keyboard.press("ArrowDown");
+    await tab.keyboard.press("ArrowDown");
     await tab.locator('[data-testid="open-tour"]:focus').waitFor();
     assert.equal(await byId("open-tour").innerText(), "Open the Tour");
     await tab.keyboard.press("Enter");
@@ -1901,14 +1902,37 @@ async function helpMenu(browser, engine) {
       };
       await opener.press("Enter");
       await focused("help-docs");
+      const whatsNew = byId("help-whats-new");
+      await whatsNew.waitFor();
+      const notesURL = "https://github.com/open-pencil/open-pencil/releases/tag/v0.19.0-beta.2";
+      const followNotes = async activate => {
+        const url = await follow(url => url.protocol === "https:", activate);
+        assert.equal(url.href, notesURL);
+      };
+      assert.equal(await whatsNew.innerText(), locale === "en" ? "What’s new" : "ما الجديد");
       const report = byId("report-problem");
       await report.waitFor();
       assert.equal(await report.innerText(), locale === "en" ? "Report a problem…" : "الإبلاغ عن مشكلة…");
       assert.deepEqual(await byId("help-actions").locator("[data-testid]").evaluateAll(nodes =>
         nodes.map(node => node.dataset.testid).filter(id =>
           (id.startsWith("help-") && id !== "help-scroll") || id === "open-tour" || id === "report-problem")),
-      ["help-docs", "help-shortcuts", "open-tour", "report-problem", "help-community", "help-github"]);
+      ["help-docs", "help-shortcuts", "help-whats-new", "open-tour", "report-problem", "help-community", "help-github"]);
       await tab.screenshot({ path: capture + "/" + engine + "-help-links-" + locale + ".png" });
+      await tab.keyboard.press("ArrowDown");
+      await tab.keyboard.press("ArrowDown");
+      await focused("help-whats-new");
+      await tab.screenshot({ path: capture + "/" + engine + "-whats-new-menu-" + locale + ".png" });
+      await followNotes(() => tab.keyboard.press("Enter"));
+      await focused("help-menu");
+      assert.equal(await byId("help-actions").isVisible(), false);
+      await tab.keyboard.press("Control+k");
+      const search = byId("command-search");
+      await search.fill("changelog");
+      await byId("palette-help-whats-new").waitFor();
+      await followNotes(() => search.press("Enter"));
+      await focused("help-menu");
+      await opener.press("Enter");
+      await focused("help-docs");
       const agent = await tab.evaluate(() => navigator.userAgent);
       const followReport = async activate => {
         const url = await follow(url => url.protocol === "https:", activate);
@@ -1919,14 +1943,13 @@ async function helpMenu(browser, engine) {
           logs: "Editor: another address\nHost: browser",
         });
       };
-      for (let i = 0; i < 3; i++) await tab.keyboard.press("ArrowDown");
+      for (let i = 0; i < 4; i++) await tab.keyboard.press("ArrowDown");
       await focused("report-problem");
       await tab.screenshot({ path: capture + "/" + engine + "-report-problem-menu-" + locale + ".png" });
       await followReport(() => tab.keyboard.press("Enter"));
       await focused("help-menu");
       assert.equal(await byId("help-actions").isVisible(), false);
       await tab.keyboard.press("Control+k");
-      const search = byId("command-search");
       await search.fill("feedback");
       await byId("palette-report-problem").waitFor();
       await tab.screenshot({ path: capture + "/" + engine + "-report-problem-palette-" + locale + ".png" });
@@ -1976,7 +1999,7 @@ async function helpMenu(browser, engine) {
       await focused("command-search");
       await tab.keyboard.press("Escape");
       await focused("help-menu");
-      assert.equal(opened.length, links.length * 2 + 3, opened.join("\n"));
+      assert.equal(opened.length, links.length * 2 + 5, opened.join("\n"));
     } finally {
       await tab.context().close();
     }
@@ -27562,7 +27585,7 @@ const commandHints = [
   ["Previous page", "Page Up"], ["Next page", "Page Down"],
   ["Toggle UI", "Cmd + Backslash"], ["Rulers", "Shift + R"], ["Layout guides", "Shift + G"],
   ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["OpenPencil documentation"],
-  ["Keyboard shortcuts"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"], ["Report a problem…"],
+  ["Keyboard shortcuts"], ["What’s new"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"], ["Report a problem…"],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -27621,9 +27644,9 @@ async function checkRanking(tab, engine) {
   const options = tab.getByTestId("palette").getByRole("option");
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
-    ["new", [0, 1]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
+    ["new", [0, 1, 30]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
     ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 15]],
-    ["o", [2, 3, 5, 9, 10, 16, 17, 32, 29, 31, 28, 33]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["o", [2, 3, 5, 9, 10, 16, 33, 29, 30, 32, 28, 34]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
