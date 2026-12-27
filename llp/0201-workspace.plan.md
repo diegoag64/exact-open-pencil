@@ -391,7 +391,13 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 
 [Report a problem](../evidence/0201.md#report-a-problem) adds the pinned no-reports fallback to Help and Commands. `python3 tools/file.py --help-menu` checks the prefilled GitHub form, keyboard focus and localization.
 
-[What’s New](../evidence/0201.md#whats-new) opens the pinned OpenPencil release notes from Help and Commands. The locale comparison and Chromium and WebKit probes pass; native activation has not been verified. The next independent step is Check for Updates… (in the application menu on macOS and Help on other platforms in the reference). Diagnostics and Support OpenPencil also remain open.
+[What’s New](../evidence/0201.md#whats-new) opens the pinned OpenPencil release notes from Help and Commands. The locale comparison and Chromium and WebKit probes pass; native activation has not been verified.
+
+[Check for Updates…](../evidence/0201.md#check-for-updates) remains open and is not exposed. The browser correctly has no self-updater. The next macOS check needs an approved Exact-port update channel and a matching signed test release; the pinned Tauri updater serves a different app, and Exact's plan delivery does not replace the native executable.
+
+[Diagnostics…](../evidence/0201.md#diagnostics) remains open until the local Diagnostics Settings page and recorder are available from [LLP 0404](0404-distribution-surfaces.plan.md).
+
+[Support OpenPencil…](../evidence/0201.md#support-openpencil) opens the pinned funding page from Help and Commands. Locales and keyboard activation pass in the browser. Next, verify Support OpenPencil… and What’s New activation in a background macOS app with a stubbed URL opener. Check for Updates… and Diagnostics… keep their separate prerequisites.
 
 [Rulers, layout guides and pixel grid](../evidence/0201.md#rulers-layout-guides-and-pixel-grid) covers their View menu and Commands entries on both hosts.
 

@@ -23,6 +23,49 @@ import Foundation
     try await store.put("draft", bytes: edited)
     let reopened = ScopedFileRecords(root: root.appendingPathComponent("records"))
     guard try await reopened.get("draft") == edited else { fatalError("lost draft") }
+    guard try await reopened.drafts().isEmpty else { fatalError("unnamed private record listed") }
+    let id = "[\"draft\",\"recovered\"]"
+    try await store.put(id, bytes: edited, name: "Drawing.fig")
+    let drafts = try await reopened.drafts()
+    guard drafts.count == 1, drafts[0].id == id, drafts[0].name == "Drawing.fig",
+          drafts[0].bytes == edited, try await reopened.get(id) == edited else {
+      fatalError("relaunch did not discover the named FIG draft")
+    }
+    do {
+      try await store.put(id, bytes: Data("invalid".utf8), name: "Drawing.fig")
+      fatalError("invalid draft was written")
+    } catch ScopedFileError.invalidDraft {}
+    guard try await reopened.get(id) == edited else { fatalError("invalid update replaced the draft") }
+    try await reopened.remove(id)
+    guard try await reopened.drafts().isEmpty else { fatalError("removed draft was rediscovered") }
+    let corrupt = ScopedFileRecords.Draft(id: id, name: "Drawing.fig", bytes: Data("invalid".utf8))
+    let draftPath = root.appendingPathComponent("records/drafts").appendingPathComponent(ScopedFile.key(id))
+    try PropertyListEncoder().encode(corrupt).write(to: draftPath)
+    guard try await reopened.drafts().isEmpty else { fatalError("invalid stored draft was rediscovered") }
+    try await reopened.remove(id)
+    print("PASS relaunch discovers named drafts and removal clears recovery")
+
+    try await store.remember(source)
+    let restored = try await reopened.reopen(path: source.path)
+    guard let restored, try await reopened.read(restored) == original else {
+      fatalError("relaunch did not resolve the saved bookmark")
+    }
+    try await reopened.forget(path: source.path)
+    guard try await store.reopen(path: source.path) == nil else { fatalError("forgotten bookmark resolved") }
+    print("PASS relaunch resolves remembered bookmarks and forgetting removes them")
+    let missing = root.appendingPathComponent("missing.fig")
+    try original.write(to: missing)
+    try await store.remember(missing)
+    try FileManager.default.removeItem(at: missing)
+    do {
+      if let grant = try await reopened.reopen(path: missing.path), try await reopened.read(grant) != nil {
+        fatalError("deleted recent file reopened")
+      }
+    } catch CocoaError.fileReadNoSuchFile {
+    } catch ScopedFileError.revokedScope {}
+    try await reopened.forget(path: missing.path)
+    guard try await reopened.reopen(path: missing.path) == nil else { fatalError("missing bookmark was not pruned") }
+    print("PASS deleted recent file cannot reopen and its bookmark can be pruned")
     try external.write(to: output)
     do {
       if negative { try edited.write(to: output) }

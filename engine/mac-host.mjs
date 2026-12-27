@@ -148,6 +148,8 @@ async function exchange(message, signal) {
     else {
       const nativeTransfer = signal && bindPasteboard(message, signal);
       result = await dispatch(message, undefined, undefined, nativeTransfer);
+      if (message.op === "open" || message.op === "new")
+        storage.opened(message.name, message.recovered ? message.draftId : undefined);
     }
   } catch (error) {
     if (error instanceof UnsupportedPage) return { unsupportedPage: true };
