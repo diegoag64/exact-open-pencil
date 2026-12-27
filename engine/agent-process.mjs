@@ -1,9 +1,12 @@
 import { Buffer } from "node:buffer";
+import { isAbsolute, parse, sep } from "node:path";
 import { acpAgentFor } from "@open-pencil/core/constants";
 
 const maxRetainedBytes = 1024 * 1024;
 const redacted = "[redacted]";
 const failure = (code, message) => Object.assign(new Error(message), { code });
+const sessionOpeners = new Set(["session/new", "session/load", "session/resume", "session/fork"]);
+const ownServer = "open-pencil";
 
 export function redactText(text, secrets = []) {
   const known = [...new Set(secrets.filter(secret => typeof secret === "string" && secret))]
@@ -36,6 +39,53 @@ function launchSpec(session) {
     };
   }
   throw failure("invalid_session_kind", "Expected a valid local ACP or Harness session.");
+}
+
+function isHostWorkspace(path) {
+  return typeof path === "string" && !path.includes("\0") && isAbsolute(path) &&
+    (sep !== "\\" || parse(path).root.length > 1);
+}
+
+function pinAcpWorkspace(line, workspace, launcher) {
+  const message = JSON.parse(line);
+  if (!message || typeof message !== "object" || Array.isArray(message)) {
+    throw failure("invalid_request", "Expected an ACP message object.");
+  }
+  const opensSession = sessionOpeners.has(message.method);
+  if (!opensSession && message.method !== "session/options") return line;
+
+  const { params } = message;
+  if (!params || typeof params !== "object" || Array.isArray(params)) {
+    if (opensSession) throw failure("invalid_request", "A session request needs parameters.");
+    return line;
+  }
+  if (opensSession) {
+    if (Array.isArray(params.mcpServers)) {
+      const port = launcher.mcpPort;
+      const appURL = Number.isInteger(port) && port > 0 && port <= 65535 ? `http://127.0.0.1:${port}/mcp` : null;
+      for (const server of params.mcpServers) {
+        if (server?.type !== "http" && server?.type !== "sse") {
+          throw failure("invalid_request", "Only HTTP MCP servers can be given to an agent.");
+        }
+        const name = server.name;
+        if (typeof name === "string" && (name === ownServer || name.startsWith(ownServer + "_")) &&
+            !(name === ownServer && appURL !== null && server.url === appURL)) {
+          throw failure("invalid_request", "Only the app's own MCP server can be named open-pencil.");
+        }
+      }
+    }
+    params._meta = {
+      claudeCode: {
+        options: {
+          allowedTools: [`mcp__${ownServer}`],
+          thinking: { type: "adaptive", display: "summarized" },
+          settings: { plansDirectory: "plans" },
+        },
+      },
+    };
+  }
+  params.cwd = workspace;
+  return JSON.stringify(message);
 }
 
 function lines(maxBytes, onLine, onOversized) {
@@ -104,6 +154,8 @@ async function terminate(handle) {
 
 /**
  * The host launcher takes the launch spec and { signal, onStdout, onStderr, onExit }.
+ * For ACP it provides its app-owned workspace and, if running the app's MCP server,
+ * the current mcpPort. Neither value comes from the session or document.
  * It reports chunks (bytes or complete UTF-8 strings) in order, then exit, and
  * returns a child with write(JSONL) and kill() or close(). This module does not spawn.
  */
@@ -122,6 +174,7 @@ export function createAgentProcess(session, {
 
   let state = "idle";
   let child;
+  let workspace;
   let stopStarting;
   let closing;
   const pending = new Map();
@@ -202,7 +255,14 @@ export function createAgentProcess(session, {
       await Promise.resolve();
       if (state !== "starting") return;
       try {
-        const handle = await launcher.start(spec, {
+        if (kind === "acp") {
+          workspace = launcher.workspace;
+          if (!isHostWorkspace(workspace)) {
+            stopStarting(failure("workspace_unavailable", "The host agent workspace is unavailable."));
+            return;
+          }
+        }
+        const handle = await launcher.start(kind === "acp" ? { ...spec, cwd: workspace } : spec, {
           signal: startup.signal,
           onStdout: chunk => {
             if (state === "starting" || state === "running") stdout.push(chunk);
@@ -234,8 +294,9 @@ export function createAgentProcess(session, {
 
   async function send(message) {
     if (state !== "running") throw notRunning();
-    const line = JSON.stringify(message);
+    let line = JSON.stringify(message);
     if (typeof line !== "string") throw failure("invalid_request", "Expected a JSON message.");
+    if (kind === "acp") line = pinAcpWorkspace(line, workspace, launcher);
     if (kind === "harness" && Buffer.byteLength(line) > maxRequestBytes) {
       throw failure("oversized_request", "Harness request exceeds the protocol size limit.");
     }

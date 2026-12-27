@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { createAgentProcess, redactText } from "../../engine/agent-process.mjs";
 import { describeSession, parseModelSettings } from "../../engine/agents.mjs";
 
@@ -17,6 +18,8 @@ const describe = providerID => describeSession(parseModelSettings({
 
 const acp = describe("acp:codex");
 const harness = describe("harness:pi");
+const workspace = resolve("fixture/agent-workspace");
+const unrelated = resolve("fixture/unrelated-project");
 
 function deferred() {
   let resolve;
@@ -40,6 +43,7 @@ function double({ hold = false, fail = false, closeOnly = false } = {}) {
     [closeOnly ? "close" : "kill"]: stop,
   };
   const launcher = {
+    workspace,
     start(spec, handlers) {
       calls.push(spec);
       events = handlers;
@@ -68,13 +72,14 @@ async function check(label, run) {
   checks++;
 }
 
-await check("launches only the ACP and Harness descriptors", async () => {
+await check("launches only the ACP and Harness descriptors; only ACP receives the host workspace", async () => {
   const a = double();
   const h = double();
-  const ap = createAgentProcess(acp, { launcher: a.launcher });
-  const hp = createAgentProcess(harness, { launcher: h.launcher });
+  const ap = createAgentProcess({ ...acp, cwd: unrelated }, { launcher: a.launcher });
+  const hp = createAgentProcess({ ...harness, cwd: unrelated, projectDir: unrelated }, { launcher: h.launcher });
   await Promise.all([ap.start(), hp.start()]);
-  assert.deepEqual(a.calls, [{ agentID: acp.agentID, command: acp.command, args: acp.args }]);
+  assert.deepEqual(a.calls, [{ agentID: acp.agentID, command: acp.command, args: acp.args, cwd: workspace }],
+    "ACP did not receive the host workspace");
   assert.notEqual(a.calls[0].args, acp.args);
   assert.deepEqual(h.calls, [{
     program: "openpencil-harness", adapter: "pi", sandbox: "just-bash",
@@ -91,6 +96,85 @@ await check("launches only the ACP and Harness descriptors", async () => {
     { code: "invalid_session_kind" });
   assert.throws(() => createAgentProcess({ ...acp, args: ["--different"] }, { launcher: a.launcher }),
     { code: "invalid_session_kind" });
+});
+
+await check("missing, refused and invalid ACP workspaces never reach the launcher", async () => {
+  for (const value of [undefined, null, false, "", "relative", workspace + "\0", {}]) {
+    const child = double();
+    child.launcher.workspace = value;
+    const process = createAgentProcess({ ...acp, cwd: workspace }, { launcher: child.launcher });
+    await assert.rejects(process.start(), { code: "workspace_unavailable" });
+    assert.equal(child.calls.length, 0);
+  }
+});
+
+await check("ACP pins the workspace across session openers and options without mutating the request", async () => {
+  const child = double();
+  const process = createAgentProcess(acp, { launcher: child.launcher });
+  const pinnedMeta = {
+    claudeCode: {
+      options: {
+        allowedTools: ["mcp__open-pencil"],
+        thinking: { type: "adaptive", display: "summarized" },
+        settings: { plansDirectory: "plans" },
+      },
+    },
+  };
+  const params = {
+    cwd: unrelated, sessionId: "fixture", extra: { keep: true },
+    _meta: { caller: true }, mcpServers: [{ name: "fixture", type: "http", url: "https://example.invalid/mcp" }],
+  };
+  const original = structuredClone(params);
+  await process.start();
+  for (const method of ["session/new", "session/load", "session/resume", "session/fork", "session/options"]) {
+    const message = { jsonrpc: "2.0", id: method, method, params };
+    if (method === "session/new") {
+      const pending = process.request({ id: method, toJSON: () => message });
+      assert.equal(child.writes.at(-1)?.params.cwd, workspace, "ACP session workspace was not pinned");
+      child.stdout(JSON.stringify({ id: method, result: {} }) + "\n");
+      await pending;
+    } else {
+      await process.send(message);
+    }
+    assert.deepEqual(child.writes.at(-1), {
+      ...message, params: { ...original, cwd: workspace, _meta: method === "session/options" ? original._meta : pinnedMeta },
+    });
+    assert.deepEqual(params, original);
+  }
+  await process.send({ method: "session/options" });
+  assert.deepEqual(child.writes.at(-1), { method: "session/options" });
+  await process.send({ method: "session/new", params: {} });
+  assert.deepEqual(child.writes.at(-1), { method: "session/new", params: { cwd: workspace, _meta: pinnedMeta } });
+  await process.close();
+});
+
+await check("ACP refuses malformed session openers and unapproved MCP servers before writing", async () => {
+  const child = double();
+  child.launcher.mcpPort = 7600;
+  const process = createAgentProcess(acp, { launcher: child.launcher });
+  await process.start();
+  for (const message of [null, "invalid", [{ method: "session/new", params: { cwd: unrelated } }]]) {
+    await assert.rejects(process.send(message), { code: "invalid_request" });
+  }
+  for (const params of [undefined, null, [], "invalid"]) {
+    await assert.rejects(process.send({ method: "session/new", params }), { code: "invalid_request" });
+  }
+  for (const server of [
+    { name: "fixture", type: "stdio" },
+    { name: "open-pencil", type: "http", url: "https://example.invalid/mcp" },
+    { name: "open-pencil_other", type: "http", url: "http://127.0.0.1:7600/mcp" },
+  ]) {
+    await assert.rejects(process.send({ method: "session/load", params: { mcpServers: [server] } }),
+      { code: "invalid_request" });
+  }
+  assert.deepEqual(child.writes, []);
+  const server = { name: "open-pencil", type: "http", url: "http://127.0.0.1:7600/mcp" };
+  await process.send({ method: "session/new", params: { mcpServers: [server] } });
+  assert.deepEqual(child.writes[0].params.mcpServers, [server]);
+  child.launcher.mcpPort = 0;
+  await assert.rejects(process.send({ method: "session/new", params: { mcpServers: [server] } }),
+    { code: "invalid_request" });
+  await process.close();
 });
 
 await check("already-aborted start calls no launcher", async () => {
