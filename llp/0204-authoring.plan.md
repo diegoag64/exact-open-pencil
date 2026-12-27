@@ -19,3 +19,13 @@
 ## Verification
 
 3. Replay a nested frame move, parent reversal, Shift resize, Alt duplicate, repeated nudge, section collapse and a mixed selection numeric edit. Compare bounds, tree order, snap lines, selection and undo depth. Reject a cycle and locked edit without a delta.
+
+## Proof
+
+[Rectangle drawing and position edits](../evidence/0204.md) covers one Step 1 slice: draw a top-level rectangle on a local page and compare its position after a canvas move and an axis-only Properties edit. Web Layers can reselect it without a history entry.
+
+[Ellipse drawing](../evidence/0204.md#draw-an-ellipse) adds another Step 1 slice: draw a top-level ellipse with O and constrain it to a circle with Shift. The session and both web browser probes pass. The next open Step 1 slice is the Line tool, including endpoint direction, Shift angle snapping and one-step undo.
+
+[Square constraint and pixel snapping](../evidence/0204.md#constrain-and-snap-rectangle-drawing) covers one Step 2 slice. Next in Step 2, replay `viewport.depth.move` and compare the selected frame and its children before and after the auto-layout gap drag. The full authoring property remains unmeasured.
+
+The background macOS Rectangle and Ellipse witnesses remain unverified. On macOS 26.6.2 arm64, `python3 tools/parity/scratch.py run python3 tools/native.py --authoring` again reached the Swift compile, which was killed by signal 9 (`exact build macos` exit 4). Run the same command alone on a higher-memory Mac to distinguish host resource pressure from a reproducible Swift compiler failure.

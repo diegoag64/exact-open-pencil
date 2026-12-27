@@ -40,7 +40,7 @@ def bundle_web_helpers(folder):
                    input=(b'export { nextGraphemeBoundary, previousGraphemeBoundary } from "./packages/core/src/text/graphemes.ts";'
                           b'export { paragraphIndexAt, paragraphStylesAfterEdit } from "./packages/scene-graph/src/text/paragraphs.ts";'
                           b'export { evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./packages/vue/src/controls/number-expression/evaluate.ts";'
-                          b'export { colorToHexRaw, parseColor, rgba255ToColor, convertColor, colorToProfileCSS } from "./packages/scene-graph/src/color/index.ts";'
+                          b'export { colorToHexRaw, parseColor, tryParseColor, rgba255ToColor, convertColor, colorToProfileCSS } from "./packages/scene-graph/src/color/index.ts";'
                           b'export { convertToHsb, convertToHsl, convertToRgb } from "./node_modules/reka-ui/src/shared/color/convert.ts";'
                           b'export { getSliderGradient } from "./node_modules/reka-ui/src/shared/color/gradient.ts";'
                           b'export { linkFromInput } from "./packages/core/src/text/links.ts";'
@@ -105,8 +105,16 @@ def palette_notices(folder):
     shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
 
 
-def build(work, dist, fixed):
+def build(work, dist, fixed, *, effect_undo=False):
     app = shutil.copytree(ROOT / "app", work / "app")
+    if effect_undo:
+        with (app / "modules/workspace/web/index.mjs").open("a") as module:
+            module.write('\nroster["drawing-view"].view = class extends Workspace {\n'
+                         '  constructor(...args) {\n'
+                         '    super(...args);\n'
+                         '    window.testSetShaderEffect = intent => this.apply(intent);\n'
+                         '  }\n'
+                         '};\n')
     bundle_web_helpers(app / "modules/workspace/web")
     if dist.exists():
         sys.exit("Choose a new output directory")
@@ -223,7 +231,10 @@ def bundle(work, engine, fixed, entry, output):
             if entry == "fig-worker.mjs":
                 module.write('import { shaderOfEffect as testShader } from "@open-pencil/scene-graph/shaders";\n'
                              'self.testShaderOfEffect = testShader;\n'
+                             'self.testDrawPageFrames = (...args) => session.drawPageFrames(...args);\n'
                              'self.testPathFont = data => fontManager.markLoaded("Path Arabic", "Regular", data);\n')
+            elif entry == "mac-host.mjs":
+                module.write('self.testDeleteLayer = id => view.apply(view.request({ kind: "delete", id }));\n')
     demo = "public/demo.fig"
     check_asset(SOURCE / demo, LEDGER["sha256"][demo])
     shutil.copyfile(SOURCE / demo, work / "engine/demo.fig")
@@ -367,37 +378,42 @@ def verify_aurora_photo(capture):
             print(name, "Aurora photo bytes preserved:", len(png))
 
 
-def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False):
-    if (viewport or paint or prepare_page) and native is not None:
+def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
+           cancellation=False, effect_undo=False, split_effects=False, hidden_effects=False, authoring=False):
+    focused = prepare_page or cancellation or effect_undo or split_effects or hidden_effects or authoring
+    if (viewport or paint or focused) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
     capture = Path(tempfile.mkdtemp(prefix="file-", dir=WORK))
     print("Capture", capture, flush=True)
-    if not viewport and not prepare_page:
+    if not (viewport or focused):
         caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
         check_asset(SOURCE / caps, LEDGER["sha256"][caps])
         if native is None:
             subprocess.run([bun, str(ROOT / "tools/file/chunks.mjs")], cwd=capture, check=True)
         boolean_matrix(bun, capture)
-    if not viewport:
+    if not (viewport or authoring):
         subprocess.run([bun, "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "PAINT": str(capture / "overlap"),
                                                "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
-    if not paint and not prepare_page:
+    if not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/locale.mjs").read_text()], cwd=SOURCE, check=True,
                        env={**os.environ, "LANGUAGE_OPTIONS": str(capture / "languages.json"),
                             "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
-    mode = ("--paint-prepare-page" if prepare_page else "--paint" if paint
-            else "--viewport" if viewport else native)
+    mode = ("--paint-hidden-effects" if hidden_effects else "--paint-split-effects" if split_effects
+            else "--paint-effect-undo" if effect_undo
+            else "--paint-cancellation" if cancellation
+            else "--paint-prepare-page" if prepare_page else "--paint" if paint
+            else "--viewport" if viewport else "--authoring" if authoring else native)
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
                     *([mode] if mode else [])], check=True)
     if not mode:
         subprocess.run(["node", ROOT / "tools/file/drafts.mjs", SOURCE, dist, SOURCE / FIXTURE, capture],
                        check=True)
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
-    if prepare_page:
+    if focused:
         return capture
     if not viewport and native is None:
         verify_aurora_photo(capture)
@@ -416,8 +432,13 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser()
     mode = args.add_mutually_exclusive_group()
     mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
+    mode.add_argument("--authoring", action="store_true", help="run only shape drawing tests on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
+    mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
+    mode.add_argument("--paint-effect-undo", action="store_true", help="check shader effect edits and undo on Chromium and WebKit")
+    mode.add_argument("--paint-split-effects", action="store_true", help="check shader effect splitting and removal on Chromium and WebKit")
+    mode.add_argument("--paint-hidden-effects", action="store_true", help="check hidden shader effect splitting on Chromium and WebKit")
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
     options = args.parse_args()
     out = options.build
@@ -429,9 +450,12 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         work = Path(tmp)
         dist = out.resolve() if out else work / "dist"
-        build(work, dist, not out)
+        build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
+              or options.paint_hidden_effects)
         if out:
             print(dist)
         else:
             verify(dist, bun, viewport=options.viewport, paint=options.paint,
-                   prepare_page=options.paint_prepare_page)
+                   prepare_page=options.paint_prepare_page, cancellation=options.paint_cancellation,
+                   effect_undo=options.paint_effect_undo, split_effects=options.paint_split_effects,
+                   hidden_effects=options.paint_hidden_effects, authoring=options.authoring)

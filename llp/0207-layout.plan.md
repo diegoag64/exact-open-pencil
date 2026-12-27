@@ -1,9 +1,10 @@
 # LLP 0207: Match auto layout, constraints and grid
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
 **Source:** `packages/taffy/release.json`, `packages/core/src/layout`, `packages/scene-graph/src/constraints.ts`, `packages/core/tests/layout`, `tests/e2e/editor/auto-layout`
 **Related:** LLP 0204, LLP 0206
+**Governs:** `engine/layout.mjs`, `tools/layout.py`, `tools/layout`
 
 ## Properties
 
@@ -16,6 +17,14 @@
 1. Bind the pinned batched Taffy implementation behind a layout interface. Keep Exact shell layout separate. Connect dirty roots, constraints, nested flex, wrapping, grid tracks, absolute children, min/max and hug/fill/fixed sizing.
 2. Wire inspector and canvas spacing controls, padding, alignment, auto-layout creation/removal, reordering and text remeasurement. Preserve layout-affecting undo transactions. Compare any native alternative against the pinned fork.
 
+Step 2 is in progress. The document session takes a `layout` intent for a top-level frame, component, component set or instance: add or remove auto layout, change one padding side, the flex gap or a grid gap, align both axes of a flex frame, or set an auto-layout frame's width or height to Hug or Fixed. Each change is one Core undo step. Editing a variable-backed gap detaches the binding inside that step.
+
+**Next:** Route the existing layout intents through the `.fig` worker and verify the changed frame projection and undo on a synthetic FIG. Still open in Step 2: nested layers (including Fill sizing), paired padding, wrap and counter-axis gap, grid tracks, reordering, live preview while scrubbing, inspector and canvas controls, and text remeasurement with loaded fonts.
+
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
+
+## Proof
+
+[Step 1 evidence](../evidence/0207.md) records the pinned checks, failing baseline, negative controls and visual. [Step 2 transaction evidence](../evidence/0207.md#step-2-layout-transaction-and-undo) covers the session intent and undo. [Alignment and sizing evidence](../evidence/0207.md#alignment-and-sizing-transactions) adds direct Core comparisons for flex and grid and checks for stable reflow after undo and redo. The full Step 3 property remains unmeasured.

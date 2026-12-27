@@ -418,8 +418,9 @@
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::a cancelled page drawing does not fail the drawing queued after it",
       "owner": "0205",
       "expected": "a cancelled page drawing does not fail the drawing queued after it",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#cancel-a-page-draw-with-another-queued",
+      "target": "python3 tools/file.py --paint-cancellation",
+      "result": "matched"
     },
     {
       "id": "paint.shader.effect-undo",
@@ -428,8 +429,9 @@
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::an effect becomes a shader effect with its preset as one undo step",
       "owner": "0205",
       "expected": "an effect becomes a shader effect with its preset as one undo step",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#undo-a-shader-effect-edit",
+      "target": "python3 tools/file.py --paint-effect-undo",
+      "result": "matched"
     },
     {
       "id": "paint.shader.effect-chain",
@@ -449,8 +451,9 @@
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::a preset of several shaders becomes one Shader effect each",
       "owner": "0205",
       "expected": "a preset of several shaders becomes one Shader effect each",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#split-and-remove-shader-effects",
+      "target": "python3 tools/file.py --paint-split-effects",
+      "result": "matched"
     },
     {
       "id": "paint.shader.remove-effects",
@@ -459,8 +462,9 @@
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::fewer shaders leave the first Shader effects their images, and remove the rest with their variables",
       "owner": "0205",
       "expected": "fewer shaders leave the first Shader effects their images, and remove the rest with their variables",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#split-and-remove-shader-effects",
+      "target": "python3 tools/session.py",
+      "result": "matched"
     },
     {
       "id": "paint.shader.hidden-effects",
@@ -469,8 +473,9 @@
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::shaders split from a hidden Shader effect stay hidden",
       "owner": "0205",
       "expected": "shaders split from a hidden Shader effect stay hidden",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#split-a-hidden-shader-effect",
+      "target": "python3 tools/file.py --paint-hidden-effects",
+      "result": "matched"
     },
     {
       "id": "paint.shader.settle-frame",

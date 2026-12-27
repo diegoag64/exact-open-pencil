@@ -17,8 +17,12 @@ import {
 import { isEqual } from "es-toolkit/predicate";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
+import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
+import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
+import { drawableEffects } from "./layer-effects.mjs";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -112,6 +116,17 @@ export function validDecorationColor(input) {
   return input === null || input === "TEXT" || (!!input && typeof input === "object" && !Array.isArray(input) &&
     ["r", "g", "b", "a"].every(key => Number.isFinite(input[key]) && input[key] >= 0 && input[key] <= 1));
 }
+// FlexGapField.vue, PaddingControls.vue and GridControls.vue take no negative
+// lengths and show each field only for the flows that use it.
+const flexModes = ["HORIZONTAL", "VERTICAL"];
+const autoModes = [...flexModes, "GRID"];
+const layoutModes = ["NONE", ...autoModes];
+const alignments = ["MIN", "CENTER", "MAX"];
+const sizingAxes = new Map([["widthSizing", "HORIZONTAL"], ["heightSizing", "VERTICAL"]]);
+const layoutLengths = new Map([
+  ["itemSpacing", flexModes], ["gridColumnGap", ["GRID"]], ["gridRowGap", ["GRID"]],
+  ["paddingTop", autoModes], ["paddingRight", autoModes], ["paddingBottom", autoModes], ["paddingLeft", autoModes],
+]);
 const visibleSolid = fill => fill.visible && fill.type === "SOLID";
 
 export function decorationColor(fills) {
@@ -130,7 +145,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "undo", "redo"]);
+const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -509,7 +524,7 @@ export function openDocument(doc, generateId) {
 }
 
 // Adopt the reader's graph directly so the writer retains its original archive.
-export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false) {
+export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
@@ -521,6 +536,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
   const views = new Map();
   const replies = new Map();
   const journal = [];
+  const shaderFrameAliases = new Map();
   let revision = 0,
     sequence = 0,
     closed = false,
@@ -528,6 +544,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     typing = null;
   let saved = initiallyDirty ? Symbol("unwritten repair") : null,
     saving = null;
+  let shaderDrawQueue = Promise.resolve();
   // After Core trims history, undoing every remaining step no longer
   // returns to the original document.
   let floor = null,
@@ -594,7 +611,8 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
   }
 
   function snapshot(view) {
-    return { ...metadata(view), rows: rows(view.page) };
+    return { ...metadata(view), rows: rows(view.page),
+      typingRecorded: typing?.view === view.token ? history.peekUndo()?.coalesceKey === typing.key : undefined };
   }
 
   function guideOwner(page, id) {
@@ -630,7 +648,9 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "addPageGuide":
         return (intent.axis === "x" || intent.axis === "y") && finite(intent.position) ? null : "invalid";
       case "create":
-        return key(name) && finite(x, y, width, height) && width > 0 && height > 0
+        return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE") &&
+          key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
+          (intent.shape !== "ELLIPSE" || (width <= 4096 && height <= 4096))
           ? null
           : "invalid";
       case "select":
@@ -691,8 +711,41 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       case "opacity":
         if (!live(page, id)) return "unknown-layer";
         return finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid";
+      case "setShaderEffect":
+      case "setShaderEffects": {
+        const node = graph.getNode(id);
+        if (!node || id === page || graph.pageOf(id) !== page ||
+            graph.closest(id, layer => layer.locked || layer.internalOnly || layer.isMask)) return "unknown-layer";
+        if (intent.kind === "setShaderEffects") {
+          const { presets } = intent;
+          if (!Array.isArray(presets) || presets.length > 8 || !Array.from(presets).every(drawableEffects))
+            return "invalid";
+          return !presets.length || drawableEffects({ components: presets.flatMap(preset => preset.components) })
+            ? null : "invalid";
+        }
+        const { index, preset } = intent;
+        return Number.isInteger(index) && index >= 0 && node.effects[index] && drawableEffects(preset)
+          ? null : "invalid";
+      }
       case "delete":
         return live(page, id) ? null : "unknown-layer";
+      case "layout": {
+        if (!live(page, id)) return "unknown-layer";
+        const { type, layoutMode, layoutWrap } = graph.getNode(id);
+        const { field } = intent;
+        if (!frameTypes.has(type)) return "invalid";
+        if (field === "layoutMode") return layoutModes.includes(value) ? null : "invalid";
+        if (field === "alignment") {
+          if (!flexModes.includes(layoutMode) || !value || typeof value !== "object" || Array.isArray(value)) return "invalid";
+          const { primary, counter } = value;
+          return alignments.includes(counter) && (alignments.includes(primary) ||
+            (primary === "SPACE_BETWEEN" && layoutWrap !== "WRAP")) ? null : "invalid";
+        }
+        if (sizingAxes.has(field))
+          return autoModes.includes(layoutMode) && (value === "FIXED" || value === "HUG") ? null : "invalid";
+        return layoutLengths.get(field)?.includes(layoutMode) &&
+          Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value)) ? null : "invalid";
+      }
       case "undo":
         return history.canUndo ? null : "empty-history";
       case "redo":
@@ -700,6 +753,17 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       default:
         return "invalid";
     }
+  }
+
+  // A layout edit targets a page child, so its subtree is everything Core lays out.
+  function resizesText(id) {
+    const pending = [graph.getNode(id)];
+    while (pending.length) {
+      const node = pending.pop();
+      if (node.type === "TEXT" && node.textAutoResize !== "NONE") return true;
+      pending.push(...graph.getChildren(node.id));
+    }
+    return false;
   }
 
   function move(intent) {
@@ -713,6 +777,53 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
     const before = { x: node.x, y: node.y };
     editor.updateNode(id, { x, y });
     editor.commitMove(new Map([[id, before]]));
+  }
+
+  function replayHistory(kind) {
+    const undoing = kind === "undo";
+    const step = undoing ? history.peekUndo() : history.peekRedo();
+    const changes = undoing ? step?.changes.toReversed() : step?.changes;
+    const shaders = new Map();
+    // The pinned history merges plugin data by plugin and key, but shader
+    // entries share both. Replay that field by image, leaving other keys to Core.
+    const byImage = (node, aliases) => new Map(readShaderPaints(node).map(shader => {
+      const image = aliases?.get(shader.image);
+      return image ? [image, { ...shader, image, frame: undefined }] : [shader.image, shader];
+    }));
+    for (const change of changes ?? []) {
+      if (change.kind !== "document") continue;
+      for (const { id, fields } of change.change.updated) {
+        if (!fields?.before.pluginData || !fields.after.pluginData) continue;
+        const node = graph.getNode(id);
+        if (!node) continue;
+        const aliases = shaderFrameAliases.get(id);
+        const before = byImage(fields.before, aliases), after = byImage(fields.after, aliases);
+        const live = shaders.get(id) ?? byImage(node);
+        if (!aliases && Math.max(before.size, after.size, live.size) < 2 && !shaders.has(id)) continue;
+        const restored = undoing ? before : after;
+        for (const image of new Set([...before.keys(), ...after.keys()])) {
+          if (isEqual(before.get(image), after.get(image))) continue;
+          if (restored.has(image)) live.set(image, restored.get(image));
+          else live.delete(image);
+        }
+        shaders.set(id, live);
+      }
+    }
+    history[kind]();
+    for (const [id, entries] of shaders) {
+      const node = graph.getNode(id);
+      if (!node) continue;
+      const aliases = shaderFrameAliases.get(id);
+      const effects = aliases ? node.effects.map(effect => {
+        const image = aliases.get(effect.shader?.image);
+        return image ? { ...effect, shader: { ...effect.shader, image } } : effect;
+      }) : node.effects;
+      const patch = {};
+      if (!isEqual(effects, node.effects)) patch.effects = effects;
+      if (!isEqual(byImage(node), entries))
+        patch.pluginData = withAllPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.shader, [...entries.values()]);
+      if (Object.keys(patch).length) graph.updateNode(id, patch);
+    }
   }
 
   function allowed(view, kind) {
@@ -776,6 +887,17 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
+    let layoutChange;
+    if (kind === "layout") {
+      const node = graph.getNode(id);
+      const { field, value } = intent;
+      const axis = sizingAxes.get(field);
+      layoutChange = field === "alignment" ? { primaryAxisAlign: value.primary, counterAxisAlign: value.counter }
+        : axis ? axisSizingUpdates(graph, node, axis, value) : { [field]: value };
+      if (Object.entries(layoutChange).every(([prop, next]) => node[prop] === next)) return metadata(view);
+      // Core would estimate the size of any auto-resizing text it lays out again.
+      if (!getTextMeasurer() && resizesText(id)) return refuse("unmeasured-text");
+    }
     sequence++;
     if (kind === "camera") {
       view.camera = { x, y, zoom: intent.zoom };
@@ -833,15 +955,30 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         editor.addGuide(kind === "addFrameGuide" ? id : page, intent.axis, intent.position);
         break;
       case "create":
-        created = insertRectangle
-          ? insertRectangle(editor, page, intent)
-          : editor.createShape("RECTANGLE", x, y, intent.width, intent.height, page, intent.name);
+        created = insertShape
+          ? insertShape(editor, page, intent)
+          : editor.createShape(intent.shape ?? "RECTANGLE", x, y, intent.width, intent.height, page, intent.name);
         editor.select([created]);
         break;
       case "delete":
         editor.select([id]);
         editor.deleteSelected();
         break;
+      case "layout": {
+        const { field, value } = intent;
+        if (field === "layoutMode") {
+          editor.setLayoutMode(id, value);
+          break;
+        }
+        const title = field === "widthSizing" ? "Set width sizing" : field === "heightSizing" ? "Set height sizing" : `Change ${field}`;
+        const change = () => editor.updateNodeWithUndo(id, layoutChange, title);
+        if (!graph.getNode(id).boundVariables[field]) change();
+        else history.runBatch(title, () => {
+          editor.unbindVariable(id, field);
+          change();
+        });
+        break;
+      }
       case "formatText": {
         let title = "Toggle " + intent.toggle;
         if (intent.toggle === "fontAxis") title = typeof intent.input.value === "number"
@@ -908,11 +1045,15 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
         );
         break;
       }
-      case "undo":
-        history.undo();
+      case "setShaderEffect":
+        editor.setShaderEffect([id], intent.index, intent.preset);
         break;
+      case "setShaderEffects":
+        editor.setShaderEffects([id], intent.presets);
+        break;
+      case "undo":
       case "redo":
-        history.redo();
+        replayHistory(kind);
         break;
     }
     view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
@@ -1104,16 +1245,33 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
 
   return {
     attach,
-    async drawPageFrames(page, rasterizer, { renderer, ck, onProgress } = {}) {
-      if (closed || !rasterizer) return;
-      editor.setShaderRasterizer(rasterizer);
-      try {
-        if (renderer) editor.setCanvasKit(ck, renderer);
-        await editor.drawPageShaderFrames(page, { onProgress });
-      } finally {
-        editor.setShaderRasterizer(null);
-        if (renderer) editor.removeCanvasRenderer(renderer);
+    noteShaderFrameAlias(id, image, next) {
+      if (!shaderFrameAliases.has(id)) shaderFrameAliases.set(id, new Map());
+      const aliases = shaderFrameAliases.get(id);
+      for (const [source, current] of aliases) {
+        if (current === image) aliases.set(source, next);
       }
+      aliases.set(image, next);
+    },
+    drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress, signal } = {}) {
+      const drawing = shaderDrawQueue.then(async () => {
+        if (closed || !rasterizer) return;
+        signal?.throwIfAborted();
+        const current = editor;
+        current.setShaderRasterizer(rasterizer);
+        try {
+          const start = () => {
+            if (renderer) current.setCanvasKit(ck, renderer);
+            return current.drawPageShaderFrames(page, { onProgress, signal });
+          };
+          await (measure ? withTextMeasurer(measure, start) : start());
+        } finally {
+          current.setShaderRasterizer(null);
+          if (renderer) current.removeCanvasRenderer(renderer);
+        }
+      });
+      shaderDrawQueue = drawing.catch(() => {});
+      return drawing;
     },
     ready: () => (closed ? refuse("closed") : { ...header(), pageIds: graph.getPages().map(p => p.id) }),
     log: () => structuredClone(journal),
@@ -1144,6 +1302,7 @@ export function bindDocument(doc, graph, insertRectangle, initiallyDirty = false
       closed = true;
       views.clear();
       replies.clear();
+      shaderFrameAliases.clear();
       journal.length = 0;
       editor.dispose();
       editor.releaseGraphResources();
@@ -1162,7 +1321,7 @@ export function replay(doc, log, generateId) {
     views = new Map();
   function remap(intent) {
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move"].includes(intent.kind)) {
+    if (["delete", "opacity", "move", "layout", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
