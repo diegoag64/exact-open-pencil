@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-library.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
+**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-exposure.mjs`, `tools/session/component-library.mjs`, `tools/session/component-text.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
 **Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/fixtures/slots.fig`
 **Related:** LLP 0300, LLP 0209
 
@@ -37,4 +37,16 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 5 evidence](../evidence/0301.md#step-5-workspace-local-fig-library-discovery-preview-selective-update-and-disconnect) shows that the FIG worker projects linked local libraries, inspects local published `.fig` files to produce change summaries and synced before/after PNG previews, applies selective asset updates and library disconnect with undo/redo and FIG reopen persistence, and wires the Libraries inspector panel in the web workspace.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next: exercise the web workspace Libraries panel and `exact check` on a host with the Exact SDK installed, add local `.fig` library publishing and asset browsing/insertion from the workspace, and verify native workspace parity.
+[Step 6 evidence](../evidence/0301.md#step-6-verify-the-web-workspace-libraries-panel) shows that ordinary Open and Check library file use separate pickers and that Chromium and WebKit accept a selective local FIG library update through the inspector, with undo, redo, disconnect and FIG reopen.
+
+[Step 7 evidence](../evidence/0301.md#step-7-publish-browse-and-insert-local-fig-libraries) verifies the FIG worker publication and insertion flow, including unopened pages, republishing, revision and disconnect refusals, one-step undo and redo, and definition reuse after reopen.
+
+[Step 8 evidence](../evidence/0301.md#step-8-author-boolean-visibility-properties) shows that the session and FIG worker can create and link a Boolean visibility property, edit its default and override it on an instance. History, replay, refusal and FIG reopen checks pass; a Chromium worker raster distinguishes inheriting and overriding instances.
+
+[Step 9 evidence](../evidence/0301.md#step-9-author-text-definition-properties) extends property authoring to `TEXT` definitions: exposing a text layer's `TEXT` field, editing the default value while preserving explicit instance overrides, and overriding text on an instance. Session, Core parity, history, replay, refusal, Chromium worker raster and FIG reopen checks pass.
+
+[Step 10 evidence](../evidence/0301.md#step-10-expose-nested-instances) shows that the session exposes a nested instance on a definition and edits its text property from an outer occurrence without changing the definition. Hiding and re-exposing the nested instance preserves its assignment. Core parity, history, replay, refusals, Chromium worker raster and FIG reopen checks pass.
+
+[Step 11 evidence](../evidence/0301.md#step-11-rename-and-delete-component-properties) shows that rename keeps the property identity, bindings and assignments. Delete removes the definition, bindings and assignments, including on unopened FIG pages. Core parity, history, replay, refusals, Chromium worker raster and FIG reopen checks pass. The worker trace records different effective lettering immediately after deletion and after reopening the saved copy.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: synchronize direct edits to text bound to a component property and verify which values change in the definition and instances through undo, redo and FIG reopen. Variant editing and slot authoring remain open. Run the Step 7 workspace authoring probe with the pinned Exact SDK to verify publishing, browsing and insertion in Chromium and WebKit. The Step 8–11 property controls are not wired into the workspace, and native workspace parity remains unverified.

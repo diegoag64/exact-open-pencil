@@ -895,6 +895,56 @@ await runCase("stroke_endpoints_swap_line_promotion_reverse_and_branch", async (
   assert.deepEqual(vec.inspectStrokeEndpoints([branch.id]), { kind: "all", cap: "NONE" });
   assert.equal(vec.setAllStrokeEndpoints([branch.id], "DIAMOND_FILLED"), true);
   assert.deepEqual(vec.inspectStrokeEndpoints([branch.id]), { kind: "all", cap: "DIAMOND_FILLED" });
+
+  const session = bindDocument("vector inspector", editor.graph);
+  const view = session.attach("inspector");
+  const apply = intent => view.apply(view.request(intent));
+  assert.equal(view.snapshot().vectorEndpoints, undefined);
+  assert.equal(view.snapshot().vectorVertices, undefined);
+  apply({ kind: "select", ids: [branch.id] });
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "DIAMOND_FILLED" },
+    "the inspector must project branched endpoints");
+  assert.deepEqual(view.snapshot().vectorVertices,
+    [0, 1, 2, 3].map(index => ({ index, cornerRadius: 0 })));
+  const setCap = (end, cap) =>
+    apply({ kind: "vector", op: "setStrokeEndpoint", ids: [branch.id], end, cap });
+  const before = view.snapshot();
+  assert.equal(setCap("left", "ROUND").reason, "invalid");
+  assert.equal(setCap("all", "MIXED").reason, "invalid");
+  assert.equal(setCap("start", "ROUND").reason, "vector-refused");
+  assert.deepEqual(view.snapshot(), before);
+  assert.equal(setCap("all", "ROUND").reason, undefined);
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "ROUND" });
+  apply({ kind: "undo" });
+  assert.deepEqual(view.snapshot().vectorEndpoints, before.vectorEndpoints);
+  apply({ kind: "redo" });
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "ROUND" });
+  apply({ kind: "select", ids: [branch.id, curve.id] });
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "MIXED" });
+  assert.equal(view.snapshot().vectorVertices, undefined);
+  apply({ kind: "select", ids: [branch.id, line.id] });
+  const setSharedCap = cap => apply({
+    kind: "vector", op: "setStrokeEndpoint", ids: [branch.id, line.id], end: "all", cap,
+  });
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "MIXED" });
+  assert.equal(setSharedCap("SQUARE").reason, undefined);
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "SQUARE" });
+  const sharedLine = editor.graph.getNode(line.id);
+  assert.equal(sharedLine.type, "VECTOR");
+  assert.deepEqual(getNodeLocalMatrix(sharedLine), lineMatrixBefore);
+  apply({ kind: "undo" });
+  assert.equal(editor.graph.getNode(line.id).type, "LINE");
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "MIXED" });
+  apply({ kind: "redo" });
+  assert.equal(editor.graph.getNode(line.id).type, "VECTOR");
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "SQUARE" });
+  apply({ kind: "select", ids: [curve.id, mixed.id] });
+  assert.deepEqual(view.snapshot().vectorEndpoints,
+    { kind: "pair", start: "MIXED", end: "MIXED", canSwap: true });
+  const read = session.attach("reader", "read");
+  read.apply(read.request({ kind: "select", ids: [branch.id] }));
+  assert.equal(read.snapshot().vectorEndpoints, undefined);
+  assert.equal(read.snapshot().vectorVertices, undefined);
 });
 
 // 7. Stroke expansion (outlineStroke) + undo restoration.
