@@ -6217,6 +6217,42 @@ class Workspace {
     this.inspect();
     this.paint();
   }
+  selectLayerRow(id, { metaKey, ctrlKey, shiftKey }) {
+    if (this.suppressLayerClick || (this.busy && !this.editing)) return;
+    const { rows, page, visit, activePane, selection } = this.state;
+    const tab = this.tabs.get(this.active);
+    const current = this.pendingEdits.findLast(edit => edit.selection)?.selection ?? selection;
+    const additive = metaKey || ctrlKey;
+    const anchor = tab.layerSelectionAnchor;
+    const anchorId = anchor?.page === page && anchor.visit === visit && anchor.activePane === activePane
+      ? anchor.id : current[0];
+    let ids = [id];
+    if (shiftKey) {
+      const visible = layerTree(rows, page, tab.collapsedLayers).map(({ row }) => row.id);
+      const from = visible.indexOf(anchorId), to = visible.indexOf(id);
+      if (from >= 0 && to >= 0) {
+        const range = visible.slice(Math.min(from, to), Math.max(from, to) + 1);
+        ids = additive ? [...new Set([...current, ...range])] : range;
+      } else {
+        if (!anchorId && additive) ids = [...new Set([...current, id])];
+        tab.layerSelectionAnchor = { id, page, visit, activePane };
+      }
+    } else {
+      tab.layerSelectionAnchor = { id, page, visit, activePane };
+      if (additive) {
+        if (current.includes(id)) ids = current.filter(selected => selected !== id);
+        else {
+          const row = findLayer(rows, id);
+          const related = new Set(row ? layerRows(row).map(child => child.id) : []);
+          for (let parent = parentOf(rows, id); parent; parent = parentOf(rows, parent.id))
+            related.add(parent.id);
+          ids = [...current.filter(selected => !related.has(selected)), id];
+        }
+      }
+    }
+    if (this.editing) this.pendingEdits.push({ selection: ids });
+    else this.apply({ kind: "select", ids });
+  }
   renderLayers(revealSelection = false) {
     const { rows, page, selection } = this.state;
     const layers = this.find(".layers");
@@ -6244,11 +6280,7 @@ class Workspace {
         entry.className = "layer-row";
         button.type = "button";
         button.dataset.layer = id;
-        button.onclick = () => {
-          if (this.suppressLayerClick) return;
-          if (this.editing) this.pendingEdits.push({ selection: [id] });
-          else this.apply({ kind: "select", ids: [id] });
-        };
+        button.onclick = event => this.selectLayerRow(id, event);
         entry.append(button);
         return entry;
       }));
