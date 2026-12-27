@@ -16,7 +16,7 @@ import { createSceneGeometry, panelNumber, panelPosition, selectionPath } from "
 import { DEFAULT_FRAME_FILL, DEFAULT_SHAPE_FILL, SECTION_CORNER_RADIUS, SECTION_DEFAULT_FILLS, SECTION_DEFAULT_STROKE } from "@open-pencil/core/constants";
 import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/core/dist/text/checkbox.js";
-import { detectTextDirection } from "@open-pencil/scene-graph/text/direction";
+import { detectTextDirection, resolveNodeLayoutDirection } from "@open-pencil/scene-graph/text/direction";
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
@@ -378,7 +378,8 @@ function supported(page, scene = graph) {
 function projectComponentProperties(node) {
   const instance = node.type === "INSTANCE";
   const definitions = instance ? componentPropertyDefinitions(graph, node) : node.componentPropertyDefinitions;
-  const supportedDefinitions = definitions.filter(def => def.type === "BOOLEAN" || def.type === "TEXT")
+  const supportedDefinitions = definitions.filter(def =>
+    def.type === "BOOLEAN" || def.type === "TEXT" || def.type === "INSTANCE_SWAP")
     .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
   const properties = { componentPropertyDefinitions: supportedDefinitions };
   if (instance) {
@@ -706,9 +707,14 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
           !c.strokes.some(paintShows) && c.x >= 0 && c.y >= 0 &&
           c.x + c.width <= n.width && c.y + c.height <= n.height));
         row.firstOnTop = auto && n.itemReverseZIndex;
+        if (row.layoutMode === "HORIZONTAL") {
+          const page = graph.getNode(n.parentId);
+          row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(page)) === "RTL";
+        }
         row.contents = children.map(c => ({
           id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: !c.visible,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
+          ...(row.flexLayout && c.layoutPositioning === "ABSOLUTE" && { absolute: true }),
         }));
         hitRows(row.contents);
       }

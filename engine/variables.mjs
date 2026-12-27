@@ -13,7 +13,8 @@ import { TEXT_SHAPING_FIELDS } from "@open-pencil/scene-graph/fields";
 import { TEXT_PARAGRAPH_SPACING_FIELDS } from "@open-pencil/scene-graph/text";
 import {
   easingSchema, effectBindableProperties, effectBindingTarget,
-  effectBindingVariableType, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
+  effectBindingVariableType, formatVariableFormula, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
+  parseVariableFormula,
   resolveVariableInModes, TEXT_CONTENT_VARIABLE_TYPES, variableColorExpressionSchema,
   variableFormulaSchema, VariableFormulaError, variableValueReferences, VISIBILITY_VARIABLE_TYPES,
 } from "@open-pencil/scene-graph/variables";
@@ -93,6 +94,14 @@ export function variableDefinition(graph, { id, modeId, value }) {
   const collection = graph.variableCollections.get(variable.collectionId);
   if (!collection?.modes.some(mode => mode.modeId === modeId)) return { reason: "unknown-mode" };
   if (variable.key && isLibraryCollection(collection)) return { reason: "read-only" };
+  if (typeof value?.formulaSource === "string") {
+    try {
+      ({ value } = parseVariableFormula(graph, id, modeId, value.formulaSource));
+    } catch (error) {
+      if (!(error instanceof VariableFormulaError)) throw error;
+      return { reason: error.code ?? "invalid" };
+    }
+  }
   const refer = (target, types) => !live.has(target) ? "missing-variable"
     : !types.includes(live.get(target).type) ? "type"
     : pointsAt(graph, target, id) ? "cycle" : null;
@@ -265,9 +274,11 @@ export function layerVariableValues(graph, node) {
           return { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?"),
             alias: { id: value.aliasId, targets, detachValue } };
         }
+        if (value?.expression === "FORMULA")
+          return { id: modeId, name, value: null, formula: formatVariableFormula(graph, value) };
         return references.length || value === undefined || value.expression
           ? { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?") }
-          : { id: modeId, name, value };
+          : { id: modeId, name, value, formula: formatVariableFormula(graph, value) };
       }),
     });
   }

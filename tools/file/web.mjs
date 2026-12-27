@@ -12571,7 +12571,7 @@ async function reverseParent(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-parent-reversal.fig";
     await (await download).saveAs(copy);
-    await tab.locator("#open-fig-file").setInputFiles(copy);
+    await tab.locator('#open-fig-file').setInputFiles(copy);
     await idle(0).waitFor();
     assert.deepEqual(await scene(), reversed);
     assert.deepEqual(await layers(), [["Board", 0], ["Cell", 1], ["Grid", 2], ["Label", 2]]);
@@ -30183,7 +30183,7 @@ async function altDuplicate(browser, engine) {
     await tab.mouse.up();
     await idle(2).waitFor();
     const [id] = await checkRows(before);
-    await tab.locator(`[data-layer="${id}"]`).click();
+    await tab.locator(`button[data-layer="${id}"]`).click();
     await idle(2).and(tab.locator(`[data-selection="${id}"]`)).waitFor();
     const ink = await pixel(205, 190), background = await pixel(360, 190);
     assert.notDeepEqual(ink, background);
@@ -30196,7 +30196,7 @@ async function altDuplicate(browser, engine) {
     await action("undo");
     await idle(4).waitFor();
     await checkRows(before);
-    await tab.locator(`[data-layer="${id}"]`).click();
+    await tab.locator(`button[data-layer="${id}"]`).click();
     await idle(4).and(tab.locator(`[data-selection="${id}"]`)).waitFor();
 
     await tab.keyboard.down("Alt");
@@ -30379,7 +30379,7 @@ async function repeatedNudge(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-repeated-nudge.fig";
     await (await download).saveAs(copy);
-    await tab.locator("#open-fig-file").setInputFiles(copy);
+    await tab.locator('#open-fig-file').setInputFiles(copy);
     await check(0, 161, 169);
     if (engine === "chromium" && process.env.PENCIL_REPEATED_NUDGE_PNG)
       await writeFile(process.env.PENCIL_REPEATED_NUDGE_PNG, await readFile(png));
