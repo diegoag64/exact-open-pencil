@@ -451,6 +451,31 @@ test("concurrent offline replies to one document thread survive reconnection", (
   console.log("Comment proof:", JSON.stringify({ replies }));
 }));
 
+test("offline replies preserve concurrent comment text and resolution edits", async () => {
+  for (const initiallyResolved of [false, true]) await using(f => {
+    const host = f.host(), guest = f.guest();
+    const [editing, replying] = initiallyResolved ? [guest, host] : [host, guest];
+    const pageId = f.a.snapshot().page;
+    const id = host.addComment({ pageId, text: "Old text" });
+    if (initiallyResolved) host.resolveComment(id);
+    host.disconnect();
+    guest.disconnect();
+    const [thread] = editing.getComments({ includeResolved: true });
+    editing.setComment({ ...thread, text: "Edited offline" });
+    if (!initiallyResolved) editing.resolveComment(id);
+    const other = replying.addComment({ pageId, text: "Advance the replying peer's clock" });
+    replying.resolveComment(other);
+    replying.replyToComment(id, "Offline reply");
+    replay(f.relay, host, guest);
+    const options = { includeResolved: true };
+    assert.deepEqual(guest.getComments(options), host.getComments(options));
+    const merged = host.getComments(options).find(comment => comment.id === id);
+    assert.equal(merged.text, "Edited offline");
+    assert.equal(merged.resolved, !initiallyResolved);
+    assert.equal(merged.replies[0].text, "Offline reply");
+  });
+});
+
 const deferred = () => {
   let resolve;
   const promise = new Promise(done => { resolve = done; });

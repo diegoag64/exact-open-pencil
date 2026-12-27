@@ -116,8 +116,11 @@ function project(nodes, comments) {
     for (const child of (children.get(node.id) ?? []).sort(byOrder).reverse()) stack.push(child);
   }
   return { nodes: output, comments: [...comments].sort(([a], [b]) => compare(a, b))
-    .flatMap(([, entry]) => entry.value ? [{ ...entry.value, replies: [...entry.replies.values()]
-      .map(reply => reply.value).filter(Boolean).sort(byCommentTime) }] : []) };
+    .flatMap(([, entry]) => entry.exists.value ? [{
+      ...Object.fromEntries([...entry.fields].filter(([, field]) => field.value !== undefined)
+        .map(([key, field]) => [key, field.value])),
+      replies: [...entry.replies.values()].map(reply => reply.value).filter(Boolean).sort(byCommentTime),
+    }] : []) };
 }
 
 const byOrder = (a, b) => a.orderKey - b.orderKey || compare(a.id, b.id);
@@ -126,6 +129,10 @@ const byCommentTime = (a, b) => compare(a.createdAt, b.createdAt) || compare(a.i
 function captureComment(thread, prior, entry, stamp) {
   const { replies, ...value } = thread;
   const { replies: oldReplies = [], ...oldValue } = prior ?? {};
+  const fields = new Map(entry?.fields);
+  for (const key of new Set([...fields.keys(), ...Object.keys(value)])) {
+    if (!prior || !equal(oldValue[key], value[key])) fields.set(key, stamp(value[key]));
+  }
   const remaining = new Map(oldReplies.map(reply => [reply.id, reply]));
   const nextReplies = new Map(entry?.replies);
   for (const reply of replies) {
@@ -133,7 +140,7 @@ function captureComment(thread, prior, entry, stamp) {
     remaining.delete(reply.id);
   }
   for (const id of remaining.keys()) nextReplies.set(id, stamp(null));
-  return { ...(equal(oldValue, value) ? entry : stamp(value)), replies: nextReplies };
+  return { exists: prior ? entry.exists : stamp(true), fields, replies: nextReplies };
 }
 
 function captureOrder(next, old, entries, reordered) {
@@ -205,7 +212,7 @@ export function openRoom({
 
   const wire = () => ({ kind: "document", nodes: [...nodes].map(([id, node]) =>
     [id, { ...node, orders: [...node.orders], fields: [...node.fields] }]),
-    comments: [...comments].map(([id, entry]) => [id, { ...entry, replies: [...entry.replies] }]) });
+    comments: [...comments].map(([id, entry]) => [id, { ...entry, fields: [...entry.fields], replies: [...entry.replies] }]) });
   const announce = target => {
     if (!connected) return;
     if (ready) transport.send(wire(), target);
@@ -249,7 +256,7 @@ export function openRoom({
       if (!equal(prior, comment)) comments.set(comment.id, captureComment(comment, prior, comments.get(comment.id), stamp));
       oldComments.delete(comment.id);
     }
-    for (const id of oldComments.keys()) comments.set(id, { ...stamp(null), replies: comments.get(id).replies });
+    for (const id of oldComments.keys()) comments.get(id).exists = stamp(false);
     previous = next;
     if (changed) {
       loadGeneration++;
@@ -285,9 +292,11 @@ export function openRoom({
       nodes.set(id, node);
     }
     for (const [id, remote] of message.comments) {
-      const prior = comments.get(id), entry = merge(prior, remote), replies = new Map(prior?.replies);
-      for (const [replyId, reply] of remote.replies) replies.set(replyId, merge(replies.get(replyId), reply));
-      comments.set(id, { ...entry, replies });
+      const entry = comments.get(id) ?? { fields: new Map(), replies: new Map() };
+      entry.exists = merge(entry.exists, remote.exists);
+      for (const [key, field] of remote.fields) entry.fields.set(key, merge(entry.fields.get(key), field));
+      for (const [replyId, reply] of remote.replies) entry.replies.set(replyId, merge(entry.replies.get(replyId), reply));
+      comments.set(id, entry);
     }
     if (!changed) return;
     const snapshot = project(nodes, comments);
@@ -463,7 +472,7 @@ export function openRoom({
     replyToComment(id, text) {
       const thread = findComment(id), now = new Date().toISOString();
       const reply = { id: crypto.randomUUID(), author: guestName, text: commentText(text), createdAt: now };
-      setComment({ ...thread, updatedAt: now, resolved: false, resolvedAt: null,
+      setComment({ ...thread, updatedAt: now, ...(thread.resolved ? { resolved: false, resolvedAt: null } : {}),
         replies: [...thread.replies, reply].sort(byCommentTime) });
       return reply.id;
     },
