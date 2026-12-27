@@ -294,7 +294,7 @@ function emptyPageFrame(node) {
 }
 
 function movableLayer(node) {
-  return pageLeaf(node) || emptyPageFrame(node);
+  return pageLeaf(node) || movableFrame(node);
 }
 
 function framedPage(page) {
@@ -314,7 +314,7 @@ function supported(page) {
     !layers ||
     layers.some(
       (n, i) =>
-        (!movableLayer(n) && !rectangleFrame(n) &&
+        (!pageLeaf(n) && !emptyPageFrame(n) && !rectangleFrame(n) &&
           (!container(n) || !n.visible || (i !== 0 && !container(layers[0])) ||
           (n.rotation && !(i === 0 && transformedSection(n))))) ||
         !supportedBox(n),
@@ -394,6 +394,17 @@ let chapter = 0;
 function simpleFrame(c) {
   return c.type === "FRAME" && !c.isMask && !c.internalOnly &&
     !c.rotation && !c.skew && !c.flipX && !c.flipY;
+}
+
+function supportedCardChildren(children, auto) {
+  return children.every(c => !c.internalOnly && !c.isMask &&
+    (c.type === "RECTANGLE" || (auto && c.type === "TEXT" && !c.skew)));
+}
+
+function movableFrame(node) {
+  return emptyPageFrame(node) || (node?.visible && !node.locked &&
+    node.layoutMode !== "NONE" && simpleFrame(node) && graph.getNode(node.parentId)?.type === "CANVAS" &&
+    supportedCardChildren(graph.getChildren(node.id), true));
 }
 
 function rectangleFrame(node) {
@@ -495,7 +506,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     // each simple section for read-only navigation.
     if (sectionDepth && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
-    if (emptyPageFrame(n)) row.movableFrame = true;
+    if (movableFrame(n)) row.movableFrame = true;
     // Frame padding uses rectangular hits even outside a painted corner.
     // Keep the drawing path separate from rectangle hit geometry.
     if (n.type === "FRAME" && (n.cornerRadius > 0 || n.independentCorners))
@@ -539,8 +550,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!sectionDepth && !row.nested && simpleFrame(n) && (n.layoutMode !== "NONE" || row !== rows[0])) {
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
-      if (children.length && children.every(c => !c.internalOnly && !c.isMask &&
-          (c.type === "RECTANGLE" || (auto && c.type === "TEXT" && !c.skew)))) {
+      if (children.length && supportedCardChildren(children, auto)) {
         row.clip = clipsChildren(n);
         row.ownsGaps = auto;
         if (!auto) row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
