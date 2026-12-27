@@ -1846,6 +1846,21 @@ export const visibilityPropertyLabels = {
   "zh-CN": ["可见性属性", "图层", "选择图层", "属性名称", "创建可见性属性", "默认", "继承", "覆盖"],
 };
 
+export const textPropertyLabels = {
+  "en": ["Text properties", "Create text property", "Apply"],
+  "ar": ["خصائص النص", "إنشاء خاصية نص", "تطبيق"],
+  "de": ["Texteigenschaften", "Texteigenschaft erstellen", "Anwenden"],
+  "es": ["Propiedades de texto", "Crear propiedad de texto", "Aplicar"],
+  "fr": ["Propriétés de texte", "Créer une propriété de texte", "Appliquer"],
+  "it": ["Proprietà di testo", "Crea proprietà di testo", "Applica"],
+  "ja": ["テキストプロパティ", "テキストプロパティを作成", "適用"],
+  "ko": ["텍스트 속성", "텍스트 속성 만들기", "적용"],
+  "pl": ["Właściwości tekstu", "Utwórz właściwość tekstu", "Zastosuj"],
+  "pt-BR": ["Propriedades de texto", "Criar propriedade de texto", "Aplicar"],
+  "ru": ["Текстовые свойства", "Создать текстовое свойство", "Применить"],
+  "zh-CN": ["文本属性", "创建文本属性", "应用"],
+};
+
 export const homeActions = {
   "en": { newDesign: "New design", open: "Open…", close: "Close", settings: "Settings", tour: "Take the tour" },
   "ar": { newDesign: "تصميم جديد", open: "فتح…", close: "إغلاق", settings: "الإعدادات", tour: "خذ جولة" },
@@ -1986,6 +2001,20 @@ export const assetExportLabels = {
   "pt-BR": ["Exportar", "Adicionar exportação", "Remover exportação", "Formato de exportação", "Escala de exportação", "Misto", "Efeitos não compatíveis"],
   "ru": ["Экспорт", "Добавить экспорт", "Удалить экспорт", "Формат экспорта", "Масштаб экспорта", "Смешанное", "Неподдерживаемые эффекты"],
   "zh-CN": ["导出", "添加导出", "移除导出", "导出格式", "导出缩放", "混合", "不支持的效果"],
+};
+export const cancelExportLabels = {
+  "en": "Cancel export",
+  "ar": "إلغاء التصدير",
+  "de": "Export abbrechen",
+  "es": "Cancelar exportación",
+  "fr": "Annuler l’export",
+  "it": "Annulla esportazione",
+  "ja": "エクスポートをキャンセル",
+  "ko": "내보내기 취소",
+  "pl": "Anuluj eksport",
+  "pt-BR": "Cancelar exportação",
+  "ru": "Отменить экспорт",
+  "zh-CN": "取消导出",
 };
 
 export const gamutLabels = {

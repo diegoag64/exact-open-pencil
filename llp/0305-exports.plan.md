@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/io/targets.ts`, `packages/core/src/io/code.ts`, `packages/design-jsx/src`, `packages/dom-css/src`, `packages/emit/src`, `packages/core/tests/io/export-formats.test.ts`, `tests/e2e/export`, `tests/e2e/code`
 **Related:** LLP 0302, LLP 0303, LLP 0304
-**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/code.mjs`, `tools/export/documents.mjs`, `tools/export/jsx.mjs`, `tools/export/lottie.mjs`, `tools/export/pdf.mjs`, `tools/export/pptx.mjs`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`, `evidence/0305-step4.png`, `evidence/0305-step5.png`, `evidence/0305-step6.png`, `evidence/0305-step7.png`, `evidence/0305-step8.png`, `evidence/0305-step9.png`, `evidence/0305-step10.png`
+**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `engine/fig-worker.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/cancel.mjs`, `tools/export/code.mjs`, `tools/export/documents.mjs`, `tools/export/jsx.mjs`, `tools/export/lottie.mjs`, `tools/export/pdf.mjs`, `tools/export/pptx.mjs`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`, `evidence/0305-step4.png`, `evidence/0305-step5.png`, `evidence/0305-step6.png`, `evidence/0305-step7.png`, `evidence/0305-step8.png`, `evidence/0305-step9.png`, `evidence/0305-step10.png`, `evidence/0305-step11.png`
 
 ## Properties
 
@@ -88,5 +88,14 @@ draw.io by itself or in a mixed ZIP without editing the open document; FIG
 is not a saved Export row. The probe requires an artifact check for every
 adapter in the matrix.
 
-Next open step in item 3: cancel mid-export and verify cleanup. The full
-property remains unmeasured.
+[Step 11 cancellation and cleanup](../evidence/0305.md#step-11-cancellation-and-cleanup):
+a Cancel export button stops the workspace export, which downloads nothing and
+can be run again. Every adapter in the matrix and layer code reject an export
+cancelled while they write, without editing the document. The adapters take no
+signal, so the file in progress finishes and its result is dropped. The pinned
+source has no export cancellation to compare with. Closing the tab during an
+export now releases the workspace.
+
+Next open step: cover the HTML page's bundled font files (`fonts: "assets"`),
+untested since step 6, and audit every advertised format and target pair before
+naming a check for `0305/exports`. The full property remains unmeasured.

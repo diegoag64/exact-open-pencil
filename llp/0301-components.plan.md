@@ -59,4 +59,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 16 evidence](../evidence/0301.md#step-16-author-boolean-visibility-in-the-workspace) verifies the Step 8 Boolean visibility inspector in Chromium and WebKit: create and link a property, change its default, toggle an instance override, undo and redo, and reopen the saved FIG. The existing Reset instance command preserves explicit property assignments.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next: wire and verify the Step 9 text definition property controls in the workspace. Step 10–11 property controls, Step 13 variant controls and Step 14 slot controls remain unwired, and native workspace parity remains unverified.
+[Step 17 evidence](../evidence/0301.md#step-17-author-text-definition-properties-in-the-workspace) verifies the Step 9 text property inspector in Chromium and WebKit: link a text layer, edit its definition default and an instance override, and preserve both through undo, redo and FIG reopen.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: wire and verify Step 10 nested instance exposure in the workspace, including editing an exposed instance property without changing its definition. Step 11 property controls, Step 13 variant controls and Step 14 slot controls remain unwired, and native workspace parity remains unverified.
