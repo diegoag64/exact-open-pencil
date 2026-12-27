@@ -143,6 +143,71 @@ await run("variable-override-precedence", () => {}, ({ graph, view, both }) => {
   return { before, after: texts() };
 });
 
+// Each bindable field kind, on layers added to a fixture, survives save and reopen.
+{
+  const port = await open("variable-override-precedence"), reference = await open("variable-override-precedence");
+  const paint = { type: "SOLID", visible: true, opacity: 1, color: { r: 0, g: 1, b: 0, a: 1 } };
+  const setup = (graph) => {
+    const [page] = graph.getPages();
+    graph.addCollection({ id: "900:1", name: "Local", defaultModeId: "900:2",
+      modes: [{ modeId: "900:2", name: "Mode 1" }], variableIds: [] });
+    for (const [id, type, value] of [["900:3", "FLOAT", 24], ["900:4", "COLOR", { r: 1, g: 0, b: 0, a: 1 }],
+      ["900:5", "STRING", "Bound"], ["900:6", "BOOLEAN", true], ["900:7", "STRING", "Inter"]])
+      graph.addVariable({ id, name: id, type, collectionId: "900:1", valuesByMode: { "900:2": value },
+        description: "", hiddenFromPublishing: false });
+    const frame = graph.createNode("FRAME", page.id, { id: "900:10", name: "bound frame", width: 100, height: 100,
+      layoutMode: "HORIZONTAL", fills: [paint], strokes: [{ ...paint, weight: 1, align: "INSIDE" }],
+      effects: [{ type: "DROP_SHADOW", visible: true, color: { r: 0, g: 0, b: 0, a: 0.25 },
+        offset: { x: 0, y: 2 }, radius: 4, spread: 0, blendMode: "NORMAL" }] });
+    const label = graph.createNode("TEXT", frame.id, { id: "900:11", name: "bound label", text: "Sample",
+      textAutoResize: "NONE", width: 80, height: 20 });
+    const component = graph.createNode("COMPONENT", page.id, { id: "900:12", name: "bound component",
+      width: 40, height: 40 });
+    graph.createNode("RECTANGLE", component.id, { id: "900:13", name: "bound child", width: 20, height: 20,
+      fills: [paint] });
+    const instance = graph.createInstance(component.id, page.id, { id: "900:14" });
+    return [frame.id, label.id, graph.getChildren(instance.id)[0].id];
+  };
+  const [frame, label, copy] = setup(port.graph);
+  equal(setup(reference.graph), [frame, label, copy], "ids");
+  const source = createEditor({ graph: reference.graph });
+  const session = bindDocument("bindings", port.graph);
+  const view = session.attach("writer");
+  const fields = {
+    [frame]: {
+      "900:3": ["width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight", "opacity",
+        "topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius", "borderTopWeight",
+        "borderBottomWeight", "borderLeftWeight", "borderRightWeight", "paddingLeft", "paddingRight",
+        "paddingTop", "paddingBottom", "itemSpacing", "counterAxisSpacing", "gridRowGap", "gridColumnGap",
+        "strokeWeight", "cornerRadius", "x", "y", "rotation", "effects/0/radius", "effects/0/spread",
+        "effects/0/offsetX", "effects/0/offsetY"],
+      "900:4": ["fills/0/color", "strokes/0/color", "effects/0/color"],
+      "900:6": ["visible"],
+    },
+    [label]: { "900:3": ["fontSize", "letterSpacing", "lineHeight"], "900:5": ["text"], "900:7": ["fontFamily"] },
+    [copy]: { "900:3": ["width"], "900:4": ["fills/0/color"] },
+  };
+  const bound = (graph) => [frame, label, copy].map((id) => graph.getNode(id).boundVariables);
+  let edits = 0;
+  for (const [id, byVariable] of Object.entries(fields))
+    for (const [variableId, names] of Object.entries(byVariable))
+      for (const field of names) {
+        send(view, { kind: "variableBinding", id, field, variableId });
+        measured(() => source.bindVariable(id, field, variableId));
+        equal(state(port.graph), state(reference.graph), "bind " + field);
+        edits++;
+      }
+  const expected = structuredClone(bound(port.graph));
+  const reopened = await openArchive((await port.save()).data);
+  equal(bound(reopened.graph), expected, "reopened bindings");
+  for (let i = 0; i < edits; i++) send(view, { kind: "undo" });
+  equal(bound(port.graph), [{}, {}, {}], "undone bindings");
+  const undone = await openArchive((await port.save()).data);
+  equal(bound(undone.graph), [{}, {}, {}], "reopened undone bindings");
+  for (const item of [session, port, reference, reopened, undone]) item.close();
+  console.log("bindings", JSON.stringify({ edits }));
+}
+
 // A deleted collection keeps its variables and aliases; nothing flattens them.
 {
   const port = await open("gold-preview");

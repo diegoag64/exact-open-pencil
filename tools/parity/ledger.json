@@ -538,9 +538,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::a copy of the layer draws its frame under an image of its own",
       "owner": "0205",
-      "expected": "a copy of the layer draws its frame under an image of its own",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "The copy shares the original shader frame until its fill changes, then draws and paints a frame under its own image key while the original keeps its frame",
+      "evidence": "evidence/0205.md#draw-a-shader-frame-owned-by-the-copy",
+      "target": "python3 tools/file.py --paint-copy-image",
+      "result": "matched"
     },
     {
       "id": "paint.shader.copy-stale",

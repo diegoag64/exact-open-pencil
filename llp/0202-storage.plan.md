@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `src/app/document/autosave`, `src/app/document/recovery`, `src/app/document/io/watch`, `src/app/storage`, `desktop/src/files`, `tests/e2e/autosave.spec.ts`, `tests/e2e/recovery.spec.ts`, `tests/e2e/storage`
 **Related:** LLP 0200, LLP 0201
-**Governs:** `engine/storage.mjs`, `engine/storage-file.mjs`, `engine/autosave.mjs`, `engine/drafts.mjs`, `engine/storage-indexeddb.mjs`, `tools/file/drafts.mjs`, `tools/storage.py`, `tools/storage/suite.mjs`, `evidence/0202.md`
+**Governs:** `engine/storage.mjs`, `engine/storage-file.mjs`, `engine/autosave.mjs`, `engine/drafts.mjs`, `engine/storage-indexeddb.mjs`, `engine/storage-macos.mjs`, `app/modules/workspace/macos/ScopedFiles.swift`, `tools/file/drafts.mjs`, `tools/storage.py`, `tools/storage/suite.mjs`, `evidence/0202.md`
 
 ## Properties
 
@@ -45,6 +45,11 @@ identity do not carry over. A draft is checked only for a FIG signature before
 it is stored; opening it is the full parse. The reference lists recovery copies
 on Home instead of opening them; that list is not ported.
 
-Next open step: add the macOS scoped file provider and wire the macOS workspace
-to the controller, then drop/download and recent restoration. Repeat the
-interruption and revision races through the shipped hosts for Step 3.
+[Step 4 macOS scoped files](../evidence/0202.md#step-4-macos-scoped-files):
+keep selected URLs in the native host and route Save Copy and Discard through
+the shared storage and autosave controller. Save Copy only creates a new
+destination; the source and any file already at the destination are left intact.
+
+Next open step: restore macOS drafts and durable recent-file grants after
+relaunch, and complete the drop/download and recent restoration workflows.
+Repeat the interruption and revision races through the shipped hosts for Step 3.
