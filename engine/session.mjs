@@ -20,6 +20,7 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, modeError, needsTextMeasurer,
   onPage, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
@@ -816,11 +817,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     editor.commitMove(new Map([[id, before]]));
   }
 
+  // A step's edited-field marks, kept across Undo for Redo: pinned position
+  // steps record none, and saving an unmarked field keeps the opened value.
+  const redoMarks = new WeakMap();
+
   function replayHistory(kind) {
     const undoing = kind === "undo";
     const step = undoing ? history.peekUndo() : history.peekRedo();
     const changes = undoing ? step?.changes.toReversed() : step?.changes;
-    const shaders = new Map();
+    const shaders = new Map(), marks = new Map();
     // The pinned history merges plugin data by plugin and key, but shader
     // entries share both. Replay that field by image, leaving other keys to Core.
     const byImage = (node, aliases) => new Map(readShaderPaints(node).map(shader => {
@@ -830,9 +835,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     for (const change of changes ?? []) {
       if (change.kind !== "document") continue;
       for (const { id, fields } of change.change.updated) {
-        if (!fields?.before.pluginData || !fields.after.pluginData) continue;
         const node = graph.getNode(id);
         if (!node) continue;
+        // Undoing a later position step leaves its x and y marked; keep this step's own.
+        if (undoing) marks.set(id, [...(marks.get(id) ?? []),
+          ...node.source.editedFields.filter(key => fields && Object.hasOwn(fields.after, key))]);
+        if (!fields?.before.pluginData || !fields.after.pluginData) continue;
         const aliases = shaderFrameAliases.get(id);
         const before = byImage(fields.before, aliases), after = byImage(fields.after, aliases);
         const live = shaders.get(id) ?? byImage(node);
@@ -847,6 +855,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       }
     }
     history[kind]();
+    if (undoing && step) redoMarks.set(step, marks);
+    else for (const [id, fields] of redoMarks.get(step) ?? []) {
+      const node = graph.getNode(id);
+      if (node) markSourceFieldsEdited(node, fields);
+    }
     for (const [id, entries] of shaders) {
       const node = graph.getNode(id);
       if (!node) continue;
