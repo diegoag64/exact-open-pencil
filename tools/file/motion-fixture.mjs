@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { figFormat } from "@open-pencil/core/io";
+import { computeAllLayouts } from "@open-pencil/core/layout";
+import { SceneGraph } from "@open-pencil/scene-graph";
+
+const folder = process.env.MOTION_CAPTURE;
+const fig = name => Bun.file(folder + "/" + name + ".fig");
+
+if (process.argv.includes("compare")) {
+  async function savedLayers(name) {
+    const { graph } = await figFormat.readDocument({ name: name + ".fig", data: await fig(name).arrayBuffer() });
+    const [page] = graph.getPages();
+    return graph.flattenTree(page.id).map(({ node: { id, parentId, name, x, y, width, height,
+      opacity, text, textAutoResize, keyframeTracks, timeline } }) =>
+      ({ id, parentId, name, x, y, width, height, opacity, text, textAutoResize, keyframeTracks, timeline }));
+  }
+  assert.deepEqual(await savedLayers("after"), await savedLayers("before"));
+  console.log("PASS saved FIG layer geometry, text, opacity and motion are unchanged");
+} else {
+  const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
+  const track = (from, to) => ({
+    operation: "SET",
+    keyframes: [from, to].map((value, time) => ({
+      time, value: { type: "FLOAT", value }, easing: { easing: "LINEAR" },
+    })),
+  });
+  const graph = new SceneGraph();
+  const [page] = graph.getPages();
+  const frame = graph.createNode("FRAME", page.id, {
+    name: "Motion stage", width: 480, height: 120, layoutMode: "HORIZONTAL",
+    primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED", fills: [solid(1, 1, 1)],
+    timeline: { duration: 1, autoplay: false, loop: false, muted: false },
+  });
+  graph.createNode("RECTANGLE", frame.id, {
+    name: "Animated", width: 100, height: 40, fills: [solid(0, 0, 1)],
+    keyframeTracks: { width: track(100, 200), opacity: track(0, 1), "motion/translationY": track(0, 40) },
+  });
+  graph.createNode("RECTANGLE", frame.id, { name: "Pushed", width: 50, height: 40, fills: [solid(1, 0, 0)] });
+  graph.createNode("TEXT", frame.id, {
+    name: "Wrapping label", text: "One two three", fontFamily: "Inter", fontSize: 20,
+    width: 55, height: 72, textAutoResize: "HEIGHT", fills: [solid(0, 0, 0)],
+    keyframeTracks: { width: track(55, 165) },
+  });
+  graph.addPage("Another page");
+  computeAllLayouts(graph);
+  await Bun.write(fig("motion"), (await figFormat.writeDocument(graph)).data);
+}

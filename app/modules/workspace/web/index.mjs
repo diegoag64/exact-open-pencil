@@ -1,4 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
+import { motionScrubLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -9,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -547,6 +548,7 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
     const node = { id: row.id, x: box.x, y: box.y, width: box.width, height: box.height,
       rotation: 0, skew: 0, flipX: false, flipY: false };
     if (ids.has(row.id)) {
+      if (drag.duplicate) targets.push({ ...node });
       node.x += origin.x - row.x + dx;
       node.y += origin.y - row.y + dy;
       boxes.push(node);
@@ -561,7 +563,7 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
   } };
   const guides = (page.guides ?? []).map(({ axis, position }) =>
     ({ kind: "canvas-guide", axis, position, from: -1e6, to: 1e6 }));
-  return resolveObjectPixelSnap(ids, bounds, targets, editor, guides);
+  return resolveObjectPixelSnap(drag.duplicate ? new Set() : ids, bounds, targets, editor, guides);
 }
 
 const selectionColor = "#3b82f5";
@@ -632,19 +634,25 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
   const outlines = [];
   const candidates = sceneCandidates(snapshot, rows, images, moving, selection,
     left, top, right, bottom, tileWorldSize(exactTileLevel(a)));
+  const draw = (row, raster, x, y) => {
+    if (!raster) return;
+    const { bitmap, dx, dy } = raster;
+    const u = x + dx, v = y + dy;
+    if (u < right && v < bottom && u + bitmap.width > left && v + bitmap.height > top) {
+      if (layers) layers.push({ bitmap, x: u, y: v, blendMode: row.p3Blend });
+      else drawRaster(ctx, row, bitmap, u, v);
+    }
+  };
+  let copy;
   for (const row of candidates) {
     const { x, y } = moving?.group?.has(row.id)
       ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
       : moving?.id === row.id ? moving : row;
     const raster = draft?.ready && draft.id === row.id ? draft.raster : images.get(row.id);
-    if (raster) {
-      const { bitmap, dx, dy } = raster;
-      const u = x + dx, v = y + dy;
-      if (u < right && v < bottom && u + bitmap.width > left && v + bitmap.height > top) {
-        if (layers) layers.push({ bitmap, x: u, y: v, blendMode: row.p3Blend });
-        else drawRaster(ctx, row, bitmap, u, v);
-      }
-    }
+    if (moving?.duplicate && moving.id === row.id && (x !== row.x || y !== row.y)) {
+      draw(row, raster, row.x, row.y);
+      copy = { row, raster, x, y };
+    } else draw(row, raster, x, y);
     if (selection.includes(row.id)) {
       const box = draft?.ready && draft.id === row.id && draft.box;
       const resized = box && (box.width !== row.width || box.height !== row.height);
@@ -659,6 +667,7 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
       }
     }
   }
+  if (copy) draw(copy.row, copy.raster, copy.x, copy.y);
   if (layers) drawWideLayers(ctx, layers, color);
   return outlines;
 }
@@ -1207,6 +1216,10 @@ class Workspace {
         </div>
         <aside class="inspector" id="design-panel">
           <header id="design-heading"></header><strong id="name"></strong>
+          <div class="motion-scrub" hidden>
+            <button type="button" aria-expanded="false" aria-controls="motion-clock"></button>
+            <div id="motion-clock" hidden><label><span></span><input type="range" min="0" step="any" dir="ltr"></label></div>
+          </div>
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
@@ -1296,6 +1309,7 @@ class Workspace {
             <label hidden><span></span><input type="number" min="0" step="1" disabled></label>
           </div>
           <div class="fields variable-values" hidden></div>
+          <div class="shared-styles" hidden></div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
             <button type="button" data-property="remove-text-link" hidden>
@@ -1398,6 +1412,26 @@ class Workspace {
         </aside>
       </div>`;
     this.find = (q) => root.querySelector(q);
+    this.motionControl = this.find(".motion-scrub");
+    this.motionButton = this.motionControl.querySelector("button");
+    this.motionClock = this.find("#motion-clock");
+    this.motionRange = this.motionClock.querySelector("input");
+    this.motionButton.onclick = () => {
+      if (this.motionScrub) this.endMotionScrub();
+      else this.startMotionScrub();
+    };
+    this.motionRange.oninput = () => {
+      const scrub = this.motionScrub;
+      if (!scrub) return;
+      scrub.time = this.motionRange.valueAsNumber;
+      this.requestMotion(scrub);
+    };
+    this.motionClock.onkeydown = event => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      this.endMotionScrub();
+      this.motionButton.focus();
+    };
     this.gamut = this.find(".gamut");
     const gamutKey = "wide-gamut-banner-dismissed";
     try { this.gamutDismissed = localStorage.getItem(gamutKey) === "true"; } catch {}
@@ -2712,6 +2746,7 @@ class Workspace {
       if (this.editing) this.pendingEdits.push({ variableValue: intent });
       else this.apply(intent);
     };
+    this.sharedStyleGroup = this.find(".shared-styles");
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -4066,6 +4101,7 @@ class Workspace {
       for (const button of this.flexAlignButtons) button.disabled = true;
       this.autoGap.disabled = true;
     }
+    this.inspectSharedStyles();
     this.navigating = navigating;
     this.editing = editing;
     this.host.setAttribute("aria-busy", "true");
@@ -4382,6 +4418,7 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    this.syncMotionControl();
     const [insertIcon, searchIcon] = iconLabels[code];
     this.iconButton.textContent = insertIcon;
     const iconSearch = this.iconPicker.querySelector("input");
@@ -4493,6 +4530,7 @@ class Workspace {
     this.inspectVariableBindings();
     this.inspectVector();
     this.inspectVariableValues();
+    this.inspectSharedStyles();
     if (!this.state) this.find("#page").textContent = this.panelText.pages;
     this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
@@ -5205,7 +5243,7 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || message.op === "open" ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "styleApply", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -5264,6 +5302,7 @@ class Workspace {
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
       if (this.drawTool) this.cancelMove();
+      this.endMotionScrub(false);
       this.clearTextSelection(false);
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
@@ -5293,6 +5332,7 @@ class Workspace {
       this.panes.forEach(releaseTiles);
       this.panes.forEach(resetMinimap);
       this.worker = this.state = this.filename = undefined;
+      this.syncMotionControl();
       this.images = new Map();
       for (const key of Object.keys(this.host.dataset)) delete this.host.dataset[key];
       for (const { canvas } of this.panes) canvas.width = canvas.width;
@@ -5837,6 +5877,8 @@ class Workspace {
       this.hoverPoint = null;
     this.panes.forEach(releaseTiles);
     this.state = state;
+    if (this.motionScrub && !this.currentMotion(this.motionScrub)) this.endMotionScrub(false);
+    this.syncMotionControl();
     this.hangingChecklists = state.rows.filter(row => row.textBox && this.images.get(row.id)?.checks?.hanging);
     // The default 2D canvas presents scene images in sRGB even on a P3 display.
     this.gamut.hidden = this.gamutDismissed || state.colorSpace !== "display-p3";
@@ -6619,6 +6661,91 @@ class Workspace {
       }
     });
   }
+  inspectSharedStyles(row = this.selected()) {
+    const group = this.sharedStyleGroup;
+    const choices = row ? this.state.sharedStyles ?? [] : [];
+    const [title, unavailable, nameLabel, createLabel, updateLabel, ...kinds] = sharedStyleLabels[this.language] ?? sharedStyleLabels.en;
+    const [, none] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
+    const kindLabels = { fill: kinds[0], stroke: kinds[1], text: kinds[2], effect: kinds[3], grid: kinds[4] };
+    group.hidden = !choices.length;
+    const key = JSON.stringify([this.active, this.state?.page, row?.id]);
+    if (group.dataset.selection !== key) {
+      group.dataset.selection = key;
+      group.replaceChildren();
+    }
+    if (!choices.length) return;
+    if (!group.childElementCount) {
+      group.append(document.createElement("h3"), ...choices.map(({ kind, styleType }) => {
+        const entry = document.createElement("div");
+        entry.dataset.styleKind = kind;
+        const label = document.createElement("label"), select = document.createElement("select");
+        select.dataset.styleKind = kind;
+        select.onchange = () => {
+          const choice = this.state.sharedStyles.find(style => style.kind === kind);
+          const styleId = select.value || null;
+          if (this.busy || !choice || (styleId !== null && !choice.styles.some(style => style.id === styleId)))
+            return this.inspectSharedStyles();
+          if (styleId !== choice.styleId) this.apply({ kind: "styleApply", id: row.id, styleKind: kind, styleId });
+        };
+        label.append(document.createElement("span"), select);
+        entry.append(label);
+        if (kind === "stroke") return entry;
+
+        const form = document.createElement("form"), name = document.createElement("input");
+        name.dir = "auto";
+        const create = document.createElement("button"), update = document.createElement("button");
+        create.type = "submit";
+        update.type = "button";
+        form.oninput = () => { create.disabled = name.disabled || !name.value.trim(); };
+        form.onsubmit = async event => {
+          event.preventDefault();
+          if (this.busy || create.disabled) return;
+          const revision = this.state.revision;
+          await this.apply({ kind: "styleCreate", id: row.id, styleType, name: name.value });
+          if (name.isConnected && this.state?.revision !== revision) {
+            name.value = "";
+            create.disabled = true;
+          }
+        };
+        update.onclick = () => {
+          const choice = this.state.sharedStyles.find(style => style.kind === kind);
+          if (!this.busy && choice?.canUpdate)
+            this.apply({ kind: "styleUpdate", id: row.id, styleId: choice.styleId });
+        };
+        form.append(name, create, update);
+        entry.append(form);
+        return entry;
+      }));
+    }
+    group.firstElementChild.textContent = title;
+    choices.forEach(({ kind, styleId, styles, missing, currentName, canCreate, canUpdate }, index) => {
+      const [label, form] = group.children[index + 1].children;
+      const [text, select] = label.children;
+      text.textContent = kindLabels[kind];
+      const options = [{ id: "", name: none }, ...styles];
+      if (styleId !== null && !styles.some(style => style.id === styleId))
+        options.push({ id: styleId, name: missing ? unavailable : currentName, disabled: true });
+      if (select.options.length !== options.length ||
+          options.some(({ id, name, disabled }, i) => select.options[i].value !== id ||
+            select.options[i].text !== name || select.options[i].disabled !== !!disabled))
+        select.replaceChildren(...options.map(({ name, id, disabled }) => {
+          const option = new Option(name, id);
+          option.disabled = !!disabled;
+          return option;
+        }));
+      select.value = styleId ?? "";
+      select.disabled = this.busy;
+      if (!form) return;
+      const [name, create, update] = form.children;
+      name.setAttribute("aria-label", nameLabel);
+      name.placeholder = nameLabel;
+      name.disabled = this.busy || !canCreate;
+      create.textContent = createLabel;
+      create.disabled = name.disabled || !name.value.trim();
+      update.textContent = updateLabel;
+      update.disabled = this.busy || !canUpdate;
+    });
+  }
   inspect() {
     this.inspectExport();
     this.inspectLink();
@@ -6651,6 +6778,7 @@ class Workspace {
     this.inspectVariableBindings(row);
     this.inspectVector();
     this.inspectVariableValues(row);
+    this.inspectSharedStyles(row);
     this.layoutWrap.hidden = row?.layoutWrap == null;
     this.layoutWrap.disabled = this.layoutWrap.hidden || (this.busy && !this.editing);
     const wrap = this.pendingEdits.findLast(edit => edit.layout?.field === "layoutWrap" && edit.layout.id === row?.id);
@@ -6965,6 +7093,77 @@ class Workspace {
       setRatio(ratios.get(id) + (e.key === less ? -5 : 5));
     };
   }
+  syncMotionControl() {
+    const [open, close, time] = motionScrubLabels[this.language ?? "en"];
+    this.motionControl.hidden = !this.state?.motionTarget;
+    this.motionButton.textContent = this.motionScrub ? close : open;
+    this.motionButton.setAttribute("aria-expanded", String(Boolean(this.motionScrub)));
+    this.motionClock.hidden = !this.motionScrub;
+    this.motionClock.querySelector("span").textContent = time;
+  }
+  motionViewport(pane) {
+    const { canvas, left, top, scale } = pane;
+    return { x: -left / scale, y: -top / scale, scale,
+      width: canvas.clientWidth, height: canvas.clientHeight };
+  }
+  currentMotion(scrub) {
+    const { state } = this;
+    return !this.closed && this.motionScrub === scrub && this.active === scrub.tab &&
+      this.worker === scrub.worker && state?.revision === scrub.revision && state.visit === scrub.visit &&
+      state.page === scrub.page && (state.activePane ?? 0) === scrub.activePane &&
+      state.motionTarget?.frameId === scrub.frameId;
+  }
+  startMotionScrub() {
+    const { motionTarget, page, visit, revision, activePane = 0 } = this.state;
+    if (!motionTarget || this.drag) return;
+    const viewport = this.motionViewport(this.panes[activePane]);
+    if (![viewport.x, viewport.y, viewport.scale].every(Number.isFinite) ||
+        !viewport.width || !viewport.height) return;
+    const { frameId, duration } = motionTarget;
+    const scrub = this.motionScrub = {
+      tab: this.active, worker: this.worker, page, visit, revision, activePane,
+      frameId, viewport, time: 0,
+    };
+    this.motionRange.max = duration;
+    this.motionRange.value = 0;
+    this.syncMotionControl();
+    this.motionRange.focus();
+    this.requestMotion(scrub);
+  }
+  endMotionScrub(repaint = true) {
+    const scrub = this.motionScrub;
+    if (!scrub) return;
+    this.motionScrub = null;
+    scrub.bitmap?.close();
+    delete this.motionClock.dataset.time;
+    this.syncMotionControl();
+    if (repaint) this.paint();
+  }
+  async requestMotion(scrub) {
+    if (scrub.pending || !this.currentMotion(scrub)) return;
+    scrub.pending = true;
+    const { time, viewport, frameId, revision, visit, activePane, worker } = scrub;
+    try {
+      const result = await this.ask(worker, { op: "scrubMotion", frameId, revision, visit, activePane, time, viewport });
+      if (!this.currentMotion(scrub) || scrub.time !== time) return;
+      if (result.frameId !== frameId || result.revision !== revision || result.visit !== visit || result.time !== time)
+        throw Error("Stale motion sample");
+      const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
+      if (!this.currentMotion(scrub) || scrub.time !== time) return bitmap.close();
+      scrub.bitmap?.close();
+      scrub.bitmap = bitmap;
+      this.motionClock.dataset.time = time;
+      this.paint();
+    } catch (error) {
+      if (this.currentMotion(scrub) && scrub.time === time) {
+        this.endMotionScrub();
+        this.notice(error.message, true);
+      }
+    } finally {
+      scrub.pending = false;
+      if (scrub.time !== time) this.requestMotion(scrub);
+    }
+  }
   paint() {
     if (!this.state) return;
     const count = this.state.paneSelections?.length ?? 1;
@@ -7051,7 +7250,19 @@ class Workspace {
       style.label === this.textSelection && canvas === this.activeCanvas()
       ? style : this.textSelection?.canvas === canvas ? this.textSelection : null;
     let outlines = [];
-    if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
+    let scrub = this.motionScrub;
+    if (scrub?.activePane === index) {
+      const viewport = this.motionViewport(pane);
+      if (preview || Object.keys(viewport).some(key => viewport[key] !== scrub.viewport[key])) {
+        this.endMotionScrub(false);
+        scrub = null;
+      }
+    }
+    if (scrub?.activePane === index && scrub.bitmap) {
+      ctx.resetTransform();
+      ctx.drawImage(scrub.bitmap, 0, 0, canvas.width, canvas.height);
+      ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio, left * ratio, top * ratio);
+    } else if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
       outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, color, wide, draft);
     }
@@ -8039,6 +8250,8 @@ class Workspace {
           ids = [hit.id];
         }
       }
+      drag.canDuplicate = e.pointerType === "mouse" && hit.duplicable && ids.length === 1;
+      drag.duplicate = drag.canDuplicate && e.altKey;
       if (activate || ids !== selected) {
         if (activate && drag.group) this.activatingGroup = drag;
         const selection = activate
@@ -8071,6 +8284,7 @@ class Workspace {
       else return this.apply(tick);
     };
     c.onpointerdown = (e) => {
+      this.endMotionScrub();
       wholeLabelPress = null;
       pressedBox = false;
       // Another press on the opening label must not cancel its full
@@ -8440,6 +8654,32 @@ class Workspace {
       drag.resizeDraft.box = resizeDraftBounds(drag, ...drag.resizeDraft.point, shift);
       this.paintPane(pane, index);
     };
+    const updateMove = (drag, { clientX, clientY, altKey, shiftKey, ctrlKey }) => {
+      drag.duplicate = drag.canDuplicate && altKey;
+      const row = drag.origin;
+      let dx = clientX - drag.startX, dy = clientY - drag.startY;
+      const horizontal = Math.abs(dx) >= Math.abs(dy);
+      if (shiftKey) {
+        if (horizontal) dy = 0;
+        else dx = 0;
+      }
+      dx /= pane.scale;
+      dy /= pane.scale;
+      const page = this.state.panePages?.[index] ?? this.state;
+      const snap = ctrlKey || row.moveOrigin ? null : moveSnap(drag, page, pane.scale, dx, dy, !this.pixelSnapOff);
+      drag.snaps = snap?.guides;
+      // OpenPencil chooses the dominant axis again after applying both corrections.
+      dx += snap?.correction.x ?? 0;
+      dy += snap?.correction.y ?? 0;
+      if (shiftKey) {
+        if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
+        else dx = 0;
+      }
+      drag.dx = dx;
+      drag.dy = dy;
+      drag.x = row.x + dx;
+      drag.y = row.y + dy;
+    };
     c.onpointermove = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       const pen = this.penDraft;
@@ -8550,29 +8790,9 @@ class Workspace {
         this.drag.dragStarted = true;
       }
       if (this.drag.toggleOnly) return;
-      const row = this.drag.origin;
-      let dx = e.clientX - this.drag.startX, dy = e.clientY - this.drag.startY;
-      const horizontal = Math.abs(dx) >= Math.abs(dy);
-      if (e.shiftKey) {
-        if (horizontal) dy = 0;
-        else dx = 0;
-      }
-      dx /= pane.scale;
-      dy /= pane.scale;
-      const page = this.state.panePages?.[index] ?? this.state;
-      const snap = e.ctrlKey || row.moveOrigin ? null : moveSnap(this.drag, page, pane.scale, dx, dy, !this.pixelSnapOff);
-      this.drag.snaps = snap?.guides;
-      // OpenPencil chooses the dominant axis again after applying both corrections.
-      dx += snap?.correction.x ?? 0;
-      dy += snap?.correction.y ?? 0;
-      if (e.shiftKey) {
-        if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
-        else dx = 0;
-      }
-      this.drag.dx = dx;
-      this.drag.dy = dy;
-      this.drag.x = row.x + this.drag.dx;
-      this.drag.y = row.y + this.drag.dy;
+      const { clientX, clientY } = e;
+      if (this.drag.canDuplicate) this.drag.movePoint = { clientX, clientY };
+      updateMove(this.drag, e);
       this.paint();
     };
     c.onpointerup = (e) => {
@@ -8660,7 +8880,11 @@ class Workspace {
       }
       // Like OpenPencil onMouseUp, commit the last displayed move or pan.
       if (!this.drag.id && !this.drag.pan) c.onpointermove(e);
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin } = this.drag;
+      if (this.drag.movePoint && this.drag.duplicate !== e.altKey) {
+        updateMove(this.drag, { ...this.drag.movePoint, altKey: e.altKey, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey });
+      }
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate } = this.drag;
+      const duplicate = canDuplicate && e.altKey;
       this.drag = null;
       if (removeOnClick && !dragStarted) {
         if (this.busy) this.pendingEdits.push({ selection: removeOnClick });
@@ -8688,12 +8912,13 @@ class Workspace {
         return this.navigate(index, camera);
       }
       if (dragStarted) {
+        if (duplicate && !dx && !dy) return this.paint();
         const move = group ? { kind: "translateSelection", ids: [...group], dx, dy }
-          : { kind: "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
+          : { kind: duplicate ? "duplicate" : "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
-          this.pendingMove = { move, id, x, y, group, dx, dy };
+          this.pendingMove = { move, id, x, y, group, dx, dy, duplicate };
           this.queuedMove = true;
           this.pendingEdits.push({ id, move });
         } else if (this.state.selection.includes(id)) this.apply(move);
@@ -8706,8 +8931,17 @@ class Workspace {
       if (this.zoomKey) this.zoomKey.out = held;
       if (this.zoomKey) this.setZoomCursor(held ? magnifyOut : magnifyIn);
     };
+    const duplicateAlt = ({ altKey, shiftKey, ctrlKey }) => {
+      const drag = this.drag;
+      if (!drag?.movePoint || drag.canvas !== c || drag.duplicate === altKey) return;
+      updateMove(drag, { ...drag.movePoint, altKey, shiftKey, ctrlKey });
+      this.paint();
+    };
     c.onkeyup = e => {
-      if (e.key === "Alt") zoomAlt(false);
+      if (e.key === "Alt") {
+        zoomAlt(false);
+        duplicateAlt(e);
+      }
       if (e.key === "Shift") {
         updateDrawConstraint(e.shiftKey);
         updateResizeConstraint(e.shiftKey);
@@ -8786,7 +9020,10 @@ class Workspace {
         e.preventDefault();
         return this.clearTextSelection();
       }
-      if (e.key === "Alt") zoomAlt(true);
+      if (e.key === "Alt") {
+        zoomAlt(true);
+        duplicateAlt(e);
+      }
       if (e.key === "Shift") {
         updateDrawConstraint(e.shiftKey);
         updateResizeConstraint(e.shiftKey);
@@ -9106,6 +9343,7 @@ class Workspace {
     this.libraryApplyButton.disabled = this.busy || !preview.selected.size;
   }
   destroy() {
+    this.endMotionScrub(false);
     this.clearLibraryPreview();
     this.cancelLayerDrag();
     this.styleDraft?.raster?.bitmap.close();

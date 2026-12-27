@@ -507,6 +507,21 @@ export const variableBindingLabels = {
   }],
 };
 
+export const sharedStyleLabels = {
+  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Fill", "Stroke", "Text", "Effect", "Grid"],
+  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
+  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
+  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
+  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
+  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
+  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "塗り", "線", "テキスト", "効果", "グリッド"],
+  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "채우기", "선", "텍스트", "효과", "그리드"],
+  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
+  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
+  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
+  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "填充", "描边", "文本", "效果", "网格"],
+};
+
 export const flexAlignmentLabels = {
   "en": ["Alignment", "Auto", "Align top", "Align center vertically", "Align bottom", "Align left", "Align center horizontally", "Align right"],
   "ar": ["المحاذاة", "تلقائي", "محاذاة للأعلى", "توسيط عمودي", "محاذاة للأسفل", "محاذاة لليسار", "توسيط أفقي", "محاذاة لليمين"],
@@ -1589,6 +1604,21 @@ export function fontNotice(code, issues) {
     })),
   };
 }
+
+export const motionScrubLabels = {
+  en: ["Scrub motion", "End motion preview", "Time (s)"],
+  ar: ["معاينة الحركة", "إنهاء معاينة الحركة", "الوقت (ث)"],
+  de: ["Bewegung prüfen", "Bewegungsvorschau beenden", "Zeit (s)"],
+  es: ["Explorar movimiento", "Cerrar vista previa de movimiento", "Tiempo (s)"],
+  fr: ["Parcourir l’animation", "Fermer l’aperçu de l’animation", "Temps (s)"],
+  it: ["Esplora animazione", "Chiudi anteprima animazione", "Tempo (s)"],
+  ja: ["モーションをスクラブ", "モーションのプレビューを終了", "時間（秒）"],
+  ko: ["모션 탐색", "모션 미리보기 종료", "시간(초)"],
+  pl: ["Przewiń animację", "Zakończ podgląd animacji", "Czas (s)"],
+  "pt-BR": ["Percorrer animação", "Encerrar prévia da animação", "Tempo (s)"],
+  ru: ["Прокрутить анимацию", "Закрыть предпросмотр анимации", "Время (с)"],
+  "zh-CN": ["拖动查看动画", "结束动画预览", "时间（秒）"],
+};
 
 export const motionLabels = {
   "en": "Animations|Follow system|Off",
