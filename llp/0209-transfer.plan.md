@@ -109,8 +109,28 @@ The web host downloads the chosen raster from the service's image CDN;
 the FIG worker receives no credential and inserts a new image layer at
 the viewport center in one undo step.
 
-Next open step: verify the web picker against live services, including
-Unsplash's placement reporting, and extend the packaged native media controls.
+[Step 14 Unsplash placement reporting](../evidence/0209.md#step-14): after an
+Unsplash photo is committed, the web host requests its download location with
+the in-memory key, as Unsplash's API terms require. A refused placement, Undo,
+Redo and Pexels photos report nothing, and a failed report leaves the photo
+in place.
+
+[Step 15 macOS workspace crop](../evidence/0209.md#step-15): edit the
+image-space window of a selected image fill in the native Design inspector.
+Apply uses the shared FIG crop transaction without resizing the layer.
+Cancel, Escape, invalid bounds and a stale target do not commit.
+The packaged crop probe passed; it failed on the base and when Apply
+dispatch was omitted. The broader native transfer witness still fails
+at its field-focus assertion after Paste Redo on both the change and base.
+
+[Step 16 macOS image replacement](../evidence/0209.md#step-16): replace
+the selected editable image fill with a PNG, JPEG or WebP from the native
+Design inspector. The shared FIG replacement transaction keeps the layer
+and crop intact in one undo step.
+
+Next open implementation step: expose the icon picker in the macOS Design
+inspector. Verify search, placement and reporting in the web photo picker
+when live service keys are available.
 Selecting and editing vectors inside frames, vector layers in the clipboard
 codec, the native icon picker and verification against live Figma remain open.
 For the outstanding clipboard

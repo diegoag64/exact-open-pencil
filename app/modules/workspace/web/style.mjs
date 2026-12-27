@@ -1,5 +1,30 @@
 export const style = `
 * { box-sizing:border-box }
+.shell {position:relative}
+.room-controls {
+  position:absolute; inset-block-start:8px; inset-inline-end:8px; z-index:2;
+  display:flex; gap:4px; padding:4px; font-size:13px; background:var(--panel);
+  border:1px solid var(--border); border-radius:8px
+}
+.shell:not(.compact,.home,.tour,.collapsed) .room-controls {grid-area:1/2}
+.compact:not(.home,.tour,.drawer-full,.short) .room-controls {inset-block-start:54px}
+.room-share:not(:disabled) {background:var(--primary); color:var(--panel)}
+.room-panel {
+  position:fixed; inset:var(--room-panel-top,48px) clamp(8px,var(--room-panel-right,8px),max(8px,100vw - 20rem - 8px)) auto auto;
+  margin:0;
+  width:min(20rem,calc(100vw - 16px)); max-height:calc(100dvh - 64px); overflow:auto;
+  padding:12px; font-size:13px; color:var(--surface); background:var(--panel);
+  border:1px solid var(--border); border-radius:10px; box-shadow:0 8px 28px #0003
+}
+.room-panel h2 {font-size:1rem; margin:0 0 8px}
+.room-panel p {margin:6px 0}
+.room-panel p:empty {display:none}
+.room-panel label {display:block; margin:8px 0}
+.room-panel input {display:block; width:100%; margin-block-start:3px}
+.room-panel .room-error {color:var(--error)}
+.room-peers {list-style:none; padding:0; margin:6px 0}
+.room-peers li {display:flex; justify-content:space-between; align-items:center; gap:8px; margin:4px 0}
+.room-peers bdi {overflow-wrap:anywhere; min-width:0}
 .mode-tools {
   position:absolute; inset:auto 50% 16px auto; transform:translateX(50%); z-index:1;
   display:flex; flex-wrap:wrap; justify-content:center; gap:4px; width:max-content; max-width:calc(100% - 16px);
@@ -116,11 +141,12 @@ main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-
 section {position:relative;overflow:hidden;min-width:0;min-height:0;display:flex;flex-direction:column}
 .pair > section {min-width:160px;min-height:86px}
 section > canvas {flex:1;min-height:0}
+.canvas-spacing-editor {position:absolute;z-index:1;transform:translate(-50%,-100%);width:76px;margin:0;padding:5px 8px;border:1px solid var(--primary);border-radius:6px;background:var(--panel);color:var(--surface);font:inherit;font-variant-numeric:tabular-nums;direction:ltr;box-shadow:0 2px 6px #0002}
 .minimap {position:absolute;inset-inline-end:12px;bottom:12px;overflow:hidden;border-radius:8px;touch-action:none;cursor:pointer;background:var(--canvas);box-shadow:0 0 0 1px #0002,0 2px 6px #0001}
 .mirrored .minimap {left:20px;right:auto}
-.map-menu {position:fixed;inset:auto;margin:0;padding:4px;min-width:160px;max-width:90vw;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 24px #18244126}
-.map-menu button {width:100%;background:var(--panel);color:var(--surface);text-align:start}
-.map-menu button:is(:focus,:hover) {background:var(--selected)}
+:is(.map-menu,.vectorize-menu) {position:fixed;inset:auto;margin:0;padding:4px;min-width:160px;max-width:90vw;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 24px #18244126}
+:is(.map-menu,.vectorize-menu) button {width:100%;background:var(--panel);color:var(--surface);text-align:start}
+:is(.map-menu,.vectorize-menu) button:is(:focus,:hover) {background:var(--selected)}
 .minimap > div {position:absolute;left:0;top:0;border:2px solid var(--primary);background:color-mix(in srgb,var(--primary) 10%,transparent);border-radius:3px}
 canvas[data-guide-axis=x] {cursor:ew-resize}
 canvas[data-guide-axis=y] {cursor:ns-resize}
@@ -181,7 +207,11 @@ button:disabled {cursor:default;color:var(--muted)}
 .mirrored #workspace-find {direction:rtl}
 #workspace-find label {display:flex;align-items:center;gap:4px}
 #workspace-find input[type=checkbox] {width:auto;margin:0}
+.find-kind {inline-size:100%;text-overflow:ellipsis}
 .find-navigation {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:4px;text-align:center}
+.find-replace-controls {display:grid;gap:4px}
+.find-replace-controls[hidden] {display:none}
+.find-replace-actions {display:grid;grid-template-columns:1fr 1fr;gap:4px}
 .find-results {max-block-size:12em;overflow:auto;overscroll-behavior:contain}
 .find-results button {display:grid;width:100%;gap:2px;margin-bottom:2px;text-align:start}
 .find-results button[aria-current=true] {background:var(--selected)}
@@ -343,6 +373,9 @@ select {width:100%}
 a {display:inline-block;margin:10px 0;color:var(--primary)}
 [hidden] {display:none!important}
 .presentation-notes {white-space:pre-wrap;overflow-wrap:anywhere}
+.slide-notes-editor {display:grid;gap:6px;margin-block:8px}
+.slide-notes-editor label {display:grid;gap:4px}
+.slide-notes-editor textarea {box-sizing:border-box;width:100%;min-width:0;resize:vertical;font:inherit}
 .drawer,.mobile-history {display:none}
 
   .compact:not(.home,.tour,.drawer-full,.short) .mobile-history {

@@ -2,14 +2,22 @@ import AppKit
 import JavaScriptCore
 import ExactAppModules
 
+typealias VectorizeProvider = @MainActor (Data) async throws -> String
+
 final class WorkspaceModule: ExactModule {
+  @MainActor static var vectorizeProvider: VectorizeProvider?
+
   override class var views: [String: ExactNativeFactory] {
     [Drawing.tag: Drawing.factory { _, events in Drawing(events: events) }]
   }
 }
 
 private final class Drawing: LocalWorkspace_DrawingView {
-  private let board = Board()
+  private let board: Board = {
+    let board = Board()
+    board.vectorizeProvider = { WorkspaceModule.vectorizeProvider }
+    return board
+  }()
   private lazy var workspace = WorkspaceView(board: board)
   private lazy var rank: JSValue? = {
     let script = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle/palette.js")
@@ -119,6 +127,12 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.savePanel = .init(prompt: prompt, suffix: suffix, message: message)
     if let labels = module.forProperty("assetExportLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 7 {
       board.configureSVGExport(label: labels[0], warning: labels[6])
+    }
+    if let labels = module.forProperty("imageCropLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 8 {
+      board.configureImageCrop(labels)
+    }
+    if let labels = module.forProperty("imageReplacementLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 2 {
+      board.configureImageReplacement(label: labels[0], failure: labels[1])
     }
     board.operationLabels = operations
     board.documentErrors = module.forProperty("documentErrors")?.forProperty(code)?.toDictionary() as? [String: String] ?? [:]

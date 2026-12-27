@@ -16,7 +16,8 @@ import {
 import { createNamedMacOSPasteboard } from "../../engine/transfer-pasteboard.mjs";
 import {
   ICONIFY_ORIGIN, MAX_ICON_BYTES, MAX_STOCK_PHOTO_JSON_BYTES, assertScopedUrl, createPreviewSession,
-  fetchIconSet, fetchStockPhotoBytes, iconPreviewUrl, normalizeCropRect, searchIcons, searchStockPhotos,
+  fetchIconSet, fetchStockPhotoBytes, iconPreviewUrl, normalizeCropRect, reportStockPhotoUse, searchIcons,
+  searchStockPhotos,
 } from "../../engine/transfer-media.mjs";
 import { WorkspaceTransferController, bindWebWorkspace } from "../../engine/transfer-workspace.mjs";
 
@@ -1036,7 +1037,8 @@ const unsplashPhoto = {
   id: "waves", width: 2400, height: 1600, alt_description: "Waves",
   urls: { small: "https://images.unsplash.com/waves?w=400", regular: "https://images.unsplash.com/waves?w=1080" },
   user: { name: "Ada", links: { html: "https://unsplash.com/@ada?existing=1#bio" } },
-  links: { html: "https://unsplash.com/photos/waves" },
+  links: { html: "https://unsplash.com/photos/waves",
+    download_location: "https://api.unsplash.com/photos/waves/download?ixid=fixture" },
 };
 const pexelsPhoto = {
   id: 123, width: 900, height: 1200, alt: "Trees", photographer: "Lin",
@@ -1058,7 +1060,10 @@ test("stock photo search scopes provider credentials and normalizes both respons
       return Response.json(url.includes("/search/") ? { results: [unsplashPhoto, unsplashPhoto,
         { ...unsplashPhoto, id: "forbidden", urls: { ...unsplashPhoto.urls, small: "https://images.pexels.com/no" } },
         { ...unsplashPhoto, id: "wrong-profile", user: { name: "Ada", links: { html: "https://example.org/ada" } } },
-        { ...unsplashPhoto, id: "missing-profile", user: { name: "Ada" } }] }
+        { ...unsplashPhoto, id: "missing-profile", user: { name: "Ada" } },
+        { ...unsplashPhoto, id: "missing-report", links: { html: unsplashPhoto.links.html } },
+        { ...unsplashPhoto, id: "foreign-report",
+          links: { ...unsplashPhoto.links, download_location: "https://example.org/download" } }] }
         : []);
     }
     assert.deepEqual(options.headers, { Authorization: apiKey });
@@ -1068,6 +1073,7 @@ test("stock photo search scopes provider credentials and normalizes both respons
     id: "waves", provider: "unsplash", width: 2400, height: 1600, previewUrl: unsplashPhoto.urls.small,
     assetUrl: unsplashPhoto.urls.regular, linkUrl: unsplashPhoto.links.html, author: "Ada",
     authorUrl: "https://unsplash.com/@ada?existing=1&utm_source=openpencil&utm_medium=referral#bio", alt: "Waves",
+    reportUrl: unsplashPhoto.links.download_location,
   }]);
   assert.deepEqual(await searchStockPhotos({ provider: "pexels", apiKey, query: "tree", page: 2, perPage: 3, fetchImpl }), [{
     id: "123", provider: "pexels", width: 900, height: 1200, previewUrl: pexelsPhoto.src.medium,
@@ -1131,6 +1137,33 @@ test("stock photo downloads are scoped, bounded, cancellable, and never send cre
       error("PERMISSION_DENIED"));
     await assert.rejects(download({ fetchImpl, signal: AbortSignal.abort() }), error("CANCELLED"));
   }
+});
+
+test("Unsplash placement reports stay on the API with the key and nothing else reports", async () => {
+  const apiKey = "fixture-only";
+  const item = { provider: "unsplash", reportUrl: unsplashPhoto.links.download_location };
+  const requests = [];
+  const fetchImpl = (url, options) => {
+    requests.push(url);
+    assert.deepEqual(options.headers, { Authorization: "Client-ID " + apiKey, "Accept-Version": "v1" });
+    assert.equal(options.redirect, "manual");
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.referrerPolicy, "no-referrer");
+    assert.ok(options.signal);
+    return Response.json({ url: unsplashPhoto.urls.regular });
+  };
+  await reportStockPhotoUse({ item, apiKey, fetchImpl });
+  await reportStockPhotoUse({ item: { provider: "pexels" }, apiKey, fetchImpl });
+  assert.deepEqual(requests, [item.reportUrl]);
+  for (const reportUrl of ["https://example.org/download", "https://images.unsplash.com/waves", undefined])
+    await assert.rejects(reportStockPhotoUse({ item: { ...item, reportUrl }, apiKey, fetchImpl }));
+  for (const key of ["", "key\nother", undefined])
+    await assert.rejects(reportStockPhotoUse({ item, apiKey: key, fetchImpl }), error("MALFORMED_PAYLOAD"));
+  assert.equal(requests.length, 1, "A rejected report must not send the key");
+  await assert.rejects(reportStockPhotoUse({ item, apiKey,
+    fetchImpl: () => Response.redirect("https://example.org/download") }), error("PERMISSION_DENIED"));
+  await assert.rejects(reportStockPhotoUse({ item, apiKey,
+    fetchImpl: () => new Response(null, { status: 401 }) }), error("FETCH_FAILED"));
 });
 
 test("crop affects only the first image fill and undoes as one edit", () => {
