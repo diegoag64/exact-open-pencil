@@ -8,11 +8,25 @@ export function openDocument(doc, generateId = randomUUID) {
   let rows = [], revision = 0, sequence = 0, closed = false;
   const header = () => ({ doc, incarnation, revision, sequence });
   const refuse = reason => ({ ...header(), reason });
-  const exists = id => rows.some(row => row.id === id);
+  const find = id => rows.find(row => row.id === id);
+  const exists = id => !!find(id);
+  const children = (id, source = rows) => source.filter(row => row.parentId === id);
+  const ancestry = function* (row) {
+    while (row) {
+      yield row;
+      row = find(row.parentId);
+    }
+  };
+  const positions = row => [...ancestry(row)].reduce(({ x, y }, parent) =>
+    ({ x: x + parent.x, y: y + parent.y }), { x: 0, y: 0 });
+  const project = source => children(page, source).map(({ type, ...row }) => ({
+    ...row, ...(["FRAME", "SECTION"].includes(type) && !children(row.id, source).length && { emptyFrame: true }),
+  }));
   const clone = structuredClone;
 
   return {
     ready: () => closed ? refuse("closed") : { ...header(), pageIds: [page] },
+    children: id => clone(children(id)),
     attach(id, access = "edit") {
       if (closed || !id || views.has(id) || !["read", "move", "edit"].includes(access))
         throw Error("invalid attachment");
@@ -25,14 +39,15 @@ export function openDocument(doc, generateId = randomUUID) {
         access, selection: view.selection, camera: { x: 0, y: 0, zoom: 1 }, dirty: past.length > 0,
         undo: mayReverse(past.at(-1)) ? past.at(-1).label : null,
         redo: mayReverse(future.at(-1)) ? future.at(-1).label : null });
-      const snapshot = () => active() ? { ...metadata(), rows: clone(rows) } : refuse("detached");
+      const snapshot = () => active() ? { ...metadata(), rows: clone(project(rows)) } : refuse("detached");
       function execute(intent) {
-        const { kind, id: layer, x, y, width, height, name, ids, value } = intent ?? {};
+        const { kind, id: layer, x, y, width, height, name, ids, value, parentId, index, shape = "RECTANGLE" } = intent ?? {};
         if (access !== "edit" && kind !== "select" && (access !== "move" ||
             !["move", "batch", "undo", "redo"].includes(kind))) return refuse("forbidden");
         const moves = list => list.flatMap(item => item.kind === "batch" ? moves(item.items) : [item]);
         const edits = kind === "batch" ? moves(intent.items) : [intent];
-        if (["move", "batch", "delete", "opacity"].includes(kind) && !edits.every(item => exists(item.id)))
+        if (["move", "batch", "delete", "opacity", "resize", "duplicate", "reparent"].includes(kind) &&
+            !edits.every(item => exists(item.id)))
           return refuse("unknown-layer");
         if (kind === "select" && !ids.every(exists)) return refuse("unknown-layer");
         if ((kind === "undo" || kind === "redo") && access === "move" &&
@@ -40,6 +55,28 @@ export function openDocument(doc, generateId = randomUUID) {
         if ((kind === "undo" && !past.length) || (kind === "redo" && !future.length))
           return refuse("empty-history");
         if (kind === "opacity" && rows.find(row => row.id === layer).opacity === value) return metadata();
+        const node = find(layer), parent = find(parentId);
+        if (kind === "create" && ((parentId !== undefined && (shape !== "RECTANGLE" || parent?.type !== "FRAME" ||
+            [...ancestry(parent)].some(row => row.locked))) || (shape !== "RECTANGLE" && Math.max(width, height) > 4096)))
+          return refuse("invalid");
+        if (kind === "resize") {
+          if (node.parentId === page && node.locked) return refuse("locked");
+          if (node.parentId !== page || children(layer).length) return refuse("unknown-layer");
+          if (node.x === x && node.y === y && node.width === width && node.height === height) return metadata();
+        }
+        if (kind === "duplicate" && [...ancestry(node)].some(row => row.locked)) return refuse("locked");
+        let siblings, at;
+        if (kind === "reparent") {
+          if (parentId !== page && !parent) return refuse("unknown-layer");
+          if ([...ancestry(parent)].some(row => row.id === layer)) return refuse("cycle");
+          if ([...ancestry(node), ...ancestry(parent)].some(row => row.locked)) return refuse("locked");
+          if ([...ancestry(find(node.parentId)), ...ancestry(parent)].some(row => row.type !== "FRAME"))
+            return refuse("unknown-layer");
+          const ordered = children(parentId);
+          siblings = ordered.filter(row => row !== node);
+          at = Math.min(index ?? siblings.length, siblings.length);
+          if (node.parentId === parentId && ordered.indexOf(node) === at) return metadata();
+        }
         const before = rows, oldSelection = view.selection;
         let created, label;
         sequence++;
@@ -47,9 +84,9 @@ export function openDocument(doc, generateId = randomUUID) {
           case "select": view.selection = [...new Set(ids)]; break;
           case "create":
             created = generateId();
-            rows = [...rows, { id: created, parentId: page, name, x, y, width, height, opacity: 1 }];
+            rows = [...rows, { id: created, parentId: parentId ?? page, type: shape, name, x, y, width, height, opacity: 1 }];
             view.selection = [created];
-            label = "Create rectangle";
+            label = "Create " + shape.toLowerCase();
             break;
           case "move":
           case "batch":
@@ -57,8 +94,34 @@ export function openDocument(doc, generateId = randomUUID) {
               ? { ...row, x: item.x, y: item.y } : row);
             label = "Move layers";
             break;
+          case "resize":
+            rows = rows.map(row => row === node ? { ...row, x, y, width, height } : row);
+            label = "Resize";
+            break;
+          case "duplicate": {
+            const copies = [];
+            function copy(row, parent, position) {
+              const id = generateId();
+              copies.push({ ...row, ...position, id, parentId: parent });
+              for (const child of children(row.id)) copy(child, id);
+              return id;
+            }
+            created = copy(node, node.parentId, { x, y });
+            rows = [...rows, ...copies];
+            view.selection = [created];
+            label = "Duplicate";
+            break;
+          }
+          case "reparent": {
+            const world = positions(node), offset = positions(parent);
+            rows = rows.filter(row => row !== node);
+            const insert = siblings[at] ? rows.indexOf(siblings[at]) : rows.length;
+            rows.splice(insert, 0, { ...node, parentId, x: world.x - offset.x, y: world.y - offset.y });
+            label = "Reorder";
+            break;
+          }
           case "delete":
-            rows = rows.filter(row => row.id !== layer);
+            rows = rows.filter(row => ![...ancestry(row)].some(parent => parent.id === layer));
             label = "Delete";
             break;
           case "opacity":
@@ -86,12 +149,14 @@ export function openDocument(doc, generateId = randomUUID) {
             future.length = 0;
           }
           revision++;
+          const prior = new Map(project(before).map(row => [row.id, JSON.stringify(row)]));
+          const current = project(rows);
           for (const attached of views.values()) {
             attached.selection = attached.selection.filter(exists);
             attached.delta = {
-              page, changed: rows.filter(row => !before.includes(row)),
-              removed: before.filter(row => !exists(row.id)).map(row => row.id),
-              order: rows.map(row => row.id),
+              page, changed: current.filter(row => prior.get(row.id) !== JSON.stringify(row)),
+              removed: [...prior.keys()].filter(id => !current.some(row => row.id === id)),
+              order: current.map(row => row.id),
             };
           }
         }
