@@ -440,5 +440,11 @@ extension Board {
       step: "connector", editingBeforeEscape: nil, toolAfterDraw: connTool,
       selectionCountAfterEscape: nil, text: nil, box: nil,
       selectionCountAfterDraw: connSelCount, toolAfterV: connToolAfterV))
+    try await draw(center(postStickyClick))
+    try expect(state?.selected?.id == postStickyClick.id, "Expected sticky for link inspection")
+    linkField.stringValue = "https://example.org/"
+    editLink(linkField)
+    try await settle()
+    try expect(state?.textLink?.value == "https://example.org/", "Inspector lost generated label link")
   }
 }

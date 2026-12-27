@@ -580,7 +580,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case link(String)
     case typography(String, TypographyValue)
   }
-  private var inspectorEdits = [InspectorEdit]()
+  private var inspectorEdits = [(String, InspectorEdit)]()
   private var pendingPosition: CGPoint?
   private var pendingLink: String?
   private var invalidLinkDraft: String?
@@ -5864,12 +5864,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   // A Tab can submit both a position and a link before the first edit
   // returns. Keep their Undo order, then run the command that ended editing.
   private func queueInspector(_ edit: InspectorEdit, id: String) {
-    inspectorEdits.append(edit)
+    inspectorEdits.append((id, edit))
     guard !editingInspector else { return }
     editingInspector = true
     run { [self] in
-      while !closed, state?.selected?.id == id, !inspectorEdits.isEmpty {
-        switch inspectorEdits.removeFirst() {
+      while !closed, !inspectorEdits.isEmpty {
+        let (id, edit) = inspectorEdits.removeFirst()
+        switch edit {
+        case .link, .typography:
+          guard state?.textTarget == id else { continue }
+        case .position, .vectorRadius:
+          guard state?.selected?.id == id else { continue }
+        }
+        switch edit {
         case .vectorRadius(let index, let radius):
           try await submit(["kind": "vector", "op": "setVertexCornerRadius", "id": id,
                             "vertexIndex": index, "radius": radius])
