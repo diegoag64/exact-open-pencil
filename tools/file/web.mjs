@@ -24533,8 +24533,7 @@ async function paintEffectUndo(browser, engine) {
   }, { install: installEffectEditProbe });
 }
 
-async function paintFillUndo(browser, engine) {
-  const red = [255, 0, 0, 255], aurora = [0, 0, 255, 255], swirl = [0, 255, 0, 255];
+async function withShaderPaintFixture(browser, engine, fixture, check) {
   const install = () => {
     window.fillDraws = [];
     window.Worker = class extends Worker {
@@ -24571,7 +24570,12 @@ async function paintFillUndo(browser, engine) {
       }
     };
   };
-  await withPaintFixture(browser, engine, "fill-undo", async (canvas, tab) => {
+  await withPaintFixture(browser, engine, fixture, check, { install, disableGPU: true });
+}
+
+async function paintFillUndo(browser, engine) {
+  const red = [255, 0, 0, 255], aurora = [0, 0, 255, 255], swirl = [0, 255, 0, 255];
+  await withShaderPaintFixture(browser, engine, "fill-undo", async (canvas, tab) => {
     const worker = tab.workers()[0];
     const read = (former = null) => worker.evaluate(former => {
       const graph = self.viewportTestGraph();
@@ -24641,7 +24645,71 @@ async function paintFillUndo(browser, engine) {
       .map(type => ({ type, width: 240, height: 160, input: false })));
     console.log(engine, "paint.shader.fill-undo: restored exact solid fill and red pixels; invalid channel refused");
     console.log(engine, "paint.shader.preset-image: same key across Aurora, Swirl and Undo; blue/green/blue pixels");
-  }, { install, disableGPU: true });
+  });
+}
+
+async function paintStrokeWeight(browser, engine) {
+  await withShaderPaintFixture(browser, engine, "stroke-weight", async (canvas, tab) => {
+    const read = (former = null) => tab.workers()[0].evaluate(former => {
+      const graph = self.viewportTestGraph();
+      const [card] = graph.getChildren(graph.getPages()[0].id);
+      const [stroke] = card.strokes;
+      const shader = self.testShaderOfPaint(card, former ?? stroke);
+      return { id: card.id, fills: card.fills, stroke, preset: shader?.preset ?? null,
+        stored: !!shader && graph.images.has(shader.image) };
+    }, former);
+    const pixels = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [76, 79, 80, 83, 120].map(y => [...ctx.getImageData(e + 140 * a, f + y * a, 1, 1).data]);
+    });
+    const box = await canvas.boundingBox();
+    const card = await canvas.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + 80 * a, y: f + 80 * a, width: 120 * a, height: 80 * a };
+    });
+    const clip = { x: box.x + card.x - 12, y: box.y + card.y - 12,
+      width: card.width + 24, height: card.height + 24 };
+    const captureState = stage => tab.screenshot({ clip, path: `${capture}/${engine}-stroke-weight-${stage}.png` });
+    const ready = (revision, dirty) => tab.locator(
+      `[data-revision="${revision}"][data-dirty="${dirty}"][aria-busy="false"]`).waitFor();
+    const [black, blue, red] = [[0, 0, 0, 255], [0, 0, 255, 255], [255, 0, 0, 255]];
+    const undo = tab.getByTestId("undo");
+    const initial = await read();
+    assert.deepEqual([initial.stroke.type, initial.stroke.weight, initial.stroke.align, initial.preset],
+      ["SOLID", 3, "CENTER", null]);
+    const [outside, ...inside] = await pixels();
+    assert.deepEqual(inside, [black, black, red, red], engine + " original centered stroke pixels");
+    assert.notDeepEqual(outside, black);
+    assert.notDeepEqual(outside, blue);
+    assert(await undo.isDisabled());
+    await captureState("before");
+
+    const preset = { components: [{ type: "Aurora" }] };
+    await tab.evaluate(intent => window.testSetShaderPaint(intent),
+      { kind: "setShaderPaint", id: initial.id, list: "strokes", index: 0, preset });
+    await tab.waitForFunction(() => window.fillReply !== undefined);
+    assert.equal(await tab.evaluate(() => window.fillReply), null, engine + " stroke-weight edit");
+    await ready(1, true);
+    const draws = () => tab.evaluate(() => window.fillDraws);
+    const expected = [{ type: "Aurora", width: 240, height: 160, input: false }];
+    assert.deepEqual(await draws(), expected, engine + " stroke rasterizer requests");
+    const applied = await read();
+    assert(applied.stroke.imageHash, engine + " stroke image key");
+    assert.deepEqual([applied.stroke.type, applied.stroke.weight, applied.stroke.align, applied.preset, applied.stored],
+      ["IMAGE", 3, "CENTER", preset, true], engine + " stored shader stroke preserves weight and alignment");
+    assert.deepEqual(applied.fills, initial.fills);
+    assert.deepEqual(await pixels(), [outside, blue, blue, red, red], engine + " shader clipped to centered stroke");
+    await captureState("applied");
+
+    await undo.click();
+    await ready(2, false);
+    assert(await undo.isDisabled());
+    assert.deepEqual(await read(applied.stroke), initial, engine + " one Undo restores the solid stroke");
+    assert.deepEqual(await pixels(), [outside, ...inside], engine + " one Undo repaints the solid stroke");
+    assert.deepEqual(await draws(), expected, engine + " Undo makes no new shader requests");
+    await captureState("restored");
+    console.log(engine, "paint.shader.stroke-weight: centered weight 3, clipped stored frame and one-step Undo");
+  });
 }
 
 async function paintPresetRedraw(browser, engine) {
@@ -29174,6 +29242,58 @@ async function drawAdditionalShapes(browser, engine) {
     ["Star", layerStar.parentId, "STAR", 5, movedStar.x, movedStar.y, 80, 80]);
     assert.ok(Math.abs(reopenedStar.outline.starInnerRadius - ratio) < 1e-7, "FIG preserves the star ratio");
     console.log("Passed star authoring and FIG reopen", engine, browser.version());
+
+    const beforeParent = await snapshot(0);
+    await canvas.press("f");
+    await press([390, 90], [510, 190]);
+    await tab.mouse.up();
+    const parent = await snapshot(1);
+    assert.equal(parent.children, beforeParent.children + "," + parent.selection);
+    const parentRow = await row(parent.selection);
+    assert.deepEqual([parentRow.x, parentRow.y, parentRow.width, parentRow.height], [390, 90, 120, 100]);
+    const inside = [420, 120], outside = [540, 160];
+    await canvas.press("r");
+    await press(inside, outside);
+    assert.deepEqual(await snapshot(1), parent, "The nested draft leaves the graph alone");
+    await tab.mouse.up();
+    const nested = await snapshot(2);
+    const checkNested = async () => {
+      const frame = await row(parent.selection);
+      const child = frame.contents?.find(candidate => candidate.id === nested.selection);
+      assert.ok(child, "An inside press keeps the rectangle under the frame even after releasing outside");
+      assert.deepEqual([child.parentId, child.x, child.y, child.width, child.height],
+        [frame.id, 420, 120, 120, 40]);
+      assert.deepEqual([child.panel.x + child.panel.dx, child.panel.y + child.panel.dy], [30, 30]);
+    };
+    assert.equal(nested.undo, "Create rectangle");
+    await checkNested();
+    assert.equal(nested.children, parent.children);
+    await canvas.press("r");
+    await press(outside, inside);
+    await tab.mouse.up();
+    const outsideDraw = await snapshot(3);
+    const topLevel = await row(outsideDraw.selection);
+    assert.equal(outsideDraw.children, parent.children + "," + outsideDraw.selection);
+    assert.deepEqual([topLevel.parentId, topLevel.x, topLevel.y, topLevel.width, topLevel.height],
+      [parentRow.parentId, 420, 120, 120, 40]);
+    console.log("Nested rectangle negative control stayed on the page when the drag started outside", engine);
+    await action("undo");
+    assert.equal((await snapshot(4)).children, parent.children);
+    await action("save");
+    await board.and(tab.locator('[data-saved="4"][aria-busy="false"]')).waitFor();
+    const nestedDownload = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const nestedCopy = capture + "/" + engine + "-authoring-nested-rectangle.fig";
+    await (await nestedDownload).saveAs(nestedCopy);
+    await tab.locator('input[type="file"]').setInputFiles(nestedCopy);
+    assert.equal((await snapshot(0)).children, parent.children);
+    await checkNested();
+    await point(450, 140);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator(`[data-selection="${nested.selection}"][aria-busy="false"]`)).waitFor();
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-nested-rectangle.png" });
+    console.log("Passed nested rectangle authoring and FIG reopen", engine, browser.version());
   } finally {
     await profile.close();
   }
@@ -29187,6 +29307,7 @@ const effectUndoOnly = process.argv[6] === "--paint-effect-undo";
 const fillUndoOnly = process.argv[6] === "--paint-fill-undo";
 const presetRedrawOnly = process.argv[6] === "--paint-preset-redraw";
 const multiFillOnly = process.argv[6] === "--paint-multi-fill";
+const strokeWeightOnly = process.argv[6] === "--paint-stroke-weight";
 const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
 const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
@@ -29195,7 +29316,7 @@ const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const copyStaleOnly = process.argv[6] === "--paint-copy-stale";
 const viewportOnly = process.argv[6] === "--viewport";
 const helpOnly = process.argv[6] === "--help-menu";
-if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly || multiFillOnly || splitEffectsOnly ||
+if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly || multiFillOnly || strokeWeightOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
     authoringOnly || viewportOnly || helpOnly) {
   try {
@@ -29211,6 +29332,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (fillUndoOnly) await paintFillUndo(client, engine);
         else if (presetRedrawOnly) await paintPresetRedraw(client, engine);
         else if (multiFillOnly) await paintMultiFill(client, engine);
+        else if (strokeWeightOnly) await paintStrokeWeight(client, engine);
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
         else if (settleFrameOnly) await paintSettleFrame(client, engine);
@@ -29231,6 +29353,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
           fillUndoOnly ? "Passed paint fill-undo" :
           presetRedrawOnly ? "Passed paint preset-redraw" :
           multiFillOnly ? "Passed paint multi-fill" :
+          strokeWeightOnly ? "Passed paint stroke-weight" :
           splitEffectsOnly ? "Passed paint split-effects" :
           hiddenEffectsOnly ? "Passed paint hidden-effects" :
           settleFrameOnly ? "Passed paint settle-frame" :

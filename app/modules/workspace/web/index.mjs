@@ -467,6 +467,8 @@ const paddingPairs = new Map([
   ["paddingVertical", ["paddingTop", "paddingBottom"]],
 ]);
 
+const gridGapAxes = new Map([["gridColumnGap", "HORIZONTAL"], ["gridRowGap", "VERTICAL"]]);
+
 const flexPositions = ["MIN", "CENTER", "MAX"];
 
 function flexAlignmentValue(row, index) {
@@ -498,6 +500,19 @@ function layerRows(row) {
   // Selected frames in a closed section have no part of their own.
   const children = [...(row.parts ?? row.contents ?? []), ...(row.picked ?? [])];
   return [row, ...children.flatMap(layerRows)];
+}
+
+function rectangleDrawParent(frames, point) {
+  for (let i = (frames?.length ?? 0) - 1; i >= 0; i--) {
+    const frame = frames[i];
+    const transform = new DOMMatrix(frame.transform), toLocal = transform.inverse();
+    const { x, y } = toLocal.transformPoint(point);
+    const inside = x >= 0 && y >= 0 && x <= frame.width && y <= frame.height;
+    if (frame.clip && !inside) continue;
+    const child = rectangleDrawParent(frame.children, point);
+    if (child) return child;
+    if (inside && frame.id) return { id: frame.id, transform, toLocal };
+  }
 }
 
 // Page guides apply to the whole moving selection. Nested layers are
@@ -1115,6 +1130,9 @@ class Workspace {
             </div>
           </div>
           <div class="fields">
+            ${[...gridGapAxes.keys()].map(field => `<label data-layout-field="${field}" hidden>
+              <span></span><input type="number" step="any" min="0" disabled>
+            </label>`).join("")}
             <label data-layout-field="paddingHorizontal" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingVertical" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingTop" hidden><span></span><input type="number" step="any" min="0" disabled></label>
@@ -5637,7 +5655,8 @@ class Workspace {
       for (const [option, label] of modes.entries()) menu.options[option].textContent = label;
     }
     for (const { input, field } of this.layoutFields) {
-      input.previousElementSibling.textContent = field === "itemSpacing" ? gap[row?.layoutMode] ?? "" : padding[field];
+      const axis = field === "itemSpacing" ? row?.layoutMode : gridGapAxes.get(field);
+      input.previousElementSibling.textContent = gap[axis] ?? padding[field] ?? "";
     }
     this.paddingToggle.textContent = padding.individualPadding;
     this.flexAlignment.firstElementChild.setAttribute("aria-label", alignment);
@@ -5711,7 +5730,9 @@ class Workspace {
     this.paddingToggle.setAttribute("aria-pressed", String(this.individualPadding));
     for (const entry of this.layoutFields) {
       const current = layoutFieldValue(row, entry.field);
-      entry.group.hidden = current == null || (entry.field === "itemSpacing" ? automatic : paddingPairs.has(entry.field) !== paired);
+      entry.group.hidden = current == null ||
+        (entry.field === "itemSpacing" ? automatic :
+          entry.field.startsWith("padding") && paddingPairs.has(entry.field) !== paired);
       entry.input.disabled = (this.busy && !this.editing) || entry.group.hidden;
       if (entry.input.disabled || entry.draft?.tab !== this.active || entry.draft?.id !== row?.id) {
         const pending = this.pendingEdits.findLast(edit => edit.layout?.field === entry.field && edit.layout.id === row?.id);
@@ -6221,6 +6242,8 @@ class Workspace {
       const view = this.drag.pressView;
       ctx.save();
       ctx.setTransform(view.scale * ratio, 0, 0, view.scale * ratio, view.left * ratio, view.top * ratio);
+      const transform = shapeDraft?.parent?.transform;
+      if (transform) ctx.transform(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
       ctx.fillStyle = shapeDraft?.shape === "FRAME" || shapeDraft?.shape === "SECTION" ? "white" : selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
       ctx.strokeStyle = selectionColor;
       ctx.lineWidth = 1 / view.scale;
@@ -7265,12 +7288,14 @@ class Workspace {
           }
           return this.paintPane(pane, index);
         }
+        const point = { x: (e.offsetX - left) / scale, y: (e.offsetY - top) / scale };
+        const parent = tool === "RECTANGLE" ? rectangleDrawParent(this.state.drawFrames, point) : undefined;
+        const { x, y } = parent?.toLocal.transformPoint(point) ?? point;
         c.setPointerCapture(e.pointerId);
         this.drag = { canvas: c, pointer: e.pointerId, touch: e.pointerType === "touch",
           pressView: { left, top, scale },
           shapeDraft: { tab: this.active, worker: this.worker, page, visit, revision, shape: this.drawTool,
-            snapToPixels: !this.pixelSnapOff,
-            x: (e.offsetX - left) / scale, y: (e.offsetY - top) / scale } };
+            snapToPixels: !this.pixelSnapOff, parent, x, y } };
         return;
       }
       if (this.tabs.get(this.active)?.selectedGuide) {
@@ -7414,7 +7439,9 @@ class Workspace {
     const shapeBounds = ({ offsetX, offsetY, shiftKey }, { shapeDraft, pressView: { left, top, scale } }) => {
       const snap = shapeDraft.snapToPixels ? Math.round : value => value;
       const x = snap(shapeDraft.x), y = snap(shapeDraft.y);
-      let dx = snap((offsetX - left) / scale) - x, dy = snap((offsetY - top) / scale) - y;
+      const point = { x: (offsetX - left) / scale, y: (offsetY - top) / scale };
+      const end = shapeDraft.parent?.toLocal.transformPoint(point) ?? point;
+      let dx = snap(end.x) - x, dy = snap(end.y) - y;
       if (shapeDraft.shape === "LINE") {
         const angle = Math.atan2(dy, dx) * 180 / Math.PI;
         return { x, y, width: Math.hypot(dx, dy), height: 0,
@@ -7596,6 +7623,7 @@ class Workspace {
             !(shape === "LINE" ? box.width > 0 : box.width >= 1 && box.height >= 1)) return;
         return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", POLYGON: "Polygon",
           RECTANGLE: "Rectangle", SECTION: "Section", STAR: "Star" }[shape],
+          ...(shapeDraft.parent && { parentId: shapeDraft.parent.id }),
           ...box });
       }
       if (this.drag.tick) {
