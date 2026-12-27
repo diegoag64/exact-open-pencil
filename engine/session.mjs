@@ -526,6 +526,14 @@ export function openDocument(doc, generateId) {
   return bindDocument(doc, new SceneGraph(generateId));
 }
 
+export function insertLine(editor, page, { name, x, y, width, rotation }, id) {
+  return editor.recordEdit({ label: "Create line", selection: "keep" }, () =>
+    editor.graph.createNode("LINE", page, {
+      name, x, y, width, height: 0, rotation, fills: [],
+      strokes: [{ type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 }, opacity: 1, visible: true, weight: 1, align: "CENTER" }],
+    }, id).id);
+}
+
 // Adopt the reader's graph directly so the writer retains its original archive.
 export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
   if (!key(doc)) throw new TypeError("document id");
@@ -651,6 +659,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "addPageGuide":
         return (intent.axis === "x" || intent.axis === "y") && finite(intent.position) ? null : "invalid";
       case "create":
+        if (intent.shape === "LINE") {
+          return key(name) && finite(x, y, width, intent.rotation) && width > 0 && width <= 4096 &&
+            height === 0 && Math.abs(intent.rotation) <= 180 ? null : "invalid";
+        }
         return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
           (intent.shape !== "ELLIPSE" || (width <= 4096 && height <= 4096))
@@ -852,6 +864,27 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       return emptied.style;
   }
 
+  function updateRevision(view, previous, oldest) {
+    if (oldest && history.stacks.undo.length > 1 && !history.stacks.undo.includes(oldest))
+      floor = oldest.id;
+    revision++;
+    const old = new Map(previous.map(r => [r.id, r]));
+    const current = rows(view.page);
+    const changed = current.filter(r => {
+      const prior = old.get(r.id);
+      old.delete(r.id);
+      return !prior || Object.keys(r).length !== Object.keys(prior).length ||
+        Object.keys(r).some(k => k === "guides"
+          ? JSON.stringify(r.guides) !== JSON.stringify(prior.guides)
+          : r[k] !== prior[k]);
+    });
+    delta = { page: view.page, changed, removed: [...old.keys()], order: current.map(r => r.id) };
+    for (const other of views.values()) {
+      other.selection = other.selection.filter(id => selectable(other.page, id));
+      other.draft = null;
+    }
+  }
+
   function execute(view, intent, textBudget) {
     const { kind, id, x, y } = intent ?? {};
     if (!local.has(kind) && !edits.has(kind)) return refuse("invalid");
@@ -971,7 +1004,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "create":
         created = insertShape
           ? insertShape(editor, page, intent)
-          : editor.createShape(intent.shape ?? "RECTANGLE", x, y, intent.width, intent.height, page, intent.name);
+          : intent.shape === "LINE"
+            ? insertLine(editor, page, intent)
+            : editor.createShape(intent.shape ?? "RECTANGLE", x, y, intent.width, intent.height, page, intent.name);
         editor.select([created]);
         break;
       case "delete":
@@ -1084,31 +1119,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         moveOwners.set(history.peekUndo(), view.token);
       }
       if (variableEdits.has(kind)) variableEntries.add(history.peekUndo());
-      if (
-        kind !== "undo" &&
-        kind !== "redo" &&
-        oldest &&
-        history.stacks.undo.length > 1 &&
-        oldest !== history.stacks.undo[0]
-      )
-        floor = oldest.id;
-      revision++;
       emptied = removed;
-      const old = new Map(previous.map((r) => [r.id, r]));
-      const current = rows(page);
-      const changed = current.filter((r) => {
-        const prior = old.get(r.id);
-        old.delete(r.id);
-        return !prior || Object.keys(r).length !== Object.keys(prior).length ||
-          Object.keys(r).some(k => k === "guides"
-            ? JSON.stringify(r.guides) !== JSON.stringify(prior.guides)
-            : r[k] !== prior[k]);
-      });
-      delta = { page, changed, removed: [...old.keys()], order: current.map((r) => r.id) };
-      for (const other of views.values()) {
-        other.selection = other.selection.filter(id => selectable(other.page, id));
-        other.draft = null;
-      }
+      updateRevision(view, previous, kind === "undo" || kind === "redo" ? null : oldest);
     }
     const creation = kind === "variableCollectionAdd"
       ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId } : { created };
@@ -1175,6 +1187,22 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     return {
       request,
       apply: message => apply(view, message),
+      recordTransfer({ revision: expected, page, visit }, label, edit) {
+        if (!active() || access !== "edit" || saving || expected !== revision ||
+            page !== view.page || visit !== view.visit) throw Error("Transfer target changed");
+        const before = cursor(), oldest = history.stacks.undo[0], previous = rows(page);
+        editor.state.currentPageId = page;
+        editor.select(view.selection);
+        graph.withBufferedEvents(() => editor.recordEdit({ label, selection: "restore" }, () => {
+          editor.select(edit());
+        }));
+        if (cursor() === before) return null;
+        view.selection = [...editor.state.selectedIds];
+        sequence++;
+        emptied = picker = typing = null;
+        updateRevision(view, previous, oldest);
+        return cursor();
+      },
       previewStyle(id, textSession) {
         if (!active() || !key(textSession)) return;
         return structuredClone(insertionStyle(view, { kind: "replaceText", id, textSession }));

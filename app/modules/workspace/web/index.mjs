@@ -15,6 +15,8 @@ import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
+import { documentDrafts } from "./drafts.mjs";
+import { bindWebWorkspace, captureWebTransfer, writeWebSelection } from "./transfer.mjs";
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -609,6 +611,13 @@ function drawLetterPath(ctx, { box, points, closed, start }, scale) {
   ctx.strokeRect(start.x - arm / 2, start.y - arm / 2, arm, arm);
 }
 
+function strokeLine(ctx, x, y, endX, endY) {
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(endX, endY);
+  ctx.stroke();
+}
+
 function drawSelectionOutlines(ctx, outlines, scale, single) {
   if (!outlines.length) return;
   ctx.save();
@@ -620,6 +629,7 @@ function drawSelectionOutlines(ctx, outlines, scale, single) {
     ctx.translate(x, y);
     if (row.axes) ctx.transform(...row.axes);
     if (single && row.letterPath) drawLetterPath(ctx, row.letterPath, scale);
+    else if (row.outline?.type === "LINE") strokeLine(ctx, 0, 0, row.width, 0);
     else ctx.strokeRect(0, 0, row.width, row.height);
     ctx.restore();
   }
@@ -908,6 +918,9 @@ class Workspace {
     this.initialLanguage = html.getAttribute("lang");
     this.initialDirection = html.getAttribute("dir");
     this.tabs = new Map();
+    this.drafts = documentDrafts({
+      onError: error => { if (!this.closed) this.notice(new DocumentFailure("write", error), true); },
+    });
     this.active = "";
     this.untitled = 0;
     this.recent = [];
@@ -2082,13 +2095,34 @@ class Workspace {
     this.drops = [];
     const hasFiles = event => event.dataTransfer?.types.includes("Files");
     const modal = () => document.querySelector("dialog[open]");
+    this.transferBinding = bindWebWorkspace({
+      target: window,
+      getActiveState: (event, action) => {
+        const tab = this.tabs.get(this.active);
+        if (!tab?.worker || tab.state.tour || this.closed || this.busy || this.textSelection?.changed || modal()) return;
+        const canvas = this.activeCanvas();
+        const file = action === "drop" || action === "dragover";
+        if (file ? !event.composedPath().includes(canvas) : root.activeElement !== canvas) return;
+        let point;
+        if (action === "drop") {
+          const pane = this.panes[this.state.activePane ?? 0];
+          const rect = canvas.getBoundingClientRect();
+          point = { x: (event.clientX - rect.left - pane.left) / pane.scale,
+            y: (event.clientY - rect.top - pane.top) / pane.scale };
+        }
+        return { doc: tab, selectionIds: this.state.selection, point };
+      },
+      controller: Object.fromEntries(["copy", "cut", "paste", "drop"].map(action =>
+        [action, options => this.canvasTransfer(action, options)])),
+      onError: error => { if (!this.closed) this.notice(error.message, true); },
+    });
     this.dragFiles = event => {
-      if (!hasFiles(event)) return;
+      if (event.defaultPrevented || !hasFiles(event)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = modal() ? "none" : "copy";
     };
     this.dropFiles = event => {
-      if (!hasFiles(event)) return;
+      if (event.defaultPrevented || !hasFiles(event)) return;
       event.preventDefault();
       if (modal()) return;
       this.drops.push(...event.dataTransfer.files);
@@ -2182,6 +2216,8 @@ class Workspace {
       if (working || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
         event.preventDefault();
         event.returnValue = true;
+        // Bring drafts up to date in case the person leaves anyway.
+        for (const tab of this.tabs.values()) void tab.draft?.flush().catch(() => {});
       }
     };
     window.addEventListener("beforeunload", this.beforeUnload);
@@ -2261,6 +2297,8 @@ class Workspace {
       this.early = null;
       let done = false;
       try { done = localStorage.getItem(welcomeKey) === "done"; } catch {}
+      // The demo address opens the tour alone; drafts wait for the app itself.
+      if (!demo) this.recoverDrafts().catch(error => { if (!this.closed) this.notice(new DocumentFailure("read", error), true); });
       if (!done) this.events.emit("welcome", demo ? "demo" : "home");
       if (demo) this.command("tour");
       else if (done && document.activeElement === document.body) this.focusHome();
@@ -3423,6 +3461,41 @@ class Workspace {
       throw failure;
     });
   }
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point }) {
+    const input = captureWebTransfer(clipboardData ?? dataTransfer);
+    const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
+    const contents = channel && Promise.withResolvers();
+    if (channel) {
+      try {
+        const written = writeWebSelection(contents.promise);
+        channel.port1.onmessage = async ({ data }) => {
+          contents.resolve(data);
+          let ok = false;
+          try {
+            await written;
+            ok = !tab.worker.transferAbort.signal.aborted;
+          } catch { /* The worker must not cut without a confirmed write. */ }
+          channel.port1.postMessage(ok);
+        };
+        written.catch(() => {});
+      } catch (error) {
+        channel.port1.close();
+        channel.port2.close();
+        throw error;
+      }
+    }
+    return this.run(async () => {
+      this.transferring = tab;
+      await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
+        revision: this.state.revision, pane: this.state.activePane });
+    }).finally(() => {
+      this.transferring = null;
+      if (!channel) return;
+      contents.reject(Error("No clipboard data"));
+      channel.port1.close();
+      channel.port2.close();
+    });
+  }
   stepZoom(index, out) {
     const { scale } = this.panes[index];
     // Automatic fit can be smaller than the manual zoom floor.
@@ -3876,6 +3949,11 @@ class Workspace {
       this.afterEdit ??= [name, args];
       return;
     }
+    if (this.busy && this.transferring && !this.closed) {
+      if (name === "closeTab") return this.closeTab(this.active, args.fromMenu, args.middle);
+      if (name === "resolveClose" && args.choice !== "save") return this.resolveClose(args.choice);
+      if (name === "resolveClose") this.afterEdit ??= [name, args];
+    }
     if (this.busy || this.drag || this.resizing || this.closed) return;
     if (name === "contextSelect") {
       this.activeCanvas().focus();
@@ -4167,12 +4245,17 @@ class Workspace {
   }
   sendRequest(worker, message) {
     // A save shows no new pictures, so fonts that arrived since the last request wait.
-    if (!["save", "ack"].includes(message.op))
+    if (!["save", "ack", "snapshot"].includes(message.op))
       Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
     const pageSwitch = message.op === "previousPage" || message.op === "nextPage";
+    const signal = message.op === "transfer" ? worker.transferAbort.signal : null;
+    let cancel;
     const reply = new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
+      cancel = () => reject(signal.reason);
+      signal?.addEventListener("abort", cancel, { once: true });
       worker.onmessage = ({ data, ports }) => {
         if (data.progress) {
           if (pageSwitch && data.progress.phase === "drawing-shaders") this.host.dataset.phase = data.progress.phase;
@@ -4192,10 +4275,11 @@ class Workspace {
       };
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || message.op === "open" ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
-      else worker.postMessage(message);
+      else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
+    if (signal) return reply.finally(() => signal.removeEventListener("abort", cancel));
     return pageSwitch ? reply.finally(() => { delete this.host.dataset.phase; }) : reply;
   }
   async open(file, sourceKey, tour = false) {
@@ -4210,6 +4294,7 @@ class Workspace {
       next = this.loading = new Worker(new URL("engine/worker.js", document.baseURI), {
         type: "module",
       });
+      next.transferAbort = new AbortController();
       const filename = tour ? "Demo.fig" : file ? file.name : (++this.untitled === 1 ? "Untitled.fig" : "Untitled " + this.untitled + ".fig");
       const state = await this.ask(next, tour ? { op: "tour" } : file ? {
         op: "open",
@@ -4289,6 +4374,43 @@ class Workspace {
     this.redrawFonts();
     if (focusTab) this.events.emit("tabFocus", id);
   }
+  async recoverDrafts() {
+    for (const { id, name, bytes } of await this.drafts.recover()) {
+      if (this.closed) return;
+      const worker = new Worker(new URL("engine/worker.js", document.baseURI), { type: "module" });
+      worker.transferAbort = new AbortController();
+      try {
+        const state = await this.ask(worker, { op: "open", name, data: bytes.buffer, recovered: true });
+        const images = await this.decode(state);
+        // Like a person's tab switch, this waits for the work on the active document.
+        while (!this.closed && (this.busy || this.drag || this.resizing))
+          await new Promise(resolve => setTimeout(resolve, 100));
+        if (this.closed) {
+          for (const { bitmap } of images.values()) bitmap.close();
+          return worker.terminate();
+        }
+        const untitled = name.match(/^Untitled(?: (\d+))?\.fig$/);
+        if (untitled) this.untitled = Math.max(this.untitled, Number(untitled[1] ?? 1));
+        this.tabs.set(id, { worker, filename: name, images, state });
+        this.activate(id);
+        this.trackDraft(id);
+      } catch (error) {
+        // Keep an unreadable draft for a later build.
+        worker.terminate();
+        this.drafts.release(id);
+        if (!this.closed) this.notice(new DocumentFailure("open", error), true);
+      }
+    }
+  }
+  trackDraft(id) {
+    const tab = this.tabs.get(id);
+    if (tab.state.tour) return;
+    tab.draft ??= this.drafts.track(id, {
+      state: () => ({ name: tab.filename, revision: tab.state.revision, dirty: tab.state.dirty }),
+      snapshot: async () => (await this.ask(tab.worker, { op: "snapshot" })).data,
+    });
+    tab.draft.changed();
+  }
   closeTab(id, fromMenu = false, middle = false) {
     const tab = this.tabs.get(id);
     if (!tab) return;
@@ -4323,7 +4445,9 @@ class Workspace {
   removeTab(id, middle = false) {
     const keys = [...this.tabs.keys()];
     const index = keys.indexOf(id);
-    this.release(this.tabs.get(id));
+    const tab = this.tabs.get(id);
+    tab.draft?.discard().catch(error => this.notice(new DocumentFailure("write", error), true));
+    this.release(tab);
     this.previews.removed(id);
     this.tabs.delete(id);
     // A middle click leaves focus where it was. Fall back if that control is going away.
@@ -4442,7 +4566,11 @@ class Workspace {
     };
     if (tab.missingImages) message.missingImages = tab.missingImages;
     if (intent?.kind === "formatText" && intent.layer) this.activeFormat = intent;
-    const state = await this.ask(this.worker, message);
+    const reply = await this.ask(this.worker, message);
+    if (request?.op === "transfer" && this.tabs.get(this.active) !== tab) return;
+    if (request?.op === "transfer" && reply.deferredDocuments?.length) this.drops.push(...reply.deferredDocuments);
+    const state = request?.op === "transfer" ? reply.state : reply;
+    if (!state) return;
     const preview = this.styleCommitPreview?.intent === intent ? this.styleCommitPreview : null;
     delete tab.missingImages;
     let images, decodeError;
@@ -4456,7 +4584,7 @@ class Workspace {
       images = new Map();
       decodeError = error;
     }
-    if (this.closed) {
+    if (this.closed || (request?.op === "transfer" && this.tabs.get(this.active) !== tab)) {
       for (const { bitmap } of images.values()) bitmap.close();
       return;
     }
@@ -4522,6 +4650,7 @@ class Workspace {
         const ack = await this.ask(tab.worker, { op: "ack", revision, written: key !== undefined });
         if (!background) this.update(ack);
         else tab.state = ack;
+        this.trackDraft(id);
       }
     }
     if (this.closed) return;
@@ -4633,6 +4762,7 @@ class Workspace {
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
+    this.trackDraft(this.active);
     this.previews.updated(this.active);
     this.hover = null;
     if (this.state?.page !== state.page || this.state?.revision !== state.revision ||
@@ -5450,6 +5580,8 @@ class Workspace {
         ctx.beginPath();
         ctx.ellipse(width / 2, height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
         ctx.stroke();
+      } else if (outline?.type === "LINE") {
+        strokeLine(ctx, 0, 0, width, 0);
       } else if (radii?.some(Boolean)) {
         if (outline.cornerSmoothing > 0) ctx.stroke(smoothOutline(outline));
         else {
@@ -5474,7 +5606,7 @@ class Workspace {
     }
     const shapeDraft = this.drag?.shapeDraft;
     const marquee = this.drag?.canvas === canvas && (shapeDraft?.box ?? this.drag.marquee);
-    if (marquee && marquee.width > 0 && marquee.height > 0) {
+    if (marquee && marquee.width > 0 && (shapeDraft?.shape === "LINE" || marquee.height > 0)) {
       const { x, y, width, height } = marquee;
       // A pending zoom can put the marquee in a newer camera than the
       // artwork. Draw it in the press transform until the reply catches up.
@@ -5484,7 +5616,10 @@ class Workspace {
       ctx.fillStyle = selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
       ctx.strokeStyle = selectionColor;
       ctx.lineWidth = 1 / view.scale;
-      if (shapeDraft?.shape === "ELLIPSE") {
+      if (shapeDraft?.shape === "LINE") {
+        const angle = marquee.rotation * Math.PI / 180;
+        strokeLine(ctx, x, y, x + width * Math.cos(angle), y + width * Math.sin(angle));
+      } else if (shapeDraft?.shape === "ELLIPSE") {
         ctx.beginPath();
         ctx.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
         ctx.fill();
@@ -6617,6 +6752,11 @@ class Workspace {
       const snap = shapeDraft.snapToPixels ? Math.round : value => value;
       const x = snap(shapeDraft.x), y = snap(shapeDraft.y);
       let dx = snap((offsetX - left) / scale) - x, dy = snap((offsetY - top) / scale) - y;
+      if (shapeDraft.shape === "LINE") {
+        const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+        return { x, y, width: Math.hypot(dx, dy), height: 0,
+          rotation: shiftKey ? Math.round(angle / 45) * 45 : angle };
+      }
       if (shiftKey) {
         const size = Math.max(Math.abs(dx), Math.abs(dy));
         dx = Math.sign(dx) * size;
@@ -6744,15 +6884,16 @@ class Workspace {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       if (this.drag.shapeDraft) {
         const { shapeDraft, pressView } = this.drag;
+        const { shape } = shapeDraft;
         const box = shapeBounds(e, this.drag);
         this.cancelMove();
         if (this.busy || this.active !== shapeDraft.tab || this.worker !== shapeDraft.worker ||
             index !== (this.state.activePane ?? 0) || this.state.page !== shapeDraft.page ||
             this.state.visit !== shapeDraft.visit || this.state.revision !== shapeDraft.revision ||
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
-            !(box.width >= 1 && box.height >= 1)) return;
-        const { shape } = shapeDraft;
-        return this.apply({ kind: "create", shape, name: shape === "ELLIPSE" ? "Ellipse" : "Rectangle", ...box });
+            !(shape === "LINE" ? box.width > 0 : box.width >= 1 && box.height >= 1)) return;
+        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", LINE: "Line", RECTANGLE: "Rectangle" }[shape],
+          ...box });
       }
       if (this.drag.tick) {
         c.onpointermove(e);
@@ -6925,12 +7066,13 @@ class Workspace {
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
-      if (!mod && !e.shiftKey && (letter === "r" || letter === "o") && !this.textSelection &&
+      const shape = { r: "RECTANGLE", o: "ELLIPSE", l: "LINE" }[letter];
+      if (!mod && !e.shiftKey && shape && !this.textSelection &&
           index === (this.state.activePane ?? 0)) {
         e.preventDefault();
         if (!e.repeat && !this.drag && !this.busy) {
           this.clearHover();
-          this.drawTool = letter === "o" ? "ELLIPSE" : "RECTANGLE";
+          this.drawTool = shape;
         }
         return;
       }
@@ -7069,6 +7211,7 @@ class Workspace {
   }
   release(tab) {
     if (tab.picker) return;
+    tab.worker.transferAbort.abort();
     tab.worker.terminate();
     for (const { bitmap } of tab.images.values()) bitmap.close();
     tab.images.clear();
@@ -7101,6 +7244,7 @@ class Workspace {
     document.removeEventListener("contextmenu", this.retargetRecent, true);
     document.removeEventListener("pointerup", this.recentRelease, true);
     window.removeEventListener("storage", this.refreshShelf);
+    this.transferBinding.dispose();
     window.removeEventListener("dragover", this.dragFiles);
     window.removeEventListener("drop", this.dropFiles);
     window.removeEventListener("beforeunload", this.beforeUnload);
@@ -7111,6 +7255,7 @@ class Workspace {
     this.sidebarObserver.disconnect();
     this.observer.disconnect();
     for (const tab of this.tabs.values()) this.release(tab);
+    this.drafts.dispose();
     this.tabs.clear();
     this.loading?.terminate();
     if (this.url) URL.revokeObjectURL(this.url);

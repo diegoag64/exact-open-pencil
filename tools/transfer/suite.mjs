@@ -10,7 +10,8 @@ import {
   shouldBypassCanvasTransfer, validateSafeSvg,
 } from "../../engine/transfer.mjs";
 import {
-  BrowserTransferProvider, MacOSTransferProvider, decodeTransferDocument, encodeTransferDocument,
+  BrowserTransferProvider, MacOSTransferProvider, captureWebTransfer, restoreWebTransfer,
+  decodeTransferDocument, encodeTransferDocument,
 } from "../../engine/transfer-providers.mjs";
 import { createNamedMacOSPasteboard } from "../../engine/transfer-pasteboard.mjs";
 import { WorkspaceTransferController, bindWebWorkspace } from "../../engine/transfer-workspace.mjs";
@@ -330,6 +331,20 @@ const clipboardItem = representations => ({
 const eventTransfer = (strings = {}, files = []) => ({
   types: [...Object.keys(strings), ...(files.length ? ["Files"] : [])],
   files, getData: type => strings[type],
+});
+
+test("the web worker receives a synchronous snapshot of paste and dropped files", async () => {
+  const files = [new File([png], "pixel.png", { type: pngType }), new File([], "dropped.fig")];
+  const strings = { [textType]: "before", "text/uri-list": "ignored" };
+  const input = captureWebTransfer(eventTransfer(strings, files));
+  strings[textType] = "after";
+  const restored = restoreWebTransfer(input);
+  assert.deepEqual(restored.types, [textType]);
+  assert.equal(restored.getData(textType), "before");
+  assert.deepEqual(restored.files, files);
+  assert.equal(captureWebTransfer(undefined), undefined);
+  const empty = new BrowserTransferProvider({ clipboardData: restoreWebTransfer(captureWebTransfer(eventTransfer())) });
+  assert.deepEqual(await empty.readFlavors(), []);
 });
 
 async function sourceSelection() {
@@ -744,13 +759,17 @@ test("workspace drop defers .fig/.pen, deduplicates media and refuses unsafe bat
     new File([png], "one.png", { type: pngType }), new File([png], "two.png", { type: pngType }),
     new File(["one"], "board.FIG"), new File(["two"], "board.pen"),
   ]);
-  const dropped = await controller.drop({ ...options, dataTransfer: dt });
+  const point = { x: -35, y: 125 };
+  const dropped = await controller.drop({ ...options, dataTransfer: dt, point });
   assert.deepEqual(dropped.deferredDocuments.map(file => file.name), ["board.FIG", "board.pen"]);
   assert.deepEqual(dropped.inserted.map(node => node.name), ["one.png"]);
+  assert.deepEqual(dropped.inserted.map(({ x, y }) => ({ x, y })), [point]);
   assert.equal(dropped.deduplicatedAssets, 1);
   assert.equal(dropped.undoGroupId, "undo:1");
   doc.undo();
   const before = doc.snapshot();
+  await assert.rejects(controller.drop({ ...options, files: [file("valid")], point: { x: NaN, y: 0 } }),
+    error("MALFORMED_PAYLOAD"));
   const onlyDocs = await controller.drop({ ...options, files: dropped.deferredDocuments });
   assert.equal(onlyDocs.undoGroupId, null);
   assert.deepEqual(onlyDocs.inserted, []);
@@ -846,15 +865,19 @@ if (process.platform === "darwin") {
     const provider = new MacOSTransferProvider({ pasteboard });
     const { figmaHtml } = await sourceSelection();
     const plainText = "Instance with photo 日本語";
-    const types = ["public.html", "public.png", "public.utf8-plain-text"];
+    const types = ["public.html", "public.png", "public.utf8-plain-text", "public.svg-image"];
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="20" height="10"/></svg>';
     const folder = await mkdtemp(".transfer-files-");
     try {
-      await pasteboard.write({ [types[0]]: bytes(figmaHtml), [types[1]]: png, [types[2]]: bytes(plainText) });
+      await pasteboard.write({
+        [types[0]]: bytes(figmaHtml), [types[1]]: png, [types[2]]: bytes(plainText), [types[3]]: bytes(svg),
+      });
       const stored = await pasteboard.readTypes();
       assert.ok(types.every(type => stored.types.includes(type)));
       const offers = await provider.readFlavors();
       assert.deepEqual((await provider.readFlavor("image", { offers })).bytes, png);
       assert.equal(await provider.readFlavor("text", { offers }), plainText);
+      assert.equal(await provider.readFlavor("svg", { offers }), svg);
       const digest = await verifyDocumentPaste(provider);
       await provider.writeTransfer({ plainText });
       await assert.rejects(provider.readFlavor("image", { offers }), error("PASTEBOARD_CHANGED"));
@@ -868,7 +891,7 @@ if (process.platform === "darwin") {
       await pasteboard.write({ "public.png": png });
       const bounded = new MacOSTransferProvider({ pasteboard, maxBytes: 1 });
       await refused(new TransferSession({ provider: bounded }), document(), "PAYLOAD_TOO_LARGE");
-      console.log("NSPasteboard proof: HTML + PNG + text; nested coordinates 12,30 / 5,8 / 2,3; SHA-256 " +
+      console.log("NSPasteboard proof: HTML + PNG + text + SVG; nested coordinates 12,30 / 5,8 / 2,3; SHA-256 " +
         digest + "; one-step undo; text fallback; file URL");
     } finally {
       await rm(folder, { recursive: true });

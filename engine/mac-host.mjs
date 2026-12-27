@@ -7,6 +7,8 @@ import { dispatch, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs
 import { fontFallbackEntry, fontManager } from "@open-pencil/core/text";
 import { allowOnlineFonts, downloadThroughHost } from "./online-fonts.mjs";
 import { forgetInstalledFonts, loadInstalledFont } from "./installed-fonts.mjs";
+import { MacOSTransferProvider } from "./transfer-providers.mjs";
+import { decodeBase64, DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";
 
 // The private WebKit engine has no worker URL. Run Core’s compressor in this context.
 setFigCanvasCompressor(buildFigCanvas);
@@ -83,13 +85,36 @@ function useFontCache(version) {
 // A number field can submit while its draft is still rendering. The
 // document and headless renderer must finish one operation at a time.
 let pending = Promise.resolve();
+const transfers = new Map();
+window.cancelTransfer = id => transfers.get(id)?.abort();
 window.exchange = message => {
-  const reply = pending.then(() => exchange(message));
+  const id = message.op === "transfer" ? message.transferId : null;
+  const controller = id == null ? null : new AbortController();
+  if (controller) transfers.set(id, controller);
+  const reply = pending.then(() => exchange(message, controller?.signal));
   pending = reply.then(() => {}, () => {});
-  return reply;
+  return id == null ? reply : reply.finally(() => transfers.delete(id));
 };
 
-async function exchange(message) {
+function bindPasteboard(message, signal) {
+  const { transferId: id, entries = {}, files = [] } = message;
+  const decodedFiles = files.map(({ data, ...file }) => ({
+    ...file, ...(data !== undefined && { bytes: decodeBase64(data, DEFAULT_MAX_PAYLOAD_BYTES) }),
+  }));
+  const provider = new MacOSTransferProvider({ pasteboard: {
+    readTypes: () => ({ types: [...Object.keys(entries), ...(files.length ? ["public.file-url"] : [])] }),
+    read: (type, { maxBytes }) => decodeBase64(entries[type], maxBytes),
+    readFiles: () => decodedFiles,
+    write: async entries => {
+      const data = Object.fromEntries(Object.entries(entries).map(([type, bytes]) => [type, encode(bytes)]));
+      const written = await window.webkit.messageHandlers.transferClipboard.postMessage({ id, data });
+      if (written !== true) throw Error("Clipboard write was denied");
+    },
+  } });
+  return { provider, files: decodedFiles, signal };
+}
+
+async function exchange(message, signal) {
   useFontCache(message.fontCacheVersion);
   if (message.op === "fallbacks") {
     if (!message.onlineFonts) return "false";
@@ -109,7 +134,8 @@ async function exchange(message) {
   }
   let result;
   try {
-    result = await dispatch(message);
+    const nativeTransfer = signal && bindPasteboard(message, signal);
+    result = await dispatch(message, undefined, undefined, nativeTransfer);
   } catch (error) {
     if (error instanceof UnsupportedPage) return { unsupportedPage: true };
     throw error;
@@ -119,10 +145,13 @@ async function exchange(message) {
       text: "Port witness", fontSize: 16, fontFamily: "Inter", fontWeight: 400,
     });
   }
-  if (result.pixels instanceof Uint8Array) result.pixels = Array.from(result.pixels);
-  traceRows(result.rows);
-  for (const page of result.panePages ?? []) if (page.rows !== result.rows) traceRows(page.rows);
-  if (result.data) result.data = encode(result.data);
-  for (const image of result.images ?? []) image.data = encode(image.data);
+  const snapshot = message.op === "transfer" ? result.state : result;
+  if (snapshot) {
+    if (snapshot.pixels instanceof Uint8Array) snapshot.pixels = Array.from(snapshot.pixels);
+    traceRows(snapshot.rows);
+    for (const page of snapshot.panePages ?? []) if (page.rows !== snapshot.rows) traceRows(page.rows);
+    if (snapshot.data) snapshot.data = encode(snapshot.data);
+    for (const image of snapshot.images ?? []) image.data = encode(image.data);
+  }
   return JSON.stringify(result);
 }

@@ -115,6 +115,29 @@ export function eventFiles(dataTransfer) {
     .filter(item => item.kind === "file").map(item => item.getAsFile()).filter(Boolean);
 }
 
+export function captureWebTransfer(dataTransfer) {
+  if (!dataTransfer) return;
+  return {
+    text: Object.fromEntries(Array.from(dataTransfer.types ?? [])
+      .filter(type => webTypes.has(type)).map(type => [type, dataTransfer.getData(type)])),
+    files: eventFiles(dataTransfer),
+  };
+}
+
+export function restoreWebTransfer({ text, files }) {
+  return { types: Object.keys(text), getData: type => text[type], files };
+}
+
+export function writeWebSelection(representations, clipboard = navigator.clipboard) {
+  if (!clipboard?.write || !globalThis.ClipboardItem) throw new TransferError("PERMISSION_DENIED");
+  const contents = Object.fromEntries([[htmlType, "figmaHtml"], [textType, "plainText"]].map(([type, key]) => {
+    const blob = representations.then(data => new Blob([checkedText(data[key], DEFAULT_MAX_PAYLOAD_BYTES)], { type }));
+    blob.catch(() => {});
+    return [type, blob];
+  }));
+  return clipboard.write([new ClipboardItem(contents)]);
+}
+
 function eventContents(dataTransfer) {
   const entries = [];
   for (const type of dataTransfer.types ?? []) {

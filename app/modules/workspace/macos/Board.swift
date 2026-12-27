@@ -584,9 +584,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private var marquee: Marquee?
   private enum DrawShape: String {
-    case rectangle = "RECTANGLE", ellipse = "ELLIPSE"
+    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE"
+
+    var name: String { rawValue.capitalized }
   }
   private var drawTool: DrawShape?
+  private struct ShapeGeometry {
+    let box: CGRect
+    var rotation: CGFloat? = nil
+  }
   private struct ShapeDraft {
     let shape: DrawShape
     let tab, page: String
@@ -594,21 +600,27 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let pane: Pane
     let snapToPixels: Bool
     var point: CGPoint?
-    var box: CGRect = .zero
+    var geometry = ShapeGeometry(box: .zero)
+    var box: CGRect { geometry.box }
 
-    func bounds(from start: CGPoint, to point: CGPoint, constrain: Bool) -> CGRect {
+    func geometry(from start: CGPoint, to point: CGPoint, constrain: Bool) -> ShapeGeometry {
       func coordinate(_ position: CGFloat, _ origin: CGFloat) -> CGFloat {
         let value = (position - origin) / pane.scale
         return snapToPixels ? floor(value + 0.5) : value
       }
       let x = coordinate(start.x, pane.origin.x), y = coordinate(start.y, pane.origin.y)
       var dx = coordinate(point.x, pane.origin.x) - x, dy = coordinate(point.y, pane.origin.y) - y
+      if shape == .line {
+        let angle = atan2(dy, dx) * 180 / .pi
+        return ShapeGeometry(box: CGRect(x: x, y: y, width: hypot(dx, dy), height: 0),
+                             rotation: constrain ? floor(angle / 45 + 0.5) * 45 : angle)
+      }
       if constrain {
         let size = max(abs(dx), abs(dy))
         dx = dx == 0 ? 0 : dx < 0 ? -size : size
         dy = dy == 0 ? 0 : dy < 0 ? -size : size
       }
-      return CGRect(x: x + min(0, dx), y: y + min(0, dy), width: abs(dx), height: abs(dy))
+      return ShapeGeometry(box: CGRect(x: x + min(0, dx), y: y + min(0, dy), width: abs(dx), height: abs(dy)))
     }
   }
   private var shapeDraft: ShapeDraft?
@@ -2635,6 +2647,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     caseMenu.action = #selector(changeCase(_:))
     for view in [linkLabel, linkField, unlink, caseLabel, caseMenu] as [NSView] { inspectorContent.addSubview(view) }
     title.lineBreakMode = .byTruncatingTail
+    notice.isSelectable = false
     for view in [title, xLabel, xField, yLabel, yField, notice] { addSubview(view) }
     for button in headers + closes {
       button.target = self
@@ -3662,7 +3675,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             continue
           }
           let stroke: CGFloat = highlighted && row.section == true && !selection.contains(row.id) ? 2 : 1
-          if highlighted, let path = row.hoverPath, let context = NSGraphicsContext.current?.cgContext {
+          if (highlighted || row.outline?.type == "LINE"), let path = row.hoverPath,
+             let context = NSGraphicsContext.current?.cgContext {
             context.saveGState()
             context.translateBy(x: pane.origin.x, y: pane.origin.y)
             context.scaleBy(x: pane.scale, y: pane.scale)
@@ -3703,7 +3717,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       let zoomRect = toolZoom?.index == index ? toolZoom?.box : nil
       let draft = shapeDraft.flatMap { $0.index == index ? $0 : nil }
-      if let rect = draft.map({ $0.pane.project($0.box) }) ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
+      if let draft, let rotation = draft.geometry.rotation, draft.box.width > 0 {
+        let angle = rotation * .pi / 180
+        let projected = draft.pane.project(draft.box)
+        let line = NSBezierPath()
+        line.move(to: projected.origin)
+        line.line(to: CGPoint(x: projected.minX + projected.width * cos(angle),
+                              y: projected.minY + projected.width * sin(angle)))
+        Self.selectionColor.setStroke()
+        line.lineWidth = 1
+        line.stroke()
+      } else if let rect = draft.map({ $0.pane.project($0.box) }) ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
         Self.selectionColor.withAlphaComponent(0.08).setFill()
         let border = draft?.shape == .ellipse ? NSBezierPath(ovalIn: rect) : NSBezierPath(rect: rect)
         if draft?.shape == .ellipse { border.fill() } else { rect.fill() }
@@ -3982,6 +4006,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       editingInspector = false
       applyingHistory = false
       afterEdit = nil
+      let finishTransfer = afterTransfer
+      afterTransfer = nil
       if !closed {
         if let state { publishHistory(state) }
         inspect()
@@ -3994,6 +4020,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         drawDecorationPreview()
         if flushCommittedWheel { flushWheel(then: followUp) }
         else { followUp?() }
+        finishTransfer?()
         openDrops(after: failure)
       }
     }
@@ -4057,6 +4084,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   func closeTab(prompt: ((String) -> Void)? = nil) {
+    if let transfer = canvasTransfer, !closed, let engine {
+      engine.cancelTransfer(transfer)
+      afterTransfer = { [weak self] in self?.closeTab(prompt: prompt) }
+      return
+    }
     guard !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
     if let state, state.dirty {
       pendingClose = (active, state.revision, active)
@@ -4177,20 +4209,109 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   // Exact's own drop host takes only text fields, so files land on the canvas.
   var documentErrors: [String: String] = [:]
   private var drops: [URL] = []
+  private var canvasTransfer: String?
+  private var afterTransfer: (() -> Void)?
+  private var canTransferCanvas: Bool {
+    !closed && !busy && start == nil && !hasMarkedText() && window?.attachedSheet == nil &&
+      state?.tour == false && engine != nil
+  }
+
+  private func transferCanvas(_ action: String, board: NSPasteboard? = nil, files: [URL] = [],
+                              drop: (pane: Int, page: String, point: CGPoint)? = nil,
+                              opening: [URL] = []) {
+    guard canTransferCanvas, let state, let engine else { return }
+    let id = UUID().uuidString
+    let owner = active
+    let pasteboardVersion = action == "paste" ? board?.changeCount : nil
+    run { [self] in
+      defer {
+        canvasTransfer = nil
+        if !closed, afterTransfer == nil, active == owner, self.engine === engine {
+          drops += opening
+        }
+      }
+      guard !closed, afterTransfer == nil else { return }
+      var message: [String: Any] = ["op": "transfer", "action": action, "transferId": id,
+        "revision": state.revision, "visit": state.visit, "pane": state.activePane ?? 0]
+      if let drop {
+        message["dropPane"] = drop.pane
+        message["dropPage"] = drop.page
+        message["point"] = ["x": drop.point.x, "y": drop.point.y]
+      }
+      var urls = files
+      if action == "paste", let board {
+        guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
+        let entries = try CanvasPasteboard.entries(on: board)
+        message["entries"] = entries
+        if entries.keys.allSatisfy({ $0 == NSPasteboard.PasteboardType.string.rawValue }) {
+          urls = CanvasPasteboard.files(on: board)
+        }
+        guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
+      }
+      if !urls.isEmpty {
+        let reading = Task.detached { [urls] in try CanvasPasteboard.read(urls, deferringDesign: action == "drop") }
+        let input = try await reading.value
+        guard !closed, afterTransfer == nil else { return }
+        message["files"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
+      }
+      let reply: CanvasTransferReply
+      do {
+        reply = try await engine.transfer(message, id: id, writingTo: action == "paste" ? nil : board)
+      } catch where afterTransfer != nil || closed {
+        return
+      }
+      guard !closed, active == owner, self.engine === engine else { return }
+      if let next = reply.state { try show(next) }
+      else { showRevision(state) }
+      if afterTransfer == nil {
+        for file in reply.deferredDocuments ?? [] where urls.indices.contains(file.index) {
+          drops.append(urls[file.index])
+        }
+      }
+    }
+    // Mark the operation before the task starts so Close can cancel it immediately.
+    if busy { canvasTransfer = id }
+  }
+
   private func droppedFiles(_ sender: NSDraggingInfo) -> [URL] {
     guard !closed, window?.attachedSheet == nil, sender.draggingSourceOperationMask.contains(.copy) else { return [] }
-    return sender.draggingPasteboard.readObjects(
-      forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    return CanvasPasteboard.files(on: sender.draggingPasteboard)
   }
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    droppedFiles(sender).isEmpty ? [] : .copy
+    acceptsDrop(droppedFiles(sender), at: sender.draggingLocation) ? .copy : []
+  }
+  private func acceptsDrop(_ files: [URL], at location: CGPoint) -> Bool {
+    !files.isEmpty && (!files.contains(where: CanvasPasteboard.isMedia) || mediaDropTarget(at: location) != nil)
+  }
+  private func mediaDropTarget(at location: CGPoint) -> (pane: Int, page: String, point: CGPoint)? {
+    guard canDropMedia, let state else { return nil }
+    layoutSubtreeIfNeeded()
+    let p = convert(location, from: nil)
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return nil }
+    let pane = surfaces[index], delta = displayedPan(in: index)
+    let point = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
+                        y: (p.y - pane.origin.y - delta.y) / pane.scale)
+    return (index, state.panePages?[index].page ?? state.page, point)
+  }
+  private var canDropMedia: Bool {
+    canTransferCanvas && !inspectorFocused && !canReplaceText
   }
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     let files = droppedFiles(sender)
-    drops += files
-    openDrops()
-    return !files.isEmpty
+    guard !files.isEmpty else { return false }
+    let media = files.filter(CanvasPasteboard.isMedia)
+    if !media.isEmpty {
+      guard let target = mediaDropTarget(at: sender.draggingLocation) else { return false }
+      transferCanvas("drop", files: media, drop: target, opening: files.filter { !CanvasPasteboard.isMedia($0) })
+    } else if canDropMedia, files.allSatisfy(CanvasPasteboard.isDesign) {
+      transferCanvas("drop", files: files)
+    } else {
+      drops += files
+      openDrops()
+    }
+    return true
   }
   // Open dropped files in order, each in a new tab, once other work is done.
   // Opening them must not hide why that work failed.
@@ -4226,14 +4347,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   // A toolbar press can end field editing before its command reaches the module.
-  func afterInspector(_ command: @escaping () -> Void) {
+  func afterInspector(interruptingTransfer: Bool = false, _ command: @escaping () -> Void) {
     finishMarkedInput()
     if inspectorFocused {
       window?.makeFirstResponder(self)
     }
     if editingInspector || sendingWheel || measuringLabel {
       if afterEdit == nil { afterEdit = command }
-    } else if !busy && !closed {
+    } else if !closed && (!busy || (interruptingTransfer && canvasTransfer != nil)) {
       command()
     }
   }
@@ -4632,11 +4753,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    let letter = typesOther(event, comma: false) ? [15: "r", 31: "o"][Int(event.keyCode)] : key?.lowercased()
-    if flags.isEmpty, letter == "r" || letter == "o" {
+    let letter = typesOther(event, comma: false) ? [15: "r", 31: "o", 37: "l"][Int(event.keyCode)] : key?.lowercased()
+    let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line]
+    if flags.isEmpty, let letter, let shape = shapes[letter] {
       if !event.isARepeat && !busy && start == nil && !hand && zoomKey == nil && resizing == nil {
         clearHover()
-        drawTool = letter == "o" ? .ellipse : .rectangle
+        drawTool = shape
       }
     } else if flags == [.shift], event.keyCode == 5 || event.keyCode == 15 {
       if event.isARepeat {
@@ -4766,7 +4888,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   override func flagsChanged(with event: NSEvent) {
     if let start, let draw = shapeDraft, let point = draw.point {
-      shapeDraft?.box = draw.bounds(from: start, to: point, constrain: event.modifierFlags.contains(.shift))
+      shapeDraft?.geometry = draw.geometry(from: start, to: point, constrain: event.modifierFlags.contains(.shift))
       needsDisplay = true
     }
     if zoomKey != nil || toolZoom != nil {
@@ -5477,8 +5599,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
     case #selector(NSText.copy(_:)), #selector(NSText.cut(_:)):
-      return canReplaceText && (requestingText || selectedText?.selectedString != nil)
-    case #selector(NSText.paste(_:)): return canReplaceText
+      return canReplaceText ? requestingText || selectedText?.selectedString != nil
+        : canvasTransferFocused && state?.selection.isEmpty == false
+    case #selector(NSText.paste(_:)): return canReplaceText || canvasTransferFocused
     default: return true
     }
   }
@@ -5486,8 +5609,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     NSPasteboard.general.clearContents()
     return NSPasteboard.general.writeObjects([item])
   }
-  @objc func copy(_ sender: Any?) { transferLabel(cut: false, write: Self.writeText) }
-  @objc func cut(_ sender: Any?) { transferLabel(cut: true, write: Self.writeText) }
+  private var canvasTransferFocused: Bool {
+    canTransferCanvas && window?.firstResponder === self
+  }
+  var canvasClipboard: () -> NSPasteboard = { .general }
+  @objc func copy(_ sender: Any?) {
+    if canReplaceText { transferLabel(cut: false, write: Self.writeText) }
+    else if canvasTransferFocused, state?.selection.isEmpty == false { transferCanvas("copy", board: canvasClipboard()) }
+  }
+  @objc func cut(_ sender: Any?) {
+    if canReplaceText { transferLabel(cut: true, write: Self.writeText) }
+    else if canvasTransferFocused, state?.selection.isEmpty == false { transferCanvas("cut", board: canvasClipboard()) }
+  }
   private func transferLabel(cut: Bool, write: @escaping (NSPasteboardItem) -> Bool) {
     finishMarkedInput()
     guard canReplaceText, let id = state?.labelTarget, let engine else { return }
@@ -5498,8 +5631,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   @objc func paste(_ sender: Any?) {
-    guard canReplaceText else { return }
-    pasteLabel(NSPasteboard.general.string(forType: .string))
+    if canReplaceText { pasteLabel(NSPasteboard.general.string(forType: .string)) }
+    else if canvasTransferFocused { transferCanvas("paste", board: canvasClipboard()) }
   }
   private func pasteLabel(_ read: @autoclosure @escaping () -> String?) {
     guard canReplaceText, let id = state?.labelTarget, let engine else { return }
@@ -5516,7 +5649,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
     if hasMarkedText(), modifiers.isDisjoint(with: [.command, .control]) { return false }
     if !modifiers.isEmpty, moveLabel(event) { return true }
-    if modifiers == .command, canReplaceText {
+    if modifiers == .command, canReplaceText || canvasTransferFocused {
       if textShortcut(event, "x", code: 7) {
         if !event.isARepeat { cut(nil) }
         return true
@@ -5530,7 +5663,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // with a formatting command. Keep the platform Copy action first.
     if window?.attachedSheet == nil, modifiers == .command,
        copyKey(event), window?.firstResponder === self,
-       requestingText || selectedText?.selectedString != nil {
+       requestingText || selectedText?.selectedString != nil ||
+       (canvasTransferFocused && state?.selection.isEmpty == false) {
       if !event.isARepeat { copy(nil) }
       return true
     }
@@ -6286,7 +6420,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let p = convert(event.locationInWindow, from: nil)
     if let draw = shapeDraft {
       shapeDraft?.point = p
-      shapeDraft?.box = draw.bounds(from: start, to: p, constrain: event.modifierFlags.contains(.shift))
+      shapeDraft?.geometry = draw.geometry(from: start, to: p, constrain: event.modifierFlags.contains(.shift))
       needsDisplay = true
       return
     }
@@ -6410,17 +6544,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return
     }
     if let draw = shapeDraft, let start {
-      let box = draw.bounds(from: start, to: convert(event.locationInWindow, from: nil),
-                            constrain: event.modifierFlags.contains(.shift))
+      let geometry = draw.geometry(from: start, to: convert(event.locationInWindow, from: nil),
+                                  constrain: event.modifierFlags.contains(.shift))
+      let box = geometry.box
       let surfaces = panes.isEmpty ? [singlePane] : panes
       cancelOperation(nil)
       guard !busy, let state, active == draw.tab, state.page == draw.page, state.visit == draw.visit,
             state.revision == draw.revision, (state.activePane ?? 0) == draw.index,
             surfaces.indices.contains(draw.index), surfaces[draw.index] == draw.pane,
-            box.width >= 1, box.height >= 1 else { return }
-      apply(["kind": "create", "shape": draw.shape.rawValue, "name": draw.shape == .ellipse ? "Ellipse" : "Rectangle",
-             "x": box.minX, "y": box.minY,
-             "width": box.width, "height": box.height])
+            (draw.shape == .line ? box.width > 0 : box.width >= 1 && box.height >= 1) else { return }
+      var intent: [String: Any] = ["kind": "create", "shape": draw.shape.rawValue, "name": draw.shape.name,
+                                   "x": box.minX, "y": box.minY, "width": box.width, "height": box.height]
+      if let rotation = geometry.rotation { intent["rotation"] = rotation }
+      apply(intent)
       return
     }
     if let tool = toolZoom, let start {

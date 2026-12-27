@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, check_asset, bundle
 
@@ -34,6 +35,27 @@ def package(work, out, test):
             script.write("""
 const gridExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testTransferFixture") {
+    const graph = self.viewportTestGraph();
+    const photo = graph.getNode(message.photo);
+    const frame = graph.createNode("FRAME", photo.parentId,
+      { name: "Clipboard Frame", x: 12, y: 30, width: 160, height: 130 });
+    const nested = graph.createNode("FRAME", frame.id,
+      { name: "Clipboard Nested", x: 5, y: 8, width: 115, height: 100 });
+    graph.createNode("RECTANGLE", nested.id,
+      { name: "Clipboard Photo", x: 2, y: 3, width: 100, height: 75, fills: photo.fills });
+    return JSON.stringify(frame.id);
+  }
+  if (message.op === "testTransferTree") {
+    const graph = self.viewportTestGraph();
+    const inspect = id => {
+      const n = graph.getNode(id);
+      const hash = n.fills.find(f => f.type === "IMAGE")?.imageHash;
+      return { name: n.name, x: n.x, y: n.y, children: n.childIds.map(inspect),
+        png: hash && Array.from(graph.images.get(hash)) };
+    };
+    return JSON.stringify(inspect(message.id));
+  }
   if (message.op === "testDeleteLayer") {
     const { reason, revision, visit } = self.testDeleteLayer(message.id);
     if (reason) throw Error(reason);
@@ -101,7 +123,10 @@ window.exchange = async message => {
         address = "URLRequest(url: url)"
         if engine.read_text().count(address) != 1:
             raise RuntimeError("Expected one font download to replace in the test engine")
+        transfer_write = "replyHandler(writer.board.writeObjects([item]), nil)"
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
+                         .replace(transfer_write,
+                                  "replyHandler(!denyWitnessTransfer() && writer.board.writeObjects([item]), nil)")
                           .replace('let files = FontFile.list(query["family"])',
                                    'let files = ProcessInfo.processInfo.environment["TRIAL"]?.contains("fallback") == true ? [] : FontFile.list(query["family"])')
                           .replace("  func request<T: Decodable>", "  var witnessNativeReply: (@MainActor ([String: Any]) async -> Void)?\n\n  func request<T: Decodable>")
@@ -575,6 +600,33 @@ def verify_drop(product, folder):
     (work / "broken.fig").write_bytes((SOURCE / FIXTURE).read_bytes()[:-10])
     result = launch(product, work, "drop", "wait:12000", "light")
     assert "drops true" in result, result
+
+
+def verify_transfer(product, folder, bun):
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    shutil.copy(SOURCE / FIXTURE, folder / "opened.fig")
+    (folder / "opened.pen").write_text("{}")
+    (folder / "welcome.done").touch()
+    result = launch(product, folder, "canvas-transfer", "wait:17000", "light")
+    assert "native canvas transfer passed" in result, result
+    subprocess.run([bun, "-e", """
+      import assert from "node:assert/strict";
+      import { figmaClipboardPayload, parseFigmaClipboard } from "@open-pencil/fig/clipboard";
+      const html = await Bun.file(process.argv[1]).text();
+      const payload = figmaClipboardPayload(html);
+      assert.ok(payload);
+      assert.deepEqual(JSON.parse(Buffer.from(payload.meta, "base64")),
+        { format: "exact-open-pencil-transfer", version: 1 });
+      const tree = JSON.parse(Buffer.from(payload.buffer, "base64"));
+      assert.deepEqual(tree.nodes.map(n => [n.x, n.y]), [[12, 30], [5, 8], [2, 3]]);
+      assert.equal(await parseFigmaClipboard(html), null);
+      console.log("OpenPencil reader: Figma envelope recognized; private body is not a Figma document");
+    """, folder / "transfer.html"], cwd=SOURCE / "packages/core", check=True)
+    root = ET.parse(folder / "transfer.svg").getroot()
+    assert root.tag == "{http://www.w3.org/2000/svg}svg" and len(root) == 1
+    print("Independent XML reader: SVG pasteboard bytes parsed", flush=True)
+    if proof := os.environ.get("TRANSFER_PROOF"):
+        shutil.copyfile(folder / "canvas-transfer-host.png", proof)
 
 
 def verify_search(product, folder):
@@ -2744,6 +2796,7 @@ def verify_authoring(product, folder):
     result = launch(product, folder, "authoring-rectangle", "wait:9000", "light")
     assert "Passed background rectangle authoring" in result, result
     assert "Passed background ellipse authoring" in result, result
+    assert "Passed background line authoring" in result, result
 
 
 def verify(product, folder, bun):
@@ -2981,6 +3034,7 @@ if __name__ == "__main__":
     mode.add_argument("--paint", action="store_true", help="compare background AppKit drawing with Core")
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
+    mode.add_argument("--transfer", action="store_true", help="run background canvas and File Open drop tests")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
@@ -2996,7 +3050,7 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring:
+        if args.viewport or args.paint or args.authoring or args.transfer:
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out)
         if not out:
@@ -3006,6 +3060,9 @@ if __name__ == "__main__":
                 verify_paint(product, folder)
             elif args.authoring:
                 verify_authoring(product, folder)
+            elif args.transfer:
+                verify_transfer(product, folder, bun)
+                verify_drop(product, folder)
             elif args.viewport:
                 verify_page_visits(product, folder)
                 print("Passed macOS page and viewport tests", flush=True)

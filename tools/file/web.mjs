@@ -24493,6 +24493,104 @@ function installEffectEditProbe(keepImportedPoster) {
   };
 }
 
+async function paintSettleFrame(browser, engine) {
+  const holdFrame = () => {
+    Object.defineProperty(navigator, "gpu", { value: {} });
+    window.shaderFrameRequests = 0;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          const request = event.data.procedural;
+          if (!request?.input) return;
+          event.stopImmediatePropagation();
+          window.shaderFrameRequests++;
+          window.heldShaderFrame = { request, port: event.ports[0] };
+        });
+      }
+    };
+  };
+  for (const hasFrame of [true, false]) {
+    const label = engine + (hasFrame ? " shader frame" : " no shader frame");
+    await withPaintFixture(browser, engine, "effect-undo", async (canvas, tab) => {
+      const worker = tab.workers()[0];
+      const id = await worker.evaluate(async () => {
+        await self.testSettleShaderFrames();
+        const graph = self.viewportTestGraph();
+        return graph.getChildren(graph.getPages()[0].id)[0].id;
+      });
+      assert.equal(await tab.evaluate(() => window.shaderFrameRequests), 0, label + " idle settlement drew a frame");
+      const pixel = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        return [...ctx.getImageData(e + 140 * a, f + 120 * a, 1, 1).data];
+      });
+      const red = [255, 0, 0, 255];
+      assert.deepEqual(await pixel(), red, label + " original canvas");
+      const preset = { components: [{ type: "WaveDistortion" }] };
+      await tab.evaluate(intent => { window.testSetShaderEffect(intent); },
+        { kind: "setShaderEffect", id, index: 0, preset });
+      await tab.waitForFunction(() => !!window.heldShaderFrame);
+      const pending = await worker.evaluate(async id => {
+        const graph = self.viewportTestGraph();
+        const image = () => {
+          const card = graph.getNode(id);
+          return self.testShaderOfEffect(card, card.effects[0])?.image;
+        };
+        const before = image();
+        self.shaderFrameSettlement = self.testSettleShaderFrames().then(() => {
+          const key = image();
+          const frame = graph.images.get(key);
+          return { key, bytes: frame ? [...frame] : null };
+        });
+        return {
+          key: before, stored: graph.images.has(before),
+          pending: await Promise.race([
+            self.shaderFrameSettlement.then(() => false),
+            new Promise(resolve => setTimeout(() => resolve(true), 100)),
+          ]),
+        };
+      }, id);
+      assert(pending.key, label + " missing edited image key before reply");
+      assert(!pending.stored, label + " edited image already stored before reply");
+      assert(pending.pending, label + " settled before reply");
+      const board = tab.locator("[data-revision][aria-busy]");
+      assert.equal(await board.getAttribute("aria-busy"), "true", label + " edit ended before reply");
+      assert.deepEqual(await pixel(), red, label + " canvas changed before reply");
+      if (hasFrame) await tab.screenshot({ path: capture + "/" + engine + "-shader-frame-pending.png" });
+
+      const reply = await tab.evaluate(hasFrame => {
+        const { request: { width, height }, port } = window.heldShaderFrame;
+        let bytes = null;
+        if (hasFrame) {
+          const surface = document.createElement("canvas");
+          surface.width = width;
+          surface.height = height;
+          const ctx = surface.getContext("2d");
+          ctx.fillStyle = "blue";
+          ctx.fillRect(0, 0, width, height);
+          bytes = Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0));
+        }
+        port.postMessage(bytes);
+        port.close();
+        return bytes && [...bytes];
+      }, hasFrame);
+      const settled = await worker.evaluate(() => self.shaderFrameSettlement);
+      assert.equal(settled.key, pending.key, label + " edited image key at settlement");
+      assert.deepEqual(settled.bytes, reply, label + " stored frame at settlement");
+      await tab.locator('[data-revision="1"][data-dirty="true"][aria-busy="false"]').waitFor();
+      assert.equal(await tab.evaluate(() => window.shaderFrameRequests), 1, label + " draw count");
+      if (hasFrame) {
+        const painted = await pixel();
+        assert.deepEqual(painted, [0, 0, 255, 255], label + " settled canvas");
+        await tab.screenshot({ path: capture + "/" + engine + "-shader-frame-settled.png" });
+        console.log(label, "held until reply,", settled.bytes.length, "stored bytes, canvas", JSON.stringify(painted));
+      } else {
+        console.log(label, "held until null reply, no stored image, edit committed");
+      }
+    }, { install: holdFrame });
+  }
+}
+
 async function paintPendingWave(browser, engine) {
   const install = () => {
     Object.defineProperty(navigator, "gpu", { value: {} });
@@ -25956,7 +26054,7 @@ async function paintGpuCycles(browser, engine) {
   }
 }
 
-async function paintOverlap(browser, engine) {
+async function paintOverlap(browser, engine, { settleFrame = false } = {}) {
   await paintAuroraPhoto(browser, engine);
   await paintGpuCycles(browser, engine);
   await paintProcedural(browser, engine);
@@ -26100,6 +26198,7 @@ async function paintOverlap(browser, engine) {
   await paintCardRedraw(browser, engine);
   await paintPathClip(browser, engine);
   await paintPendingWave(browser, engine);
+  if (settleFrame) await paintSettleFrame(browser, engine);
   await paintShaderCancellation(browser, engine);
   await paintLiveWave(browser, engine);
   await paintLostWave(browser, engine);
@@ -26834,6 +26933,15 @@ async function webkitTour() {
   } finally {
     await engine.close();
   }
+}
+
+// A closed page's unsaved tabs come back in the next one unless their drafts go too.
+async function forgetDrafts(tab) {
+  await tab.evaluate(() => new Promise((done, fail) => {
+    const request = indexedDB.deleteDatabase("pencil-drafts");
+    request.onsuccess = done;
+    request.onerror = () => fail(request.error);
+  }));
 }
 
 async function paletteShortcut(chord, opener) {
@@ -27795,7 +27903,7 @@ async function wideZoom() {
   log.push({ stage: "wide-zoom" });
 }
 
-async function drawEllipse(browser, engine) {
+async function drawEllipseAndLine(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   try {
     await tab.addInitScript(() => {
@@ -27917,6 +28025,71 @@ async function drawEllipse(browser, engine) {
       assert.deepEqual(await snapshot(5), moved);
     }
     console.log("Passed ellipse authoring", engine, browser.version());
+
+    const startLine = [290.4, 240.4], endLine = [210.4, 190.4];
+    const beforeLine = await snapshot(5);
+    const blankLine = await image();
+    await canvas.press("l");
+    await press(startLine, endLine);
+    const free = await image();
+    assert.notEqual(free, blankLine, "Line draft is visible before release");
+    await tab.keyboard.down("Shift");
+    const angled = await image();
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), free, "Shift release restores the stationary line draft");
+    await tab.keyboard.down("Shift");
+    assert.deepEqual(await snapshot(5), beforeLine, "The preview never commits");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const line = await snapshot(6);
+    assert.notEqual(angled, free, "Shift changes the stationary line draft");
+    assert.equal(line.undo, "Create line");
+    assert.equal(line.children, beforeLine.children + "," + line.selection);
+    const layerLine = await row(line.selection);
+    assert.equal(layerLine.name, "Line");
+    assert.equal(layerLine.outline.type, "LINE");
+    assert.deepEqual([layerLine.x, layerLine.y, layerLine.height], [290, 240, 0]);
+    assert.ok(Math.abs(layerLine.width - Math.hypot(80, 50)) < 1e-10);
+    const rotation = layerLine.outline.rotation;
+    assert.equal(rotation, -135);
+    assert.throws(() => assert.equal(rotation, Math.atan2(-50, -80) * 180 / Math.PI), assert.AssertionError);
+    console.log("Line negative control caught the unsnapped angle", engine);
+    await action("undo");
+    assert.equal((await snapshot(7)).children, beforeLine.children);
+    await action("redo");
+    assert.equal((await snapshot(8)).children, line.children);
+    const selectLayer = async id => {
+      await tab.locator(`[data-layer="${id}"]`).click();
+      await board.and(tab.locator(`[data-selection="${id}"]`)).waitFor();
+    };
+    await selectLayer(line.selection);
+    await selectLayer(beforeLine.selection);
+    await point(232, 228);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator('[data-selection=""]')).waitFor();
+    const stroke = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      const p = ctx.getTransform().transformPoint({ x: 260, y: 210 });
+      const { data } = ctx.getImageData(Math.round(p.x) - 2, Math.round(p.y) - 2, 5, 5);
+      return Array.from(data).flatMap((_, i) => i % 4 === 0 ? [Array.from(data.subarray(i, i + 4))] : []);
+    });
+    assert.ok(stroke.some(([r, g, b, a]) => Math.max(r, g, b) < 180 && a >= 96),
+      "The settled, unselected line has a dark stroke on its segment: " + JSON.stringify(stroke));
+    await point(260, 210);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator(`[data-selection="${line.selection}"]`)).waitFor();
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-line.png" });
+    const settled = await snapshot(8);
+    for (const cancel of [true, false]) {
+      await canvas.press("l");
+      await press([330, 260], cancel ? [380, 260] : [330, 260]);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(8), settled, "Cancelled and zero-length lines leave history alone");
+    }
+    console.log("Passed line authoring", engine, browser.version());
   } finally {
     await tab.close();
   }
@@ -27929,8 +28102,10 @@ const cancellationOnly = process.argv[6] === "--paint-cancellation";
 const effectUndoOnly = process.argv[6] === "--paint-effect-undo";
 const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
 const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
+const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
 const viewportOnly = process.argv[6] === "--viewport";
-if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly || hiddenEffectsOnly || authoringOnly || viewportOnly) {
+if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly ||
+    hiddenEffectsOnly || settleFrameOnly || authoringOnly || viewportOnly) {
   try {
     const wk = await webkit.launch();
     try {
@@ -27939,11 +28114,12 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         else if (effectUndoOnly) await paintEffectUndo(client, engine);
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
+        else if (settleFrameOnly) await paintSettleFrame(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
-        else if (paintOnly) await paintOverlap(client, engine);
+        else if (paintOnly) await paintOverlap(client, engine, { settleFrame: true });
         else if (authoringOnly) {
           await drawRectangle(client, engine);
-          await drawEllipse(client, engine);
+          await drawEllipseAndLine(client, engine);
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
@@ -27951,6 +28127,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         if (!authoringOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
           splitEffectsOnly ? "Passed paint split-effects" :
           hiddenEffectsOnly ? "Passed paint hidden-effects" :
+          settleFrameOnly ? "Passed paint settle-frame" :
           cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
           paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
@@ -27997,6 +28174,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
   log.push({ stage: "palette-open" });
   await paletteAdjacent(historyTab, "chromium");
   log.push({ stage: "palette-adjacent" });
+  await forgetDrafts(historyTab);
   await historyTab.close();
   await homeFocus(browser, "chromium");
   log.push({ stage: "home-focus" });
@@ -28074,6 +28252,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
   assert(await page.getByTestId("undo").isDisabled());
   await paletteShortcut("Control+k");
   await paletteHistory();
+  await forgetDrafts(page);
   await page.close();
   log.push({ stage: "offline-tour" });
   await start();
@@ -28414,6 +28593,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
   await visibleTab("Unsaved");
   log.push({ stage: "overflowing-tabs" });
   await wideZoom();
+  await forgetDrafts(page);
   await page.close();
   await start();
   await page.setViewportSize({ width: 1280, height: 800 });
