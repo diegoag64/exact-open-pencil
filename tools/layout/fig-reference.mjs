@@ -81,11 +81,13 @@ if (canvasPadding || ["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "1
   });
 } else await addWorkerFrames();
 if (canvasPadding === "right") {
-  for (const [name, x, width] of [["Top priority", 212, 36], ["Right priority", 268, 40]]) {
+  for (const [name, x, width, paddingTop, paddingRight] of [
+    ["Top priority", 212, 36, 52, 20], ["Right priority", 268, 40, 52, 20], ["Clamped top handle", 328, 36, 100, 24],
+  ]) {
     const overlap = graph.createNode("FRAME", page.id, {
       name, x, y: 16, width, height: 60, layoutMode: "VERTICAL",
       primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
-      paddingTop: 52, paddingRight: 20, fills: fill(0.4, 0.35, 0.5),
+      paddingTop, paddingRight, fills: fill(0.4, 0.35, 0.5),
     });
     graph.createNode("RECTANGLE", overlap.id, { width: 8, height: 4, fills: fill(0.7, 0.6, 0.8) });
   }

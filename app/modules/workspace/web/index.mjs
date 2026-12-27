@@ -746,10 +746,9 @@ function hitCanvasSpacing(row, x, y, scale) {
   if (mark?.field !== "paddingTop") return mark;
   const right = row.canvasPadding.find(candidate => candidate.field === "paddingRight" && hits(candidate));
   if (!right) return mark;
-  const { width, height, paddingTop, paddingRight } = row;
-  const near = (tx, ty) => Math.abs(x - tx) <= paddingPriorityTickReach && Math.abs(y - ty) <= paddingPriorityTickReach;
-  if (near(width / 2, paddingTop / 2) || y <= Math.min(paddingTop, paddingPriorityBandReach)) return mark;
-  if (near(width - paddingRight / 2, height / 2) || width - x <= Math.min(paddingRight, paddingPriorityBandReach))
+  const near = tick => Math.abs(x - tick.x) <= paddingPriorityTickReach && Math.abs(y - tick.y) <= paddingPriorityTickReach;
+  if (near(mark.tick) || y <= Math.min(mark.rect.height, paddingPriorityBandReach)) return mark;
+  if (near(right.tick) || row.width - x <= Math.min(right.rect.width, paddingPriorityBandReach))
     return right;
   return mark;
 }

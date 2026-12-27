@@ -366,6 +366,24 @@ try {
         assert.deepEqual(await edits(), rightWins ? [...before, { kind: "layout", id, field, value: start + 6 }] : before);
       }
       console.log("Passed overlapping canvas padding priority against pinned OpenPencil");
+      const clamped = page.locator(".layers button").filter({ hasText: /^Clamped top handle$/ });
+      await clamped.click();
+      await expect(clamped).toHaveAttribute("aria-pressed", "true");
+      await idle(revision);
+      const row = await page.evaluate(() => window.workspaceRows.find(row => row.name === "Clamped top handle"));
+      assert.ok(row.paddingTop > row.height);
+      const mark = { x: row.x + row.width / 2, y: row.y + row.height / 2 };
+      const from = await point(mark);
+      await page.mouse.move(from.x, from.y);
+      await expect(canvas, "Clamped top padding must own its visible tick").toHaveCSS("cursor", "ns-resize");
+      assert.equal(await tick(mark), true, "Missing visible clamped top padding tick");
+      const before = await edits();
+      await page.mouse.down();
+      await page.mouse.move(from.x, from.y + 6 * from.scale, { steps: 8 });
+      await page.mouse.up();
+      await idle(revision + 1);
+      assert.deepEqual(await edits(), [...before, { kind: "layout", id: row.id, field: "paddingTop", value: row.paddingTop + 6 }]);
+      console.log("Passed clamped top padding tick over overlapping right padding");
     }
     assert.deepEqual(errors, []);
     console.log("Passed workspace canvas " + canvasPadding + " padding, isolated preview and one-step history · Chromium " + browser.version());
