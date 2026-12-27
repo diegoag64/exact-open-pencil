@@ -72,6 +72,23 @@ export function movableNestedFrame(graph, node, page) {
   return graph.closest(node.id, frame => !plainFrame(frame))?.id === page;
 }
 
+export function selectionTranslation(graph, { page, selection }, intent, canNudge, movableLayer) {
+  const { ids, dx, dy, gesture } = intent;
+  const nudge = Object.hasOwn(intent, "gesture");
+  if (nudge && (typeof gesture !== "string" || !gesture.length)) throw Error("Invalid selection move");
+  const movable = selection.filter(id => nudge
+    ? canNudge(graph.getNode(id), page) : !graph.getNode(id)?.locked);
+  if (!Array.isArray(ids) || !ids.length || ids.length !== movable.length ||
+      !ids.every((id, i) => id === movable[i]) || !Number.isFinite(dx) || !Number.isFinite(dy))
+    throw Error("Invalid selection move");
+  const items = ids.map(id => {
+    const node = graph.getNode(id);
+    if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
+    return { kind: "move", id, x: node.x + dx, y: node.y + dy };
+  });
+  return { kind: "batch", items, ...(nudge && { gesture }) };
+}
+
 const resizeShapes = new Set(["RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "FRAME", "SECTION"]);
 export function resizableLayer(node, page) {
   return node && node.parentId === page && node.visible && !node.locked && !node.internalOnly && !node.isMask &&
