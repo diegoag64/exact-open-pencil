@@ -41,7 +41,7 @@ import { boardEdits, boardError, boardListShorthand, editBoard, remapBoard, trac
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController } from "./vector.mjs";
-import { sampleMotion } from "./motion.mjs";
+import { sampleMotion, sampleSlideBuild } from "./motion.mjs";
 import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
@@ -1879,16 +1879,20 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (specWork) return refuse("spec-busy");
         return { ...header(), slides: presentationSlides(graph, view.page, { timeline: motionTimeline }) };
       },
-      samplePresentation(slideIndex, time) {
+      samplePresentation(slideIndex, time, buildClock) {
         if (!active()) return refuse("detached");
         if (specWork) return refuse("spec-busy");
         if (!Number.isFinite(slideIndex)) return refuse("invalid");
         const slides = presentationSlides(graph, view.page, { timeline: motionTimeline });
         if (!slides.length) return refuse("no-slides");
         const index = Math.min(Math.max(0, Math.trunc(slideIndex)), slides.length - 1);
-        const result = sampleMotion(graph, view.page, slides[index].id, time, resizesText);
+        const { id } = slides[index];
+        const build = buildClock === undefined ? undefined : sampleSlideBuild(graph, id, buildClock);
+        if (build?.reason) return refuse(build.reason);
+        const result = sampleMotion(graph, view.page, id, time, resizesText);
         return result.reason ? refuse(result.reason) : {
           ...header(), slideIndex: index, slideNumber: index + 1, slideCount: slides.length, ...result,
+          ...(build && { build }),
         };
       },
       exportDesignTokens() {
