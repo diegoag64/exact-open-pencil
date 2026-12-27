@@ -384,8 +384,23 @@ try {
   await page.evaluate(() => { workspace.worker.draftReply = new Promise(resolve => { window.release = resolve; }); });
   await download.click();
   await expect(cancel).toBeVisible();
-  // Discarding an edited tab ends here too, and terminates the worker the export is waiting on.
-  await page.evaluate(() => { workspace.removeTab(workspace.active); window.release(); });
+  // This page has no tab strip, so mounting stops before it releases commands.
+  await page.evaluate(() => { workspace.early = null; });
+  const tabs = () => page.evaluate(() => workspace.tabs.size);
+  const openTabs = await tabs();
+  const close = choice => page.evaluate(choice => choice
+    ? workspace.command("resolveClose", { choice }) : workspace.command("closeTab", { fromMenu: true }), choice);
+  await close();
+  assert.equal(await page.evaluate(() => workspace.pendingClose?.id === workspace.active), true,
+    "closing an edited tab mid-export must ask about its changes");
+  await close("cancel");
+  assert.equal(await tabs(), openTabs);
+  await expect(cancel).toBeVisible();
+  await close();
+  // Discarding terminates the worker the export is waiting on.
+  await close("discard");
+  assert.equal(await tabs(), openTabs - 1);
+  await page.evaluate(() => window.release());
   await expect(cancel).toBeHidden();
   await expect.poll(() => page.evaluate(() => workspace.busy)).toBe(false);
   await expect(page.locator(".inspector output")).not.toContainText("abort");

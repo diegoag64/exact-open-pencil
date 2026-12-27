@@ -5117,7 +5117,7 @@ class Workspace {
       this.afterEdit ??= [name, args];
       return;
     }
-    if (this.busy && this.transferring && !this.closed) {
+    if (this.busy && (this.transferring || this.exporting) && !this.closed) {
       if (name === "closeTab") return this.closeTab(this.active, args.fromMenu, args.middle);
       if (name === "resolveClose" && args.choice !== "save") return this.resolveClose(args.choice);
       if (name === "resolveClose") this.afterEdit ??= [name, args];
@@ -7520,12 +7520,14 @@ class Workspace {
         worker.postMessage({ cancelExport: true });
       };
       cancel.disabled = cancel.hidden = false;
+      this.exporting = true;
       try {
         file = await this.ask(worker, request);
       } catch (error) {
         if (!request.cancelled && !worker.transferAbort.signal.aborted) throw error;
       } finally {
         cancel.hidden = true;
+        this.exporting = false;
       }
       if (this.closed || this.active !== tab) return;
       // The worker may have finished before the request to cancel reached it.
