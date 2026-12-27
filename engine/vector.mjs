@@ -634,9 +634,11 @@ export function createVectorController(editor) {
         throw new Error("The image changed before vectorization finished");
       }
       const vectorized = svgToVectorPaths(svg, { width: node.width, height: node.height });
-      if (!vectorized?.paths.length) throw new Error("The vectorizer returned no editable paths");
+      // A path of bare moves has vertices but draws nothing, so it must not replace the image.
+      const paths = vectorized?.paths.filter((path) => path.vectorNetwork.segments.length > 0);
+      if (!paths?.length) throw new Error("The vectorizer returned no editable paths");
 
-      const frameId = replaceImageWithVectorFrame(node, vectorized);
+      const frameId = replaceImageWithVectorFrame(node, { ...vectorized, paths });
       if (!frameId) throw new Error("Could not replace this image with vector layers");
       return frameId;
     } finally {

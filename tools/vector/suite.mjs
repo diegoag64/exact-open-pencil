@@ -1408,6 +1408,9 @@ await runCase("vectorize_refusals_leave_document_unchanged", async () => {
   await assert.rejects(vec.vectorizeImage(image.id, async () => "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"), /no editable paths/);
   const hidden = IMAGE_SVG.replaceAll("<path ", '<path display="none" ');
   await assert.rejects(vec.vectorizeImage(image.id, async () => hidden), /no editable paths|Could not replace/);
+  const moves = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 48"><path d="M4 4M60 44" fill="#000"/></svg>';
+  await assert.rejects(vec.vectorizeImage(image.id, async () => moves), /no editable paths/);
+  unchanged("move-only paths");
   unchanged("refusals");
 
   let release;
@@ -1430,7 +1433,7 @@ await runCase("vectorize_alpha_edge_undo_hits_and_fig_svg_roundtrip", async () =
     const decoded = ck.MakeImageFromEncoded(png);
     sent = [decoded.width(), decoded.height()];
     decoded.delete();
-    return IMAGE_SVG;
+    return IMAGE_SVG.replace("</svg>", '<path d="M8 8" fill="#000"/></svg>');
   });
   assert.deepEqual(sent, [341, 256], "the provider receives the prepared PNG");
   assert.deepEqual(graph.getNode(board.id).childIds, [frameId]);
