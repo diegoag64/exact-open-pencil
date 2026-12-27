@@ -588,19 +588,25 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
   const outlines = [];
   const candidates = sceneCandidates(snapshot, rows, images, moving, selection,
     left, top, right, bottom, tileWorldSize(exactTileLevel(a)));
+  const draw = (row, raster, x, y) => {
+    if (!raster) return;
+    const { bitmap, dx, dy } = raster;
+    const u = x + dx, v = y + dy;
+    if (u < right && v < bottom && u + bitmap.width > left && v + bitmap.height > top) {
+      if (layers) layers.push({ bitmap, x: u, y: v, blendMode: row.p3Blend });
+      else drawRaster(ctx, row, bitmap, u, v);
+    }
+  };
+  let copy;
   for (const row of candidates) {
     const { x, y } = moving?.group?.has(row.id)
       ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
       : moving?.id === row.id ? moving : row;
     const raster = draft?.ready && draft.id === row.id ? draft.raster : images.get(row.id);
-    if (raster) {
-      const { bitmap, dx, dy } = raster;
-      const u = x + dx, v = y + dy;
-      if (u < right && v < bottom && u + bitmap.width > left && v + bitmap.height > top) {
-        if (layers) layers.push({ bitmap, x: u, y: v, blendMode: row.p3Blend });
-        else drawRaster(ctx, row, bitmap, u, v);
-      }
-    }
+    if (moving?.duplicate && moving.id === row.id && (x !== row.x || y !== row.y)) {
+      draw(row, raster, row.x, row.y);
+      copy = { row, raster, x, y };
+    } else draw(row, raster, x, y);
     if (selection.includes(row.id)) {
       const box = draft?.ready && draft.id === row.id && draft.box;
       const resized = box && (box.width !== row.width || box.height !== row.height);
@@ -615,6 +621,7 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
       }
     }
   }
+  if (copy) draw(copy.row, copy.raster, copy.x, copy.y);
   if (layers) drawWideLayers(ctx, layers, color);
   return outlines;
 }
@@ -6652,6 +6659,8 @@ class Workspace {
           ids = [hit.id];
         }
       }
+      drag.canDuplicate = e.pointerType === "mouse" && hit.duplicable && ids.length === 1;
+      drag.duplicate = drag.canDuplicate && e.altKey;
       if (activate || ids !== selected) {
         if (activate && drag.group) this.activatingGroup = drag;
         const selection = activate
@@ -7114,6 +7123,7 @@ class Workspace {
         this.drag.dragStarted = true;
       }
       if (this.drag.toggleOnly) return;
+      this.drag.duplicate = this.drag.canDuplicate && e.altKey;
       const row = this.drag.origin;
       let dx = e.clientX - this.drag.startX, dy = e.clientY - this.drag.startY;
       const horizontal = Math.abs(dx) >= Math.abs(dy);
@@ -7209,7 +7219,8 @@ class Workspace {
       }
       // Like OpenPencil onMouseUp, commit the last displayed move or pan.
       if (!this.drag.id && !this.drag.pan) c.onpointermove(e);
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin } = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate } = this.drag;
+      const duplicate = canDuplicate && e.altKey;
       this.drag = null;
       if (removeOnClick && !dragStarted) {
         if (this.busy) this.pendingEdits.push({ selection: removeOnClick });
@@ -7237,12 +7248,13 @@ class Workspace {
         return this.navigate(index, camera);
       }
       if (dragStarted) {
+        if (duplicate && !dx && !dy) return this.paint();
         const move = group ? { kind: "translateSelection", ids: [...group], dx, dy }
-          : { kind: "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
+          : { kind: duplicate ? "duplicate" : "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
-          this.pendingMove = { move, id, x, y, group, dx, dy };
+          this.pendingMove = { move, id, x, y, group, dx, dy, duplicate };
           this.queuedMove = true;
           this.pendingEdits.push({ id, move });
         } else if (this.state.selection.includes(id)) this.apply(move);
@@ -7255,8 +7267,17 @@ class Workspace {
       if (this.zoomKey) this.zoomKey.out = held;
       if (this.zoomKey) this.setZoomCursor(held ? magnifyOut : magnifyIn);
     };
+    const duplicateAlt = held => {
+      const drag = this.drag;
+      if (!drag?.canDuplicate || drag.canvas !== c || drag.duplicate === held) return;
+      drag.duplicate = held;
+      if (drag.dragStarted) this.paint();
+    };
     c.onkeyup = e => {
-      if (e.key === "Alt") zoomAlt(false);
+      if (e.key === "Alt") {
+        zoomAlt(false);
+        duplicateAlt(false);
+      }
       if (e.key === "Shift") {
         updateShapeConstraint(e.shiftKey);
         updateResizeConstraint(e.shiftKey);
@@ -7335,7 +7356,10 @@ class Workspace {
         e.preventDefault();
         return this.clearTextSelection();
       }
-      if (e.key === "Alt") zoomAlt(true);
+      if (e.key === "Alt") {
+        zoomAlt(true);
+        duplicateAlt(true);
+      }
       if (e.key === "Shift") {
         updateShapeConstraint(e.shiftKey);
         updateResizeConstraint(e.shiftKey);

@@ -234,6 +234,75 @@ test("resize a layer with one undo step and replay the journal", () => {
   imported.close();
 });
 
+test("duplicate into the source parent with one undo step and remap the journal", () => {
+  const doc = openDocument("duplicate", ids());
+  const view = doc.attach("canvas");
+  const mover = doc.attach("move-only", "move"), reader = doc.attach("reader", "read");
+  const [page] = doc.ready().pageIds;
+  const { created: parent } = send(view, { ...create, shape: "FRAME", width: 300, height: 300 });
+  const { created: id } = send(view, { ...create, parentId: parent });
+  send(view, { ...create, parentId: parent, name: "Next" });
+  send(view, select(id));
+  const intent = { kind: "duplicate", id, x: 116, y: 120 };
+  const start = view.snapshot(), log = doc.log();
+  reject(view, { ...intent, id: "missing" }, "unknown-layer");
+  reject(view, { ...intent, id: page }, "unknown-layer");
+  reject(view, { ...intent, y: NaN }, "invalid");
+  reject(mover, intent, "forbidden");
+  reject(reader, intent, "forbidden");
+  equal(view.snapshot(), start);
+  equal(doc.log(), log);
+  const { created, selection, revision, undo: label } = send(view, intent);
+  equal([selection, revision, label], [[created], start.revision + 1, "Duplicate"]);
+  equal(doc.log().slice(log.length).map(entry => [entry.intent, entry.created]), [[intent, created]]);
+
+  send(view, undo);
+  equal(view.snapshot().selection, [id]);
+  equal(view.snapshot().undo, start.undo);
+  send(view, redo);
+  equal(view.snapshot().selection, [created]);
+  // Refer to the created layer in a later replayed edit.
+  send(view, select(created));
+  const copy = replay("duplicate-copy", doc.log(), ids(5252));
+  const reopened = copy.views.get("canvas").snapshot();
+  equal(reopened.revision, view.snapshot().revision);
+  equal(reopened.selection.length, 1);
+  equal(reopened.selection[0].startsWith("5252:"), true);
+  copy.session.close();
+  doc.close();
+
+  const graph = new SceneGraph(ids());
+  const parentNode = graph.createNode("FRAME", graph.getPages()[0].id);
+  const source = graph.createNode("FRAME", parentNode.id, { x: 10, y: 15, width: 80, height: 60, opacity: 0.75 });
+  const child = graph.createNode("ELLIPSE", source.id, { x: 5, y: 7, width: 20, height: 25 });
+  const locked = graph.createNode("RECTANGLE", parentNode.id, { locked: true });
+  const imported = bindDocument("imported-duplicate", graph), other = imported.attach("canvas");
+  send(other, select(source.id));
+  const initial = other.snapshot(), originalLog = imported.log();
+  reject(other, { ...intent, id: graph.rootId }, "unknown-layer");
+  reject(other, { ...intent, id: locked.id }, "locked");
+  equal(other.snapshot(), initial);
+  equal(imported.log(), originalLog);
+  const { created: duplicate } = send(other, { ...intent, id: source.id });
+  const box = ({ type, parentId, x, y, width, height, opacity }) => [type, parentId, x, y, width, height, opacity];
+  const order = () => graph.getChildren(parentNode.id).map(node => node.id);
+  const checkCopy = () => {
+    equal(order(), [source.id, locked.id, duplicate]);
+    equal(box(graph.getNode(source.id)), ["FRAME", parentNode.id, 10, 15, 80, 60, 0.75]);
+    equal(box(graph.getNode(duplicate)), ["FRAME", parentNode.id, 116, 120, 80, 60, 0.75]);
+    const [clonedChild] = graph.getChildren(duplicate);
+    equal(box(clonedChild), ["ELLIPSE", duplicate, 5, 7, 20, 25, child.opacity]);
+    equal(clonedChild.id === child.id, false);
+  };
+  checkCopy();
+  send(other, undo);
+  equal(order(), [source.id, locked.id]);
+  equal(graph.getNode(duplicate), undefined);
+  send(other, redo);
+  checkCopy();
+  imported.close();
+});
+
 test("reverse parent frames while preserving world bounds, order and cycle rejection", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -2931,6 +3000,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 79) throw Error(`incomplete session suite: ${passed.length} of 79`);
+if (passed.length !== 80) throw Error(`incomplete session suite: ${passed.length} of 80`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

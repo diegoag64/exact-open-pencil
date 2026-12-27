@@ -298,6 +298,11 @@ function movableLayer(node) {
   return pageLeaf(node) || movableFrame(node);
 }
 
+function canvasDuplicate(node, page) {
+  return node?.parentId === page && node.visible && !node.locked && !node.internalOnly &&
+    !node.isMask && movableLayer(node);
+}
+
 function framedPage(page) {
   const [first] = graph.getChildren(page);
   return container(first) && !emptyPageFrame(first);
@@ -512,6 +517,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (movableFrame(n) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
     if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
+    if (!row.nested && canvasDuplicate(n, graph.pageOf(n.id))) row.duplicable = true;
     if (!row.nested && !coverage && resizableLayer(n, graph.pageOf(n.id))) {
       row.resizable = true;
       const lockedRatio = n.targetAspectRatio;
@@ -2039,7 +2045,8 @@ export async function dispatch(message, rasterizer, onProgress) {
   }
   let { intent } = message;
   if (
-    !["formatText", "editText", "replaceText", "create", "move", "resize", "reparent", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["formatText", "editText", "replaceText", "create", "duplicate", "move", "resize", "reparent", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
   ) {

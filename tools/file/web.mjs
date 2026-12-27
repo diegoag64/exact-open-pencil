@@ -28908,6 +28908,149 @@ async function shiftResize(browser, engine) {
   }
 }
 
+async function altDuplicate(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.duplicateRows = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    const action = id => tab.getByTestId(id).click();
+    await action("welcome-skip");
+    await action("home-new-design");
+    const canvas = tab.getByLabel("Drawing");
+    const idle = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`);
+    const move = async (x, y) => tab.mouse.move(...await canvas.evaluate((c, [x, y]) => {
+      const m = c.getContext("2d").getTransform(), rect = c.getBoundingClientRect();
+      return [rect.left + (m.e + x * m.a) / devicePixelRatio, rect.top + (m.f + y * m.d) / devicePixelRatio];
+    }, [x, y]));
+    const drag = async (x, y, dx, dy) => {
+      await move(x, y);
+      await tab.mouse.down();
+      await move(x + dx, y + dy);
+    };
+    const pixel = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const ctx = c.getContext("2d"), m = ctx.getTransform();
+      return Array.from(ctx.getImageData(Math.round(m.e + x * m.a), Math.round(m.f + y * m.d), 1, 1).data);
+    }, [x, y]);
+    const rows = () => tab.evaluate(() => window.duplicateRows);
+    const checkRows = async expected => {
+      const actual = await rows();
+      assert.deepEqual(actual.map(({ x, y, width, height }) => [x, y, width, height]), expected);
+      assert.deepEqual(await tab.locator("button[data-layer]").evaluateAll(buttons =>
+        buttons.map(button => button.dataset.layer)), actual.map(row => row.id));
+      return actual.map(row => row.id);
+    };
+    const source = [160, 150, 90, 70], sibling = [380, 300, 60, 45];
+    const target = [320, 150, 90, 70];
+    const before = [source, sibling], after = [...before, target];
+    await idle(0).waitFor();
+    await canvas.press("r");
+    await drag(...source);
+    await tab.mouse.up();
+    await idle(1).waitFor();
+    await canvas.press("r");
+    await drag(...sibling);
+    await tab.mouse.up();
+    await idle(2).waitFor();
+    const [id] = await checkRows(before);
+    await tab.locator(`[data-layer="${id}"]`).click();
+    await idle(2).and(tab.locator(`[data-selection="${id}"]`)).waitFor();
+    const ink = await pixel(205, 185), background = await pixel(360, 185);
+    assert.notDeepEqual(ink, background);
+
+    await drag(205, 185, 160, 30);
+    await tab.mouse.up();
+    await idle(3).waitFor();
+    await checkRows([[320, 180, 90, 70], sibling]);
+    assert.equal(await idle(3).getAttribute("data-undo"), "Move");
+    await action("undo");
+    await idle(4).waitFor();
+    await checkRows(before);
+    await tab.locator(`[data-layer="${id}"]`).click();
+    await idle(4).and(tab.locator(`[data-selection="${id}"]`)).waitFor();
+
+    await tab.keyboard.down("Alt");
+    await drag(205, 185, 160, 0);
+    assert.deepEqual(await pixel(205, 185), ink, "preview retains the original");
+    assert.deepEqual(await pixel(360, 185), ink, "preview draws the copy");
+    await checkRows(before);
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    await tab.keyboard.up("Alt");
+    await idle(4).waitFor();
+    await checkRows(before);
+    assert.deepEqual(await pixel(360, 185), background);
+    assert.equal(await idle(4).getAttribute("data-redo"), "Move");
+
+    await tab.keyboard.down("Alt");
+    await move(205, 185);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await tab.keyboard.up("Alt");
+    await idle(4).waitFor();
+    await checkRows(before);
+    assert.equal(await idle(4).getAttribute("data-selection"), id);
+
+    await tab.keyboard.down("Shift");
+    await drag(205, 185, 160, 30);
+    assert.deepEqual(await pixel(205, 185), background, "plain drag moves the original in the preview");
+    await tab.keyboard.down("Alt");
+    assert.deepEqual(await pixel(205, 185), ink, "pressing Alt restores the original in the preview");
+    await tab.keyboard.up("Alt");
+    assert.deepEqual(await pixel(205, 185), background, "releasing Alt restores the move preview");
+    await tab.keyboard.down("Alt");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    await tab.keyboard.up("Alt");
+    await idle(5).waitFor();
+    const [, , copyId] = await checkRows(after);
+    assert.notEqual(copyId, id);
+    assert.equal(await idle(5).getAttribute("data-selection"), copyId);
+    assert.equal(await idle(5).getAttribute("data-undo"), "Duplicate");
+    await action("undo");
+    await idle(6).waitFor();
+    await checkRows(before);
+    assert.equal(await idle(6).getAttribute("data-selection"), id);
+    assert.equal(await idle(6).getAttribute("data-undo"), "Create rectangle");
+    await action("redo");
+    await idle(7).waitFor();
+    await checkRows(after);
+    assert.equal(await idle(7).getAttribute("data-selection"), copyId);
+    const png = capture + "/" + engine + "-alt-duplicate.png";
+    await tab.screenshot({ path: png });
+
+    await action("save");
+    await idle(7).and(tab.locator('[data-saved="7"]')).waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-alt-duplicate.fig";
+    await (await download).saveAs(copy);
+    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await idle(0).waitFor();
+    await checkRows(after);
+    if (engine === "chromium" && process.env.PENCIL_ALT_DUPLICATE_PNG)
+      await writeFile(process.env.PENCIL_ALT_DUPLICATE_PNG, await readFile(png));
+    console.log("Passed Alt duplicate preview, plain move control, zero-distance and Escape cancellation, undo/redo and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 const paintOnly = process.argv[6] === "--paint";
 const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
@@ -28931,11 +29074,14 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { settleFrame: true });
         else if (authoringOnly) {
-          if (process.env.PENCIL_SHIFT_RESIZE !== "1") {
-            await drawRectangle(client, engine);
-            await drawAdditionalShapes(client, engine);
+          if (process.env.PENCIL_ALT_DUPLICATE !== "1") {
+            if (process.env.PENCIL_SHIFT_RESIZE !== "1") {
+              await drawRectangle(client, engine);
+              await drawAdditionalShapes(client, engine);
+            }
+            await shiftResize(client, engine);
           }
-          await shiftResize(client, engine);
+          if (process.env.PENCIL_SHIFT_RESIZE !== "1") await altDuplicate(client, engine);
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);

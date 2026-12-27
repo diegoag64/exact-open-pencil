@@ -173,7 +173,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "resize", "reparent", "batch", "delete", "opacity", "variableMode", "variableValue", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
+const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "variableMode", "variableValue", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -762,6 +762,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "move":
         if (!canMove(page, id)) return "unknown-layer";
         return finite(x, y) ? null : "invalid";
+      case "duplicate": {
+        const node = graph.getNode(id);
+        if (!node?.parentId || node.type === "CANVAS" || graph.pageOf(id) !== page) return "unknown-layer";
+        if (graph.closest(id, layer => layer.id !== page && layer.locked)) return "locked";
+        if (!node.visible || node.internalOnly || node.isMask || !selectable(page, id) ||
+            !plainFrameAncestry(graph, node.parentId, page)) return "unknown-layer";
+        return finite(x, y) ? null : "invalid";
+      }
       case "resize": {
         const node = graph.getNode(id), { width, height } = intent;
         if (node?.parentId === page && node.locked) return "locked";
@@ -1164,6 +1172,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "resize":
         editor.updateNodeWithUndo(id, { x, y, width: intent.width, height: intent.height }, "Resize");
         break;
+      case "duplicate": {
+        const node = graph.getNode(id), { parentId } = node;
+        editor.recordEdit({ label: "Duplicate", selection: "restore" }, () => {
+          created = graph.cloneTree(id, parentId, { x, y }).id;
+          editor.select([created]);
+        });
+        break;
+      }
       case "reparent": {
         const siblings = graph.getNode(intent.parentId).childIds;
         const without = siblings.filter(cid => cid !== id);
@@ -1467,7 +1483,7 @@ export function replay(doc, log, generateId) {
     views = new Map();
   function remap(intent) {
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move", "resize", "layout", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
+    if (["delete", "opacity", "duplicate", "move", "resize", "layout", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
