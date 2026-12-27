@@ -103,9 +103,13 @@ try {
   assert.equal((await paste(empty)).undoGroupId, null);
   assert.deepEqual(view.snapshot(), before);
   const [schema] = parseFigKiwiChunks(binary);
+  const extraChunk = new Uint8Array(binary.length + 5);
+  extraChunk.set(binary);
+  extraChunk[binary.length] = 1;
   const invalids = [
     [new TextEncoder().encode("foreign JSON"), "MALFORMED_PAYLOAD", controller],
     [binary.subarray(0, -1), "MALFORMED_PAYLOAD", controller],
+    [extraChunk, "MALFORMED_PAYLOAD", controller],
     [buildFigKiwi(schema, new Uint8Array([1]), undefined, deflateSync), "MALFORMED_PAYLOAD", controller],
   ];
   const bomb = buildFigKiwi(schema, new Uint8Array(1024 * 1024), undefined, deflateSync);

@@ -3,7 +3,7 @@ import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
 import { materializeFigFragment } from "@open-pencil/fig";
 import { convertFontFeatures, FONT_FEATURE_DEFAULTS, forEachImageReference } from "@open-pencil/fig/node-change";
 import { initCodec } from "@open-pencil/kiwi/fig/codec";
-import { figFileKind, parseFigKiwiChunks, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/container";
+import { figFileKind, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/container";
 import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { computeImageHash, imageHeader } from "@open-pencil/scene-graph/images";
@@ -93,9 +93,18 @@ function capture(node, graph) {
 
 function clipboardChunks(binary) {
   if (figFileKind(binary) !== "design") throw bad();
-  const chunks = parseFigKiwiChunks(binary);
-  if (chunks?.length !== 2 || chunks.some(chunk => !chunk.length) ||
-      chunks.reduce((size, chunk) => size + 4 + chunk.length, 12) !== binary.length) throw bad();
+  const view = new DataView(binary.buffer, binary.byteOffset, binary.byteLength);
+  const chunks = [];
+  let offset = 12;
+  for (let i = 0; i < 2; i++) {
+    if (offset + 4 > binary.length) throw bad();
+    const size = view.getUint32(offset, true);
+    offset += 4;
+    if (!size || offset + size > binary.length) throw bad();
+    chunks.push(binary.subarray(offset, offset + size));
+    offset += size;
+  }
+  if (offset !== binary.length) throw bad();
   return chunks;
 }
 
