@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `tools/desktop.py`, `tools/desktop/capabilities.json`, `evidence/0500.md`
+**Governs:** `tools/desktop.py`, `tools/desktop/capabilities.json`, `tools/native/FontCacheTest.swift`, `evidence/0500.md`
 **Source:** `desktop/AGENTS.md`, `desktop/capabilities`, `desktop/src/launch`, `desktop/src/menu`, `desktop/src/updates.rs`, `packaging`, `tests/e2e/native`
 **Related:** LLP 0104, LLP 0202, LLP 0209
 
@@ -17,10 +17,12 @@
 1. Build a per-host capability table for macOS, Linux GTK and Windows. Prove view admission before filling in each adapter. On a blocked host preserve the smallest reproducer, independent fallback and unresolved parity rows.
 2. Replace Tauri services for windows, file associations, scoped paths, deep links, menu ownership, fonts, system state, credential storage, local network and updater. Rebuild package channels, signing and rollback in test environments.
 
-Next open step (2): restore the pinned SDK and reference inputs and rerun
-the background workspace witness (`python3 tools/parity/scratch.py run python3 tools/native.py --scoped-files`).
-Then qualify real Open and Save panels, security-scoped bookmark revival and
-revocation, and signed sandboxed delivery. macOS scoped paths remain partial.
+Next independent step (2): qualify macOS menu and shortcut routing to the
+focused workspace, including behavior when focus moves. Restore the pinned
+SDK and reference inputs to run the background workspace witness
+(`python3 tools/parity/scratch.py run python3 tools/native.py --scoped-files`).
+Real Open and Save panels, security-scoped bookmark revival and revocation,
+and signed sandboxed delivery remain open.
 
 ## Verification
 
@@ -41,3 +43,9 @@ widget route. The browser fallback passes neither native row.
 verifies outside-container read and Save Copy denial, fail-closed required
 scope, rejection of unscoped bookmarks and cross-process draft recovery in
 an ad-hoc signed App Sandbox probe. It is not a workspace launch.
+
+[Step 3 macOS local fonts and cache](../evidence/0500.md#step-3-macos-local-fonts-and-cache)
+verifies CoreText discovery and the system UI font, cache round-trips and
+usage, path confinement, input limits, and clearing with stale generation
+rejection. The background probe does not launch the workspace or qualify
+font rendering. macOS fonts remain partial.
