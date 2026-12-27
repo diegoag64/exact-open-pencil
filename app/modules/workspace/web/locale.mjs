@@ -1104,7 +1104,7 @@ export const documentErrors = {
     "recent": "Cannot update recent files.",
     "refresh": "Copy saved, but the list could not refresh.",
     "open": "Could not open FIG.",
-    "unsupported": "Unsupported file. Choose a .fig document."
+    "unsupported": "Unsupported file. Choose a .fig, .jam, or .deck document."
   },
   "ar": {
     "write": "تعذّر الحفظ. أعد محاولة حفظ نسخة.",
@@ -1113,7 +1113,7 @@ export const documentErrors = {
     "recent": "تعذّر تحديث الملفات الأخيرة.",
     "refresh": "حُفظت النسخة، لكن تعذّر تحديث القائمة.",
     "open": "تعذّر فتح ملف FIG.",
-    "unsupported": "نوع الملف غير مدعوم. اختر مستندًا بامتداد ⁦.fig⁩."
+    "unsupported": "نوع الملف غير مدعوم. اختر مستندًا بامتداد ⁦.fig⁩ أو ⁦.jam⁩ أو ⁦.deck⁩."
   },
   "de": {
     "write": "Speichern fehlgeschlagen. Versuche erneut, eine Kopie zu speichern.",
@@ -1122,7 +1122,7 @@ export const documentErrors = {
     "recent": "Zuletzt verwendete Dateien können nicht aktualisiert werden.",
     "refresh": "Kopie gespeichert, aber die Liste konnte nicht aktualisiert werden.",
     "open": "FIG-Datei konnte nicht geöffnet werden.",
-    "unsupported": "Dateityp nicht unterstützt. Wähle eine .fig-Datei."
+    "unsupported": "Dateityp nicht unterstützt. Wähle eine Datei mit der Endung .fig, .jam oder .deck."
   },
   "es": {
     "write": "No se pudo guardar. Intenta guardar una copia de nuevo.",
@@ -1131,7 +1131,7 @@ export const documentErrors = {
     "recent": "No se pudieron actualizar los archivos recientes.",
     "refresh": "Se guardó la copia, pero no se pudo actualizar la lista.",
     "open": "No se pudo abrir el archivo FIG.",
-    "unsupported": "Archivo no compatible. Elige un documento .fig."
+    "unsupported": "Archivo no compatible. Elige un documento .fig, .jam o .deck."
   },
   "fr": {
     "write": "Échec de l’enregistrement. Réessayez d’enregistrer une copie.",
@@ -1140,7 +1140,7 @@ export const documentErrors = {
     "recent": "Impossible de mettre à jour les fichiers récents.",
     "refresh": "Copie enregistrée, mais la liste n’a pas pu être actualisée.",
     "open": "Impossible d’ouvrir le fichier FIG.",
-    "unsupported": "Format non pris en charge. Choisissez un document .fig."
+    "unsupported": "Format non pris en charge. Choisissez un document .fig, .jam ou .deck."
   },
   "it": {
     "write": "Salvataggio non riuscito. Riprova a salvare una copia.",
@@ -1149,7 +1149,7 @@ export const documentErrors = {
     "recent": "Impossibile aggiornare i file recenti.",
     "refresh": "Copia salvata, ma è impossibile aggiornare l’elenco.",
     "open": "Impossibile aprire il file FIG.",
-    "unsupported": "File non supportato. Scegli un documento .fig."
+    "unsupported": "File non supportato. Scegli un documento .fig, .jam o .deck."
   },
   "ja": {
     "write": "保存できませんでした。もう一度コピーを保存してください。",
@@ -1158,7 +1158,7 @@ export const documentErrors = {
     "recent": "最近のファイルを更新できません。",
     "refresh": "コピーは保存されましたが、一覧を更新できませんでした。",
     "open": "FIG ファイルを開けませんでした。",
-    "unsupported": "未対応のファイルです。.fig ファイルを選択してください。"
+    "unsupported": "未対応のファイルです。.fig、.jam、または .deck ファイルを選択してください。"
   },
   "ko": {
     "write": "저장하지 못했습니다. 사본 저장을 다시 시도하세요.",
@@ -1167,7 +1167,7 @@ export const documentErrors = {
     "recent": "최근 파일을 업데이트할 수 없습니다.",
     "refresh": "사본을 저장했지만 목록을 새로 고칠 수 없습니다.",
     "open": "FIG 파일을 열 수 없습니다.",
-    "unsupported": "지원하지 않는 파일입니다. .fig 문서를 선택하세요."
+    "unsupported": "지원하지 않는 파일입니다. .fig, .jam 또는 .deck 문서를 선택하세요."
   },
   "pl": {
     "write": "Zapisywanie nie powiodło się. Spróbuj ponownie zapisać kopię.",
@@ -1176,7 +1176,7 @@ export const documentErrors = {
     "recent": "Nie można zaktualizować ostatnich plików.",
     "refresh": "Zapisano kopię, ale nie udało się odświeżyć listy.",
     "open": "Nie można otworzyć pliku FIG.",
-    "unsupported": "Nieobsługiwany plik. Wybierz dokument .fig."
+    "unsupported": "Nieobsługiwany plik. Wybierz dokument .fig, .jam lub .deck."
   },
   "pt-BR": {
     "write": "Falha ao salvar. Tente salvar uma cópia novamente.",
@@ -1185,7 +1185,7 @@ export const documentErrors = {
     "recent": "Não foi possível atualizar os arquivos recentes.",
     "refresh": "Cópia salva, mas não foi possível atualizar a lista.",
     "open": "Não foi possível abrir o arquivo FIG.",
-    "unsupported": "Arquivo não compatível. Escolha um documento .fig."
+    "unsupported": "Arquivo não compatível. Escolha um documento .fig, .jam ou .deck."
   },
   "ru": {
     "write": "Не удалось сохранить. Попробуйте сохранить копию ещё раз.",
@@ -1194,7 +1194,7 @@ export const documentErrors = {
     "recent": "Не удалось обновить недавние файлы.",
     "refresh": "Копия сохранена, но не удалось обновить список.",
     "open": "Не удалось открыть файл FIG.",
-    "unsupported": "Файл не поддерживается. Выберите документ .fig."
+    "unsupported": "Файл не поддерживается. Выберите документ .fig, .jam или .deck."
   },
   "zh-CN": {
     "write": "保存失败。请重试保存副本。",
@@ -1203,7 +1203,7 @@ export const documentErrors = {
     "recent": "无法更新最近的文件。",
     "refresh": "副本已保存，但无法刷新列表。",
     "open": "无法打开 FIG 文件。",
-    "unsupported": "不支持此文件。请选择 .fig 文档。"
+    "unsupported": "不支持此文件。请选择 .fig、.jam 或 .deck 文档。"
   }
 };
 
@@ -1666,18 +1666,18 @@ export const motionScrubLabels = {
 };
 
 export const presentationLabels = {
-  en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause"],
-  ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت"],
-  de: ["Präsentieren", "Präsentation schließen", "Vorherige Folie", "Nächste Folie", "Folie", "Zeit (s)", "Abspielen", "Pausieren"],
-  es: ["Presentar", "Cerrar presentación", "Diapositiva anterior", "Diapositiva siguiente", "Diapositiva", "Tiempo (s)", "Reproducir", "Pausar"],
-  fr: ["Présenter", "Fermer la présentation", "Diapositive précédente", "Diapositive suivante", "Diapositive", "Temps (s)", "Lire", "Mettre en pause"],
-  it: ["Presenta", "Chiudi presentazione", "Diapositiva precedente", "Diapositiva successiva", "Diapositiva", "Tempo (s)", "Riproduci", "Metti in pausa"],
-  ja: ["プレゼンテーション", "プレゼンテーションを閉じる", "前のスライド", "次のスライド", "スライド", "時間（秒）", "再生", "一時停止"],
-  ko: ["프레젠테이션", "프레젠테이션 닫기", "이전 슬라이드", "다음 슬라이드", "슬라이드", "시간(초)", "재생", "일시 정지"],
-  pl: ["Prezentuj", "Zamknij prezentację", "Poprzedni slajd", "Następny slajd", "Slajd", "Czas (s)", "Odtwórz", "Wstrzymaj"],
-  "pt-BR": ["Apresentar", "Fechar apresentação", "Slide anterior", "Próximo slide", "Slide", "Tempo (s)", "Reproduzir", "Pausar"],
-  ru: ["Показать презентацию", "Закрыть презентацию", "Предыдущий слайд", "Следующий слайд", "Слайд", "Время (с)", "Воспроизвести", "Приостановить"],
-  "zh-CN": ["演示", "关闭演示", "上一张幻灯片", "下一张幻灯片", "幻灯片", "时间（秒）", "播放", "暂停"],
+  en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause", "Speaker notes"],
+  ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت", "ملاحظات المتحدث"],
+  de: ["Präsentieren", "Präsentation schließen", "Vorherige Folie", "Nächste Folie", "Folie", "Zeit (s)", "Abspielen", "Pausieren", "Vortragsnotizen"],
+  es: ["Presentar", "Cerrar presentación", "Diapositiva anterior", "Diapositiva siguiente", "Diapositiva", "Tiempo (s)", "Reproducir", "Pausar", "Notas del presentador"],
+  fr: ["Présenter", "Fermer la présentation", "Diapositive précédente", "Diapositive suivante", "Diapositive", "Temps (s)", "Lire", "Mettre en pause", "Notes du présentateur"],
+  it: ["Presenta", "Chiudi presentazione", "Diapositiva precedente", "Diapositiva successiva", "Diapositiva", "Tempo (s)", "Riproduci", "Metti in pausa", "Note del relatore"],
+  ja: ["プレゼンテーション", "プレゼンテーションを閉じる", "前のスライド", "次のスライド", "スライド", "時間（秒）", "再生", "一時停止", "スピーカーノート"],
+  ko: ["프레젠테이션", "프레젠테이션 닫기", "이전 슬라이드", "다음 슬라이드", "슬라이드", "시간(초)", "재생", "일시 정지", "발표자 노트"],
+  pl: ["Prezentuj", "Zamknij prezentację", "Poprzedni slajd", "Następny slajd", "Slajd", "Czas (s)", "Odtwórz", "Wstrzymaj", "Notatki prelegenta"],
+  "pt-BR": ["Apresentar", "Fechar apresentação", "Slide anterior", "Próximo slide", "Slide", "Tempo (s)", "Reproduzir", "Pausar", "Notas do apresentador"],
+  ru: ["Показать презентацию", "Закрыть презентацию", "Предыдущий слайд", "Следующий слайд", "Слайд", "Время (с)", "Воспроизвести", "Приостановить", "Заметки докладчика"],
+  "zh-CN": ["演示", "关闭演示", "上一张幻灯片", "下一张幻灯片", "幻灯片", "时间（秒）", "播放", "暂停", "演讲者备注"],
 };
 
 export const motionLabels = {
@@ -2016,6 +2016,20 @@ export const assetExportLabels = {
   "pt-BR": ["Exportar", "Adicionar exportação", "Remover exportação", "Formato de exportação", "Escala de exportação", "Misto", "Efeitos não compatíveis"],
   "ru": ["Экспорт", "Добавить экспорт", "Удалить экспорт", "Формат экспорта", "Масштаб экспорта", "Смешанное", "Неподдерживаемые эффекты"],
   "zh-CN": ["导出", "添加导出", "移除导出", "导出格式", "导出缩放", "混合", "不支持的效果"],
+};
+export const cancelExportLabels = {
+  "en": "Cancel export",
+  "ar": "إلغاء التصدير",
+  "de": "Export abbrechen",
+  "es": "Cancelar exportación",
+  "fr": "Annuler l’export",
+  "it": "Annulla esportazione",
+  "ja": "エクスポートをキャンセル",
+  "ko": "내보내기 취소",
+  "pl": "Anuluj eksport",
+  "pt-BR": "Cancelar exportação",
+  "ru": "Отменить экспорт",
+  "zh-CN": "取消导出",
 };
 
 export const gamutLabels = {

@@ -370,7 +370,7 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
                 raise ValueError("Check Core's fallback pack lookup: " + lookup)
             source = source.replace(lookup, replacement)
         script.write_text(source)
-    for asset in ["canvaskit/dist/canvaskit.wasm", "taffy/dist/taffy.wasm",
+    for asset in ["canvaskit/dist/canvaskit.wasm", "taffy/dist/taffy.wasm", "html-engine/wasm/html-engine.wasm",
                   "core/node_modules/harfbuzzjs/dist/harfbuzz.wasm", "core/assets/InterVariable.ttf",
                   "core/assets/InterVariable-Italic.ttf", "core/assets/Inter-SemiBold.ttf", "core/assets/CaveatVariable.woff2",
                   "core/assets/Inter-OFL.txt", "core/assets/Caveat-OFL.txt", "core/assets/OpenPencilEmojiMetrics-OFL.txt",
@@ -481,7 +481,11 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
                         *(["--negative-control"] if drafts_negative else [])], check=True)
         check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
         return capture
-    if authoring:
+    position_only = os.environ.get("PENCIL_MIXED_POSITION") == "1"
+    placement_only = any(os.environ.get(scope) == "1" for scope in
+                         ("PENCIL_EQUIVALENT_PLACEMENT", "PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE",
+                          "PENCIL_NESTED_PLACEMENT", "PENCIL_NESTED_PLACEMENT_NEGATIVE"))
+    if authoring and not (position_only or placement_only):
         subprocess.run([bun, "-e", (ROOT / "tools/file/component-visibility.mjs").read_text(),
                         str(capture / "component-visibility.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/file/component-nested.mjs").read_text(),
@@ -510,7 +514,7 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
     section_only = os.environ.get("PENCIL_SECTION_COLLAPSE") == "1"
-    if authoring and not section_only and (os.environ.get("PENCIL_REPEATED_NUDGE") == "1" or
+    if authoring and not (section_only or position_only or placement_only) and (os.environ.get("PENCIL_REPEATED_NUDGE") == "1" or
                                           all(os.environ.get(scope) != "1" for scope in ("PENCIL_ALT_DUPLICATE", "PENCIL_SHIFT_RESIZE"))):
         subprocess.run([bun, "-e", """
 import { SceneGraph } from "@open-pencil/scene-graph";
@@ -524,7 +528,7 @@ for (const [name, x, locked] of [["Nudge", 160, false], ["Locked", 380, true]]) 
 }
 await Bun.write(process.env.NUDGE_FIXTURE, (await figFormat.writeDocument(graph)).data);
 """], cwd=SOURCE, check=True, env={**os.environ, "NUDGE_FIXTURE": str(capture / "nudge.fig")})
-    if authoring and (section_only or all(os.environ.get(scope) != "1" for scope in
+    if authoring and not (position_only or placement_only) and (section_only or all(os.environ.get(scope) != "1" for scope in
                                          ("PENCIL_REPEATED_NUDGE", "PENCIL_ALT_DUPLICATE", "PENCIL_SHIFT_RESIZE"))):
         subprocess.run([bun, "-e", """
 import { SceneGraph } from "@open-pencil/scene-graph";
@@ -543,6 +547,56 @@ add("RECTANGLE", target, "Existing Child", 15, 20, 30, 30, fill(0.4, 0.45, 0.67)
 add("RECTANGLE", page, "Drop Candidate", 470, 285, 40, 38, fill(0.78, 0.28, 0.57));
 await Bun.write(process.env.SECTION_FIXTURE, (await figFormat.writeDocument(graph)).data);
 """], cwd=SOURCE, check=True, env={**os.environ, "SECTION_FIXTURE": str(capture / "section.fig")})
+    if authoring and not placement_only and (position_only or all(os.environ.get(scope) != "1" for scope in
+                                          ("PENCIL_SECTION_COLLAPSE", "PENCIL_REPEATED_NUDGE",
+                                           "PENCIL_ALT_DUPLICATE", "PENCIL_SHIFT_RESIZE"))):
+        subprocess.run([bun, "-e", """
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { figFormat } from "@open-pencil/core/io";
+const graph = new SceneGraph(), page = graph.getPages()[0].id;
+for (const [name, x, width, height, locked, color] of [
+  ["Blue", 120, 66, 94, false, { r: 0.15, g: 0.40, b: 0.89, a: 1 }],
+  ["Green", 260, 114, 58, false, { r: 0.15, g: 0.70, b: 0.48, a: 1 }],
+  ["Locked", 430, 94, 76, true, { r: 0.86, g: 0.42, b: 0.26, a: 1 }],
+]) {
+  graph.createNode("RECTANGLE", page, { name, x, y: name === "Blue" ? 150.00390625 : 150, width, height, locked,
+    fills: [{ type: "SOLID", color, opacity: 1, visible: true }] });
+}
+graph.updateNode(page, { guides: [{ id: "position-guide", axis: "y", position: 320 }] });
+await Bun.write(process.env.POSITION_FIXTURE, (await figFormat.writeDocument(graph)).data);
+"""], cwd=SOURCE, check=True, env={**os.environ, "POSITION_FIXTURE": str(capture / "position.fig")})
+    if authoring and (placement_only or all(os.environ.get(scope) != "1" for scope in
+                                           ("PENCIL_MIXED_POSITION", "PENCIL_SECTION_COLLAPSE",
+                                            "PENCIL_REPEATED_NUDGE", "PENCIL_ALT_DUPLICATE", "PENCIL_SHIFT_RESIZE"))):
+        subprocess.run([bun, "-e", """
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { figFormat } from "@open-pencil/core/io";
+const rects = [
+  ["Blue", 120, 150, 66, 67, [0.15, 0.40, 0.89]],
+  ["Green", 260, 150, 114, 73, [0.15, 0.70, 0.48]],
+  ["Snap Target", 430, 170, 90, 95, [0.86, 0.42, 0.26]],
+];
+for (const fixture of ["placement", "nested-placement", "overflow-placement"]) {
+  const nested = fixture !== "placement", overflow = fixture === "overflow-placement";
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  let ox = nested ? 80 : 0, oy = nested ? 90 : 0;
+  let parent = nested ? graph.createNode("FRAME", page, { name: "Placement Frame", x: ox, y: oy,
+    width: 480, height: 240, fills: [] }).id : page;
+  if (overflow) {
+    parent = graph.createNode("FRAME", parent, { name: "Inner Frame", x: 20, y: 20, clipsContent: false,
+      width: 440, height: 100, fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 },
+        opacity: 1, visible: true }] }).id;
+    ox += 20;
+    oy += 20;
+  }
+  for (const [name, x, y, width, height, [r, g, b]] of rects) {
+    graph.createNode("RECTANGLE", parent, { name, x: x - ox, y: y - oy, width, height,
+      fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+  }
+  await Bun.write(process.env.PLACEMENT_CAPTURE + "/" + fixture + ".fig",
+    (await figFormat.writeDocument(graph)).data);
+}
+"""], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_CAPTURE": str(capture)})
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
             else "--paint-content-redraw" if content_redraw
             else "--paint-settle-frame" if settle_frame
@@ -643,6 +697,12 @@ if __name__ == "__main__":
                 shutil.copyfile(capture / "playback.png", os.environ["MOTION_PLAYBACK_SCREENSHOT"])
             if "PRESENTATION_SCREENSHOT" in os.environ:
                 shutil.copyfile(capture / "presentation.png", os.environ["PRESENTATION_SCREENSHOT"])
+            if "PRESENTATION_BUILD_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "presentation-build.png", os.environ["PRESENTATION_BUILD_SCREENSHOT"])
+            if "PRESENTATION_DECK_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "presentation-deck.png", os.environ["PRESENTATION_DECK_SCREENSHOT"])
+            if "PRESENTATION_TRANSITION_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "presentation-deck-transition.png", os.environ["PRESENTATION_TRANSITION_SCREENSHOT"])
         elif automation:
             capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
             print("Capture", capture, flush=True)

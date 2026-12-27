@@ -204,7 +204,7 @@ export class WorkspaceTransferController {
     if (!Array.isArray(files)) throw malformed();
     const deferredDocuments = [], media = [];
     for (const file of files) {
-      if (/\.(fig|pen)$/i.test(file?.name)) deferredDocuments.push(file);
+      if (/\.(fig|pen|deck)$/i.test(file?.name)) deferredDocuments.push(file);
       else media.push(file);
     }
     const mediaFiles = dataTransfer && media.length

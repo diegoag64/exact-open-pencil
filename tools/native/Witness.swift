@@ -9559,32 +9559,7 @@ extension Board {
       }
     }
   }
-  private final class TransferDrag: NSObject, NSDraggingInfo {
-      let draggingPasteboard = NSPasteboard(name: .init("pencil-test-" + UUID().uuidString))
-      var draggingSourceOperationMask: NSDragOperation = .copy
-      weak var draggingDestinationWindow: NSWindow?
-      var draggingLocation = NSPoint.zero
-      var draggedImageLocation = NSPoint.zero
-      var draggedImage: NSImage? { nil }
-      var draggingSource: Any? { nil }
-      var draggingSequenceNumber = 1
-      var draggingFormation = NSDraggingFormation.default
-      var animatesToDestination = false
-      var numberOfValidItemsForDrop = 1
-      var springLoadingHighlight = NSSpringLoadingHighlight.none
-      func slideDraggedImage(to screenPoint: NSPoint) {}
-      func resetSpringLoading() {}
-      func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes: [AnyClass],
-                                  searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
-                                  using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
-  }
 
-  private func transferDrag(_ names: [String]) -> TransferDrag {
-    let drag = TransferDrag()
-    drag.draggingPasteboard.clearContents()
-    drag.draggingPasteboard.writeObjects(names.map { folder.appendingPathComponent($0) as NSURL })
-    return drag
-  }
 
   private func verifyCanvasTransfer() async throws {
     struct Tree: Decodable {
@@ -9672,13 +9647,8 @@ extension Board {
     try await settle()
     try expect(state?.revision == empty && state?.rows.isEmpty == true &&
                notice.stringValue.contains("MALFORMED_PAYLOAD"), "malformed paste atomicity")
-    let svg = NSPasteboard.PasteboardType("public.svg-image")
-    try put(Data("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"20\" height=\"10\"/></svg>".utf8), svg)
-    guard let svgBytes = board.data(forType: svg) else { throw Failure("SVG pasteboard read") }
-    try svgBytes.write(to: folder.appendingPathComponent("transfer.svg"))
-    paste(nil)
-    try await settle()
-    try expect(state?.revision == empty && notice.stringValue.contains("UNSUPPORTED_FLAVOR"), "SVG refused without insertion")
+    try await verifySVGPlacement()
+    canvasClipboard = { board }
     try put(png, .png)
     guard let pixels = board.data(forType: .png), let decoded = NSBitmapImageRep(data: pixels) else {
       throw Failure("External PNG decoder")

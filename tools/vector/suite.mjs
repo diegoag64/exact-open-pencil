@@ -16,6 +16,9 @@ import {
 } from "@open-pencil/scene-graph/vector-network";
 import { createVectorController, exportVectorSVG, importVectorSVG } from "../../engine/vector.mjs";
 import { bindDocument, replay } from "../../engine/session.mjs";
+import { figTransferDocument } from "../../engine/fig-transfer.mjs";
+import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
+import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
@@ -28,6 +31,8 @@ const flattenSVGNegativeControl = process.env.EXACT_VECTOR_FLATTEN_SVG_NEGATIVE_
 const svgPrecisionNegativeControl = process.env.EXACT_VECTOR_SVG_PRECISION_NEGATIVE_CONTROL;
 const imageNegativeControl = process.env.EXACT_VECTOR_IMAGE_NEGATIVE_CONTROL === "1";
 const workspaceNegativeControl = process.env.EXACT_VECTOR_WORKSPACE_NEGATIVE_CONTROL === "1";
+const svgTransferNegativeControl = process.env.EXACT_VECTOR_SVG_TRANSFER_NEGATIVE_CONTROL === "1";
+const nestedFrameBooleanNegativeControl = process.env.EXACT_VECTOR_NESTED_FRAME_BOOLEAN_NEGATIVE_CONTROL === "1";
 const visualFlagIndex = args.indexOf("--visual-out");
 const visualOut = visualFlagIndex >= 0 ? args[visualFlagIndex + 1] : null;
 
@@ -186,6 +191,166 @@ async function runCase(name, fn) {
   results.push(name);
   console.log(`PASS ${name}`);
 }
+
+await runCase("svg_transfer_places_editable_layers_in_one_history_entry", async () => {
+  const markup = '<svg id="Badge" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40">' +
+    '<g id="Mark"><path id="Triangle" fill="#1279b0" d="M4 30L30 4L56 30Z"/></g></svg>';
+  const { editor: { graph }, pageId } = makeEditor();
+  const session = bindDocument("svg transfer", graph);
+  const view = session.attach("canvas");
+  const provider = new BrowserTransferProvider();
+  const controller = new WorkspaceTransferController({ provider });
+  const store = controller.getHandleStore(view.snapshot().doc);
+  const target = () => ({
+    doc: figTransferDocument({ graph, view, state: view.snapshot(), handleStore: store }), pageId,
+  });
+  const event = (value, type = "image/svg+xml") => ({ types: [type], files: [], getData: () => value });
+  const paste = value => controller.paste({
+    ...target(), clipboardData: event(value, svgTransferNegativeControl ? "text/plain" : undefined),
+  });
+  const file = (value, name, mimeType = "") => ({ bytes: new TextEncoder().encode(value), name, mimeType });
+  const drop = (files, point = { x: 84, y: 46 }) => controller.drop({ ...target(), point, files });
+  function history(kind) {
+    assert.equal(view.apply(view.request({ kind })).reason, undefined);
+  }
+  function expectArtwork(result, { name, x, y }, undo, previous) {
+    assert.ok(result.undoGroupId);
+    const [root] = result.inserted;
+    assert.deepEqual(view.snapshot().selection, [root.id]);
+    const [layer] = graph.getChildren(pageId).slice(-1);
+    assert.deepEqual([layer.id, layer.type, layer.name, layer.x, layer.y], [root.id, "FRAME", name, x, y],
+      "SVG_TRANSFER_EDITABLE_FRAME");
+    const [group] = graph.getChildren(root.id);
+    assert.deepEqual([group.type, group.name], ["GROUP", "Mark"]);
+    const [path] = graph.getChildren(group.id);
+    assert.deepEqual([path.type, path.name, path.vectorNetwork.vertices.length, path.vectorNetwork.segments.length,
+      path.vectorNetwork.regions.length], ["VECTOR", "Triangle", 3, 3, 1]);
+    assert.equal(graph.images.size, 0);
+    assert.equal(store.stats().totalBytes, 0);
+    assert.equal(view.snapshot().undo, undo);
+    assert.equal(view.snapshot().revision, previous.revision + 1);
+    history("undo");
+    assert.equal(graph.getNode(root.id), undefined);
+    assert.deepEqual(view.snapshot().selection, previous.selection);
+    assert.equal(view.snapshot().undo, previous.undo);
+    history("redo");
+    assert.deepEqual(view.snapshot().selection, [root.id]);
+    assert.deepEqual(graph.getNode(path.id).vectorNetwork, path.vectorNetwork);
+  }
+  try {
+    const before = view.snapshot();
+    const observe = promise => promise.then(value => ({ value }), error => ({ code: error.code ?? error.message }));
+    const pasted = await observe(paste(markup));
+    if (pasted.value) expectArtwork(pasted.value, { name: "Badge", x: 0, y: 0 }, "Paste", before);
+    const previous = view.snapshot();
+    const dropped = await observe(drop([file(markup, "Placed badge.svg")]));
+    if (dropped.value) expectArtwork(dropped.value, { name: "Placed badge", x: 84, y: 46 }, "Drop files", previous);
+    assert.deepEqual([pasted.code, dropped.code], [undefined, undefined], "SVG_TRANSFER_PASTE_AND_DROP");
+    const unchanged = view.snapshot(), layers = graph.getChildren(pageId).map(node => node.id);
+    await assert.rejects(paste("<svg/>"), { code: "MALFORMED_PAYLOAD" });
+    await assert.rejects(paste("<svg><g></svg>"), { code: "MALFORMED_PAYLOAD" });
+    await assert.rejects(drop([file(markup, "first.svg"), file("<svg/>", "empty.svg")]), { code: "MALFORMED_PAYLOAD" });
+    assert.deepEqual(view.snapshot(), unchanged);
+    assert.deepEqual(graph.getChildren(pageId).map(node => node.id), layers);
+    assert.equal(store.stats().totalBytes, 0);
+  } finally {
+    controller.dispose();
+    session.close();
+  }
+});
+
+await runCase("workspace_frame_sibling_booleans_match_reference_and_history", async () => {
+  function fixture() {
+    const { editor, pageId } = makeEditor();
+    const { graph } = editor;
+    const make = (parent, name, x, y, width, height, fills = []) =>
+      graph.createNode("RECTANGLE", parent, { name, x, y, width, height, fills }).id;
+    const frame = graph.createNode("FRAME", pageId, { name: "Artwork", x: 173, y: 109,
+      width: 240, height: 160, fills: [solidPaint(1, 1, 1)] }).id;
+    const low = make(frame, "Low", 4, 4, 8, 8);
+    const base = make(frame, "Base", 22, 20, 96, 65, [solidPaint(0.12, 0.4, 0.82)]);
+    const middle = make(frame, "Middle", 176, 12, 20, 20);
+    const cutter = make(frame, "Cutter", 71, 41, 94, 66, [solidPaint(0.88, 0.22, 0.35)]);
+    const high = make(frame, "High", 194, 111, 20, 20);
+    const otherFrame = graph.createNode("FRAME", pageId, { x: 450, y: 109, width: 80, height: 80 }).id;
+    const cousin = make(otherFrame, "Cousin", 0, 0, 40, 40);
+    const outside = make(pageId, "Outside", 30, 20, 40, 40);
+    return { editor, graph, pageId, frame, base, cutter, outside, cousin, low, middle, high };
+  }
+  const box = node => [node.x, node.y, node.width, node.height];
+  const operations = ["UNION", "SUBTRACT", "INTERSECT", "EXCLUDE"];
+  const reference = new Map();
+  for (const operation of operations) {
+    const { editor, graph, frame, base, cutter } = fixture();
+    editor.select([cutter, base]);
+    const id = editor.booleanOperationSelected(operation);
+    assert(id, `Pinned Core refused ${operation} on frame siblings`);
+    const node = graph.getNode(id);
+    assert.equal(node.parentId, frame);
+    assert.deepEqual(node.childIds, [base, cutter]);
+    reference.set(operation, { box: box(node), fills: node.fills, pixels: await renderNodeRgba(graph, frame) });
+  }
+  console.log("REFERENCE frame siblings accepted UNION SUBTRACT INTERSECT EXCLUDE");
+
+  for (const operation of operations) {
+    const { graph, frame, base, cutter, outside, cousin, low, middle, high } = fixture();
+    const original = [low, base, middle, cutter, high];
+    const matrices = [base, cutter].map(id => getWorldMatrix(graph.getNode(id), graph));
+    const originalPixels = await renderNodeRgba(graph, frame);
+    const session = bindDocument("Frame sibling Booleans", graph);
+    const view = session.attach("canvas");
+    const apply = intent => view.apply(view.request(intent), { renderer, ck });
+    const edit = ids => apply({ kind: "vector", op: "boolean", operation, ids });
+    try {
+      const before = view.snapshot();
+      assert.equal(edit([]).reason, "invalid");
+      assert.deepEqual(apply({ kind: "select", ids: [cutter, base] }).selection, [cutter, base]);
+      const reply = edit([cutter, base]);
+      assert.equal(reply.reason, undefined, `Workspace refused ${operation} on frame siblings: ${reply.reason}`);
+      const id = reply.created, node = graph.getNode(id);
+      assert.equal(node.parentId, frame);
+      assert.equal(node.booleanOperation, operation);
+      assert.deepEqual(graph.getNode(frame).childIds, [low, middle, id, high]);
+      if (nestedFrameBooleanNegativeControl) {
+        graph.insertChildAt(cutter, id, 0);
+        console.log("NEGATIVE_CONTROL reversed nested Boolean operand order");
+      }
+      assert.deepEqual(node.childIds, [base, cutter], "Frame Boolean keeps bottom-to-top operand order");
+      assert.deepEqual(box(node), reference.get(operation).box);
+      assert.deepEqual(node.fills, reference.get(operation).fills);
+      assert.deepEqual([base, cutter].map(id => getWorldMatrix(graph.getNode(id), graph)), matrices);
+      assert.deepEqual(reply.selection, [id]);
+      assert.equal(reply.revision, before.revision + 1);
+      const resultPixels = await renderNodeRgba(graph, frame);
+      assert.equal(diffPixels(resultPixels, reference.get(operation).pixels).changed, 0);
+
+      const undo = apply({ kind: "undo" });
+      assert.deepEqual(undo.selection, [cutter, base]);
+      assert(!undo.dirty && !undo.undo && undo.redo, "Wrapping is one undo step");
+      assert.deepEqual(graph.getNode(frame).childIds, original);
+      assert.deepEqual([base, cutter].map(id => graph.getNode(id).parentId), [frame, frame]);
+      assert.equal(diffPixels(originalPixels, await renderNodeRgba(graph, frame)).changed, 0);
+      const undone = view.snapshot(), journal = session.log();
+      for (const other of [outside, cousin]) {
+        assert.equal(edit([base, other]).reason, "vector-refused", "Mixed parents must be refused");
+        assert.deepEqual(view.snapshot(), undone);
+        assert.deepEqual(session.log(), journal);
+        assert.deepEqual(graph.getNode(frame).childIds, original);
+      }
+      assert.deepEqual(apply({ kind: "redo" }).selection, [id]);
+      assert.deepEqual(graph.getNode(frame).childIds, [low, middle, id, high]);
+      assert.equal(diffPixels(resultPixels, await renderNodeRgba(graph, frame)).changed, 0);
+      if (visualOut && operation === "SUBTRACT") {
+        const path = visualOut.replace(/(?:\.png)?$/, "-frame-boolean.png");
+        await Bun.write(path, resultPixels.png);
+        console.log(`VISUAL ${path} (${resultPixels.width}x${resultPixels.height})`);
+      }
+    } finally {
+      session.close();
+    }
+  }
+  console.log("REFUSED mixed frame/page and separate-frame operands without edits");
+});
 
 await runCase("workspace_vector_intents_history_and_fig", async () => {
   const { editor, pageId, vec } = makeEditor();

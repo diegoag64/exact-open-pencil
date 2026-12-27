@@ -165,6 +165,7 @@ canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3
 .export-row :is(select,input) {width:auto;min-width:0;max-width:100%}
 .export-row input {width:4em}
 .arabic .asset-export {direction:rtl}
+.arabic .cancel-export {direction:rtl}
 .home.arabic:not(.mirrored) output {text-align:left}
 .home output {flex:1;color:var(--muted)}
 .home aside:has(output.error) {flex-wrap:wrap;align-content:center;gap:6px 12px}
@@ -321,6 +322,7 @@ strong,header {display:block;overflow-wrap:anywhere}
 select {width:100%}
 a {display:inline-block;margin:10px 0;color:var(--primary)}
 [hidden] {display:none!important}
+.presentation-notes {white-space:pre-wrap;overflow-wrap:anywhere}
 .drawer,.mobile-history {display:none}
 
   .compact:not(.home,.tour,.drawer-full,.short) .mobile-history {
