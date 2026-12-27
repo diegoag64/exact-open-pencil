@@ -6792,7 +6792,7 @@ class Workspace {
     }
     if (tab?.anchors && request) {
       if (request.op === "zoomPane") delete tab.anchors[request.index];
-      if (["zoomSelection", "previousFrame", "nextFrame", "revealFind"].includes(request.op))
+      if (["zoomSelection", "previousFrame", "nextFrame", "revealFind", "roomViewport"].includes(request.op))
         delete tab.anchors[state.activePane ?? 0];
       if (["splitRight", "splitDown", "closePane"].includes(request.op)) delete tab.anchors;
       else if (state.visit !== this.state.visit && ["nextPage", "previousPage"].includes(request.op))

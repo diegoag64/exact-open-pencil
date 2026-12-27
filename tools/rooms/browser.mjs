@@ -115,8 +115,16 @@ try {
   await guest.waitForFunction(() => workspace.tabs.get(workspace.active).room.peers.some(peer => peer.presence.cursor));
   await guestPanel.getByRole("button", { name: "Follow Host" }).click();
   await guestPanel.getByRole("button", { name: "Unfollow Host" }).waitFor();
+  await guest.waitForFunction(() => !workspace.busy);
+  await guest.evaluate(() => workspace.command("toggleUI"));
+  assert.ok(await guest.evaluate(() => workspace.tabs.get(workspace.active).anchors?.[0]),
+    "hiding panels should save the pane anchor while the layer stays visible");
   await host.evaluate(() => workspace.navigate(0, { x: 104, y: 86, zoom: 1.5 }));
   await guest.waitForFunction(() => workspace.state.camera?.x === 104 && workspace.state.camera?.zoom === 1.5);
+  assert.equal(await guest.evaluate(() => workspace.panes[0].scale), 1.5,
+    "the painted viewport should follow the host even with panels hidden");
+  await guest.waitForFunction(() => !workspace.busy);
+  await guest.evaluate(() => workspace.command("toggleUI"));
   await guestPanel.getByRole("button", { name: "Unfollow Host" }).click();
   await guestPanel.getByRole("button", { name: "Follow Host" }).waitFor();
   await move(host, 40);
