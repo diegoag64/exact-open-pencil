@@ -1,5 +1,7 @@
 import { drawableEffects } from "./layer-effects.mjs";
 import { drawableFill } from "./shader-fills.mjs";
+import { createAutomationHost } from "./automation.mjs";
+import { attachBrowserAutomationTransport } from "./automation-browser.mjs";
 
 // One worker owns the loaded graph, the editor and its original archive.
 // Queue requests from startup, including while Taffy initializes.
@@ -9,7 +11,88 @@ let queue = import("./fig-document.mjs").then(module => {
 });
 const waiting = new Set();
 let fontList = 0;
-self.onmessage = ({ data }) => {
+const consents = new Map();
+const transports = new Set();
+const automationHosts = new Map();
+let automationTab, automationClosed = false;
+
+function requestConsent({ clientName, origin, target, access }, { signal }) {
+  if (signal.aborted || automationClosed) return { approved: false };
+  const id = crypto.randomUUID();
+  return new Promise(resolve => {
+    const finish = decision => {
+      consents.delete(id);
+      signal.removeEventListener("abort", abort);
+      resolve(decision);
+    };
+    const abort = () => {
+      finish({ approved: false });
+      self.postMessage({ automationConsentCancelled: id });
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    consents.set(id, finish);
+    self.postMessage({ automationConsent: { id, clientName, origin, ...target, access } });
+  });
+}
+
+function attachAutomation(module, { origin, tabId, allowedOrigins }, port) {
+  const session = module.automationSession();
+  if (!session || automationClosed || (automationTab && automationTab !== tabId)) return port.close();
+  automationTab = tabId;
+  const allowed = allowedOrigins.includes(origin) ? origin : null;
+  if (!automationHosts.has(allowed)) {
+    const host = createAutomationHost({ allowedOrigins: allowed === null ? [] : [allowed], requestConsent });
+    const unregister = allowed === null ? null : host.registerSession(session);
+    automationHosts.set(allowed, {
+      unregister,
+      host: { ...host, route: (...args) => {
+        const reply = queue.then(async () => {
+          if (!module.canRunAutomation()) return { ok: false, error: { code: "busy" } };
+          const revision = session.ready().revision;
+          const result = await host.route(...args);
+          if (session.ready().revision !== revision) self.postMessage({ automationChanged: true });
+          return result.error?.code === "forbidden" ? { ok: false, error: { code: "insufficient_access" } } : result;
+        });
+        queue = reply.then(() => module, () => module);
+        return reply;
+      } },
+    });
+  }
+  const { doc: docId, incarnation } = session.ready();
+  const transport = attachBrowserAutomationTransport({
+    host: automationHosts.get(allowed).host, target: { docId, incarnation, tabId }, port, origin, tabId,
+  });
+  transports.add(transport);
+  port.addEventListener("close", () => transports.delete(transport), { once: true });
+}
+
+self.onmessage = ({ data, ports }) => {
+  if (data.automationAttach && ports[0]) {
+    const attached = queue.then(module => {
+      attachAutomation(module, data.automationAttach, ports[0]);
+      return module;
+    });
+    queue = attached.catch(error => {
+      ports[0].close();
+      console.warn("Could not attach automation", error);
+      return import("./fig-document.mjs");
+    });
+    return;
+  }
+  if (data.automationConsentReply) {
+    const { id, decision } = data.automationConsentReply;
+    consents.get(id)?.(decision);
+    return;
+  }
+  if (data.automationClose) {
+    automationClosed = true;
+    for (const transport of transports) transport.close();
+    transports.clear();
+    for (const { unregister } of automationHosts.values()) unregister?.();
+    automationHosts.clear();
+    self.postMessage({ automationClosed: true });
+    return;
+  }
   if (data.stopOnlineFonts) {
     // Ahead of the queue. Requests sent earlier must not turn them on again.
     for (const request of waiting) request.onlineFonts = false;
@@ -27,8 +110,7 @@ self.onmessage = ({ data }) => {
         // An opt-out can arrive while the page supplies its installed list.
         // Keep this request cancellable until dispatch consumes the setting.
         waiting.delete(data);
-        const result = await module.dispatch(data, pageRasterizer(data.effectInput),
-          progress => self.postMessage({ progress }));
+        const result = await module.dispatch(data, pageRasterizer(data.effectInput), progress => self.postMessage({ progress }));
         self.postMessage({ result });
       } catch (error) {
         waiting.delete(data);

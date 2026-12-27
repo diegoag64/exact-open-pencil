@@ -31,7 +31,14 @@ private final class TestRecents {
   }
   func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "pencil.onlineFonts" ? online : key == "pencil.showMinimap" ? minimap : key == "pencil.snapToPixelGrid" ? pixelSnap : key == "open-pencil:home-files-view" ? homeView : key == "open-pencil:theme" ? theme : key == "pencil.zoomSpeed" ? speed : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
   private var paths: [String] = []
+  private var scopedPaths: URL? {
+    guard ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("scoped-files") == true else { return nil }
+    return marker.deletingLastPathComponent().appendingPathComponent("recent-paths.json")
+  }
   func stringArray(forKey key: String) -> [String]? {
+    if let scopedPaths, let data = try? Data(contentsOf: scopedPaths) {
+      return try? JSONDecoder().decode([String].self, from: data)
+    }
     if ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("welcome-rtl-home") == true {
       return ["Design-تصميم-42.fig", "Other.fig"].map { marker.deletingLastPathComponent().appendingPathComponent($0).path }
     }
@@ -42,7 +49,12 @@ private final class TestRecents {
     }
     return paths
   }
-  func set(_ value: [String], forKey key: String) { paths = value }
+  func set(_ value: [String], forKey key: String) {
+    paths = value
+    if let scopedPaths, let data = try? JSONEncoder().encode(value) {
+      try? data.write(to: scopedPaths, options: .atomic)
+    }
+  }
 }
 
 // Online fonts come from a server on this Mac, or from nowhere.
@@ -219,15 +231,15 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
-        if trial == "authoring-rectangle" {
+        if trial == "authoring-rectangle" || trial == "authoring-polygon" {
           newDesign()
           try await settle()
           insert()
           try await settle()
           guard let before = state, let first = before.rows.first, let window,
-                window.makeFirstResponder(self) else { throw Failure("Rectangle fixture") }
-          @MainActor func key(_ code: UInt16, _ text: String) {
-            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                window.makeFirstResponder(self) else { throw Failure("Authoring fixture") }
+          @MainActor func key(_ code: UInt16, _ text: String, _ modifiers: NSEvent.ModifierFlags = []) {
+            keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
               timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
               charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
           }
@@ -240,6 +252,43 @@ extension Board {
             if type == .leftMouseDown { mouseDown(with: event) }
             else if type == .leftMouseDragged { mouseDragged(with: event) }
             else { mouseUp(with: event) }
+          }
+          if trial == "authoring-polygon" {
+            armPolygon()
+            pointer(.leftMouseDown, 480, 320)
+            pointer(.leftMouseDragged, 400, 270)
+            try await settle()
+            guard state?.revision == before.revision else { throw Failure("Polygon draft committed") }
+            pointer(.leftMouseUp, 400, 270, .shift)
+            try await settle()
+            let square = CGRect(x: 400, y: 240, width: 80, height: 80)
+            guard let polygon = state?.selected, polygon.outline?.type == "POLYGON", polygon.name == "Polygon",
+                  state?.rows.map(\.id) == [first.id, polygon.id],
+                  state?.revision == before.revision + 1, state?.undo == "Create polygon",
+                  polygon.box == square else { throw Failure("Polygon creation") }
+            for (x, y, expected) in [(407.0, 248.0, [String]()), (440.0, 277.0, [polygon.id])] {
+              pointer(.leftMouseDown, x, y)
+              pointer(.leftMouseUp, x, y)
+              try await settle()
+              guard state?.selection == expected else { throw Failure("Polygon canvas hit") }
+            }
+            history("undo")
+            try await settle()
+            guard state?.rows.map(\.id) == [first.id] else { throw Failure("Polygon creation undo") }
+            history("redo")
+            try await settle()
+            guard state?.rows.last?.box == square else { throw Failure("Polygon creation redo") }
+            for cancel in [true, false] {
+              armPolygon()
+              pointer(.leftMouseDown, 430, 330)
+              pointer(.leftMouseDragged, cancel ? 470 : 430, 360)
+              if cancel { key(53, "\u{1b}") }
+              pointer(.leftMouseUp, cancel ? 470 : 430, 360)
+              try await settle()
+              guard state?.revision == before.revision + 3 else { throw Failure("Cancelled or empty polygon") }
+            }
+            print("Passed background polygon authoring")
+            return
           }
           key(15, "r")
           pointer(.leftMouseDown, 245, 166)
@@ -484,6 +533,66 @@ extension Board {
             guard state?.revision == 24, state?.rows.last?.id == frame.id else { throw Failure("Cancelled or empty frame") }
           }
           print("Passed background frame authoring")
+
+          guard let beforeSection = state else { throw Failure("Section authoring state") }
+          let beforeSectionIDs = beforeSection.rows.map(\.id)
+          key(1, "s")
+          pointer(.leftMouseDown, 360.2, 340.2)
+          pointer(.leftMouseDragged, 296.2, 308.2)
+          pointer(.leftMouseUp, 296.2, 308.2)
+          try await settle()
+          guard state?.revision == 24, state?.rows.map(\.id) == beforeSectionIDs else { throw Failure("Plain S armed Section") }
+          key(1, "S", .shift)
+          pointer(.leftMouseDown, 360.2, 340.2)
+          pointer(.leftMouseDragged, 296.2, 308.2)
+          let freeSection = CGRect(x: 296, y: 308, width: 64, height: 32)
+          let squareSection = CGRect(x: 296, y: 276, width: 64, height: 64)
+          guard shapeDraft?.box == freeSection, state?.revision == 24 else { throw Failure("Section draft bounds") }
+          try shift(true)
+          guard shapeDraft?.box == squareSection else { throw Failure("Section Shift negative control: unconstrained bounds") }
+          try shift(false)
+          guard shapeDraft?.box == freeSection else { throw Failure("Section Shift release did not restore draft") }
+          pointer(.leftMouseUp, 296.2, 308.2, .shift)
+          try await settle()
+          guard let afterSection = state, let section = afterSection.selected,
+                section.name == "Section", section.frame == true, section.movableFrame == true,
+                section.emptyFrame == true, section.box == squareSection
+            else { throw Failure("Shift+S drag did not create one section") }
+          let afterSectionIDs = afterSection.rows.map(\.id)
+          guard afterSection.revision == 25, afterSection.undo == "Create section",
+                afterSectionIDs == beforeSectionIDs + [section.id]
+            else { throw Failure("Section creation history or order") }
+          history("undo")
+          try await settle()
+          guard state?.revision == 26, state?.rows.map(\.id) == beforeSectionIDs,
+                state?.redo == "Create section" else { throw Failure("Section creation undo") }
+          history("redo")
+          try await settle()
+          guard state?.revision == 27, state?.rows.last?.id == section.id, state?.rows.last?.box == squareSection
+            else { throw Failure("Section creation redo") }
+          for id in [frame.id, section.id, frame.id] {
+            apply(["kind": "select", "ids": [id]])
+            try await settle()
+            guard state?.selection == [id], state?.revision == 27, state?.undo == "Create section"
+              else { throw Failure("Section reselection changed history") }
+          }
+          pointer(.leftMouseDown, 328, 308)
+          try await settle()
+          pointer(.leftMouseDragged, 352, 308)
+          pointer(.leftMouseUp, 352, 308)
+          try await settle()
+          guard state?.selected?.id == section.id, state?.selected?.x == 320, state?.revision == 28, state?.undo == "Move"
+            else { throw Failure("Move section from canvas") }
+          for cancel in [true, false] {
+            key(1, "S", .shift)
+            pointer(.leftMouseDown, 330, 340)
+            pointer(.leftMouseDragged, cancel ? 370 : 330, 360)
+            if cancel { key(53, "\u{1b}") }
+            pointer(.leftMouseUp, cancel ? 370 : 330, 360)
+            try await settle()
+            guard state?.revision == 28, state?.rows.last?.id == section.id else { throw Failure("Cancelled or empty section") }
+          }
+          print("Passed background section authoring")
           return
         }
         if trial == "revision-panel" {
