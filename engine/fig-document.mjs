@@ -378,7 +378,8 @@ function supported(page, scene = graph) {
 function projectComponentProperties(node) {
   const instance = node.type === "INSTANCE";
   const definitions = instance ? componentPropertyDefinitions(graph, node) : node.componentPropertyDefinitions;
-  const supportedDefinitions = definitions.filter(def => def.type === "BOOLEAN" || def.type === "TEXT")
+  const supportedDefinitions = definitions.filter(def =>
+    def.type === "BOOLEAN" || def.type === "TEXT" || def.type === "INSTANCE_SWAP")
     .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
   const properties = { componentPropertyDefinitions: supportedDefinitions };
   if (instance) {

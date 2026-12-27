@@ -20,10 +20,12 @@ import { resolveFigComponent } from "./archive.mjs";
 
 export const componentEdits = new Set([
   "componentCreate", "componentSetCreate", "instanceCreate", "instanceDetach", "instanceReset", "instanceSwap",
-  "componentPropertyExpose", "componentPropertyDefault", "instancePropertySet", "instanceExposureSet",
+  "componentPropertyExpose", "componentPropertyDefault", "componentPropertyRename", "componentPropertyDelete",
+  "instancePropertySet", "instanceExposureSet",
 ]);
 
-const propertyEdits = new Set(["componentPropertyExpose", "componentPropertyDefault", "instancePropertySet", "instanceExposureSet"]);
+const propertyEdits = new Set(["componentPropertyExpose", "componentPropertyDefault", "componentPropertyRename",
+  "componentPropertyDelete", "instancePropertySet", "instanceExposureSet"]);
 const propertyFields = new Set(["VISIBLE", "TEXT"]);
 const propertyTypes = new Set(["BOOLEAN", "TEXT"]);
 
@@ -299,11 +301,19 @@ function propertyError(graph, page, { kind, id, field = "VISIBLE", name, propert
     const issue = instanceExposureIssue(graph, node);
     return issue && (exposed || issue !== "nothing-to-expose") ? "invalid" : null;
   }
-  if (typeof propertyId !== "string" || typeof value !== "string") return "invalid";
-  if (kind === "componentPropertyDefault") {
+  if (typeof propertyId !== "string") return "invalid";
+  if (kind === "componentPropertyDefault" || kind === "componentPropertyRename" || kind === "componentPropertyDelete") {
     if (node.type !== "COMPONENT" && node.type !== "COMPONENT_SET") return "invalid";
-    const def = node.componentPropertyDefinitions.find(item => item.id === propertyId && propertyTypes.has(item.type));
-    if (!def || (def.type === "BOOLEAN" && value !== "true" && value !== "false")) return "invalid";
+    const def = node.componentPropertyDefinitions.find(item => item.id === propertyId);
+    if (!def) return "invalid";
+    if (kind !== "componentPropertyDefault") {
+      if (!propertyTypes.has(def.type) && def.type !== "INSTANCE_SWAP") return "invalid";
+      if (kind === "componentPropertyDelete") return null;
+      return typeof name === "string" && name.trim() &&
+        !componentPropertyNameExists(graph, node, name.trim(), propertyId) ? null : "invalid";
+    }
+    if (!propertyTypes.has(def.type) || typeof value !== "string" ||
+        (def.type === "BOOLEAN" && value !== "true" && value !== "false")) return "invalid";
     for (const { node: source, field: sourceField } of componentPropertySources(graph, id, propertyId)) {
       if (sourceField === "TEXT" && source.type !== "TEXT") return "invalid";
       const capability = getNodeEditCapability(graph, source.id);
@@ -311,7 +321,7 @@ function propertyError(graph, page, { kind, id, field = "VISIBLE", name, propert
     }
     return null;
   }
-  if (node.type !== "INSTANCE") return "invalid";
+  if (node.type !== "INSTANCE" || typeof value !== "string") return "invalid";
   if (node.parentId !== page) {
     const owner = graph.closest(node.parentId, layer => layer.type === "INSTANCE");
     if (!owner) return "invalid";
@@ -362,6 +372,8 @@ export function unchangedComponent(graph, intent, selection) {
   }
   if (intent.kind === "componentPropertyDefault")
     return graph.getNode(intent.id).componentPropertyDefinitions.find(def => def.id === intent.propertyId)?.defaultValue === intent.value;
+  if (intent.kind === "componentPropertyRename")
+    return graph.getNode(intent.id).componentPropertyDefinitions.find(def => def.id === intent.propertyId)?.name === intent.name.trim();
   if (intent.kind === "instancePropertySet")
     return graph.getNode(intent.id).componentPropertyAssignments[intent.propertyId] === intent.value;
   if (intent.kind === "instanceExposureSet")
@@ -376,6 +388,12 @@ export function editComponent(editor, page, intent) {
       return editor.exposeComponentProperty(id, intent.field ?? "VISIBLE", intent.name);
     case "componentPropertyDefault":
       editor.setComponentPropertyDefault(id, intent.propertyId, intent.value);
+      break;
+    case "componentPropertyRename":
+      editor.renameComponentProperty(id, intent.propertyId, intent.name);
+      break;
+    case "componentPropertyDelete":
+      editor.deleteComponentProperty(id, intent.propertyId);
       break;
     case "instancePropertySet":
       editor.setInstanceComponentProperty(id, intent.propertyId, intent.value);
