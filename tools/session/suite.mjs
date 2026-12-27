@@ -15,7 +15,7 @@ import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 import {
   componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase,
-  textPropertyArchiveCase, visibilityArchiveCase,
+  nestedExposureCase, textPropertyArchiveCase, visibilityArchiveCase,
 } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
 import { specArchiveCase, specExchangeCase, specParityCase, specRefusalCase } from "./specs.mjs";
@@ -4325,7 +4325,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 145 : 136;
+const expected = typeof WorkerGlobalScope === "undefined" ? 147 : 137;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
@@ -4343,6 +4343,8 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("Boolean visibility definitions, bindings and overrides survive FIG reopen");
   await textPropertyArchiveCase(equal, ids, send);
   passed.push("Text property definitions, bindings and overrides survive FIG reopen");
+  await nestedExposureCase(equal, ids, send, true);
+  passed.push("Exposed nested instances and their assignments survive FIG reopen");
 }
 if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });

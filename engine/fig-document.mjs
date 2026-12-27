@@ -19,7 +19,7 @@ import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/c
 import { detectTextDirection } from "@open-pencil/scene-graph/text/direction";
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
-import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
+import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { createStillPaint, paintShows, patternSourceIds, stillFramePixels } from "@open-pencil/scene-graph/paints";
@@ -372,6 +372,34 @@ function supported(page, scene = graph) {
         !supportedBox(n),
     )
   );
+}
+
+function projectComponentProperties(node) {
+  const instance = node.type === "INSTANCE";
+  const definitions = instance ? componentPropertyDefinitions(graph, node) : node.componentPropertyDefinitions;
+  const supportedDefinitions = definitions.filter(def => def.type === "BOOLEAN" || def.type === "TEXT")
+    .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
+  const properties = { componentPropertyDefinitions: supportedDefinitions };
+  if (instance) {
+    properties.componentPropertyAssignments = Object.fromEntries(supportedDefinitions
+      .filter(({ id }) => Object.hasOwn(node.componentPropertyAssignments, id))
+      .map(({ id }) => [id, node.componentPropertyAssignments[id]]));
+  }
+  return properties;
+}
+
+function projectNestedInstances(node) {
+  const project = (instance, isExposedInstance) => ({
+    id: instance.id, name: instance.name, isExposedInstance, ...projectComponentProperties(instance),
+  });
+  if (node.type === "INSTANCE") {
+    return {
+      isExposedInstance: node.isExposedInstance,
+      exposedInstances: exposedInstances(graph, node).map(instance => project(instance, true)),
+    };
+  }
+  const candidates = exposableInstances(graph, node.id).map(instance => project(instance, instance.isExposedInstance));
+  return { exposableInstances: candidates, exposedInstances: candidates.filter(instance => instance.isExposedInstance) };
 }
 
 const discoveredLibraries = new Map();
@@ -857,15 +885,7 @@ async function projection(index = chapter, prepared) {
       !node.locked && !node.internalOnly && getNodeEditCapability(graph, node.id).editable);
     const single = selected.length === 1 ? selected[0] : undefined;
     if (single?.type === "COMPONENT" || single?.type === "COMPONENT_SET" || single?.type === "INSTANCE") {
-      const definitions = single.type === "INSTANCE" ? componentPropertyDefinitions(graph, single)
-        : single.componentPropertyDefinitions;
-      state.componentPropertyDefinitions = definitions.filter(def => def.type === "BOOLEAN" || def.type === "TEXT")
-        .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
-      if (single.type === "INSTANCE") {
-        state.componentPropertyAssignments = Object.fromEntries(state.componentPropertyDefinitions
-          .filter(({ id }) => Object.hasOwn(single.componentPropertyAssignments, id))
-          .map(({ id }) => [id, single.componentPropertyAssignments[id]]));
-      }
+      Object.assign(state, projectComponentProperties(single), projectNestedInstances(single));
     }
     state.componentCommands = [
       ...(editable && single?.type !== "COMPONENT" ? ["componentCreate"] : []),
@@ -2093,8 +2113,10 @@ async function applyComponent(request, current, intent) {
   // Wrapping distant layers or swapping to a larger definition must not
   // commit a document that the workspace cannot render or reopen.
   const targets = intent.ids ?? (intent.id ? [intent.id] : selection);
+  // A property can change one nested instance, but its raster contains the whole page child.
+  const owner = intent.kind === "instancePropertySet" && graph.closest(intent.id, node => node.parentId === page);
   const componentId = definition?.id ?? intent.componentId;
-  const ids = [page, ...targets, ...(componentId ? [componentId] : [])];
+  const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : [])];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   const trial = bindDocument(crypto.randomUUID(), preview);
   try {

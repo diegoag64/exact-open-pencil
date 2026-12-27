@@ -1006,6 +1006,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "componentPropertyExpose":
       case "componentPropertyDefault":
       case "instancePropertySet":
+      case "instanceExposureSet":
         try {
           return componentError(graph, page, intent, selection);
         } catch {

@@ -431,11 +431,78 @@ try {
         undoTextAssignments, restoredTextDefault, redoneTextDefault, redoneTextAssignment, reopenedText,
         reopenedTextDefinition, reopenedTextAssignments, textPropertyPng,
       };
+      const nestedExposure = await probeNestedExposure();
       return { empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
         swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing,
-        visibility, textProperty };
+        visibility, textProperty, nestedExposure };
     } finally {
       worker?.terminate();
+    }
+
+    async function probeNestedExposure() {
+      const rasters = new Map();
+      const applyNested = async (kind, fields) => {
+        await apply(kind, fields);
+        for (const id of state.clearedImages) rasters.delete(id);
+        for (const { id, data } of state.images) rasters.set(id, data);
+      };
+      const digest = async id => {
+        const data = rasters.get(id);
+        return data ? await crypto.subtle.digest("SHA-256", data)
+          .then(bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("")) : null;
+      };
+      start();
+      const nestedBytes = new Uint8Array(await (await fetch("/nested-exposure.fig")).arrayBuffer());
+      await send("open", { name: "Nested.fig", data: nestedBytes });
+      for (const { id, data } of state.images) rasters.set(id, data);
+      const card = state.rows.find(row => row.name === "Card").id;
+      await applyNested("select", { ids: [card] });
+      const [action] = state.exposableInstances ?? [];
+      if (!action) throw Error("Missing exposable Action on Card");
+      const emptyDefinition = state.exposedInstances;
+      await applyNested("instanceCreate", { componentId: card, x: 280, y: 0 });
+      const cardInstance = state.selection[0];
+      const original = await digest(cardInstance);
+      const sourceBefore = await digest(card);
+      const emptyOccurrence = state.exposedInstances;
+      const toggle = exposed => applyNested("instanceExposureSet", { id: action.id, exposed });
+      await toggle(true);
+      const [occurrence] = state.exposedInstances ?? [];
+      if (!occurrence) throw Error("Missing exposed Action on Card instance");
+      await applyNested("undo");
+      const undoneExposure = state.exposedInstances;
+      await applyNested("redo");
+      const redoneExposure = state.exposedInstances;
+      const nestedProperty = occurrence.componentPropertyDefinitions[0];
+      const assignment = { id: occurrence.id, propertyId: nestedProperty.id, value: "Upgrade" };
+      await applyNested("instancePropertySet", assignment);
+      const changed = await digest(cardInstance);
+      const sourceAfter = await digest(card);
+      const assigned = state.exposedInstances[0].componentPropertyAssignments;
+      await applyNested("undo");
+      const undone = [await digest(cardInstance), state.exposedInstances[0].componentPropertyAssignments];
+      await applyNested("redo");
+      const redone = [await digest(cardInstance), state.exposedInstances[0].componentPropertyAssignments];
+      await toggle(false);
+      const hidden = [await digest(cardInstance), state.exposedInstances];
+      const revision = state.revision;
+      const refused = (await ask("apply", { intent: { kind: "instancePropertySet", ...assignment, value: "Hidden" } })).error;
+      await toggle(false);
+      const unchangedNestedRevision = state.revision === revision;
+      await toggle(true);
+      const shownAgain = [await digest(cardInstance), state.exposedInstances[0].componentPropertyAssignments];
+      const savedNested = await send("save");
+      start();
+      rasters.clear();
+      await send("open", { name: "Nested.fig", data: savedNested.data });
+      for (const { id, data } of state.images) rasters.set(id, data);
+      await select(cardInstance);
+      const [reopenedAction] = state.exposedInstances;
+      return {
+        action, emptyDefinition, emptyOccurrence, occurrence, undoneExposure, redoneExposure, nestedProperty,
+        original, changed, sourceBefore, sourceAfter, assigned, undone, redone, hidden, refused, unchangedNestedRevision, shownAgain, reopenedAction,
+        reopenedDigest: await digest(cardInstance), png: [...rasters.get(cardInstance)],
+      };
     }
   });
   const { short, wide } = trace;
@@ -581,12 +648,43 @@ try {
     await writeFile(file, Uint8Array.from(textProperty.textPropertyPng));
     console.log("Reopened text property instance raster:", file);
   }
+  const nested = trace.nestedExposure;
+  assert.deepEqual(nested.emptyDefinition, []);
+  assert.deepEqual(nested.emptyOccurrence, []);
+  assert.equal(nested.action.isExposedInstance, false);
+  assert.equal(nested.occurrence.isExposedInstance, true);
+  assert.equal(nested.occurrence.name, "Action");
+  assert.notEqual(nested.occurrence.id, nested.action.id);
+  assert.deepEqual(nested.undoneExposure, []);
+  assert.deepEqual(nested.redoneExposure, [nested.occurrence]);
+  assert.deepEqual(nested.nestedProperty, {
+    id: nested.nestedProperty.id, name: "Caption", type: "TEXT", defaultValue: "Continue",
+  });
+  assert.deepEqual(nested.assigned, { [nested.nestedProperty.id]: "Upgrade" });
+  assert.ok(nested.original && nested.changed && nested.original !== nested.changed, "Nested Action must repaint its outer instance");
+  assert.ok(nested.sourceBefore && nested.sourceAfter === nested.sourceBefore, "Nested Action must not repaint the definition differently");
+  assert.deepEqual(nested.undone, [nested.original, {}]);
+  assert.deepEqual(nested.redone, [nested.changed, nested.assigned]);
+  assert.deepEqual(nested.hidden, [nested.changed, []]);
+  assert.equal(nested.refused, "invalid");
+  assert.equal(nested.unchangedNestedRevision, true);
+  assert.deepEqual(nested.shownAgain, [nested.changed, nested.assigned]);
+  assert.equal(nested.reopenedDigest, nested.changed);
+  const reopenedNestedProperty = nested.reopenedAction.componentPropertyDefinitions[0];
+  assert.deepEqual(reopenedNestedProperty, { ...nested.nestedProperty, id: reopenedNestedProperty.id });
+  assert.deepEqual(nested.reopenedAction.componentPropertyAssignments, { [reopenedNestedProperty.id]: "Upgrade" });
+  if (process.env.STEP10_CAPTURE_DIR) {
+    const file = join(process.env.STEP10_CAPTURE_DIR, "0301-exposed-nested-instance.png");
+    await writeFile(file, Uint8Array.from(nested.png));
+    console.log("Reopened exposed nested instance raster:", file);
+  }
   console.log("Passed FIG component commands, swap raster, undo/redo, refusals and FIG reopen in Chromium", browser.version());
   console.log("Passed component propagation to a second visible page on edit, undo and redo");
   console.log("Passed local FIG library discovery, preview PNGs, selective update, disconnect, undo/redo and reopen");
   console.log("Passed local FIG library publishing, republishing, hidden-page asset discovery, insertion, refusals, undo/redo and reopen");
   console.log("Passed Boolean visibility defaults, instance assignments, raster pixels, refusals, undo/redo and FIG reopen");
   console.log("Passed Text property defaults, instance assignments, raster pixels, refusals, undo/redo and FIG reopen");
+  console.log("Passed nested instance exposure, isolated property assignment, raster SHA-256, history and FIG reopen");
 } finally {
   await browser.close();
   server.close();
