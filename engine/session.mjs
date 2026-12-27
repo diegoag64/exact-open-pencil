@@ -835,7 +835,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "instanceDetach":
       case "instanceReset":
       case "instanceSwap":
-        return componentError(graph, page, intent, selection);
+        try {
+          return componentError(graph, page, intent, selection);
+        } catch {
+          return "page-load";
+        }
       case "variableMode":
         return modeError(graph, page, intent);
       case "variableValue":
