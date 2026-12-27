@@ -6,6 +6,9 @@ import { shaderOfEffect } from "@open-pencil/scene-graph/shaders";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
 import { receive } from "../../engine/projection.mjs";
+import { figTransferDocument } from "../../engine/fig-transfer.mjs";
+import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
+import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -2391,6 +2394,115 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("resizing modes measure the whole layer and undo dimensions");
 }
 
-if (passed.length !== 69) throw Error("incomplete session suite");
+{
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const frame = graph.createNode("FRAME", page.id, { name: "Frame", x: 12, y: 30 });
+  const child = graph.createNode("RECTANGLE", frame.id, { x: 5, y: 8 });
+  const session = bindDocument("transfer", graph), canvas = session.attach("canvas");
+  const peer = session.attach("peer");
+  let clipboard, refuseWrite = false;
+  const provider = new BrowserTransferProvider();
+  provider.writeTransfer = async data => {
+    if (refuseWrite) throw Error("denied");
+    clipboard = data;
+  };
+  const controller = new WorkspaceTransferController({ provider });
+  const signal = new AbortController();
+  const doc = (decodeImage) => figTransferDocument({ graph, view: canvas, state: canvas.snapshot(),
+    handleStore: controller.getHandleStore("transfer"), signal: signal.signal, decodeImage });
+  const options = () => ({ doc: doc(), pageId: page.id, selectionIds: canvas.snapshot().selection });
+  const data = () => ({ types: ["text/html"], files: [], getData: () => clipboard.figmaHtml });
+  const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9xkAAAAASUVORK5CYII="), c => c.charCodeAt(0));
+  async function refused(action, expected) {
+    const before = canvas.snapshot();
+    try {
+      await action();
+    } catch (error) {
+      equal(error.message, expected);
+      equal(canvas.snapshot(), before);
+      return;
+    }
+    throw Error("transfer should have failed");
+  }
+  send(canvas, select(frame.id));
+  equal((await controller.copy(options())).copied, [frame.id, child.id]);
+  equal(canvas.snapshot().revision, 0);
+  const paste = await controller.paste({ ...options(), clipboardData: data() });
+  const [copiedFrame, copiedChild] = paste.inserted.map(node => graph.getNode(node.id));
+  equal([copiedFrame.x, copiedFrame.y, copiedChild.parentId, copiedChild.x, copiedChild.y],
+    [28, 46, copiedFrame.id, 5, 8]);
+  equal(receive(peer.snapshot(), peer.sync(0)).rows, canvas.snapshot().rows);
+  equal(canvas.snapshot().undo, "Paste");
+  send(canvas, undo);
+  equal(graph.getChildren(page.id).map(node => node.id), [frame.id]);
+  equal(await controller.copy({ ...options(), selectionIds: [] }), { bypassed: false, copied: [], undoGroupId: null });
+  refuseWrite = true;
+  await refused(() => controller.cut(options()), "denied");
+  refuseWrite = false;
+  await controller.cut(options());
+  equal(graph.getChildren(page.id), []);
+  equal(canvas.snapshot().undo, "Cut");
+  send(canvas, undo);
+  equal(graph.getChildren(frame.id).map(node => node.id), [child.id]);
+
+  const media = { name: "pixel.png", bytes: png, mimeType: "image/png" };
+  const designs = [{ name: "copy.fig" }, { name: "sketch.pen" }];
+  const dropped = await controller.drop({ ...options(), files: [media, media, ...designs] });
+  equal(dropped.deferredDocuments, designs);
+  equal(dropped.inserted.length, 1);
+  const photo = graph.getNode(dropped.inserted[0].id);
+  equal([...graph.images.get(photo.fills[0].imageHash)], [...png]);
+  send(canvas, undo);
+  equal(graph.getNode(photo.id), undefined);
+  send(canvas, redo);
+  equal([...graph.images.get(graph.getNode(photo.id).fills[0].imageHash)], [...png]);
+  send(canvas, undo);
+  await refused(() => controller.drop({ ...options(), files: [media, { ...media, bytes: new Uint8Array(1) }] }),
+    "UNSUPPORTED_FLAVOR");
+  let start, resume;
+  const started = new Promise(resolve => { start = resolve; });
+  const decoding = new Promise(resolve => { resume = resolve; });
+  const dropping = controller.drop({ ...options(), doc: doc(() => { start(); return decoding; }), files: [media],
+    signal: signal.signal });
+  const cancelled = dropping.then(() => { throw Error("late insert"); }, error => error.code);
+  await started;
+  controller.closeTab("transfer");
+  resume();
+  equal(await cancelled, "CANCELLED");
+  equal(graph.getChildren(page.id).map(node => node.id), [frame.id]);
+  const leaf = graph.createNode("RECTANGLE", page.id, { name: "Page leaf" });
+  const second = graph.createNode("SECTION", page.id, { name: "Section" });
+  const order = () => graph.getChildren(page.id).map(node => node.id);
+  await controller.copy({ ...options(), selectionIds: [leaf.id] });
+  const clipboardBeforeRejectedCut = clipboard;
+  send(canvas, select(frame.id));
+  await refused(() => controller.cut(options()), "UNSUPPORTED_FLAVOR");
+  equal(clipboard.plainText, clipboardBeforeRejectedCut.plainText);
+  equal(clipboard.figmaHtml === clipboardBeforeRejectedCut.figmaHtml, true);
+  equal(order(), [frame.id, leaf.id, second.id]);
+  send(canvas, select(frame.id, second.id));
+  await controller.cut(options());
+  equal(order(), [leaf.id]);
+  const restored = await controller.paste({ ...options(), clipboardData: data() });
+  const restoredRoots = restored.inserted.filter(node => node.parentId === page.id).map(node => node.id);
+  equal(order(), [restoredRoots[0], leaf.id, restoredRoots[1]]);
+  send(canvas, undo);
+  equal(order(), [leaf.id]);
+  const oversized = png.slice();
+  new DataView(oversized.buffer).setUint32(16, 4097);
+  graph.images.set("oversized", oversized);
+  graph.updateNode(leaf.id, { fills: [{ type: "IMAGE", imageHash: "oversized", imageScaleMode: "FILL",
+    color: { r: 0, g: 0, b: 0, a: 0 }, visible: true, opacity: 1 }] });
+  send(canvas, select(leaf.id));
+  const previousClipboard = clipboard;
+  await refused(() => controller.cut(options()), "UNSUPPORTED_FLAVOR");
+  equal(clipboard, previousClipboard);
+  equal(order(), [leaf.id]);
+  session.close();
+  passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
+}
+
+if (passed.length !== 70) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

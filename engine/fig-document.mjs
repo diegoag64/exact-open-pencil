@@ -36,6 +36,9 @@ import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentF
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
+import { figTransferDocument } from "./fig-transfer.mjs";
+import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
+import { WorkspaceTransferController } from "./transfer-workspace.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
 
@@ -1241,28 +1244,29 @@ function checklistTargets(renderer, node) {
   }
 }
 
-async function render(rows) {
+async function render(rows, scene = graph) {
   const images = [], clearedImages = [];
+  const cached = id => scene === graph && rendered.has(id);
   // Look fonts up for the whole page. Online ones come in many small files that
   // Core would ask for again with each layer.
   let fontsReady = !installedFonts && !keptFonts && !onlineFontsAllowed();
   for (const row of rows) {
-    if (rendered.has(row.id) || !graph.getNode(row.id).visible) continue;
+    if (cached(row.id) || !scene.getNode(row.id).visible) continue;
     // Bounds, budget and raster must see the same glyph ink. A fixed text
     // box can extend well beyond its centered glyphs (or vice versa).
-    const node = graph.getNode(row.id);
+    const node = scene.getNode(row.id);
     const ids = [row.id];
     await withHeadlessExport(async (renderer, ck) => {
       for (const image of dirtyFrames) renderer.forgetImage(image);
       dirtyFrames.clear();
       if (!fontsReady) {
         fontsReady = true;
-        const drawn = rows.filter(row => !rendered.has(row.id) && graph.getNode(row.id).visible);
-        await prepareGraphFonts(graph, drawn.map(row => row.id), { treatUnknownCoverageAsMissing: true });
+        const drawn = rows.filter(row => !cached(row.id) && scene.getNode(row.id).visible);
+        await prepareGraphFonts(scene, drawn.map(row => row.id), { treatUnknownCoverageAsMissing: true });
       }
-      await renderer.prepareForExport(graph, node.parentId, ids);
+      await renderer.prepareForExport(scene, node.parentId, ids);
       withTextInkMeasurer(text => measureInk(renderer, text), () => {
-        const ink = exportBounds(graph, ids);
+        const ink = exportBounds(scene, ids);
         const bounds = node.type === "TEXT" ? alignedInk(ink) : ink;
         // Keep unpainted layers selectable without an empty PNG.
         if (!bounds && (pageLeaf(node) || container(node))) {
@@ -1273,7 +1277,7 @@ async function render(rows) {
         if (!bounds) throw Error("Layer has no render bounds");
         if (!chapters && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))
           throw new UnsupportedPage();
-        const data = node.type === "TEXT" ? renderLabel(ck, renderer, ids, bounds) : renderNodesToImage(ck, renderer, graph, node.parentId, ids, {
+        const data = node.type === "TEXT" ? renderLabel(ck, renderer, ids, bounds, scene) : renderNodesToImage(ck, renderer, scene, node.parentId, ids, {
           scale: 1, format: "PNG", trimTransparent: false,
         });
         if (!data) throw Error("Cannot render layer");
@@ -1667,6 +1671,57 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   });
 }
 
+async function transfer(message, state) {
+  if ((message.pane ?? 0) !== (tree ? leaves(tree).indexOf(view) : 0)) throw Error("Pane changed");
+  const { action, input, point, transferPort } = message;
+  const data = input && restoreWebTransfer(input);
+  const provider = new BrowserTransferProvider({ clipboardData: data });
+  if (transferPort) provider.writeTransfer = representations => new Promise((resolve, reject) => {
+    transferPort.onmessage = ({ data: written }) => {
+      if (written === true) resolve();
+      else reject(Error("Clipboard write was denied"));
+    };
+    transferPort.postMessage(representations);
+  });
+  const controller = new WorkspaceTransferController({ provider });
+  const doc = figTransferDocument({
+    graph, view, state, handleStore: controller.getHandleStore(state.doc),
+    validatePage() {
+      if (!supported(graph.getNode(state.page))) throw new UnsupportedPage();
+    },
+    async validateRaster(created, images) {
+      const scene = createDocumentGraph("design", "light");
+      scene.documentColorSpace = graph.documentColorSpace;
+      const [page] = scene.getPages();
+      for (const [hash, { bytes }] of images) scene.images.set(hash, bytes);
+      for (const [id, { type, parent, props }] of created)
+        scene.createNode(type, parent === state.page ? page.id : parent, props, id);
+      await render(scene.getChildren(page.id), scene);
+    },
+    async decodeImage(bytes, type) {
+      const bitmap = await createImageBitmap(new Blob([bytes], { type }));
+      bitmap.close();
+    },
+  });
+  const options = { doc, pageId: state.page, selectionIds: state.selection };
+  try {
+    if (action === "copy" || action === "cut") {
+      if (!transferPort || !state.selection.length) throw Error("No clipboard target");
+      await controller[action](options);
+      if (action === "copy") return {};
+    } else if (action === "paste") {
+      await controller.paste(options);
+    } else if (action === "drop") {
+      const { deferredDocuments, inserted } = await controller.drop({ ...options, dataTransfer: data, point });
+      return { deferredDocuments, ...(inserted.length && { state: await projection() }) };
+    } else throw Error("Unsupported transfer action");
+    return { state: await projection() };
+  } finally {
+    controller.dispose();
+    transferPort?.close();
+  }
+}
+
 export async function dispatch(message, rasterizer, onProgress) {
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
@@ -1709,6 +1764,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "transfer") return transfer(message, current);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
     const { x, y, scale, page } = message;
     if (page !== current.page || !Number.isFinite(x) || !Number.isFinite(y) ||

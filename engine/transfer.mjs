@@ -267,13 +267,13 @@ export class TransferSession {
       ensureActive();
       if (this.allowPartialOnError && nodes.length) {
         const partial = nodes.map(({ assets, ...node }) => node);
-        targetDoc.commitBatch("Paste", this.#place(targetDoc, targetPageId, { ...payload, nodes: partial }, pasteInPlace));
+        await targetDoc.commitBatch("Paste", this.#place(targetDoc, targetPageId, { ...payload, nodes: partial }, pasteInPlace));
       }
       throw error;
     }
     try {
       const inserted = this.#place(targetDoc, targetPageId, { ...payload, nodes }, pasteInPlace);
-      const undoGroupId = inserted.length ? targetDoc.commitBatch("Paste", inserted) : null;
+      const undoGroupId = inserted.length ? await targetDoc.commitBatch("Paste", inserted) : null;
       return { bypassed: false, flavor, inserted, undoGroupId, deduplicatedAssets };
     } catch (error) {
       this.#release(owned);
@@ -281,13 +281,13 @@ export class TransferSession {
     }
   }
 
-  async dropFiles({ targetDoc, targetPageId, files, signal }) {
+  async dropFiles({ targetDoc, targetPageId, files, signal, point = { x: 0, y: 0 } }) {
     const ensureActive = () => {
       if (signal?.aborted) throw new TransferError("CANCELLED");
       this.#ensureLive();
     };
     ensureActive();
-    if (!Array.isArray(files)) throw malformed();
+    if (!Array.isArray(files) || !Number.isFinite(point?.x) || !Number.isFinite(point?.y)) throw malformed();
     const owned = [], nodes = [], seen = new Set();
     let deduplicatedAssets = 0;
     try {
@@ -306,11 +306,11 @@ export class TransferSession {
         if (asset.deduplicated) deduplicatedAssets++;
         seen.add(asset.digest);
         nodes.push({
-          id: asset.handleId, kind: "file", name: file.name ?? "", x: 0, y: 0, assets: [asset],
+          id: asset.handleId, kind: "file", name: file.name ?? "", x: point.x, y: point.y, assets: [asset],
         });
       }
       const inserted = this.#place(targetDoc, targetPageId, { nodes }, true);
-      const undoGroupId = inserted.length ? targetDoc.commitBatch("Drop files", inserted) : null;
+      const undoGroupId = inserted.length ? await targetDoc.commitBatch("Drop files", inserted) : null;
       return { inserted, undoGroupId, deduplicatedAssets };
     } catch (error) {
       this.#release(owned);
