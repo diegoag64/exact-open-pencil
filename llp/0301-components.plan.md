@@ -57,4 +57,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 15 evidence](../evidence/0301.md#step-15-verify-local-library-and-bound-text-workspace-flows) verifies local FIG library publication, browsing and insertion (Step 7) and direct bound-text editing (Step 12) in Chromium and WebKit with the pinned Exact SDK. The direct edit check covers default and instance propagation, explicit overrides, an uncommitted draft, undo and redo, and FIG reopen.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next: wire the Step 8 Boolean visibility property authoring controls into the workspace and verify default and override editing. Step 9–11 property controls, Step 13 variant controls and Step 14 slot controls also remain unwired, and native workspace parity remains unverified.
+[Step 16 evidence](../evidence/0301.md#step-16-author-boolean-visibility-in-the-workspace) verifies the Step 8 Boolean visibility inspector in Chromium and WebKit: create and link a property, change its default, toggle an instance override, undo and redo, and reopen the saved FIG. The existing Reset instance command preserves explicit property assignments.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: wire and verify the Step 9 text definition property controls in the workspace. Step 10–11 property controls, Step 13 variant controls and Step 14 slot controls remain unwired, and native workspace parity remains unverified.

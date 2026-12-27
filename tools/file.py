@@ -482,6 +482,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
         check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
         return capture
     if authoring:
+        subprocess.run([bun, "-e", (ROOT / "tools/file/component-visibility.mjs").read_text(),
+                        str(capture / "component-visibility.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
                         str(capture / "library-consumer.fig"), str(capture / "library-v2.fig"),
                         str(capture / "library-plain.fig")], cwd=SOURCE, check=True)

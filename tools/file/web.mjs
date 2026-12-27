@@ -27689,6 +27689,135 @@ async function updateLibrary(browser, engine) {
   }
 }
 
+async function editVisibilityProperty(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const open = async file => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const select = async name => {
+      const layer = tab.locator(".layers button[data-layer]").filter({ hasText: new RegExp("^" + name + "$") });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+    };
+    const panel = tab.getByRole("region", { name: "Visibility properties" });
+    const create = panel.getByRole("button", { name: "Create visibility property" });
+    const layer = panel.getByRole("combobox", { name: "Layer" });
+    const propertyName = panel.getByRole("textbox", { name: "Property name" });
+    const toggle = panel.getByRole("checkbox", { name: /^Show badge/ });
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getChildren(graph.getPages()[0].id);
+      const byName = name => roots.find(node => node.name === name);
+      const set = byName("Badge variants");
+      const [variant] = graph.getChildren(set.id);
+      const instances = ["Inheriting instance", "Overridden instance"].map(byName);
+      const badge = node => graph.getChildren(node.id).find(child => child.name === "Badge");
+      const property = set.componentPropertyDefinitions.find(def => def.name === "Show badge");
+      return {
+        definitions: set.componentPropertyDefinitions.filter(def => def.type === "BOOLEAN")
+          .map(({ name, defaultValue }) => [name, defaultValue]),
+        linked: !!property && badge(variant).componentPropertyReferences.some(ref =>
+          ref.field === "VISIBLE" && ref.propertyId === property.id),
+        assignments: instances.map(instance => instance.componentPropertyAssignments[property?.id] ?? null),
+        visible: [variant, ...instances].map(node => badge(node).visible),
+      };
+    });
+    const check = async (value, override, visible, phase) => assert.deepEqual(await snapshot(), {
+      definitions: value === null ? [] : [["Show badge", value]], linked: value !== null,
+      assignments: [null, override], visible,
+    }, engine + " " + phase);
+    await open("component-visibility.fig");
+    await select("Unrelated layer");
+    await expect(panel).toBeHidden();
+    await check(null, null, [true, true, true], "no bindings before creation");
+    await select("Badge variants");
+    await expect(panel).toBeVisible();
+    await expect(layer.locator("option").filter({ hasText: "Accent" })).toHaveCount(0);
+    await expect(create).toBeDisabled();
+    await layer.selectOption({ label: "Default / Badge" });
+    await propertyName.fill("  ");
+    await expect(create).toBeDisabled();
+    await propertyName.fill("Show badge");
+    await propertyName.press("Enter");
+    await ready(1);
+    await check("true", null, [true, true, true], "created and linked Boolean");
+    await expect(toggle).toBeChecked();
+    await expect(layer.locator("option").filter({ hasText: "Badge" })).toHaveCount(0);
+    await propertyName.fill("Show badge");
+    await create.click();
+    await tab.locator("output.error").waitFor();
+    await ready(1);
+    await check("true", null, [true, true, true], "duplicate refused");
+
+    await select("Overridden instance");
+    await expect(toggle).toBeChecked();
+    await toggle.press("Space");
+    await ready(2);
+    await expect(toggle).toBeFocused();
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    await check("true", "false", [true, true, false], "instance override");
+    await select("Badge variants");
+    await toggle.click();
+    await ready(3);
+    await check("false", "false", [false, false, false], "default off");
+    await select("Inheriting instance");
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Inherited", { exact: true })).toBeVisible();
+    for (const [command, revision, value, override, visible] of [
+      ["undo", 4, "true", "false", [true, true, false]], ["undo", 5, "true", null, [true, true, true]],
+      ["redo", 6, "true", "false", [true, true, false]], ["redo", 7, "false", "false", [false, false, false]],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(value, override, visible, command + " at revision " + revision);
+    }
+    await select("Badge variants");
+    await toggle.click();
+    await ready(8);
+    await check("true", "false", [true, true, false], "default on preserves override");
+    await select("Overridden instance");
+    await expect(toggle).not.toBeChecked();
+    if (engine === "chromium" && process.env.PENCIL_VISIBILITY_PROPERTIES_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_VISIBILITY_PROPERTIES_PNG });
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="8"][aria-busy="false"]').waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-visibility-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await open(copy);
+    await check("true", "false", [true, true, false], "FIG reopen");
+    await select("Overridden instance");
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    await tab.getByTestId("edit-menu").click();
+    await tab.getByTestId("edit-instanceReset").click();
+    await ready(1);
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    await check("true", "false", [true, true, false], "instance reset preserves the explicit property assignment");
+    console.log("Passed workspace Boolean visibility creation, default, override, undo/redo, FIG reopen and reset semantics",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function editBoundText(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "en", viewport: { width: 1200, height: 800 },
@@ -30680,6 +30809,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (authoringOnly) {
           const nudgeOnly = process.env.PENCIL_REPEATED_NUDGE === "1";
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
+            await editVisibilityProperty(client, engine);
             await authorComponents(client, engine);
             await updateLibrary(client, engine);
             await editBoundText(client, engine);
