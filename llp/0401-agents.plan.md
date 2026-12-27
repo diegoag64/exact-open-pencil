@@ -29,4 +29,6 @@
 
 [Workspace gate evidence](../evidence/0401.md#step-2-host-workspace-gate) verifies that ACP needs an app-owned workspace from the host and cannot select a different one on launch or at session open. Harness receives no project directory. The probe uses launcher doubles; real companions are not enabled.
 
-Next in Step 2: port nested agents and reconnect. LLP 0400 and 0201 are still Active, so this plan cannot complete before them. The Step 3 scoped-edit replay remains unmeasured.
+[Nested agents and reconnect evidence](../evidence/0401.md#nested-agents-and-reconnect) verifies turn-scoped ACP attribution and transcripts, caller-driven process replacement, ACP session resume refusals, and Harness session recreation over launcher doubles. No native agent or chat UI is wired.
+
+Next: run the Step 3 scoped-edit replay. LLP 0400 and 0201 are still Active, so this plan cannot complete before them. The `0401/agents` property remains unmeasured.

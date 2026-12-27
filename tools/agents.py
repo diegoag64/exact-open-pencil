@@ -9,8 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
 from run import ROOT, SOURCE, WORK, pinned_bun
 
 args = sys.argv[1:]
-if args not in ([], ["--negative-control"], ["--negative-control-process"], ["--negative-control-workspace"]):
-    sys.exit("usage: tools/agents.py [--negative-control | --negative-control-process | --negative-control-workspace]")
+controls = (
+    "--negative-control", "--negative-control-process", "--negative-control-workspace",
+    "--negative-control-subagents", "--negative-control-reconnect",
+)
+if args and (len(args) != 1 or args[0] not in controls):
+    sys.exit("usage: tools/agents.py [" + " | ".join(controls) + "]")
 
 dependencies = SOURCE / "node_modules"
 if not dependencies.is_dir():
@@ -39,6 +43,17 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         pin = "  params.cwd = workspace;\n"
         assert code.count(pin) == 1, "negative control no longer matches the ACP workspace pin"
         module.write_text(code.replace(pin, ""))
+    if args in (["--negative-control-subagents"], ["--negative-control-reconnect"]):
+        module = work / "engine/agent-process.mjs"
+        code = module.read_text()
+        invariant = (
+            "        if (finishedSubagentStates.has(state)) forgetCalls(child.sessionId);\n"
+            if args == ["--negative-control-subagents"]
+            else '        if (resumeSessionId !== null) {'
+        )
+        assert code.count(invariant) == 1, "negative control no longer matches the Step 4 invariant"
+        replacement = "" if args == ["--negative-control-subagents"] else "        if (false) {"
+        module.write_text(code.replace(invariant, replacement))
     bun = pinned_bun()
     for suite in ("suite.mjs", "process-suite.mjs"):
         result = subprocess.run(
