@@ -108,6 +108,9 @@ try {
     try {
       const data = await (await fetch("/layout.fig")).arrayBuffer();
       await capture(labels[0], await ask(labels[0], "open", { name: "Layout.fig", data }));
+      for (const name of ["Hidden vector", "Hidden Boolean"]) {
+        if (!state.rows.find(row => row.name === name)?.hidden) throw Error(name + " is a canvas hit target");
+      }
       const [{ id }] = state.rows;
       const refused = await ask("Flatten leading frame", "apply", {
         intent: { kind: "vector", op: "flatten", ids: [id] },
