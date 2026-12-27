@@ -546,8 +546,11 @@ function canvasGapMarks(node, scene) {
   const marks = node.primaryAxisAlign === "SPACE_BETWEEN" ? [] : flowGaps(node, scene)
     .map(gap => ({ ...gap, field: "itemSpacing", horizontal, direction: rtl ? -1 : 1 }));
   if (node.layoutWrap === "WRAP" && counterAxisSpacingOf(node) > 0) {
-    for (const mark of counterGapMarks(node, scene))
-      if ((mark.horizontal ? mark.rect.width : mark.rect.height) > 0) marks.push(mark);
+    for (const mark of counterGapMarks(node, scene)) {
+      const { x, y } = mark.tick;
+      if ((mark.horizontal ? mark.rect.width : mark.rect.height) > 0 &&
+          x >= 0 && x <= node.width && y >= 0 && y <= node.height) marks.push(mark);
+    }
   }
   return marks;
 }

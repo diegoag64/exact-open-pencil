@@ -93,8 +93,14 @@ if (crossGap) {
       name: "Rotated child", x: 224, y: 192, width: 170, height: 72, layoutMode: "HORIZONTAL",
       layoutWrap: "WRAP", paddingLeft: 12, itemSpacing: 4, counterAxisSpacing: 8, fills: fill(0.25, 0.3, 0.35),
     });
-    graph.createNode("RECTANGLE", rotated.id, { width: 52, height: 20, fills: fill(0, 0.5, 1) });
-    graph.createNode("RECTANGLE", rotated.id, { width: 20, height: 116, rotation: 90, fills: fill(1, 0.5, 0) });
+    graph.createNode("RECTANGLE", rotated.id, { width: 52, height: 20, fills: fill(0.5, 0.5, 0.5) });
+    graph.createNode("RECTANGLE", rotated.id, { width: 20, height: 116, rotation: 90, fills: fill(0.5, 0.5, 0.5) });
+    const overflow = graph.createNode("FRAME", page.id, {
+      name: "Overflowing lines", x: 224, y: 280, width: 48, height: 16, layoutMode: "HORIZONTAL",
+      layoutWrap: "WRAP", itemSpacing: 4, counterAxisSpacing: 8, fills: fill(0.25, 0.3, 0.35),
+    });
+    for (let child = 0; child < 2; child++)
+      graph.createNode("RECTANGLE", overflow.id, { width: 32, height: 16, fills: fill(0.5, 0.5, 0.5) });
   }
 }
 if (flexWrap) {
@@ -242,7 +248,15 @@ if (gridReopen) {
     rotatedTick = { x: rotated.x + (rotated.paddingLeft + rotated.width) / 2,
       y: rotated.y + (first.y + first.height + second.y) / 2 };
   }
-  await Bun.write(join(work, "canvas-gap.json"), JSON.stringify({ start, value, marks, preview, rotatedTick }));
+  const overflow = reference.getChildren(initial.parentId).find(node => node.name === "Overflowing lines");
+  let overflowTick;
+  if (overflow) {
+    const [first, second] = reference.getChildren(overflow.id);
+    const middle = (first.y + first.height + second.y) / 2;
+    if (middle <= overflow.height) throw Error("Expected a counter-axis tick outside the frame");
+    overflowTick = { x: overflow.x + overflow.width / 2, y: overflow.y + middle };
+  }
+  await Bun.write(join(work, "canvas-gap.json"), JSON.stringify({ start, value, marks, preview, rotatedTick, overflowTick }));
 } else if (reorder) {
   const [, , blue] = trace[0];
   if (canvasMode) {

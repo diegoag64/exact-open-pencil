@@ -209,7 +209,7 @@ try {
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
   if (canvasGap) {
-    const { start, value, marks, preview, rotatedTick } = JSON.parse(await readFile(join(work, "canvas-gap.json"), "utf8"));
+    const { start, value, marks, preview, rotatedTick, overflowTick } = JSON.parse(await readFile(join(work, "canvas-gap.json"), "utf8"));
     const [root] = expected[0];
     const horizontal = crossGap ? crossGap === "wrapped-column"
       : canvasGap === "rtl-row" || canvasGap === "wrapped-row" || canvasGap === "mixed-row";
@@ -249,11 +249,14 @@ try {
     await page.mouse.move(original.x, original.y);
     assert.equal(await tick(marks[0]), false, canvasGap + ": unselected frame exposed a gap handle");
     if (rotatedTick) {
-      await page.locator(".layers button").filter({ hasText: /^Rotated child$/ }).click();
+      const layer = page.locator(".layers button").filter({ hasText: /^Rotated child$/ });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+      await idle(0);
       const at = await point(rotatedTick);
       await page.mouse.move(at.x, at.y);
-      assert.equal(await tick(rotatedTick), true, "Rotated child: missing counter-axis gap handle");
-      await expect(canvas).toHaveCSS("cursor", "ns-resize");
+      await expect(canvas, "Rotated child: missing counter-axis gap handle").toHaveCSS("cursor", "ns-resize");
+      await expect.poll(() => tick(rotatedTick)).toBe(true);
       await page.mouse.down();
       await move(at, 12);
       await expect.poll(() => tick({ x: rotatedTick.x, y: rotatedTick.y + 6 })).toBe(true);
@@ -261,6 +264,18 @@ try {
       await page.mouse.up();
       await idle(0);
       assert.deepEqual(await edits(), [], "Rotated child: Escape committed a gap edit");
+    }
+    if (overflowTick) {
+      const layer = page.locator(".layers button").filter({ hasText: /^Overflowing lines$/ });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+      await idle(0);
+      const row = await page.evaluate(() => window.workspaceRows.find(row => row.name === "Overflowing lines"));
+      const at = await point({ x: row.x + row.width / 2, y: row.y + row.height / 2 });
+      await page.mouse.move(at.x, at.y);
+      assert.equal(await tick(overflowTick), false, "Overflowing lines: drew an unreachable counter-axis gap handle");
+      assert.ok(!row.canvasGaps?.some(mark => mark.field === "counterAxisSpacing"),
+        "Overflowing lines: published an unreachable counter-axis gap handle");
     }
     if (crossGap) {
       for (const name of ["Unwrapped", "Single line", "Sibling"]) {
