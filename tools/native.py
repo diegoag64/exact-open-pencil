@@ -1142,7 +1142,7 @@ def verify_view_menu(product, folder):
             assert report["focused_test_id"] == expected, trial
 
 
-def verify_workspace_scenario(product, folder):
+def verify_workspace_scenario(product, folder, visual_out=None):
     work = folder / "workspace-scenario"
     work.mkdir()
     (work / "welcome.done").touch()
@@ -1151,16 +1151,14 @@ def verify_workspace_scenario(product, folder):
     geometry = work / "Plan.fig"
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
-    # Move from File to Edit after discarding the dirty split document.
-    # The restored clean document has no history, so focus skips to Select all.
-    script = ("wait:4800;press:undo;wait:1000;press:close;wait:550;press:close-cancel;"
-              "wait:500;press:close;wait:550;press:close-discard;wait:900;"
-              "press:file-menu;wait:500;key:\uf703:124;wait:450")
-    result = launch(product, work, "workspace-scenario", script, "light")
+    result = launch(product, work, "workspace-scenario", "wait:12000", "light")
     assert "workspace scenario passed" in result, result
     report = json.loads((work / "workspace-scenario.json").read_text())
-    assert report["dialogs_presented"] == 4 and report["dialogs_open"] == 1, report
+    assert report["dialogs_presented"] == 19 and report["dialogs_open"] == 1, report
     assert report["focused_test_id"] == "edit-select-all", report["focused_test_id"]
+    if visual_out is not None:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(work / "workspace-scenario-host.png", visual_out / "workspace-scenario-host.png")
 
 
 def verify_minimap_marker(folder):
@@ -3382,6 +3380,7 @@ if __name__ == "__main__":
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
     mode.add_argument("--vectors", action="store_true", help="run only the background vector drawing and command tests")
     mode.add_argument("--workspace-keys", action="store_true", help="run the background workspace menu and file keys")
+    mode.add_argument("--workspace-scenario", action="store_true", help="run the background two-document workspace scenario")
     mode.add_argument("--board-specs", action="store_true", help="run the background board and Markdown spec workflows")
     mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
@@ -3408,7 +3407,7 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring or args.vectors or args.workspace_keys or args.board_specs or args.scoped_files or args.transfer or automation:
+        if args.viewport or args.paint or args.authoring or args.vectors or args.workspace_keys or args.workspace_scenario or args.board_specs or args.scoped_files or args.transfer or automation:
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
@@ -3430,6 +3429,8 @@ if __name__ == "__main__":
                 verify_vectors(product, folder, bun, visual_out=args.visual_out.resolve() if args.visual_out else None)
             elif args.workspace_keys:
                 verify_workspace_keys(product, folder, args.visual_out.resolve() if args.visual_out else None)
+            elif args.workspace_scenario:
+                verify_workspace_scenario(product, folder, args.visual_out.resolve() if args.visual_out else None)
             elif args.board_specs:
                 verify_board_specs(product, folder, args.visual_out.resolve() if args.visual_out else None)
             elif args.transfer:
