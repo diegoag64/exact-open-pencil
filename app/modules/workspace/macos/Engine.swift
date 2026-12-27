@@ -51,6 +51,7 @@ struct Layer: Decodable {
   let p3Blend: String?
   let guides: [CanvasGuide]?
   let id, name: String
+  let parentId: String?
   let hidden, unpainted, locked, textBox, editableText: Bool?
   let boxHit: Bool?
   struct LetterPath: Decodable {
@@ -66,6 +67,8 @@ struct Layer: Decodable {
   let x, y, width, height: CGFloat
   struct Panel: Decodable { let x, y, dx, dy: CGFloat }
   let panel: Panel?
+  struct MoveOrigin: Decodable { let x, y: CGFloat }
+  let moveOrigin: MoveOrigin?
   let axes, sizeAnchor: [CGFloat]?
   let circleStart: CGFloat?
   let savedCircle: [[CGFloat]]?
@@ -631,6 +634,28 @@ struct PagePaint: Decodable {
   }
 }
 
+struct DrawFrame: Decodable {
+  let id: String?
+  let transform: [CGFloat]
+  let width, height: CGFloat
+  let clip: Bool
+  let children: [DrawFrame]
+
+  static func target(in frames: [DrawFrame], at point: CGPoint) -> (id: String, transform: CGAffineTransform)? {
+    for frame in frames.reversed() {
+      let axes = frame.transform
+      guard axes.count == 6 else { continue }
+      let transform = CGAffineTransform(a: axes[0], b: axes[1], c: axes[2], d: axes[3], tx: axes[4], ty: axes[5])
+      let local = point.applying(transform.inverted())
+      let inside = local.x >= 0 && local.y >= 0 && local.x <= frame.width && local.y <= frame.height
+      if frame.clip && !inside { continue }
+      if let child = target(in: frame.children, at: point) { return child }
+      if inside, let id = frame.id { return (id, transform) }
+    }
+    return nil
+  }
+}
+
 struct PanePage: Decodable {
   let page: String
   let guides: [CanvasGuide]?
@@ -736,6 +761,7 @@ struct Snapshot: Decodable {
   let paneSelections: [[String]]?
   let selection: [String]
   let rows: [Layer]
+  let drawFrames: [DrawFrame]?
   let images: [Raster]
   let clearedImages: [String]
   let undo, redo: String?

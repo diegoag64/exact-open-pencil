@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, check_asset, bundle
 
 
-def package(work, out, test, scoped_files=False, automation=False):
+def package(work, out, test, scoped_files=False, automation=False, vectors=False, negative_control=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
@@ -117,6 +117,9 @@ window.exchange = async message => {
             focused = "AutomationWitness.swift" if automation else "ScopedFilesWitness.swift"
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native" / focused).read_text())
+        elif vectors:
+            witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
+                              (ROOT / "tools/native/VectorWitness.swift").read_text())
         board.write_text(board.read_text().replace(call, "testSaveURL {")
                          .replace("let grant = ScopedFile(url, access: .create)",
                                   "try await holdDialogSave()\n      let grant = ScopedFile(url, access: .create)")
@@ -164,7 +167,7 @@ window.exchange = async message => {
         if engine.read_text().count(address) != 1:
             raise RuntimeError("Expected one font download to replace in the test engine")
         transfer_write = "replyHandler(writer.board.writeObjects([item]), nil)"
-        if not (scoped_files or automation):
+        if not (scoped_files or automation or vectors):
             engine.write_text(engine.read_text().replace(transfer_write,
                               "replyHandler(!denyWitnessTransfer() && writer.board.writeObjects([item]), nil)"))
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
@@ -190,7 +193,13 @@ window.exchange = async message => {
             assert provider.read_text().count(consent) == 1
             provider.write_text(provider.read_text().replace(
                 consent, "self?.board.testAutomationConsent(value); " + consent))
-        provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
+        provider_text = provider.read_text()
+        if negative_control:
+            target_line = 'case .booleanUnion: board.vectorBoolean("UNION")'
+            if provider_text.count(target_line) != 1:
+                raise RuntimeError("Expected one booleanUnion dispatch to mutate for negative control")
+            provider_text = provider_text.replace(target_line, "case .booleanUnion: break")
+        provider.write_text(provider_text.replace("board.choose()", "board.testOpen()")
                             .replace("board.startRecents()", "board.startRecents(); board.testFieldTraversal()")
                             .replace("board.saveCopy()", "board.testSave()")
                             .replace("board.dispose()", 'board.reportEditorStatus(); board.dispose(); print("retired", board.closed)'))
@@ -2955,6 +2964,34 @@ def verify_welcome_language(product, folder):
     assert (work / "welcome.done").read_text() == "pencil.welcome.v1"
 
 
+def verify_vectors(product, folder, visual_out=None):
+    (folder / "welcome.done").touch()
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    result = launch(product, folder, "vector-gestures", "wait:6000", "light")
+    assert "Passed background vector gestures" in result, result
+    assert (folder / "vector-pen-preview.png").exists(), "Missing pen preview capture"
+    assert (folder / "vector-drawing.png").exists(), "Missing vector drawing capture"
+    if visual_out is not None:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(folder / "vector-pen-preview.png", visual_out / "vector-pen-preview.png")
+        shutil.copy(folder / "vector-drawing.png", visual_out / "vector-drawing.png")
+    cmd_folder = folder / "commands"
+    cmd_folder.mkdir()
+    (cmd_folder / "welcome.done").touch()
+    cmd_script = (
+        "wait:3500;"
+        "press:commands;wait:400;type:command-search:reverse open;wait:450;press:palette-reverseOpenPath;wait:500;"
+        "press:commands;wait:400;type:command-search:swap start;wait:450;press:palette-swapStrokeEndpoints;wait:500;"
+        "press:commands;wait:400;type:command-search:select all;wait:450;press:palette-select-all;wait:500;"
+        "press:commands;wait:400;type:command-search:union selection;wait:450;press:palette-booleanUnion;wait:500;"
+        "press:commands;wait:400;type:command-search:flatten;wait:450;press:palette-flatten;wait:700"
+    )
+    result = launch(product, cmd_folder, "vector-commands", cmd_script, "light")
+    assert "vector-commands-ready" in result, result
+    assert "vector-commands-ops penCommit,penCommit,setStrokeEndpoint,reverseOpenPath,swapStrokeEndpoints,boolean,flatten" in result, result
+    print("Passed background macOS vector authoring and commands", flush=True)
+
+
 def verify_authoring(product, folder):
     (folder / "welcome.done").touch()
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
@@ -2968,6 +3005,8 @@ def verify_authoring(product, folder):
     assert "Passed background polygon authoring" in result, result
     result = launch(product, folder, "authoring-star", "wait:9000", "light")
     assert "Passed background star authoring" in result, result
+    result = launch(product, folder, "authoring-nested-rectangle", "wait:9000", "light")
+    assert "Passed background nested rectangle authoring" in result, result
 
 
 def verify(product, folder, bun):
@@ -3205,6 +3244,7 @@ if __name__ == "__main__":
     mode.add_argument("--paint", action="store_true", help="compare background AppKit drawing with Core")
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
+    mode.add_argument("--vectors", action="store_true", help="run only the background vector drawing and command tests")
     mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
     mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
@@ -3212,6 +3252,8 @@ if __name__ == "__main__":
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
+    parser.add_argument("--visual-out", type=Path, help="copy verified vector PNG captures to this directory")
+    parser.add_argument("--negative-control", action="store_true", help="mutate disposable vector dispatch to verify failure detection")
     args = parser.parse_args()
     FOREGROUND = args.foreground or args.check_panel
     out = args.build
@@ -3225,9 +3267,10 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring or args.scoped_files or args.transfer or automation:
+        if args.viewport or args.paint or args.authoring or args.vectors or args.scoped_files or args.transfer or automation:
             target = Path(tmp) / "scoped-test"
-        product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation)
+        product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
+                          vectors=args.vectors, negative_control=args.negative_control)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
@@ -3239,6 +3282,8 @@ if __name__ == "__main__":
                 verify_paint(product, folder)
             elif args.authoring:
                 verify_authoring(product, folder)
+            elif args.vectors:
+                verify_vectors(product, folder, visual_out=args.visual_out.resolve() if args.visual_out else None)
             elif args.transfer:
                 verify_transfer(product, folder, bun)
                 verify_drop(product, folder)

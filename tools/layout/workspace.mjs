@@ -13,11 +13,13 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "padding-pairs": { type: "boolean" }, alignment: { type: "boolean" },
     "suppress-alignment-paint": { type: "boolean" },
     sizing: { type: "boolean" }, "suppress-sizing-paint": { type: "boolean" },
-    "grid-gaps": { type: "boolean" },
+    "grid-gaps": { type: "boolean" }, "grid-reopen": { type: "boolean" },
+    "grid-mode": { type: "boolean" }, "suppress-grid-mode-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const expected = JSON.parse(await readFile(join(work, "expected.json"), "utf8"));
+const gridOracle = join(work, "grid-expected.json");
 const dist = join(work, "dist");
 const mime = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript",
   ".wasm": "application/wasm", ".ttf": "font/ttf", ".woff2": "font/woff2" };
@@ -38,19 +40,22 @@ try {
   await once(server, "listening");
   const origin = "http://127.0.0.1:" + server.address().port;
   const errors = [];
-  async function openWorkspace(file, staleBytes) {
+  async function openWorkspace(file, staleBytes, gridId) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
       locale: "en", colorScheme: "light", reducedMotion: "reduce" });
     page.setDefaultTimeout(15000);
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", route => new URL(route.request().url()).origin === origin
       ? route.continue() : route.abort());
-    await page.addInitScript(({ staleBytes, gridId }) => {
+    await page.addInitScript(({ staleBytes, gridId, trackRows }) => {
       localStorage.setItem("pencil.welcome.v1", "done");
       const post = Worker.prototype.postMessage;
       window.workspaceIntents = [];
       Worker.prototype.postMessage = function (message, ...args) {
         if (message?.op === "apply") window.workspaceIntents.push(structuredClone(message.intent));
+        if (trackRows && message?.op === "open") this.addEventListener("message", ({ data }) => {
+          if (data.result?.rows) window.workspaceRows = data.result.rows;
+        });
         // FIG cannot carry grid layout at this pin. Seed it using the real worker
         // transaction before the workspace receives its initial document state.
         if (gridId && message?.op === "open") {
@@ -75,7 +80,7 @@ try {
           return add.call(this, file, ...args);
         };
       }
-    }, { staleBytes, gridId: values["grid-gaps"] ? expected[0][0].id : undefined });
+    }, { staleBytes, gridId, trackRows: !!values["grid-mode"] });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -92,10 +97,12 @@ try {
     return { page, board, idle, column, gap, paddingTop, canvas };
   }
   const fixture = join(work, "layout.fig");
+  const seedGrid = values["grid-gaps"] || values["grid-reopen"];
   const original = await openWorkspace(fixture,
-    values["stale-save-bytes"] ? (await readFile(fixture)).toString("base64") : undefined);
+    values["stale-save-bytes"] ? (await readFile(fixture)).toString("base64") : undefined,
+    seedGrid ? expected[0][0].id : undefined);
   const { page, board, idle, column, gap, paddingTop, canvas } = original;
-  await idle(values["grid-gaps"] ? 1 : 0);
+  await idle(seedGrid ? 1 : 0);
   const measure = canvas => canvas.evaluate(canvas => {
     const { width, height } = canvas;
     const data = canvas.getContext("2d").getImageData(0, 0, width, height).data;
@@ -135,8 +142,8 @@ try {
   const siblingPoint = () => colorPoint([0, 255, 0]);
   const intents = () => page.evaluate(() => window.workspaceIntents.filter(intent =>
     ["layout", "undo", "redo"].includes(intent.kind)));
-  async function checkPixels(stage, revision, boxes) {
-    const pixels = await canvas.evaluate(canvas => {
+  async function checkPixels(stage, revision, boxes, drawing = canvas) {
+    const pixels = await drawing.evaluate(canvas => {
       const { width, height } = canvas;
       const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
       const boxes = [null, null, null];
@@ -158,7 +165,9 @@ try {
     });
     assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
     const [frame, blue] = pixels;
-    const scale = (blue.bottom - blue.top + 1) / boxes[1].height;
+    const scale = values["grid-mode"]
+      ? await drawing.evaluate(canvas => canvas.getContext("2d").getTransform().a)
+      : (blue.bottom - blue.top + 1) / boxes[1].height;
     for (const [index, { left, top, right, bottom }] of pixels.entries()) {
       const box = boxes[index];
       const actual = [left - frame.left, top - frame.top, right - left + 1, bottom - top + 1];
@@ -171,10 +180,121 @@ try {
     }
     console.log(stage + ": revision " + revision + ", frame " + boxes[0].width + " × " + boxes[0].height +
       ", blue left offset " + (boxes[1].x - boxes[0].x) +
-      (values["padding-pairs"] || values.alignment || values.sizing || values["grid-gaps"]
+      (values["padding-pairs"] || values.alignment || values.sizing || values["grid-mode"] || seedGrid
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
-  if (values["grid-gaps"]) {
+  if (values["grid-mode"]) {
+    const flow = page.getByRole("combobox", { name: "Flow", exact: true });
+    const horizontalGap = page.getByRole("spinbutton", { name: "Horizontal gap", exact: true });
+    const verticalGap = page.getByRole("spinbutton", { name: "Vertical gap", exact: true });
+    const padding = page.getByRole("button", { name: "Individual padding", exact: true });
+    const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
+    const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
+    const id = expected[0][0].id;
+    await expect(flow).toBeHidden();
+    await sibling.click();
+    await expect(sibling).toHaveAttribute("aria-pressed", "true");
+    await expect(flow).toBeHidden();
+    await column.click();
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await flow.count(), 1, "Selected freeform frame has no inspector Flow control");
+    const point = await colorPoint([0, 128, 255]);
+    assert.ok(point, "Missing blue child on the canvas");
+    await canvas.click({ position: point });
+    await expect(board).toHaveAttribute("data-selection", expected[0][1].id);
+    await expect(flow).toBeHidden();
+    await column.click();
+    await expect(flow.locator("option")).toHaveText(["Freeform", "Vertical layout", "Horizontal layout", "Grid layout"]);
+    const history = [];
+    const checkMode = async (stage, revision, mode) => {
+      await idle(revision);
+      await expect(flow).toHaveValue(mode);
+      await expect(board).toHaveAttribute("data-dirty", String(revision !== 0 && revision !== 2));
+      await (mode === "GRID" || mode === "HORIZONTAL" ? expect(horizontalGap).toBeVisible() : expect(horizontalGap).toBeHidden());
+      await (mode === "GRID" || mode === "VERTICAL" ? expect(verticalGap).toBeVisible() : expect(verticalGap).toBeHidden());
+      await (mode === "NONE" ? expect(padding).toBeHidden() : expect(padding).toBeVisible());
+      const projected = await page.evaluate(id => {
+        const row = window.workspaceRows.find(row => row.id === id);
+        return [row, ...(row.parts ?? row.contents ?? [])].map(({ id, name, x, y, width, height }) =>
+          ({ id, name, x, y, width, height }));
+      }, id);
+      assert.deepEqual(projected, expected[revision], stage + ": settled worker boxes");
+      assert.deepEqual(await intents(), history);
+      await checkPixels(stage, revision, expected[revision]);
+    };
+    const setMode = async (mode, revision, stage) => {
+      await flow.selectOption(mode);
+      history.push({ kind: "layout", id, field: "layoutMode", value: mode });
+      await checkMode(stage, revision, mode);
+    };
+    await checkMode("Open freeform", 0, "NONE");
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
+    await flow.selectOption("NONE");
+    assert.deepEqual(await intents(), []);
+    if (values["suppress-grid-mode-paint"]) await canvas.evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => {};
+    });
+    await setMode("GRID", 1, "Create grid");
+    await undo.click();
+    history.push({ kind: "undo" });
+    await checkMode("Undo grid", 2, "NONE");
+    await expect(undo).toBeDisabled();
+    await redo.click();
+    history.push({ kind: "redo" });
+    await checkMode("Redo grid", 3, "GRID");
+    await expect(redo).toBeDisabled();
+    if (visual) await page.screenshot({ path: visual });
+    await setMode("VERTICAL", 4, "Switch to vertical");
+    await setMode("HORIZONTAL", 5, "Switch to horizontal");
+    await setMode("NONE", 6, "Switch to freeform");
+    assert.deepEqual(errors, []);
+    console.log("Passed workspace Flow modes, canvas repaint and one-step grid history · Chromium " + browser.version());
+  } else if (values["grid-reopen"]) {
+    const { edits, boxes: [frame, orange, blue] } = JSON.parse(await readFile(gridOracle, "utf8"));
+    let revision = 1;
+    for (const [id, changes] of edits) {
+      await page.evaluate(({ id, changes }) => window.testEditContent(id, changes), { id, changes });
+      await idle(++revision);
+    }
+    const selectGrid = async tab => {
+      const grid = tab.locator(".layers button").filter({ hasText: /^Grid$/ });
+      await grid.click();
+      await expect(grid).toHaveAttribute("aria-pressed", "true");
+      return ["Horizontal gap", "Vertical gap"].map(name => tab.getByRole("spinbutton", { name, exact: true }));
+    };
+    const inputs = await selectGrid(page);
+    for (const [index, value] of ["18", "24"].entries()) {
+      await inputs[index].fill(value);
+      await inputs[index].press("Enter");
+      await idle(++revision);
+    }
+    const boxes = [frame, blue, orange];
+    await checkPixels("Edited grid", revision, boxes);
+    await page.getByTestId("save").click();
+    await expect(board).toHaveAttribute("data-saved", String(revision));
+    const pending = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Download FIG" }).click();
+    const download = await pending;
+    const copy = join(work, "layout copy.fig");
+    await download.saveAs(copy);
+    const decoder = await readFile(new URL("./fig-grid-reopen.mjs", import.meta.url), "utf8");
+    execFileSync(values.bun, ["-e", decoder, copy, gridOracle, join(work, "engine/archive.mjs")],
+      { cwd: source, stdio: "inherit" });
+    await page.close();
+    const reopened = await openWorkspace(copy);
+    await reopened.idle(0);
+    const [columnGap, rowGap] = await selectGrid(reopened.page);
+    await expect(columnGap).toHaveValue("18");
+    await expect(rowGap).toHaveValue("24");
+    await expect(reopened.board).toHaveAttribute("data-dirty", "false");
+    await expect(reopened.page.getByTestId("undo")).toBeDisabled();
+    await expect(reopened.page.getByTestId("redo")).toBeDisabled();
+    await checkPixels("Reopened grid", 0, boxes, reopened.canvas);
+    assert.deepEqual(errors, []);
+    if (visual) await reopened.page.screenshot({ path: visual });
+    console.log("Passed workspace grid FIG save and fresh reopen · Chromium " + browser.version());
+  } else if (values["grid-gaps"]) {
     const columnGap = page.getByRole("spinbutton", { name: "Horizontal gap", exact: true });
     const rowGap = page.getByRole("spinbutton", { name: "Vertical gap", exact: true });
     const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });

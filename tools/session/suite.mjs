@@ -86,6 +86,32 @@ test("page discovery preserves document order and skips internal canvases", () =
   equal(session.ready().reason, "closed");
 });
 
+test("export settings follow the active target and replay as one undoable edit", () => {
+  const session = openDocument("exports", ids());
+  const view = session.attach("canvas");
+  const reader = session.attach("reader", "read");
+  const edit = (op, options) => ({
+    kind: "exportSetting", target: view.snapshot().exportSettings.target, op, ...options,
+  });
+  equal(view.snapshot().exportSettings.settings, []);
+  const addPage = edit("add");
+  reject(reader, addPage, "forbidden");
+  equal(send(view, addPage).exportSettings.settings, [{ format: "png", scale: 1 }]);
+  const { created } = send(view, create);
+  send(view, select(created));
+  reject(view, addPage, "stale");
+  send(view, edit("add"));
+  reject(view, edit("scale", { index: 1, scale: 2 }), "invalid");
+  const updated = send(view, edit("format", { index: 0, format: "svg" }));
+  equal(updated.exportSettings.settings, [{ format: "svg" }]);
+  equal(send(view, undo).exportSettings.settings, [{ format: "png", scale: 1 }]);
+  equal(send(view, redo).exportSettings.settings, [{ format: "svg" }]);
+  const restored = replay("exports-replay", session.log(), ids(4243));
+  equal(restored.views.get("canvas").snapshot().exportSettings.settings, updated.exportSettings.settings);
+  restored.session.close();
+  session.close();
+});
+
 test("selection can reach a frame child without granting nested edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -147,6 +173,45 @@ test("direct section frames can be selected without gaining edit rights", () => 
   reject(b, select(frame.id), "unknown-layer");
   reject(b, select(leaf.id), "unknown-layer");
   session.close();
+});
+
+test("move a nested frame in its parent without moving its children locally", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const parent = graph.createNode("FRAME", page.id, { x: 100, y: 100, width: 300, height: 300 });
+  const frame = graph.createNode("FRAME", parent.id, { x: 40, y: 40, width: 80, height: 80 });
+  const child = graph.createNode("RECTANGLE", frame.id, { x: 20, y: 20, width: 40, height: 40 });
+  const locked = graph.createNode("FRAME", parent.id, { locked: true });
+  const doc = bindDocument("nested-move", graph);
+  const view = doc.attach("canvas");
+  const state = () => [parent.id, frame.id, child.id, locked.id].map(id => {
+    const { parentId, childIds, x, y, width, height } = graph.getNode(id);
+    return { parentId, childIds: [...childIds], x, y, width, height };
+  });
+  send(view, select(frame.id));
+  const initial = state();
+  reject(view, move(locked.id, 10, 20), "unknown-layer");
+  equal(view.beginDrag(locked.id), null);
+  equal(state(), initial);
+  equal(view.snapshot().revision, 0);
+  send(view, move(frame.id, 40, 40));
+  equal(view.snapshot().revision, 0);
+  const draft = view.beginDrag(frame.id);
+  equal(draft.sample(100, 70), true);
+  draft.cancel();
+  equal(state(), initial);
+  equal(view.snapshot().revision, 0);
+  send(view, move(frame.id, 100, 70));
+  const moved = initial.map((node, i) => i === 1 ? { ...node, x: 100, y: 70 } : node);
+  equal(state(), moved);
+  equal(view.snapshot().selection, [frame.id]);
+  equal(view.snapshot().revision, 1);
+  send(view, undo);
+  equal(state(), initial);
+  equal(view.snapshot().undo, null);
+  send(view, redo);
+  equal(state(), moved);
+  doc.close();
 });
 
 test("frames in nested sections can be selected for navigation only", () => {
@@ -1316,7 +1381,7 @@ test("selection reaches swatches through section rows without granting edits", (
   session.close();
 });
 
-test("deeper frame selection follows ancestry without changing edit ownership", () => {
+test("deeper frame selection follows ancestry without granting paint or structural edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
   const top = graph.createNode("FRAME", page.id, {});
@@ -1336,10 +1401,10 @@ test("deeper frame selection follows ancestry without changing edit ownership", 
     reject(a, select(id), "unknown-layer");
   }
   for (const id of [inner.id, leaf.id]) {
-    reject(a, move(id, 10), "unknown-layer");
+    if (id === leaf.id) reject(a, move(id, 10), "unknown-layer");
     reject(a, pick(id, 0.5), "unknown-layer");
     reject(a, { kind: "delete", id }, "unknown-layer");
-    equal(a.beginDrag(id), null);
+    if (id === leaf.id) equal(a.beginDrag(id), null);
   }
   equal(a.snapshot().revision, 0);
   equal(a.snapshot().dirty, false);
@@ -1621,6 +1686,49 @@ test("paint.shader.stroke-weight", () => {
   }
 });
 
+test("paint.shader.previous-paint", () => {
+  const graph = new SceneGraph();
+  const page = graph.getPages()[0];
+  const red = { r: 1, g: 0, b: 0, a: 1 };
+  const blue = { r: 0, g: 0, b: 1, a: 1 };
+  const green = { r: 0, g: 1, b: 0, a: 1 };
+  const solid = { type: "SOLID", color: red, opacity: 1, visible: true };
+  const gradient = {
+    type: "GRADIENT_LINEAR", color: blue, opacity: 1, visible: true,
+    gradientStops: [{ position: 0, color: blue }, { position: 1, color: green }],
+    gradientTransform: { m00: 0, m01: 1, m02: 0, m10: -1, m11: 0, m12: 1 },
+  };
+  const cards = [solid, gradient].map(fill =>
+    graph.createNode("RECTANGLE", page.id, { fills: [fill] }).id);
+  const doc = bindDocument("shader-previous-paint", graph);
+  try {
+    const view = doc.attach("canvas");
+    const fills = () => cards.map(id => {
+      const node = graph.getNode(id);
+      const [paint] = node.fills;
+      return { paint, preset: shaderOfPaint(node, paint)?.preset ?? null };
+    });
+    const before = fills();
+    const aurora = { components: [{ type: "Aurora" }] };
+    const swirl = { components: [{ type: "Swirl" }] };
+    const set = preset => send(view, { kind: "setShaderPaint", ids: cards, list: "fills", index: 0, preset });
+    set(aurora);
+    const applied = fills();
+    equal(applied.map(({ paint, preset }) => [paint.type, preset]), [["IMAGE", aurora], ["IMAGE", aurora]]);
+    equal(applied.map(({ paint }) => paint.color), [red, blue]);
+    equal([applied[1].paint.gradientStops, applied[1].paint.gradientTransform],
+      [gradient.gradientStops, gradient.gradientTransform]);
+    set(swirl);
+    equal(fills(), applied.map(({ paint }) => ({ paint, preset: swirl })));
+    send(view, undo);
+    equal(fills(), applied);
+    send(view, undo);
+    equal(fills(), before);
+  } finally {
+    doc.close();
+  }
+});
+
 test("paint.shader.effect-undo", () => {
   const graph = new SceneGraph();
   const shadow = { type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 1 },
@@ -1818,6 +1926,51 @@ test("create a directed line in one edit and reject invalid geometry", () => {
   send(view, redo);
   equal(view.snapshot().rows, after.rows);
   check();
+  doc.close();
+});
+
+test("create a rectangle in a frame and replay its parent through history", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("nested", graph);
+  const view = doc.attach("canvas");
+  const leaf = send(view, create).created;
+  const frame = send(view, { ...create, shape: "FRAME", x: 300, y: 120 }).created;
+  const before = view.snapshot();
+  const rectangle = { ...create, shape: "RECTANGLE", parentId: frame, x: -6, y: 12 };
+  const result = send(view, rectangle);
+  const child = result.created;
+  const check = () => {
+    const { parentId, x, y, width, height } = graph.getNode(child);
+    equal([parentId, x, y, width, height], [frame, -6, 12, 80, 60]);
+    equal(graph.getNode(frame).childIds, [child]);
+    equal(view.snapshot().rows.map(row => row.id), [leaf, frame]);
+  };
+  check();
+  equal([result.selection, result.revision, result.undo],
+    [[child], before.revision + 1, "Create rectangle"]);
+  send(view, undo);
+  equal(graph.getNode(frame).childIds, []);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  const played = replay("nested-copy", doc.log(), ids(6363));
+  equal(played.views.get("canvas").snapshot().rows.map(row => row.emptyFrame), [undefined, undefined]);
+  played.session.close();
+
+  const hidden = graph.createNode("FRAME", before.page, { visible: false });
+  const locked = graph.createNode("FRAME", before.page, { locked: true });
+  const hiddenChild = graph.createNode("FRAME", hidden.id, {});
+  const other = graph.createNode("FRAME", graph.addPage("Other").id, {});
+  const stable = view.snapshot(), journal = doc.log(), count = graph.nodes.size;
+  for (const parentId of [undefined, null, "", 1, "missing", leaf, before.page,
+    hidden.id, locked.id, hiddenChild.id, other.id]) {
+    reject(view, { ...rectangle, parentId }, "invalid");
+    equal(view.snapshot(), stable);
+  }
+  reject(view, { ...rectangle, shape: "ELLIPSE" }, "invalid");
+  reject(view, move(child, 1, 2), "unknown-layer");
+  equal(graph.nodes.size, count);
+  equal(doc.log(), journal);
   doc.close();
 });
 
@@ -3778,9 +3931,38 @@ test("token import cannot erase baked path lettering", () => {
   passed.push("read-only token stylesheet exports CSS and Tailwind without changing history");
 }
 
-if (passed.length !== 108) throw Error(`incomplete session suite: ${passed.length} of 108`);
+if (typeof WorkerGlobalScope === "undefined") {
+  const session = openDocument("pdf", ids());
+  const view = session.attach("canvas");
+  const page = view.snapshot().exportSettings.target;
+  const { created } = send(view, create);
+  send(view, select());
+  send(view, { kind: "exportSetting", target: page, op: "add" });
+  send(view, { kind: "exportSetting", target: page, op: "format", index: 0, format: "pdf" });
+  const before = view.snapshot();
+  equal(before.exportSettings.exportable, true);
+  const file = await view.exportCurrent(page);
+  const raw = new TextDecoder().decode(file.data);
+  equal(file.mimeType, "application/pdf");
+  equal(raw.slice(0, 5), "%PDF-");
+  equal(raw.match(/\/Count\s+(\d+)/)?.[1], "1");
+  equal(raw.match(/\/MediaBox\s*\[([^\]]+)\]/)?.[1].trim().split(/\s+/).map(Number), [0, 0, 80, 60]);
+  equal(view.snapshot(), before);
+  send(view, select(created));
+  for (const [target, message] of [[page, "stale"], [undefined, "No supported export setting"]]) {
+    await view.exportCurrent(target).then(
+      () => { throw Error("export should have refused"); },
+      error => equal(error.message, message),
+    );
+  }
+  session.close();
+  passed.push("session exports fixed-size PDF without editing and refuses stale or empty targets");
+}
+
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 113 : 112;
+if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 115 : 112;
+const expected = typeof WorkerGlobalScope === "undefined" ? 120 : 116;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");

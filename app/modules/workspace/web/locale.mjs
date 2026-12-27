@@ -381,6 +381,21 @@ export const panelLabels = {
   "zh-CN": {"navigation": "移动面板导航", "layers": "图层", "pages": "页面", "design": "设计", "position": "位置", "noSelection": "未选择任何内容"},
 };
 
+export const imageCropLabels = {
+  "en": ["Crop image", "X (%)", "Y (%)", "Width (%)", "Height (%)", "Apply crop", "Cancel", "The image could not be cropped."],
+  "ar": ["اقتصاص الصورة", "X (%)", "Y (%)", "العرض (%)", "الارتفاع (%)", "تطبيق الاقتصاص", "إلغاء", "تعذّر اقتصاص الصورة."],
+  "de": ["Bild zuschneiden", "X (%)", "Y (%)", "Breite (%)", "Höhe (%)", "Zuschnitt anwenden", "Abbrechen", "Das Bild konnte nicht zugeschnitten werden."],
+  "es": ["Recortar imagen", "X (%)", "Y (%)", "Ancho (%)", "Alto (%)", "Aplicar recorte", "Cancelar", "No se pudo recortar la imagen."],
+  "fr": ["Recadrer l’image", "X (%)", "Y (%)", "Largeur (%)", "Hauteur (%)", "Appliquer le recadrage", "Annuler", "Impossible de recadrer l’image."],
+  "it": ["Ritaglia immagine", "X (%)", "Y (%)", "Larghezza (%)", "Altezza (%)", "Applica ritaglio", "Annulla", "Impossibile ritagliare l’immagine."],
+  "ja": ["画像を切り抜く", "X (%)", "Y (%)", "幅 (%)", "高さ (%)", "切り抜きを適用", "キャンセル", "画像を切り抜けませんでした。"],
+  "ko": ["이미지 자르기", "X (%)", "Y (%)", "너비 (%)", "높이 (%)", "자르기 적용", "취소", "이미지를 자를 수 없습니다."],
+  "pl": ["Przytnij obraz", "X (%)", "Y (%)", "Szerokość (%)", "Wysokość (%)", "Zastosuj przycięcie", "Anuluj", "Nie udało się przyciąć obrazu."],
+  "pt-BR": ["Cortar imagem", "X (%)", "Y (%)", "Largura (%)", "Altura (%)", "Aplicar corte", "Cancelar", "Não foi possível cortar a imagem."],
+  "ru": ["Обрезать изображение", "X (%)", "Y (%)", "Ширина (%)", "Высота (%)", "Применить обрезку", "Отмена", "Не удалось обрезать изображение."],
+  "zh-CN": ["裁剪图片", "X (%)", "Y (%)", "宽度 (%)", "高度 (%)", "应用裁剪", "取消", "无法裁剪图片。"],
+};
+
 export const imageReplacementLabels = {
   "en": ["Replace image", "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."],
   "ar": ["استبدال الصورة", "تعذّر استبدال الصورة. اختر صورة PNG أو JPEG أو WebP صالحة."],
@@ -411,6 +426,72 @@ export const gapLabels = {
   "zh-CN": { HORIZONTAL: "水平间距", VERTICAL: "垂直间距" },
 };
 
+export const variableModeLabels = {
+  "en": ["Variable mode", "Inherit", "Unavailable mode"],
+  "ar": ["وضع المتغير", "وراثة", "وضع غير متاح"],
+  "de": ["Variablenmodus", "Erben", "Nicht verfügbarer Modus"],
+  "es": ["Modo de variable", "Heredar", "Modo no disponible"],
+  "fr": ["Mode de variable", "Hériter", "Mode indisponible"],
+  "it": ["Modalità variabile", "Eredita", "Modalità non disponibile"],
+  "ja": ["変数モード", "継承", "利用できないモード"],
+  "ko": ["변수 모드", "상속", "사용할 수 없는 모드"],
+  "pl": ["Tryb zmiennej", "Dziedzicz", "Niedostępny tryb"],
+  "pt-BR": ["Modo de variável", "Herdar", "Modo indisponível"],
+  "ru": ["Режим переменной", "Наследовать", "Недоступный режим"],
+  "zh-CN": ["变量模式", "继承", "模式不可用"],
+};
+
+export const variableBindingLabels = {
+  "en": ["Variable", "None", "Unavailable variable", {
+    "fills/0/color": "Fill", "strokes/0/color": "Stroke", opacity: "Opacity", cornerRadius: "Corner radius",
+    width: "Width", height: "Height", itemSpacing: "Gap", text: "Text", fontSize: "Font size", visible: "Visible",
+  }],
+  "ar": ["متغير", "بلا", "متغير غير متاح", {
+    "fills/0/color": "تعبئة", "strokes/0/color": "حد", opacity: "الشفافية", cornerRadius: "نصف قطر الزاوية",
+    width: "العرض", height: "الارتفاع", itemSpacing: "المسافة", text: "النص", fontSize: "حجم الخط", visible: "مرئي",
+  }],
+  "de": ["Variable", "Keine", "Nicht verfügbare Variable", {
+    "fills/0/color": "Füllung", "strokes/0/color": "Kontur", opacity: "Deckkraft", cornerRadius: "Eckenradius",
+    width: "Breite", height: "Höhe", itemSpacing: "Abstand", text: "Text", fontSize: "Schriftgröße", visible: "Sichtbar",
+  }],
+  "es": ["Variable", "Ninguna", "Variable no disponible", {
+    "fills/0/color": "Relleno", "strokes/0/color": "Trazo", opacity: "Opacidad", cornerRadius: "Radio de esquina",
+    width: "Ancho", height: "Alto", itemSpacing: "Espacio", text: "Texto", fontSize: "Tamaño de fuente", visible: "Visible",
+  }],
+  "fr": ["Variable", "Aucune", "Variable indisponible", {
+    "fills/0/color": "Remplissage", "strokes/0/color": "Contour", opacity: "Opacité", cornerRadius: "Rayon d’angle",
+    width: "Largeur", height: "Hauteur", itemSpacing: "Espacement", text: "Texte", fontSize: "Taille de police", visible: "Visible",
+  }],
+  "it": ["Variabile", "Nessuna", "Variabile non disponibile", {
+    "fills/0/color": "Riempimento", "strokes/0/color": "Traccia", opacity: "Opacità", cornerRadius: "Raggio angolo",
+    width: "Larghezza", height: "Altezza", itemSpacing: "Spaziatura", text: "Testo", fontSize: "Dimensione font", visible: "Visibile",
+  }],
+  "ja": ["変数", "なし", "利用できない変数", {
+    "fills/0/color": "塗り", "strokes/0/color": "線", opacity: "不透明度", cornerRadius: "角丸",
+    width: "幅", height: "高さ", itemSpacing: "間隔", text: "テキスト", fontSize: "フォントサイズ", visible: "表示",
+  }],
+  "ko": ["변수", "없음", "사용할 수 없는 변수", {
+    "fills/0/color": "채우기", "strokes/0/color": "선", opacity: "불투명도", cornerRadius: "모서리 반경",
+    width: "너비", height: "높이", itemSpacing: "간격", text: "텍스트", fontSize: "글꼴 크기", visible: "표시",
+  }],
+  "pl": ["Zmienna", "Brak", "Niedostępna zmienna", {
+    "fills/0/color": "Wypełnienie", "strokes/0/color": "Obrys", opacity: "Krycie", cornerRadius: "Promień narożnika",
+    width: "Szerokość", height: "Wysokość", itemSpacing: "Odstęp", text: "Tekst", fontSize: "Rozmiar czcionki", visible: "Widoczność",
+  }],
+  "pt-BR": ["Variável", "Nenhuma", "Variável indisponível", {
+    "fills/0/color": "Preenchimento", "strokes/0/color": "Traçado", opacity: "Opacidade", cornerRadius: "Raio do canto",
+    width: "Largura", height: "Altura", itemSpacing: "Espaçamento", text: "Texto", fontSize: "Tamanho da fonte", visible: "Visível",
+  }],
+  "ru": ["Переменная", "Нет", "Недоступная переменная", {
+    "fills/0/color": "Заливка", "strokes/0/color": "Обводка", opacity: "Непрозрачность", cornerRadius: "Радиус скругления",
+    width: "Ширина", height: "Высота", itemSpacing: "Интервал", text: "Текст", fontSize: "Размер шрифта", visible: "Видимость",
+  }],
+  "zh-CN": ["变量", "无", "变量不可用", {
+    "fills/0/color": "填充", "strokes/0/color": "描边", opacity: "不透明度", cornerRadius: "圆角半径",
+    width: "宽度", height: "高度", itemSpacing: "间距", text: "文本", fontSize: "字号", visible: "可见",
+  }],
+};
+
 export const flexAlignmentLabels = {
   "en": ["Alignment", "Auto", "Align top", "Align center vertically", "Align bottom", "Align left", "Align center horizontally", "Align right"],
   "ar": ["المحاذاة", "تلقائي", "محاذاة للأعلى", "توسيط عمودي", "محاذاة للأسفل", "محاذاة لليسار", "توسيط أفقي", "محاذاة لليمين"],
@@ -424,6 +505,21 @@ export const flexAlignmentLabels = {
   "pt-BR": ["Alinhamento", "Automático", "Alinhar ao topo", "Centralizar verticalmente", "Alinhar à base", "Alinhar à esquerda", "Centralizar horizontalmente", "Alinhar à direita"],
   "ru": ["Выравнивание", "Авто", "Выровнять по верхнему краю", "Выровнять по центру по вертикали", "Выровнять по нижнему краю", "Выровнять по левому краю", "Выровнять по центру по горизонтали", "Выровнять по правому краю"],
   "zh-CN": ["对齐", "自动", "顶部对齐", "垂直居中", "底部对齐", "左对齐", "水平居中", "右对齐"],
+};
+
+export const layoutModeLabels = {
+  "en": ["Flow", "Freeform", "Vertical layout", "Horizontal layout", "Grid layout"],
+  "ar": ["التدفق", "حر", "تخطيط عمودي", "تخطيط أفقي", "تخطيط شبكي"],
+  "de": ["Fluss", "Freiform", "Vertikales Layout", "Horizontales Layout", "Rasterlayout"],
+  "es": ["Flujo", "Forma libre", "Diseño vertical", "Diseño horizontal", "Diseño de cuadrícula"],
+  "fr": ["Flux", "Forme libre", "Disposition verticale", "Disposition horizontale", "Disposition en grille"],
+  "it": ["Flusso", "Forma libera", "Layout verticale", "Layout orizzontale", "Layout a griglia"],
+  "ja": ["フロー", "フリーフォーム", "縦方向レイアウト", "横方向レイアウト", "グリッドレイアウト"],
+  "ko": ["흐름", "자유 배치", "세로 레이아웃", "가로 레이아웃", "그리드 레이아웃"],
+  "pl": ["Przepływ", "Swobodny", "Układ pionowy", "Układ poziomy", "Układ siatki"],
+  "pt-BR": ["Fluxo", "Livre", "Layout vertical", "Layout horizontal", "Layout em grade"],
+  "ru": ["Поток", "Свободная", "Вертикальная раскладка", "Горизонтальная раскладка", "Сетка"],
+  "zh-CN": ["流向", "自由布局", "垂直布局", "水平布局", "网格布局"],
 };
 
 export const sizingLabels = {
@@ -1689,6 +1785,22 @@ export function zoomSpeedLabels(code) {
   const format = new Intl.NumberFormat(code);
   return [speedText[code], ...zoomSpeeds.map(value => format.format(Number(value)) + "×")].join("|");
 }
+
+// OpenPencil panels export controls.
+export const assetExportLabels = {
+  "en": ["Export", "Add export", "Remove export", "Export format", "Export scale", "Mixed", "Unsupported effects"],
+  "ar": ["تصدير", "إضافة تصدير", "إزالة التصدير", "تنسيق التصدير", "مقياس التصدير", "مختلط", "تأثيرات غير مدعومة"],
+  "de": ["Export", "Export hinzufügen", "Export entfernen", "Exportformat", "Exportmaßstab", "Gemischt", "Nicht unterstützte Effekte"],
+  "es": ["Exportar", "Añadir exportación", "Eliminar exportación", "Formato de exportación", "Escala de exportación", "Mixto", "Efectos no compatibles"],
+  "fr": ["Export", "Ajouter un export", "Supprimer l’export", "Format d’export", "Échelle d’export", "Mixte", "Effets non pris en charge"],
+  "it": ["Esporta", "Aggiungi esportazione", "Rimuovi esportazione", "Formato esportazione", "Scala esportazione", "Misto", "Effetti non supportati"],
+  "ja": ["エクスポート", "エクスポートを追加", "エクスポートを削除", "エクスポート形式", "エクスポート倍率", "複数選択", "未対応のエフェクト"],
+  "ko": ["내보내기", "내보내기 추가", "내보내기 제거", "내보내기 형식", "내보내기 배율", "혼합", "지원되지 않는 효과"],
+  "pl": ["Eksport", "Dodaj eksport", "Usuń eksport", "Format eksportu", "Skala eksportu", "Mieszane", "Nieobsługiwane efekty"],
+  "pt-BR": ["Exportar", "Adicionar exportação", "Remover exportação", "Formato de exportação", "Escala de exportação", "Misto", "Efeitos não compatíveis"],
+  "ru": ["Экспорт", "Добавить экспорт", "Удалить экспорт", "Формат экспорта", "Масштаб экспорта", "Смешанное", "Неподдерживаемые эффекты"],
+  "zh-CN": ["导出", "添加导出", "移除导出", "导出格式", "导出缩放", "混合", "不支持的效果"],
+};
 
 export const gamutLabels = {
   "en": ["The canvas previews Display-P3 colors in sRGB. The document keeps its color space.", "Check browser support", "Dismiss"],
