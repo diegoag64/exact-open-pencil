@@ -12,7 +12,7 @@ import tempfile
 from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, check_asset, bundle
 
 
-def package(work, out, test):
+def package(work, out, test, scoped_files=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
@@ -88,15 +88,23 @@ window.exchange = async message => {
         call = "chooseSaveURL(window, name: name) {"
         if board.read_text().count(call) != 1:
             raise RuntimeError("Expected one save panel call to replace in the test board")
+        witness_source = (ROOT / "tools/native/Witness.swift").read_text()
+        if scoped_files:
+            witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
+                              (ROOT / "tools/native/ScopedFilesWitness.swift").read_text())
         board.write_text(board.read_text().replace(call, "testSaveURL {")
-                         .replace("var failure: Error?", "try await holdDialogSave()\n      var failure: Error?")
+                         .replace("let grant = ScopedFile(url, access: .create)",
+                                  "try await holdDialogSave()\n      let grant = ScopedFile(url, access: .create)")
                          .replace("active = UUID().uuidString",
                                   'active = trial.hasPrefix("search-close-") ? "probeDoc" : UUID().uuidString')
-                         .replace("UserDefaults.standard", "TestRecents()") + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
+                         .replace("UserDefaults.standard", "TestRecents()") + "\n" + witness_source)
         cache = module / "FontCache.swift"
         assert cache.read_text().count("URL.cachesDirectory") == 1
         cache.write_text(cache.read_text().replace("URL.cachesDirectory",
                          'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)'))
+        storage = module / "ScopedFiles.swift"
+        storage.write_text(storage.read_text().replace("URL.applicationSupportDirectory",
+                           'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)'))
         engine = module / "Engine.swift"
         address = "URLRequest(url: url)"
         if engine.read_text().count(address) != 1:
@@ -147,6 +155,14 @@ def launch(product, folder, trial, script, appearance=None):
     print(trial, data["launch_ms"], data["texts"])
     assert "retired true" in result.stdout
     return result.stdout
+
+
+def verify_scoped_files(product, folder):
+    (folder / "welcome.done").touch()
+    shutil.copyfile(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    output = launch(product, folder, "scoped-files", "wait:9000", "light")
+    assert "scoped-files workspace passed" in output
+    assert (folder / "scoped-files-host.png").stat().st_size > 0
 
 
 def verify_palette_history(product, folder):
@@ -2982,6 +2998,7 @@ if __name__ == "__main__":
     mode.add_argument("--paint", action="store_true", help="compare background AppKit drawing with Core")
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
+    mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
@@ -2997,13 +3014,15 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring:
+        if args.viewport or args.paint or args.authoring or args.scoped_files:
             target = Path(tmp) / "scoped-test"
-        product = package(Path(tmp), target, not out)
+        product = package(Path(tmp), target, not out, scoped_files=args.scoped_files)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
-            if args.paint:
+            if args.scoped_files:
+                verify_scoped_files(product, folder)
+            elif args.paint:
                 verify_paint(product, folder)
             elif args.authoring:
                 verify_authoring(product, folder)

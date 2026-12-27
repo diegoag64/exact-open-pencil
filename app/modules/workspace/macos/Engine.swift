@@ -725,11 +725,6 @@ struct Snapshot: Decodable {
   }
 }
 
-struct Copy: Decodable {
-  let revision: Int
-  let data: Data
-}
-
 struct UnsupportedPage: Error {}
 
 struct Failure: LocalizedError {
@@ -942,11 +937,13 @@ private final class Assets: NSObject, WKURLSchemeHandler {
 @MainActor final class Engine: NSObject, WKNavigationDelegate {
   private let web: WKWebView
   private let assets = Assets()
+  let scopedFiles = ScopedFileBridge()
   private var ready: CheckedContinuation<Void, Error>?
 
   override init() {
     let config = WKWebViewConfiguration()
     config.userContentController.addScriptMessageHandler(FontStore(), contentWorld: .page, name: "fontStore")
+    config.userContentController.addScriptMessageHandler(scopedFiles, contentWorld: .page, name: "scopedFiles")
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(assets, forURLScheme: "pencil")
     web = WKWebView(frame: .zero, configuration: config)
@@ -978,6 +975,7 @@ private final class Assets: NSObject, WKURLSchemeHandler {
     self.webView(webView, didFail: navigation, withError: error)
   }
   func close() {
+    scopedFiles.close()
     ready?.resume(throwing: CancellationError())
     ready = nil
     web.navigationDelegate = nil
