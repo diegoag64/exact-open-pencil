@@ -1,3 +1,18 @@
+export const findLabels = {
+  "en": "Find|Search in|This page|All pages|Match case|Whole word|Previous match|Next match|{current} of {total}|No matches",
+  "ar": "بحث|البحث في|هذه الصفحة|كل الصفحات|مطابقة حالة الأحرف|كلمة كاملة|النتيجة السابقة|النتيجة التالية|{current} من {total}|لا توجد نتائج",
+  "de": "Suchen|Suchen in|Diese Seite|Alle Seiten|Groß-/Kleinschreibung beachten|Ganzes Wort|Vorheriger Treffer|Nächster Treffer|{current} von {total}|Keine Treffer",
+  "es": "Buscar|Buscar en|Esta página|Todas las páginas|Coincidir mayúsculas y minúsculas|Palabra completa|Coincidencia anterior|Coincidencia siguiente|{current} de {total}|Sin coincidencias",
+  "fr": "Rechercher|Rechercher dans|Cette page|Toutes les pages|Respecter la casse|Mot entier|Occurrence précédente|Occurrence suivante|{current} sur {total}|Aucune occurrence",
+  "it": "Trova|Cerca in|Questa pagina|Tutte le pagine|Maiuscole/minuscole|Parola intera|Risultato precedente|Risultato successivo|{current} di {total}|Nessun risultato",
+  "ja": "検索|検索範囲|このページ|すべてのページ|大文字と小文字を区別|単語単位|前の一致|次の一致|{current} / {total}|一致なし",
+  "ko": "찾기|찾을 범위|이 페이지|모든 페이지|대소문자 구분|단어 단위로|이전 결과|다음 결과|{total}개 중 {current}번째|결과 없음",
+  "pl": "Znajdź|Szukaj w|Ta strona|Wszystkie strony|Uwzględnij wielkość liter|Całe wyrazy|Poprzednie trafienie|Następne trafienie|{current} z {total}|Brak trafień",
+  "pt-BR": "Localizar|Buscar em|Esta página|Todas as páginas|Diferenciar maiúsculas de minúsculas|Palavra inteira|Resultado anterior|Próximo resultado|{current} de {total}|Nenhum resultado",
+  "ru": "Найти|Искать в|Эта страница|Все страницы|Учитывать регистр|Слово целиком|Предыдущее совпадение|Следующее совпадение|{current} из {total}|Нет совпадений",
+  "zh-CN": "查找|查找范围|当前页面|所有页面|区分大小写|全字匹配|上一个匹配项|下一个匹配项|第 {current} 项，共 {total} 项|无匹配项",
+};
+
 // OpenPencil files.searchFiles, checked against the pinned catalogs in tools/file/locale.mjs.
 export const searchLabels = {
   "en": "Search files…",
@@ -1666,18 +1681,18 @@ export const motionScrubLabels = {
 };
 
 export const presentationLabels = {
-  en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause"],
-  ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت"],
-  de: ["Präsentieren", "Präsentation schließen", "Vorherige Folie", "Nächste Folie", "Folie", "Zeit (s)", "Abspielen", "Pausieren"],
-  es: ["Presentar", "Cerrar presentación", "Diapositiva anterior", "Diapositiva siguiente", "Diapositiva", "Tiempo (s)", "Reproducir", "Pausar"],
-  fr: ["Présenter", "Fermer la présentation", "Diapositive précédente", "Diapositive suivante", "Diapositive", "Temps (s)", "Lire", "Mettre en pause"],
-  it: ["Presenta", "Chiudi presentazione", "Diapositiva precedente", "Diapositiva successiva", "Diapositiva", "Tempo (s)", "Riproduci", "Metti in pausa"],
-  ja: ["プレゼンテーション", "プレゼンテーションを閉じる", "前のスライド", "次のスライド", "スライド", "時間（秒）", "再生", "一時停止"],
-  ko: ["프레젠테이션", "프레젠테이션 닫기", "이전 슬라이드", "다음 슬라이드", "슬라이드", "시간(초)", "재생", "일시 정지"],
-  pl: ["Prezentuj", "Zamknij prezentację", "Poprzedni slajd", "Następny slajd", "Slajd", "Czas (s)", "Odtwórz", "Wstrzymaj"],
-  "pt-BR": ["Apresentar", "Fechar apresentação", "Slide anterior", "Próximo slide", "Slide", "Tempo (s)", "Reproduzir", "Pausar"],
-  ru: ["Показать презентацию", "Закрыть презентацию", "Предыдущий слайд", "Следующий слайд", "Слайд", "Время (с)", "Воспроизвести", "Приостановить"],
-  "zh-CN": ["演示", "关闭演示", "上一张幻灯片", "下一张幻灯片", "幻灯片", "时间（秒）", "播放", "暂停"],
+  en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause", "Speaker notes"],
+  ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت", "ملاحظات المتحدث"],
+  de: ["Präsentieren", "Präsentation schließen", "Vorherige Folie", "Nächste Folie", "Folie", "Zeit (s)", "Abspielen", "Pausieren", "Vortragsnotizen"],
+  es: ["Presentar", "Cerrar presentación", "Diapositiva anterior", "Diapositiva siguiente", "Diapositiva", "Tiempo (s)", "Reproducir", "Pausar", "Notas del presentador"],
+  fr: ["Présenter", "Fermer la présentation", "Diapositive précédente", "Diapositive suivante", "Diapositive", "Temps (s)", "Lire", "Mettre en pause", "Notes du présentateur"],
+  it: ["Presenta", "Chiudi presentazione", "Diapositiva precedente", "Diapositiva successiva", "Diapositiva", "Tempo (s)", "Riproduci", "Metti in pausa", "Note del relatore"],
+  ja: ["プレゼンテーション", "プレゼンテーションを閉じる", "前のスライド", "次のスライド", "スライド", "時間（秒）", "再生", "一時停止", "スピーカーノート"],
+  ko: ["프레젠테이션", "프레젠테이션 닫기", "이전 슬라이드", "다음 슬라이드", "슬라이드", "시간(초)", "재생", "일시 정지", "발표자 노트"],
+  pl: ["Prezentuj", "Zamknij prezentację", "Poprzedni slajd", "Następny slajd", "Slajd", "Czas (s)", "Odtwórz", "Wstrzymaj", "Notatki prelegenta"],
+  "pt-BR": ["Apresentar", "Fechar apresentação", "Slide anterior", "Próximo slide", "Slide", "Tempo (s)", "Reproduzir", "Pausar", "Notas do apresentador"],
+  ru: ["Показать презентацию", "Закрыть презентацию", "Предыдущий слайд", "Следующий слайд", "Слайд", "Время (с)", "Воспроизвести", "Приостановить", "Заметки докладчика"],
+  "zh-CN": ["演示", "关闭演示", "上一张幻灯片", "下一张幻灯片", "幻灯片", "时间（秒）", "播放", "暂停", "演讲者备注"],
 };
 
 export const motionLabels = {
@@ -1846,6 +1861,21 @@ export const visibilityPropertyLabels = {
   "zh-CN": ["可见性属性", "图层", "选择图层", "属性名称", "创建可见性属性", "默认", "继承", "覆盖"],
 };
 
+export const textPropertyLabels = {
+  "en": ["Text properties", "Create text property", "Apply"],
+  "ar": ["خصائص النص", "إنشاء خاصية نص", "تطبيق"],
+  "de": ["Texteigenschaften", "Texteigenschaft erstellen", "Anwenden"],
+  "es": ["Propiedades de texto", "Crear propiedad de texto", "Aplicar"],
+  "fr": ["Propriétés de texte", "Créer une propriété de texte", "Appliquer"],
+  "it": ["Proprietà di testo", "Crea proprietà di testo", "Applica"],
+  "ja": ["テキストプロパティ", "テキストプロパティを作成", "適用"],
+  "ko": ["텍스트 속성", "텍스트 속성 만들기", "적용"],
+  "pl": ["Właściwości tekstu", "Utwórz właściwość tekstu", "Zastosuj"],
+  "pt-BR": ["Propriedades de texto", "Criar propriedade de texto", "Aplicar"],
+  "ru": ["Текстовые свойства", "Создать текстовое свойство", "Применить"],
+  "zh-CN": ["文本属性", "创建文本属性", "应用"],
+};
+
 export const homeActions = {
   "en": { newDesign: "New design", open: "Open…", close: "Close", settings: "Settings", tour: "Take the tour" },
   "ar": { newDesign: "تصميم جديد", open: "فتح…", close: "إغلاق", settings: "الإعدادات", tour: "خذ جولة" },
@@ -1986,6 +2016,20 @@ export const assetExportLabels = {
   "pt-BR": ["Exportar", "Adicionar exportação", "Remover exportação", "Formato de exportação", "Escala de exportação", "Misto", "Efeitos não compatíveis"],
   "ru": ["Экспорт", "Добавить экспорт", "Удалить экспорт", "Формат экспорта", "Масштаб экспорта", "Смешанное", "Неподдерживаемые эффекты"],
   "zh-CN": ["导出", "添加导出", "移除导出", "导出格式", "导出缩放", "混合", "不支持的效果"],
+};
+export const cancelExportLabels = {
+  "en": "Cancel export",
+  "ar": "إلغاء التصدير",
+  "de": "Export abbrechen",
+  "es": "Cancelar exportación",
+  "fr": "Annuler l’export",
+  "it": "Annulla esportazione",
+  "ja": "エクスポートをキャンセル",
+  "ko": "내보내기 취소",
+  "pl": "Anuluj eksport",
+  "pt-BR": "Cancelar exportação",
+  "ru": "Отменить экспорт",
+  "zh-CN": "取消导出",
 };
 
 export const gamutLabels = {

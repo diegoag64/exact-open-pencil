@@ -305,9 +305,18 @@ export function motionCases(test, equal, ids, send) {
         }
       }
     }
+    for (const outgoingTimelinePlaying of [false, true]) {
+      const sample = view.samplePresentationTransition(first.id, 0.25, {
+        outgoingTimelineTime: 0.5, outgoingTimelinePlaying,
+      });
+      equal(sample.motion.find(layer => layer.id === outgoingMotion.id).fields.opacity,
+        outgoingTimelinePlaying ? 0.75 : 0.5);
+      equal(sample.layers.find(layer => layer.id === click.id).opacity, 1);
+    }
     for (const bad of [-1, NaN, Infinity, "0", null])
       equal(view.samplePresentationTransition(first.id, bad).reason, "invalid");
     for (const options of [null, [], { outgoingElapsed: Infinity }, { outgoingElapsed: -1 },
+      { outgoingTimelineTime: Infinity }, { outgoingTimelineTime: -1 }, { outgoingTimelinePlaying: 1 },
       { outgoingBuildPlayed: -1 }, { outgoingBuildPlayed: 0.5 }, { outgoingBuildPlayed: 3 }])
       equal(view.samplePresentationTransition(first.id, 0, options).reason, "invalid");
     equal(view.samplePresentationTransition(skipped.id, 0).reason, "unknown-slide");

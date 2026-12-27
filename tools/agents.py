@@ -1,0 +1,48 @@
+"""Check agent settings and process lifecycle in a disposable checkout."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
+from run import ROOT, SOURCE, WORK, pinned_bun
+
+args = sys.argv[1:]
+if args not in ([], ["--negative-control"], ["--negative-control-process"], ["--negative-control-workspace"]):
+    sys.exit("usage: tools/agents.py [--negative-control | --negative-control-process | --negative-control-workspace]")
+
+dependencies = SOURCE / "node_modules"
+if not dependencies.is_dir():
+    sys.exit("Run python3 tools/parity/run.py prepare first")
+WORK.mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+    work = Path(tmp)
+    for folder in ("engine", "tools/agents"):
+        shutil.copytree(ROOT / folder, work / folder)
+    (work / "node_modules").symlink_to(dependencies.resolve(), target_is_directory=True)
+    if args == ["--negative-control"]:
+        module = work / "engine/agents.mjs"
+        code = module.read_text()
+        refusal = "if (connection.providerID === CLOUD_PROVIDER_ID) throw deferred();"
+        assert code.count(refusal) == 1, "negative control no longer matches engine/agents.mjs"
+        module.write_text(code.replace(refusal, ""))
+    if args == ["--negative-control-process"]:
+        module = work / "engine/agent-process.mjs"
+        code = module.read_text()
+        redaction = "text: redactText(text, redactSecrets)"
+        assert code.count(redaction) == 1, "negative control no longer matches engine/agent-process.mjs"
+        module.write_text(code.replace(redaction, "text"))
+    if args == ["--negative-control-workspace"]:
+        module = work / "engine/agent-process.mjs"
+        code = module.read_text()
+        pin = "  params.cwd = workspace;\n"
+        assert code.count(pin) == 1, "negative control no longer matches the ACP workspace pin"
+        module.write_text(code.replace(pin, ""))
+    bun = pinned_bun()
+    for suite in ("suite.mjs", "process-suite.mjs"):
+        result = subprocess.run(
+            [bun, "tools/agents/" + suite, str(SOURCE.resolve())], cwd=work, timeout=120
+        )
+        if result.returncode:
+            sys.exit(result.returncode)

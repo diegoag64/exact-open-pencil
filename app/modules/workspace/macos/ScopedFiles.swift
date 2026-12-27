@@ -32,8 +32,17 @@ struct ScopedFile: Sendable {
     guard scoped || !requiresScope else { throw ScopedFileError.revokedScope }
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     do { return try action() }
-    catch let error as CocoaError where error.code == .fileReadNoPermission || error.code == .fileWriteNoPermission {
-      throw ScopedFileError.revokedScope
+    catch {
+      let failure = error as NSError
+      switch (failure.domain, failure.code) {
+      case (NSCocoaErrorDomain, CocoaError.fileReadNoPermission.rawValue),
+           (NSCocoaErrorDomain, CocoaError.fileWriteNoPermission.rawValue),
+           (NSPOSIXErrorDomain, Int(EACCES)),
+           (NSPOSIXErrorDomain, Int(EPERM)):
+        throw ScopedFileError.revokedScope
+      default:
+        throw error
+      }
     }
   }
 }
@@ -66,7 +75,7 @@ actor ScopedFileRecords {
   private var draftRoot: URL { root.appendingPathComponent("drafts") }
   private var bookmarkRoot: URL { root.appendingPathComponent("bookmarks") }
 
-  private static let sandboxed: Bool = {
+  static let sandboxed: Bool = {
     guard let task = SecTaskCreateFromSelf(nil) else { return true }
     return SecTaskCopyValueForEntitlement(task, "com.apple.security.app-sandbox" as CFString, nil) as? Bool == true
   }()
