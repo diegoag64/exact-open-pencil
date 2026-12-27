@@ -63,7 +63,18 @@ async function handleConsent(request, response, host, boundTarget) {
     return sendJson(response, 400, { ok: false, error: { code: "invalid_json" } });
   }
   const origin = request.headers.origin;
-  const reply = await host.requestGrant("mcp-http", { origin }, body, { boundTarget });
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!response.writableEnded) controller.abort();
+  };
+  response.once("close", onClose);
+  let reply;
+  try {
+    reply = await host.requestGrant("mcp-http", { origin }, body, { boundTarget, signal: controller.signal });
+  } finally {
+    response.off("close", onClose);
+  }
+  if (controller.signal.aborted || response.destroyed) return;
   if (reply.ok) return sendJson(response, 200, reply);
   const code = reply.error.code;
   const status = code === "invalid_usage" ? 400

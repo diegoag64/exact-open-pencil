@@ -668,10 +668,11 @@ test("consent grants scoped credentials only after owner approval", () => using(
   const secondOrigin = "http://localhost:2345";
   let mode = "deny";
   let onCloseDuring = null;
+  let disconnectSeen = false;
   const seen = [];
   await using({
     allowedOrigins: [origin, secondOrigin],
-    async requestConsent(request) {
+    async requestConsent(request, { signal } = {}) {
       seen.push(request);
       if (mode === "deny") return false;
       if (mode === "object-deny") return { approved: false };
@@ -680,6 +681,14 @@ test("consent grants scoped credentials only after owner approval", () => using(
       if (mode === "narrow") return { approved: true, access: "read" };
       if (mode === "close-during") {
         onCloseDuring?.();
+        return true;
+      }
+      if (mode === "wait-disconnect") {
+        await new Promise(resolve => {
+          if (signal?.aborted) return resolve();
+          signal?.addEventListener("abort", resolve, { once: true });
+        });
+        disconnectSeen = Boolean(signal?.aborted);
         return true;
       }
       return true;
@@ -763,6 +772,30 @@ test("consent grants scoped credentials only after owner approval", () => using(
         assert.deepEqual(await http(server.consentUrl,
           { clientName: "witness", target: g.second, access: "read" }, { auth: null }),
           { status: 403, message: denied("wrong_session") });
+
+        // Aborting while awaiting consent cancels without minting a grant.
+        mode = "approve";
+        const aborted = new AbortController();
+        aborted.abort();
+        assert.deepEqual(await g.host.requestGrant("sdk", {},
+          { clientName: "witness", target: g.doc, access: "read" }, { signal: aborted.signal }),
+          denied("consent_denied"));
+
+        // HTTP client disconnect aborts pending consent and does not strand a grant.
+        mode = "wait-disconnect";
+        disconnectSeen = false;
+        const clientAbort = new AbortController();
+        const pending = fetch(server.consentUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: origin },
+          body: JSON.stringify({ clientName: "witness", target: g.doc, access: "read" }),
+          signal: clientAbort.signal,
+        });
+        await new Promise(resolve => setTimeout(resolve, 20));
+        clientAbort.abort();
+        await assert.rejects(pending, { name: "AbortError" });
+        await new Promise(resolve => setTimeout(resolve, 50));
+        assert.equal(disconnectSeen, true);
 
         // Unregistering the session revokes the consented credential.
         g.unregister();

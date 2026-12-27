@@ -192,7 +192,7 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
       ...(client.tabId !== null && { tabId: client.tabId }) });
   }
 
-  async function requestGrant(adapter, context = {}, request, { boundTarget = null } = {}) {
+  async function requestGrant(adapter, context = {}, request, { boundTarget = null, signal = null } = {}) {
     if (!adapters.includes(adapter)) return invalid();
     const { origin, tabId: contextTab } = context ?? {};
     if (originRequired.has(adapter) && (!key(origin) || !origins.has(origin))) return refuse("wrong_origin");
@@ -216,15 +216,16 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
     const entry = sessions.get(target.docId);
     if (!entry?.offer || entry.incarnation !== target.incarnation || entry.session.ready().reason)
       return refuse("wrong_session");
-    if (typeof requestConsent !== "function") return refuse("consent_denied");
+    if (typeof requestConsent !== "function" || signal?.aborted) return refuse("consent_denied");
     let decision;
     try {
       decision = await requestConsent(structuredClone({
         adapter, origin: origin ?? null, clientName, target, access,
-      }));
+      }), { signal });
     } catch {
       return refuse("consent_denied");
     }
+    if (signal?.aborted) return refuse("consent_denied");
     let grantedAccess;
     if (decision === true) grantedAccess = access;
     else if (record(decision) && decision.approved === true) grantedAccess = decision.access ?? access;
