@@ -8,7 +8,7 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { readComments, writeComments } from "@open-pencil/scene-graph/comments";
 import * as Y from "yjs";
 import { openArchive } from "../../engine/archive.mjs";
-import { createRoomId } from "../../engine/rooms.mjs";
+import { createRoomId, createRoomLink, isRoomId, parseRoomLink, ROOM_LINK_DISCLOSURE } from "../../engine/room-info.mjs";
 import { bindDocument } from "../../engine/session.mjs";
 import { openYjsRoom } from "../../engine/yjs-room.mjs";
 import { createCollabRelay } from "./yjs-relay.mjs";
@@ -332,6 +332,243 @@ test("variables drafted before the room's document arrives never leave the guest
   assert.deepEqual([...owner.graph.variableCollections.keys()], collections, "a draft collection reached the room");
   assert.deepEqual(resources(owner.graph).variables, before);
   assert.equal([...guest.graph.variableCollections.values()][0].name, "Draft collection");
+}));
+
+test("account-free links round-trip and disclose edit access", () => {
+  const id = createRoomId();
+  assert.ok(isRoomId(id));
+  assert.notEqual(id, createRoomId());
+  const link = new URL(createRoomLink("https://design.example/editor?lang=fr#tab", id));
+  assert.equal(link.searchParams.get("lang"), "fr");
+  assert.equal(link.hash, "#tab");
+  for (const value of [id, link.href, "?room=" + id, "#room=" + id])
+    assert.equal(parseRoomLink(value), id);
+  for (const value of ["", "short", "file:///editor?room=" + id, "https://user@design.example/?room=" + id,
+    "https://design.example/?room=" + id + "#room=" + id])
+    assert.equal(parseRoomLink(value), null);
+  assert.throws(() => createRoomLink("https://design.example/", "bad id"), /invalid room id/);
+  assert.match(ROOM_LINK_DISCLOSURE, /Anyone holding this link can edit/);
+});
+
+test("guest presence and following are transient and stop on navigation or departure", () => converge(async f => {
+  const source = sourceGraph(), pageId = source.getPages()[0].id, other = source.addPage("Other").id;
+  const host = f.exact("host", source), guest = f.exact("guest");
+  const follows = [], room = host.join({ seed: true, onFollowViewport: update => follows.push(update) });
+  const remote = guest.join();
+  await f.relay.settle();
+  const before = state(source), view = host.view.snapshot();
+  const cursor = { x: 10, y: 20 }, viewport = { x: 12, y: -3, zoom: 2 };
+  assert.equal(room.getLocalPresence(), null);
+  assert.equal(room.followPeer("missing"), false);
+  remote.setGuestName("  Zoë\u0000  ");
+  remote.setCursor(cursor, pageId);
+  remote.setViewport(viewport, pageId);
+  await f.relay.settle({ reverse: true, duplicate: true });
+  const [{ peerId, presence }] = room.getPeers();
+  assert.deepEqual(presence, { name: "Zoë", pageId, cursor, viewport });
+  assert.deepEqual(remote.getLocalPresence(), presence);
+  assert.equal(room.followPeer(peerId), true);
+  assert.deepEqual(follows, [{ peerId, pageId, viewport }]);
+  remote.setCursor({ x: 1, y: 2 }, pageId);
+  await f.relay.settle();
+  assert.equal(follows.length, 1);
+  remote.setViewport(viewport, other);
+  await f.relay.settle();
+  assert.deepEqual(follows.at(-1), { peerId, pageId: other, viewport });
+  assert.equal(remote.getLocalPresence().cursor, null);
+  assert.equal(remote.setViewport({ ...viewport, zoom: 0 }, other), false);
+  room.setViewport(viewport, other, { localInteraction: false });
+  assert.equal(room.getFollowingPeerId(), peerId);
+  room.setViewport(viewport, other);
+  assert.equal(room.getFollowingPeerId(), null);
+  room.followPeer(peerId);
+  f.relay.disconnect("host");
+  assert.equal(room.getFollowingPeerId(), null);
+  assert.deepEqual(room.getPeers(), []);
+  assert.equal(room.getLocalPresence(), null);
+  f.relay.reconnect("host");
+  await f.relay.settle();
+  assert.equal(room.followPeer(peerId), true);
+  f.relay.disconnect("guest");
+  assert.equal(room.getFollowingPeerId(), null);
+  assert.deepEqual(room.getPeers(), []);
+  f.relay.reconnect("guest");
+  await f.relay.settle();
+  remote.setGuestName(" ");
+  await f.relay.settle();
+  assert.equal(room.getPeers()[0].presence.name, "Guest");
+  room.followPeer(peerId);
+  remote.setViewport({ ...viewport, x: 50 }, pageId);
+  remote.leave();
+  await f.relay.settle();
+  assert.equal(room.getFollowingPeerId(), null);
+  assert.deepEqual(room.getPeers(), []);
+  assert.equal(remote.getLocalPresence(), null);
+  assert.deepEqual(state(source), before);
+  assert.deepEqual(host.view.snapshot(), view);
+  console.log("Presence proof:", JSON.stringify({ pageChanges: follows.length, stored: false }));
+}));
+
+test("guest comment actions sync, survive replay, and persist in a copy", () => converge(async f => {
+  const source = sourceGraph(), pageId = source.getPages()[0].id;
+  const host = f.exact("host", source), guest = f.exact("guest");
+  const room = host.join({ seed: true }), remote = guest.join();
+  assert.throws(() => remote.addComment({ pageId, text: "Not ready" }), /room document unavailable/);
+  await f.relay.settle();
+  assert.deepEqual(room.getComments(), []);
+  assert.throws(() => room.addComment({ pageId, text: " " }), /comment text/);
+  assert.throws(() => room.addComment({ pageId: "missing", text: "Draft" }), /comment/);
+  assert.throws(() => room.replyToComment("missing", "Reply"), /unknown comment/);
+  room.setGuestName("Reviewer");
+  const id = room.addComment({ pageId, x: 6, y: 8, text: "  Check spacing  " });
+  await f.relay.settle();
+  const [{ author, text, x, y }] = remote.getComments({ pageId });
+  assert.deepEqual({ author, text, x, y }, { author: "Reviewer", text: "Check spacing", x: 6, y: 8 });
+  room.resolveComment(id);
+  await f.relay.settle();
+  assert.deepEqual(remote.getComments(), []);
+  assert.equal(remote.getComments({ includeResolved: true })[0].resolved, true);
+  remote.reopenComment(id);
+  await f.relay.settle();
+  assert.equal(room.getComments()[0].resolved, false);
+  room.resolveComment(id);
+  await f.relay.settle();
+  remote.setGuestName("Guest reviewer");
+  remote.replyToComment(id, "  Fixed  ");
+  await f.relay.settle();
+  assert.deepEqual(room.getComments()[0].replies.map(({ author, text }) => ({ author, text })),
+    [{ author: "Guest reviewer", text: "Fixed" }]);
+  f.relay.disconnect("host");
+  room.setComment({ ...room.getComments()[0], text: "Edited offline" });
+  room.replyToComment(id, "Host reply");
+  remote.replyToComment(id, "Guest reply");
+  remote.resolveComment(id);
+  f.relay.reconnect("host");
+  await f.relay.settle({ reverse: true, duplicate: true });
+  const visible = { includeResolved: true };
+  const replies = room.getComments(visible)[0].replies.map(reply => reply.text).sort();
+  assert.deepEqual(replies, ["Fixed", "Guest reply", "Host reply"]);
+  assert.deepEqual(remote.getComments(visible)[0].replies.map(reply => reply.text).sort(), replies);
+  for (const peer of [room, remote]) {
+    const [thread] = peer.getComments(visible);
+    assert.equal(thread.text, "Edited offline");
+    assert.equal(thread.resolved, true);
+  }
+  assert.equal(host.view.snapshot().dirty, true);
+  assert.equal(host.session.beginSave().complete(true), true);
+  assert.equal(host.view.snapshot().dirty, false);
+  const copy = await openArchive((await figFormat.writeDocument(guest.graph)).data);
+  try {
+    assert.deepEqual(readComments(copy.graph)[0].replies.map(reply => reply.text).sort(), replies);
+  } finally {
+    copy.close();
+  }
+  room.deleteComment(id);
+  await f.relay.settle();
+  assert.deepEqual(remote.getComments({ includeResolved: true }), []);
+  assert.equal(readComments(guest.graph)[0].deleted, true);
+  remote.leave();
+  assert.throws(() => remote.reopenComment(id), /room document unavailable/);
+  console.log("Comment proof:", JSON.stringify({ replies, deleted: true }));
+}));
+
+const deferred = () => {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+};
+
+test("active and late microphone tracks stop without reacquiring on foreground resume", async () => {
+  for (const action of ["leaveVoice", "disconnect", "background", "leave"]) {
+    for (const pending of [false, true]) await converge(async f => {
+      const source = sourceGraph(), host = f.exact("host", source), guest = f.exact("guest");
+      const permission = deferred();
+      let requests = 0, stops = 0;
+      const track = { enabled: true, stop() { stops++; } }, stream = { getTracks: () => [track] };
+      const room = host.join({ seed: true, requestMicrophone() {
+        requests++;
+        return pending ? permission.promise : Promise.resolve(stream);
+      } });
+      guest.join();
+      await f.relay.settle();
+      const joining = room.joinVoice();
+      if (pending) {
+        await Promise.resolve();
+        assert.equal(room.getVoiceState().status, "requesting");
+      } else {
+        assert.equal(await joining, true);
+        assert.equal(room.setMuted(true), true);
+        assert.equal(track.enabled, false);
+      }
+      if (action === "disconnect") f.relay.disconnect("host");
+      else if (action === "background") room.setBackgrounded(true);
+      else room[action]();
+      if (pending) {
+        permission.resolve(stream);
+        assert.equal(await joining, false, action);
+      }
+      assert.equal(stops, 1, action);
+      assert.deepEqual(room.getVoiceState(), { status: "idle", muted: false });
+      if (action !== "leaveVoice") assert.equal(await room.joinVoice(), false);
+      if (action === "background") {
+        const id = named(source, "Left").id;
+        apply(host.view, { kind: "move", id, x: 72, y: 0 });
+        await f.relay.settle();
+        assert.equal(guest.graph.getNode(id).x, 0);
+        await room.setBackgrounded(false);
+        await f.relay.settle({ reverse: true, duplicate: true });
+        assert.equal(guest.graph.getNode(id).x, 72);
+        assert.equal(requests, 1);
+        assert.equal(room.getVoiceState().status, "idle");
+      }
+    });
+  }
+  console.log("Voice proof:", JSON.stringify({ tracksStoppedOn: ["leaveVoice", "disconnect", "background", "leave"], resumedWithoutMic: true }));
+});
+
+test("deferred FIG page loads cannot commit after a newer load, peer edit, or detach", () => converge(async f => {
+  const source = sourceGraph(), later = source.addPage("Later"), last = source.addPage("Last");
+  source.createNode("RECTANGLE", later.id, { name: "Loaded layer" });
+  const archive = await openArchive((await figFormat.writeDocument(source)).data);
+  try {
+    assert.equal(archive.pending(later.id), true);
+    const host = f.exact("host", archive.graph), guest = f.exact("guest");
+    // Sharing eagerly loads every page. Observe whether a deferred operation
+    // reaches the real binding even when population would be a no-op.
+    const bind = host.session.bindCollabEditor;
+    const loaded = [];
+    host.session.bindCollabEditor = options => {
+      const document = bind(options), load = document.loadPage;
+      document.loadPage = id => { loaded.push(id); return load(id); };
+      return document;
+    };
+    const room = host.join({ seed: true });
+    guest.join();
+    await f.relay.settle();
+    assert.equal(archive.pending(later.id), false);
+    assert.equal(await room.loadPage("missing"), false);
+    await assert.rejects(room.loadPage(later.id, () => Promise.reject(Error("reader unavailable"))), /reader unavailable/);
+    const slow = () => {
+      const ready = deferred();
+      const pending = room.loadPage(later.id, () => ready.promise);
+      return async () => { ready.resolve(); assert.equal(await pending, false); };
+    };
+    const superseded = slow();
+    await room.loadPage(last.id);
+    await superseded();
+    const edited = slow(), id = named(guest.graph, "Left").id;
+    apply(guest.view, { kind: "move", id, x: 120, y: 0 });
+    await f.relay.settle();
+    await edited();
+    const detached = slow();
+    room.leave();
+    await detached();
+    assert.deepEqual(loaded, [last.id]);
+    assert.equal(archive.graph.getNode(id).x, 120);
+    console.log("File-load proof:", JSON.stringify({ superseded: false, peerEdited: false, detached: false }));
+  } finally {
+    archive.close();
+  }
 }));
 
 test("negative control: a lost reconnection leaves a difference the comparator reports", () => converge(async f => {
