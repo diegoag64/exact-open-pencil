@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `tools/session/boards.mjs`, `tools/session/suite.mjs`
+**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `engine/specs.mjs`, `tools/session/boards.mjs`, `tools/session/specs.mjs`, `tools/session/suite.mjs`
 **Source:** `packages/scene-graph/src/figjam`, `packages/core/src/editor/connectors`, `packages/core/src/specs`, `packages/comark/src`, `tests/e2e/canvas/board`, `tests/e2e/tools/spec`, `packages/core/tests/specs`
 **Related:** LLP 0200, LLP 0207, LLP 0208
 
@@ -25,4 +25,10 @@
 
 [Step 1 evidence](../evidence/0302.md) verifies board document-mode semantics, board commands, synchronous connector routing, and `.jam` save/reopen in Bun and headless Chromium. `engine/boards.mjs` and `engine/session.mjs` expose `documentKind`, Core's document-kind tool visibility and shortcut mappings (`R` -> `RECTANGLE` in design vs `SHAPE_WITH_TEXT` in board; `S` -> `STICKY`, `X` -> `CONNECTOR` in board), sticky-note/shape-with-text/section/palette/connector commands with undo/redo and journal replay parity against Core, synchronous connector routing in `updateRevision()` (with delta negative control and delete/undo restore), and `.jam` round-trip preservation via `engine/formats.mjs`.
 
-`0302/boards-specs` remains `unmeasured`: board typed list shorthands, Markdown spec blocks, source metadata preservation, Comark exchange, broken references/unsafe links, and workspace toolbar/shortcut UI are not yet covered. Next: implement board list shorthands and Markdown spec block editing/rebuilds/Comark exchange (Step 2).
+[Board shorthand evidence](../evidence/0302.md#step-2-slice-board-typed-list-shorthands) verifies the session conversion after a typed space, separate undo/redo, replay, and JAM save/reopen.
+
+[Step 3 evidence](../evidence/0302.md#step-3-markdown-spec-source-and-exchange) verifies whole-source spec placement and rebuild against Core, transaction isolation, journal replay, FIG provenance and reopen, token references and tables, unsafe links, and Markdown, DESIGN.md and Comark bundle exchange.
+
+[Step 4 evidence](../evidence/0302.md#step-4-web-workspace) verifies mode-specific tools and graph edits, typed list shorthand, Markdown editing and history, and FIG/JAM save and reopen in the web workspace on macOS.
+
+`0302/boards-specs` remains `unmeasured` for the full property. Next (Step 5): wire the native workspace and compare the same workflows against the reference through real host input, including generated bounds, connector routes, and the spec tree.

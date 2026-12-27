@@ -2,17 +2,21 @@ import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { stillContentKey } from "@open-pencil/scene-graph/paints";
 import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { getCanvasKit } from "@open-pencil/core/canvaskit";
 import { encodeImage } from "./packages/core/tests/helpers/images.ts";
 import { join } from "node:path";
 
-const [, work, step] = process.argv;
+const [, work, step, canvasMode] = process.argv;
 const gridReopen = step === "13";
 const gridGaps = step === "12" || gridReopen;
+const gridTracks = step === "17";
 const gridMode = step === "14";
 const flexWrap = step === "15";
+const fillSizing = step === "16";
+const reorder = step === "18" || step === "19";
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -22,8 +26,10 @@ const frame = graph.createNode("FRAME", page.id, {
   paddingLeft: 12, paddingTop: 8, paddingBottom: 8, itemSpacing: 4,
   ...(["8", "9"].includes(step) ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
   ...(step === "9" ? { paddingRight: 12 } : {}),
-  ...(gridGaps ? { name: "Grid", width: 144, height: 124 } : {}),
+  ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
+  ...(canvasMode === "rtl-row" ? { layoutMode: "HORIZONTAL", layoutDirection: "RTL", width: 170 } : {}),
+  ...(canvasMode === "wrapped-row" ? { layoutMode: "HORIZONTAL", layoutWrap: "WRAP", counterAxisSpacing: 8 } : {}),
   ...(flexWrap ? {
     name: "Row", width: 120, height: 112, layoutMode: "HORIZONTAL", layoutWrap: "NO_WRAP",
     primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "MIN",
@@ -31,28 +37,47 @@ const frame = graph.createNode("FRAME", page.id, {
   } : {}),
   fills: fill(0.2, 0.25, 0.3),
 });
-if (!gridGaps) graph.createNode("RECTANGLE", frame.id, {
+if (reorder) graph.createNode("RECTANGLE", frame.id, {
+  name: "Hidden", visible: false, width: 8, height: 8,
+});
+if (!gridGaps && !gridTracks) graph.createNode("RECTANGLE", frame.id, {
   name: "Blue", width: flexWrap ? 56 : 52, height: flexWrap ? 22 : 20, fills: fill(0, 0.5, 1),
   ...(gridMode ? { x: 24, y: 28 } : {}),
+});
+if (reorder) graph.createNode("RECTANGLE", frame.id, {
+  name: "Absolute", layoutPositioning: "ABSOLUTE", x: canvasMode === "rtl-row" ? 5 : 86, y: 14, width: 8, height: 8,
+  fills: fill(0.65, 0.35, 0.65),
 });
 graph.createNode("RECTANGLE", frame.id, {
   name: "Orange", width: flexWrap ? 56 : 68, height: flexWrap ? 22 : 16, fills: fill(1, 0.5, 0),
   ...(gridMode ? { x: 38, y: 76 } : {}),
 });
-if (gridGaps) {
+if (gridGaps || gridTracks) {
   for (let i = 0; i < (gridReopen ? 0 : 2); i++)
     graph.createNode("RECTANGLE", frame.id, { width: 32, height: 18, fills: fill(0.75, 0.5, 0.75) });
   graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
   graph.createNode("FRAME", page.id, { name: "Flex", x: 224, y: 16, width: 40, height: 44, layoutMode: "HORIZONTAL" });
 }
-if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15"].includes(step)) {
+if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
-    name: "Sibling", x: gridGaps || gridMode ? 180 : flexWrap ? 256 : 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
+    name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || canvasMode === "rtl-row" ? 256 : 148,
+    y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
 if (flexWrap) {
   graph.createNode("FRAME", page.id, { name: "Grid", x: 168, y: 16, width: 64, height: 48, layoutMode: "GRID" });
   graph.createNode("FRAME", page.id, { name: "Plain", x: 168, y: 80, width: 64, height: 48, layoutMode: "NONE" });
+}
+if (fillSizing) {
+  const plain = graph.createNode("FRAME", page.id, { name: "Plain", x: 148, y: 80, width: 80, height: 60,
+    fills: fill(0.9, 0.6, 0.5) });
+  graph.createNode("RECTANGLE", plain.id, { name: "Freeform child", x: 12, y: 12, width: 24, height: 20,
+    fills: fill(1, 0, 1) });
+  const parent = graph.createNode("FRAME", page.id, { name: "Nested layout parent", x: 252, y: 80,
+    width: 90, height: 64, layoutMode: "HORIZONTAL", fills: fill(0.4, 0.2, 0.7) });
+  const nested = graph.createNode("FRAME", parent.id, { name: "Nested layout child",
+    width: 52, height: 40, layoutMode: "VERTICAL", fills: fill(0.6, 0.4, 0.2) });
+  graph.createNode("RECTANGLE", nested.id, { width: 16, height: 12 });
 }
 if (step === "10" || step === "11") {
   if (step === "10") {
@@ -120,7 +145,7 @@ const boxes = () => {
     box(child, root.x + child.x, root.y + child.y))];
 };
 computeAllLayouts(reference);
-if (gridGaps) editor.setLayoutMode(id, "GRID");
+if (gridGaps || gridTracks) editor.setLayoutMode(id, "GRID");
 const trace = [boxes()];
 if (gridReopen) {
   const [orange, blue] = reference.getChildren(id);
@@ -134,6 +159,81 @@ if (gridReopen) {
   for (const [node, changes] of edits) editor.updateNodeWithUndo(node, changes);
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
+} else if (reorder) {
+  const [, , blue] = trace[0];
+  if (canvasMode) {
+    const { collectFlowDrags, flowOrder, flowSlot } = await import("./packages/vue/src/shared/input/flow-reorder.ts");
+    const { computeAutoLayoutIndicatorForFrame, computeIndicatorPosition } =
+      await import("./packages/vue/src/shared/input/auto-layout/insertion.ts");
+    const drops = [];
+    for (const direction of [1, -1]) {
+      const root = reference.getNode(id), child = reference.getNode(blue.id);
+      const [blueBox, orange] = ["Blue", "Orange"].map(name => trace.at(-1).find(box => box.name === name));
+      const grab = { x: blueBox.x + blueBox.width / 2, y: blueBox.y + blueBox.height / 2 };
+      const horizontal = root.layoutMode === "HORIZONTAL", rtl = canvasMode === "rtl-row";
+      let dx = horizontal ? (root.itemSpacing + orange.width / 2 + 5) * direction * (rtl ? -1 : 1) : 0;
+      let dy = horizontal ? 0 : (root.itemSpacing + orange.height / 2 + 5) * direction;
+      let value, marker;
+      if (canvasMode === "wrapped-row") {
+        dx = orange.x + orange.width / 2 + 10 * direction - grab.x;
+        dy = orange.y + orange.height / 2 - grab.y;
+        computeAutoLayoutIndicatorForFrame(root, grab.x + dx, grab.y + dy, editor, new Set([blue.id]));
+        const indicator = editor.state.layoutInsertIndicator;
+        if (!indicator) throw Error("Reference wrapped drag has no insertion indicator");
+        value = indicator.index;
+        marker = { x: indicator.x, y: indicator.y + indicator.length / 2 };
+        editor.reorderInAutoLayout(blue.id, id, value);
+      } else {
+        const [flow] = collectFlowDrags(new Map([[blue.id, { parentId: id, x: child.x, y: child.y }]]), editor);
+        const slot = flowSlot(flow, dx, dy, editor);
+        const order = flowOrder(flow, slot, editor);
+        value = order.indexOf(blue.id);
+        const position = computeIndicatorPosition(flow.others.map(id => reference.getNode(id)),
+          slot, root, reference.getAbsolutePosition(id), horizontal, editor);
+        marker = horizontal
+          ? { x: position, y: root.y + root.height - root.paddingBottom - 4 }
+          : { x: root.x + root.width - root.paddingRight - 4, y: position };
+        editor.setChildOrder(id, order);
+      }
+      if (value !== (direction === 1 ? 3 : 2)) throw Error("Unexpected reference insertion " + value);
+      drops.push({ grab, dx, dy, value, marker });
+      trace.push(boxes());
+    }
+    await Bun.write(join(work, "canvas-drops.json"), JSON.stringify(drops));
+  } else {
+    for (const index of [3, 2]) {
+      editor.reorderChildWithUndo(blue.id, id, index);
+      trace.push(boxes());
+    }
+  }
+  for (const action of ["undo", "redo"]) {
+    for (let i = 0; i < 2; i++) {
+      editor.undo[action]();
+      trace.push(boxes());
+    }
+  }
+} else if (gridTracks) {
+  const columns = "gridTemplateColumns", rows = "gridTemplateRows";
+  const fr = { sizing: "FR", value: 1 }, auto = { sizing: "AUTO", value: 0 };
+  const fixed = value => ({ sizing: "FIXED", value });
+  const edits = [[columns, [fixed(100), fr]], [columns, [fixed(77.5), fr]], [columns, [fixed(77.5), fr, fr]],
+    [rows, [fr, fr, fr]], [rows, [auto, fr, fr]], [rows, [auto, fr]], [columns, [fixed(77.5), fr]]];
+  const templates = () => [columns, rows].map(field => reference.getNode(id)[field]);
+  const tracks = [templates()];
+  for (const [field, template] of edits) {
+    editor.updateNodeWithUndo(id, { [field]: template });
+    trace.push(boxes());
+    tracks.push(templates());
+  }
+  for (const undo of [true, false]) {
+    for (let i = 0; i < edits.length; i++) {
+      if (undo) editor.undo.undo();
+      else editor.undo.redo();
+      trace.push(boxes());
+      tracks.push(templates());
+    }
+  }
+  await Bun.write(join(work, "grid-tracks.json"), JSON.stringify(tracks));
 } else if (gridMode) {
   editor.setLayoutMode(id, "GRID");
   trace.push(boxes());
@@ -143,6 +243,21 @@ if (gridReopen) {
   trace.push(boxes());
   for (const mode of ["VERTICAL", "HORIZONTAL", "NONE"]) {
     editor.setLayoutMode(id, mode);
+    trace.push(boxes());
+  }
+} else if (fillSizing) {
+  const [blue] = reference.getChildren(id);
+  for (const [axis, sizing] of [["HORIZONTAL", "FILL"], ["VERTICAL", "FILL"],
+    ["HORIZONTAL", "FIXED"], ["VERTICAL", "FIXED"]]) {
+    editor.updateNodeWithUndo(blue.id, axisSizingUpdates(reference, blue, axis, sizing));
+    trace.push(boxes());
+  }
+  for (let i = 0; i < 4; i++) {
+    editor.undo.undo();
+    trace.push(boxes());
+  }
+  for (let i = 0; i < 4; i++) {
+    editor.undo.redo();
     trace.push(boxes());
   }
 } else if (flexWrap) {

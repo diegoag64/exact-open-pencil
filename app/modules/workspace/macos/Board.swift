@@ -148,6 +148,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     colorValue.alignment = alignment
     for label in boxLabels { label.alignment = alignment }
     for label in lengthLabels { label.alignment = alignment }
+    for label in vectorLabels { label.alignment = alignment }
     notice.baseWritingDirection = arabic ? .rightToLeft : .natural
     notice.alignment = alignment
     needsLayout = true
@@ -561,6 +562,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private enum InspectorEdit {
+    case vectorRadius(index: Int, radius: Double)
     case position(CGPoint)
     case link(String)
     case typography(String, TypographyValue)
@@ -861,6 +863,120 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private let boxLabels = ["Direction", "Vertical trim"].map { NSTextField(labelWithString: $0) }
   private let boxMenus = (0..<2).map { _ in InspectorOptionMenu(frame: .zero, pullsDown: false) }
+  private let vectorLabels = (0..<5).map { _ in NSTextField(labelWithString: "") }
+  private let vectorMenus = (0..<4).map { _ in InspectorOptionMenu(frame: .zero, pullsDown: false) }
+  private let vectorSwap = NSButton()
+  private let vectorRadius = InspectorField()
+  private let vectorCaps = ["MIXED", "NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
+                            "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]
+  private var vectorCapTitles = ["Mixed", "None", "Round", "Square", "Open arrow", "Equilateral arrow",
+                                 "Filled triangle", "Filled circle", "Filled diamond"]
+  private var vectorLocale = Locale(identifier: "en")
+  private var vectorVertexTarget: (tab: String, layer: String)?
+  private var vertexIndex = 0
+  private struct VectorRadiusContext: Equatable {
+    let tab, page, layer: String
+    let revision, visit, pane, index: Int
+  }
+  private var vectorRadiusDraft: VectorRadiusContext?
+
+  func configureVectorInspector(_ labels: [String], swap: String, locale: String) {
+    guard labels.count == vectorLabels.count + vectorCaps.count else { return }
+    for (label, text) in zip(vectorLabels, labels) {
+      label.stringValue = text
+      label.toolTip = text
+    }
+    for (menu, text) in zip(vectorMenus, labels) { menu.setAccessibilityLabel(text) }
+    vectorRadius.setAccessibilityLabel(labels[4])
+    vectorSwap.title = swap
+    vectorSwap.toolTip = swap
+    vectorCapTitles = Array(labels.dropFirst(vectorLabels.count))
+    vectorLocale = Locale(identifier: locale)
+    for menu in vectorMenus { menu.removeAllItems() }
+    inspectVector()
+    needsLayout = true
+  }
+
+  private func inspectVector() {
+    let endpoints = state?.tour == false ? state?.vectorEndpoints : nil
+    for (index, value) in [endpoints?.start, endpoints?.end, endpoints?.cap].enumerated() {
+      let menu = vectorMenus[index]
+      vectorLabels[index].isHidden = value == nil
+      menu.isHidden = value == nil
+      menu.isEnabled = value != nil && !busy
+      guard let value else { continue }
+      let first = value == "MIXED" ? 0 : 1
+      if menu.numberOfItems != vectorCaps.count - first {
+        menu.removeAllItems()
+        for i in first..<vectorCaps.count {
+          let item = NSMenuItem(title: vectorCapTitles[i], action: nil, keyEquivalent: "")
+          item.representedObject = vectorCaps[i]
+          item.isEnabled = i != 0
+          menu.menu?.addItem(item)
+        }
+      }
+      menu.selectItem(at: (vectorCaps.firstIndex(of: value) ?? first) - first)
+    }
+    vectorSwap.isHidden = endpoints?.kind != "pair"
+    vectorSwap.isEnabled = !busy && endpoints?.canSwap == true
+    let vertices = state?.tour == false ? state?.vectorVertices ?? [] : []
+    let layer = vertices.isEmpty ? nil : state?.selection.first
+    if vectorVertexTarget?.tab != active || vectorVertexTarget?.layer != layer {
+      vectorVertexTarget = layer.map { (active, $0) }
+      vertexIndex = 0
+    }
+    let vertex = vertices.first { $0.index == vertexIndex } ?? vertices.first
+    vertexIndex = vertex?.index ?? 0
+    let menu = vectorMenus[3]
+    if menu.numberOfItems != vertices.count {
+      menu.removeAllItems()
+      let style = IntegerFormatStyle<Int>(locale: vectorLocale)
+      for vertex in vertices {
+        menu.addItem(withTitle: (vertex.index + 1).formatted(style))
+        menu.lastItem?.tag = vertex.index
+      }
+    }
+    menu.selectItem(withTag: vertexIndex)
+    vectorLabels[3].isHidden = vertex == nil
+    vectorLabels[4].isHidden = vertex == nil
+    menu.isHidden = vertex == nil
+    vectorRadius.isHidden = vertex == nil
+    menu.isEnabled = vertex != nil && !busy
+    vectorRadius.isEnabled = vertex != nil && !busy
+    if vectorRadius.currentEditor() == nil {
+      vectorRadius.stringValue = vertex.map { String($0.cornerRadius) } ?? ""
+    }
+  }
+
+  @objc private func changeVectorOption(_ sender: NSPopUpButton) {
+    guard !closed, !busy, start == nil, sender.isEnabled, !sender.isHidden, let state,
+          let index = vectorMenus.firstIndex(where: { $0 === sender }) else { return }
+    if index == 3 {
+      vertexIndex = sender.selectedTag()
+      inspectVector()
+    } else if let cap = sender.selectedItem?.representedObject as? String, cap != "MIXED" {
+      apply(["kind": "vector", "op": "setStrokeEndpoint", "ids": state.selection,
+             "end": ["start", "end", "all"][index], "cap": cap])
+    }
+  }
+
+  @objc private func swapVectorCaps(_ sender: NSButton) {
+    guard sender.isEnabled, !sender.isHidden, state?.vectorEndpoints?.canSwap == true else { return }
+    vectorCommand("swapStrokeEndpoints")
+  }
+
+  private func vectorRadiusContext() -> VectorRadiusContext? {
+    guard let state, state.vectorVertices?.contains(where: { $0.index == vertexIndex }) == true,
+          let layer = state.selection.first else { return nil }
+    return VectorRadiusContext(tab: active, page: state.page, layer: layer, revision: state.revision,
+                               visit: state.visit, pane: state.activePane ?? 0, index: vertexIndex)
+  }
+
+  func controlTextDidBeginEditing(_ notification: Notification) {
+    if notification.object as? NSTextField === vectorRadius {
+      vectorRadiusDraft = vectorRadiusContext()
+    }
+  }
   private let boxKeys = ["textDirection", "leadingTrim"]
   private let boxChoices = [["AUTO", "LTR", "RTL"], ["NONE", "CAP_HEIGHT"]]
   func configureTextBox(_ labels: [String]) {
@@ -1832,6 +1948,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     needsDisplay = true
   }
   func controlTextDidEndEditing(_ notification: Notification) {
+    if notification.object as? NSTextField === vectorRadius {
+      let edit = vectorRadiusDraft
+      vectorRadiusDraft = nil
+      defer {
+        Task { @MainActor [weak self] in self?.inspectVector() }
+      }
+      guard !closed, !busy, start == nil, let edit, edit == vectorRadiusContext(),
+            let radius = Double(vectorRadius.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
+            radius.isFinite, radius >= 0,
+            let vertex = state?.vectorVertices?.first(where: { $0.index == edit.index }),
+            radius != vertex.cornerRadius else { return }
+      queueInspector(.vectorRadius(index: edit.index, radius: radius), id: edit.layer)
+      return
+    }
     if let field = notification.object as? StyleField, field === colorHex || channels.contains(field) {
       return finishPaint(field, field.stringValue, resume: false)
     }
@@ -2147,7 +2277,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var validLink: ((String) -> Bool)?
   private var inspectorFocused: Bool {
     xField.currentEditor() != nil || yField.currentEditor() != nil || linkField.currentEditor() != nil ||
-      colorHex.currentEditor() != nil || (channels + lengthFields).contains { $0.currentEditor() != nil }
+      colorHex.currentEditor() != nil || vectorRadius.currentEditor() != nil ||
+      (channels + lengthFields).contains { $0.currentEditor() != nil }
   }
   func configureLinks(_ labels: [String], validate: @escaping (String) -> Bool) {
     validLink = validate
@@ -2554,6 +2685,27 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       menu.action = #selector(changeBoxOption(_:))
       inspectorContent.addSubview(menu)
     }
+    for (index, menu) in vectorMenus.enumerated() {
+      menu.setAccessibilityIdentifier(["vector-cap-start", "vector-cap-end", "vector-cap-all", "vector-vertex"][index])
+      menu.target = self
+      menu.action = #selector(changeVectorOption(_:))
+      menu.menu?.autoenablesItems = false
+      inspectorContent.addSubview(menu)
+    }
+    for label in vectorLabels { inspectorContent.addSubview(label) }
+    vectorSwap.setAccessibilityIdentifier("vector-swap")
+    vectorSwap.bezelStyle = .regularSquare
+    vectorSwap.cell?.wraps = true
+    vectorSwap.target = self
+    vectorSwap.action = #selector(swapVectorCaps(_:))
+    inspectorContent.addSubview(vectorSwap)
+    vectorRadius.setAccessibilityIdentifier("vector-radius")
+    vectorRadius.isEditable = true
+    vectorRadius.isBezeled = true
+    vectorRadius.drawsBackground = true
+    vectorRadius.delegate = self
+    vectorRadius.baseWritingDirection = .leftToRight
+    inspectorContent.addSubview(vectorRadius)
     let symbols = ["text.alignleft", "text.aligncenter", "text.alignright", "text.justify",
                    "arrow.up.to.line", "arrow.up.and.down", "arrow.down.to.line"]
     for (i, button) in alignButtons.enumerated() {
@@ -2794,7 +2946,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     restorePanels.isHidden = true
     addSubview(restorePanels)
     xField.nextKeyView = yField
-    yField.nextKeyView = fontFamilyMenu
+    yField.nextKeyView = vectorMenus[0]
+    vectorMenus[0].nextKeyView = vectorMenus[1]
+    vectorMenus[1].nextKeyView = vectorMenus[2]
+    vectorMenus[2].nextKeyView = vectorSwap
+    vectorSwap.nextKeyView = vectorMenus[3]
+    vectorMenus[3].nextKeyView = vectorRadius
+    vectorRadius.nextKeyView = fontFamilyMenu
     fontFamilyMenu.nextKeyView = fontFaceMenu
     fontFaceMenu.nextKeyView = lengthFields[sizeField]
     lengthFields[sizeField].nextKeyView = linkField
@@ -3346,8 +3504,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         channelLabels[i].frame = CGRect(x: x, y: colorTop + shift + 74, width: 40, height: 16)
         channels[i].frame = CGRect(x: x, y: colorTop + shift + 91, width: 40, height: 22)
       }
+      var vectorBottom: CGFloat = 4
+      for (index, menu) in vectorMenus.prefix(3).enumerated() where !menu.isHidden {
+        vectorBottom = layoutInspectorOption(vectorLabels[index], menu, x: left, y: vectorBottom)
+      }
+      if !vectorSwap.isHidden {
+        vectorSwap.frame = CGRect(x: left, y: vectorBottom, width: 172, height: 40)
+        vectorBottom = vectorSwap.frame.maxY + 4
+      }
+      if !vectorRadius.isHidden {
+        vectorBottom = layoutInspectorOption(vectorLabels[3], vectorMenus[3], x: left, y: vectorBottom)
+        vectorLabels[4].frame = CGRect(x: left, y: vectorBottom, width: 172, height: 18)
+        vectorRadius.frame = CGRect(x: left, y: vectorBottom + 20, width: 172, height: 24)
+        vectorBottom = vectorRadius.frame.maxY + 4
+      }
       let noticeTop: CGFloat = showColor ? colorTop + (channelTarget == nil ? 50 : 118) : (showCase ? 268 : (showLink ? 156 : 98))
-      notice.frame = CGRect(x: left, y: noticeTop + shift, width: 172, height: 160)
+      notice.frame = CGRect(x: left, y: max(noticeTop + shift, vectorBottom), width: 172, height: 160)
       let bottom = notice.stringValue.isEmpty ? notice.frame.minY : notice.frame.maxY
       inspectorContent.setFrameSize(NSSize(width: 180, height: max(bottom, inspectorScroll.contentSize.height)))
       let clip = inspectorScroll.contentView
@@ -3954,6 +4126,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
     }
     inspectTypography()
+    inspectVector()
     linkField.isEnabled = rangeLink != nil || (!busy && state?.textTarget != nil && inspectedLink?.type != "NODE")
     unlink.isEnabled = !busy && inspectedLink != nil
     if linkField.currentEditor() == nil {
@@ -4023,6 +4196,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   func controlTextDidChange(_ notification: Notification) {
     guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
+    if field === vectorRadius { return }
     if let paint = field as? StyleField, paint === colorHex || channels.contains(paint) {
       changedColor = paint
       guard let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText() else { return }
@@ -4915,6 +5089,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return true
   }
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    if control === vectorRadius {
+      switch selector {
+      case #selector(NSResponder.cancelOperation(_:)): vectorRadiusDraft = nil
+      case #selector(NSResponder.insertNewline(_:)): break
+      default: return false
+      }
+      window?.makeFirstResponder(self)
+      return true
+    }
     if let field = control as? StyleField, field === colorHex || channels.contains(field) {
       switch selector {
       case #selector(NSResponder.cancelOperation(_:)): changedColor = nil
@@ -5069,6 +5252,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     run { [self] in
       while !closed, state?.selected?.id == id, !inspectorEdits.isEmpty {
         switch inspectorEdits.removeFirst() {
+        case .vectorRadius(let index, let radius):
+          try await submit(["kind": "vector", "op": "setVertexCornerRadius", "id": id,
+                            "vertexIndex": index, "radius": radius])
         case .position(let point):
           if point != state?.selected?.box.origin {
             try await submit(["kind": "move", "id": id, "x": point.x, "y": point.y])
