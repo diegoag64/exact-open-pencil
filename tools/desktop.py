@@ -75,7 +75,11 @@ def validate_table(root, table):
             require(fallback["passes_native"] is False, f"{host}: web fallback cannot pass a native desktop row")
             note(fallback["notes"], f"{host}/independent_fallback")
             provider(root, fallback["provider"], f"{host}/independent_fallback", native=False)
-            fallback_providers.add((root / fallback["provider"]).resolve())
+            fallback_path = (root / fallback["provider"]).resolve()
+            for parts in (Path(fallback["provider"]).parts, fallback_path.relative_to(root.resolve()).parts):
+                require("web" in parts and not HOSTS.keys() & set(parts),
+                        f"{host}: independent fallback must be a web provider")
+            fallback_providers.add(fallback_path)
             rows = row["unresolved_parity_rows"]
             require(isinstance(rows, list) and rows == ["0500/desktop"],
                     f"{host}: unresolved_parity_rows must include the open 0500/desktop row")
@@ -200,6 +204,8 @@ def negative_controls(root, table):
     cases = [
         ("web fallback", lambda data: data["linux"]["independent_fallback"].update(passes_native=True),
          "web fallback cannot pass"),
+        ("native fallback", lambda data: data["windows"]["independent_fallback"].update(provider=MAC_PROVIDER),
+         "independent fallback must be a web provider"),
         ("web provider", lambda data: data["macos"]["services"]["scoped_paths"].update(
             provider=data["linux"]["independent_fallback"]["provider"]), "web provider cannot satisfy"),
         ("missing reproducer", lambda data: data["windows"].pop("smallest_reproducer"), "smallest_reproducer"),
