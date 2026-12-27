@@ -11,8 +11,8 @@ const deferred = ["cloud-pairing", "hosted-mcp", "cloud-oauth"];
 const string = { type: "string", minLength: 1 };
 const number = { type: "number" };
 const positive = { ...number, exclusiveMinimum: 0 };
-const object = (properties = {}) => ({
-  type: "object", properties, required: Object.keys(properties), additionalProperties: false,
+const object = (properties = {}, optional = {}) => ({
+  type: "object", properties: { ...properties, ...optional }, required: Object.keys(properties), additionalProperties: false,
 });
 const array = (items, minItems = 0) => ({ type: "array", items, minItems });
 const position = { x: number, y: number };
@@ -21,8 +21,14 @@ const tool = (name, access, inputSchema = object(), optIn = false) => ({ name, i
 const tools = [
   tool("inspect", "read"),
   tool("select", "read", object({ ids: array(string) })),
-  tool("create", "edit", object({ name: string, ...position, width: positive, height: positive })),
+  tool("create", "edit", object({ name: string, ...position, width: positive, height: positive }, {
+    shape: { type: "string", enum: ["RECTANGLE", "ELLIPSE", "FRAME", "SECTION", "POLYGON", "STAR"] },
+    parentId: string,
+  })),
   tool("move", "move", move),
+  tool("resize", "edit", object({ id: string, ...position, width: positive, height: positive })),
+  tool("duplicate", "edit", move),
+  tool("reparent", "edit", object({ id: string, parentId: string }, { index: { type: "integer", minimum: 0 } })),
   tool("batch", "move", object({ items: array(move, 1) })),
   tool("delete", "edit", object({ id: string })),
   tool("opacity", "edit", object({ id: string, value: { ...number, minimum: 0, maximum: 1 } })),
@@ -156,6 +162,8 @@ function valid(schema, value) {
     case "number":
       return Number.isFinite(value) && value >= (schema.minimum ?? -Infinity) &&
         value <= (schema.maximum ?? Infinity) && value > (schema.exclusiveMinimum ?? -Infinity);
+    case "integer":
+      return Number.isInteger(value) && value >= (schema.minimum ?? -Infinity);
     case "array":
       return Array.isArray(value) && value.length >= schema.minItems &&
         Array.from(value).every(item => valid(schema.items, item));

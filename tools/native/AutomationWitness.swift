@@ -119,7 +119,7 @@ extension Board {
     try await checkPrompt(docA)
     answer("edit")
     let edit = try credential(await editGrant, access: "edit")
-    _ = try result(await call(a, edit, "create", rectangle), "create")
+    let first = try result(await call(a, edit, "create", rectangle), "create")
     try await wait({ !busy && tabs[a]?.state.revision == 1 }, "refresh parked Tab A")
     try expect(tabs[a]?.state.rows.contains { $0.name == rectangle["name"] as? String } == true,
                "Created rectangle is missing from Tab A")
@@ -139,14 +139,100 @@ extension Board {
     try expect(code(foreignDiscovery) == "wrong_origin" && tabs[a]?.state.revision == 1 && state?.revision == 0,
                "Foreign origin was not refused or a refused request changed a document")
 
-    try await wait({ !busy && !awaitingAutomation(a) }, "settle automation")
+    guard let initial = tabs[a]?.state, let other = state, let rect = first["created"] as? String else {
+      throw Failure("Missing initial workspace projection")
+    }
+    func projection(_ id: String) -> Snapshot? {
+      active == id ? state : tabs[id]?.state
+    }
+    func unchangedOther() throws {
+      let current = projection(b)
+      try expect(current?.doc == other.doc && current?.incarnation == other.incarnation &&
+                 current?.page == other.page && current?.revision == 0 && current?.nodes == other.nodes &&
+                 current?.rows.isEmpty == true && current?.selection == other.selection && current?.dirty == other.dirty &&
+                 current?.undo == other.undo && current?.redo == other.redo, "Broader edits changed Tab B")
+    }
+    var revision = 1
+    func commit(_ tool: String, _ input: [String: Any] = [:]) async throws -> (Snapshot, [String: Any]) {
+      let reply = try result(await call(a, edit, tool, input), tool)
+      revision += 1
+      try expect(reply["revision"] as? Int == revision && reply["docId"] as? String == initial.doc &&
+                 reply["incarnation"] as? String == initial.incarnation, tool + " returned the wrong document or revision")
+      try await wait({ !busy && projection(a)?.revision == revision }, "workspace refresh after " + tool)
+      try unchangedOther()
+      guard let next = projection(a) else { throw Failure("Missing workspace Tab A") }
+      try expect(next.doc == initial.doc && next.incarnation == initial.incarnation &&
+                 next.page == initial.page, tool + " changed the workspace document or page")
+      return (next, reply)
+    }
+    func createdID(_ reply: [String: Any]) throws -> String {
+      guard let id = reply["created"] as? String else { throw Failure("Missing created layer ID") }
+      return id
+    }
+    func checkRoots(_ snapshot: Snapshot, _ roots: [String]) throws {
+      try expect(snapshot.rows.map(\.id) == roots && snapshot.rows.allSatisfy { $0.parentId == initial.page },
+                 "Wrong top-level layer order or parent at revision \(snapshot.revision)")
+    }
+    func checkBox(_ row: Layer?, _ id: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) throws {
+      try expect(row?.id == id && row?.x == x && row?.y == y && row?.width == w && row?.height == h,
+                 "Wrong geometry for \(id)")
+    }
+    let (framed, frameReply) = try await commit("create", [
+      "name": "Automation frame", "shape": "FRAME", "x": 8, "y": 12, "width": 300, "height": 240])
+    let frame = try createdID(frameReply)
+    try checkRoots(framed, [rect, frame])
+    try expect(framed.rows.last?.frame == true, "Typed frame is missing from the projection")
+    try checkBox(framed.rows.last, frame, 8, 12, 300, 240)
+    let (resized, _) = try await commit("resize", ["id": rect, "x": 29, "y": 37, "width": 102, "height": 70])
+    try checkRoots(resized, [rect, frame])
+    try checkBox(resized.rows.first, rect, 29, 37, 102, 70)
+    let (duplicated, copyReply) = try await commit("duplicate", ["id": rect, "x": 360, "y": 85])
+    let copy = try createdID(copyReply)
+    try checkRoots(duplicated, [rect, frame, copy])
+    try checkBox(duplicated.rows.last, copy, 360, 85, 102, 70)
+    let (before, childReply) = try await commit("create", [
+      "name": "Automation child", "parentId": frame, "x": 124, "y": 102, "width": 80, "height": 40])
+    let child = try createdID(childReply)
+    func checkHierarchy(_ snapshot: Snapshot, nested: Bool) throws {
+      try checkRoots(snapshot, nested ? [frame, copy] : [rect, frame, copy])
+      let container = snapshot.rows.first { $0.id == frame }
+      let parts = container?.parts ?? container?.contents ?? []
+      try expect(parts.map(\.id) == (nested ? [rect, child] : [child]) && parts.allSatisfy { $0.parentId == frame },
+                 "Wrong child order or parent at revision \(snapshot.revision)")
+      try checkBox(parts.last, child, 132, 114, 80, 40)
+      try checkBox(nested ? parts.first : snapshot.rows.first, rect, 29, 37, 102, 70)
+      try checkBox(snapshot.rows.last, copy, 360, 85, 102, 70)
+    }
+    try checkHierarchy(before, nested: false)
+    try await wait({ !busy && !awaitingAutomation(a) }, "settle parked automation")
     activate(a)
-    try expect(state?.revision == 1 && state?.dirty == true, "Activating Tab A lost the refreshed edit")
+    try expect(active == a && state?.revision == before.revision && tabs[b] != nil,
+               "Activating Tab A lost the refreshed edit or did not park Tab B")
+    try unchangedOther()
+    let (reparented, _) = try await commit("reparent", ["id": rect, "parentId": frame, "index": 0])
+    try checkHierarchy(reparented, nested: true)
+    try expect(code(try await call(a, edit, "reparent", ["id": frame, "parentId": rect])) == "cycle",
+               "Cycle was not refused")
+    guard let refused = projection(a) else { throw Failure("Missing Tab A after cycle refusal") }
+    try expect(refused.revision == reparented.revision && refused.nodes == reparented.nodes &&
+               refused.selection == reparented.selection && refused.undo == reparented.undo && refused.redo == reparented.redo,
+               "Cycle refusal changed Tab A")
+    try checkHierarchy(refused, nested: true)
+    try unchangedOther()
+    let (undone, _) = try await commit("undo")
+    try checkHierarchy(undone, nested: false)
+    try expect(undone.undo == before.undo && undone.redo == reparented.undo, "Undo did not restore the history boundary")
+    let (redone, _) = try await commit("redo")
+    try checkHierarchy(redone, nested: true)
+    try await wait({ !busy && !awaitingAutomation(a) }, "settle automation")
+    try expect(active == a && redone.dirty, "Refreshed Tab A is not active and dirty")
+    print("Step 10 live layer projection passed: reparent 6, undo 7, redo 8; cycle refused; parked Tab B unchanged")
     closeTab()
     try expect(pendingClose?.id == a, "Dirty Tab A did not request close confirmation")
-    try await wait({ !busy && active == b }, "close Tab A: " + notice.stringValue, attempts: 450)
+    try await wait({ !busy && active == b }, "close Tab A: " + notice.stringValue, attempts: 750)
     try expect(code(try await call(a, edit, "inspect")) == "transport_error" && state?.revision == 0,
                "Closed Tab A answered or Tab B changed")
+    try unchangedOther()
 
     // Leave the actual Contract consent dialog open for the host snapshot.
     Task { _ = try? await consent(b, docB) }

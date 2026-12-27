@@ -41,7 +41,9 @@
 
 16. Done: replay the five Verification 3 exchange fixtures through Chromium, WebKit and background native macOS with `tools/vector.py --host-replay`. Reopen each host's own FIG copy and reimport its own Design inspector SVG export. All 30 comparisons match the pinned reference.
 
-    Next: verify the remaining host authoring gaps and run Windows and Linux. `0208/vectors` remains `unmeasured`.
+17. Enable Union, Subtract, Intersect and Exclude on sibling layers inside an unlocked plain frame. Core wraps the operands in frame coordinates and preserves stacking order, with one undo step. Operands in different parents are refused. See Proof for the check results.
+
+    Next: verify image vectorization and closing an existing path in the hosts, then run Windows and Linux. `0208/vectors` remains `unmeasured`.
 
 ## Proof
 
@@ -61,3 +63,4 @@
 - [Step 14 host SVG placement](../evidence/0208.md#step-14-host-svg-placement): failing-before runs, negative control, web and macOS SVG paste/drop checks, captures and remaining host gaps.
 - [Step 15 macOS SVG export](../evidence/0208.md#step-15-macos-svg-export): failing-before, passing-after, negative control and native capture.
 - [Step 16 host FIG and SVG replay](../evidence/0208.md#step-16-host-fig-and-svg-replay): host-written artifacts, SVG drift, negative control and visual proof.
+- [Step 17 frame sibling Boolean operations](../evidence/0208.md#step-17-frame-sibling-boolean-operations): local placement, stacking, history, mixed-parent refusal and host checks.

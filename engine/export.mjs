@@ -216,6 +216,21 @@ function exportBaseName(graph, target) {
   return graph.getNode(id)?.name ?? (target.scope === "page" ? "Page" : "Export");
 }
 
+// A host asks to cancel by message, which needs a turn of the event loop to arrive.
+async function checkpoint(signal) {
+  if (!signal) return;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  signal.throwIfAborted();
+}
+
+// Core takes no signal, so the step in progress finishes and its result is dropped.
+async function cancellable(signal, work) {
+  signal?.throwIfAborted();
+  const result = await work();
+  await checkpoint(signal);
+  return result;
+}
+
 async function writeDrawing(graph, target, setting) {
   const result = await adapters.get(setting.format).exportContent({ graph, target });
   return {
@@ -229,14 +244,15 @@ function copyDrawingGraph(graph, target, pageId) {
   return extractExportGraph(graph, target.scope === "document" ? target : { scope: "page", pageId }).graph;
 }
 
-export function exportPDF(graph, target, setting = {}) {
+export async function exportPDF(graph, target, setting = {}, { signal } = {}) {
   const { pageId } = resolveExportTarget(graph, target);
-  return writeDrawing(copyDrawingGraph(graph, target, pageId), target, { ...setting, format: "pdf" });
+  return cancellable(signal, () =>
+    writeDrawing(copyDrawingGraph(graph, target, pageId), target, { ...setting, format: "pdf" }));
 }
 
-export async function exportFIG(graph, target) {
+export async function exportFIG(graph, target, { signal } = {}) {
   resolveExportTarget(graph, target);
-  const result = await adapters.get("fig").exportContent({ graph, target });
+  const result = await cancellable(signal, () => adapters.get("fig").exportContent({ graph, target }));
   const file = {
     ...result,
     fileName: fileName(exportBaseName(graph, target), { tail: "." + result.extension, fallback: "Export" }),
@@ -245,19 +261,19 @@ export async function exportFIG(graph, target) {
   return { ...file, warningSummary: summarizeExportWarnings([file]) };
 }
 
-export async function exportDrawio(graph, target) {
+export async function exportDrawio(graph, target, { signal } = {}) {
   resolveExportTarget(graph, target);
-  const file = await writeDrawing(graph, target, { format: "drawio" });
+  const file = await cancellable(signal, () => writeDrawing(graph, target, { format: "drawio" }));
   return { ...file, warningSummary: summarizeExportWarnings([file]) };
 }
 
-export async function exportSVG(graph, target, setting = {}) {
+export async function exportSVG(graph, target, setting = {}, { signal } = {}) {
   const { format, colorSpace, useAbsoluteBounds, svgIdAttribute } = normalizeExportSetting({ format: "svg", ...setting });
   if (format !== "svg") throw new Error(`Expected SVG export settings, got: ${format}`);
   resolveExportTarget(graph, target);
-  const result = await svgFormat.exportContent({ graph, target }, {
+  const result = await cancellable(signal, () => svgFormat.exportContent({ graph, target }, {
     colorSpace, useAbsoluteBounds, layerIds: svgIdAttribute,
-  });
+  }));
   return {
     ...result,
     fileName: exportFileName(exportBaseName(graph, target), { format: "svg", suffix: setting.suffix }),
@@ -298,13 +314,13 @@ const zipEntry = (data) => typeof data === "string" ? new TextEncoder().encode(d
 
 // HTML is no Export panel row in the source; its export command writes it. A deck page's whole
 // content as a standalone page presents the deck.
-export async function exportHTML(graph, target, options = {}) {
+export async function exportHTML(graph, target, { signal, ...options } = {}) {
   const { pageId } = resolveExportTarget(graph, target);
   const htmlName = exportFileName(exportBaseName(graph, target), { format: "html" });
   // Core links external files by a path made from this name, which a URL must read as written.
-  const { data, mimeType, assets } = await adapters.get("html").exportContent(
+  const { data, mimeType, assets } = await cancellable(signal, () => adapters.get("html").exportContent(
     { graph: copyDrawingGraph(graph, target, pageId), target, fileName: htmlName.replace(/[#%?:]/g, "_") },
-    options);
+    options));
   const report = { warnings: [], warningSummary: [] };
   if (!assets.length) return { data, mimeType, fileName: htmlName, ...report };
   return {
@@ -318,12 +334,12 @@ export async function exportHTML(graph, target, options = {}) {
   };
 }
 
-export async function exportJSX(graph, target, { format = "jsx" } = {}) {
+export async function exportJSX(graph, target, { format = "jsx", signal } = {}) {
   if (format !== "jsx" && format !== "tailwind-jsx") throw new Error(`Unknown JSX export format: ${format}`);
   if (!exportAdapter(format).scopes.includes(target.scope))
     throw new Error(`${format} does not support ${target.scope} export`);
   resolveExportTarget(graph, target);
-  const result = await adapters.get(format).exportContent({ graph, target });
+  const result = await cancellable(signal, () => adapters.get(format).exportContent({ graph, target }));
   return {
     ...result,
     fileName: exportFileName(exportBaseName(graph, target), { format }),
@@ -333,14 +349,14 @@ export async function exportJSX(graph, target, { format = "jsx" } = {}) {
 }
 
 // Code is no IO format in the source; its Code panel and export command generate these files.
-export async function exportCode(graph, target, { framework = "html", styling = "css" } = {}) {
+export async function exportCode(graph, target, { framework = "html", styling = "css", signal } = {}) {
   if (!CODE_FRAMEWORKS.includes(framework)) throw new Error(`Unknown code framework: ${framework}`);
   if (!COMPONENT_STYLINGS.includes(styling)) throw new Error(`Unknown code styling: ${styling}`);
   const { nodeIds } = resolveExportTarget(graph, target);
   // Rebuilding a marked animation lays out its page, so Core draws copied layers.
   const { graph: drawn } = extractExportGraph(graph, { scope: "document" });
   Object.assign(drawn, { images: graph.images, variables: graph.variables, variableCollections: graph.variableCollections });
-  const files = await layerCode(drawn, nodeIds, { framework, styling });
+  const files = await cancellable(signal, () => layerCode(drawn, nodeIds, { framework, styling }));
   // HTML always has its page, which is empty when no layer is drawn.
   if (!files.some(({ content }) => content.length)) throw new Error("Nothing to export");
   const report = { warnings: [], warningSummary: [] };
@@ -366,7 +382,8 @@ export async function exportCode(graph, target, { framework = "html", styling = 
 }
 
 // As the source Export button does: every row for each selected layer, zipped when there are several files.
-export async function exportAssets(graph, target, settings) {
+export async function exportAssets(graph, target, settings, { signal } = {}) {
+  signal?.throwIfAborted();
   const { pageId, nodeIds } = resolveExportTarget(graph, target);
   const nodes = nodeIds.map(id => graph.getNode(id));
   if (!settings.length || !settings.every(({ format }) => isRunnable(format, target.scope, nodes)))
@@ -394,6 +411,7 @@ export async function exportAssets(graph, target, settings) {
   const files = [];
   for (const each of targets) {
     for (const setting of settings) {
+      await checkpoint(signal);
       if (setting.format === "svg") files.push(await exportSVG(graph, each, setting));
       else if (setting.format === "drawio") files.push(await writeDrawing(graph, each, setting));
       else if (fixedDrawingFormats.has(setting.format)) files.push(await writeDrawing(drawingGraph, each, setting));
@@ -402,6 +420,7 @@ export async function exportAssets(graph, target, settings) {
       else files.push(await exportRaster(rasterGraph, each, setting));
     }
   }
+  await checkpoint(signal);
   if (files.length > 1) {
     const entryName = createExportEntryNamer();
     for (const file of files) file.fileName = entryName(file.fileName);

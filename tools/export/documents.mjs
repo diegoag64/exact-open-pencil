@@ -10,7 +10,7 @@ const decoder = new TextDecoder();
 const node = nodeId => ({ scope: "node", nodeId });
 const textLayers = graph => [...graph.getAllNodes()].filter(layer => layer.type === "TEXT");
 
-export async function verifyDocuments(io, negativeControl) {
+export async function verifyDocuments(io, negativeControl, covered) {
   const literal = 'Open & "close" <script>throw 1</script>';
   const graph = new SceneGraph();
   const first = graph.getPages()[0];
@@ -39,6 +39,7 @@ export async function verifyDocuments(io, negativeControl) {
     const projection = await figProjection(fig.data);
     assert.deepEqual(projection, await figProjection(reference.data), target.scope);
     assert.deepEqual(projection, [pages, kept.map(i => [labels[i].name, labels[i].text])], target.scope);
+    covered("fig", target);
   }
   const native = await io.writeDocument("fig", graph);
   const archived = zipSync({ ...unzipSync(native.data), "opaque.bin": Uint8Array.of(0, 1, 255) });
@@ -72,6 +73,7 @@ export async function verifyDocuments(io, negativeControl) {
     assert.deepEqual(textLayers(reopened).map(({ text }) => text), kept.map(i => labels[i].text),
       "draw.io must reopen with the exported text as literal characters");
     assert.deepEqual(diagram, { ...reference, fileName: name + ".drawio", warnings: [], warningSummary: [] });
+    covered("drawio", target);
   }
   for (const save of [exportFIG, exportDrawio]) {
     for (const [target, error] of [
