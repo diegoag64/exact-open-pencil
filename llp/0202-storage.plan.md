@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `src/app/document/autosave`, `src/app/document/recovery`, `src/app/document/io/watch`, `src/app/storage`, `desktop/src/files`, `tests/e2e/autosave.spec.ts`, `tests/e2e/recovery.spec.ts`, `tests/e2e/storage`
 **Related:** LLP 0200, LLP 0201
-**Governs:** `engine/storage.mjs`, `engine/storage-file.mjs`, `engine/autosave.mjs`, `tools/storage.py`, `tools/storage/suite.mjs`, `evidence/0202.md`
+**Governs:** `engine/storage.mjs`, `engine/storage-file.mjs`, `engine/autosave.mjs`, `engine/drafts.mjs`, `engine/storage-indexeddb.mjs`, `tools/file/drafts.mjs`, `tools/storage.py`, `tools/storage/suite.mjs`, `evidence/0202.md`
 
 ## Properties
 
@@ -35,8 +35,16 @@ and explicit saves, keep close failures actionable, and expose explicit Save As,
 Reload and Overwrite choices. This is a host-independent slice, not a change to
 the browser or macOS workspace.
 
-Next open step: wire the controller to the browser workspace with an IndexedDB
-draft provider and the real FIG snapshot writer. Exercise close and reload
-through a browser restart before adding macOS scoped files, drop/download and
-recent restoration. Repeat the interruption and revision races through the
-shipped hosts for Step 3.
+[Step 2 browser drafts](../evidence/0202.md#step-2-browser-drafts): the web
+workspace writes each edited tab to an IndexedDB draft with the FIG writer and
+restores unowned drafts as unsaved tabs after a reload or browser restart. A
+lock keeps another window from taking an open tab's draft. Save, Save Copy and
+Discard remove it. The demo address does not restore drafts. A restored draft
+starts a new document: undo history, the file name's destination and recent-file
+identity do not carry over. A draft is checked only for a FIG signature before
+it is stored; opening it is the full parse. The reference lists recovery copies
+on Home instead of opening them; that list is not ported.
+
+Next open step: add the macOS scoped file provider and wire the macOS workspace
+to the controller, then drop/download and recent restoration. Repeat the
+interruption and revision races through the shipped hosts for Step 3.

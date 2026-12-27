@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createAutosaveController } from "../../engine/autosave.mjs";
+import { documentDrafts } from "../../engine/drafts.mjs";
+import { indexedDbStorage } from "../../engine/storage-indexeddb.mjs";
 import { fileStorage } from "../../engine/storage-file.mjs";
 import { localStorage, memoryStorage, StorageError, versionOf } from "../../engine/storage.mjs";
 
@@ -821,6 +823,157 @@ sessionTest("SIGKILL after controller autosave recovers the draft without replac
     checkBytes(reopened.draft, edit);
     assert.equal(reopened.recovery, null);
   }));
+
+// fake-indexeddb comes with the reference checkout, so these need its node_modules.
+async function browserRecords() {
+  const { IDBFactory } = await import("fake-indexeddb");
+  const factory = new IDBFactory();
+  return () => indexedDbStorage("drafts", factory);
+}
+
+function lockManager() {
+  const held = new Set();
+  return {
+    held,
+    async request(name, _, run) {
+      if (held.has(name)) return run(null);
+      held.add(name);
+      try { return await run({ name }); } finally { held.delete(name); }
+    },
+  };
+}
+
+const fig = value => bytes("fig-kiwi" + value);
+
+function draftTab(drafts, snapshot) {
+  const state = { name: "Drawing.fig", revision: 0, dirty: false };
+  const tab = drafts.track("tab", { state: () => state, snapshot: snapshot ?? (async () => fig(state.revision)) });
+  tab.changed();
+  return {
+    tab,
+    edit(dirty = true) {
+      state.revision++;
+      state.dirty = dirty;
+      tab.changed();
+    },
+  };
+}
+
+sessionTest("IndexedDB keeps committed records across connections and rejects stale replacements", async () => {
+  const connect = await browserRecords();
+  const provider = connect();
+  assert.equal(await provider.get("a"), null);
+  await provider.replace("a", null, old);
+  checkBytes(await connect().read("a"), old);
+  await assert.rejects(provider.replace("a", null, edit), { code: "conflict" });
+  const expected = await versionOf(old);
+  const raced = await Promise.allSettled([
+    provider.replace("a", expected, edit), connect().replace("a", expected, newer),
+  ]);
+  assert.deepEqual(raced.map(row => row.status).sort(), ["fulfilled", "rejected"]);
+  assert.equal(raced.find(row => row.status === "rejected").reason.code, "conflict");
+  assert.deepEqual(await provider.keys(), ["a"]);
+  await provider.remove("a");
+  assert.equal(await connect().get("a"), null);
+});
+
+for (const closing of [false, true]) {
+  sessionTest(`an asynchronous draft snapshot ${closing ? "after close stores nothing" : "is stored"}`, async () => {
+    const provider = memoryStorage();
+    const doc = await storageFor(provider).new("workspace");
+    const session = { ready: () => ({ doc: "workspace", incarnation: "one", revision: 1 }) };
+    const snapshot = Promise.withResolvers();
+    const persisted = doc.persistDraft(session, () => snapshot.promise);
+    if (closing) doc.close();
+    snapshot.resolve(edit);
+    if (closing) await assert.rejects(persisted, { code: "stale-workspace" });
+    else await persisted;
+    assert.equal(text(await provider.get(record("draft", "workspace"))), closing ? null : text(edit));
+  });
+}
+
+sessionTest("a browser draft follows edits and only an unowned one is recovered", async () => {
+  const connect = await browserRecords(), locks = lockManager(), errors = [];
+  const window = () => documentDrafts({ provider: connect(), locks, delayMs: 0, onError: e => errors.push(e) });
+  const first = window(), second = window();
+  const { tab, edit: change } = draftTab(first);
+  await tab.flush();
+  assert.equal(await connect().get(record("draft", "tab")), null);
+  change();
+  change();
+  await tab.flush();
+  assert.deepEqual(await second.recover(), []);
+  first.dispose();
+  await wait(0);
+  const [found, ...rest] = await second.recover();
+  assert.deepEqual(rest, []);
+  assert.equal(found.id, "tab");
+  assert.equal(found.name, "Drawing.fig");
+  checkBytes(found.bytes, fig(2));
+  assert.deepEqual(await second.recover(), []);
+  assert.deepEqual(errors, []);
+});
+
+for (const writing of [false, true]) {
+  sessionTest(`a clean browser tab drops its draft without the debounce${writing ? " while a snapshot is being written" : ""}`, async () => {
+    const connect = await browserRecords(), held = gate();
+    let slow = false;
+    const drafts = documentDrafts({ provider: connect(), locks: lockManager(), delayMs: 60_000 });
+    const { tab, edit: change } = draftTab(drafts, async () => {
+      if (slow) await held.pause();
+      return fig(1);
+    });
+    change();
+    await tab.flush();
+    let flushing;
+    if (writing) {
+      slow = true;
+      change();
+      flushing = tab.flush();
+      await held.reached;
+    }
+    change(false);
+    await wait(20);
+    assert.equal(await connect().get(record("draft", "tab")), null);
+    held.release();
+    await flushing;
+    await tab.flush();
+    assert.equal(await connect().get(record("draft", "tab")), null);
+    drafts.dispose();
+  });
+}
+
+sessionTest("a saved or discarded browser tab removes its draft", async () => {
+  const connect = await browserRecords(), locks = lockManager();
+  const drafts = documentDrafts({ provider: connect(), locks, delayMs: 0 });
+  const { tab, edit: change } = draftTab(drafts);
+  change();
+  await tab.flush();
+  change(false);
+  await tab.flush();
+  assert.equal(await connect().get(record("draft", "tab")), null);
+  change();
+  await tab.flush();
+  await tab.discard();
+  assert.deepEqual(await connect().keys(), []);
+  await wait(0);
+  assert.equal(locks.held.size, 0);
+});
+
+sessionTest("a snapshot that arrives after discard does not restore the draft", async () => {
+  const connect = await browserRecords(), snapshot = Promise.withResolvers(), errors = [];
+  const drafts = documentDrafts({ provider: connect(), locks: lockManager(), delayMs: 0, onError: e => errors.push(e) });
+  const started = Promise.withResolvers();
+  const { tab, edit: change } = draftTab(drafts, () => { started.resolve(); return snapshot.promise; });
+  change();
+  await started.promise;
+  const discarded = tab.discard();
+  snapshot.resolve(fig(1));
+  await discarded;
+  await wait(10);
+  assert.deepEqual(await connect().keys(), []);
+  assert.deepEqual(errors, []);
+});
 
 const cases = tests.filter(({ name, session }) => mode === "--negative-control"
   ? name.startsWith("external modification") : mode !== "--provider-only" || !session);

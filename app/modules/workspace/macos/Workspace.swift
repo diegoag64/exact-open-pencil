@@ -405,7 +405,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     // History can interleave with more formatting before layout replies.
     if case .undo = command, board.queueLabelHistory("undo") { return }
     if case .redo = command, board.queueLabelHistory("redo") { return }
-    board.afterInspector { [weak board] in
+    let closingTab: Bool
+    if case .closeTab = command { closingTab = true } else { closingTab = false }
+    board.afterInspector(interruptingTransfer: closingTab) { [weak board] in
       guard let board else { return }
       switch command {
       case .toggleMinimap:

@@ -27032,6 +27032,15 @@ async function webkitTour() {
   }
 }
 
+// A closed page's unsaved tabs come back in the next one unless their drafts go too.
+async function forgetDrafts(tab) {
+  await tab.evaluate(() => new Promise((done, fail) => {
+    const request = indexedDB.deleteDatabase("pencil-drafts");
+    request.onsuccess = done;
+    request.onerror = () => fail(request.error);
+  }));
+}
+
 async function paletteShortcut(chord, opener) {
   const search = page.getByTestId("command-search");
   await page.keyboard.press(chord);
@@ -27991,7 +28000,7 @@ async function wideZoom() {
   log.push({ stage: "wide-zoom" });
 }
 
-async function drawEllipse(browser, engine) {
+async function drawEllipseAndLine(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   try {
     await tab.addInitScript(() => {
@@ -28113,6 +28122,71 @@ async function drawEllipse(browser, engine) {
       assert.deepEqual(await snapshot(5), moved);
     }
     console.log("Passed ellipse authoring", engine, browser.version());
+
+    const startLine = [290.4, 240.4], endLine = [210.4, 190.4];
+    const beforeLine = await snapshot(5);
+    const blankLine = await image();
+    await canvas.press("l");
+    await press(startLine, endLine);
+    const free = await image();
+    assert.notEqual(free, blankLine, "Line draft is visible before release");
+    await tab.keyboard.down("Shift");
+    const angled = await image();
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), free, "Shift release restores the stationary line draft");
+    await tab.keyboard.down("Shift");
+    assert.deepEqual(await snapshot(5), beforeLine, "The preview never commits");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const line = await snapshot(6);
+    assert.notEqual(angled, free, "Shift changes the stationary line draft");
+    assert.equal(line.undo, "Create line");
+    assert.equal(line.children, beforeLine.children + "," + line.selection);
+    const layerLine = await row(line.selection);
+    assert.equal(layerLine.name, "Line");
+    assert.equal(layerLine.outline.type, "LINE");
+    assert.deepEqual([layerLine.x, layerLine.y, layerLine.height], [290, 240, 0]);
+    assert.ok(Math.abs(layerLine.width - Math.hypot(80, 50)) < 1e-10);
+    const rotation = layerLine.outline.rotation;
+    assert.equal(rotation, -135);
+    assert.throws(() => assert.equal(rotation, Math.atan2(-50, -80) * 180 / Math.PI), assert.AssertionError);
+    console.log("Line negative control caught the unsnapped angle", engine);
+    await action("undo");
+    assert.equal((await snapshot(7)).children, beforeLine.children);
+    await action("redo");
+    assert.equal((await snapshot(8)).children, line.children);
+    const selectLayer = async id => {
+      await tab.locator(`[data-layer="${id}"]`).click();
+      await board.and(tab.locator(`[data-selection="${id}"]`)).waitFor();
+    };
+    await selectLayer(line.selection);
+    await selectLayer(beforeLine.selection);
+    await point(232, 228);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator('[data-selection=""]')).waitFor();
+    const stroke = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      const p = ctx.getTransform().transformPoint({ x: 260, y: 210 });
+      const { data } = ctx.getImageData(Math.round(p.x) - 2, Math.round(p.y) - 2, 5, 5);
+      return Array.from(data).flatMap((_, i) => i % 4 === 0 ? [Array.from(data.subarray(i, i + 4))] : []);
+    });
+    assert.ok(stroke.some(([r, g, b, a]) => Math.max(r, g, b) < 180 && a >= 96),
+      "The settled, unselected line has a dark stroke on its segment: " + JSON.stringify(stroke));
+    await point(260, 210);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator(`[data-selection="${line.selection}"]`)).waitFor();
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-line.png" });
+    const settled = await snapshot(8);
+    for (const cancel of [true, false]) {
+      await canvas.press("l");
+      await press([330, 260], cancel ? [380, 260] : [330, 260]);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(8), settled, "Cancelled and zero-length lines leave history alone");
+    }
+    console.log("Passed line authoring", engine, browser.version());
   } finally {
     await tab.close();
   }
@@ -28144,7 +28218,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
         else if (authoringOnly) {
           await drawRectangle(client, engine);
-          await drawEllipse(client, engine);
+          await drawEllipseAndLine(client, engine);
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
@@ -28200,6 +28274,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
   log.push({ stage: "palette-open" });
   await paletteAdjacent(historyTab, "chromium");
   log.push({ stage: "palette-adjacent" });
+  await forgetDrafts(historyTab);
   await historyTab.close();
   await homeFocus(browser, "chromium");
   log.push({ stage: "home-focus" });
@@ -28277,6 +28352,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
   assert(await page.getByTestId("undo").isDisabled());
   await paletteShortcut("Control+k");
   await paletteHistory();
+  await forgetDrafts(page);
   await page.close();
   log.push({ stage: "offline-tour" });
   await start();
@@ -28617,6 +28693,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
   await visibleTab("Unsaved");
   log.push({ stage: "overflowing-tabs" });
   await wideZoom();
+  await forgetDrafts(page);
   await page.close();
   await start();
   await page.setViewportSize({ width: 1280, height: 800 });
