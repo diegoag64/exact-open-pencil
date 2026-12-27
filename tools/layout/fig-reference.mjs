@@ -27,6 +27,10 @@ if (["5", "7", "8", "9"].includes(step)) {
     name: "Sibling", x: 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
+if (step === "4") {
+  graph.createNode("VECTOR", page.id, { name: "Hidden vector", width: 30, height: 30, visible: false });
+  graph.createNode("BOOLEAN_OPERATION", page.id, { name: "Hidden Boolean", width: 30, height: 30, visible: false });
+}
 computeAllLayouts(graph);
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "layout.fig"), data);
