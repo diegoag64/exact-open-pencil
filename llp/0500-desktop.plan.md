@@ -1,7 +1,8 @@
 # LLP 0500: Qualify native desktop services and delivery
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
+**Governs:** `tools/desktop.py`, `tools/desktop/capabilities.json`, `evidence/0500.md`
 **Source:** `desktop/AGENTS.md`, `desktop/capabilities`, `desktop/src/launch`, `desktop/src/menu`, `desktop/src/updates.rs`, `packaging`, `tests/e2e/native`
 **Related:** LLP 0104, LLP 0202, LLP 0209
 
@@ -16,6 +17,21 @@
 1. Build a per-host capability table for macOS, Linux GTK and Windows. Prove view admission before filling in each adapter. On a blocked host preserve the smallest reproducer, independent fallback and unresolved parity rows.
 2. Replace Tauri services for windows, file associations, scoped paths, deep links, menu ownership, fonts, system state, credential storage, local network and updater. Rebuild package channels, signing and rollback in test environments.
 
+Next open step (2): start with macOS scoped paths. With the pinned SDK and
+reference ready, rerun the background storage witness before qualifying real
+file panels, sandbox scope revocation and signed sandboxed delivery.
+
 ## Verification
 
 3. Install cleanly on each OS, open by association, test keyboard and IME, split and close windows, deny access and restart. Reopen a saved copy elsewhere. Exercise invalid update and rollback without publishing. A web fallback cannot pass a native desktop row.
+
+## Proof
+
+[Step 1 host inventory](../evidence/0500.md) verifies the workspace declaration
+and AppKit provider registration structurally. Prior packaged macOS admission
+is in [LLP 0104](../evidence/0104/README.md). The pinned Exact CLI was absent
+on the macOS verification host, so live CLI admission was skipped; rerun
+`python3 tools/parity/scratch.py run python3 tools/desktop.py` with the pinned
+SDK. Linux lacks a GTK workspace provider and its inspection refusal does not
+settle GTK runtime viability. Windows remains blocked on the proposed native
+widget route. The browser fallback passes neither native row.
