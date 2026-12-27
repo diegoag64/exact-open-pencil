@@ -7,6 +7,7 @@ import { figFormat, pngFormat, svgFormat } from "@open-pencil/core/io";
 import { createSVGNodes } from "@open-pencil/core/io/formats/svg";
 import { setIdSession } from "@open-pencil/scene-graph";
 import { getNodeLocalMatrix, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
+import Matrix from "@open-pencil/scene-graph/matrix";
 import { strokeRuns } from "@open-pencil/scene-graph/paths";
 import { regionAtPoint } from "@open-pencil/core/vector";
 import {
@@ -17,8 +18,10 @@ import { createVectorController } from "../../engine/vector.mjs";
 
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
+const step1SVGNegativeControl = process.env.EXACT_VECTOR_STEP1_SVG_NEGATIVE_CONTROL === "1";
 const booleanNegativeControl = process.env.EXACT_VECTOR_BOOLEAN_NEGATIVE_CONTROL === "1";
 const flattenNegativeControl = process.env.EXACT_VECTOR_FLATTEN_NEGATIVE_CONTROL === "1";
+const flattenSVGNegativeControl = process.env.EXACT_VECTOR_FLATTEN_SVG_NEGATIVE_CONTROL === "1";
 const imageNegativeControl = process.env.EXACT_VECTOR_IMAGE_NEGATIVE_CONTROL === "1";
 const visualFlagIndex = args.indexOf("--visual-out");
 const visualOut = visualFlagIndex >= 0 ? args[visualFlagIndex + 1] : null;
@@ -91,6 +94,73 @@ function diffPixels(a, b) {
     if (m > maxChannelDiff) maxChannelDiff = m;
   }
   return { changed, maxChannelDiff, total: a.width * a.height };
+}
+
+function svgLayerVectors(graph, root, name) {
+  const group = graph.flattenTree(root.id).find(({ node }) => node.type === "GROUP" && node.name === name)?.node;
+  assert(group, `SVG layer missing: ${name}`);
+  const vectors = graph.getChildren(group.id);
+  assert(vectors.every((node) => node.type === "VECTOR" && node.vectorNetwork), `SVG layer contains non-vector children: ${name}`);
+  return vectors;
+}
+
+function segmentAdjacency({ segments }) {
+  return segments.map(({ start, end }) => [start, end]);
+}
+
+function fillRGBA(fill) {
+  const { r, g, b, a } = fill.color;
+  return [r, g, b, a * fill.opacity].map((channel) => Math.round(channel * 255));
+}
+
+function assertPointNear(actual, expected, label) {
+  assert(Math.abs(actual.x - expected.x) < 0.011 && Math.abs(actual.y - expected.y) < 0.011,
+    `${label}: (${actual.x},${actual.y}) != (${expected.x},${expected.y})`);
+}
+
+function assertStep1SVG(graph, root, arrow, holeShape) {
+  const holePaths = svgLayerVectors(graph, root, holeShape.name);
+  assert.equal(holePaths.length, 1, "SVG hole path count");
+  const [hole] = holePaths;
+  if (step1SVGNegativeControl) {
+    const network = structuredClone(hole.vectorNetwork);
+    network.regions[0].loops.pop();
+    graph.updateNode(hole.id, { vectorNetwork: network });
+  }
+  const network = graph.getNode(hole.id).vectorNetwork;
+  const source = holeShape.vectorNetwork;
+  const fillHit = regionAtPoint(network, { x: 20, y: 20 });
+  assert.equal(fillHit, 0, "SVG outer fill hit");
+  assert.deepEqual(fillRGBA(hole.fills[0]), fillRGBA(source.regions[0].fills[0]), "SVG hole path paint");
+  assert.equal(regionAtPoint(network, { x: 55, y: 55 }), null, "SVG hole must not hit");
+  assert.equal(regionAtPoint(network, { x: 120, y: 55 }), null, "SVG exterior must not hit");
+  assert.deepEqual(network.vertices.map(({ x, y }) => [x, y]), source.vertices.map(({ x, y }) => [x, y]), "SVG hole path vertices");
+  assert.deepEqual(segmentAdjacency(network), segmentAdjacency(source), "SVG hole path adjacency");
+  assert.deepEqual(network.regions.map(({ windingRule, loops }) => ({ windingRule, loops })),
+    source.regions.map(({ windingRule, loops }) => ({ windingRule, loops })), "SVG even-odd loops");
+
+  const arrowPaths = svgLayerVectors(graph, root, arrow.name);
+  assert.equal(arrowPaths.length, 3, "SVG must emit the curve and two separate caps");
+  const [curve, circle, triangle] = arrowPaths;
+  assert.deepEqual(segmentAdjacency(curve.vectorNetwork), [[0, 1], [1, 2]], "SVG open curve adjacency");
+  assert.equal(curve.vectorNetwork.vertices.length, 3, "SVG curve vertex count");
+  assert.equal(curve.vectorNetwork.regions.length, 0, "SVG curve must remain open");
+  assert.equal(curve.strokes[0]?.weight, arrow.strokes[0].weight, "SVG curve stroke weight");
+  const worldPoint = (node, point) => Matrix.mapPoint(getWorldMatrix(node, graph), point);
+  const [start, middle, trimmed] = curve.vectorNetwork.vertices.map((vertex) => worldPoint(curve, vertex));
+  assertPointNear(middle, { x: start.x + 95, y: start.y - 63 }, "SVG curve middle vertex");
+  assertPointNear(trimmed, { x: start.x + 169.76, y: start.y - 24.14 }, "SVG curve shortened before arrow tip");
+  assert.deepEqual(segmentAdjacency(circle.vectorNetwork), [[0, 1], [1, 2], [2, 3], [3, 0]], "SVG circle cap contour");
+  assert.equal(circle.vectorNetwork.vertices.length, 4, "SVG circle cap vertex count");
+  assertPointNear({ x: circle.width, y: circle.height }, { x: 37.34, y: 37.34 }, "SVG circle cap diameter");
+  assertPointNear(worldPoint(circle, { x: circle.width / 2, y: circle.height / 2 }), start, "SVG circle cap at curve start");
+  assert.deepEqual(segmentAdjacency(triangle.vectorNetwork), [[0, 1], [1, 2], [2, 0]], "SVG triangle cap contour");
+  assert.equal(triangle.vectorNetwork.vertices.length, 3, "SVG triangle cap vertex count");
+  assertPointNear(worldPoint(triangle, triangle.vectorNetwork.vertices[0]), { x: start.x + 190, y: start.y }, "SVG triangle cap at original curve end");
+  for (const cap of [circle, triangle]) {
+    assert.equal(cap.vectorNetwork.regions.length, 1, "SVG cap must have a fill region");
+    assert.deepEqual(fillRGBA(cap.fills[0]), fillRGBA(arrow.strokes[0]), "SVG cap paint");
+  }
 }
 
 const results = [];
@@ -826,14 +896,27 @@ await runCase("fig_svg_roundtrip_and_pixel_parity", async () => {
     console.log(`VISUAL ${visualOut} (${beforeRender.width}x${beforeRender.height})`);
   }
 
-  // SVG export sanity check.
+  // SVG keeps drawable outlines, not the FIG-specific editing fields.
   const svgOut = await svgFormat.exportContent(
     { graph: editor.graph, target: { scope: "node", nodeId: frame.id } },
-    {},
+    { layerIds: true },
   );
   const svgText =
     typeof svgOut.data === "string" ? svgOut.data : new TextDecoder().decode(svgOut.data);
   assert(svgText.includes("<svg") && svgText.includes("<path"), "SVG export must contain vector paths");
+  assert.match(svgText, /<circle\b/, "SVG export must contain the round cap");
+  const { editor: svgEditor, pageId: svgPageId } = makeEditor();
+  const svgGraph = svgEditor.graph;
+  const svgRoot = createSVGNodes(svgGraph, svgPageId, svgText, { transparentFrame: true });
+  assert(svgRoot, "Step 1 SVG result did not import");
+  assertStep1SVG(svgGraph, svgRoot, arrow, editor.graph.getNode(holeShape.id));
+  const svgRender = await renderNodeRgba(svgGraph, svgRoot.id);
+  assertEdgeDrift(beforeRender, svgRender, 3450, 54, "STEP1_SVG_PIXELS");
+  if (visualOut) {
+    const path = visualOut.replace(/(?:\.png)?$/, "-svg.png");
+    await Bun.write(path, svgRender.png);
+    console.log(`VISUAL ${path} (${svgRender.width}x${svgRender.height})`);
+  }
 
   // FIG round-trip write -> read.
   const saved = await figFormat.writeDocument(editor.graph);
@@ -1019,7 +1102,9 @@ await runCase("nested_boolean_undo_and_fig_svg_roundtrip", async () => {
   const compound = svgGraph.flattenTree(imported.id).map(({ node }) => node).find((node) =>
     node.type === "VECTOR" && node.vectorNetwork?.regions.some((region) => region.loops.length === 3));
   assert(compound, "SVG must import the outer outline and two holes as an editable path");
-  assertRenderedResult(await renderNodeRgba(svgGraph, imported.id));
+  const svgRender = await renderNodeRgba(svgGraph, imported.id);
+  assertRenderedResult(svgRender);
+  assertEdgeDrift(before, svgRender, 85, 4, "BOOLEAN_SVG_PIXELS");
 
   if (visualOut) {
     const path = visualOut.replace(/(?:\.png)?$/, "-boolean.png");
@@ -1081,7 +1166,9 @@ function assertEdgeDrift(source, other, maxChanged, maxChannel, label) {
   console.log(`${label} changed=${drift.changed}/${drift.total} maxChannelDiff=${drift.maxChannelDiff}`);
   assert(drift.changed <= maxChanged, `${label} changed ${drift.changed} pixels`);
   assert(drift.maxChannelDiff <= maxChannel, `${label} channel drift ${drift.maxChannelDiff}`);
-  const pixel = (x, y) => source.rgba.subarray(4 * (x + source.width * y), 4 * (x + source.width * y) + 4).join();
+  const pixel = (x, y) => x < 0 || x >= source.width || y < 0 || y >= source.height
+    ? "0,0,0,0"
+    : source.rgba.subarray(4 * (x + source.width * y), 4 * (x + source.width * y) + 4).join();
   for (let y = 0; y < source.height; y++) {
     for (let x = 0; x < source.width; x++) {
       const at = 4 * (x + source.width * y);
@@ -1102,6 +1189,34 @@ function assertRegionHits(graph, vector) {
     assert.notEqual(index, null, `region expected at ${x},${y}`);
     const [fill] = vector.vectorNetwork.regions[index].fills ?? vector.fills;
     assert.deepEqual([fill.color.r, fill.color.g, fill.color.b], SAMPLE_RGBA[color].slice(0, 3).map((v) => v / 255), `region paint at ${x},${y}`);
+  }
+}
+
+function assertFlattenSVGRegionHits(graph, root, name) {
+  const vectors = svgLayerVectors(graph, root, name);
+  assert.equal(vectors.length, 2, "Flatten SVG must import two painted paths");
+  if (flattenSVGNegativeControl) {
+    graph.updateNode(vectors[1].id, { fills: [solidPaint(0, 1, 0)] });
+  }
+  const paths = vectors.map(({ id }) => {
+    const node = graph.getNode(id);
+    const toLocal = Matrix.invert(getWorldMatrix(node, graph));
+    assert(toLocal, "Flatten SVG path must have an invertible transform");
+    return { node, toLocal };
+  });
+  const samples = [
+    ...FLATTEN_SAMPLES.map(([x, y, color]) => [x, y, color === null ? [] : [SAMPLE_RGBA[color]]]),
+    [172, 100, [SAMPLE_RGBA.blue, SAMPLE_RGBA.red]],
+  ];
+  for (const [x, y, expected] of samples) {
+    const actual = paths.flatMap(({ node, toLocal }) => {
+      const point = Matrix.mapPoint(toLocal, { x, y });
+      const index = regionAtPoint(node.vectorNetwork, point);
+      if (index === null) return [];
+      const [fill] = node.vectorNetwork.regions[index].fills ?? node.fills;
+      return [fillRGBA(fill)];
+    });
+    assert.deepEqual(actual, expected, `Flatten SVG region hits at ${x},${y}`);
   }
 }
 
@@ -1218,10 +1333,11 @@ await runCase("flatten_nested_boolean_paint_attribution_undo_and_hits", async ()
   assertRegionHits(figGraph, figGraph.getNode(figVector.id));
   assert.equal(figDiff.changed, 0, `Flatten FIG pixel drift: ${figDiff.changed}/${figDiff.total}`);
 
-  const svg = await svgFormat.exportContent({ graph, target: { scope: "node", nodeId: frame.id } });
+  const svg = await svgFormat.exportContent({ graph, target: { scope: "node", nodeId: frame.id } }, { layerIds: true });
   const { editor: svgEditor, pageId: svgPageId } = makeEditor();
   const imported = createSVGNodes(svgEditor.graph, svgPageId, svg.data, { transparentFrame: true });
   assert(imported, "SVG result did not import");
+  assertFlattenSVGRegionHits(svgEditor.graph, imported, vector.name);
   const svgRender = await renderNodeRgba(svgEditor.graph, imported.id);
   assertSamples(svgRender, "SVG");
   assertEdgeDrift(after, svgRender, 125, 4, "FLATTEN_SVG_PIXELS");
