@@ -33,4 +33,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 3 evidence](../evidence/0301.md#step-3-fig-workspace-commands) shows that the FIG workspace creates components, variant sets and instances, and swaps, resets and detaches instances. The worker check exercises raster updates across panes, undo and redo, and FIG reopen. The browser probe exercises the Edit menu in Chromium and WebKit.
 
-`0301/components` remains `unmeasured`: local library updates and protected-source identity across an archive round trip are not covered. Next: verify a selective update from a local library, stale-update refusal and source identity through reopen.
+[Step 4 evidence](../evidence/0301.md#step-4-selective-local-library-updates) shows that one session edit updates a selected asset from a local FIG publication, preserves nested overrides and unselected assets and resources, and retains protected source identity through FIG reopen. The session disconnects without deleting held copies and refuses stale or disconnected updates without advancing the document revision.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: expose local FIG library discovery, preview, selective acceptance and disconnect in the workspace.

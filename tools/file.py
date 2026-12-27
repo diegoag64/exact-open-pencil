@@ -207,18 +207,18 @@ def restore_fig_bindings(script):
     # records, native Figma shaders and the normal new-effect writer.
     source = script.read_text()
     anchors = list(re.finditer(
-        r"function bindKiwiEffects\((context\d*), node2, effects2, keepUnresolved = !1\) \{\n"
+        r"function bindKiwiEffects\((context\d*), node2, effects2, (keepUnresolved\d*) = !1\) \{\n"
         r"  let alias = \(variableId\) => variableAlias\(\1\.graph, variableId, \1\.varIdToGuid\), indexes = modeledEffectIndexes\(effects2\);",
         source))
     if len(anchors) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
         raise ValueError("Check Fig's saved effect binding indexes")
     anchor = anchors[0][0]
     source = source.replace(anchor, anchor + """
-  if (keepUnresolved && node2.effects.some(effect => effect.type === "SHADER" && effect.shader)) {
+  if (KEEP_UNRESOLVED && node2.effects.some(effect => effect.type === "SHADER" && effect.shader)) {
     const positions = node2.effects.flatMap((effect, i) =>
       effect.type === "SHADER" && effect.shader && !isFigmaShaderEffect(effect) ? [] : [i]);
     indexes = indexes.map(i => i === null ? null : positions[i] ?? null);
-  }""")
+  }""".replace("KEEP_UNRESOLVED", anchors[0][2]))
     # Fig shifts variable IDs when inserting baked effects, but leaves
     # their multipliers at the raw record positions. Shift both maps
     # together in the same update, including for lazily loaded pages.

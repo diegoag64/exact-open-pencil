@@ -1,6 +1,9 @@
-import { createEditor } from "@open-pencil/core";
+import { createEditor, getNodeEditCapability } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
+import {
+  materializeLibraryAsset, publishLibraryInDocument, readPublishedLibraryRevision, serializeLibraryRevision,
+} from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { createComponentPropertyId } from "@open-pencil/scene-graph/components";
 import { instanceMainComponent, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
@@ -444,5 +447,149 @@ export async function nestedComponentArchiveCase(equal, ids, send) {
     source.releaseGraphResources();
     archive.close();
     reference.close();
+  }
+}
+
+export async function libraryComponentArchiveCase(equal, ids, send) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const { graph: library, first, second } = nestedFixture(ids);
+  const libraryId = "components";
+  const primary = "primary", secondary = "secondary";
+  const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
+  library.updateNode(first, { componentKey: primary, width: 96, height: 48, fills: fill(0.8, 0.9, 1) });
+  library.updateNode(second, { componentKey: secondary, width: 96, height: 48 });
+  const spare = library.createCollection("Unrelated");
+  const spareValue = library.createVariable("Width", "FLOAT", spare.id, 20);
+  library.bindVariable(second, "width", spareValue.id);
+  const publish = async () => {
+    await publishLibraryInDocument(library, { libraryId, name: "Components", assetIds: [first, second, spare.id] });
+    const file = await openArchive((await figFormat.writeDocument(library)).data);
+    try {
+      return await readPublishedLibraryRevision(file.graph);
+    } finally {
+      file.close();
+    }
+  };
+  const v1 = await publish();
+  const consumer = new SceneGraph(ids(4243));
+  const [page] = consumer.getPages();
+  const a = materializeLibraryAsset(consumer, v1, primary).componentId;
+  const b = materializeLibraryAsset(consumer, v1, secondary).componentId;
+  const api = new FigmaAPI(consumer);
+  const outer = api.createComponent();
+  outer.resize(160, 80);
+  outer.appendChild(api.getNodeById(a).createInstance());
+  const occurrence = outer.createInstance();
+  const other = consumer.createInstance(b, page.id, { x: 190, y: 0 });
+  const [nested] = occurrence.children;
+  const [label, body] = nested.children;
+  consumer.updateNode(label.id, { text: "Override" });
+  recordInstanceOverride(consumer, label.id, ["text"]);
+  const theme = api.variables.getVariableCollectionById(
+    [...consumer.variableCollections.values()].find(item => item.name === "Theme").id);
+  const dark = theme.modes.find(mode => mode.name === "Dark").modeId;
+  nested.setExplicitVariableModeForCollection(theme, dark);
+  const [supplied] = body.children;
+  consumer.updateNode(supplied.id, { opacity: 0.5 });
+  recordInstanceOverride(consumer, supplied.id, ["opacity"]);
+
+  library.updateNode(first, { fills: fill(0.5, 1, 0.75) });
+  const [sourceLabel] = library.getChildren(first);
+  library.updateNode(sourceLabel.id, { x: 12, text: "Changed default" });
+  library.updateNode(second, { opacity: 0.25 });
+  new FigmaAPI(library).variables.getVariableById(spareValue.id).setValueForMode(spare.defaultModeId, 80);
+  const v2 = await publish();
+  const update = { type: "libraryUpdate", libraryId, revision: v2,
+    assetKeys: [primary], expectedRevisionId: v1.manifest.revisionId };
+  const disconnect = { type: "libraryDisconnect", libraryId };
+  const fields = graph => {
+    const [nested] = graph.getChildren(occurrence.id);
+    const [label] = graph.getChildren(nested.id);
+    const variable = [...graph.variables.values()].find(item => item.name === "Width");
+    const collection = graph.variableCollections.get(variable.collectionId);
+    return {
+      nested: nestedFields(graph, occurrence.id),
+      labelX: label.x,
+      fill: nested.fills[0].color,
+      other: [graph.getNode(other.id).opacity, graph.getNode(other.id).width],
+      resource: [variable.id, variable.key, variable.valuesByMode, collection.id, collection.key],
+      sources: [a, b].map(id => graph.getNode(id)?.librarySource),
+    };
+  };
+  const initial = fields(consumer);
+  const session = bindDocument("local library", consumer);
+  const writer = session.attach("writer");
+  const reject = (view, intent, reason, graph = consumer) => {
+    const before = view.snapshot(), state = fields(graph);
+    equal(view.apply(view.request(intent)).reason, reason);
+    equal(view.snapshot(), before);
+    equal(fields(graph), state);
+  };
+  try {
+    reject(writer, { ...update, libraryId: "missing" }, "unknown-library");
+    reject(writer, { ...disconnect, libraryId: "missing" }, "unknown-library");
+    reject(writer, { ...update, revision: null }, "invalid-library-revision");
+    reject(writer, { ...update, revision: { ...serializeLibraryRevision(v2), manifest: { ...v2.manifest, libraryId: "other" } } },
+      "invalid-library-revision");
+    reject(writer, { ...update, expectedRevisionId: "old" }, "stale-library-update");
+    reject(writer, { ...update, revision: serializeLibraryRevision(v1) }, "stale-library-update");
+    reject(writer, { ...update, assetKeys: [] }, "unknown-library-asset");
+    reject(writer, { ...update, assetKeys: [primary, "absent"] }, "unknown-library-asset");
+    equal(initial.nested, {
+      component: a, text: "Override", modes: { [theme.id]: dark }, color: [0, 0, 1],
+      content: [["Supplied", "RECTANGLE", 0.5]],
+    });
+    equal(initial.sources, [primary, secondary].map(key => {
+      const { sourceId, contentHash } = v1.manifest.assets.find(asset => asset.key === key);
+      return { identity: { libraryId, assetKey: key, revisionId: v1.manifest.revisionId },
+        sourceNodeId: sourceId, readOnly: true, contentHash };
+    }));
+    const before = writer.snapshot().revision;
+    equal(send(writer, update).revision, before + 1);
+    const changed = fields(consumer);
+    const updated = v2.manifest.assets.find(asset => asset.key === primary);
+    equal(changed, { ...initial, labelX: 12, fill: { r: 0.5, g: 1, b: 0.75, a: 1 },
+      sources: [{ ...initial.sources[0], identity: { libraryId, assetKey: primary, revisionId: v2.manifest.revisionId },
+        sourceNodeId: updated.sourceId, contentHash: updated.contentHash }, initial.sources[1]] });
+    equal(consumer.enabledLibraries.get(libraryId).revisionId, v1.manifest.revisionId);
+    send(writer, undo);
+    equal(fields(consumer), initial);
+    send(writer, redo);
+    equal(fields(consumer), changed);
+    reject(writer, update, "stale-library-update");
+
+    const reopened = await openArchive((await figFormat.writeDocument(consumer)).data);
+    const reopenedSession = bindDocument("reopened local library", reopened.graph);
+    const reader = reopenedSession.attach("writer");
+    try {
+      equal(fields(reopened.graph), changed);
+      for (const [id, assetKey] of [[a, primary], [b, secondary]]) {
+        equal(getNodeEditCapability(reopened.graph, id),
+          { editable: false, reason: "library-definition", libraryId, assetKey });
+        reject(reader, opacity(id, 0.5), "unknown-layer", reopened.graph);
+      }
+      const pending = { ...update, assetKeys: [secondary] };
+      const before = reader.snapshot().revision;
+      equal(send(reader, disconnect).revision, before + 1);
+      equal(reopened.graph.enabledLibraries.get(libraryId).enabled, false);
+      reject(reader, pending, "library-disconnected", reopened.graph);
+      send(reader, undo);
+      equal(reopened.graph.enabledLibraries.get(libraryId).enabled, true);
+      send(reader, redo);
+      equal(reopened.graph.enabledLibraries.get(libraryId).enabled, false);
+      equal(fields(reopened.graph), changed);
+      if (process.env.LIBRARY_UPDATE_PNG) {
+        const { headlessRenderNodes } = await import("@open-pencil/core/io/formats/raster");
+        const png = await headlessRenderNodes(reopened.graph, page.id, [occurrence.id], { scale: 2 });
+        equal(Boolean(png?.length), true);
+        await Bun.write(process.env.LIBRARY_UPDATE_PNG, png);
+        console.log("Reopened library occurrence PNG:", png.byteLength, "bytes");
+      }
+    } finally {
+      reopenedSession.close();
+      reopened.close();
+    }
+  } finally {
+    session.close();
   }
 }
