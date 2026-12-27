@@ -158,7 +158,8 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }) {
     if (!node) throw bad();
     const { x, y, childIds, name, text } = node;
     const pluginData = node.pluginData.filter(entry => entry.pluginId !== OPEN_PENCIL_PLUGIN_ID ||
-      !["textDirection", "layoutDirection"].includes(entry.key) || entry.value !== "AUTO");
+      !((entry.key === "textDirection" && entry.value === node.textDirection) ||
+        (entry.key === "layoutDirection" && entry.value === "AUTO")));
     const fontFeatures = node.fontFeatures.filter(({ tag, enabled }) => clipboardFontDefaults.get(tag) !== enabled);
     nodes.push({ id, parentId, x, y, childIds, name, text,
       ...capture({ ...node, pluginData, fontFeatures }, graph) });

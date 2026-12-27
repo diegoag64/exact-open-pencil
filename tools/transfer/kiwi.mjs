@@ -132,6 +132,18 @@ try {
     small.dispose();
   }
   console.log("PASS empty, malformed, truncated, oversized and overexpanded Kiwi: no document mutation");
+  for (const textDirection of ["LTR", "RTL"]) {
+    const label = destination.createNode("TEXT", destinationPage.id, { text: "Clipboard direction", textDirection });
+    await controller.cut({
+      doc: document(destination, view.snapshot()), pageId: destinationPage.id, selectionIds: [label.id],
+    });
+    assert.equal(destination.getNode(label.id), undefined);
+    const { inserted: [pasted] } = await paste(written.figmaHtml);
+    assert.equal(destination.getNode(pasted.id).textDirection, textDirection);
+    assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+    assert.equal(destination.getNode(pasted.id), undefined);
+  }
+  console.log("PASS cutting and pasting preserves LTR and RTL text direction");
 } finally {
   controller.dispose();
   session.close();
