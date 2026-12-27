@@ -471,6 +471,36 @@ export async function libraryComponentArchiveCase(equal, ids, send) {
     }
   };
   const v1 = await publish();
+  const insertGraph = new SceneGraph(ids(4242));
+  const insertSession = bindDocument("insert local library", insertGraph);
+  const insertView = insertSession.attach("writer");
+  try {
+    const insert = { type: "libraryInsert", libraryId, revision: v1, assetKey: primary, x: 22, y: 31 };
+    equal(insertView.apply(insertView.request({ ...insert, assetKey: "missing" })).reason, "unknown-library-asset");
+    equal(insertView.snapshot().revision, 0);
+    const { created } = send(insertView, insert);
+    const read = (graph, id) => {
+      const node = graph.getNode(id);
+      return [node.type, node.x, node.y, graph.getNode(node.componentId).librarySource.identity];
+    };
+    const expected = ["INSTANCE", 22, 31, { libraryId, assetKey: primary, revisionId: v1.manifest.revisionId }];
+    equal(read(insertGraph, created), expected);
+    equal(insertView.snapshot().selection, [created]);
+    send(insertView, undo);
+    equal([insertGraph.getNode(created), insertGraph.enabledLibraries.size], [undefined, 0]);
+    send(insertView, redo);
+    equal(read(insertGraph, created), expected);
+    const rebuiltGraph = new SceneGraph(ids(4244));
+    const rebuilt = replay("replayed library insert", insertSession.log(), undefined, rebuiltGraph);
+    try {
+      const [id] = rebuilt.views.get("writer").snapshot().selection;
+      equal(read(rebuiltGraph, id), expected);
+    } finally {
+      rebuilt.session.close();
+    }
+  } finally {
+    insertSession.close();
+  }
   const consumer = new SceneGraph(ids(4243));
   const [page] = consumer.getPages();
   const a = materializeLibraryAsset(consumer, v1, primary).componentId;
