@@ -22,5 +22,6 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     for folder in ("engine", "tools/rooms"):
         shutil.copytree(ROOT / folder, work / folder)
     (work / "node_modules").symlink_to(dependencies.resolve(), target_is_directory=True)
-    result = subprocess.run([bun, "tools/rooms/suite.mjs", *args], cwd=work)
-sys.exit(result.returncode)
+    codes = [subprocess.run([bun, f"tools/rooms/{suite}", *args], cwd=work).returncode
+             for suite in ("suite.mjs", "yjs-suite.mjs")]
+sys.exit(max(codes, key=abs))
