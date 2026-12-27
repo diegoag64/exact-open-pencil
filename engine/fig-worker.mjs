@@ -15,6 +15,7 @@ const consents = new Map();
 const transports = new Set();
 const automationHosts = new Map();
 let automationTab, automationClosed = false;
+let exportAbort;
 
 function requestConsent({ clientName, origin, target, access }, { signal }) {
   if (signal.aborted || automationClosed) return { approved: false };
@@ -98,6 +99,16 @@ self.onmessage = ({ data, ports }) => {
     for (const request of waiting) request.onlineFonts = false;
     self.dispatchEvent(new Event("stoponlinefonts"));
     return;
+  }
+  if (data.cancelExport) {
+    // Ahead of the queue, like the opt-out above, so that it reaches the export in progress.
+    exportAbort?.abort();
+    return;
+  }
+  if (data.op === "export") {
+    exportAbort = new AbortController();
+    data.signal = exportAbort.signal;
+    if (data.cancelled) exportAbort.abort();
   }
   waiting.add(data);
   queue = queue.then(

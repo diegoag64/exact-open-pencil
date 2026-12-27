@@ -490,32 +490,36 @@ function propertyExposureOwner(graph, node, field) {
   if (propertyFields.has(field) && context?.fields.includes(field)) return context.owner;
 }
 
-export function projectVisibilityProperties(graph, page, node, projected) {
+export function projectPropertyControls(graph, page, node, projected) {
   if (!node) return;
   const { id, type } = node;
   const instance = type === "INSTANCE";
   const definition = type === "COMPONENT" || type === "COMPONENT_SET";
   const kind = instance ? "instancePropertySet" : "componentPropertyDefault";
   const assignments = projected.componentPropertyAssignments;
-  const properties = (projected.componentPropertyDefinitions ?? []).filter(def => def.type === "BOOLEAN")
-    .map(({ id: propertyId, name, defaultValue }) => {
+  const properties = (projected.componentPropertyDefinitions ?? []).filter(def => propertyTypes.has(def.type))
+    .map(({ id: propertyId, name, defaultValue, type }) => {
       const assignment = assignments?.[propertyId];
-      const checked = (assignment ?? defaultValue) === "true";
-      return { id: propertyId, name, checked, overridden: assignment !== undefined,
-        disabled: !!propertyError(graph, page, { kind, id, propertyId, value: String(!checked) }) };
+      const value = assignment ?? defaultValue;
+      const candidate = type === "BOOLEAN" ? String(value !== "true") : value;
+      return { id: propertyId, name, type, value, overridden: assignment !== undefined,
+        disabled: !!propertyError(graph, page, { kind, id, propertyId, value: candidate }) };
     });
   const sources = (definition ? componentBindingNodes(graph, id) : [node]).flatMap(source => {
-    if (source.componentPropertyReferences.some(ref => ref.field === "VISIBLE")) return [];
-    const owner = propertyExposureOwner(graph, source, "VISIBLE");
+    const context = componentAuthoringContext(graph, source.id);
+    const owner = context?.owner;
     if (!owner || (definition && owner.id !== id) || propertyTargetError(graph, page, source) ||
         !getNodeEditCapability(graph, owner.id).editable) return [];
+    const fields = context.fields.filter(field => propertyFields.has(field) &&
+      !source.componentPropertyReferences.some(ref => ref.field === field));
+    if (!fields.length) return [];
     const path = [];
     graph.closest(source.id, layer => {
       if (layer.id === owner.id) return true;
       path.unshift(layer.name);
       return false;
     });
-    return [{ id: source.id, name: path.join(" / ") }];
+    return [{ id: source.id, name: path.join(" / "), fields }];
   });
   if (properties.length || sources.length) return { id, kind, properties, sources };
 }
