@@ -1589,6 +1589,37 @@ test("paint.shader.multi-fill", () => {
   }
 });
 
+test("paint.shader.stroke-weight", () => {
+  const graph = new SceneGraph();
+  const stroke = { type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 },
+    opacity: 1, visible: true, weight: 3, align: "CENTER" };
+  const { id } = graph.createNode("RECTANGLE", graph.getPages()[0].id, { strokes: [stroke] });
+  const doc = bindDocument("shader-stroke", graph);
+  try {
+    const view = doc.attach("canvas");
+    const read = () => graph.getNode(id);
+    const before = read().strokes;
+    const fills = read().fills;
+    const preset = { components: [{ type: "Aurora" }] };
+    const intent = { kind: "setShaderPaint", id, list: "strokes", index: 0, preset };
+    const initial = view.snapshot();
+    reject(view, { ...intent, index: 1 }, "invalid");
+    equal(view.snapshot(), initial);
+    equal(read().strokes, before);
+    const step = send(view, intent);
+    const [paint] = read().strokes;
+    equal([step.revision, step.undo, paint.type, paint.weight, paint.align, shaderOfPaint(read(), paint)?.preset],
+      [1, "Set shader", "IMAGE", 3, "CENTER", preset]);
+    equal(read().fills, fills);
+    const restored = send(view, undo);
+    equal([read().strokes, shaderOfPaint(read(), paint), restored.revision, restored.dirty, restored.undo],
+      [before, null, 2, false, initial.undo]);
+    reject(view, undo, "empty-history");
+  } finally {
+    doc.close();
+  }
+});
+
 test("paint.shader.effect-undo", () => {
   const graph = new SceneGraph();
   const shadow = { type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 1 },
@@ -3508,6 +3539,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 99) throw Error(`incomplete session suite: ${passed.length} of 99`);
+if (passed.length !== 100) throw Error(`incomplete session suite: ${passed.length} of 100`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

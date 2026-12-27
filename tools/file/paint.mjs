@@ -65,6 +65,15 @@ for (const [x, width, height, r, b] of [[80, 120, 80, 1, 0], [224, 96, 64, 0, 1]
 }
 await Bun.write(path + "-multi-fill.fig", (await figFormat.writeDocument(multiFill)).data);
 
+const strokeWeight = new SceneGraph();
+strokeWeight.createNode("RECTANGLE", strokeWeight.getPages()[0].id, {
+  name: "Stroke card", x: 80, y: 80, width: 120, height: 80,
+  fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }],
+  strokes: [{ type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 },
+    opacity: 1, visible: true, weight: 3, align: "CENTER" }],
+});
+await Bun.write(path + "-stroke-weight.fig", (await figFormat.writeDocument(strokeWeight)).data);
+
 // Sample the red layer, overlap, selected right edge and blue layer.
 // Stay clear of selection handles and text.
 const points = [[60, 60], [100, 75], [120, 75], [140, 75], [121, 75], [118, 75], [90, 108]];

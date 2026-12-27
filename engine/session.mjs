@@ -748,12 +748,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "setShaderPaint": {
         const targets = shaderPaintTargets(intent);
         const { list, index, preset } = intent;
-        if (!targets.length || list !== "fills" || !Number.isInteger(index) || index < 0 || !drawableFill(preset))
+        if (!targets.length || (list !== "fills" && list !== "strokes") ||
+            !Number.isInteger(index) || index < 0 || !drawableFill(preset))
           return "invalid";
         for (const target of targets) {
           const node = shaderLayer(page, target);
           if (!node) return "unknown-layer";
-          if (!node.fills[index]) return "invalid";
+          if (!node[list][index]) return "invalid";
         }
         return null;
       }
