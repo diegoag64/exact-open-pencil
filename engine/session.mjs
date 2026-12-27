@@ -535,7 +535,7 @@ export function insertLine(editor, page, { name, x, y, width, rotation }, id) {
 }
 
 // Adopt the reader's graph directly so the writer retains its original archive.
-export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
+export function bindDocument(doc, graph, insertShape, initiallyDirty = false, canCreateShape = () => true) {
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
@@ -665,7 +665,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         }
         return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
-          (intent.shape !== "ELLIPSE" || (width <= 4096 && height <= 4096))
+          (intent.shape !== "ELLIPSE" || (width <= 4096 && height <= 4096)) && canCreateShape(intent)
           ? null
           : "invalid";
       case "select":

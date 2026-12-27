@@ -349,7 +349,8 @@ async function open({ name, data, recovered }) {
   graph.emitter.on("node:reparented", changeParent);
   graph.emitter.on("node:reordered", (id, parent, index, previous) => changeParent(id, previous, parent));
   await fonts();
-  session = bindDocument(crypto.randomUUID(), graph, insertShape, recovered || archive?.repaired);
+  session = bindDocument(crypto.randomUUID(), graph, insertShape, recovered || archive?.repaired,
+    ({ shape = "RECTANGLE", width, height }) => shape !== "RECTANGLE" || fitsRaster(width, height));
   view = session.attach("canvas");
 }
 

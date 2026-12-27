@@ -118,6 +118,12 @@ try {
   await byId("automation-allow-edit").click();
   const writer = success(await pending);
   assert.equal(writer.access, "edit");
+  const beforeOversized = success(await request("A", "call", writer.credential, "inspect"));
+  denied(await request("A", "call", writer.credential, "create", { ...shape, width: 8192, height: 4096 }),
+    "invalid");
+  assert.deepEqual(success(await request("A", "call", writer.credential, "inspect")), beforeOversized);
+  await checkRevision(0);
+  console.log("Oversized rectangle refused before commit; document revision unchanged");
   const created = success(await create("A", writer.credential));
   assert.equal(created.revision, 1);
   assert.ok(created.rows.some(row => row.id === created.created && row.name === shape.name));
