@@ -886,27 +886,30 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return false;
   }
 
-  function move(intent) {
+  function move(intent, introduced) {
     if (intent.kind === "batch") {
-      history.runBatch("Move layers", () => intent.items.forEach(move));
+      history.runBatch("Move layers", () => intent.items.forEach(item => move(item, introduced)));
       return;
     }
     const { id, x, y } = intent;
     const node = graph.getNode(id);
     if (x === node.x && y === node.y) return;
     const before = { x: node.x, y: node.y };
+    if (!introduced.has(id))
+      introduced.set(id, ["x", "y"].filter(key => !node.source.editedFields.includes(key)));
     editor.updateNode(id, { x, y });
     editor.commitMove(new Map([[id, before]]));
   }
 
   // A step's edited-field marks, kept across Undo for Redo: pinned position
   // steps record none, and saving an unmarked field keeps the opened value.
-  const redoMarks = new WeakMap();
+  const redoMarks = new WeakMap(), moveMarks = new WeakMap();
 
   function replayHistory(kind) {
     const undoing = kind === "undo";
     const step = undoing ? history.peekUndo() : history.peekRedo();
     const changes = undoing ? step?.changes.toReversed() : step?.changes;
+    const introduced = moveMarks.get(step);
     const shaders = new Map(), marks = new Map();
     // The pinned history merges plugin data by plugin and key, but shader
     // entries share both. Replay that field by image, leaving other keys to Core.
@@ -919,8 +922,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       for (const { id, fields } of change.change.updated) {
         const node = graph.getNode(id);
         if (!node) continue;
-        // Undoing a later position step leaves its x and y marked; keep this step's own.
-        if (undoing) marks.set(id, [...(marks.get(id) ?? []),
+        if (undoing && !introduced) marks.set(id, [...(marks.get(id) ?? []),
           ...node.source.editedFields.filter(key => fields && Object.hasOwn(fields.after, key))]);
         if (!fields?.before.pluginData || !fields.after.pluginData) continue;
         const aliases = shaderFrameAliases.get(id);
@@ -937,8 +939,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       }
     }
     history[kind]();
-    if (undoing && step) redoMarks.set(step, marks);
-    else for (const [id, fields] of redoMarks.get(step) ?? []) {
+    if (undoing && step) {
+      for (const [id, fields] of introduced ?? []) {
+        const node = graph.getNode(id);
+        if (node && fields.length)
+          node.source.editedFields = node.source.editedFields.filter(key => !fields.includes(key));
+      }
+      redoMarks.set(step, introduced ?? marks);
+    } else for (const [id, fields] of redoMarks.get(step) ?? []) {
       const node = graph.getNode(id);
       if (node) markSourceFieldsEdited(node, fields);
     }
@@ -1280,9 +1288,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       }
       case "move":
-      case "batch":
-        move(intent);
+      case "batch": {
+        const introduced = new Map();
+        move(intent, introduced);
+        if (cursor() !== before) moveMarks.set(history.peekUndo(), introduced);
         break;
+      }
       case "opacity": {
         // Close each tick synchronously. Only adjacent ticks in this gesture
         // may coalesce, so another writer or Undo can interrupt the picker.
