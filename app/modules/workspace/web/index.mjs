@@ -11331,7 +11331,7 @@ class Workspace {
         const value = spacingValue(draft, e);
         const { field } = draft.mark;
         this.cancelMove();
-        if (!draft.started && field === "paddingTop") spacingClick = draft;
+        if (!draft.started && (field === "paddingTop" || field === "paddingRight")) spacingClick = draft;
         if (!this.busy && currentSpacing(draft) && value !== draft.row[field])
           return this.apply({ kind: "layout", id: draft.row.id, field, value });
         return;
