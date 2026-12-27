@@ -4,13 +4,13 @@
 **Status:** Active
 **Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
 **Related:** LLP 0301, LLP 0205
-**Governs:** `engine/motion.mjs`, `tools/session/motion.mjs`
+**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `tools/session/motion.mjs`, `tools/session/presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0303/motion` | A fixed playback clock produces the same state, sampled frames and slide order across preview and presentation. (Step 3) | — | unmeasured |
+| `0303/motion` | A fixed playback clock produces the same state, sampled frames and slide order across preview and presentation. (Step 4) | — | unmeasured |
 
 ## Implementation
 
@@ -18,9 +18,15 @@
 2. Implement DECK creation and editing, grid, filmstrip, reorder, skipped slides, size, notes, presentation, speaker window and keyboard routes. Persist authored tracks and slide settings independently of current playback.
 
 ## Progress
-Step 1 is partly done. A session view's `sampleMotion(frameId, time)` reads a top-level frame on its page at a fixed time, using Core's track evaluation and motion layout. It returns the time, the duration and each animated or moved layer. As with Core's timeline playhead, time is held to the timeline and never loops; the presentation player loops its own elapsed clock. The call changes no document, history or id state. It refuses a frame whose animated layout would estimate auto-resizing text without a text measurer. No workspace host calls it yet.
+Step 1 added the read-only session seek, `sampleMotion(frameId, time)`. It samples a top-level frame using Core's track evaluator and motion layout, clamps the clock without looping, and refuses layout-dependent text samples without a measurer.
 
-Next open step: draw a sample in the web workspace behind a host message and a scrub control, with a text measurer, leaving saved layers unchanged. Playback (autoplay and loop), easing variations, presets and trim coverage, interactive states, overlays, transitions, builds and Lottie remain open.
+Step 2 added a scrub control for a selected top-level frame with motion. The FIG worker samples with the renderer's text measurer and draws transient pixels instead of changing document layers. The Chromium probe checks three clocks and compares saved layers before and after.
+
+Step 3 adds fixed-clock playback to the same web preview, using the frame's autoplay and loop settings without writing document state. Play and Pause share the scrub playhead, and scrubbing stops playback.
+
+Step 4 projects visible, unskipped top-level frames and slides in document order. A read-only presentation controller navigates and seeks that order at a fixed clock. Attached views list slides and sample the chosen slide through the existing motion seek. The standalone Node probe passed with expected failures in both negative controls; the Bun session and SDK browser checks could not start on the verification VM.
+
+Next open step: provision the pinned SDK, Bun, OpenPencil and Playwright on macOS to finish the Step 3 browser proof and run the Step 4 session cases. Then connect presentation navigation to a host and verify fixed-clock pixels and slide order there. Easing variations, presets and trim coverage, interactive states, overlays, transitions, builds, Lottie and authored DECK remain open.
 
 ## Verification
 
@@ -28,3 +34,6 @@ Next open step: draw a sample in the web workspace behind a host message and a s
 
 ## Proof
 - [Step 1: fixed-clock timeline seek](../evidence/0303.md)
+- [Step 2: web workspace timeline scrub](../evidence/0303.md#step-2-web-workspace-timeline-scrub)
+- [Step 3: fixed-clock web playback](../evidence/0303.md#step-3-fixed-clock-web-playback)
+- [Step 4: fixed-clock slide order and navigation](../evidence/0303.md#step-4-fixed-clock-slide-order-and-navigation)
