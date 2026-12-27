@@ -693,8 +693,29 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function snapshot(view) {
-    return { ...metadata(view), rows: rows(view.page),
+    const state = { ...metadata(view), rows: rows(view.page),
       typingRecorded: typing?.view === view.token ? history.peekUndo()?.coalesceKey === typing.key : undefined };
+    if (view.access === "edit" && view.selection.length && view.selection.every(id => {
+      const node = graph.getNode(id);
+      return vectorTarget(view.page, id) && getNodeEditCapability(graph, node.id).editable;
+    })) {
+      const endpoints = vector.inspectStrokeEndpoints(view.selection);
+      if (endpoints?.kind === "pair") state.vectorEndpoints = {
+        ...endpoints, start: endpoints.start ?? "MIXED", end: endpoints.end ?? "MIXED",
+      };
+      else if (endpoints) state.vectorEndpoints = { ...endpoints, cap: endpoints.cap ?? "MIXED" };
+      const node = view.selection.length === 1 ? graph.getNode(view.selection[0]) : null;
+      if (node?.type === "VECTOR" && node.vectorNetwork?.vertices.length)
+        state.vectorVertices = node.vectorNetwork.vertices.map(({ cornerRadius }, index) => ({
+          index, cornerRadius: cornerRadius ?? 0,
+        }));
+    }
+    return state;
+  }
+
+  function vectorTarget(page, id) {
+    const node = graph.getNode(id);
+    return node?.parentId === page && !node.locked && !node.internalOnly && !node.isMask;
   }
 
   function guideOwner(page, id) {
@@ -717,7 +738,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!booleanLabels.has(operation)) return "invalid";
         break;
       case "setStrokeEndpoint":
-        if ((end !== "start" && end !== "end") || !endpointCaps.has(cap)) return "invalid";
+        if (!["start", "end", "all"].includes(end) || !endpointCaps.has(cap)) return "invalid";
         break;
       case "flatten":
       case "swapStrokeEndpoints":
@@ -733,10 +754,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
         !Array.from(ids).every(key)) return "invalid";
-    return ids.every(id => {
-      const node = graph.getNode(id);
-      return node?.parentId === page && !node.locked && !node.internalOnly && !node.isMask;
-    }) ? null : "unknown-layer";
+    return ids.every(id => vectorTarget(page, id)) ? null : "unknown-layer";
   }
 
   // Validate the whole batch before touching history. Batches group absolute
@@ -1098,7 +1116,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       }
       case "setStrokeEndpoint":
-        result = vector.setStrokeEndpoint(ids, end, cap);
+        result = end === "all" ? vector.setAllStrokeEndpoints(ids, cap) : vector.setStrokeEndpoint(ids, end, cap);
         break;
       case "swapStrokeEndpoints":
         result = vector.swapStrokeEndpoints(ids);
