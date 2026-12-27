@@ -7,6 +7,7 @@ import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/la
 import { withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
+import { axisSizing } from "@open-pencil/scene-graph/layout";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
@@ -485,6 +486,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!row.nested && frameTypes.has(n.type) &&
         (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL" || n.layoutMode === "GRID")) {
       row.layoutMode = n.layoutMode;
+      row.widthSizing = axisSizing(graph, n, "HORIZONTAL");
+      row.heightSizing = axisSizing(graph, n, "VERTICAL");
       row.paddingTop = n.paddingTop;
       row.paddingRight = n.paddingRight;
       row.paddingBottom = n.paddingBottom;

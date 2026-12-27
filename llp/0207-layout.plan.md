@@ -33,12 +33,16 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 10. Wire the flex alignment grid and Auto gap in the web workspace inspector to the existing two-axis layout intent. Map the grid to the horizontal or vertical flow and offer Auto only without wrapping. Compare the fixed frame and child pixel boxes with Core through alignment edits, Undo and Redo.
 
-**Next:** Wire the web inspector width and height Hug/Fixed controls to the existing sizing intents. Still open in Step 2: nested layers (including Fill sizing), wrap and counter-axis gap, grid tracks, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts.
+11. Wire width and height Hug/Fixed controls in the web workspace inspector for a single top-level auto-layout frame, component, component set or instance. Use the existing sizing intents. Compare frame and child pixel boxes with Core through both axis changes, Undo and Redo.
+
+**Next:** Wire the grid row and column gap controls in the web workspace inspector to the existing grid gap intents. Verify against a grid-capable input: the pinned FIG reader and writer do not preserve grid layout. Still open in Step 2: nested layers (including Fill sizing), wrap and counter-axis gap, grid tracks, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 11 evidence](../evidence/0207.md#step-11-workspace-width-and-height-sizing) covers the web workspace sizing controls, repaint and history.
 
 [Step 1 evidence](../evidence/0207.md) records the pinned checks, failing baseline, negative controls and visual. [Step 2 transaction evidence](../evidence/0207.md#step-2-layout-transaction-and-undo) covers the session intent and undo. [Alignment and sizing evidence](../evidence/0207.md#alignment-and-sizing-transactions) adds direct Core comparisons for flex and grid and checks for stable reflow after undo and redo. [Step 4 evidence](../evidence/0207.md#step-4-fig-worker-routing) covers the worker boundary. [Step 5 evidence](../evidence/0207.md#step-5-workspace-flex-gap) covers the web workspace gap control, repaint and history. [Step 6 evidence](../evidence/0207.md#step-6-workspace-fig-save-and-reopen) covers the downloaded copy and the fresh reopen. [Step 7 evidence](../evidence/0207.md#step-7-workspace-top-padding) covers the web workspace top padding control, repaint and history. [Step 8 evidence](../evidence/0207.md#step-8-workspace-right-bottom-and-left-padding) covers the other individual padding controls and their reflow and history. [Step 9 evidence](../evidence/0207.md#step-9-workspace-paired-padding) covers paired padding, the individual toggle and history. [Step 10 evidence](../evidence/0207.md#step-10-workspace-flex-alignment) covers flex alignment, Auto gap, repaint and history. The full Step 3 property remains unmeasured.

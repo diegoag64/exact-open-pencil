@@ -12,6 +12,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "suppress-padding-paint": { type: "boolean" }, "padding-sides": { type: "boolean" },
     "padding-pairs": { type: "boolean" }, alignment: { type: "boolean" },
     "suppress-alignment-paint": { type: "boolean" },
+    sizing: { type: "boolean" }, "suppress-sizing-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
@@ -106,17 +107,18 @@ try {
       orangeTop: orangeTop === height ? null : orangeTop,
     };
   });
-  const siblingPoint = () => canvas.evaluate(canvas => {
+  const colorPoint = color => canvas.evaluate((canvas, [r, g, b]) => {
     const { width, height, clientWidth, clientHeight } = canvas;
     const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
     for (let y = 2; y < height - 2; y++) {
       for (let x = 2; x < width - 2; x++) {
         const i = 4 * (y * width + x);
-        if (data[i] === 0 && data[i + 1] === 255 && data[i + 2] === 0 && data[i + 3] === 255)
+        if (data[i] === r && data[i + 1] === g && data[i + 2] === b && data[i + 3] === 255)
           return { x: (x + 2) * clientWidth / width, y: (y + 2) * clientHeight / height };
       }
     }
-  });
+  }, color);
+  const siblingPoint = () => colorPoint([0, 255, 0]);
   const intents = () => page.evaluate(() => window.workspaceIntents.filter(intent =>
     ["layout", "undo", "redo"].includes(intent.kind)));
   async function checkPixels(stage, revision, boxes) {
@@ -155,9 +157,116 @@ try {
     }
     console.log(stage + ": revision " + revision + ", frame " + boxes[0].width + " × " + boxes[0].height +
       ", blue left offset " + (boxes[1].x - boxes[0].x) +
-      (values["padding-pairs"] || values.alignment ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
+      (values["padding-pairs"] || values.alignment || values.sizing ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
-  if (values.alignment) {
+  if (values.sizing) {
+    const width = page.getByRole("combobox", { name: "Width", exact: true });
+    const height = page.getByRole("combobox", { name: "Height", exact: true });
+    const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
+    const hidden = async () => {
+      await expect(width).toBeHidden();
+      await expect(height).toBeHidden();
+    };
+    const modes = async (w, h) => {
+      await expect(width).toHaveValue(w);
+      await expect(height).toHaveValue(h);
+    };
+    await hidden();
+    await column.click();
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    await idle(0);
+    assert.equal(await width.count(), 1, "Selected auto-layout frame has no inspector Width sizing control");
+    assert.equal(await height.count(), 1, "Selected auto-layout frame has no inspector Height sizing control");
+    const sibling = layer("Sibling");
+    const point = await siblingPoint();
+    assert.ok(point, "Missing green sibling on the canvas");
+    await canvas.click({ position: point, modifiers: ["Shift"] });
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    await expect(sibling).toHaveAttribute("aria-pressed", "true");
+    await hidden();
+    for (const name of ["Sibling", "Plain frame"]) {
+      const item = layer(name);
+      await item.click();
+      await expect(item).toHaveAttribute("aria-pressed", "true");
+      await hidden();
+    }
+    await column.click();
+    await modes("FIXED", "FIXED");
+    const childPoint = await colorPoint([0, 128, 255]);
+    assert.ok(childPoint, "Missing blue child on the canvas");
+    await canvas.click({ position: childPoint });
+    await expect(board).toHaveAttribute("data-selection", expected[0][1].id);
+    await hidden();
+    await layer("Row").click();
+    await modes("HUG", "FIXED");
+    await column.click();
+    await modes("FIXED", "FIXED");
+    await checkPixels("Open", 0, expected[0]);
+    await width.selectOption("FIXED");
+    await height.selectOption("FIXED");
+    assert.deepEqual(await intents(), []);
+    if (values["suppress-sizing-paint"]) await canvas.evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => {};
+    });
+    const changes = [
+      [width, "widthSizing", "HUG", "HUG", "FIXED"],
+      [height, "heightSizing", "HUG", "HUG", "HUG"],
+      [width, "widthSizing", "FIXED", "FIXED", "HUG"],
+      [height, "heightSizing", "FIXED", "FIXED", "FIXED"],
+    ];
+    const history = [];
+    const checkSizing = async (stage, revision, editCount) => {
+      await idle(revision);
+      const edit = changes[editCount - 1];
+      await modes(edit?.[3] ?? "FIXED", edit?.[4] ?? "FIXED");
+      await expect(board).toHaveAttribute("data-dirty", String(editCount > 0));
+      await checkPixels(stage, revision, expected[revision]);
+      assert.deepEqual(await intents(), history);
+    };
+    for (const [i, [control, field, value]] of changes.entries()) {
+      if (i === 0) {
+        await height.focus();
+        await page.keyboard.press("Shift+Tab");
+        await expect(width).toBeFocused();
+        await page.keyboard.press("h");
+      } else await control.selectOption(value);
+      history.push({ kind: "layout", id: expected[0][0].id, field, value });
+      await checkSizing("Sizing edit " + (i + 1), i + 1, i + 1);
+      if (i === 0) {
+        await expect(width).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(height).toBeFocused();
+      }
+      if (i === 1 && visual) await page.screenshot({ path: visual });
+    }
+    const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
+    for (let i = 0; i < changes.length; i++) {
+      await undo.click();
+      history.push({ kind: "undo" });
+      await checkSizing("Undo sizing " + (i + 1), i + 5, 3 - i);
+    }
+    await expect(undo).toBeDisabled();
+    for (let i = 0; i < changes.length; i++) {
+      await redo.click();
+      history.push({ kind: "redo" });
+      await checkSizing("Redo sizing " + (i + 1), i + 9, i + 1);
+    }
+    await expect(redo).toBeDisabled();
+    const relativeFrame = layer("Relative frame");
+    await relativeFrame.click();
+    await modes("RELATIVE", "FIXED");
+    await expect(width.locator('option[value="RELATIVE"]')).toBeDisabled();
+    await width.selectOption("FIXED");
+    await idle(13);
+    await modes("FIXED", "FIXED");
+    history.push({ kind: "layout", id: await relativeFrame.getAttribute("data-layer"), field: "widthSizing", value: "FIXED" });
+    await undo.click();
+    await idle(14);
+    await modes("RELATIVE", "FIXED");
+    assert.deepEqual(await intents(), [...history, { kind: "undo" }]);
+    assert.deepEqual(errors, []);
+    console.log("Passed workspace Hug/Fixed sizing, canvas repaint and one-step history · Chromium " + browser.version());
+  } else if (values.alignment) {
     const group = page.getByRole("group", { name: "Alignment", exact: true });
     const cell = (vertical, horizontal) =>
       group.getByRole("button", { name: vertical + ", " + horizontal, exact: true });
