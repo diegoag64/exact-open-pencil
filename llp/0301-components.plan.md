@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
+**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-library.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
 **Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/fixtures/slots.fig`
 **Related:** LLP 0300, LLP 0209
 
@@ -35,4 +35,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 4 evidence](../evidence/0301.md#step-4-selective-local-library-updates) shows that one session edit updates a selected asset from a local FIG publication, preserves nested overrides and unselected assets and resources, and retains protected source identity through FIG reopen. The session disconnects without deleting held copies and refuses stale or disconnected updates without advancing the document revision.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next: expose local FIG library discovery, preview, selective acceptance and disconnect in the workspace.
+[Step 5 evidence](../evidence/0301.md#step-5-workspace-local-fig-library-discovery-preview-selective-update-and-disconnect) shows that the FIG worker projects linked local libraries, inspects local published `.fig` files to produce change summaries and synced before/after PNG previews, applies selective asset updates and library disconnect with undo/redo and FIG reopen persistence, and wires the Libraries inspector panel in the web workspace.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: exercise the web workspace Libraries panel and `exact check` on a host with the Exact SDK installed, add local `.fig` library publishing and asset browsing/insertion from the workspace, and verify native workspace parity.
