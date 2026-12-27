@@ -41,12 +41,20 @@ export const listTools = () => structuredClone(tools);
 const byName = new Map(tools.map(entry => [entry.name, entry]));
 
 const key = value => typeof value === "string" && value.length > 0;
+const validClientName = value =>
+  typeof value === "string" && value.trim().length > 0 && [...value].length <= 128 && !/[\x00-\x1f\x7f]/.test(value);
 const record = value => value !== null && typeof value === "object" &&
   [Object.prototype, null].includes(Object.getPrototypeOf(value));
 const ok = result => ({ ok: true, result });
 const refuse = code => ({ ok: false, error: { code } });
 const invalid = () => refuse("invalid_usage");
 const sameTab = (a, b) => (a ?? null) === (b ?? null);
+
+function mintCredential() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
 
 function valid(schema, value) {
   switch (schema.type) {
@@ -88,16 +96,18 @@ function intentFor(name, input) {
 
 // validateCredential resolves to a pre-registered client ID. Only the trusted
 // owner can bind a client to a session and grant its attachment access.
-export function createAutomationHost({ allowedOrigins = [], validateCredential, allowEval = false, evaluateIsolated } = {}) {
+export function createAutomationHost({ allowedOrigins = [], validateCredential, requestConsent, allowEval = false, evaluateIsolated } = {}) {
   const origins = new Set(allowedOrigins);
   const sessions = new Map();
   const clients = new Map();
+  const grants = new Map();
   let registration = 0;
 
-  function registerSession(session) {
+  function registerSession(session, { offer = true } = {}) {
     const { doc, incarnation, reason } = session.ready();
-    if (reason || !key(doc) || !key(incarnation) || sessions.has(doc)) throw new Error("invalid automation session");
-    const entry = { session, incarnation, clients: new Set() };
+    if (reason || !key(doc) || !key(incarnation) || typeof offer !== "boolean" || sessions.has(doc))
+      throw new Error("invalid automation session");
+    const entry = { session, incarnation, offer, clients: new Set() };
     sessions.set(doc, entry);
     return () => {
       if (sessions.get(doc) !== entry) return;
@@ -106,42 +116,148 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
     };
   }
 
-  function registerClient(id, target, access) {
+  function bindClient(id, target, access, { origin = null, credential = null } = {}) {
     if (!key(id) || clients.has(id) || !validTarget(target) || !Object.hasOwn(accessRank, access))
       throw new Error("invalid automation client");
     const { docId, incarnation, tabId = null } = target;
     const entry = sessions.get(docId);
     if (entry?.incarnation !== incarnation) throw new Error("unknown automation session");
     const view = entry.session.attach("automation:" + crypto.randomUUID(), access);
-    const client = { view, docId, incarnation, tabId, access, registered: ++registration, revoke() {
+    const client = { view, docId, incarnation, tabId, access, origin, registered: ++registration, revoke() {
       if (clients.get(id) !== client) return;
       clients.delete(id);
+      if (credential !== null) grants.delete(credential);
       entry.clients.delete(id);
       view.detach();
     } };
     clients.set(id, client);
+    if (credential !== null) grants.set(credential, id);
     entry.clients.add(id);
     return client.revoke;
   }
 
-  async function authorize(adapter, context, { docId, incarnation, tabId }) {
-    const { origin, credential, tabId: contextTab } = context;
+  function registerClient(id, target, access) {
+    return bindClient(id, target, access);
+  }
+
+  function listSessions() {
+    const offered = [];
+    for (const [docId, entry] of sessions) {
+      if (!entry.offer) continue;
+      const ready = entry.session.ready();
+      if (ready.reason || ready.incarnation !== entry.incarnation) continue;
+      offered.push({ docId, incarnation: entry.incarnation });
+    }
+    offered.sort((a, b) => a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0);
+    return offered;
+  }
+
+  function discover(adapter, context = {}) {
+    if (!adapters.includes(adapter)) return invalid();
+    const origin = context?.origin;
+    if (originRequired.has(adapter) && (!key(origin) || !origins.has(origin))) return refuse("wrong_origin");
+    return ok({ sessions: listSessions() });
+  }
+
+  async function resolveClient(adapter, context) {
+    const { origin, credential } = context ?? {};
     if (originRequired.has(adapter) && (!key(origin) || !origins.has(origin))) return refuse("wrong_origin");
     if (adapter === "mcp-http" && !key(credential)) return refuse("invalid_credential");
-    if (adapter === "browser-bridge" && (!key(contextTab) || !key(tabId))) return refuse("wrong_session");
-    if (!sameTab(contextTab, tabId)) return refuse("wrong_session");
     const started = registration;
-    let id;
-    try {
-      id = await validateCredential?.(credential, { adapter, origin });
-    } catch {
-      return refuse("invalid_credential");
+    let id = key(credential) ? grants.get(credential) : undefined;
+    if (id === undefined) {
+      try {
+        id = await validateCredential?.(credential, { adapter, origin });
+      } catch {
+        return refuse("invalid_credential");
+      }
     }
     const client = clients.get(id);
     if (!client || client.registered > started) return refuse("invalid_credential");
+    if (client.origin !== null && client.origin !== origin) return refuse("wrong_origin");
+    return ok({ client, active: () => clients.get(id) === client });
+  }
+
+  async function resolveTarget(adapter, context = {}) {
+    if (!adapters.includes(adapter)) return invalid();
+    const resolved = await resolveClient(adapter, context);
+    if (!resolved.ok) return resolved;
+    const { client } = resolved.result;
+    const contextTab = context?.tabId;
+    if (adapter === "browser-bridge" && (!key(contextTab) || !sameTab(contextTab, client.tabId)))
+      return refuse("wrong_session");
+    if (!sameTab(contextTab, client.tabId)) return refuse("wrong_session");
+    return ok({ docId: client.docId, incarnation: client.incarnation,
+      ...(client.tabId !== null && { tabId: client.tabId }) });
+  }
+
+  async function requestGrant(adapter, context = {}, request, { boundTarget = null } = {}) {
+    if (!adapters.includes(adapter)) return invalid();
+    const { origin, tabId: contextTab } = context ?? {};
+    if (originRequired.has(adapter) && (!key(origin) || !origins.has(origin))) return refuse("wrong_origin");
+    let copy;
+    try {
+      copy = structuredClone(request);
+    } catch {
+      return invalid();
+    }
+    if (!record(copy) || !Object.keys(copy).every(name => ["clientName", "target", "access"].includes(name)) ||
+        !validClientName(copy.clientName) || !validTarget(copy.target) || !Object.hasOwn(accessRank, copy.access))
+      return invalid();
+    const { clientName, access } = copy;
+    const target = { docId: copy.target.docId, incarnation: copy.target.incarnation,
+      ...(copy.target.tabId != null && { tabId: copy.target.tabId }) };
+    if (adapter === "browser-bridge" && (!key(contextTab) || !key(target.tabId))) return refuse("wrong_session");
+    if (!sameTab(contextTab, target.tabId)) return refuse("wrong_session");
+    if (boundTarget && (target.docId !== boundTarget.docId || target.incarnation !== boundTarget.incarnation ||
+        !sameTab(target.tabId, boundTarget.tabId)))
+      return refuse("wrong_session");
+    const entry = sessions.get(target.docId);
+    if (!entry?.offer || entry.incarnation !== target.incarnation || entry.session.ready().reason)
+      return refuse("wrong_session");
+    if (typeof requestConsent !== "function") return refuse("consent_denied");
+    let decision;
+    try {
+      decision = await requestConsent(structuredClone({
+        adapter, origin: origin ?? null, clientName, target, access,
+      }));
+    } catch {
+      return refuse("consent_denied");
+    }
+    let grantedAccess;
+    if (decision === true) grantedAccess = access;
+    else if (record(decision) && decision.approved === true) grantedAccess = decision.access ?? access;
+    else return refuse("consent_denied");
+    if (!Object.hasOwn(accessRank, grantedAccess) || accessRank[grantedAccess] > accessRank[access])
+      return refuse("consent_denied");
+    if (sessions.get(target.docId) !== entry || entry.incarnation !== target.incarnation || entry.session.ready().reason)
+      return refuse("wrong_session");
+    const credential = mintCredential();
+    const clientId = "grant:" + crypto.randomUUID();
+    try {
+      bindClient(clientId, target, grantedAccess, {
+        origin: originRequired.has(adapter) ? origin : null,
+        credential,
+      });
+    } catch {
+      return refuse("automation_error");
+    }
+    return ok({ credential, target, access: grantedAccess });
+  }
+
+  async function authorize(adapter, context, { docId, incarnation, tabId }) {
+    const contextTab = context?.tabId;
+    const origin = context?.origin;
+    if (originRequired.has(adapter) && (!key(origin) || !origins.has(origin))) return refuse("wrong_origin");
+    if (adapter === "mcp-http" && !key(context?.credential)) return refuse("invalid_credential");
+    if (adapter === "browser-bridge" && (!key(contextTab) || !key(tabId))) return refuse("wrong_session");
+    if (!sameTab(contextTab, tabId)) return refuse("wrong_session");
+    const resolved = await resolveClient(adapter, context);
+    if (!resolved.ok) return resolved;
+    const { client, active } = resolved.result;
     if (client.docId !== docId || client.incarnation !== incarnation || !sameTab(client.tabId, tabId))
       return refuse("wrong_session");
-    return ok({ client, active: () => clients.get(id) === client });
+    return ok({ client, active });
   }
 
   async function route(adapter, context, target, name, input, discovery = false) {
@@ -183,7 +299,7 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
     }
   }
 
-  return { registerSession, registerClient, route };
+  return { registerSession, registerClient, listSessions, discover, requestGrant, resolveTarget, route };
 }
 
 function adapter(host, type, context) {
