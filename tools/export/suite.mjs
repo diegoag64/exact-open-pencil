@@ -83,6 +83,20 @@ assert.deepEqual(normalizeExportSetting({ format: "svg", scale: 2, quality: 75, 
   useAbsoluteBounds: true, svgOutlineText: false, svgIdAttribute: true }),
 { format: "svg", colorSpace: "display-p3", useAbsoluteBounds: true, svgOutlineText: false, svgIdAttribute: true });
 const pageProjection = projectExportSettings(graph, first.id);
+const releaseSpec = graph.createNode("SPEC", first.id, { name: "Release spec" });
+const mixedSpecTarget = { scope: "selection", nodeIds: [releaseSpec.id, card.id] };
+for (const format of ["md", "design-md", "spec"]) {
+  const settings = [{ format, scale: 1 }];
+  graph.updateNode(releaseSpec.id, { exportSettings: settings });
+  const single = projectExportSettings(graph, first.id, [releaseSpec.id]);
+  assert.equal(single.exportable, true, format);
+  const mixed = projectExportSettings(graph, first.id, mixedSpecTarget.nodeIds);
+  assert.equal(mixed.exportable, false, format);
+  assert.equal(mixed.formats.includes(format), false, format);
+  assert.deepEqual(mixed.settings, single.settings);
+  await assert.rejects(exportAssets(graph, mixedSpecTarget, settings), /No supported export setting/);
+}
+graph.deleteNode(releaseSpec.id);
 assert.deepEqual(pageProjection.target, pageTarget);
 assert.deepEqual(pageProjection.settings, []);
 for (const format of ["fig", "jsx", "md"]) assert(!pageProjection.formats.includes(format));

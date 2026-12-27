@@ -18,6 +18,7 @@ import {
   textPropertyArchiveCase, visibilityArchiveCase,
 } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
+import { specArchiveCase, specExchangeCase, specParityCase, specRefusalCase } from "./specs.mjs";
 import { motionArchiveCase, motionCases } from "./motion.mjs";
 
 const passed = [];
@@ -4318,7 +4319,13 @@ if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
 motionCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 141 : 133;
+await specParityCase(equal, ids, send);
+passed.push("spec placement and source rebuild match Core through undo, redo, and async replay");
+await specRefusalCase(equal, ids, send);
+passed.push("spec transactions refuse invalid requests and isolate competing document access");
+await specExchangeCase(equal, ids, send);
+passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
+const expected = typeof WorkerGlobalScope === "undefined" ? 145 : 136;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
@@ -4328,6 +4335,8 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("local library updates and protected provenance survive FIG reopen");
   await boardArchiveCase(equal, ids, send);
   passed.push("board JAM save and reopen preserves document kind, board nodes, and connector bindings");
+  await specArchiveCase(equal, ids, send);
+  passed.push("spec rebuild preserves imported FIG provenance and exports Markdown, DESIGN.md, and bundles");
   await motionArchiveCase(equal, ids);
   passed.push("motion samples survive FIG save and reopen");
   await visibilityArchiveCase(equal, ids, send);
