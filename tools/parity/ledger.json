@@ -380,8 +380,9 @@
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::sets a shader on several layers as one undo step, each with its own image",
       "owner": "0205",
       "expected": "sets a shader on several layers as one undo step, each with its own image",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0205.md#apply-a-shader-fill-to-several-layers-in-one-edit",
+      "target": "python3 tools/file.py --paint-multi-fill",
+      "result": "matched"
     },
     {
       "id": "paint.shader.stroke-weight",

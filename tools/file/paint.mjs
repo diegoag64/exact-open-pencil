@@ -56,6 +56,15 @@ const redrawCard = presetRedraw.createNode("FRAME", presetRedraw.getPages()[0].i
 presetRedraw.createNode("RECTANGLE", redrawCard.id, { width: 40, height: 40, fills: [] });
 await Bun.write(path + "-preset-redraw.fig", (await figFormat.writeDocument(presetRedraw)).data);
 
+const multiFill = new SceneGraph();
+for (const [x, width, height, r, b] of [[80, 120, 80, 1, 0], [224, 96, 64, 0, 1]]) {
+  multiFill.createNode("RECTANGLE", multiFill.getPages()[0].id, {
+    x, y: 80, width, height,
+    fills: [{ type: "SOLID", color: { r, g: 0, b, a: 1 }, opacity: 1, visible: true }],
+  });
+}
+await Bun.write(path + "-multi-fill.fig", (await figFormat.writeDocument(multiFill)).data);
+
 // Sample the red layer, overlap, selected right edge and blue layer.
 // Stay clear of selection handles and text.
 const points = [[60, 60], [100, 75], [120, 75], [140, 75], [121, 75], [118, 75], [90, 108]];

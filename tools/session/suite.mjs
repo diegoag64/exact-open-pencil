@@ -1543,6 +1543,52 @@ test("paint.shader.preset-image", () => shaderFillTest(({ view, read, intent, au
   check(aurora);
 }));
 
+test("paint.shader.multi-fill", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("multi-fill", graph);
+  try {
+    const view = doc.attach("canvas");
+    const left = send(view, create).created;
+    const right = send(view, { ...create, x: 120 }).created;
+    const targets = [left, right];
+    const read = () => targets.map(id => graph.getNode(id));
+    const before = read().map(node => node.fills);
+    const initial = view.snapshot();
+    const preset = { components: [{ type: "Aurora" }] };
+    const intent = { kind: "setShaderPaint", ids: targets, list: "fills", index: 0, preset };
+    const applied = send(view, intent);
+    const paints = read().map(node => node.fills[0]);
+    const images = paints.map(paint => paint.imageHash);
+    equal([applied.revision, applied.undo], [initial.revision + 1, "Set shader"]);
+    equal([images.every(Boolean), new Set(images).size], [true, 2]);
+    equal(read().map((node, i) => [paints[i].type, shaderOfPaint(node, paints[i])?.preset]),
+      [["IMAGE", preset], ["IMAGE", preset]]);
+    const restored = send(view, undo);
+    equal([restored.revision, restored.undo], [initial.revision + 2, initial.undo]);
+    equal(read().map(node => node.fills), before);
+    equal(read().map((node, i) => shaderOfPaint(node, paints[i])), [null, null]);
+    const undone = view.snapshot();
+    for (const [ids, reason] of [[[], "invalid"], [[left, left], "invalid"], [[left, "absent"], "unknown-layer"]]) {
+      reject(view, { ...intent, ids }, reason);
+      equal(view.snapshot(), undone);
+      equal(read().map(node => node.fills), before);
+    }
+    const log = doc.log();
+    const copyGraph = new SceneGraph(ids(77));
+    const copy = replay("multi-fill replay", log.slice(0, -1), undefined, copyGraph);
+    try {
+      const replayed = copyGraph.getChildren(copyGraph.getPages()[0].id);
+      equal(replayed.map(node => shaderOfPaint(node, node.fills[0])?.preset), [preset, preset]);
+      send(copy.views.get("canvas"), undo);
+      equal(copyGraph.getChildren(copyGraph.getPages()[0].id).map(node => node.fills), before);
+    } finally {
+      copy.session.close();
+    }
+  } finally {
+    doc.close();
+  }
+});
+
 test("paint.shader.effect-undo", () => {
   const graph = new SceneGraph();
   const shadow = { type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 1 },
@@ -3462,6 +3508,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 98) throw Error(`incomplete session suite: ${passed.length} of 98`);
+if (passed.length !== 99) throw Error(`incomplete session suite: ${passed.length} of 99`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

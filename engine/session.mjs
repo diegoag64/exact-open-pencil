@@ -153,6 +153,14 @@ const textEdits = new Set(["editText", "replaceText", "formatText"]);
 const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", ...collectionEdits, ...styleEdits]);
 const edits = new Set([...textEdits, ...variableEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
 
+export function shaderPaintTargets({ id, ids }) {
+  if (ids === undefined) return key(id) ? [id] : [];
+  if (id !== undefined || !Array.isArray(ids) || new Set(ids).size !== ids.length)
+    return [];
+  for (const target of ids) if (!key(target)) return [];
+  return ids;
+}
+
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
 }
@@ -566,6 +574,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   const cursor = () => history.peekUndo()?.id ?? floor;
   const rows = (page) => graph.getChildren(page).map(row);
   const live = (page, id) => graph.getNode(id)?.parentId === page;
+  function shaderLayer(page, id) {
+    const node = graph.getNode(id);
+    return node && id !== page && graph.pageOf(id) === page &&
+      !graph.closest(id, layer => layer.locked || layer.internalOnly || layer.isMask) ? node : null;
+  }
   // A frame child can be selected without becoming a top-level edit target.
   // Its parent still owns the raster and the document delta.
   function selectable(page, id) {
@@ -732,17 +745,22 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "opacity":
         if (!live(page, id)) return "unknown-layer";
         return finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid";
-      case "setShaderPaint":
+      case "setShaderPaint": {
+        const targets = shaderPaintTargets(intent);
+        const { list, index, preset } = intent;
+        if (!targets.length || list !== "fills" || !Number.isInteger(index) || index < 0 || !drawableFill(preset))
+          return "invalid";
+        for (const target of targets) {
+          const node = shaderLayer(page, target);
+          if (!node) return "unknown-layer";
+          if (!node.fills[index]) return "invalid";
+        }
+        return null;
+      }
       case "setShaderEffect":
       case "setShaderEffects": {
-        const node = graph.getNode(id);
-        if (!node || id === page || graph.pageOf(id) !== page ||
-            graph.closest(id, layer => layer.locked || layer.internalOnly || layer.isMask)) return "unknown-layer";
-        if (intent.kind === "setShaderPaint") {
-          const { list, index, preset } = intent;
-          return list === "fills" && Number.isInteger(index) && index >= 0 && node.fills[index] && drawableFill(preset)
-            ? null : "invalid";
-        }
+        const node = shaderLayer(page, id);
+        if (!node) return "unknown-layer";
         if (intent.kind === "setShaderEffects") {
           const { presets } = intent;
           if (!Array.isArray(presets) || presets.length > 8 || !Array.from(presets).every(drawableEffects))
@@ -1151,7 +1169,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         created = editStyle(editor, history, page, intent);
         break;
       case "setShaderPaint":
-        editor.setShaderPaint([id], intent.list, intent.index, intent.preset);
+        editor.setShaderPaint(shaderPaintTargets(intent), intent.list, intent.index, intent.preset);
         break;
       case "setShaderEffect":
         editor.setShaderEffect([id], intent.index, intent.preset);
@@ -1431,11 +1449,12 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId))
     ids = new Map(),
     views = new Map();
   function remap(intent) {
+    if (intent.kind === "select" || (intent.kind === "setShaderPaint" && intent.ids !== undefined))
+      return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     // A batch can reference the same object more than once.
     if (["delete", "opacity", "move", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
-    if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     if (intent.kind === "batch") return { ...intent, items: intent.items.map(remap) };
     if (variableEdits.has(intent.kind)) {
       const next = { ...intent };
