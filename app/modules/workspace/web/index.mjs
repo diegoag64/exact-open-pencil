@@ -713,20 +713,24 @@ function strokeLine(ctx, x, y, endX, endY) {
   ctx.stroke();
 }
 
-function hitCanvasGap(row, x, y) {
+const canvasGapTickHalf = 12;
+
+function hitCanvasGap(row, x, y, scale) {
+  const horizontal = row.layoutMode === "HORIZONTAL";
   return row.canvasGaps.find(({ rect, tick }) =>
     x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height &&
-    Math.abs(x - tick.x) <= 8 && Math.abs(y - tick.y) <= 8);
+    Math.abs(x - tick.x) * scale <= (horizontal ? 8 : canvasGapTickHalf) &&
+    Math.abs(y - tick.y) * scale <= (horizontal ? canvasGapTickHalf : 8));
 }
 
 function drawCanvasGaps(ctx, row, gaps, tick, value, scale) {
   const horizontal = row.layoutMode === "HORIZONTAL";
-  const half = 12 / scale;
   ctx.save();
   ctx.strokeStyle = "#ff52ad";
   ctx.lineWidth = 1.5 / scale;
   for (const gap of gaps) {
     const x = row.x + gap.tick.x, y = row.y + gap.tick.y;
+    const half = Math.min(canvasGapTickHalf / scale, (horizontal ? gap.rect.height : gap.rect.width) / 2);
     if (horizontal) strokeLine(ctx, x, y - half, x, y + half);
     else strokeLine(ctx, x - half, y, x + half, y);
   }
@@ -9022,7 +9026,7 @@ class Workspace {
       const x = (e.offsetX - pane.left) / pane.scale - row.x;
       const y = (e.offsetY - pane.top) / pane.scale - row.y;
       if (x >= 0 && y >= 0 && x <= row.width && y <= row.height)
-        return { row, mark: hitCanvasGap(row, x, y) };
+        return { row, mark: hitCanvasGap(row, x, y, pane.scale) };
     };
     const currentGap = draft => !this.closed && this.active === draft.tab && this.worker === draft.worker &&
       index === (this.state.activePane ?? 0) && this.state.page === draft.page &&
