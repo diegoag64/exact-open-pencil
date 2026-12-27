@@ -18,6 +18,7 @@ def main():
     control.add_argument("--negative-control", action="store_true", help="keep the saved boxes instead of measuring")
     control.add_argument("--base-admission", action="store_true", help="admit variable/style intents without installing the measurer")
     control.add_argument("--modes", action="store_true", help="check selected-layer modes, raster and FIG round trip")
+    control.add_argument("--bindings", action="store_true", help="check selected-layer bindings, raster, geometry and FIG round trip")
     args = parser.parse_args()
     bun = runtime()
     print("OpenPencil", LEDGER["source"], "· Bun", LEDGER["bun"], flush=True)
@@ -45,8 +46,8 @@ def main():
         else:
             bundle(work, work / "assets", False, "fig-worker.mjs", "worker.js")
         scripts = ROOT / "tools/session"
-        reference = "mode-fixture.mjs" if args.modes else "worker-reference.mjs"
-        probe = "mode-worker.mjs" if args.modes else "variable-worker.mjs"
+        reference = "binding-fixture.mjs" if args.bindings else "mode-fixture.mjs" if args.modes else "worker-reference.mjs"
+        probe = "binding-worker.mjs" if args.bindings else "mode-worker.mjs" if args.modes else "variable-worker.mjs"
         subprocess.run([bun, "-e", (scripts / reference).read_text(), str(work)], cwd=SOURCE, check=True)
         command = ["node", scripts / probe, SOURCE, work]
         if args.write_visual:
