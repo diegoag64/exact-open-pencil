@@ -373,7 +373,7 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
   padding:1px 6px;font-size:11px;white-space:nowrap;pointer-events:auto;border:1px solid var(--border);border-radius:8px
 }
 .status-label span {overflow:hidden;text-overflow:ellipsis}
-.status-menu {position:fixed;inset:auto;margin:0;padding:4px;min-width:180px;max-width:90vw;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 24px #18244126}
+.status-menu {position:fixed;box-sizing:border-box;max-height:calc(100dvh - 8px);overflow:auto;inset:auto;margin:0;padding:4px;min-width:180px;max-width:90vw;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 24px #18244126}
 .status-menu button {display:flex;align-items:center;gap:6px;width:100%;background:var(--panel);color:var(--surface);text-align:start}
 .status-menu button:disabled {color:var(--muted)}
 .status-menu button:is(:focus,:hover) {background:var(--selected)}
