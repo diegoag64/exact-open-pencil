@@ -294,7 +294,8 @@ export function editLibrary(editor, page, { kind, libraryId, assetKey, x, y }, {
     }));
 }
 
-const trimmed = value => typeof value === "string" ? value.trim() : "";
+// Kiwi strings terminate at NUL, so a FIG cannot save one.
+const trimmed = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0") ? value.trim() : "";
 
 function variantError(graph, node, { kind, propertyId, name, value, previousValue, replacement }) {
   const editsVariant = kind === "variantValueSet";
