@@ -314,6 +314,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.motionChanged = { [weak self] value in try? self?.emitMotion(value) }
     NotificationCenter.default.addObserver(self, selector: #selector(refreshCache), name: FontStore.changed, object: nil)
     board.onlineFontsChanged = { [weak self] value in try? self?.emitOnlineFonts(value) }
+    board.onAutomationConsent = { [weak self] value in try? self?.emitAutomationConsent(value) }
     board.mirrorChanged = { [weak self] value in try? self?.emitMirror(value) }
     board.limitChanged = { [weak self] value in try? self?.emitRecentLimit(value) }
     board.focusToolbar = { [weak self] id in try? self?.emitToolbarFocus(id) }
@@ -433,7 +434,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         }
       case .closeInactive(let key): board.closeInactive(key)
       case .resolveClose(let choice): board.resolveClose(choice)
-      case .resolveAutomationConsent: break
+      case .resolveAutomationConsent(let choice): board.resolveAutomationConsent(choice)
       case .tour: board.tour()
       case .nextChapter: board.chapter(forward: true)
       case .previousChapter: board.chapter(forward: false)
