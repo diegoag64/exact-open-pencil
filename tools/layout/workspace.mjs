@@ -236,11 +236,14 @@ try {
     const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
     const right = canvasPadding === "right";
     const bottom = canvasPadding === "bottom";
+    const left = canvasPadding === "left";
+    const horizontal = right || left;
     const input = right ? page.getByRole("spinbutton", { name: "Right padding", exact: true })
-      : bottom ? page.getByRole("spinbutton", { name: "Bottom padding", exact: true }) : paddingTop;
-    const extent = right ? "width" : "height";
+      : bottom ? page.getByRole("spinbutton", { name: "Bottom padding", exact: true })
+      : left ? page.getByRole("spinbutton", { name: "Left padding", exact: true }) : paddingTop;
+    const extent = horizontal ? "width" : "height";
     const label = "Canvas " + canvasPadding + " padding";
-    const field = right ? "paddingRight" : bottom ? "paddingBottom" : "paddingTop";
+    const field = right ? "paddingRight" : bottom ? "paddingBottom" : left ? "paddingLeft" : "paddingTop";
     const command = value => ({ kind: "layout", id: root.id, field, value });
     function compareBoxes(actual, reference, stage) {
       assert.equal(actual.length, reference.length, stage + ": number of boxes");
@@ -255,13 +258,15 @@ try {
     const check = async (stage, revision, value, dirty) => {
       await idle(revision);
       await expect(board).toHaveAttribute("data-dirty", String(dirty));
-      await expect(input).toHaveValue(String(value));
+      const settledInput = left && value === 0
+        ? page.getByRole("spinbutton", { name: "Horizontal padding", exact: true }) : input;
+      await expect(settledInput).toHaveValue(String(value));
       compareBoxes(await worker(root.id), expected[revision], stage);
       await checkPixels(stage, revision, expected[revision]);
     };
     const origin = await point(marks[0]);
-    const move = (from, delta) => page.mouse.move(from.x - (right ? delta * from.scale : 0),
-      from.y + (right ? 0 : (bottom ? -delta : delta) * from.scale), { steps: 8 });
+    const move = (from, delta) => page.mouse.move(from.x + (horizontal ? (right ? -delta : delta) * from.scale : 0),
+      from.y + (horizontal ? 0 : (bottom ? -delta : delta) * from.scale), { steps: 8 });
     await page.mouse.move(origin.x, origin.y);
     assert.equal(await tick(marks[0]), false, "Unselected frame exposed a canvas padding handle");
     await column.click();
@@ -269,7 +274,7 @@ try {
     await check(label + " open", 0, start, false);
     await page.mouse.move(origin.x, origin.y);
     assert.equal(await tick(marks[0]), true, "Missing canvas " + canvasPadding + " padding handle");
-    await expect(canvas).toHaveCSS("cursor", right ? "ew-resize" : "ns-resize");
+    await expect(canvas).toHaveCSS("cursor", horizontal ? "ew-resize" : "ns-resize");
     await page.mouse.click(origin.x, origin.y);
     assert.deepEqual(await edits(), [], "Click committed a padding edit");
     if (values["suppress-canvas-padding-paint"]) await canvas.evaluate(c => {
@@ -321,8 +326,8 @@ try {
     await page.mouse.move(stop.x, stop.y);
     await page.mouse.down();
     await move(stop, -value - 9);
-    if (bottom) {
-      await expect.poll(() => page.evaluate(() => window.workspacePreviewBoxes?.[0]?.height)).toBe(expected[2][0].height);
+    if (bottom || left) {
+      await expect.poll(() => page.evaluate(key => window.workspacePreviewBoxes?.[0]?.[key], extent)).toBe(expected[2][0][extent]);
       compareBoxes(await page.evaluate(() => window.workspacePreviewBoxes), expected[2], label + " zero preview");
       await expect(() => checkPixels(label + " zero preview", 1, expected[2])).toPass({ timeout: 5000 });
       await idle(1);
@@ -333,9 +338,10 @@ try {
     await check(label + " clamp", 2, 0, true);
     const [clamped] = expected[2];
     const zeroMark = right ? { x: clamped.x + clamped.width, y: clamped.y + clamped.height / 2 }
-      : bottom ? { x: clamped.x + clamped.width / 2, y: clamped.y + clamped.height } : marks[0];
-    const zero = right || bottom ? await point(zeroMark) : origin;
-    await page.mouse.move(zero.x - (right ? 1 : 0), zero.y - (bottom ? 1 : 0));
+      : bottom ? { x: clamped.x + clamped.width / 2, y: clamped.y + clamped.height }
+      : left ? { x: clamped.x, y: clamped.y + clamped.height / 2 } : marks[0];
+    const zero = horizontal || bottom ? await point(zeroMark) : origin;
+    await page.mouse.move(zero.x + (right ? -1 : left ? 1 : 0), zero.y - (bottom ? 1 : 0));
     assert.equal(await tick(zeroMark), false, "Zero " + canvasPadding + " padding exposed a handle");
     for (const [button, revision, padding, dirty] of [[undo, 3, value, true], [undo, 4, start, false],
       [redo, 5, value, true], [redo, 6, 0, true]]) {
@@ -347,8 +353,8 @@ try {
       { kind: "redo" }, { kind: "redo" }]);
     await page.locator(".layers button").filter({ hasText: /^Sibling$/ }).click();
     const sibling = await page.evaluate(() => window.workspaceRows.find(row => row.name === "Sibling"));
-    const siblingMark = right
-      ? { x: sibling.x + sibling.width - start / 2, y: sibling.y + sibling.height / 2 }
+    const siblingMark = horizontal
+      ? { x: sibling.x + (right ? sibling.width - start / 2 : start / 2), y: sibling.y + sibling.height / 2 }
       : { x: sibling.x + sibling.width / 2, y: sibling.y + (bottom ? sibling.height - start / 2 : start / 2) };
     const at = await point(siblingMark);
     await page.mouse.move(at.x, at.y);
@@ -401,6 +407,49 @@ try {
       await idle(revision + 1);
       assert.deepEqual(await edits(), [...before, { kind: "layout", id: row.id, field: overlapField, value: row[overlapField] + 6 }]);
       console.log("Passed clamped " + overlapSide + " padding tick over overlapping right padding");
+    }
+    if (left) {
+      assert.deepEqual(overlaps.map(({ field }) => field), ["paddingTop", "paddingBottom", "paddingLeft", "paddingLeft"]);
+      let revision = 6;
+      for (const { id, name, mark, start, field } of overlaps) {
+        const layer = page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
+        await layer.click();
+        await expect(layer).toHaveAttribute("aria-pressed", "true");
+        await idle(revision);
+        const row = await page.evaluate(id => window.workspaceRows.find(row => row.id === id), id);
+        assert.equal(row.canvasPadding?.length, 2, name + ": both padding marks must be projected");
+        const from = await point(mark);
+        assert.equal(from.scale, 1, name + ": test requires 100% zoom");
+        const leftWins = field === "paddingLeft";
+        await page.mouse.move(from.x, from.y);
+        await expect(canvas, name + ": differs from pinned padding priority")
+          .toHaveCSS("cursor", leftWins ? "ew-resize" : "ns-resize");
+        const before = await edits();
+        await page.mouse.down();
+        await move(from, 6);
+        await page.mouse.up();
+        await idle(revision += Number(leftWins));
+        assert.deepEqual(await edits(), leftWins ? [...before, { kind: "layout", id, field, value: start + 6 }] : before);
+      }
+      console.log("Passed overlapping left padding priority against pinned OpenPencil");
+      const clamped = page.locator(".layers button").filter({ hasText: /^Clamped left handle$/ });
+      await clamped.click();
+      await expect(clamped).toHaveAttribute("aria-pressed", "true");
+      await idle(revision);
+      const row = await page.evaluate(() => window.workspaceRows.find(row => row.name === "Clamped left handle"));
+      assert.ok(row.paddingLeft > row.width);
+      const mark = { x: row.x + row.width / 2, y: row.y + row.height / 2 };
+      const from = await point(mark);
+      await page.mouse.move(from.x, from.y);
+      await expect(canvas).toHaveCSS("cursor", "ew-resize");
+      assert.equal(await tick(mark), true, "Missing visible clamped left padding tick");
+      const before = await edits();
+      await page.mouse.down();
+      await move(from, 6);
+      await page.mouse.up();
+      await idle(revision + 1);
+      assert.deepEqual(await edits(), [...before, { kind: "layout", id: row.id, field, value: row.paddingLeft + 6 }]);
+      console.log("Passed clamped left padding tick over overlapping right padding");
     }
     assert.deepEqual(errors, []);
     console.log("Passed workspace canvas " + canvasPadding + " padding, isolated preview and one-step history · Chromium " + browser.version());

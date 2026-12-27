@@ -22,8 +22,15 @@ const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
 const canvasGap = step === "20" || crossGap;
-const canvasPadding = { "22": "top", "23": "right", "24": "bottom" }[step];
+const canvasPadding = { "22": "top", "23": "right", "24": "bottom", "25": "left" }[step];
 const overlapSide = { right: "top", bottom: "bottom" }[canvasPadding];
+const leftOverlapCases = [
+  ["Top over left priority", 212, 36, { paddingTop: 52, paddingLeft: 20 }, "left"],
+  ["Bottom over left priority", 268, 36, { paddingBottom: 52, paddingLeft: 20 }, "left"],
+  ["Left under top band priority", 328, 40, { paddingTop: 52, paddingLeft: 20 }, "left"],
+  ["Left over right priority", 388, 32, { paddingLeft: 24, paddingRight: 24 }, "right"],
+  ["Clamped left handle", 448, 36, { paddingLeft: 100, paddingRight: 24 }],
+];
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -103,6 +110,16 @@ if (canvasPadding === "bottom") {
     paddingTop: 20, paddingBottom: 20, fills: fill(0.4, 0.35, 0.5),
   });
   graph.createNode("RECTANGLE", overlap.id, { width: 8, height: 4, fills: fill(0.7, 0.6, 0.8) });
+}
+if (canvasPadding === "left") {
+  for (const [name, x, width, padding] of leftOverlapCases) {
+    const overlap = graph.createNode("FRAME", page.id, {
+      name, x, y: 16, width, height: 60, layoutMode: "VERTICAL",
+      primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
+      ...padding, fills: fill(0.4, 0.35, 0.5),
+    });
+    graph.createNode("RECTANGLE", overlap.id, { width: 8, height: 4, fills: fill(0.7, 0.6, 0.8) });
+  }
 }
 if (crossGap) {
   for (const [index, name] of ["Unwrapped", "Single line"].entries()) {
@@ -234,7 +251,7 @@ if (gridReopen) {
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
 } else if (canvasPadding) {
-  const field = { top: "paddingTop", right: "paddingRight", bottom: "paddingBottom" }[canvasPadding];
+  const field = { top: "paddingTop", right: "paddingRight", bottom: "paddingBottom", left: "paddingLeft" }[canvasPadding];
   const start = reference.getNode(id)[field];
   const value = 24;
   const tick = () => {
@@ -259,12 +276,14 @@ if (gridReopen) {
     trace.push(boxes());
   }
   const overlaps = [];
-  if (overlapSide) {
+  if (overlapSide || canvasPadding === "left") {
     const { autoLayoutValueField, resolveAutoLayoutHover } =
       await import("./packages/vue/src/shared/input/auto-layout/hover.ts");
     for (const frame of reference.getChildren(reference.getPages()[0].id)) {
       if (!frame.name.endsWith(" priority")) continue;
-      const tick = paddingTick(frame, frame.name === "Top over bottom priority" ? "bottom" : "right");
+      const side = canvasPadding === "left" ? leftOverlapCases.find(([name]) => name === frame.name)[4]
+        : frame.name === "Top over bottom priority" ? "bottom" : "right";
+      const tick = paddingTick(frame, side);
       const mark = { x: frame.x + tick.x, y: frame.y + tick.y };
       editor.select([frame.id]);
       const hover = resolveAutoLayoutHover(mark.x, mark.y, editor);
