@@ -24,10 +24,14 @@ add("910:10", "Alternate", "COLOR", { r: 1, g: 0, b: 1, a: 1 }, { r: 0, g: 1, b:
 add("910:11", "Dependent", "COLOR", { aliasId: "910:5" }, red);
 add("910:12", "Broken", "COLOR", { aliasId: "910:13" });
 add("910:13", "Broken target", "COLOR", { aliasId: "910:12" });
+add("910:14", "Computed width", "FLOAT",
+  { expression: "FORMULA", type: "FLOAT", value: { operator: "subtract", operands: [{ aliasId: "910:6" }, 8] } }, 20);
 graph.addCollection({ id: "920:1", name: "Library", key: "library-collection", defaultModeId: "920:2",
   modes: [{ modeId: "920:2", name: "Default" }], variableIds: [] });
 add("920:3", "Locked", "COLOR", gray, gray, "920:1", { key: "library-variable" });
 add("920:4", "Locked alias", "COLOR", { aliasId: "920:3" }, gray, "920:1", { key: "library-alias" });
+add("920:5", "Locked width", "FLOAT",
+  { expression: "FORMULA", type: "FLOAT", value: { operator: "add", operands: [16, 4] } }, 20, "920:1", { key: "library-width" });
 
 const solid = color => [{ type: "SOLID", color, opacity: 1, visible: true }];
 const frame = graph.createNode("FRAME", page.id, { name: "Parent", width: 120, height: 120,
@@ -43,8 +47,9 @@ graph.bindVariable(child.id, "visible", "910:7");
 const sibling = shape("Sibling", 40, "910:4");
 graph.bindVariable(sibling.id, "topLeftRadius", "910:9");
 shape("Fixed", 70, "920:3");
-shape("Library alias", 70, "920:4", 50);
+graph.bindVariable(shape("Library alias", 70, "920:4", 50).id, "width", "920:5");
 shape("Unresolved", 95, "910:12");
+graph.bindVariable(shape("Formula", 40, "910:4", 72).id, "width", "910:14");
 const text = graph.createNode("TEXT", page.id, { name: "Label", x: 0, y: 140, text: "Go",
   textAutoResize: "WIDTH_AND_HEIGHT", width: 20, height: 16, fills: solid({ r: 0, g: 0, b: 0, a: 1 }) });
 graph.bindVariable(text.id, "text", "910:8");

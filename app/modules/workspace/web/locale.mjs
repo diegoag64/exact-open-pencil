@@ -507,6 +507,21 @@ export const variableAliasLabels = {
   "zh-CN": ["更改别名目标", "解除别名"],
 };
 
+export const variableFormulaLabels = {
+  "en": ["Formula", "Edit formula", "The formula could not be applied."],
+  "ar": ["الصيغة", "تحرير الصيغة", "تعذر تطبيق الصيغة."],
+  "de": ["Formel", "Formel bearbeiten", "Die Formel konnte nicht angewendet werden."],
+  "es": ["Fórmula", "Editar fórmula", "No se pudo aplicar la fórmula."],
+  "fr": ["Formule", "Modifier la formule", "Impossible d’appliquer la formule."],
+  "it": ["Formula", "Modifica formula", "Impossibile applicare la formula."],
+  "ja": ["数式", "数式を編集", "数式を適用できませんでした。"],
+  "ko": ["수식", "수식 편집", "수식을 적용할 수 없습니다."],
+  "pl": ["Formuła", "Edytuj formułę", "Nie można zastosować formuły."],
+  "pt-BR": ["Fórmula", "Editar fórmula", "Não foi possível aplicar a fórmula."],
+  "ru": ["Формула", "Изменить формулу", "Не удалось применить формулу."],
+  "zh-CN": ["公式", "编辑公式", "无法应用公式。"],
+};
+
 export const sharedStyleLabels = {
   "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Fill", "Stroke", "Text", "Effect", "Grid"],
   "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "تعبئة", "حد", "نص", "تأثير", "شبكة"],

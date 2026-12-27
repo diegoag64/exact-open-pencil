@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableAliasLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableAliasLabels, variableBindingLabels, variableFormulaLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1192,6 +1192,7 @@ class Workspace {
           <div class="fields variable-modes" hidden></div>
           <div class="fields variable-bindings" hidden></div>
           <div class="fields variable-values" hidden></div>
+          <select class="variable-formula-menu" hidden></select>
           <div class="shared-styles" hidden></div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
@@ -2449,10 +2450,21 @@ class Workspace {
     this.variableValueGroup.oninput = ({ target }) => {
       if (target.matches("input,textarea")) this.valueDraft = target;
     };
-    this.variableValueGroup.onfocusout = ({ target }) => { if (this.valueDraft === target) this.valueDraft = null; };
+    this.variableValueGroup.onfocusout = ({ target }) => {
+      if (this.valueDraft === target) this.valueDraft = null;
+      if (target.matches(".variable-formula") && !this.busy) this.inspectVariableValues();
+    };
+    this.variableValueGroup.onkeydown = event => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.target.matches(".variable-formula")) {
+        event.preventDefault();
+        this.activeCanvas().focus({ preventScroll: true });
+      }
+    };
     this.variableValueGroup.onchange = ({ target }) => {
       this.valueDraft = null;
       this.editVariableValue(target, (variable, mode) => {
+        if (target.matches(".variable-formula"))
+          return mode.formula === undefined ? undefined : { formulaSource: target.value };
         if (!mode.alias && target.matches("input,textarea")) return variableInputValue(variable.type, target);
         const aliasId = target.value;
         if (mode.alias?.targets.some(option => option.id === aliasId)) return { aliasId };
@@ -2461,6 +2473,15 @@ class Workspace {
     this.variableValueGroup.onclick = ({ target }) => {
       if (target.matches("button[data-variable-id]"))
         this.editVariableValue(target);
+    };
+    this.variableFormulaMenu = this.find(".variable-formula-menu");
+    this.variableFormulaMenu.onchange = ({ target }) => {
+      if (!target.value) return;
+      const source = this.variableValueGroup.children[Number(target.value)]?.lastElementChild;
+      target.value = "";
+      if (!source?.matches(".variable-formula") || source.disabled) return;
+      source.hidden = false;
+      source.focus();
     };
     this.sharedStyleGroup = this.find(".shared-styles");
     // Contract's hostless test runner cannot mount pointerdown yet. Only
@@ -5272,7 +5293,16 @@ class Workspace {
     };
     if (tab.missingImages) message.missingImages = tab.missingImages;
     if (intent?.kind === "formatText" && intent.layer) this.activeFormat = intent;
-    const reply = await this.ask(this.worker, message);
+    let reply;
+    try {
+      reply = await this.ask(this.worker, message);
+    } catch (error) {
+      if (intent?.kind !== "variableValue" || typeof intent.value?.formulaSource !== "string" ||
+          !["invalid", "type", "cycle", "depth", "missing-value", "missing-variable", "non-finite", "formula", "read-only"]
+            .includes(error.message)) throw error;
+      this.notice((variableFormulaLabels[this.language] ?? variableFormulaLabels.en)[2], true);
+      return;
+    }
     if (request?.op === "transfer" && this.tabs.get(this.active) !== tab) return;
     if (request?.op === "transfer" && reply.deferredDocuments?.length) this.drops.push(...reply.deferredDocuments);
     const state = request?.op === "transfer" ? reply.state : reply;
@@ -6082,6 +6112,7 @@ class Workspace {
   inspectVariableValues(row = this.selected()) {
     const group = this.variableValueGroup;
     const [retarget, detach] = variableAliasLabels[this.language] ?? variableAliasLabels.en;
+    const [formulaLabel, editFormula] = variableFormulaLabels[this.language] ?? variableFormulaLabels.en;
     const [, , unavailable] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
     const choices = (row ? this.state?.variableValues ?? [] : []).flatMap(variable =>
       variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type, !!mode.alias]) })));
@@ -6089,7 +6120,7 @@ class Workspace {
     if (group.children.length !== choices.length ||
         choices.some(({ key }, index) => group.children[index].dataset.key !== key)) {
       group.replaceChildren(...choices.map(({ variable, mode, key }) => {
-        const label = document.createElement(mode.alias ? "div" : "label");
+        const label = document.createElement("div");
         label.dataset.key = key;
         const name = document.createElement("span");
         name.dir = "auto";
@@ -6106,6 +6137,8 @@ class Workspace {
           label.append(name, select, button);
           return label;
         }
+        label.className = "variable-expression";
+        const literal = document.createElement("label");
         // A one-line input would drop a string's line breaks.
         const input = document.createElement(variable.type === "STRING" ? "textarea" : "input");
         if (variable.type === "BOOLEAN") input.type = "checkbox";
@@ -6116,15 +6149,25 @@ class Workspace {
         input.dir = variable.type === "STRING" ? "auto" : "ltr";
         input.dataset.variableId = variable.id;
         input.dataset.modeId = mode.id;
-        label.append(name, input);
+        literal.append(name, input);
+        const source = document.createElement("textarea");
+        source.className = "variable-formula";
+        source.dir = "auto";
+        source.rows = 2;
+        source.dataset.variableId = variable.id;
+        source.dataset.modeId = mode.id;
+        label.append(literal, source);
         return label;
       }));
     }
+    const formulaOptions = [new Option(editFormula, "")];
     choices.forEach(({ variable, mode }, index) => {
-      const [name, input, button] = group.children[index].children;
-      name.textContent = [variable.collectionName, variable.name, mode.name].join(" / ");
+      const controls = group.children[index].children;
+      const title = [variable.collectionName, variable.name, mode.name].join(" / ");
       const disabled = (this.busy && !this.editing) || variable.readOnly;
       if (mode.alias) {
+        const [name, input, button] = controls;
+        name.textContent = title;
         const { id, targets, detachValue } = mode.alias;
         const current = mode.references[0] === "?" ? unavailable : mode.references[0];
         const optionsKey = JSON.stringify([id, current, targets]);
@@ -6138,21 +6181,37 @@ class Workspace {
             input.prepend(option);
           }
         }
-        input.setAttribute("aria-label", `${retarget}: ${name.textContent}`);
+        input.setAttribute("aria-label", `${retarget}: ${title}`);
         input.value = id;
         input.disabled = disabled || !targets.some(target => target.id !== id);
         button.textContent = detach;
-        button.setAttribute("aria-label", `${detach}: ${name.textContent}`);
+        button.setAttribute("aria-label", `${detach}: ${title}`);
         button.disabled = disabled || detachValue === undefined;
         return;
       }
+      const [label, formula] = controls;
+      const [name, input] = label.children;
+      name.textContent = title;
       const literal = mode.value !== null;
+      const activeFormula = !literal && mode.formula !== undefined;
+      input.hidden = activeFormula;
       input.disabled = disabled || !literal;
-      if (!input.disabled && this.valueDraft === input) return;
+      if (literal && mode.formula !== undefined) {
+        const option = new Option(title, String(index));
+        option.disabled = variable.readOnly;
+        formulaOptions.push(option);
+      }
+      formula.hidden = !activeFormula && (mode.formula === undefined || this.host.shadowRoot.activeElement !== formula);
+      formula.disabled = disabled || mode.formula === undefined;
+      formula.setAttribute("aria-label", `${formulaLabel}: ${title}`);
       const pending = this.pendingEdits.findLast(edit =>
         edit.variableValue?.id === variable.id && edit.variableValue.modeId === mode.id &&
-        typeof edit.variableValue.value?.aliasId !== "string");
-      const value = pending ? pending.variableValue.value : mode.value;
+        !edit.detachAlias && typeof edit.variableValue.value?.aliasId !== "string");
+      const pendingValue = pending?.variableValue.value;
+      if (this.valueDraft !== formula)
+        formula.value = pendingValue?.formulaSource ?? mode.formula ?? "";
+      if (activeFormula || (!input.disabled && this.valueDraft === input)) return;
+      const value = typeof pendingValue?.formulaSource === "string" ? mode.value : pendingValue ?? mode.value;
       if (variable.type === "BOOLEAN") {
         input.checked = value === true;
         input.indeterminate = !literal;
@@ -6161,6 +6220,11 @@ class Workspace {
         input.value = literal ? variableInputText(variable.type, value) : "";
       }
     });
+    const menu = this.variableFormulaMenu;
+    menu.hidden = formulaOptions.length === 1;
+    menu.disabled = (this.busy && !this.editing) || !formulaOptions.some(option => option.value && !option.disabled);
+    menu.setAttribute("aria-label", editFormula);
+    menu.replaceChildren(...formulaOptions);
   }
   inspectSharedStyles(row = this.selected()) {
     const group = this.sharedStyleGroup;
