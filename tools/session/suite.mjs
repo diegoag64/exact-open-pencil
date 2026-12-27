@@ -216,6 +216,57 @@ test("move a nested frame in its parent without moving its children locally", ()
   doc.close();
 });
 
+test("resize a layer with one undo step and replay the journal", () => {
+  const doc = openDocument("resize", ids());
+  const view = doc.attach("canvas");
+  const moveOnly = doc.attach("move-only", "move");
+  const [page] = doc.ready().pageIds;
+  const initial = { x: 200, y: 150, width: 200, height: 100 };
+  const resized = { x: 200, y: 125, width: 300, height: 150 };
+  const { created: id } = send(view, { ...create, ...initial });
+  const edit = { kind: "resize", id, ...resized };
+  const bounds = ({ x, y, width, height }) => ({ x, y, width, height });
+  const start = view.snapshot(), originalLog = doc.log();
+  equal(bounds(start.rows[0]), initial);
+  send(view, { ...edit, ...initial });
+  reject(view, { ...edit, id: "missing" }, "unknown-layer");
+  reject(view, { ...edit, id: page }, "unknown-layer");
+  reject(view, { ...edit, width: 0 }, "invalid");
+  reject(view, { ...edit, height: -1 }, "invalid");
+  reject(view, { ...edit, x: Infinity }, "invalid");
+  reject(moveOnly, edit, "forbidden");
+  equal(view.snapshot(), start);
+  equal(doc.log(), originalLog);
+  send(view, edit);
+  const changed = view.snapshot();
+  equal(bounds(changed.rows[0]), resized);
+  equal(changed.selection, start.selection);
+  equal(changed.rows[0].parentId, start.rows[0].parentId);
+  equal([changed.revision, changed.undo], [start.revision + 1, "Resize"]);
+  send(view, undo);
+  equal(bounds(view.snapshot().rows[0]), initial);
+  equal(view.snapshot().undo, start.undo);
+  send(view, redo);
+  equal(bounds(view.snapshot().rows[0]), resized);
+  const copy = replay("resize-copy", doc.log(), ids(5252));
+  const reopened = copy.views.get("canvas").snapshot();
+  equal(bounds(reopened.rows[0]), resized);
+  equal(reopened.selection, [reopened.rows[0].id]);
+  equal(reopened.revision, view.snapshot().revision);
+  copy.session.close();
+  doc.close();
+
+  const graph = new SceneGraph(ids());
+  const locked = graph.createNode("RECTANGLE", graph.getPages()[0].id, { ...initial, locked: true });
+  const imported = bindDocument("locked-resize", graph);
+  const other = imported.attach("canvas");
+  const lockedStart = other.snapshot(), lockedLog = imported.log();
+  reject(other, { ...edit, id: locked.id }, "locked");
+  equal(other.snapshot(), lockedStart);
+  equal(imported.log(), lockedLog);
+  imported.close();
+});
+
 test("reverse parent frames while preserving world bounds, order and cycle rejection", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -4057,16 +4108,26 @@ if (typeof WorkerGlobalScope === "undefined") {
       error => equal(error.message, message),
     );
   }
+  send(view, select());
+  send(view, { kind: "exportSetting", target: page, op: "format", index: 0, format: "pptx" });
+  const beforePPTX = view.snapshot();
+  equal(beforePPTX.exportSettings.settings, [{ format: "pptx" }]);
+  equal(beforePPTX.exportSettings.exportable, true);
+  const pptx = await view.exportCurrent(page);
+  equal(pptx.mimeType, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+  equal(pptx.fileName.endsWith(".pptx"), true);
+  equal([...pptx.data.slice(0, 4)], [80, 75, 3, 4]);
+  equal(view.snapshot(), beforePPTX);
   session.close();
-  passed.push("session exports fixed-size PDF without editing and refuses stale or empty targets");
+  passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 114 : 113;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 115 : 114;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
 motionCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 131 : 125;
+const expected = typeof WorkerGlobalScope === "undefined" ? 132 : 126;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");

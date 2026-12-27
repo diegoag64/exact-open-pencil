@@ -46,7 +46,9 @@
 
 **Step 12:** [Parent reversal](../evidence/0204.md#reverse-parent-frames) passed in the session suite and scoped Chromium and WebKit replays. Dragging layers in the indented web Layers tree reverses `Grid` and `Cell` inside `Board` while preserving world bounds, sibling order, selection, undo/redo and FIG reopen. Cycle attempts (before and after reversal), locked layers/targets, non-containers, invalid indices and Escape leave no delta. Exact's app contract, web, macOS and test checks passed; native macOS layer-tree reparenting was not implemented or replayed.
 
-Next, replay Shift resize and verify constrained bounds, handles, undo/redo and FIG reopen. The full authoring property remains unmeasured.
+**Step 13:** [Shift resize](../evidence/0204.md#resize-with-shift) passed in the session suite and in Chromium and WebKit. Eight canvas handles preview free and constrained bounds, including Shift changes during a drag. Escape leaves the document unchanged; the committed resize takes one undo step and survives FIG reopen without setting an aspect-ratio lock. Native macOS handles were not implemented or replayed.
+
+Next, replay Alt duplicate and verify bounds, layer order, selection and undo depth. The full authoring property remains unmeasured.
 
 On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
 
