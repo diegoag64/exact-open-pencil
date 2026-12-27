@@ -212,18 +212,21 @@ export function writeProperties(editor, page, name, write, prepareStep = () => {
 }
 
 function rangeFillRuns(graph, node, { start, end, field, variableId }, index) {
-  let styleRuns = rangePaintBindingRuns(graph, node, start, end, index, variableId);
-  if (variableId !== null) return styleRuns;
+  if (variableId !== null) return rangePaintBindingRuns(graph, node, start, end, index, variableId);
+  let styleRuns = node.styleRuns;
   const styles = characterStyles(node, start, end);
   for (let next = 0; next < styles.length;) {
     const offset = next++;
     const style = styles[offset];
     while (next < styles.length && styles[next].fills === style.fills &&
            styles[next].boundVariables === style.boundVariables) next++;
-    if (style.fills[index] || !boundInRange(node, style, field)) continue;
-    styleRuns = styleRunsWithPatch({ ...node, styleRuns }, start + offset, start + next, {
-      fills: style.fills, boundVariables: omit(style.boundVariables, [field]),
-    });
+    if (!boundInRange(node, style, field)) continue;
+    const current = { ...node, styleRuns };
+    styleRuns = style.fills[index]
+      ? rangePaintBindingRuns(graph, current, start + offset, start + next, index, null)
+      : styleRunsWithPatch(current, start + offset, start + next, {
+        fills: style.fills, boundVariables: omit(style.boundVariables, [field]),
+      });
   }
   return styleRuns;
 }

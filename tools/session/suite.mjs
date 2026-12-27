@@ -2961,6 +2961,26 @@ styleTest("selected characters bind independently, including paragraphs, faces a
   doc.close();
 });
 
+test("range fill unbinding keeps the fill style of unbound characters", () => {
+  const { graph, label, blue } = bindable();
+  const figma = new FigmaAPI(graph);
+  const style = figma.createPaintStyle();
+  style.paints = [paint];
+  const text = figma.getNodeById(label);
+  text.setRangeFillStyleId(0, 1, style.id);
+  const doc = bindDocument("mixed fill unbinding", graph);
+  const view = doc.attach("writer");
+  send(view, bindRange(label, 1, 2, "fills/0/color", "accent"));
+  equal(text.getRangeFillStyleId(0, 1), style.id);
+  equal(text.getRangeFills(1, 2)[0].boundVariables.color.id, "accent");
+  send(view, bindRange(label, 0, 2, "fills/0/color", null));
+  equal(text.getRangeFills(1, 2)[0].boundVariables?.color ?? null, null);
+  equal(text.getRangeFillStyleId(0, 1), style.id);
+  style.paints = [{ ...paint, color: blue }];
+  equal(text.getRangeFills(0, 1)[0].color, { r: 0, g: 0, b: 1 });
+  doc.close();
+});
+
 test("range binding refuses bad targets and removes stale bindings without recording no-ops", () => {
   const { graph, page, leaf, label } = bindable();
   const path = { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true };
@@ -3350,6 +3370,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 94) throw Error(`incomplete session suite: ${passed.length} of 94`);
+if (passed.length !== 95) throw Error(`incomplete session suite: ${passed.length} of 95`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
