@@ -110,18 +110,18 @@ def palette_notices(folder):
     shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
 
 
-def build(work, dist, fixed, *, effect_undo=False, settle_frame=False, content_redraw=False):
+def build(work, dist, fixed, *, effect_undo=False, settle_frame=False, edit_content=False):
     app = shutil.copytree(ROOT / "app", work / "app")
-    if effect_undo or settle_frame or content_redraw:
+    if effect_undo or settle_frame or edit_content:
         workspace = app / "modules/workspace/web/index.mjs"
-        if content_redraw:
+        if edit_content:
             source = workspace.read_text()
             anchor = 'message.op === "apply" && ["formatText",'
             if source.count(anchor) != 1:
                 raise ValueError("Missing effect input hook in workspace")
             workspace.write_text(source.replace(anchor, 'message.op === "apply" && ["testEditContent", "formatText",'))
         content_hook = ('    window.testEditContent = (id, changes) => this.apply({ kind: "testEditContent", id, changes });\n'
-                        if content_redraw else "")
+                        if edit_content else "")
         with workspace.open("a") as module:
             module.write('\nroster["drawing-view"].view = class extends Workspace {\n'
                          '  constructor(...args) {\n'
@@ -138,7 +138,7 @@ def build(work, dist, fixed, *, effect_undo=False, settle_frame=False, content_r
         subprocess.run([CLI, *command], cwd=app, check=True)
     engine = dist / "engine"
     bundle(work, engine, fixed, "fig-worker.mjs", "worker.js", settle_frame=settle_frame,
-           content_redraw=content_redraw)
+           edit_content=edit_content)
     scene = SOURCE / "packages/scene-graph/node_modules"
     shutil.copyfile(scene / "image-size/LICENSE", engine / "image-size-LICENSE.txt")
     shutil.copyfile(scene / "valibot/LICENSE.md", engine / "valibot-LICENSE.md")
@@ -236,7 +236,7 @@ def restore_fig_bindings(script):
     script.write_text(source)
 
 
-def install_content_redraw_edit(engine):
+def install_content_edit(engine):
     for filename, edits in (
         ("fig-document.mjs", [
             ('!["formatText", "editText",', '!["testEditContent", "formatText", "editText",'),
@@ -260,7 +260,7 @@ def install_content_redraw_edit(engine):
         path.write_text(source)
 
 
-def bundle(work, engine, fixed, entry, output, *, settle_frame=False, content_redraw=False):
+def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_content=False):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
     if fixed:
@@ -285,8 +285,8 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, content_re
                 "    testSettleShaderFrames: () => editor.settleShaderFrames(),\n"))
             with (work / "engine/fig-document.mjs").open("a") as module:
                 module.write("self.testSettleShaderFrames = () => session.testSettleShaderFrames();\n")
-        if content_redraw:
-            install_content_redraw_edit(work / "engine")
+        if edit_content:
+            install_content_edit(work / "engine")
     demo = "public/demo.fig"
     check_asset(SOURCE / demo, LEDGER["sha256"][demo])
     shutil.copyfile(SOURCE / demo, work / "engine/demo.fig")
@@ -432,9 +432,9 @@ def verify_aurora_photo(capture):
 
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
            cancellation=False, effect_undo=False, split_effects=False, hidden_effects=False,
-           settle_frame=False, content_redraw=False, authoring=False):
+           settle_frame=False, content_redraw=False, copy_image=False, authoring=False):
     focused = (prepare_page or cancellation or effect_undo or split_effects or hidden_effects or
-               settle_frame or content_redraw or authoring)
+               settle_frame or content_redraw or copy_image or authoring)
     if (viewport or paint or focused) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
@@ -456,7 +456,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
                             "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
-    mode = ("--paint-content-redraw" if content_redraw else "--paint-settle-frame" if settle_frame
+    mode = ("--paint-copy-image" if copy_image else "--paint-content-redraw" if content_redraw
+            else "--paint-settle-frame" if settle_frame
             else "--paint-hidden-effects" if hidden_effects
             else "--paint-split-effects" if split_effects
             else "--paint-effect-undo" if effect_undo
@@ -497,6 +498,7 @@ if __name__ == "__main__":
     mode.add_argument("--paint-hidden-effects", action="store_true", help="check hidden shader effect splitting on Chromium and WebKit")
     mode.add_argument("--paint-settle-frame", action="store_true", help="check settlement during a shader effect edit on Chromium and WebKit")
     mode.add_argument("--paint-content-redraw", action="store_true", help="check live child-fill shader redraw on Chromium and WebKit")
+    mode.add_argument("--paint-copy-image", action="store_true", help="check shader frame ownership after a layer copy changes on Chromium and WebKit")
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
     options = args.parse_args()
     out = options.build
@@ -510,7 +512,7 @@ if __name__ == "__main__":
         dist = out.resolve() if out else work / "dist"
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
               or options.paint_hidden_effects, settle_frame=options.paint or options.paint_settle_frame,
-              content_redraw=options.paint or options.paint_content_redraw)
+              edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image)
         if out:
             print(dist)
         else:
@@ -518,4 +520,5 @@ if __name__ == "__main__":
                    prepare_page=options.paint_prepare_page, cancellation=options.paint_cancellation,
                    effect_undo=options.paint_effect_undo, split_effects=options.paint_split_effects,
                    hidden_effects=options.paint_hidden_effects, settle_frame=options.paint_settle_frame,
-                   content_redraw=options.paint_content_redraw, authoring=options.authoring)
+                   content_redraw=options.paint_content_redraw, copy_image=options.paint_copy_image,
+                   authoring=options.authoring)
