@@ -3821,6 +3821,7 @@ class Workspace {
   }
   command(name, args = {}) {
     if (this.early) return void this.early.push([name, args]);
+    if (name === "resolveAutomationConsent") return this.resolveAutomationConsent(args.choice);
     if (name === "scrollTabs") return this.pageTabs();
     if (name === "setInterfaceScale") {
       if (!sizes.includes(args.value)) return;
@@ -4305,6 +4306,7 @@ class Workspace {
       cancel = () => reject(signal.reason);
       signal?.addEventListener("abort", cancel, { once: true });
       worker.onmessage = ({ data, ports }) => {
+        if (data.automationConsent || data.automationConsentCancelled || data.automationChanged || data.automationClosed) return;
         if (data.progress) {
           if (pageSwitch && data.progress.phase === "drawing-shaders") this.host.dataset.phase = data.progress.phase;
           return;
@@ -4422,6 +4424,108 @@ class Workspace {
     this.redrawFonts();
     if (focusTab) this.events.emit("tabFocus", id);
   }
+  attachAutomationPort(tabId, port, { origin = window.location.origin, allowedOrigins = [window.location.origin] } = {}) {
+    const tab = this.tabs.get(tabId);
+    if (this.closed || !tab?.worker || tab.state.tour) {
+      port.close();
+      return false;
+    }
+    if (!tab.automationListener) {
+      tab.automationListener = ({ data }) => {
+        if (data.automationClosed) return this.disposeAutomationWorker(tab);
+        if (this.closed || this.tabs.get(tabId) !== tab) return;
+        if (data.automationConsent) {
+          const prompt = data.automationConsent;
+          if (prompt.tabId !== tabId || prompt.docId !== tab.state.doc ||
+              prompt.incarnation !== tab.state.incarnation || this.automationConsent ||
+              document.querySelector("dialog[open]")) {
+            tab.worker.postMessage({ automationConsentReply: { id: prompt.id, decision: { approved: false } } });
+            return;
+          }
+          this.automationConsent = { tab, id: prompt.id };
+          const label = value => "\u2068" + value.replace(/[\r\n\u0085\u2028\u2029]/g, " ")
+            .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "") + "\u2069";
+          this.events.emit("automationConsent", [
+            "Client: " + label(prompt.clientName), "Origin: " + label(prompt.origin),
+            "Tab: " + label(tab.filename) + " · " + label(tabId),
+            "Document: " + label(prompt.docId), "Requested access: " + label(prompt.access),
+          ].join("\n"));
+        }
+        if (data.automationConsentCancelled && this.automationConsent?.tab === tab &&
+            this.automationConsent.id === data.automationConsentCancelled) this.dismissAutomationConsent();
+        if (data.automationChanged) this.refreshAutomationTab(tabId, tab);
+      };
+      tab.worker.addEventListener("message", tab.automationListener);
+    }
+    tab.worker.postMessage({ automationAttach: { origin, tabId, allowedOrigins } }, [port]);
+    return true;
+  }
+  dismissAutomationConsent() {
+    this.automationConsent = null;
+    this.events.emit("automationConsent", "");
+  }
+  resolveAutomationConsent(choice) {
+    const pending = this.automationConsent;
+    if (!pending) return;
+    this.automationConsent = null;
+    const decision = choice === "read" ? { approved: true, access: "read" } : { approved: choice === "edit" };
+    pending.tab.worker.postMessage({ automationConsentReply: { id: pending.id, decision } });
+  }
+  refreshAutomationTab(id, tab) {
+    if (tab.automationRefresh) return;
+    const refresh = async () => {
+      tab.automationRefresh = null;
+      if (this.closed || this.tabs.get(id) !== tab) return;
+      if (this.busy || this.drag || this.resizing) {
+        tab.automationRefresh = setTimeout(refresh, 50);
+        return;
+      }
+      await this.run(async () => {
+        const state = await this.ask(tab.worker, { op: "automationSnapshot", missingImages: tab.missingImages });
+        delete tab.missingImages;
+        let images, decodeError;
+        try {
+          images = await this.decode(state, true);
+        } catch (error) {
+          tab.missingImages = state.images.map(image => image.id);
+          state.clearedImages.push(...tab.missingImages);
+          images = new Map();
+          decodeError = error;
+        }
+        if (this.closed || this.tabs.get(id) !== tab) {
+          for (const { bitmap } of images.values()) bitmap.close();
+          return;
+        }
+        for (const key of state.clearedImages) {
+          tab.images.get(key)?.bitmap.close();
+          tab.images.delete(key);
+        }
+        for (const [key, image] of images) {
+          tab.images.get(key)?.bitmap.close();
+          tab.images.set(key, image);
+        }
+        if (this.active === id) this.update(state);
+        else {
+          if (tab.state.revision !== state.revision) tab.edited = Date.now();
+          tab.state = state;
+          this.trackDraft(id);
+          this.previews.updated(id);
+        }
+        if (tab.closeAfterAutomationRefresh) {
+          const { owner, fromMenu, middle } = tab.closeAfterAutomationRefresh;
+          delete tab.closeAfterAutomationRefresh;
+          if (owner === this.active) this.closeTab(id, fromMenu, middle);
+        }
+        if (decodeError) throw decodeError;
+      }, false, true, true);
+    };
+    tab.automationRefresh = setTimeout(refresh, 0);
+  }
+  disposeAutomationWorker(tab) {
+    clearTimeout(tab.automationCloseTimer);
+    tab.worker.removeEventListener("message", tab.automationListener);
+    tab.worker.terminate();
+  }
   async recoverDrafts() {
     for (const { id, name, bytes } of await this.drafts.recover()) {
       if (this.closed) return;
@@ -4462,6 +4566,10 @@ class Workspace {
   closeTab(id, fromMenu = false, middle = false) {
     const tab = this.tabs.get(id);
     if (!tab) return;
+    if (tab.automationRefresh) {
+      tab.closeAfterAutomationRefresh = { owner: this.active, fromMenu, middle };
+      return;
+    }
     if (tab.state?.dirty) {
       this.pendingClose = { id, middle, owner: this.active, revision: tab.state.revision };
       // Chromium can restore focus but leave the selection in the closed dialog.
@@ -7289,7 +7397,12 @@ class Workspace {
   release(tab) {
     if (tab.picker) return;
     tab.worker.transferAbort.abort();
-    tab.worker.terminate();
+    if (tab.automationListener) {
+      clearTimeout(tab.automationRefresh);
+      if (this.automationConsent?.tab === tab) this.dismissAutomationConsent();
+      tab.automationCloseTimer = setTimeout(() => this.disposeAutomationWorker(tab), 250);
+      tab.worker.postMessage({ automationClose: true });
+    } else tab.worker.terminate();
     for (const { bitmap } of tab.images.values()) bitmap.close();
     tab.images.clear();
   }

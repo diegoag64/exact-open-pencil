@@ -110,7 +110,7 @@ def palette_notices(folder):
     shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
 
 
-def build(work, dist, fixed, *, effect_undo=False, settle_frame=False, edit_content=False):
+def build(work, dist, fixed, *, effect_undo=False, settle_frame=False, edit_content=False, automation=False):
     app = shutil.copytree(ROOT / "app", work / "app")
     if effect_undo or settle_frame or edit_content:
         workspace = app / "modules/workspace/web/index.mjs"
@@ -131,6 +131,16 @@ def build(work, dist, fixed, *, effect_undo=False, settle_frame=False, edit_cont
                          '  }\n'
                          '};\n')
     bundle_web_helpers(app / "modules/workspace/web")
+    if automation:
+        with (app / "modules/workspace/web/index.mjs").open("a") as module:
+            module.write("""
+roster["drawing-view"].view = class extends Workspace {
+  constructor(...args) {
+    super(...args);
+    window.testAttachAutomation = (id, port, options) => this.attachAutomationPort(id, port, options);
+  }
+};
+""")
     if dist.exists():
         sys.exit("Choose a new output directory")
     for command in [["check", "app.contract"], ["check", "web"], ["test"],
@@ -513,6 +523,8 @@ if __name__ == "__main__":
     mode.add_argument("--drafts", action="store_true", help="check browser drafts, drop, download, quota and recent eviction on Chromium and WebKit")
     mode.add_argument("--drafts-negative-control", action="store_true", help="run the browser drafts negative control")
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
+    mode.add_argument("--automation", action="store_true", help="verify browser automation in live workspace tabs")
+    mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
     options = args.parse_args()
     out = options.build
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
@@ -523,12 +535,27 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         work = Path(tmp)
         dist = out.resolve() if out else work / "dist"
+        automation = options.automation or options.automation_negative_control
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
               or options.paint_hidden_effects, settle_frame=options.paint or options.paint_settle_frame,
               edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image
-              or options.paint_copy_stale)
+              or options.paint_copy_stale,
+              automation=automation)
         if out:
             print(dist)
+        elif automation:
+            capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
+            print("Capture", capture, flush=True)
+            if not options.automation_negative_control:
+                subprocess.run([bun, "-e", (ROOT / "tools/automation/fixture.mjs").read_text()],
+                               cwd=SOURCE, check=True,
+                               env={**os.environ, "AUTOMATION_FIXTURE": str(capture / "draft.fig")})
+            result = subprocess.run(["node", ROOT / "tools/automation/workspace.mjs", SOURCE, dist, capture,
+                                     *(["--negative-control"] if options.automation_negative_control else [])])
+            screenshot = capture / "automation-consent.png"
+            if not options.automation_negative_control and screenshot.exists() and "AUTOMATION_SCREENSHOT" in os.environ:
+                shutil.copyfile(screenshot, os.environ["AUTOMATION_SCREENSHOT"])
+            sys.exit(result.returncode)
         else:
             verify(dist, bun, viewport=options.viewport, paint=options.paint,
                    prepare_page=options.paint_prepare_page, cancellation=options.paint_cancellation,

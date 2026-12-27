@@ -370,7 +370,8 @@ async function open({ name, data, recovered }) {
   graph.emitter.on("node:reparented", changeParent);
   graph.emitter.on("node:reordered", (id, parent, index, previous) => changeParent(id, previous, parent));
   await fonts();
-  session = bindDocument(crypto.randomUUID(), graph, insertShape, recovered || archive?.repaired);
+  session = bindDocument(crypto.randomUUID(), graph, insertShape, recovered || archive?.repaired,
+    ({ shape = "RECTANGLE", width, height }) => shape !== "RECTANGLE" || fitsRaster(width, height));
   view = session.attach("canvas");
 }
 
@@ -1792,6 +1793,9 @@ async function transfer(message, state, native) {
   }
 }
 
+export const automationSession = () => chapters ? null : session;
+export const canRunAutomation = () => !ticket;
+
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
@@ -1833,6 +1837,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   // A recovery draft writes the same bytes as Save without beginning one.
   if (message.op === "snapshot") return { data: await serialize() };
   if (ticket) throw Error("Save in progress");
+  if (message.op === "automationSnapshot") return projection();
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
