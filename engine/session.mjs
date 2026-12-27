@@ -63,6 +63,14 @@ export function movableNestedFrame(graph, node, page) {
   if (!node || !plainFrame(node) || graph.getNode(node.parentId)?.type !== "FRAME") return false;
   return graph.closest(node.id, frame => !plainFrame(frame))?.id === page;
 }
+
+const resizeShapes = new Set(["RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "FRAME", "SECTION"]);
+export function resizableLayer(node, page) {
+  return node && node.parentId === page && node.visible && !node.locked && !node.internalOnly && !node.isMask &&
+    resizeShapes.has(node.type) && node.layoutMode === "NONE" && !node.childIds.length && !isTransformed(node) &&
+    !node.vectorNetwork && !node.fillGeometry.length && !node.strokeGeometry.length &&
+    node.width > 0 && node.height > 0;
+}
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
 const boxTitles = new Map([
@@ -186,7 +194,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -846,6 +854,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       }
       case "move":
         return moveError(page, id) ?? (finite(x, y) ? null : "invalid");
+      case "resize": {
+        const node = graph.getNode(id), { width, height } = intent;
+        if (node?.parentId === page && node.locked) return "locked";
+        if (!resizableLayer(node, page)) return "unknown-layer";
+        return finite(x, y, width, height) && width > 0 && height > 0 ? null : "invalid";
+      }
       case "reparent": {
         if (!key(id) || !key(intent.parentId)) return "invalid";
         if (intent.index !== undefined && (!Number.isInteger(intent.index) || intent.index < 0)) return "invalid";
@@ -1216,6 +1230,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
+    if (kind === "resize") {
+      const node = graph.getNode(id);
+      if (node.x === x && node.y === y && node.width === intent.width && node.height === intent.height)
+        return metadata(view);
+    }
     if (kind === "reparent") {
       const node = graph.getNode(id);
       const siblings = graph.getNode(intent.parentId).childIds;
@@ -1400,6 +1419,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (cursor() !== before) moveMarks.set(history.peekUndo(), introduced);
         break;
       }
+      case "resize":
+        editor.updateNodeWithUndo(id, { x, y, width: intent.width, height: intent.height }, "Resize");
+        break;
       case "reparent": {
         const siblings = graph.getNode(intent.parentId).childIds;
         const without = siblings.filter(cid => cid !== id);
@@ -1770,7 +1792,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
         : { ...target, nodeIds: target.nodeIds.map(id => ids.get(id) ?? id) } };
     }
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
+    if (["delete", "opacity", "move", "resize", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "create" && Object.hasOwn(intent, "parentId"))
