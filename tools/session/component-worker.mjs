@@ -354,9 +354,86 @@ try {
       const visibility = { definitionProperty, undoneExpose, redoneExpose, refusals, unchangedRevision,
         visible, hidden, defaultValue, assigned, assignments, unassigned, undoAssignments, restoredDefault,
         redoneDefault, redoneAssignment, reopenedVisibility, reopenedDefinition, reopenedAssignments, visibilityPng };
+      start();
+      rasters.clear();
+      const textBytes = new Uint8Array(await (await fetch("/text-property.fig")).arrayBuffer());
+      await send("open", { name: "Button.fig", data: textBytes });
+      for (const { id, data } of state.images) rasters.set(id, data);
+      const applyText = async (kind, fields) => {
+        await apply(kind, fields);
+        for (const id of state.clearedImages) rasters.delete(id);
+        for (const { id, data } of state.images) rasters.set(id, data);
+      };
+      const textBg = state.rows.find(row => row.name === "Button bg").id;
+      const textLabel = state.rows.find(row => row.name === "Label").id;
+      const textIcon = state.rows.find(row => row.name === "Icon").id;
+      await applyText("select", { ids: [textBg, textLabel, textIcon] });
+      await applyText("componentCreate");
+      const textComponent = state.selection[0];
+      await applyText("instanceCreate", { componentId: textComponent, x: 160, y: 20 });
+      const textInherited = state.selection[0];
+      await applyText("instanceCreate", { componentId: textComponent, x: 300, y: 20 });
+      const textOverridden = state.selection[0];
+      const hashRaster = async id => {
+        const data = rasters.get(id);
+        if (!data) return null;
+        const digest = await crypto.subtle.digest("SHA-256", data);
+        return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+      };
+      const hashes = () => Promise.all([textComponent, textInherited, textOverridden].map(hashRaster));
+      const initialText = await hashes();
+      await applyText("select", { ids: [textComponent] });
+      const exposeText = { id: textLabel, field: "TEXT", name: "Label" };
+      await applyText("componentPropertyExpose", exposeText);
+      const [textDefinition] = state.componentPropertyDefinitions;
+      const { id: textPropertyId } = textDefinition;
+      await applyText("undo");
+      const undoneTextExpose = state.componentPropertyDefinitions;
+      await applyText("redo");
+      const redoneTextExpose = state.componentPropertyDefinitions;
+      const beforeTextRefusals = state.revision;
+      const textRefusals = [];
+      for (const intent of [
+        { kind: "componentPropertyExpose", ...exposeText, name: " " },
+        { kind: "componentPropertyExpose", ...exposeText },
+        { kind: "componentPropertyExpose", ...exposeText, id: textIcon, name: "Icon text" },
+        { kind: "componentPropertyExpose", ...exposeText, field: "INSTANCE_SWAP", name: "Swap" },
+        { kind: "componentPropertyDefault", id: textComponent, propertyId: textPropertyId, value: 42 },
+        { kind: "instancePropertySet", id: textOverridden, propertyId: "missing", value: "Upgrade" },
+      ]) textRefusals.push((await ask("apply", { intent })).error);
+      const unchangedTextRevision = (await send("refreshImages")).revision === beforeTextRefusals;
+      await applyText("componentPropertyDefault", { id: textComponent, propertyId: textPropertyId, value: "Continue" });
+      const changedText = await hashes(), textDefaultValue = state.componentPropertyDefinitions[0].defaultValue;
+      await applyText("select", { ids: [textOverridden] });
+      await applyText("instancePropertySet", { id: textOverridden, propertyId: textPropertyId, value: "Upgrade" });
+      const assignedText = await hashes(), textAssignments = state.componentPropertyAssignments;
+      await applyText("undo");
+      const unassignedText = await hashes(), undoTextAssignments = state.componentPropertyAssignments;
+      await applyText("undo");
+      const restoredTextDefault = await hashes();
+      await applyText("redo");
+      const redoneTextDefault = await hashes();
+      await applyText("redo");
+      const redoneTextAssignment = await hashes();
+      const savedText = await send("save");
+      start();
+      rasters.clear();
+      await send("open", { name: "Button.fig", data: savedText.data });
+      for (const { id, data } of state.images) rasters.set(id, data);
+      const reopenedText = await hashes();
+      const textPropertyPng = [...rasters.get(textOverridden)];
+      await select(textOverridden);
+      const reopenedTextDefinition = state.componentPropertyDefinitions[0];
+      const reopenedTextAssignments = state.componentPropertyAssignments;
+      const textProperty = {
+        textDefinition, undoneTextExpose, redoneTextExpose, textRefusals, unchangedTextRevision,
+        initialText, changedText, textDefaultValue, assignedText, textAssignments, unassignedText,
+        undoTextAssignments, restoredTextDefault, redoneTextDefault, redoneTextAssignment, reopenedText,
+        reopenedTextDefinition, reopenedTextAssignments, textPropertyPng,
+      };
       return { empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
         swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing,
-        visibility };
+        visibility, textProperty };
     } finally {
       worker?.terminate();
     }
@@ -471,11 +548,45 @@ try {
     await writeFile(file, Uint8Array.from(publication.reopenedPng));
     console.log("Reopened library instance raster:", file);
   }
+  const textProperty = trace.textProperty;
+  const { id: textPropertyId } = textProperty.textDefinition;
+  assert.match(textPropertyId, /^prop:/);
+  assert.deepEqual(textProperty.textDefinition, { id: textPropertyId, name: "Label", type: "TEXT", defaultValue: "Button" });
+  assert.deepEqual(textProperty.undoneTextExpose, []);
+  assert.deepEqual(textProperty.redoneTextExpose, [textProperty.textDefinition]);
+  assert.deepEqual(textProperty.textRefusals, ["invalid", "invalid", "invalid", "invalid", "invalid", "invalid"]);
+  assert.equal(textProperty.unchangedTextRevision, true);
+  assert.equal(textProperty.textDefaultValue, "Continue");
+  assert.deepEqual(textProperty.textAssignments, { [textPropertyId]: "Upgrade" });
+  assert.deepEqual(textProperty.undoTextAssignments, {});
+  assert.equal(new Set(textProperty.initialText).size, 1);
+  assert.equal(new Set(textProperty.changedText).size, 1);
+  assert.notEqual(textProperty.changedText[0], textProperty.initialText[0]);
+  assert.deepEqual(textProperty.assignedText.slice(0, 2), textProperty.changedText.slice(0, 2));
+  assert.notEqual(textProperty.assignedText[2], textProperty.changedText[2]);
+  assert.notEqual(textProperty.assignedText[2], textProperty.initialText[2]);
+  assert.deepEqual(textProperty.unassignedText, textProperty.changedText);
+  assert.deepEqual(textProperty.restoredTextDefault, textProperty.initialText);
+  assert.deepEqual(textProperty.redoneTextDefault, textProperty.changedText);
+  assert.deepEqual(textProperty.redoneTextAssignment, textProperty.assignedText);
+  assert.deepEqual(textProperty.reopenedText, textProperty.assignedText);
+  const reopenedTextPropertyId = textProperty.reopenedTextDefinition.id;
+  assert.deepEqual(textProperty.reopenedTextDefinition, {
+    ...textProperty.textDefinition, id: reopenedTextPropertyId, defaultValue: "Continue",
+  });
+  assert.deepEqual(textProperty.reopenedTextAssignments, { [reopenedTextPropertyId]: "Upgrade" });
+  if (process.env.STEP9_CAPTURE_DIR) {
+    await mkdir(process.env.STEP9_CAPTURE_DIR, { recursive: true });
+    const file = join(process.env.STEP9_CAPTURE_DIR, "0301-property-text.png");
+    await writeFile(file, Uint8Array.from(textProperty.textPropertyPng));
+    console.log("Reopened text property instance raster:", file);
+  }
   console.log("Passed FIG component commands, swap raster, undo/redo, refusals and FIG reopen in Chromium", browser.version());
   console.log("Passed component propagation to a second visible page on edit, undo and redo");
   console.log("Passed local FIG library discovery, preview PNGs, selective update, disconnect, undo/redo and reopen");
   console.log("Passed local FIG library publishing, republishing, hidden-page asset discovery, insertion, refusals, undo/redo and reopen");
   console.log("Passed Boolean visibility defaults, instance assignments, raster pixels, refusals, undo/redo and FIG reopen");
+  console.log("Passed Text property defaults, instance assignments, raster pixels, refusals, undo/redo and FIG reopen");
 } finally {
   await browser.close();
   server.close();

@@ -24,6 +24,8 @@ export const componentEdits = new Set([
 ]);
 
 const propertyEdits = new Set(["componentPropertyExpose", "componentPropertyDefault", "instancePropertySet"]);
+const propertyFields = new Set(["VISIBLE", "TEXT"]);
+const propertyTypes = new Set(["BOOLEAN", "TEXT"]);
 
 export const libraryEdits = new Set(["libraryUpdate", "libraryDisconnect", "libraryInsert"]);
 
@@ -278,7 +280,7 @@ export function editLibrary(editor, page, { kind, libraryId, assetKey, x, y }, {
     }));
 }
 
-function propertyError(graph, page, { kind, id, name, propertyId, value }) {
+function propertyError(graph, page, { kind, id, field = "VISIBLE", name, propertyId, value }) {
   const node = typeof id === "string" && graph.getNode(id);
   if (!node || id === page || node.internalOnly || graph.pageOf(id) !== page) return "unknown-layer";
   const capability = getNodeEditCapability(graph, id);
@@ -286,16 +288,18 @@ function propertyError(graph, page, { kind, id, name, propertyId, value }) {
   if (graph.closest(id, layer => layer.locked || layer.internalOnly)) return "invalid";
   if (kind === "componentPropertyExpose") {
     const context = componentAuthoringContext(graph, id);
-    if (!context?.fields.includes("VISIBLE") || typeof name !== "string" || !name.trim()) return "invalid";
+    if (!propertyFields.has(field) || !context?.fields.includes(field) || typeof name !== "string" || !name.trim()) return "invalid";
     const owner = getNodeEditCapability(graph, context.owner.id);
     if (!owner.editable) return owner.reason;
     return componentPropertyNameExists(graph, context.owner, name.trim()) ? "invalid" : null;
   }
-  if (typeof propertyId !== "string" || (value !== "true" && value !== "false")) return "invalid";
+  if (typeof propertyId !== "string" || typeof value !== "string") return "invalid";
   if (kind === "componentPropertyDefault") {
     if (node.type !== "COMPONENT" && node.type !== "COMPONENT_SET") return "invalid";
-    if (!node.componentPropertyDefinitions.some(def => def.id === propertyId && def.type === "BOOLEAN")) return "invalid";
-    for (const { node: source } of componentPropertySources(graph, id, propertyId)) {
+    const def = node.componentPropertyDefinitions.find(item => item.id === propertyId && propertyTypes.has(item.type));
+    if (!def || (def.type === "BOOLEAN" && value !== "true" && value !== "false")) return "invalid";
+    for (const { node: source, field: sourceField } of componentPropertySources(graph, id, propertyId)) {
+      if (sourceField === "TEXT" && source.type !== "TEXT") return "invalid";
       const capability = getNodeEditCapability(graph, source.id);
       if (!capability.editable) return capability.reason;
     }
@@ -303,8 +307,8 @@ function propertyError(graph, page, { kind, id, name, propertyId, value }) {
   }
   if (node.type !== "INSTANCE" || node.parentId !== page) return "invalid";
   resolveFigComponent(graph, node.componentId);
-  return componentPropertyDefinitions(graph, node).some(def => def.id === propertyId && def.type === "BOOLEAN")
-    ? null : "invalid";
+  const def = componentPropertyDefinitions(graph, node).find(item => item.id === propertyId && propertyTypes.has(item.type));
+  return def && (def.type !== "BOOLEAN" || value === "true" || value === "false") ? null : "invalid";
 }
 
 export function componentError(graph, page, intent, selection) {
@@ -355,7 +359,7 @@ export function editComponent(editor, page, intent) {
   const { kind, id, componentId, x, y } = intent;
   switch (kind) {
     case "componentPropertyExpose":
-      return editor.exposeComponentProperty(id, "VISIBLE", intent.name);
+      return editor.exposeComponentProperty(id, intent.field ?? "VISIBLE", intent.name);
     case "componentPropertyDefault":
       editor.setComponentPropertyDefault(id, intent.propertyId, intent.value);
       break;
