@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
 import { parseArgs } from "node:util";
 
 const [source, work, ...args] = process.argv.slice(2);
-const { values } = parseArgs({ args, options: { "write-visual": { type: "string" } } });
+const { values } = parseArgs({ args, options: { "write-visual": { type: "string" }, "write-range-visual": { type: "string" } } });
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
   ".ttf": "font/ttf", ".woff2": "font/woff2", ".fig": "application/octet-stream" };
@@ -163,8 +163,171 @@ try {
   assert.notEqual(reopened, created);
   assert.equal(await menu("fill").inputValue(), reopened);
   assert.deepEqual(await snapshot(), { ...restyled, revision: 0 });
-  if (values["write-visual"]) await tab.screenshot({ path: values["write-visual"] });
   console.log("FIG reopen preserved style links, updated pixels and text geometry; created style got a new ID");
+
+  await apply({ kind: "styleRemove", styleId: reopened });
+  assert.equal(await menu("fill").inputValue(), "");
+  assert.deepEqual(await menu("fill").locator("option").allTextContents(), ["None", "Ocean"]);
+  assert.deepEqual(await snapshot(), { ...restyled, revision: 1 }, "removal keeps pixels and geometry");
+  await apply({ kind: "undo" });
+  assert.equal(await menu("fill").inputValue(), reopened);
+  await apply({ kind: "redo" });
+  assert.equal(await menu("fill").inputValue(), "");
+  await tab.evaluate(async () => {
+    const { visit, revision } = workspace.state;
+    const { data } = await workspace.ask(workspace.worker, { op: "save", visit, revision });
+    await workspace.open(new File([data], "After removal.fig"));
+  });
+  await select("Target");
+  assert.equal(await menu("fill").inputValue(), "");
+  assert.deepEqual(await menu("fill").locator("option").allTextContents(), ["None", "Ocean"]);
+  assert.deepEqual(await snapshot(), { ...restyled, revision: 0 });
+  if (values["write-visual"]) await tab.screenshot({ path: values["write-visual"] });
+  console.log("Removal cleared the link and the picker entry, kept pixels, and survived undo, redo and FIG reopen");
+
+  await tab.evaluate(async () => {
+    const { data } = await workspace.ask(workspace.worker, { op: "snapshot" });
+    window.beforeRangeStyles = new File([data], "Before range styles.fig");
+  });
+  await select("Range label");
+  const type = await id("text", "Large label"), ink = await id("fill", "Ocean");
+  const editor = tab.locator(".label-input");
+  const selectCharacters = async () => {
+    if (!(await editor.count())) {
+      await tab.waitForFunction(() => !workspace.busy && workspace.labelTarget());
+      await tab.evaluate(() => workspace.activeCanvas().focus());
+      await tab.keyboard.press("Enter");
+    }
+    await editor.waitFor({ state: "attached" });
+    await editor.press("Home");
+    for (const _ of "Selected") await editor.press("Shift+ArrowRight");
+    await tab.waitForFunction(() => {
+      const input = workspace.textSelection?.input;
+      return input?.value.slice(input.selectionStart, input.selectionEnd) === "Selected";
+    });
+  };
+  const pickRange = async (kind, styleId) => {
+    await selectCharacters();
+    await menu(kind).focus();
+    await pick(kind, styleId);
+  };
+  const captureRange = () => tab.evaluate(() => {
+    const row = workspace.state.rows.find(row => row.name === "Range label");
+    const { bitmap, dx, dy } = workspace.tabs.get(workspace.active).images.get(row.id);
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 70;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "white";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, dx, dy);
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    const black = [], red = [];
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const bounds = g < 30 && b < 30 ? r < 30 ? black : r > 225 ? red : null : null;
+      if (bounds) {
+        const x = (i / 4) % canvas.width, y = Math.floor(i / 4 / canvas.width);
+        bounds[0] = Math.min(x, bounds[0] ?? x);
+        bounds[1] = Math.min(y, bounds[1] ?? y);
+        bounds[2] = Math.max(x, bounds[2] ?? x);
+        bounds[3] = Math.max(y, bounds[3] ?? y);
+      }
+    }
+    return { black, red, image: canvas.toDataURL() };
+  });
+  const plain = await captureRange();
+  await pickRange("text", type);
+  const sized = await captureRange();
+  await pickRange("fill", ink);
+  const ranged = await captureRange();
+  const height = ([, top, , bottom]) => bottom - top + 1;
+  assert.deepEqual(plain.red, []);
+  assert.deepEqual(sized.red, []);
+  assert.ok(ranged.red[2] < ranged.black[0], "only the left word takes the updated red style");
+  assert.ok(height(ranged.red) > height(ranged.black), "the styled word is larger than the untouched word");
+  assert.equal(height(ranged.black), height(plain.black), "untouched characters keep their original size");
+  assert.equal(await editor.count(), 1, "the inspector keeps the character selection active");
+  await editor.press("Escape");
+  await settled();
+  await apply({ kind: "undo" });
+  assert.equal((await captureRange()).image, sized.image);
+  await apply({ kind: "undo" });
+  assert.equal((await captureRange()).image, plain.image);
+  await apply({ kind: "redo" });
+  await apply({ kind: "redo" });
+  assert.equal((await captureRange()).image, ranged.image);
+  await tab.evaluate(async () => {
+    const { visit, revision } = workspace.state;
+    const { data } = await workspace.ask(workspace.worker, { op: "save", visit, revision });
+    await workspace.open(new File([data], "Selected characters.fig"));
+  });
+  const reopenedRange = await captureRange();
+  assert.equal(reopenedRange.image, ranged.image, "independently reopened FIG keeps both rendered ranges");
+  if (values["write-range-visual"]) {
+    const proof = await tab.evaluate(async images => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 672;
+      canvas.height = 118;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#edf1f6";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      for (const [i, [label, url]] of images.entries()) {
+        const bitmap = await createImageBitmap(await (await fetch(url)).blob());
+        const x = 10 + 332 * i;
+        ctx.fillStyle = "#263142";
+        ctx.font = "14px sans-serif";
+        ctx.fillText(label, x + 4, 22);
+        ctx.drawImage(bitmap, x, 32);
+        bitmap.close();
+      }
+      return canvas.toDataURL().split(",")[1];
+    }, [["Before applying styles", plain.image], ["After applying both styles and reopening FIG", reopenedRange.image]]);
+    await writeFile(values["write-range-visual"], Buffer.from(proof, "base64"));
+  }
+  console.log("Range styles: selected red glyphs", ranged.red, "untouched black glyphs", ranged.black,
+    "· undo, redo and FIG reopen preserved the expected rasters");
+
+  await tab.evaluate(() => workspace.open(window.beforeRangeStyles));
+  await select("Range label");
+  const reopenedInk = await id("fill", "Ocean");
+  await selectCharacters();
+  await editor.dispatchEvent("compositionstart");
+  const composing = await tab.evaluate(() => workspace.state.revision);
+  await pick("fill", "");
+  assert.equal(await tab.evaluate(() => workspace.state.revision), composing, "a picker does not style IME preedit");
+  await editor.dispatchEvent("compositionend", { data: "" });
+  await editor.press("End");
+  await tab.waitForFunction(() => {
+    const label = workspace.textSelection;
+    return label && !label.point && label.input.selectionStart === label.input.selectionEnd;
+  });
+  await menu("fill").focus();
+  await pick("fill", reopenedInk);
+  assert.equal(await menu("fill").inputValue(), reopenedInk, "a collapsed selection applies a layer style");
+  assert.deepEqual((await captureRange()).black, [], "the layer style affects both words");
+  await editor.press("Escape");
+  await settled();
+  await apply({ kind: "undo" });
+  assert.equal((await captureRange()).image, plain.image);
+
+  await selectCharacters();
+  await tab.keyboard.insertText("😊Typed");
+  await editor.press("Shift+End");
+  await tab.waitForFunction(() => {
+    const draft = workspace.textSelection;
+    const input = draft?.input;
+    return input && !draft.point && input.value.slice(input.selectionStart, input.selectionEnd) === " Untouched";
+  });
+  await menu("fill").focus();
+  await pick("fill", reopenedInk);
+  const typed = await captureRange();
+  assert.equal(await editor.inputValue(), "😊Typed Untouched");
+  assert.ok(typed.black[2] < typed.red[0],
+    `style offsets apply after pending UTF-16 input: black ${typed.black}, red ${typed.red}`);
+  await editor.press("Escape");
+  await settled();
+  console.log("Range styles: IME preedit ignored, collapsed selection used the layer, and pending UTF-16 typing committed before the range");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log("Chromium", browser.version(), "· web workspace shared style editing passed");

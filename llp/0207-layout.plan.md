@@ -55,13 +55,17 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 20. Scrub the primary-axis gap of one eligible top-level flex frame on the canvas. Show a transient reflow without changing the document or revision; commit the new gap as one layout edit on release. Compare the preview, settled reflow and history with the pinned source for vertical, right-to-left and wrapped flows.
 
-**Next:** Add a canvas control for the counter-axis gap of one eligible top-level wrapped flex frame. Compare its preview, settled reflow and one-step history with the source. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+21. Scrub the counter-axis gap between wrapped lines of one eligible top-level flex frame on the canvas. Preview the reflow without changing the document or revision and commit one `counterAxisSpacing` edit on release. Compare wrapped rows and columns with the pinned Core layout through preview, settlement, Undo and Redo.
+
+**Next:** Wire a canvas padding control for one eligible top-level auto-layout frame. Compare its preview, settled reflow and one-step history with the source. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 21 evidence](../evidence/0207.md#step-21-workspace-canvas-counter-axis-gap) covers wrapped rows and columns, transient preview, settled reflow and history.
 
 [Step 20 evidence](../evidence/0207.md#step-20-workspace-canvas-primary-axis-gap) covers primary-axis gap preview, settled reflow and history.
 

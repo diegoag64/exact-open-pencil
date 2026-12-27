@@ -1,4 +1,85 @@
+@MainActor private var svgExportDestination: URL?
+@MainActor private var svgExportSuggestion: String?
+
 extension Board {
+  private func testSVGExportURL(name: String, _ completion: @escaping (URL?) -> Void) {
+    svgExportSuggestion = name
+    completion(svgExportDestination)
+  }
+
+  fileprivate func captureSVGExport(to destination: URL) async throws {
+    guard let button = inspectorContent.subviews.first(where: {
+      $0.accessibilityIdentifier() == "export-svg"
+    }) as? NSButton, !button.isHidden, button.isEnabled else { throw Failure("SVG export action unavailable") }
+    svgExportDestination = destination
+    defer { svgExportDestination = nil }
+    guard button.sendAction(button.action, to: button.target) else { throw Failure("SVG export action not wired") }
+    while busy { try await Task.sleep(for: .milliseconds(10)) }
+    guard try !Data(contentsOf: destination).isEmpty else { throw Failure("Host did not export SVG") }
+  }
+
+  private func verifySVGExport(_ folder: URL) async throws {
+    guard let button = inspectorContent.subviews.first(where: {
+      $0.accessibilityIdentifier() == "export-svg"
+    }) as? NSButton else { throw Failure("SVG export inspector action missing") }
+    guard let before = state, before.dirty, !button.isHidden, button.isEnabled else {
+      throw Failure("SVG export action unavailable")
+    }
+    func click() throws {
+      guard button.sendAction(button.action, to: button.target) else {
+        throw Failure("SVG export action not wired")
+      }
+    }
+    func checkState() throws {
+      guard state?.dirty == before.dirty, state?.revision == before.revision,
+            state?.undo == before.undo, state?.redo == before.redo,
+            state?.selection == before.selection else { throw Failure("SVG export changed document or history") }
+    }
+    svgExportDestination = nil
+    try click()
+    guard svgExportSuggestion == "Triangle.svg", !busy else { throw Failure("SVG export cancellation or filename") }
+    try checkState()
+    let wrongType = folder.appendingPathComponent("native-export.fig")
+    svgExportDestination = wrongType
+    try click()
+    while busy { try await Task.sleep(for: .milliseconds(10)) }
+    guard !FileManager.default.fileExists(atPath: wrongType.path) else { throw Failure("SVG wrote to a FIG filename") }
+    try checkState()
+
+    let existing = folder.appendingPathComponent("existing.svg")
+    let sentinel = Data("Existing file".utf8)
+    try sentinel.write(to: existing)
+    svgExportDestination = existing
+    try click()
+    while busy { try await Task.sleep(for: .milliseconds(10)) }
+    guard try Data(contentsOf: existing) == sentinel else { throw Failure("SVG export overwrote an existing file") }
+    try checkState()
+
+    let destination = folder.appendingPathComponent("native-export.svg")
+    svgExportDestination = destination
+    try click()
+    while busy { try await Task.sleep(for: .milliseconds(10)) }
+    guard let bytes = try? Data(contentsOf: destination),
+          let markup = String(data: bytes, encoding: .utf8), !markup.isEmpty else {
+      throw Failure("SVG export did not write nonempty UTF-8")
+    }
+    let xml = try XMLDocument(xmlString: markup, options: [])
+    let paths = try xml.nodes(forXPath: "//*[local-name()='path']")
+    guard xml.rootElement()?.localName == "svg", xml.rootElement()?.uri == "http://www.w3.org/2000/svg",
+          paths.count == 1, let path = paths.first as? XMLElement,
+          path.attribute(forName: "d")?.stringValue == "M0 55L40 0L80 55L0 55Z",
+          path.attribute(forName: "fill")?.stringValue?.lowercased() == "#e97922" else {
+      throw Failure("SVG export did not preserve the selected triangle path and paint")
+    }
+    try checkState()
+    layoutSubtreeIfNeeded()
+    guard let capture = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("SVG export capture") }
+    cacheDisplay(in: bounds, to: capture)
+    guard let png = capture.representation(using: .png, properties: [:]) else { throw Failure("SVG export PNG") }
+    try png.write(to: folder.appendingPathComponent("svg-export.png"))
+    print("Passed background macOS SVG export and cancellation")
+  }
+
   private final class TransferDrag: NSObject, NSDraggingInfo {
       let draggingPasteboard = NSPasteboard(name: .init("pencil-test-" + UUID().uuidString))
       var draggingSourceOperationMask: NSDragOperation = .copy
@@ -83,6 +164,9 @@ extension Board {
     apply(["kind": "select", "ids": [triangle.id]])
     try await settleSVG()
     try expect(state?.selection == [triangle.id] && state?.vectorVertices?.count == 3, "SVG vector selection")
+    if ProcessInfo.processInfo.environment["TRIAL"] == "svg-placement" {
+      try await verifySVGExport(folder)
+    }
     apply(["kind": "vector", "op": "setVertexCornerRadius", "id": triangle.id, "vertexIndex": 1, "radius": 12])
     try await settleSVG()
     try expect(state?.vectorVertices?[1].cornerRadius == 12, "SVG vertex edit")
@@ -96,5 +180,9 @@ extension Board {
       try await settleSVG()
     }
     try expect(state?.rows.isEmpty == true, "SVG edits fully undone")
+    if ProcessInfo.processInfo.environment["TRIAL"] == "svg-placement" {
+      let button = inspectorContent.subviews.first { $0.accessibilityIdentifier() == "export-svg" }
+      try expect(button?.isHidden == true, "SVG export must be unavailable for empty selection")
+    }
   }
 }
