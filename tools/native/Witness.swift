@@ -6483,12 +6483,17 @@ extension Board {
     guard labels.count == 2, labels[0] != labels[1], labels.contains("other") else {
       throw Failure("Ambiguous recent names")
     }
-    for index in 1...11 { remember(folder.appendingPathComponent("test-\(index).fig")) }
+    func rememberFixture(_ index: Int) async throws {
+      let url = folder.appendingPathComponent("test-\(index).fig")
+      try Data().write(to: url)
+      await remember(url)
+    }
+    for index in 1...11 { try await rememberFixture(index) }
     guard recentFiles.count == 10, recentFiles.last?.path.hasSuffix("/test-2.fig") == true else {
       throw Failure("Incorrect recent limit")
     }
     setRecentLimit("25")
-    for index in 12...13 { remember(folder.appendingPathComponent("test-\(index).fig")) }
+    for index in 12...13 { try await rememberFixture(index) }
     setRecentLimit("10")
     guard recentRows().count == 10 else { throw Failure("Limit not applied") }
     setRecentLimit("25")
@@ -6497,6 +6502,7 @@ extension Board {
     setRecentLimit("1001")
     guard recentRows().count == 1 else { throw Failure("Invalid limit accepted") }
     forget(recentFiles[0].token)
+    try await settle()
     setRecentLimit("10")
     guard recentRows().isEmpty else { throw Failure("Hidden rows returned after removal") }
     print("tabs-isolated", state?.dirty == false && state?.rows.count == 1 && state?.redo != nil)
@@ -8425,40 +8431,124 @@ extension Board {
   }
 
   private func testWorkspace() async throws {
+    guard let window, let root = window.contentView else { throw Failure("Workspace window") }
+    func view(_ id: String, in parent: NSView) -> NSView? {
+      guard !parent.isHidden else { return nil }
+      if parent.accessibilityIdentifier() == id { return parent }
+      for child in parent.subviews {
+        if let match = view(id, in: child) { return match }
+      }
+      return nil
+    }
+    func waitFor(_ label: String, _ ready: () -> Bool) async throws {
+      let deadline = ProcessInfo.processInfo.systemUptime + 3
+      while !ready() {
+        guard ProcessInfo.processInfo.systemUptime < deadline else { throw Failure("Workspace \(label)") }
+        try await Task.sleep(nanoseconds: 10_000_000)
+      }
+    }
+    func focused(_ id: String) -> Bool {
+      guard let target = view(id, in: root) else { return false }
+      return window.firstResponder === target
+    }
+    func press(_ id: String, focus: Bool = false) throws {
+      guard let button = view(id, in: root), (!focus || window.makeFirstResponder(button)),
+            button.accessibilityPerformPress() else { throw Failure("Workspace press \(id)") }
+    }
+    func key(_ character: String, _ code: UInt16) {
+      window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: character, charactersIgnoringModifiers: character,
+        isARepeat: false, keyCode: code)!)
+    }
+    func enabled(_ id: String, _ expected: Bool, at stage: String) throws {
+      guard let button = view(id, in: root), button.isAccessibilityEnabled() == expected else {
+        throw Failure("Workspace \(stage): \(id) expected enabled=\(expected), got \(String(describing: view(id, in: root)?.isAccessibilityEnabled()))")
+      }
+    }
+    func menus(_ stage: String, undo: Bool, redo: Bool, leaveOpen: Bool = false) async throws {
+      try await waitFor("\(stage): toolbar history") {
+        view("undo", in: root)?.isAccessibilityEnabled() == undo &&
+        view("redo", in: root)?.isAccessibilityEnabled() == redo
+      }
+      for id in ["file-menu", "edit-menu", "view-menu"] { try enabled(id, true, at: stage) }
+      try press("file-menu")
+      try await waitFor("\(stage): File focus") { focused("file-new-design") }
+      for id in ["file-save-copy", "file-close-tab", "file-previous-tab", "file-next-tab"] {
+        try enabled(id, true, at: stage)
+      }
+      key("\u{F703}", 124)
+      let editFocus = undo ? "edit-undo" : redo ? "edit-redo" : "edit-select-all"
+      try await waitFor("\(stage): Edit focus on \(editFocus)") { focused(editFocus) }
+      try enabled("edit-undo", undo, at: stage)
+      try enabled("edit-redo", redo, at: stage)
+      if !leaveOpen {
+        key("\u{1B}", 53)
+        try await waitFor("\(stage): Edit dismissed") {
+          focused("edit-menu") && view("edit-redo", in: root) == nil
+        }
+      }
+      print("workspace menus \(stage): File enabled, Undo \(undo), Redo \(redo), focus file-new-design → \(editFocus)")
+    }
     let first = active
-    guard state?.undo == nil, state?.dirty == false else { throw Failure("First document") }
+    guard state?.undo == nil, state?.dirty == false, window.firstResponder === self else {
+      throw Failure("First document")
+    }
+    try await menus("first open", undo: false, redo: false)
     open(folder.appendingPathComponent("Plan.fig"))
     try await settle()
     let second = active
     guard second != first, order == [first, second], state?.undo == nil else {
       throw Failure("Second document")
     }
-    guard window?.firstResponder === self else { throw Failure("Open focus") }
+    guard window.firstResponder === self else { throw Failure("Open focus") }
+    try await menus("second open", undo: false, redo: false)
     split(down: false)
     try await settle()
-    insert()
-    try await settle()
-    guard panes.count == 2, state?.activePane == 1, state?.revision == 1 else {
-      throw Failure("Split insertion")
-    }
+    guard panes.count == 2, window.firstResponder === self else { throw Failure("Split focus") }
+    try await menus("split", undo: false, redo: false)
+    try press("insert", focus: true)
+    try await waitFor("insertion revision") { state?.revision == 1 && !busy }
+    guard panes.count == 2, state?.activePane == 1 else { throw Failure("Split insertion") }
+    guard window.firstResponder === self else { throw Failure("Insertion did not focus canvas") }
+    try await menus("insertion", undo: true, redo: false)
     try type("79", into: xField)
-    guard xField.currentEditor() != nil else { throw Failure("Inspector focus") }
-    // The toolbar action commits the field before undoing the move.
-    for _ in 0..<900 where state?.revision != 3 {
-      try await Task.sleep(nanoseconds: 10_000_000)
+    guard let editor = xField.currentEditor() as? NSTextView, window.firstResponder === editor else {
+      throw Failure("Inspector focus")
     }
-    try await settle()
+    editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try await waitFor("inspector commit") { state?.revision == 2 && !busy }
+    guard state?.selected?.x == 79, xField.currentEditor() === window.firstResponder else {
+      throw Failure("Inspector commit value or focus")
+    }
+    try await menus("inspector commit", undo: true, redo: false)
+    try press("undo", focus: true)
+    try await waitFor("Undo revision") { state?.revision == 3 && !busy }
     guard state?.selected?.x == 16, state?.dirty == true, state?.redo != nil,
-          state?.undo != nil, state?.revision == 3 else { throw Failure("Inspector undo") }
-    for _ in 0..<900 where active == second {
-      try await Task.sleep(nanoseconds: 10_000_000)
+          state?.undo != nil, focused("undo") else { throw Failure("Inspector undo or focus") }
+    try await menus("Undo", undo: true, redo: true)
+    try press("file-menu")
+    try await waitFor("File close menu") { focused("file-new-design") }
+    try press("file-close-tab")
+    try await waitFor("close prompt focus") { focused("close-cancel") }
+    try press("close-cancel")
+    try await waitFor("Cancel focus returned to File") {
+      focused("file-menu") && view("close-cancel", in: root) == nil
     }
+    guard active == second, order == [first, second], panes.count == 2, state?.revision == 3,
+          state?.dirty == true else { throw Failure("Cancel retained dirty split tab") }
+    try await menus("Cancel", undo: true, redo: true)
+    try press("close", focus: true)
+    try await waitFor("discard prompt focus") { focused("close-cancel") }
+    try press("close-discard")
+    try await waitFor("discard switched documents") { active != second }
     try await settle()
     guard order == [first], active == first, state?.revision == 0,
           state?.dirty == false, state?.undo == nil, state?.redo == nil,
-          state?.layout == nil, window?.firstResponder === self else {
+          state?.layout == nil, window.firstResponder === self else {
       throw Failure("Restore clean tab")
     }
+    try await menus("Discard", undo: false, redo: false, leaveOpen: true)
     print("workspace scenario passed")
   }
 

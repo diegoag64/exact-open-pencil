@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { createAgentProcess, redactText } from "../../engine/agent-process.mjs";
+import * as agentProcess from "../../engine/agent-process.mjs";
 import { describeSession, parseModelSettings } from "../../engine/agents.mjs";
+
+const { createAgentProcess, redactText, createAcpSubagentTracker, createAgentSession } = agentProcess;
 
 const describe = providerID => describeSession(parseModelSettings({
   version: 1,
@@ -27,7 +29,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function double({ hold = false, fail = false, closeOnly = false } = {}) {
+function double({ hold = false, fail = false, closeOnly = false, onWrite } = {}) {
   const started = deferred();
   const entered = deferred();
   const calls = [];
@@ -39,7 +41,11 @@ function double({ hold = false, fail = false, closeOnly = false } = {}) {
     events.onExit({ code: null, signal: "SIGTERM" });
   };
   const handle = {
-    async write(line) { writes.push(JSON.parse(line)); },
+    async write(line) {
+      const message = JSON.parse(line);
+      writes.push(message);
+      onWrite?.(message);
+    },
     [closeOnly ? "close" : "kill"]: stop,
   };
   const launcher = {
@@ -335,3 +341,327 @@ await check("redacts stderr, including a secret split across chunks and final st
 });
 
 console.log(`PASS 0401 step 2: ${checks} checks, 0 skipped`);
+
+checks = 0;
+const update = (sessionId, fields) => ({ sessionId, update: fields });
+const status = (parent, sessionId, state) =>
+  update(parent, { sessionUpdate: "subagent_update", sessionId, state: { state } });
+const call = (sessionId, id, state = "in_progress") =>
+  update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: id, status: state });
+const chunk = (sessionId, text) => update(sessionId,
+  { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+
+await check("isolates nested session transcripts and chat-scoped tool-call attribution", () => {
+  assert.equal(typeof createAcpSubagentTracker, "function", "Step 4 ACP subagent tracker is missing");
+  const first = createAcpSubagentTracker("chat-1", "root");
+  const second = createAcpSubagentTracker("chat-2", "root");
+  assert.deepEqual(first.snapshot(), { root: [], subagents: [] });
+  first.note(status("root", "child", "running"));
+  first.note(status("child", "grandchild", "running"));
+  for (const [session, text] of [["root", "one"], ["child", "two"], ["grandchild", "three"]]) {
+    first.note(chunk(session, text));
+  }
+  first.note(call("root", "root-only"));
+  first.note(call("child", "child-only"));
+  first.note(call("grandchild", "shared"));
+  second.note(call("another-child", "shared"));
+  assert.equal(first.subagentFor("chat-1", "root-only"), undefined);
+  assert.equal(first.subagentFor("chat-1", "child-only"), "child");
+  assert.equal(first.subagentFor("chat-1", "shared"), "grandchild");
+  assert.equal(first.subagentFor("chat-2", "shared"), undefined);
+  assert.equal(second.subagentFor("chat-2", "shared"), "another-child");
+  const snapshot = first.snapshot();
+  assert.deepEqual(snapshot.root, [chunk("root", "one").update, call("root", "root-only").update]);
+  assert.deepEqual(snapshot.subagents.map(({ sessionId, parentSessionId, updates }) =>
+    [sessionId, parentSessionId, updates]), [
+    ["child", "root", [chunk("child", "two").update, call("child", "child-only").update]],
+    ["grandchild", "child", [chunk("grandchild", "three").update, call("grandchild", "shared").update]],
+  ]);
+  assert.equal(first.subagentFor("chat-1", "not-reported"), undefined);
+  assert.equal(first.note({ sessionId: "child" }), undefined);
+});
+
+await check("forgets tool attribution on completion, idle/unknown, and turn end", () => {
+  const turn = createAcpSubagentTracker("chat", "root");
+  for (const state of ["completed", "failed"]) {
+    turn.note(call("child", state));
+    turn.note(call("child", state, state));
+    assert.equal(turn.subagentFor("chat", state), undefined);
+  }
+  for (const state of ["idle", "unknown"]) {
+    turn.note(call("child", state));
+    turn.note(status("root", "child", state));
+    assert.equal(turn.subagentFor("chat", state), undefined, "finished child kept tool attribution");
+  }
+  turn.note(status("root", "child", "idle"));
+  turn.note(status("root", "working", "running"));
+  turn.note(call("working", "active"));
+  const result = turn.end();
+  assert.deepEqual(result.subagents.map(({ state }) => state), ["idle", "unknown"]);
+  assert.equal(turn.subagentFor("chat", "active"), undefined);
+  turn.note(call("working", "late"));
+  assert.equal(turn.subagentFor("chat", "late"), undefined);
+  assert.deepEqual(turn.end(), result);
+});
+
+function sessionDouble(...options) {
+  const children = options.map(({ opener = "root", resume = true, error, holdOpen = false, holdPrompt = false } = {}) => {
+    const child = double({ onWrite(message) {
+      const { id, method } = message;
+      if (id === undefined) return;
+      switch (method) {
+        case "initialize":
+          return child.reply(id, { agentCapabilities: { sessionCapabilities: resume ? { resume: {} } : {} } });
+        case "session/new":
+          if (holdOpen) return;
+          return child.reply(id, { sessionId: opener });
+        case "session/resume":
+          if (error) return child.stdout(JSON.stringify({ id, error }) + "\n");
+          return child.reply(id, {});
+        case "session/prompt":
+          if (holdPrompt) return;
+          return child.reply(id, { stopReason: "end_turn" });
+        case "session.create":
+          return child.stdout(JSON.stringify({ type: "response", id, result: { isResume: false } }) + "\n");
+      }
+    } });
+    child.reply = (id, result) => child.stdout(JSON.stringify({ id, result }) + "\n");
+    child.update = params => child.stdout(JSON.stringify({ method: "session/update", params }) + "\n");
+    return child;
+  });
+  const starts = [];
+  const launcher = {
+    workspace, mcpPort: 7600,
+    start(spec, events) {
+      const child = children[starts.length];
+      starts.push(spec);
+      assert.ok(child, "unexpected companion launch");
+      return child.launcher.start(spec, events);
+    },
+  };
+  return { launcher, starts, children };
+}
+
+const prompt = id => ({ jsonrpc: "2.0", id, method: "session/prompt", params: { prompt: [] } });
+const mcpServers = [{ name: "open-pencil", type: "http", url: "http://127.0.0.1:7600/mcp" }];
+
+await check("exit drains a reply, rejects pending work and never restarts or replays without a new caller send", async () => {
+  const { launcher, starts, children: [old, replacement] } =
+    sessionDouble({ holdPrompt: true }, { holdPrompt: true });
+  const messages = [];
+  const turns = [];
+  const owner = createAgentSession(acp, {
+    launcher, chatId: "chat", mcpServers,
+    onMessage: message => messages.push(message), onTurnEnd: turn => turns.push(turn),
+  });
+  assert.equal(await owner.reconnectToStream(), null);
+  const turn = assert.rejects(owner.send(prompt("prompt")), { code: "unexpected_exit" });
+  await tick();
+  assert.equal(owner.resumeSessionId, null, "opening a session must not make it resumable");
+  assert.deepEqual(old.writes[0].params.clientCapabilities, { subagents: {} });
+  old.update(chunk("child", "not root activity"));
+  old.update(update("root", { sessionUpdate: "available_commands_update" }));
+  assert.equal(owner.resumeSessionId, null);
+  old.update(chunk("root", "turn began"));
+  old.update(call("grandchild", "active"));
+  assert.equal(owner.resumeSessionId, "root");
+  assert.equal(owner.subagentFor("chat", "active"), "grandchild");
+  const finalReply = owner.send({ id: "reuse", method: "ping" });
+  await tick();
+  old.stdout(JSON.stringify({ id: "reuse", result: "last before exit" }));
+  old.exit();
+  assert.equal(owner.subagentFor("chat", "active"), undefined, "exit left retired attribution visible");
+  assert.equal((await finalReply).result, "last before exit");
+  await turn;
+  assert.equal(owner.subagentFor("chat", "active"), undefined);
+  assert.equal(turns[0].subagents.find(child => child.sessionId === "grandchild").state, "unknown");
+  await tick();
+  assert.equal(starts.length, 1, "unexpected exit caused a background launch");
+  assert.equal(await owner.reconnectToStream(), null);
+
+  launcher.workspace = unrelated;
+  await assert.rejects(owner.send({ id: "reuse", method: "ping" }), { code: "workspace_unavailable" });
+  assert.equal(starts.length, 1, "a saved session must not resume in a different host workspace");
+  launcher.workspace = workspace;
+  const next = owner.send({ id: "reuse", method: "ping" });
+  await tick();
+  assert.equal(starts.length, 2);
+  assert.deepEqual(replacement.writes.map(({ method }) => method), ["initialize", "session/resume", "ping"]);
+  assert.deepEqual(replacement.writes[1].params.sessionId, "root");
+  assert.deepEqual(replacement.writes[1].params.cwd, workspace);
+  assert.deepEqual(replacement.writes[1].params.mcpServers, mcpServers);
+  const count = messages.length;
+  old.reply("reuse", "retired");
+  old.update(chunk("root", "retired"));
+  old.exit();
+  assert.equal(messages.length, count);
+  replacement.reply("reuse", "replacement");
+  assert.equal((await next).result, "replacement");
+  await owner.close();
+  assert.equal(replacement.kills, 1);
+  await assert.rejects(owner.send(prompt("closed")), { code: "process_closed" });
+});
+
+await check("records a quiet completed prompt, clears nested state on cancellation and keeps the process", async () => {
+  const { launcher, starts, children: [child] } = sessionDouble({ holdPrompt: true });
+  const turns = [];
+  const owner = createAgentSession(acp, { launcher, chatId: "chat", onTurnEnd: turn => turns.push(turn) });
+  const quiet = owner.send(prompt("quiet"));
+  await tick();
+  assert.equal(owner.resumeSessionId, null);
+  child.reply("quiet", {});
+  await quiet;
+  assert.equal(owner.resumeSessionId, "root");
+  const next = owner.send(prompt("cancel"));
+  await tick();
+  child.update(status("root", "work", "running"));
+  child.update(call("work", "active"));
+  await owner.cancelTurn();
+  assert.deepEqual(child.writes.at(-1), { jsonrpc: "2.0", method: "session/cancel", params: { sessionId: "root" } });
+  assert.equal(owner.subagentFor("chat", "active"), undefined);
+  assert.equal(turns[1].subagents[0].state, "unknown");
+  child.update(call("work", "late"));
+  assert.equal(owner.subagentFor("chat", "late"), undefined);
+  child.reply("cancel", {});
+  await next;
+  assert.equal(turns.length, 2);
+  assert.equal(starts.length, 1);
+  await owner.close();
+});
+
+await check("stops startup-waiting ACP prompts without cancelling a later prompt", async () => {
+  const { launcher, starts, children: [child] } = sessionDouble({ holdOpen: true, holdPrompt: true });
+  const owner = createAgentSession(acp, { launcher });
+  const stopped = owner.send(prompt("stopped")).catch(error => error);
+  await tick();
+  assert.deepEqual(child.writes.map(w => w.method), ["initialize", "session/new"]);
+  await owner.cancelTurn();
+  await owner.cancelTurn();
+  const next = owner.send(prompt("next"));
+  void next.catch(() => {});
+  child.reply(child.writes[1].id, { sessionId: "root" });
+  await tick();
+  assert.deepEqual(child.writes.slice(2).map(({ id, method }) => ({ id, method })),
+    [{ id: "next", method: "session/prompt" }]);
+  assert.equal((await stopped).code, "turn_cancelled");
+  assert.equal(owner.resumeSessionId, null);
+  child.reply("next", { stopReason: "end_turn" });
+  assert.equal((await next).result.stopReason, "end_turn");
+  assert.equal(owner.resumeSessionId, "root");
+  assert.equal(starts.length, 1);
+  await owner.close();
+});
+
+await check("a process that exits without turn activity starts a new ACP session on next send", async () => {
+  const { launcher, children: [first, second] } = sessionDouble({ holdPrompt: true }, { opener: "fresh" });
+  const owner = createAgentSession(acp, { launcher });
+  const pending = assert.rejects(owner.send(prompt("first")), { code: "unexpected_exit" });
+  await tick();
+  first.exit();
+  await pending;
+  await owner.send(prompt("second"));
+  assert.deepEqual(second.writes.map(w => w.method), ["initialize", "session/new", "session/prompt"]);
+  assert.equal(second.writes.at(-1).params.sessionId, "fresh");
+  await owner.close();
+});
+
+await check("retains a quiet final prompt reply even when the caller sends again immediately after exit", async () => {
+  const { launcher, children: [first, second] } = sessionDouble({ holdPrompt: true }, {});
+  const owner = createAgentSession(acp, { launcher });
+  const pending = owner.send(prompt("first"));
+  await tick();
+  first.stdout(JSON.stringify({ id: "first", result: { stopReason: "end_turn" } }));
+  first.exit();
+  const next = owner.send(prompt("next"));
+  await Promise.all([pending, next]);
+  assert.deepEqual(second.writes.map(w => w.method), ["initialize", "session/resume", "session/prompt"]);
+  await owner.close();
+});
+
+for (const [label, descriptor, options] of [
+  ["replacement capability", acp, { resume: false }],
+  ["catalog capability", describe("acp:gemini-cli"), {}],
+  ["missing session", acp, { error: { code: -32002 } }],
+  ["missing Codex rollout in message", acp, { error: { code: -32603, message: "no rollout found for thread id saved" } }],
+  ["missing Codex rollout in data", acp, { error: { code: -32603, data: { details: "no rollout found for thread id saved" } } }],
+]) {
+  await check(`retires a saved ACP session on ${label} without falling back to a new session`, async () => {
+    const { launcher, starts, children: [child] } = sessionDouble(options);
+    const owner = createAgentSession(descriptor, { launcher, resume: "saved" });
+    await assert.rejects(owner.send(prompt("one")), { code: "resume_unavailable" });
+    assert.equal(owner.readOnly, true);
+    assert.equal(owner.resumeSessionId, null);
+    assert.equal(child.kills, 1);
+    assert.ok(child.writes.every(({ method }) => method === "initialize" || method === "session/resume"));
+    await assert.rejects(owner.send(prompt("two")), { code: "resume_unavailable" });
+    assert.equal(starts.length, 1);
+    await owner.close();
+  });
+}
+
+for (const [code, expected] of [[-32000, "auth_required"], [-32600, "resume_retryable"]]) {
+  await check(`preserves the saved session across ACP ${expected}`, async () => {
+    const { launcher, children: [first, second] } = sessionDouble({ error: { code } }, {});
+    const owner = createAgentSession(acp, { launcher, resume: "saved" });
+    await assert.rejects(owner.send(prompt("one")), { code: expected });
+    assert.equal(owner.resumeSessionId, "saved");
+    assert.equal(owner.readOnly, false);
+    assert.equal(first.kills, 1);
+    assert.deepEqual(first.writes.map(w => w.method), ["initialize", "session/resume"]);
+    await owner.send(prompt("two"));
+    assert.deepEqual(second.writes.map(w => w.method), ["initialize", "session/resume", "session/prompt"]);
+    assert.equal(second.writes[1].params.sessionId, "saved");
+    assert.equal(second.writes[2].params.sessionId, "saved");
+    await owner.close();
+  });
+}
+
+await check("stops an active Harness turn without closing its session", async () => {
+  const { launcher, starts, children: [child] } = sessionDouble({});
+  const owner = createAgentSession(harness, { launcher, sessionId: "logical" });
+  const sendTurn = id => owner.send({ id, method: "session.turn", params: { prompt: "work" } });
+  const turn = sendTurn("turn");
+  await tick();
+  await owner.cancelTurn();
+  await owner.cancelTurn();
+  const cancellations = child.writes.slice(2);
+  assert.deepEqual(cancellations.map(({ method, params }) => ({ method, params })),
+    [{ method: "session.cancel", params: { sessionId: "logical" } }]);
+  assert.equal(typeof cancellations[0].id, "string");
+  assert.notEqual(cancellations[0].id, "turn");
+  child.stdout(JSON.stringify({ type: "response", id: cancellations[0].id, result: { cancelled: true } }) + "\n");
+  child.stdout(JSON.stringify({ type: "response", id: "turn", result: { cancelled: true } }) + "\n");
+  assert.deepEqual((await turn).result, { cancelled: true });
+  await owner.cancelTurn();
+  const next = sendTurn("next");
+  await tick();
+  assert.deepEqual(child.writes.map(w => w.method), ["session.create", "session.turn", "session.cancel", "session.turn"]);
+  child.stdout(JSON.stringify({ type: "response", id: "next", result: { completed: true } }) + "\n");
+  assert.deepEqual((await next).result, { completed: true });
+  assert.equal(starts.length, 1);
+  assert.equal(child.kills, 0);
+  await owner.close();
+});
+
+await check("recreates the logical Harness session on next send without replaying pending work", async () => {
+  const { launcher, starts, children: [first, second] } = sessionDouble({}, {});
+  const configuration = { adapter: "pi", sandbox: "just-bash" };
+  const owner = createAgentSession(harness, { launcher, sessionId: "logical", configuration });
+  const pending = assert.rejects(owner.send({ id: "turn-one", method: "session.turn", params: { prompt: "first" } }),
+    { code: "unexpected_exit" });
+  await tick();
+  first.exit();
+  await pending;
+  assert.equal(await owner.reconnectToStream(), null);
+  assert.equal(starts.length, 1);
+  const next = owner.send({ id: "turn-two", method: "session.turn", params: { prompt: "next" } });
+  await tick();
+  assert.deepEqual(second.writes.map(w => w.method), ["session.create", "session.turn"]);
+  assert.deepEqual(second.writes[0].params, { sessionId: "logical", configuration });
+  assert.deepEqual(second.writes[1].params, { sessionId: "logical", prompt: "next" });
+  second.stdout(JSON.stringify({ type: "response", id: "turn-two", result: "fresh" }) + "\n");
+  assert.equal((await next).result, "fresh");
+  await owner.close();
+});
+
+console.log(`PASS 0401 step 4: ${checks} checks, 0 skipped`);

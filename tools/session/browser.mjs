@@ -62,6 +62,7 @@ try {
     const attach = { ...ready, op: "attach" };
     const a = await ask({ ...attach, view: "a" });
     const b = await ask({ ...attach, view: "b" });
+    const r = await ask({ ...attach, view: "r", access: "read" });
     const create = {
       ...ready,
       attachment: a.attachment,
@@ -79,6 +80,11 @@ try {
         foundMatch.field !== "name" || foundMatch.start !== 1 || foundMatch.end !== 4) {
       throw Error("Worker Find: " + JSON.stringify(found));
     }
+    const readReplace = await ask({
+      ...ready, attachment: r.attachment, op: "apply", baseRevision: 1, requestId: "read-replace",
+      intent: { kind: "replaceFindMatches", matches: found.matches, replacement: "X", keepCase: false },
+    });
+    if (readReplace.reason !== "forbidden") throw Error("Worker read-only replace: " + JSON.stringify(readReplace));
     const move = {
       ...create,
       requestId: "2",

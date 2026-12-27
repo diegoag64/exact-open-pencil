@@ -18,6 +18,8 @@ const mutations = {
     "this.advancePresentation(pres, target);"],
   "keyboard-routes": ['event.key === " " || event.key === "Enter"', 'event.key === "Enter"'],
   notes: ["this.presentationNotes.hidden = !notes;", "this.presentationNotes.hidden = true;"],
+  "transition-display": ["const displayedIndex = pres?.transition?.slideIndex ?? pres?.slideIndex;",
+    "const displayedIndex = pres?.slideIndex;"],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
@@ -121,6 +123,7 @@ const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
   images: new Map(), previews: { updated: noOp }, events: { emit: noOp }, trackDraft: noOp, paint: noOp,
   showFontIssues: noOp, layoutPanes: noOp, showRevision: noOp, inspect: noOp, clearTextSelection: noOp,
   cancelWheel: noOp, closeFileMenu: noOp, clearLibraryPreview: noOp, setDrawer: noOp, redrawFonts: noOp,
+  closePhotoPicker() {},
   notice: (message, error) => notices.push({ message, error }),
 });
 ws.bindPresentationControl();
@@ -158,6 +161,23 @@ async function reply(index, time, { error, stale, staleBuild, motion = false, bu
 function shown(index, time) {
   assert.equal(ws.presentationSlide.textContent, `Slide ${index + 1} / ${slides.length}`);
   assert.deepEqual(bar.dataset, { slide: index + 1, time });
+}
+function shownNotes(text, label = "Speaker notes") {
+  assert.equal(notes.hidden, text === "", "speaker notes visibility follows the current slide");
+  assert.equal(notes.textContent, text, "speaker notes show plain text for the current slide");
+  assert.equal(notes.attrs["aria-label"], label, "speaker notes use the localized accessible label");
+}
+function transitionDisplay(text, time) {
+  assert.equal(ws.presentationSlide.textContent, `Slide 2 / ${slides.length}`,
+    "the counter shows the incoming slide during a transition");
+  shownNotes(text);
+  if (time === undefined) return;
+  assert.equal(bar.dataset.slide, 2, "the accepted transition frame identifies the incoming slide");
+  assert.equal(bar.dataset.transitionTime, time);
+}
+function clearedDisplay() {
+  assert.equal(ws.presentationSlide.textContent, "");
+  shownNotes("");
 }
 function key(key, { handled = true, target = bar, ...modifiers } = {}) {
   let prevented = false, stopped = false;
@@ -397,10 +417,11 @@ await reply(1, 0);
 toggle.onclick();
 console.log("PASS .deck canvas drops open through the web workspace and present slides in deck order");
 
+const outgoingNotes = "Blue cue", incomingNotes = "Green cue";
 slides = [
-  { ...slides[0], duration: 2, autoplay: false, buildDurations: [0, 1],
+  { ...slides[0], notes: outgoingNotes, duration: 2, autoplay: false, buildDurations: [0, 1],
     transition: { type: "PUSH_FROM_RIGHT", duration: 1 } },
-  { ...slides[1], buildDurations: [1], transition: { type: "NONE", duration: 1 } },
+  { ...slides[1], notes: incomingNotes, buildDurations: [1], transition: { type: "NONE", duration: 1 } },
   { ...slides[2], transition: { type: "DISSOLVE", duration: 0 } },
   { id: "last", duration: 0 },
 ];
@@ -424,7 +445,7 @@ async function enterTransition({ playing = false } = {}) {
   }
   next.onclick();
 }
-async function replyTransition(time, { playing = false, wrongTarget = false,
+async function replyTransition(time, { playing = false, wrongTarget = false, error,
   outgoingTimelineTime = 0.75, outgoingBuildPlayed } = {}) {
   assert.equal(requests.length, 1, "at most one transition sample is in flight");
   const { worker: target, message } = requests.shift();
@@ -436,7 +457,7 @@ async function replyTransition(time, { playing = false, wrongTarget = false,
       ...(outgoingBuildPlayed !== undefined && { outgoingBuildPlayed }) },
     viewport: { x: -15, y: -10, scale: 2, width: 640, height: 480 },
   });
-  target.onmessage({ data: { result: {
+  target.onmessage({ data: error ? { error } : { result: {
     fromSlideId: "blue", toSlideId: wrongTarget ? "red" : "green", slideIndex: 1, slideNumber: 2,
     slideCount: slides.length, time, duration: 1, completed: time === 1, revision: 7, visit: 2,
     data: new Uint8Array([1]),
@@ -444,13 +465,16 @@ async function replyTransition(time, { playing = false, wrongTarget = false,
   await settle();
 }
 await enterTransition();
+transitionDisplay(incomingNotes);
 clock.advance(1500);
 await replyTransition(0);
 assert.equal(ws.presentation.slide.id, "blue");
+transitionDisplay(incomingNotes, 0);
 clock.advance(500);
 await replyTransition(0.5);
 assert.equal(ws.presentation.slide.id, "blue");
 assert.equal(bar.dataset.transitionTime, 0.5);
+transitionDisplay(incomingNotes, 0.5);
 clock.advance(500);
 await replyTransition(1);
 assert.equal(ws.presentation.slide.id, "green");
@@ -483,6 +507,7 @@ prev.onclick();
 await replyTransition(0.25);
 await reply(0, 0.75, outgoing);
 shown(0, 0.75);
+shownNotes(outgoingNotes);
 assert.equal(frames.size, 0);
 toggle.onclick();
 
@@ -516,13 +541,22 @@ for (const dismiss of [() => key("Escape"), () => toggle.onclick(),
   assert.equal(bitmaps.length, beforeLateBitmap, "dismissal drops the late transition sample");
   assert.equal(ws.presentation, null);
   assert.deepEqual(bar.dataset, {});
+  clearedDisplay();
   assert.equal(frames.size, 0);
   if (ws.active === "two") ws.activate("one", true);
 }
-await enterTransition();
-await replyTransition(0, { wrongTarget: true });
-assert.equal(ws.presentation, null);
-assert.deepEqual(notices.pop(), { message: "Stale presentation sample", error: true });
+for (const [replyOptions, message] of [
+  [{ wrongTarget: true }, "Stale presentation sample"],
+  [{ error: "Transition sample failed" }, "Transition sample failed"],
+]) {
+  await enterTransition();
+  transitionDisplay(incomingNotes);
+  await replyTransition(0, replyOptions);
+  assert.equal(ws.presentation, null);
+  assert.deepEqual(bar.dataset, {});
+  clearedDisplay();
+  assert.deepEqual(notices.pop(), { message, error: true });
+}
 assert.equal(frames.size, 0);
 assert.equal(requests.length, 0);
 assert(bitmaps.every(bitmap => bitmap.closed));
@@ -563,8 +597,13 @@ shown(0, 0.75);
 clock.advance(1);
 assert.equal(requests.length, 1, "at the deadline the transition starts despite the pending click build");
 assert.equal(requests[0].message.options?.outgoingBuildPlayed, 0, "timed departure keeps the click build unplayed");
+transitionDisplay(incomingNotes);
 await replyTransition(0, { outgoingBuildPlayed: 0 });
-clock.advance(1000);
+transitionDisplay(incomingNotes, 0);
+clock.advance(500);
+await replyTransition(0.5, { outgoingBuildPlayed: 0 });
+transitionDisplay(incomingNotes, 0.5);
+clock.advance(500);
 await replyTransition(1, { outgoingBuildPlayed: 0 });
 await reply(1, 0);
 shown(1, 0);
@@ -725,11 +764,6 @@ slides = [
 ];
 const noted = projection(slides);
 const beforeNotes = structuredClone(noted);
-function shownNotes(text, label = "Speaker notes") {
-  assert.equal(notes.hidden, text === "", "speaker notes visibility follows the current slide");
-  assert.equal(notes.textContent, text, "speaker notes show plain text for the current slide");
-  assert.equal(notes.attrs["aria-label"], label, "speaker notes use the localized accessible label");
-}
 ws.update(noted);
 toggle.onclick();
 shownNotes(openingNotes);
@@ -744,11 +778,12 @@ ws.language = "en";
 ws.syncPresentationControl();
 await reply(0, 0);
 clock.advance(500);
+transitionDisplay("");
 await replyTransition(0, { outgoingTimelineTime: 0, outgoingBuildPlayed: 0 });
-shownNotes(openingNotes);
+transitionDisplay("", 0);
 clock.advance(500);
 await replyTransition(0.5, { outgoingTimelineTime: 0, outgoingBuildPlayed: 0 });
-shownNotes(openingNotes);
+transitionDisplay("", 0.5);
 clock.advance(500);
 await replyTransition(1, { outgoingTimelineTime: 0, outgoingBuildPlayed: 0 });
 await reply(1, 0);
@@ -764,6 +799,7 @@ await reply(0, 0);
 shownNotes(openingNotes);
 key("Escape");
 shownNotes("");
+clearedDisplay();
 assert.equal(focused, toggle);
 assert.equal(frames.size, 0);
 assert.equal(timers.size, 0);

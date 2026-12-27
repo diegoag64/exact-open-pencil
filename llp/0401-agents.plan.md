@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/agents.mjs`, `engine/agent-process.mjs`, `tools/agents.py`, `tools/agents/`
+**Governs:** `engine/agents.mjs`, `engine/agent-process.mjs`, `engine/agent-edits.mjs`, `tools/agents.py`, `tools/agents/`
 **Source:** `packages/core/src/ai`, `src/app/ai/agents/process.ts`, `src/app/ai/transports`, `src/app/ai/skills`, `packages/harness/src`, `desktop/src/agents`, `desktop/src/host`, `tests/e2e/chat`, `packages/harness/tests`, `tests/e2e/native/agents.spec.ts`
 **Related:** LLP 0400, LLP 0201
 
@@ -29,4 +29,8 @@
 
 [Workspace gate evidence](../evidence/0401.md#step-2-host-workspace-gate) verifies that ACP needs an app-owned workspace from the host and cannot select a different one on launch or at session open. Harness receives no project directory. The probe uses launcher doubles; real companions are not enabled.
 
-Next in Step 2: port nested agents and reconnect. LLP 0400 and 0201 are still Active, so this plan cannot complete before them. The Step 3 scoped-edit replay remains unmeasured.
+[Nested agents and reconnect evidence](../evidence/0401.md#nested-agents-and-reconnect) verifies turn-scoped ACP attribution and transcripts, caller-driven process replacement, ACP session resume refusals, and Harness session recreation over launcher doubles. No native agent or chat UI is wired.
+
+[Step 5 evidence](../evidence/0401.md#step-5-scoped-edit-replay) exercises Step 3 at the engine boundary with scripted streams and real document sessions. The probe compares speculative previews, document edits, Core undo state and reply outcomes through Stop, explicit regeneration, grant revocation, companion failure, credential rotation and document switching.
+
+Next: wire the replay boundary into chat and the native host, then verify the same behavior with real companions. UI, native and real-companion acceptance are open, as are prerequisites LLP 0400 and LLP 0201. The `0401/agents` property remains unmeasured.
