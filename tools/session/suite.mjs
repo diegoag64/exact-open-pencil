@@ -2418,6 +2418,146 @@ test("collection and mode journal replays with fresh IDs", () => {
   doc.close();
 });
 
+const setBinding = (id, field, variableId) => ({ kind: "variableBinding", id, field, variableId });
+const shadow = { type: "DROP_SHADOW", visible: true, color: { r: 0, g: 0, b: 0, a: 0.25 },
+  offset: { x: 0, y: 2 }, radius: 4, spread: 0, blendMode: "NORMAL" };
+const paint = { type: "SOLID", visible: true, opacity: 1, color: { r: 0, g: 1, b: 0, a: 1 } };
+const measured = (run) => withTextMeasurer(node => ({ width: node.width, height: node.height }), run);
+function bindable() {
+  const fixture = variables();
+  const { graph, page, leaf } = fixture;
+  graph.updateNode(leaf, { fills: [paint], strokes: [{ ...paint, weight: 1, align: "INSIDE" }],
+    effects: [shadow, { type: "LAYER_BLUR", visible: true, radius: 2 }] });
+  const label = graph.createNode("TEXT", page, { text: "Sample", textAutoResize: "NONE" }).id;
+  return { ...fixture, label };
+}
+
+test("variable bindings match Core through undo and redo", () => {
+  const port = bindable(), reference = bindable();
+  const source = createEditor({ graph: reference.graph });
+  const doc = bindDocument("bindings", port.graph);
+  const view = doc.attach("writer");
+  const state = (graph) => [port.leaf, port.label, port.inner, port.page].map(id => {
+    const node = graph.getNode(id);
+    return structuredClone(Object.fromEntries(["boundVariables", "variableBindingScales", "width", "height",
+      "opacity", "visible", "text", "fontSize", "fills", "strokes", "effects", "cornerRadius",
+      "independentCorners", "topLeftRadius", "primaryAxisSizing", "counterAxisSizing"].map(key => [key, node[key]])));
+  });
+  const check = () => {
+    const actual = state(port.graph), expected = state(reference.graph);
+    if (!isEqual(actual, expected)) equal(actual, expected);
+    equal([view.snapshot().undo, view.snapshot().redo], [source.undo.undoLabel, source.undo.redoLabel]);
+  };
+  let edits = 0;
+  const both = (id, field, variableId) => {
+    measured(() => {
+      send(view, setBinding(id, field, variableId));
+      if (variableId === null) source.unbindVariable(id, field);
+      else source.bindVariable(id, field, variableId);
+    });
+    check();
+    edits++;
+  };
+  const { leaf, label } = port;
+  for (const field of ["width", "height", "opacity", "topLeftRadius", "effects/0/radius", "effects/1/radius"])
+    both(leaf, field, "size");
+  for (const field of ["fills/0/color", "strokes/0/color", "effects/0/color"]) both(leaf, field, "accent");
+  both(leaf, "visible", "flag");
+  both(leaf, "cornerRadius", "space");
+  both(label, "text", "label");
+  both(label, "fontSize", "space");
+  both(label, "visible", "label");
+  both(label, "text", "size");
+  both(leaf, "width", "space");
+  equal(port.graph.getNode(leaf).width, 8);
+  equal(port.graph.getNode(label).text, "40");
+  both(leaf, "width", null);
+  equal(port.graph.getNode(leaf).width, 8);
+  both(leaf, "fills/0/color", null);
+  for (let i = 0; i < edits; i++) {
+    measured(() => { send(view, undo); source.undo.undo(); });
+    check();
+  }
+  equal(view.snapshot().dirty, false);
+  for (let i = 0; i < edits; i++) {
+    measured(() => { send(view, redo); source.undo.redo(); });
+    check();
+  }
+  doc.close();
+});
+
+test("variable bindings refuse unfit targets and keep detaching possible", () => {
+  const { graph, leaf, label, page, variable } = bindable();
+  variable("gone", "FLOAT", "primitives", { base: 1 });
+  const other = graph.addPage("other").id;
+  const elsewhere = graph.createNode("RECTANGLE", other).id;
+  const doc = bindDocument("binding refusals", graph);
+  const view = doc.attach("writer"), mover = doc.attach("mover", "move"), reader = doc.attach("reader", "read");
+  const before = view.snapshot();
+  for (const access of [reader, mover]) reject(access, setBinding(leaf, "width", "size"), "forbidden");
+  for (const id of ["missing", elsewhere]) reject(view, setBinding(id, "width", "size"), "unknown-layer");
+  for (const field of [undefined, "name", "fills", "fills/1/color", "strokes/1/color", "effects/2/radius",
+    "effects/1/color", "effects/1/offsetX", "fontStyle"])
+    reject(view, setBinding(leaf, field, "size"), "unknown-field");
+  reject(view, setBinding(leaf, "name", null), "unknown-field");
+  for (const [id, field, variableId] of [[leaf, "width", "accent"], [leaf, "fills/0/color", "size"],
+    [leaf, "effects/0/radius", "accent"], [leaf, "effects/0/color", "size"], [leaf, "visible", "size"],
+    [label, "text", "flag"], [label, "fontFamily", "size"]])
+    reject(view, setBinding(id, field, variableId), "type");
+  for (const variableId of ["missing", undefined])
+    reject(view, setBinding(leaf, "width", variableId), "unknown-variable");
+  graph.variables.get("gone").deleted = true;
+  reject(view, setBinding(leaf, "width", "gone"), "unknown-variable");
+  send(view, setBinding(leaf, "width", null));
+  send(view, setBinding(page, "width", null));
+  equal(view.snapshot(), before);
+  send(view, setBinding(leaf, "fills/0/color", "accent"));
+  send(view, setBinding(leaf, "width", "size"));
+  const { revision } = view.snapshot();
+  send(view, setBinding(leaf, "width", "size"));
+  equal(view.snapshot().revision, revision);
+  graph.variables.get("size").deleted = true;
+  graph.updateNode(leaf, { fills: [] });
+  graph.updateNode(leaf, { boundVariables: { ...graph.getNode(leaf).boundVariables, "fills/0/color": "accent" } });
+  send(view, setBinding(leaf, "width", null));
+  send(view, setBinding(leaf, "fills/0/color", null));
+  equal(graph.getNode(leaf).boundVariables, {});
+  doc.close();
+});
+
+test("variable bindings and their history require a text measurer", () => {
+  const { graph, leaf, label } = bindable();
+  graph.updateNode(label, { textAutoResize: "HEIGHT" });
+  const doc = bindDocument("binding measurement", graph);
+  const view = doc.attach("writer");
+  const edit = setBinding(leaf, "width", "size");
+  reject(view, edit, "unmeasured-text");
+  equal(measured(() => send(view, edit)).revision, 1);
+  reject(view, setBinding(leaf, "width", null), "unmeasured-text");
+  reject(view, undo, "unmeasured-text");
+  equal(measured(() => send(view, undo)).revision, 2);
+  reject(view, redo, "unmeasured-text");
+  equal(measured(() => send(view, redo)).revision, 3);
+  doc.close();
+});
+
+test("binding journal replays onto layers created in the session", () => {
+  const { graph } = variables();
+  const doc = bindDocument("binding journal", graph);
+  const view = doc.attach("writer");
+  const { created } = send(view, create);
+  send(view, setBinding(created, "width", "size"));
+  equal(view.snapshot().rows.find(row => row.id === created).width, 40);
+  const copy = variables(ids(4900)).graph;
+  const playback = replay("binding journal copy", doc.log(), undefined, copy);
+  const [page] = copy.getPages();
+  const layer = copy.getChildren(page.id).find(node => node.name === create.name);
+  equal(layer.id === created, false);
+  equal([layer.boundVariables, layer.width], [{ width: "size" }, 40]);
+  playback.session.close();
+  doc.close();
+});
+
 test("FIG guide identities stay distinct after transfer", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -2666,6 +2806,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 75) throw Error(`incomplete session suite: ${passed.length} of 75`);
+if (passed.length !== 79) throw Error(`incomplete session suite: ${passed.length} of 79`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
