@@ -13,7 +13,10 @@ import { receive } from "../../engine/projection.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
-import { componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase, visibilityArchiveCase } from "./components.mjs";
+import {
+  componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase,
+  textPropertyArchiveCase, visibilityArchiveCase,
+} from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
 import { specArchiveCase, specExchangeCase, specParityCase, specRefusalCase } from "./specs.mjs";
 import { motionArchiveCase, motionCases } from "./motion.mjs";
@@ -266,6 +269,89 @@ test("resize a layer with one undo step and replay the journal", () => {
   equal(other.snapshot(), lockedStart);
   equal(imported.log(), lockedLog);
   imported.close();
+});
+
+test("nudge gestures group adjacent moves of the same layers and replay with the same history", () => {
+  const doc = openDocument("nudge", ids());
+  const view = doc.attach("canvas", "move"), editor = doc.attach("editor");
+  const { created: id } = send(editor, create);
+  const { created: sibling } = send(editor, { ...create, x: 100 });
+  send(view, select(id));
+  const start = view.snapshot(), log = doc.log();
+  const nudge = (x, gesture = "first") => ({ ...move(id, x, 20), gesture });
+  const group = (items, gesture) => ({ kind: "batch", items, gesture });
+  for (const gesture of [null, 1, "", {}, []]) {
+    reject(view, nudge(17, gesture), "invalid");
+    reject(view, group([move(id, 17, 20)], gesture), "invalid");
+  }
+  equal(view.snapshot(), start);
+  equal(doc.log(), log);
+  send(view, nudge(17));
+  send(editor, pick(sibling, 1));
+  send(view, group([move(id, 18, 20)], "first"));
+  send(view, nudge(28));
+  const x = v => v.snapshot().rows[0].x;
+  equal([x(view), view.snapshot().selection, view.snapshot().revision], [28, [id], start.revision + 3]);
+  send(view, undo);
+  equal(x(view), 16);
+  reject(view, undo, "forbidden");
+  send(view, redo);
+  equal([x(view), view.snapshot().selection], [28, [id]]);
+
+  send(view, nudge(29, "second"));
+  send(editor, pick(sibling, 0.5));
+  send(view, nudge(30, "second"));
+  send(view, group([move(id, 31, 20), move(sibling, 101, 20)], "second"));
+  send(view, group([move(sibling, 102, 20), move(id, 32, 20)], "second"));
+  const foreign = doc.attach("foreign", "move");
+  send(foreign, group([move(id, 33, 20), move(sibling, 103, 20)], "second"));
+  reject(view, undo, "forbidden");
+  send(foreign, undo);
+  equal(x(view), 32);
+
+  const copy = replay("nudge-copy", doc.log(), ids(5252));
+  const reopened = copy.views.get("canvas"), restored = copy.views.get("editor");
+  equal([x(reopened), reopened.snapshot().selection, reopened.snapshot().revision],
+    [32, [reopened.snapshot().rows[0].id], view.snapshot().revision]);
+  for (const [candidate, owner] of [[view, editor], [reopened, restored]]) {
+    send(candidate, undo);
+    equal(candidate.snapshot().rows.map(row => row.x), [30, 100]);
+    send(candidate, undo);
+    equal(x(candidate), 29);
+    reject(candidate, undo, "forbidden");
+    send(owner, undo);
+    equal([x(candidate), candidate.snapshot().rows[1].opacity], [29, 1]);
+    send(candidate, undo);
+    equal(x(candidate), 28);
+    send(candidate, undo);
+    equal(x(candidate), 16);
+    reject(candidate, undo, "forbidden");
+  }
+  copy.session.close();
+  doc.close();
+});
+
+test("locked nudge batches do not change the graph and an opposite nudge drops the history step", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const layer = graph.createNode("RECTANGLE", page.id, { x: 16, y: 20 });
+  const locked = graph.createNode("RECTANGLE", page.id, { locked: true });
+  const doc = bindDocument("locked-nudge", graph);
+  const view = doc.attach("canvas", "move");
+  send(view, select(layer.id, locked.id));
+  const before = view.snapshot(), log = doc.log(), gesture = "nudge";
+  const edited = layer.source.editedFields.slice();
+  reject(view, { ...move(locked.id, 17, 20), gesture }, "locked");
+  reject(view, { kind: "batch", gesture, items: [move(layer.id, 17, 20), move(locked.id, 17, 20)] }, "locked");
+  equal(view.snapshot(), before);
+  equal(doc.log(), log);
+  send(view, { ...move(layer.id, 17, 20), gesture });
+  send(view, { ...move(layer.id, 16, 20), gesture });
+  const after = view.snapshot();
+  equal([after.rows, after.selection, after.undo, after.dirty, after.revision],
+    [before.rows, before.selection, before.undo, before.dirty, before.revision + 2]);
+  equal(layer.source.editedFields, edited);
+  doc.close();
 });
 
 test("duplicate into the source parent with one undo step and remap the journal", () => {
@@ -4228,7 +4314,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 117 : 116;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 119 : 118;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -4239,7 +4325,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 141 : 133;
+const expected = typeof WorkerGlobalScope === "undefined" ? 145 : 136;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
@@ -4255,6 +4341,8 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("motion samples survive FIG save and reopen");
   await visibilityArchiveCase(equal, ids, send);
   passed.push("Boolean visibility definitions, bindings and overrides survive FIG reopen");
+  await textPropertyArchiveCase(equal, ids, send);
+  passed.push("Text property definitions, bindings and overrides survive FIG reopen");
 }
 if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });

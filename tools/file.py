@@ -458,6 +458,11 @@ def verify_aurora_photo(capture):
             print(name, "Aurora photo bytes preserved:", len(png))
 
 
+def vector_inspector_fixture(bun, path):
+    subprocess.run([bun, "-e", (ROOT / "tools/file/vector-inspector.mjs").read_text(), path],
+                   cwd=SOURCE, check=True)
+
+
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
            cancellation=False, effect_undo=False, fill_undo=False, preset_redraw=False, multi_fill=False, stroke_weight=False,
            previous_paint=False, split_effects=False, hidden_effects=False,
@@ -480,6 +485,7 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
                         str(capture / "library-consumer.fig"), str(capture / "library-v2.fig"),
                         str(capture / "library-plain.fig")], cwd=SOURCE, check=True)
+        vector_inspector_fixture(bun, capture / "vector-inspector.fig")
     if not (viewport or focused):
         caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
         check_asset(SOURCE / caps, LEDGER["sha256"][caps])
@@ -497,6 +503,20 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
     if not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
+    if authoring and (os.environ.get("PENCIL_REPEATED_NUDGE") == "1" or
+                      all(os.environ.get(scope) != "1" for scope in ("PENCIL_ALT_DUPLICATE", "PENCIL_SHIFT_RESIZE"))):
+        subprocess.run([bun, "-e", """
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { figFormat } from "@open-pencil/core/io";
+const graph = new SceneGraph(), page = graph.getPages()[0].id;
+for (const [name, x, locked] of [["Nudge", 160, false], ["Locked", 380, true]]) {
+  graph.createNode("RECTANGLE", page, {
+    name, x, y: 150, width: 90, height: 70, locked,
+    fills: [{ type: "SOLID", color: { r: 0.2, g: 0.4, b: 0.8, a: 1 }, opacity: 1, visible: true }],
+  });
+}
+await Bun.write(process.env.NUDGE_FIXTURE, (await figFormat.writeDocument(graph)).data);
+"""], cwd=SOURCE, check=True, env={**os.environ, "NUDGE_FIXTURE": str(capture / "nudge.fig")})
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
             else "--paint-content-redraw" if content_redraw
             else "--paint-settle-frame" if settle_frame
@@ -592,6 +612,8 @@ if __name__ == "__main__":
             subprocess.run([bun, "-e", fixture, "--", "compare"], cwd=SOURCE, env=env, check=True)
             if "MOTION_SCREENSHOT" in os.environ:
                 shutil.copyfile(capture / "midpoint.png", os.environ["MOTION_SCREENSHOT"])
+            if "MOTION_PLAYBACK_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "playback.png", os.environ["MOTION_PLAYBACK_SCREENSHOT"])
         elif automation:
             capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
             print("Capture", capture, flush=True)

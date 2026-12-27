@@ -8,7 +8,7 @@ import { withTextBaselineMeasurer, withTextMeasurer } from "../node_modules/@ope
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
-import { axisSizing, counterAxisSpacingOf } from "@open-pencil/scene-graph/layout";
+import { axisSizing, counterAxisSpacingOf, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
@@ -326,6 +326,12 @@ function movableLayer(node, scene = graph) {
   return pageLeaf(node) || movableFrame(node, scene);
 }
 
+function canNudge(node, page) {
+  return node?.parentId === page
+    ? !node.locked && !node.internalOnly && !node.isMask && movableLayer(node)
+    : movableNestedFrame(graph, node, page);
+}
+
 function canvasDuplicate(node, page) {
   return node?.parentId === page && node.visible && !node.locked && !node.internalOnly &&
     !node.isMask && movableLayer(node);
@@ -340,8 +346,9 @@ function motionTarget(state) {
   if (state.selection.length !== 1) return;
   const node = graph.getNode(state.selection[0]);
   if (node?.type !== "FRAME" || !node.visible || node.parentId !== state.page || !animatesUnder(graph, node.id)) return;
-  const { duration } = motionTimeline(node);
-  if (Number.isFinite(duration) && duration > 0) return { frameId: node.id, duration };
+  const { duration, autoplay, loop } = motionTimeline(node);
+  if (Number.isFinite(duration) && duration > 0)
+    return { frameId: node.id, duration, autoplay: autoplay !== false, loop: loop !== false };
 }
 
 function supportedBox(n) {
@@ -578,6 +585,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
     if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
+    if (canNudge(n, graph.pageOf(n.id))) row.nudgable = true;
     if (!row.nested && canvasDuplicate(n, graph.pageOf(n.id))) row.duplicable = true;
     if (!row.nested && frameTypes.has(n.type) && n.visible && !n.locked &&
         graph.getNode(n.parentId)?.type === "CANVAS" && getNodeEditCapability(graph, n.id).editable)
@@ -591,6 +599,11 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       if (n.layoutMode === "GRID") {
         row.gridColumnGap = n.gridColumnGap;
         row.gridRowGap = n.gridRowGap;
+        if (!n.internalOnly && !n.isMask) {
+          row.gridTemplateColumns = n.gridTemplateColumns;
+          row.gridTemplateRows = n.gridTemplateRows;
+          row.gridTrackBounds = { count: MAX_GRID_TRACKS, value: MAX_LAYOUT_LENGTH };
+        }
       } else {
         row.itemSpacing = n.itemSpacing;
         row.primaryAxisAlign = n.primaryAxisAlign;
@@ -846,7 +859,7 @@ async function projection(index = chapter, prepared) {
     if (single?.type === "COMPONENT" || single?.type === "COMPONENT_SET" || single?.type === "INSTANCE") {
       const definitions = single.type === "INSTANCE" ? componentPropertyDefinitions(graph, single)
         : single.componentPropertyDefinitions;
-      state.componentPropertyDefinitions = definitions.filter(def => def.type === "BOOLEAN")
+      state.componentPropertyDefinitions = definitions.filter(def => def.type === "BOOLEAN" || def.type === "TEXT")
         .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
       if (single.type === "INSTANCE") {
         state.componentPropertyAssignments = Object.fromEntries(state.componentPropertyDefinitions
@@ -2432,17 +2445,20 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     intent = { ...intent, revision: discoveredLibraries.get(`${intent.libraryId}\0${intent.revisionId}`) ?? null };
   }
   if (intent.kind === "translateSelection") {
-    const { ids, dx, dy } = intent;
-    const movable = current.selection.filter(id => !graph.getNode(id)?.locked);
+    const { ids, dx, dy, gesture } = intent;
+    const nudge = Object.hasOwn(intent, "gesture");
+    if (nudge && (typeof gesture !== "string" || !gesture.length)) throw Error("Invalid selection move");
+    const movable = current.selection.filter(id => nudge
+      ? canNudge(graph.getNode(id), current.page) : !graph.getNode(id)?.locked);
     if (!Array.isArray(ids) || !ids.length || ids.length !== movable.length ||
         !ids.every((id, i) => id === movable[i]) || !Number.isFinite(dx) || !Number.isFinite(dy))
       throw Error("Invalid selection move");
     const items = ids.map(id => {
       const node = graph.getNode(id);
-      if (!movableLayer(node) || node.locked) throw Error("Unsupported layer");
+      if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
       return { kind: "move", id, x: node.x + dx, y: node.y + dy };
     });
-    intent = { kind: "batch", items };
+    intent = { kind: "batch", items, ...(nudge && { gesture }) };
   }
   const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
   const layoutRoot = !layoutTarget ? null : layoutTarget.parentId === current.page ? layoutTarget

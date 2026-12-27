@@ -13,6 +13,7 @@ import {
   createExportEntryNamer,
   exportAssets,
   exportFileName,
+  exportHTML,
   exportPDF,
   exportSVG,
   normalizeExportSetting,
@@ -341,6 +342,91 @@ for (const [target, baseName, expected] of [
 }
 assert.equal(JSON.stringify([...deck.getAllNodes()]), geometryBeforePPTX);
 console.log("PASS PPTX scopes match Core, including deck order across pages, hidden skipped slides and editable text");
+
+const show = new SceneGraph();
+const showPage = show.getPages()[0];
+show.updateNode(showPage.id, { name: "Deck" });
+const grid = createSlideGrid(show, showPage.id);
+const showRows = [createSlideRow(show, grid.id), createSlideRow(show, grid.id)];
+const addSlide = (row, text, color, changes = {}) => {
+  const slide = createSlide(show, row.id);
+  show.updateNode(slide.id, { width: 320, height: 180, fills: [paint(...color)], ...changes });
+  show.createNode("TEXT", slide.id, { x: 16, y: 16, width: 288, height: 60, text,
+    fontFamily: "Inter", fontSize: 14, fills: [white] });
+  return slide;
+};
+// The last row is filled first, so presentation order differs from creation order.
+const markup = `</script><script>window.injected=1</script><img src=x onerror="window.injected=2">`;
+const third = addSlide(showRows[1], markup, [0.1, 0.2, 0.5]);
+const opener = addSlide(showRows[0], "Opener", [0.5, 0.1, 0.1]);
+addSlide(showRows[0], "Skipped", [0, 0, 0],
+  { slide: { ...defaultSlideSettings(), skipped: true } });
+addSlide(showRows[0], "Hidden", [0, 0, 0], { visible: false });
+const middle = addSlide(showRows[0], "Middle", [0.1, 0.4, 0.2]);
+const swatch = graph.createNode("RECTANGLE", first.id, { width: 8, height: 8, fills: [paint(1, 0.8, 0)] });
+const picture = (await one({ scope: "node", nodeId: swatch.id }, { format: "png", scale: 1 })).data;
+graph.deleteNode(swatch.id);
+show.images.set("picture", picture);
+show.createNode("RECTANGLE", opener.id, { x: 16, y: 96, width: 64, height: 64,
+  fills: [{ type: "IMAGE", imageHash: "picture", imageScaleMode: "FILL", color: { r: 0, g: 0, b: 0, a: 1 },
+    opacity: 1, visible: true }] });
+
+const showTarget = { scope: "page", pageId: showPage.id };
+const savedShow = JSON.stringify([...show.getAllNodes()]);
+const presented = [opener.id, middle.id, third.id];
+const slideIds = html => [...html.matchAll(/<section class="op-deck-slide[^>]*><[^>]*data-open-pencil-node-id="([^"]+)"/g)]
+  .map(([, id]) => id);
+const deckHTML = await exportHTML(show, showTarget, { html: "standalone" });
+assert.equal(deckHTML.fileName, "Deck.html");
+assert.equal(deckHTML.mimeType, "text/html");
+assert.equal(deckHTML.data, (await io.exportContent("html",
+  { graph: show, target: showTarget, fileName: "Deck.html" }, { html: "standalone" })).data);
+assert.deepEqual(slideIds(deckHTML.data), presented, "deck order, without skipped and hidden slides");
+assert.equal(deckHTML.data.match(/<script/g).length, 1, "design text must not add a script");
+assert(deckHTML.data.includes(Buffer.from(picture).toString("base64")), "the page must embed its picture");
+assert.deepEqual(slideIds((await exportHTML(show, documentTarget, { html: "standalone" })).data), presented);
+
+const externalDeck = await exportHTML(show, showTarget, { html: "standalone", assets: "external" });
+assert.equal(externalDeck.fileName, "Deck.zip");
+assert.equal(externalDeck.mimeType, "application/zip");
+const site = unzipSync(externalDeck.data);
+const [pageEntry, ...assetNames] = Object.keys(site);
+assert.equal(pageEntry, "Deck.html");
+assert(assetNames.every(name => name.startsWith("Deck.assets/")), `assets beside the page: ${assetNames}`);
+const sitePage = new TextDecoder().decode(site[pageEntry]);
+assert.deepEqual(slideIds(sitePage), presented);
+const bundled = assetNames.filter(name => Buffer.from(site[name]).equals(Buffer.from(picture)));
+assert.equal(bundled.length, 1, "the package must hold the picture's bytes");
+const stylesheet = "Deck.assets/openpencil.css";
+assert(assetNames.includes(stylesheet) && sitePage.includes(stylesheet), "the page must link its stylesheet");
+
+for (const [target, options] of [
+  [{ scope: "node", nodeId: middle.id }, { html: "standalone" }],
+  [{ scope: "selection", nodeIds: [opener.id, middle.id] }, { html: "standalone" }],
+  [showTarget, {}],
+]) {
+  const { data } = await exportHTML(show, target, options);
+  assert(!data.includes("op-deck"), "only a whole deck as a standalone page presents it");
+  assert.equal(data.startsWith("<!doctype html>"), options.html === "standalone");
+}
+// A layer name can hold characters a URL reads as more than a path.
+show.updateNode(showPage.id, { name: "Deck #1 100%" });
+const punctuated = await exportHTML(show, showTarget, { html: "standalone", assets: "external" });
+const punctuatedSite = unzipSync(punctuated.data);
+const [punctuatedEntry, ...punctuatedAssets] = Object.keys(punctuatedSite);
+const punctuatedPage = new TextDecoder().decode(punctuatedSite[punctuatedEntry]);
+for (const [, link] of punctuatedPage.matchAll(/ (?:href|src)="([^"]+)"/g)) {
+  const { pathname } = new URL(link, "https://deck.invalid/");
+  assert(punctuatedAssets.includes(decodeURIComponent(pathname.slice(1))), `the package must hold ${link}`);
+}
+show.updateNode(showPage.id, { name: "Deck" });
+await assert.rejects(exportHTML(show, { scope: "selection", nodeIds: [] }), /Nothing to export/);
+await assert.rejects(exportHTML(show, { scope: "selection", nodeIds: [opener.id, card.id] }), /Nothing to export|single page/);
+assert.equal(JSON.stringify([...show.getAllNodes()]), savedShow, "HTML export must not edit the deck");
+await Bun.write("deck.html", deckHTML.data);
+await Bun.write("deck.zip", externalDeck.data);
+await Bun.write("deck.json", JSON.stringify({ presented }));
+console.log("PASS HTML deck matches Core, keeps slide order, inert text and bundled assets, inline or packaged");
 
 for (const target of targets) {
   const file = await one(target, { format: "png", scale: 2 });

@@ -22,7 +22,9 @@ Step 1 added the read-only session seek, `sampleMotion(frameId, time)`. It sampl
 
 Step 2 added a scrub control for a selected top-level frame with motion. The FIG worker samples with the renderer's text measurer and draws transient pixels instead of changing document layers. The Chromium probe checks three clocks and compares saved layers before and after.
 
-Next open step: add fixed-clock playback for the same web preview, covering autoplay and loop without writing document state. Easing variations, presets and trim coverage, interactive states, overlays, transitions, builds, Lottie and DECK remain open.
+Step 3 adds fixed-clock playback to the same web preview, using the frame's autoplay and loop settings without writing document state. Play and Pause share the scrub playhead, and scrubbing stops playback.
+
+Next open step: finish the Step 3 browser proof using the pinned SDK, Bun and Playwright on macOS. The timing logic passed a controlled clock probe; the browser and session checks could not start on the verification VM. Easing variations, presets and trim coverage, interactive states, overlays, transitions, builds, Lottie and DECK remain open.
 
 ## Verification
 
@@ -31,3 +33,4 @@ Next open step: add fixed-clock playback for the same web preview, covering auto
 ## Proof
 - [Step 1: fixed-clock timeline seek](../evidence/0303.md)
 - [Step 2: web workspace timeline scrub](../evidence/0303.md#step-2-web-workspace-timeline-scrub)
+- [Step 3: fixed-clock web playback](../evidence/0303.md#step-3-fixed-clock-web-playback)
