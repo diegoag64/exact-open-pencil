@@ -1045,9 +1045,10 @@ def verify_small_caps(product, work):
             print(stage, picture, "small caps bounds", boxes, flush=True)
         return bounds
 
-    def verify_copy(edit_trial):
-        trial = "small-caps-edit" if edit_trial else "small-caps-save"
-        target = work / (trial if edit_trial else "small-caps")
+    def verify_copy(trial):
+        edit_trial = trial == "small-caps-edit"
+        range_trial = trial == "small-caps-range"
+        target = work / ("small-caps" if trial == "small-caps-save" else trial)
         target.mkdir()
         (target / "welcome.done").touch()
         original = target / "gold-preview.fig"
@@ -1058,29 +1059,36 @@ def verify_small_caps(product, work):
         reopened.mkdir()
         (reopened / "welcome.done").touch()
 
-        result = launch(clone, target, trial, "wait:6000;press:save;wait:4000", "light")
+        before_save = "wait:12000" if range_trial else "wait:6000"
+        result = launch(clone, target, trial, before_save + ";press:save;wait:4000", "light")
         assert "small caps copy saved" in result, result
         if edit_trial:
             assert "small caps draft, commit, undo and redo captured" in result, result
             for stage, expected in (("draft", 60), ("open", 0), ("commit", 60), ("undo", 0), ("redo", 60)):
                 check_edit_ink(target / stage, stage, expected)
+        elif range_trial:
+            assert "small caps range commit, undo and redo captured" in result, result
+            for stage, expected in (("open", 50), ("commit", 60), ("undo", 50), ("redo", 60)):
+                check_range_ink(target / stage, stage, expected)
         else:
             assert "paint roots passed" in result, result
             before = ink(target, "before Save Copy")
 
         assert original.read_bytes() == initial, "Save Copy changed the original FIG"
-        trial = "small-caps-edit-reopen" if edit_trial else "small-caps-reopen"
+        trial = "small-caps-reopen" if trial == "small-caps-save" else trial + "-reopen"
         result = launch(clone, reopened, trial, "wait:6000", "light")
         assert "small caps copy reopened" in result, result
         if edit_trial:
             check_edit_ink(reopened, "reopen", 60)
+        elif range_trial:
+            check_range_ink(reopened, "reopen", 60)
         else:
             assert "paint roots passed" in result, result
             after = ink(reopened, "after reopen")
             assert after == before, (before, after)
         subprocess.run([runtime(), "-e", (ROOT / "tools/file/read-small-caps.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "ORIGINAL_FIG": str(original), "SAVED_FIG": str(target / "saved.fig"),
-                                        "SMALL_CAPS_EDIT": str(int(edit_trial))})
+                                        "SMALL_CAPS_EDIT": str(int(edit_trial)), "SMALL_CAPS_RANGE": str(int(range_trial))})
 
     def check_edit_ink(folder, stage, expected):
         for picture in ("direct", "roots"):
@@ -1089,6 +1097,13 @@ def verify_small_caps(product, work):
             heights = [sum(shown(x, y) < 128 for y in range(40, 120)) for x in (300, 460, 565)]
             print(stage, picture, "small caps first, fourth, sixth glyph rows", heights, flush=True)
             assert heights == [60, expected, expected], (stage, picture, heights)
+
+    def check_range_ink(folder, stage, expected):
+        for picture in ("direct", "roots"):
+            shown = page_reader(folder, picture)
+            heights = [sum(shown(x, y) < 128 for y in range(40, 120)) for x in (40, 95, 150)]
+            print(stage, picture, "small caps range glyph rows", heights, flush=True)
+            assert heights == [50, expected, 50], (stage, picture, heights)
 
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         clone = shutil.copytree(product, Path(tmp) / "Pencil.app", symlinks=True)
@@ -1114,8 +1129,9 @@ def verify_small_caps(product, work):
 """ % base64.b64encode((SOURCE / font).read_bytes()).decode())
         subprocess.run(["codesign", "--force", "--sign", "-", clone], check=True)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", clone], check=True)
-        verify_copy(True)
-        verify_copy(False)
+        verify_copy("small-caps-edit")
+        verify_copy("small-caps-save")
+        verify_copy("small-caps-range")
         menu = work / "small-caps-menu"
         menu.mkdir()
         (menu / "welcome.done").touch()
