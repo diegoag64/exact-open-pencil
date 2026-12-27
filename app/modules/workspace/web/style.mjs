@@ -1,5 +1,22 @@
 export const style = `
 * { box-sizing:border-box }
+.mode-tools {
+  position:absolute; inset:auto 50% 16px auto; transform:translateX(50%); z-index:1;
+  display:flex; flex-wrap:wrap; justify-content:center; gap:4px; width:max-content; max-width:calc(100% - 16px);
+  padding:4px; border:1px solid var(--border); border-radius:10px; background:var(--panel)
+}
+.mode-tools button[aria-pressed=true] {background:var(--primary); color:var(--panel)}
+.spec-source {
+  width:min(40rem,calc(100% - 24px)); padding:16px; color:var(--surface); background:var(--panel);
+  border:1px solid var(--border); border-radius:12px
+}
+.spec-source h2 {font-size:1rem; margin:0 0 8px}
+.spec-source textarea {
+  display:block; width:100%; min-height:min(40vh,20rem); margin-bottom:8px; resize:vertical;
+  font:inherit; font-family:monospace; color:var(--surface); background:var(--field)
+}
+.spec-source [role=alert] {color:var(--error)}
+.spec-source button {margin-inline-end:4px}
 .label-input { position:fixed; top:0; left:0; width:1px; height:1px; opacity:0; pointer-events:none; font-size:16px }
 .label-input[aria-invalid] {
   left:50%; top:50%; transform:translate(-50%,-50%); width:min(28rem,90vw); height:min(10rem,50vh);
