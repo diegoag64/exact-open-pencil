@@ -48,7 +48,9 @@ Step 14 projects speaker notes on DECK and top-level slides. The web presenter d
 
 Step 15 ran the packaged browser checks on a host with the pinned runtimes, the first browser run of the DECK checks. The DECK fixture has notes on two slides and none on a third. Headless Chromium drives keys from the presenter bar, its buttons and the timeline range, follows the notes through manual and timed transitions and exit, and compares the saved DECK copies. The run corrected two fixture expectations that had never executed: the decoded linear easing carries its Bezier handles, and at the timed midpoint the outgoing layer behind a waiting timeline is still invisible, as in pinned Core's `timelinePosition`. The product code did not change.
 
-Next open step: match the pinned presenter during a transition. Pinned Core's slide player moves its index to the incoming slide when the transition starts, so the pinned counter and speaker notes show that slide, while the web presenter keeps the outgoing number and notes until the transition ends. Check it with the Node web probe and the DECK browser probe at a held midpoint. Interactive states, overlays, Lottie, DECK authoring (including notes editing), the filmstrip and the separate speaker window remain open.
+Step 16 shows the incoming slide number and speaker notes as soon as a manual or timed transition starts, matching pinned Core. The outgoing slide still owns rendering, its timeline and builds until arrival. The Node probes and an isolated headless Chrome capture verified the display; the updated packaged DECK probe could not run on this host.
+
+Next open step: run the packaged held-clock DECK probe with the pinned SDK and reference runtime, then exercise the presenter keyboard routes in WebKit. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, DECK authoring (including notes editing), the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -70,3 +72,4 @@ Next open step: match the pinned presenter during a transition. Pinned Core's sl
 - [Step 13: web presenter keyboard routes](../evidence/0303.md#step-13-web-presenter-keyboard-routes)
 - [Step 14: read-only speaker notes in the web presenter](../evidence/0303.md#step-14-read-only-speaker-notes-in-the-web-presenter)
 - [Step 15: DECK notes and keyboard routes in the browser](../evidence/0303.md#step-15-deck-notes-and-keyboard-routes-in-the-browser)
+- [Step 16: live slide counter and speaker notes during transitions](../evidence/0303.md#step-16-live-slide-counter-and-speaker-notes-during-transitions)
