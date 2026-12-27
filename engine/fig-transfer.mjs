@@ -356,7 +356,8 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       const { imageHandleId, imageDigest, editableLink, cropRect, ...fill } = fills[index];
       const bytes = imageHandleId === undefined ? graph.images.get(fill.imageHash) : handleStore.read(imageHandleId);
       const header = bytes && imageHeader(bytes);
-      if (!header || !fits(header.width, header.height) || (mimeType && mimeType !== header.type)) throw unsupported();
+      if (!header || (imageHandleId !== undefined && !fits(header.width, header.height)) ||
+          (mimeType && mimeType !== header.type)) throw unsupported();
       if (imageHandleId !== undefined) fill.imageHash = computeImageHash(bytes);
       paint(fill);
       await decodeImage?.(bytes, header.type);

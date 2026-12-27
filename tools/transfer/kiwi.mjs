@@ -370,10 +370,14 @@ try {
 {
   const graph = new SceneGraph();
   const [page] = graph.getPages();
-  const original = { type: "IMAGE", imageHash, imageScaleMode: "FILL", color, opacity: 1, visible: true };
+  const oversized = Uint8Array.from(Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAEAEAAAABCAAAAACUiF+eAAAAGklEQVR4nO3BAQ0AAADCoPdPbQ8HFAAAAPBvEAIAAXV6XuIAAAAASUVORK5CYII=", "base64",
+  ));
+  const original = { type: "IMAGE", imageHash: computeImageHash(oversized), imageScaleMode: "FILL",
+    color, opacity: 1, visible: true };
   const solid = { type: "SOLID", color, opacity: 1, visible: true };
   graph.createNode("RECTANGLE", page.id, { width: 80, height: 60, fills: [solid, original] });
-  graph.images.set(imageHash, png);
+  graph.images.set(original.imageHash, oversized);
   const initial = await figFormat.writeDocument(graph);
   const archive = await openArchive(initial.data);
   const node = archive.graph.getChildren(archive.graph.getPages()[0].id)[0];
@@ -400,8 +404,6 @@ try {
     edit("select", { ids: [nodeId] });
     const before = view.snapshot();
     const imagesBefore = [...archive.graph.images];
-    const oversized = replacement.slice();
-    new DataView(oversized.buffer).setUint32(16, 4097);
     assert.throws(() => controller.applyImageCrop({ doc: doc(), nodeId, crop: { ...crop, width: 1 } }),
       { code: "MALFORMED_PAYLOAD" });
     for (const [options, code] of [[{ bytes: new Uint8Array() }, "MALFORMED_PAYLOAD"],
@@ -457,7 +459,7 @@ try {
     assert.equal(fill().imageTransform, undefined);
     edit("undo");
     assert.deepEqual(fill(), { ...cropped, imageHash: nextHash });
-    console.log("PASS FIG media: crop and replacement each undo/redo once; crop, hash and bytes reopen; refusals are atomic");
+    console.log("PASS FIG media: crop a 4097px embedded image; reject importing it; one-step undo/redo and FIG reopen");
   } finally {
     controller.dispose();
     session.close();
