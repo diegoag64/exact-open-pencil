@@ -1891,6 +1891,21 @@ export const textPropertyLabels = {
   "zh-CN": ["文本属性", "创建文本属性", "应用"],
 };
 
+export const propertyManagementLabels = {
+  "en": ["Instance swap properties", "Rename property", "Delete property"],
+  "ar": ["خصائص تبديل النسخة", "إعادة تسمية الخاصية", "حذف الخاصية"],
+  "de": ["Eigenschaften zum Instanztausch", "Eigenschaft umbenennen", "Eigenschaft löschen"],
+  "es": ["Propiedades de intercambio de instancias", "Renombrar propiedad", "Eliminar propiedad"],
+  "fr": ["Propriétés de permutation d’instance", "Renommer la propriété", "Supprimer la propriété"],
+  "it": ["Proprietà di sostituzione delle istanze", "Rinomina proprietà", "Elimina proprietà"],
+  "ja": ["インスタンス交換プロパティ", "プロパティ名を変更", "プロパティを削除"],
+  "ko": ["인스턴스 교체 속성", "속성 이름 바꾸기", "속성 삭제"],
+  "pl": ["Właściwości zamiany instancji", "Zmień nazwę właściwości", "Usuń właściwość"],
+  "pt-BR": ["Propriedades de troca de instância", "Renomear propriedade", "Excluir propriedade"],
+  "ru": ["Свойства замены экземпляра", "Переименовать свойство", "Удалить свойство"],
+  "zh-CN": ["实例交换属性", "重命名属性", "删除属性"],
+};
+
 export const nestedInstanceLabels = {
   "en": ["Nested instances", "Its component has no properties to expose"],
   "ar": ["النسخ المتداخلة", "لا يحتوي مكوّنها على خصائص لإظهارها"],
