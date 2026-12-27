@@ -192,10 +192,14 @@ def restore_fig_bindings(script):
     # Map only that replay back to graph indexes, preserving unmodeled
     # records, native Figma shaders and the normal new-effect writer.
     source = script.read_text()
-    anchor = """function bindKiwiEffects(context, node2, effects2, keepUnresolved = !1) {
-  let alias = (variableId) => variableAlias(context.graph, variableId, context.varIdToGuid), indexes = modeledEffectIndexes(effects2);"""
-    if source.count(anchor) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
+    anchors = re.findall(r"function bindKiwiEffects\((context\d*), node2, effects2, keepUnresolved = !1\) \{\n"
+                         r"  let alias = \(variableId\) => variableAlias\(\1\.graph, variableId, \1\.varIdToGuid\),"
+                         r" indexes = modeledEffectIndexes\(effects2\);", source)
+    if len(anchors) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
         raise ValueError("Check Fig's saved effect binding indexes")
+    context = anchors[0]
+    anchor = f"""function bindKiwiEffects({context}, node2, effects2, keepUnresolved = !1) {{
+  let alias = (variableId) => variableAlias({context}.graph, variableId, {context}.varIdToGuid), indexes = modeledEffectIndexes(effects2);"""
     source = source.replace(anchor, anchor + """
   if (keepUnresolved && node2.effects.some(effect => effect.type === "SHADER" && effect.shader)) {
     const positions = node2.effects.flatMap((effect, i) =>

@@ -681,6 +681,16 @@ async function projection(index = chapter, prepared) {
     clearedImages.push(...extra.clearedImages);
   }
   if (!chapters) {
+    const selected = state.selection.length === 1 && graph.getNode(state.selection[0]);
+    state.variableModes = selected ? graph.getLiveCollections()
+      .filter(collection => collection.modes.length)
+      .map(({ id, name, modes }) => ({
+        collectionId: id,
+        collectionName: name,
+        modes: modes.map(({ modeId, name }) => ({ id: modeId, name })),
+        explicitModeId: selected.variableModes[id] ?? null,
+        effectiveModeId: graph.getNodeVariableModeId(selected.id, id),
+      })) : [];
     if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page)) {
       state.textTarget = state.selection[0];
       const node = graph.getNode(state.textTarget);
