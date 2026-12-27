@@ -41,11 +41,20 @@ try {
   const result = await page.evaluate(async () => {
     function openWorker() {
       const worker = new Worker("/worker.js", { type: "module" });
+      let effectDraws = 0;
       return {
+        get effectDraws() { return effectDraws; },
         ask: message => new Promise((resolve, reject) => {
           const timeout = setTimeout(() => reject(Error("Worker timed out: " + message.op)), 15000);
-          worker.onmessage = ({ data }) => {
+          worker.onmessage = ({ data, ports }) => {
             if (data.progress) return;
+            if (data.procedural) {
+              const { input } = data.procedural;
+              if (input) effectDraws++;
+              ports[0].postMessage(input ?? null);
+              ports[0].close();
+              return;
+            }
             clearTimeout(timeout);
             if (data.error || data.unsupportedPage) reject(Error(data.error ?? "Unsupported FIG page"));
             else resolve(data.result);
@@ -103,8 +112,8 @@ try {
     try {
       let state = await worker.ask({ op: "open", name: "Media.fig", data: file });
       const nodeId = state.rows[0].id;
-      const apply = async intent => {
-        state = await worker.ask({ op: "apply", revision: state.revision, requestId: crypto.randomUUID(), intent });
+      const apply = async (intent, effectInput) => {
+        state = await worker.ask({ op: "apply", revision: state.revision, requestId: crypto.randomUUID(), intent, effectInput });
       };
       const media = async (action, options) => {
         ({ state } = await worker.ask({ op: "transfer", action, revision: state.revision, nodeId, ...options }));
@@ -131,9 +140,15 @@ try {
       await apply({ kind: "redo" });
       await stage("One redo restores the replacement");
       const saved = await worker.ask({ op: "snapshot" });
+      await apply({ kind: "setShaderEffects", id: nodeId, presets: [{ components: [{ type: "WaveDistortion" }] }] }, true);
+      const effectDraws = [{ setup: worker.effectDraws }];
+      await media("cropImage", { crop: { ...crop, x: 0 }, effectInput: true });
+      effectDraws.push({ crop: worker.effectDraws });
+      await media("replaceImage", { bytes: original, mimeType, effectInput: true });
+      effectDraws.push({ replacement: worker.effectDraws });
       state = await reopen.ask({ op: "open", name: "Media.fig", data: saved.data });
       await stage("Saved and reopened");
-      return { pixels, history };
+      return { pixels, history, effectDraws };
     } finally {
       worker.close();
       reopen.close();
@@ -143,8 +158,10 @@ try {
   assert.deepEqual(result.pixels, [[red, blue], [blue, blue], [green, green], [blue, blue], [green, green], [green, green]]);
   assert.deepEqual(result.history, [[0, null, null], [1, "Crop image", null], [2, "Replace image", null],
     [3, "Crop image", "Replace image"], [4, "Replace image", null], [0, null, null]]);
+  assert.deepEqual(result.effectDraws, [{ setup: 1 }, { crop: 2 }, { replacement: 3 }]);
   if (proof) await page.screenshot({ path: proof, animations: "disabled" });
   console.log(`PASS Chromium ${browser.version()}: worker raster pixels, crop, replacement, one-step undo/redo and FIG reopen`);
+  console.log("PASS shader effect inputs refreshed after crop and replacement");
 } finally {
   await browser.close();
   server.close();

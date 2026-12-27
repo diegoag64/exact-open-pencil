@@ -1730,7 +1730,7 @@ export function nativeDocumentStorage() {
   return { session, snapshot: serialize, projection, state: () => view.snapshot() };
 }
 
-async function transfer(message, state, native) {
+async function transfer(message, state, native, rasterizer) {
   const panes = tree ? leaves(tree) : [view];
   if ((message.pane ?? 0) !== panes.indexOf(view)) throw Error("Pane changed");
   const { action, input, point, transferPort } = message;
@@ -1779,11 +1779,13 @@ async function transfer(message, state, native) {
       if (action === "copy") return {};
     } else if (action === "paste") {
       await controller.paste(options);
-    } else if (action === "cropImage") {
-      await controller.applyImageCrop({ ...options, nodeId: message.nodeId, crop: message.crop });
-    } else if (action === "replaceImage") {
-      await controller.replaceImageAsset({ ...options, nodeId: message.nodeId, bytes: message.bytes,
-        mimeType: message.mimeType, resetCrop: message.resetCrop === true });
+    } else if (action === "cropImage" || action === "replaceImage") {
+      const { nodeId, crop, bytes, mimeType, resetCrop } = message;
+      const undoGroupId = action === "cropImage"
+        ? await controller.applyImageCrop({ ...options, nodeId, crop })
+        : (await controller.replaceImageAsset({ ...options, nodeId, bytes, mimeType, resetCrop: resetCrop === true })).undoGroupId;
+      if (undoGroupId && rasterizer?.effectInput && graph.closest(nodeId, layer => !!shaderEffectChain(layer)))
+        await refreshShaderEffects(state.page, rasterizer);
     } else if (action === "drop") {
       const { deferredDocuments, inserted } = await controller.drop({
         ...options, dataTransfer: data, files: transferFiles, point,
@@ -1846,7 +1848,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
-  if (message.op === "transfer") return transfer(message, current, nativeTransfer);
+  if (message.op === "transfer") return transfer(message, current, nativeTransfer, rasterizer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
     const { x, y, scale, page } = message;
     if (page !== current.page || !Number.isFinite(x) || !Number.isFinite(y) ||
@@ -2079,11 +2081,14 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   } finally {
     if (release) release();
   }
-  for (const [page, changedTextIds] of redraw) {
-    // The edit has already committed. A renderer failure must not hide
-    // its new revision from the host.
-    try { await drawPageFrames(page, rasterizer, { changedTextIds: [...changedTextIds] }); }
-    catch (error) { console.warn("Could not refresh shader effects", error); }
-  }
+  for (const [page, changedTextIds] of redraw)
+    await refreshShaderEffects(page, rasterizer, { changedTextIds: [...changedTextIds] });
   return projection();
+}
+
+async function refreshShaderEffects(page, rasterizer, options) {
+  // The edit has already committed. A renderer failure must not hide
+  // its new revision from the host.
+  try { await drawPageFrames(page, rasterizer, options); }
+  catch (error) { console.warn("Could not refresh shader effects", error); }
 }
