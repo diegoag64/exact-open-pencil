@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 PIN = "157af20c08833b8efd1b3dde1fe82d6dff16691c"
@@ -237,11 +238,42 @@ def expect_rejection(check, expected):
     raise ValueError(f"negative control was accepted: expected {expected}")
 
 
+def macos_fonts(negative):
+    require(sys.platform == "darwin", "the local font probe requires macOS")
+    source = ROOT / MODULE / "macos/FontCache.swift"
+    with tempfile.TemporaryDirectory(dir=ROOT if os.environ.get("PORT_ROOT") else None) as directory:
+        work = Path(directory)
+        if negative:
+            original = source.read_text()
+            guard = "    guard version == generation else { return nil }\n"
+            require(original.count(guard) == 1, "expected one FontCache generation guard to remove")
+            source = work / source.name
+            source.write_text(original.replace(guard, ""))
+        binary = work / "font-cache-test"
+        compile_result = subprocess.run(["xcrun", "swiftc", "-o", binary, source,
+                                         ROOT / "tools/native/FontCacheTest.swift"], cwd=work)
+        require(compile_result.returncode == 0, f"font probe did not compile (exit {compile_result.returncode})")
+        command = [binary, work / "cache"]
+        if not negative:
+            return subprocess.run(command, cwd=work).returncode
+        result = subprocess.run(command, cwd=work, text=True, capture_output=True)
+        print(result.stdout, end="", flush=True)
+        print(result.stderr, end="", file=sys.stderr, flush=True)
+        require(result.returncode == 1 and "FAIL stale generation write was accepted" in result.stderr.splitlines(),
+                "font negative control did not fail for the expected reason")
+        return result.returncode
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--json", action="store_true", help="format the report as JSON")
+    probes = args.add_mutually_exclusive_group()
+    probes.add_argument("--macos-fonts", action="store_true", help="exercise CoreText and the native font cache")
+    probes.add_argument("--macos-fonts-negative-control", action="store_true", help="test without the cache generation guard")
     options = args.parse_args()
     try:
+        if options.macos_fonts or options.macos_fonts_negative_control:
+            return macos_fonts(options.macos_fonts_negative_control)
         table = json.loads((ROOT / "tools/desktop/capabilities.json").read_text())
         validate_table(ROOT, table)
         manifest = json.loads((ROOT / "app/app.json").read_text())
@@ -249,7 +281,8 @@ def main():
         negatives = negative_controls(ROOT, table)
         sdk = sdk_checks(ROOT, table)
     except (OSError, ValueError) as error:
-        print(f"Desktop inventory failed: {error}", file=sys.stderr)
+        check = "macOS font probe" if options.macos_fonts or options.macos_fonts_negative_control else "Desktop inventory"
+        print(f"{check} failed: {error}", file=sys.stderr)
         return 1
     hosts = {host: {"view_admission": row["view_admission_status"],
                     "services": dict(Counter(service["status"] for service in row["services"].values()))}
