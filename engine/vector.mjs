@@ -98,10 +98,25 @@ export async function exportVectorSVG(graph, nodeId, renderer, options = {}) {
   return data.replace(/(\sd=")([^"]*)"/g, (_, attribute, d) => `${attribute}${paths.get(d) ?? d}"`);
 }
 
+// Core applies the root's transform after scaling to `fit`, so its translation has to scale too.
+function scaleRootTransform(source, scale) {
+  let rooted = false;
+  return source.replace(/<!--[\s\S]*?-->|<svg(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>/g, (tag) => {
+    if (rooted || tag.startsWith("<!--")) return tag;
+    rooted = true;
+    return tag.replace(
+      /(\stransform\s*=\s*)(["'])((?:(?!\2)[\s\S])*)\2/,
+      (_, name, quote, value) => value.trim() && value.trim() !== "none"
+        ? `${name}${quote}scale(${scale}) ${value} scale(${1 / scale})${quote}`
+        : `${name}${quote}${value}${quote}`,
+    );
+  });
+}
+
 export function importVectorSVG(graph, parentId, source, options = {}) {
   const own = prepareSVGImport(source, options);
   if (!own) return null;
-  const scaled = prepareSVGImport(source, {
+  const scaled = prepareSVGImport(scaleRootTransform(source, SVG_IMPORT_SCALE), {
     ...options,
     fit: { width: own.width * SVG_IMPORT_SCALE, height: own.height * SVG_IMPORT_SCALE },
   });

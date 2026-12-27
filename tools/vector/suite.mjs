@@ -1307,6 +1307,18 @@ await runCase("precise_svg_exchange_handles_rotated_booleans_strokes_and_clips",
     await renderNodeRgba(actual.graph, actual.root.id),
     0, 0, "IMPORTED_STROKE_CLIP_SVG_PIXELS",
   );
+  // Core applies the root's transform after the viewBox scale, so its translation is in viewport units.
+  const moved = markup.replace("<svg ", '<!-- <svg> --><svg transform="translate(7 5) rotate(10)" ');
+  const [placed, replaced] = [createSVGNodes, importVectorSVG].map((read) => {
+    const target = makeEditor();
+    const root = read(target.editor.graph, target.pageId, moved);
+    return target.editor.graph.flattenTree(root.id).filter(({ node }) => node.type === "VECTOR")
+      .map(({ node }) => getWorldMatrix(node, target.editor.graph));
+  });
+  assert.equal(replaced.length, placed.length);
+  placed.forEach((matrix, index) => matrix.forEach((value, at) => {
+    assert(Math.abs(value - replaced[index][at]) < 0.02, `root transform placement ${value} became ${replaced[index][at]}`);
+  }));
   assert.equal(importVectorSVG(graph, source.pageId, "not svg"), null);
 });
 
