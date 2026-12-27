@@ -206,8 +206,8 @@ def restore_fig_bindings(script):
     # Map only that replay back to graph indexes, preserving unmodeled
     # records, native Figma shaders and the normal new-effect writer.
     source = script.read_text()
-    anchor = """function bindKiwiEffects(context, node2, effects2, keepUnresolved = !1) {
-  let alias = (variableId) => variableAlias(context.graph, variableId, context.varIdToGuid), indexes = modeledEffectIndexes(effects2);"""
+    anchor = """function bindKiwiEffects(context2, node2, effects2, keepUnresolved = !1) {
+  let alias = (variableId) => variableAlias(context2.graph, variableId, context2.varIdToGuid), indexes = modeledEffectIndexes(effects2);"""
     if source.count(anchor) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
         raise ValueError("Check Fig's saved effect binding indexes")
     source = source.replace(anchor, anchor + """
