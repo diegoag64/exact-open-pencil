@@ -432,10 +432,10 @@ def verify_aurora_photo(capture):
 
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
            cancellation=False, effect_undo=False, split_effects=False, hidden_effects=False,
-           settle_frame=False, content_redraw=False, copy_image=False, authoring=False, help_menu=False,
+           settle_frame=False, content_redraw=False, copy_image=False, copy_stale=False, authoring=False, help_menu=False,
            drafts=False, drafts_negative=False):
     focused = (prepare_page or cancellation or effect_undo or split_effects or hidden_effects or
-               settle_frame or content_redraw or copy_image or authoring or help_menu or drafts or drafts_negative)
+               settle_frame or content_redraw or copy_image or copy_stale or authoring or help_menu or drafts or drafts_negative)
     if (viewport or paint or focused) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
@@ -463,7 +463,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
     if not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
-    mode = ("--paint-copy-image" if copy_image else "--paint-content-redraw" if content_redraw
+    mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
+            else "--paint-content-redraw" if content_redraw
             else "--paint-settle-frame" if settle_frame
             else "--paint-hidden-effects" if hidden_effects
             else "--paint-split-effects" if split_effects
@@ -508,6 +509,7 @@ if __name__ == "__main__":
     mode.add_argument("--paint-settle-frame", action="store_true", help="check settlement during a shader effect edit on Chromium and WebKit")
     mode.add_argument("--paint-content-redraw", action="store_true", help="check live child-fill shader redraw on Chromium and WebKit")
     mode.add_argument("--paint-copy-image", action="store_true", help="check shader frame ownership after a layer copy changes on Chromium and WebKit")
+    mode.add_argument("--paint-copy-stale", action="store_true", help="check shader frame ownership when copying before a redraw on Chromium and WebKit")
     mode.add_argument("--drafts", action="store_true", help="check browser drafts, drop, download, quota and recent eviction on Chromium and WebKit")
     mode.add_argument("--drafts-negative-control", action="store_true", help="run the browser drafts negative control")
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
@@ -523,7 +525,8 @@ if __name__ == "__main__":
         dist = out.resolve() if out else work / "dist"
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
               or options.paint_hidden_effects, settle_frame=options.paint or options.paint_settle_frame,
-              edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image)
+              edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image
+              or options.paint_copy_stale)
         if out:
             print(dist)
         else:
@@ -532,5 +535,5 @@ if __name__ == "__main__":
                    effect_undo=options.paint_effect_undo, split_effects=options.paint_split_effects,
                    hidden_effects=options.paint_hidden_effects, settle_frame=options.paint_settle_frame,
                    content_redraw=options.paint_content_redraw, copy_image=options.paint_copy_image,
-                   authoring=options.authoring, help_menu=options.help_menu,
+                   copy_stale=options.paint_copy_stale, authoring=options.authoring, help_menu=options.help_menu,
                    drafts=options.drafts, drafts_negative=options.drafts_negative_control)
