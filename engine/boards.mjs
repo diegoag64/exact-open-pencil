@@ -81,11 +81,9 @@ export function routePageConnectors(graph, pageId) {
   };
   visit(pageId);
   if (!connectors.length) return;
-  graph.applyDerivedLayoutDuring(() =>
-    graph.withLayoutMutations(() => {
-      for (const connector of connectors) layoutConnector(graph, connector);
-    }),
-  );
+  graph.withLayoutMutations(() => {
+    for (const connector of connectors) layoutConnector(graph, connector);
+  });
 }
 
 function targetIds(intent, selection) {

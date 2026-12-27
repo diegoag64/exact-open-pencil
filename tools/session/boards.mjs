@@ -370,6 +370,25 @@ export async function boardArchiveCase(equal, ids, send) {
     equal(Boolean(reopenedConn.connectorStart.nodeId), true);
     equal(Boolean(reopenedConn.connectorEnd.nodeId), true);
     equal(reopenedConn.box, savedConn.box);
+
+    // Moving a connected shape in a reopened JAM must mark the rerouted connector's
+    // box as edited so a subsequent JAM save/reopen preserves the updated bounds.
+    const reopenedSession = bindDocument("board-jam-reopened", reopened.graph);
+    try {
+      const reopenedView = reopenedSession.attach("writer");
+      const reopenedEndId = reopened.graph.getAllNodes().find(n => n.type === "CONNECTOR").connectorEnd.nodeId;
+      send(reopenedView, { kind: "move", id: reopenedEndId, x: 380, y: 560 });
+      const movedState = boardState(reopened.graph, true);
+      const [movedConn] = byType(movedState, "CONNECTOR");
+      equal(movedConn.box[3] > reopenedConn.box[3], true);
+
+      const resaved = await writeDocument("fig", reopened.graph);
+      const reopenedAgain = await readDocument({ name: "board-moved.jam", data: resaved.data });
+      const [movedAgainConn] = byType(boardState(reopenedAgain.graph, true), "CONNECTOR");
+      equal(movedAgainConn.box, movedConn.box);
+    } finally {
+      reopenedSession.close();
+    }
   } finally {
     session.close();
   }
