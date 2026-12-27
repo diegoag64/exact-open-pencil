@@ -1949,7 +1949,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
       },
       snapshot: () => (!active() ? refuse("detached") : specWork ? refuse("spec-busy") : snapshot(view)),
-      async exportCurrent(expectedTarget, format) {
+      async exportCurrent(expectedTarget, format, { signal } = {}) {
         if (!active()) throw Error("detached");
         return readDocumentState(async () => {
           const { target, settings } = exportSettings(view);
@@ -1957,7 +1957,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           if (format !== undefined && (format !== "SVG" || target.scope !== "selection" || target.nodeIds.length !== 1))
             throw Error("SVG export requires one selected layer");
           const at = { revision, visit: view.visit };
-          const file = await exportAssets(graph, target, format === "SVG" ? [{ format: "svg" }] : settings);
+          const file = await exportAssets(graph, target, format === "SVG" ? [{ format: "svg" }] : settings, { signal });
           if (active() && at.revision === revision && at.visit === view.visit &&
               isEqual(target, exportSettings(view).target)) {
             view.exportResult = { ...at, target, warnings: structuredClone(file.warnings) };

@@ -2521,7 +2521,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     browsedVariableId = message.id;
     return projection();
   }
-  if (message.op === "export") return view.exportCurrent(message.target, message.format);
+  if (message.op === "export") return view.exportCurrent(message.target, message.format, { signal: message.signal });
   if (message.op === "transfer") return transfer(message, current, nativeTransfer, rasterizer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
     const { x, y, scale, page } = message;
