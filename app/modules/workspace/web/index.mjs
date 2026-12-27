@@ -6698,10 +6698,10 @@ class Workspace {
       // the drag from that coordinate even if the worker has yet to reply.
       const field = this.draft?.field;
       const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
-      const linking = this.host.shadowRoot.activeElement === this.linkInput;
+      const commitsOnBlur = [this.linkInput, this.gap].includes(this.host.shadowRoot.activeElement);
       c.focus();
-      if (linking && this.editing) {
-        // The blur submitted the link. Preserve the click that ended the edit.
+      if (commitsOnBlur && this.editing) {
+        // Preserve the click that ended the edit.
         const ids = hit && e.shiftKey && e.pointerType === "mouse" && !hit.locked
           ? prior.includes(hit.id) ? prior.filter(id => id !== hit.id) : [...prior, hit.id]
           : pressIds;

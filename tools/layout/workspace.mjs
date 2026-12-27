@@ -127,6 +127,25 @@ try {
   await undoButton.click();
   assert.deepEqual(await check("Undo from focused gap", 6, 4, expected[0], false), initial);
   assert.deepEqual(await intents(), [edit, undo, redo, undo, edit, undo]);
+  const siblingPoint = await canvas.evaluate(canvas => {
+    const { width, height, clientWidth, clientHeight } = canvas;
+    const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
+    for (let y = 2; y < height - 2; y++) {
+      for (let x = 2; x < width - 2; x++) {
+        const i = 4 * (y * width + x);
+        if (data[i] === 0 && data[i + 1] === 255 && data[i + 2] === 0 && data[i + 3] === 255)
+          return { x: (x + 2) * clientWidth / width, y: (y + 2) * clientHeight / height };
+      }
+    }
+  });
+  assert.ok(siblingPoint, "Missing green sibling on the canvas");
+  const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
+  await gap.fill("18");
+  await canvas.click({ position: siblingPoint });
+  await idle(7);
+  await expect(sibling, "Canvas click should select the sibling after committing the gap").toHaveAttribute("aria-pressed", "true");
+  assert.deepEqual(await intents(), [edit, undo, redo, undo, edit, undo, edit]);
+  console.log("Canvas click selected the sibling after committing the focused gap");
   assert.deepEqual(errors, []);
   console.log("Passed workspace gap, canvas repaint and one-step history · Chromium " + browser.version());
 } finally {

@@ -20,7 +20,11 @@ const frame = graph.createNode("FRAME", page.id, {
 });
 graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
 graph.createNode("RECTANGLE", frame.id, { name: "Orange", width: 68, height: 16, fills: fill(1, 0.5, 0) });
-if (step !== "5") await addWorkerFrames();
+if (step === "5") {
+  graph.createNode("RECTANGLE", page.id, {
+    name: "Sibling", x: 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
+  });
+} else await addWorkerFrames();
 computeAllLayouts(graph);
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "layout.fig"), data);
