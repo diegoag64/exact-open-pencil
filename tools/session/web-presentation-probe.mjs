@@ -97,7 +97,7 @@ let slides = [
 ];
 const requests = [];
 function worker() {
-  return { postMessage(message) { requests.push({ worker: this, message }); } };
+  return { transferAbort: new AbortController(), postMessage(message) { requests.push({ worker: this, message }); } };
 }
 const firstWorker = worker(), secondWorker = worker();
 const projection = (slideList = slides) => ({ page: "page", revision: 7, visit: 2, dirty: false,

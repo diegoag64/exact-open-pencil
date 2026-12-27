@@ -2,7 +2,7 @@
 // acknowledges a save. Views receive closures scoped to a single attachment.
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
-import { createEditor, getNodeEditCapability } from "@open-pencil/core";
+import { createEditor, findOnPage, getNodeEditCapability, textSearchPattern } from "@open-pencil/core";
 import { componentAuthoringContext } from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
 import { PEN_CLOSE_MIN_POINTS } from "@open-pencil/core/constants";
 import { panelNumber, panelPosition, panelPositionChange } from "@open-pencil/core/geometry";
@@ -72,6 +72,12 @@ export function movableNestedFrame(graph, node, page) {
   return graph.closest(node.id, frame => !plainFrame(frame))?.id === page;
 }
 
+export function movableNestedRectangle(graph, node, page) {
+  return node?.type === "RECTANGLE" && node.parentId !== page &&
+    node.visible && !node.locked && !node.isMask && !node.internalOnly && !isTransformed(node) &&
+    plainFrameAncestry(graph, node.parentId, page);
+}
+
 export function selectionTranslation(graph, { page, selection }, intent, canNudge, movableLayer) {
   const { ids, dx, dy, gesture } = intent;
   const nudge = Object.hasOwn(intent, "gesture");
@@ -86,6 +92,10 @@ export function selectionTranslation(graph, { page, selection }, intent, canNudg
     if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
     return { kind: "move", id, x: node.x + dx, y: node.y + dy };
   });
+  if (!nudge && ids.some(id => movableNestedRectangle(graph, graph.getNode(id), page))) {
+    const parent = graph.getNode(ids[0]).parentId;
+    if (!ids.every(id => graph.getNode(id).parentId === parent)) throw Error("Invalid selection move");
+  }
   return { kind: "batch", items, ...(nudge && { gesture }) };
 }
 
@@ -712,8 +722,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (graph.getNode(id)?.parentId !== page) return "unknown-layer";
     return getNodeEditCapability(graph, id).reason ?? null;
   }
-  function moveError(page, id) {
-    return movableNestedFrame(graph, graph.getNode(id), page)
+  function moveError(page, id, selection = []) {
+    const node = graph.getNode(id);
+    return movableNestedFrame(graph, node, page) ||
+      (selection.includes(id) && movableNestedRectangle(graph, node, page))
       ? getNodeEditCapability(graph, id).reason ?? null : liveError(page, id);
   }
   function shaderLayer(page, id) {
@@ -730,7 +742,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (slotOwner(graph, node)?.parentId === page &&
       !graph.closest(id, layer => layer.internalOnly)) return true;
     if (editableLabel(node, page, graph)) return true;
-    if (["GROUP", "VECTOR", "TEXT"].includes(node.type) && !node.isMask && vectorArtworkParent(page, node)) return true;
+    if (["GROUP", "VECTOR", "TEXT", "BOOLEAN_OPERATION"].includes(node.type) &&
+        !node.isMask && vectorArtworkParent(page, node)) return true;
+    if (node.type === "BOOLEAN_OPERATION" && !node.isMask && plainFrameAncestry(graph, node.parentId, page)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
@@ -879,7 +893,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
         !Array.from(ids).every(key)) return "invalid";
-    return ids.every(id => vectorTarget(page, id, op !== "boolean" && op !== "flatten")) ? null : "unknown-layer";
+    if (op === "boolean") {
+      const nodes = ids.map(id => graph.getNode(id));
+      if (nodes.some(node => !node || node.locked || node.internalOnly || node.isMask ||
+          (node.parentId !== page && !(selectable(page, node.id) && plainFrameAncestry(graph, node.parentId, page)))))
+        return "unknown-layer";
+      return nodes.length >= 2 && nodes.every(node => node.parentId === nodes[0].parentId) ? null : "vector-refused";
+    }
+    return ids.every(id => vectorTarget(page, id, op !== "flatten")) ? null : "unknown-layer";
   }
 
   // Validate the whole batch before touching history. Batches group absolute
@@ -984,7 +1005,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       }
       case "move":
         if (gestured && graph.closest(id, layer => layer.id !== page && layer.locked)) return "locked";
-        return moveError(page, id) ?? (finite(x, y) ? null : "invalid");
+        return moveError(page, id, selection) ?? (finite(x, y) ? null : "invalid");
       case "duplicate": {
         const node = graph.getNode(id);
         if (!node?.parentId || node.type === "CANVAS" || graph.pageOf(id) !== page) return "unknown-layer";
@@ -1365,7 +1386,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         continue;
       }
       const node = graph.getNode(id);
-      const error = moveError(page, id) ?? (!canPositionLayer(node, page) ? "unknown-layer" : null);
+      const error = moveError(page, id, selection) ?? (!canPositionLayer(node, page) ? "unknown-layer" : null);
       if (error) {
         reason ??= error;
         continue;
@@ -1949,7 +1970,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
       },
       snapshot: () => (!active() ? refuse("detached") : specWork ? refuse("spec-busy") : snapshot(view)),
-      async exportCurrent(expectedTarget, format) {
+      async exportCurrent(expectedTarget, format, { signal } = {}) {
         if (!active()) throw Error("detached");
         return readDocumentState(async () => {
           const { target, settings } = exportSettings(view);
@@ -1957,7 +1978,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           if (format !== undefined && (format !== "SVG" || target.scope !== "selection" || target.nodeIds.length !== 1))
             throw Error("SVG export requires one selected layer");
           const at = { revision, visit: view.visit };
-          const file = await exportAssets(graph, target, format === "SVG" ? [{ format: "svg" }] : settings);
+          const file = await exportAssets(graph, target, format === "SVG" ? [{ format: "svg" }] : settings, { signal });
           if (active() && at.revision === revision && at.visit === view.visit &&
               isEqual(target, exportSettings(view).target)) {
             view.exportResult = { ...at, target, warnings: structuredClone(file.warnings) };
@@ -1970,6 +1991,25 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (specWork) return refuse("spec-busy");
         const result = resolveOnPage(graph, view.page, nodeId, variableId);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
+      },
+      find(options) {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        if (!options || typeof options !== "object" || Array.isArray(options)) return refuse("invalid");
+        const { query, scope = "page", matchCase = false, wholeWord = false, names = true } = options;
+        if (typeof query !== "string" || !["page", "document"].includes(scope) ||
+            typeof matchCase !== "boolean" || typeof wholeWord !== "boolean" || typeof names !== "boolean") {
+          return refuse("invalid");
+        }
+        const pattern = textSearchPattern(query, { matchCase, wholeWord });
+        if (!pattern) return { ...header(), matches: [] };
+        const pages = scope === "document" ? graph.getPages().map(page => page.id) : [view.page];
+        try {
+          for (const page of pages) populateFigPage(graph, page);
+        } catch {
+          return refuse("page-load");
+        }
+        return { ...header(), matches: pages.flatMap(page => findOnPage(graph, page, pattern, { names })) };
       },
       sampleMotion(frameId, time) {
         if (!active()) return refuse("detached");

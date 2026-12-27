@@ -2,7 +2,7 @@ import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { headlessRenderNodes } from "@open-pencil/core/io/formats/raster";
 import { computeAllLayouts } from "@open-pencil/core/layout";
-import { flowGaps } from "./packages/core/src/layout/spacing-marks.ts";
+import { flowGaps, paddingTick } from "./packages/core/src/layout/spacing-marks.ts";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { getNodeWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
@@ -22,6 +22,7 @@ const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
 const canvasGap = step === "20" || crossGap;
+const canvasPadding = step === "22";
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -29,7 +30,7 @@ const frame = graph.createNode("FRAME", page.id, {
   name: "Column", x: 24, y: 16, width: 100, height: 104,
   layoutMode: "VERTICAL", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
   paddingLeft: 12, paddingTop: 8, paddingBottom: 8, itemSpacing: 4,
-  ...(["8", "9"].includes(step) ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
+  ...(["8", "9"].includes(step) || canvasPadding ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
   ...(step === "9" ? { paddingRight: 12 } : {}),
   ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
@@ -71,7 +72,7 @@ if (gridGaps || gridTracks) {
 if (step === "20" && canvasMode === "wrapped-row") graph.createNode("RECTANGLE", frame.id, {
   name: "Second line", width: 52, height: 20, fills: fill(0.65, 0.35, 0.65),
 });
-if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21"].includes(step)) {
+if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || ["rtl-row", "mixed-row"].includes(canvasMode) ||
       crossGap || (canvasGap && canvasMode === "wrapped-row") ? 256 : 148,
@@ -207,6 +208,31 @@ if (gridReopen) {
   for (const [node, changes] of edits) editor.updateNodeWithUndo(node, changes);
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
+} else if (canvasPadding) {
+  const start = reference.getNode(id).paddingTop;
+  const value = 24;
+  const tick = () => {
+    const root = reference.getNode(id);
+    const mark = paddingTick(root, "top");
+    return { x: root.x + mark.x, y: root.y + mark.y };
+  };
+  const marks = [tick()];
+  const draft = editor.beginNodePreview("Update padding");
+  draft.update(id, { paddingTop: value });
+  const preview = boxes();
+  marks.push(tick());
+  draft.cancel();
+  for (const paddingTop of [value, 0]) {
+    const edit = editor.beginNodePreview("Update padding");
+    edit.update(id, { paddingTop });
+    edit.commit();
+    trace.push(boxes());
+  }
+  for (const action of ["undo", "undo", "redo", "redo"]) {
+    editor.undo[action]();
+    trace.push(boxes());
+  }
+  await Bun.write(join(work, "canvas-padding.json"), JSON.stringify({ start, value, marks, preview }));
 } else if (canvasGap) {
   const field = crossGap ? "counterAxisSpacing" : "itemSpacing";
   const start = reference.getNode(id)[field];
