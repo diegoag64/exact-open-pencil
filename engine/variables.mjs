@@ -198,6 +198,37 @@ function bindingTypes(node, field) {
     ? [effectBindingVariableType(effect.property)] : undefined;
 }
 
+const workspaceBindingFields = [
+  "fills/0/color", "strokes/0/color", "opacity", "cornerRadius",
+  "width", "height", "itemSpacing", "text", "fontSize", "visible",
+];
+
+function applicableBindingField(node, field) {
+  if (field === "fills/0/color") return node.fills.length > 0;
+  if (field === "strokes/0/color") return node.strokes.length > 0;
+  if (field === "cornerRadius") return !["TEXT", "LINE", "GROUP", "SLICE", "CONNECTOR"].includes(node.type);
+  if (field === "itemSpacing") return node.layoutMode === "HORIZONTAL" || node.layoutMode === "VERTICAL";
+  if (field === "text" || field === "fontSize") return node.type === "TEXT";
+  return true;
+}
+
+export function layerVariableBindings(graph, node) {
+  if (!node || node.internalOnly || node.type === "CANVAS") return [];
+  const collections = new Map(graph.getLiveCollections().map(collection => [collection.id, collection.name]));
+  const live = graph.getLiveVariables();
+  const bindings = [];
+  for (const field of workspaceBindingFields) {
+    const boundVariableId = node.boundVariables[field] ?? null;
+    const canBind = applicableBindingField(node, field) && !(node.textPathData && TEXT_SHAPING_FIELDS.includes(field));
+    const types = canBind ? bindingTypes(node, field) : undefined;
+    const variables = types ? live
+      .filter(variable => types.includes(variable.type))
+      .map(({ id, name, collectionId }) => ({ id, name, collectionName: collections.get(collectionId) ?? "" })) : [];
+    if (variables.length || boundVariableId !== null) bindings.push({ field, boundVariableId, variables });
+  }
+  return bindings;
+}
+
 // Refuses what Core would throw on. A field lets go of its variable even after
 // the variable, or the paint it colored, is gone.
 const hasRange = ({ start, end }) => start !== undefined || end !== undefined;

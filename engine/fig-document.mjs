@@ -43,6 +43,7 @@ import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-provider
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
+import { layerVariableBindings } from "./variables.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
@@ -691,6 +692,7 @@ async function projection(index = chapter, prepared) {
         explicitModeId: selected.variableModes[id] ?? null,
         effectiveModeId: graph.getNodeVariableModeId(selected.id, id),
       })) : [];
+    state.variableBindings = selected ? layerVariableBindings(graph, selected) : [];
     if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page)) {
       state.textTarget = state.selection[0];
       const node = graph.getNode(state.textTarget);
