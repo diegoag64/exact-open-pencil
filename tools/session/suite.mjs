@@ -389,17 +389,20 @@ test("absolute selection position is one step and skips locked layers", () => {
 });
 
 test("canvas translation, keyboard placement and Properties position have equivalent history", () => {
-  const placement = route => {
+  const placement = (route, nested) => {
     const graph = new SceneGraph(ids());
     const [page] = graph.getPages();
-    const add = (x, y) => graph.createNode("RECTANGLE", page.id, { x, y, width: 50, height: 40 }).id;
+    const ox = nested ? 80 : 0, oy = nested ? 90 : 0;
+    const parent = nested ? graph.createNode("FRAME", page.id, { x: ox, y: oy, width: 480, height: 240 }) : page;
+    const add = (x, y) => graph.createNode("RECTANGLE", parent.id, { x: x - ox, y: y - oy, width: 50, height: 40 }).id;
     const a = add(120, 150), b = add(260, 150), target = add(430, 170);
     const selected = [a, b];
     const doc = bindDocument("placement", graph);
     const view = doc.attach("canvas");
     const project = () => {
       const { rows, selection, undo, redo } = view.snapshot();
-      return { boxes: rows.map(({ id, parentId, x, y, width, height }) => [id, parentId, x, y, width, height]),
+      return { boxes: (nested ? graph.getChildren(parent.id) : rows).map(({ id, parentId, x, y, width, height }) =>
+        [id, parentId, x, y, width, height]),
         selection, history: [!!undo, !!redo] };
     };
     const movable = node => node?.type === "RECTANGLE";
@@ -407,14 +410,14 @@ test("canvas translation, keyboard placement and Properties position have equiva
       { kind: "translateSelection", ids: selected, dx: 0, dy, ...(gesture && { gesture }) },
       node => movable(node) && !node.locked, movable));
     send(view, select(...selected));
-    const boxes = y => [[a, page.id, 120, y, 50, 40], [b, page.id, 260, y, 50, 40],
-      [target, page.id, 430, 170, 50, 40]];
+    const boxes = y => [[a, parent.id, 120 - ox, y - oy, 50, 40], [b, parent.id, 260 - ox, y - oy, 50, 40],
+      [target, parent.id, 430 - ox, 170 - oy, 50, 40]];
     equal(project(), { boxes: boxes(150), selection: selected, history: [false, false] });
     if (route === "canvas") translate(20);
     else if (route === "layers") {
       translate(10, "placement");
       translate(10, "placement");
-    } else send(view, { kind: "positionSelection", ids: selected, axis: "y", value: 170 });
+    } else send(view, { kind: "positionSelection", ids: selected, axis: "y", value: 170 - oy });
     const settled = project();
     equal(settled, { boxes: boxes(170), selection: selected, history: [true, false] });
     send(view, undo);
@@ -426,9 +429,11 @@ test("canvas translation, keyboard placement and Properties position have equiva
     doc.close();
     return [settled, undone, redone];
   };
-  const canvas = placement("canvas");
-  equal(placement("layers"), canvas);
-  equal(placement("properties"), canvas);
+  for (const nested of [false, true]) {
+    const canvas = placement("canvas", nested);
+    equal(placement("layers", nested), canvas);
+    equal(placement("properties", nested), canvas);
+  }
 });
 
 test("locked nudge batches do not change the graph and an opposite nudge drops the history step", () => {
@@ -4606,7 +4611,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 170 : 155;
+const expected = typeof WorkerGlobalScope === "undefined" ? 172 : 157;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");

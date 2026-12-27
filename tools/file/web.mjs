@@ -30882,8 +30882,11 @@ async function mixedPosition(browser, engine) {
   }
 }
 
-async function equivalentPlacement(browser, engine) {
-  const negative = process.env.PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE === "1";
+async function equivalentPlacement(browser, engine, nested = false) {
+  const scope = nested ? "PENCIL_NESTED_PLACEMENT" : "PENCIL_EQUIVALENT_PLACEMENT";
+  const negative = process.env[scope + "_NEGATIVE"] === "1";
+  const fixture = nested ? "nested-placement" : "placement";
+  const parentY = nested ? 90 : 0;
   const route = async method => {
     const profile = await browser.browserType().launchPersistentContext("", {
       locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
@@ -30895,6 +30898,7 @@ async function equivalentPlacement(browser, engine) {
             super(...args);
             this.addEventListener("message", ({ data }) => {
               if (data.result?.rows) window.placementRows = data.result.rows;
+              if (data.error) window.placementError = data.error;
             });
           }
         };
@@ -30908,7 +30912,7 @@ async function equivalentPlacement(browser, engine) {
       await action("welcome-skip");
       const open = tab.waitForEvent("filechooser");
       await action("home-open");
-      await (await open).setFiles(capture + "/placement.fig");
+      await (await open).setFiles(capture + "/" + (method === "overflow" ? "overflow-placement" : fixture) + ".fig");
       const board = tab.locator("[data-revision][aria-busy]");
       const selection = (...ids) => ids.join(",");
       const idle = (revision, selected) => board.and(tab.locator(
@@ -30931,22 +30935,72 @@ async function equivalentPlacement(browser, engine) {
               pixels[i + 3] > 40) return true;
         return false;
       });
+      const bluePixel = y => canvas.evaluate((c, y) => {
+        const ctx = c.getContext("2d"), point = ctx.getTransform().transformPoint({ x: 148, y });
+        const [r, g, b, a] = ctx.getImageData(Math.floor(point.x), Math.floor(point.y), 1, 1).data;
+        return b > 180 && g > 65 && g < 145 && r < 80 && a === 255;
+      }, y);
       await idle(0, "");
-      const ids = (await rows()).map(row => row.id);
+      const pageRows = await rows();
+      if (method === "overflow") {
+        const inner = pageRows[0].parts[0];
+        const [blue, green, target] = inner.contents;
+        const order = [pageRows[0].id, inner.id, blue.id, green.id, target.id];
+        const layerOrder = () => buttons.evaluateAll(nodes => nodes.map(node => node.dataset.layer));
+        assert.deepEqual(await layerOrder(), order);
+        await layer(blue.id).click();
+        await idle(0, blue.id);
+        assert.equal(await field.inputValue(), "40");
+        await field.fill("180");
+        await field.press("Enter");
+        await tab.waitForFunction(() => window.placementError ||
+          document.querySelector('[data-revision="1"][aria-busy="false"]'));
+        assert.deepEqual(await layerOrder(), order, engine + " rejected overflow keeps the Layers subtree");
+        await idle(0, blue.id);
+        assert.equal(await board.getAttribute("data-revision"), "0", engine + " rejected overflow does not commit");
+        assert.equal(await field.inputValue(), "40");
+        await field.fill("60");
+        await field.press("Enter");
+        await idle(1, blue.id);
+        assert.deepEqual(await layerOrder(), order, engine + " overflow inside the leading frame stays editable");
+        await action("undo");
+        await idle(2, blue.id);
+        assert.equal(await field.inputValue(), "40");
+        console.log("Passed nested overflow refusal, retained Layers and undo", engine, browser.version());
+        return;
+      }
+      const parent = nested ? pageRows[0] : null;
+      const children = rows => nested ? rows[0].parts ?? rows[0].contents : rows;
+      const ids = children(pageRows).map(row => row.id);
       const [blue, green, target] = ids, selected = selection(blue, green);
       const check = async (revision, chosen, y, history) => {
         await idle(revision, chosen);
-        const boxes = (await rows()).map(({ id, name, x, y, width, height }) => [id, name, x, y, width, height]);
+        const current = await rows();
+        const boxes = children(current).map(({ id, name, parentId, x, y, width, height, panel }) =>
+          [id, name, parentId, x, y, width, height, panel.y]);
         const order = await buttons.evaluateAll(nodes => nodes.map(node => [node.dataset.layer, node.dataset.depth]));
         const pressed = await buttons.evaluateAll(nodes => nodes.filter(node => node.getAttribute("aria-pressed") === "true")
           .map(node => node.dataset.layer));
         const steps = await board.evaluate(node => [!!node.dataset.undo, !!node.dataset.redo]);
-        assert.deepEqual(boxes, [[blue, "Blue", 120, y, 66, 67], [green, "Green", 260, y, 114, 73],
-          [target, "Snap Target", 430, 170, 90, 95]], engine + " " + method + " exact bounds and sibling order");
-        assert.deepEqual(order, ids.map(id => [id, "0"]), engine + " Layers order");
+        const parentId = parent?.id ?? pageRows[0].parentId;
+        assert.deepEqual(boxes, [[blue, "Blue", parentId, 120, y, 66, 67, y - parentY],
+          [green, "Green", parentId, 260, y, 114, 73, y - parentY],
+          [target, "Snap Target", parentId, 430, 170, 90, 95, 170 - parentY]],
+          engine + " " + method + " exact bounds and sibling order");
+        const roots = nested ? [parentId] : ids;
+        if (nested) {
+          const { name, x, y, width, height } = current[0];
+          assert.deepEqual([name, x, y, width, height], ["Placement Frame", 80, 90, 480, 240]);
+        }
+        assert.deepEqual(order, nested ? [[parentId, "0"], ...ids.map(id => [id, "1"])]
+          : ids.map(id => [id, "0"]), engine + " Layers order");
         assert.deepEqual(pressed, ids.filter(id => chosen.split(",").includes(id)), engine + " Layers selection");
-        assert.equal(await board.getAttribute("data-children"), ids.join(","));
+        assert.equal(await board.getAttribute("data-children"), roots.join(","));
         assert.deepEqual(steps, history, engine + " " + method + " history boundary");
+        if (nested) {
+          assert.equal(await bluePixel(190), true, engine + " Blue remains painted");
+          assert.equal(await bluePixel(160), y === 150, engine + " Blue pixels follow the committed bounds");
+        }
         return { boxes, order, selection: await board.getAttribute("data-selection"), steps };
       };
       const empty = [false, false], done = [true, false];
@@ -30981,33 +31035,50 @@ async function equivalentPlacement(browser, engine) {
         await check(0, selected, 150, empty);
         if (method === "canvas") {
           assert.equal(await guide(), false, engine + " no snap line before dragging");
-          await tab.mouse.move(...await point(148, 180));
-          await tab.mouse.down();
-          await tab.mouse.move(...await point(148, 198));
-          assert.equal(await guide(), true, engine + " live magenta snap line at Y 170");
-          await check(0, selected, 150, empty);
+          const drag = async () => {
+            await tab.mouse.move(...await point(148, 180));
+            await tab.mouse.down();
+            await tab.mouse.move(...await point(148, 198));
+            assert.equal(await guide(), true, engine + " live magenta snap line at Y 170");
+            await check(0, selected, 150, empty);
+          };
+          await drag();
+          if (nested) {
+            await tab.keyboard.press("Escape");
+            await tab.mouse.up();
+            await check(0, selected, 150, empty);
+            assert.equal(await guide(), false, engine + " no snap line after Escape");
+            await drag();
+          }
           await tab.mouse.up();
           await idle(1, selected);
           assert.equal(await guide(), false, engine + " no snap line after release");
         } else {
-          assert.equal(await field.inputValue(), "150", engine + " shared Properties Y");
-          await field.fill("170");
+          assert.equal(await field.inputValue(), String(150 - parentY), engine + " shared Properties Y");
+          await field.fill(String(170 - parentY));
           await field.press("Enter");
         }
       }
       const settled = await check(revision, selected, negative ? 171 : 170, done);
+      if (nested) assert.equal(await field.inputValue(), "80", engine + " settled frame-local Y");
+      if (nested && method === "properties") {
+        await field.fill("10000");
+        await field.press("Enter");
+        await tab.waitForFunction(() => window.placementError === "Unsupported page contents");
+        await check(revision, selected, 170, done);
+      }
       await action("undo");
       const undone = await check(revision + 1, selected, 150, [false, true]);
       await action("redo");
       const redone = await check(revision + 2, selected, 170, done);
       assert.deepEqual(redone, settled, engine + " " + method + " redo restores the exact result");
-      if (method === "layers" && engine === "chromium" && process.env.PENCIL_EQUIVALENT_PLACEMENT_PNG)
-        await tab.screenshot({ path: process.env.PENCIL_EQUIVALENT_PLACEMENT_PNG });
+      if (method === "layers" && engine === "chromium" && process.env[scope + "_PNG"])
+        await tab.screenshot({ path: process.env[scope + "_PNG"] });
       await action("save");
       await board.and(tab.locator(`[data-saved="${revision + 2}"]`)).waitFor();
       const download = tab.waitForEvent("download");
       await tab.getByRole("link", { name: "Download FIG" }).click();
-      const copy = `${capture}/${engine}-placement-${method}.fig`;
+      const copy = `${capture}/${engine}-${fixture}-${method}.fig`;
       await (await download).saveAs(copy);
       await tab.locator("#open-fig-file").setInputFiles(copy);
       const reopened = await check(0, "", 170, empty);
@@ -31019,7 +31090,9 @@ async function equivalentPlacement(browser, engine) {
   const canvas = await route("canvas");
   assert.deepEqual(await route("layers"), canvas, engine + " Layers placement equals canvas");
   assert.deepEqual(await route("properties"), canvas, engine + " Properties placement equals canvas");
-  console.log("Passed equivalent canvas, Layers and Properties placement, snap line preview, one-step undo/redo and FIG reopen",
+  if (nested) await route("overflow");
+  console.log("Passed equivalent canvas, Layers and Properties " + (nested ? "nested " : "") +
+    "placement, snap line preview, one-step undo/redo and FIG reopen",
     engine, browser.version());
 }
 
@@ -31255,6 +31328,8 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (copyStaleOnly) await paintCopyStale(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
+        else if (authoringOnly && (process.env.PENCIL_NESTED_PLACEMENT === "1" ||
+            process.env.PENCIL_NESTED_PLACEMENT_NEGATIVE === "1")) await equivalentPlacement(client, engine, true);
         else if (authoringOnly && (process.env.PENCIL_EQUIVALENT_PLACEMENT === "1" ||
             process.env.PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE === "1")) await equivalentPlacement(client, engine);
         else if (authoringOnly && process.env.PENCIL_MIXED_POSITION === "1") await mixedPosition(client, engine);
@@ -31281,6 +31356,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
             await sectionCollapse(client, engine);
             await mixedPosition(client, engine);
             await equivalentPlacement(client, engine);
+            await equivalentPlacement(client, engine, true);
           }
         }
         else await viewportTests(client, engine);
