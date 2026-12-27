@@ -3,7 +3,7 @@ import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { MessageChannel } from "node:worker_threads";
@@ -1037,6 +1037,28 @@ test("browser cancel and close stop a pending evaluation without mutating the do
     assert.deepEqual(await f.state(), before);
   }));
 });
+
+test("stdio MCP does not execute queued edits after stdout fails", () => using({}, async f => {
+  const input = new PassThrough();
+  const failure = new Error("stdout write failed");
+  const output = new Writable({ write(_chunk, _encoding, callback) { callback(failure); } });
+  const failed = new Promise(resolve => {
+    output.once("error", resolve);
+  });
+  const before = await f.state();
+  const served = serveMcpStdio({ request: (method, params, options) => f.stdio.request(f.doc, method, params, options),
+    input, output });
+  const rejected = assert.rejects(served, error => error === failure);
+  try {
+    input.write([rpc("ping", {}, 1), rpc(create.method, create.params, 2)].map(lineOf).join("\n") + "\n");
+    assert.equal(await bounded(failed), failure);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(await f.state(), before);
+  } finally {
+    input.end();
+    await bounded(rejected);
+  }
+}));
 
 test("stdio MCP cancellation interrupts eval without replying and EOF aborts remaining work", async () => {
   const evaluator = waitingEvaluator();

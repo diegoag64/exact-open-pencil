@@ -94,10 +94,15 @@ export async function serveMcpStdio({ request, input, output }) {
   const pending = new Map();
   let tail = Promise.resolve();
   let writeError;
-  function enqueue(respond) {
+  function enqueue(respond, finish) {
     tail = tail.then(async () => {
-      const message = await respond();
-      if (message && !writeError) await send(message);
+      let message;
+      try {
+        if (!writeError) message = await respond();
+      } finally {
+        finish?.();
+      }
+      if (message) await send(message);
     }).catch(error => { writeError ??= error; });
   }
   function prepare(message, batch) {
@@ -126,14 +131,12 @@ export async function serveMcpStdio({ request, input, output }) {
 
   function enqueueRequests(entries, batch) {
     enqueue(async () => {
-      try {
-        const answers = [];
-        for (const entry of entries) answers.push(await entry.respond());
-        const visible = answers.filter((answer, i) => answer && !entries[i].signal?.aborted).map(envelope);
-        return batch && visible.length ? visible : visible[0];
-      } finally {
-        for (const entry of entries) entry.finish?.();
-      }
+      const answers = [];
+      for (const entry of entries) answers.push(await entry.respond());
+      const visible = answers.filter((answer, i) => answer && !entries[i].signal?.aborted).map(envelope);
+      return batch && visible.length ? visible : visible[0];
+    }, () => {
+      for (const entry of entries) entry.finish?.();
     });
   }
   try {
