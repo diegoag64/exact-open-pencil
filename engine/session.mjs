@@ -1024,6 +1024,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "componentPropertyDelete":
       case "instancePropertySet":
       case "instanceExposureSet":
+      case "variantPropertyAdd":
+      case "variantPropertyRename":
+      case "variantPropertyRemove":
+      case "variantValueAdd":
+      case "variantValueRename":
+      case "variantValueRemove":
+      case "variantValueSet":
         try {
           return componentError(graph, page, intent, selection);
         } catch {
@@ -1661,7 +1668,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     const creation = kind === "variableCollectionAdd"
       ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId }
-      : kind === "componentPropertyExpose" ? { propertyId: created } : { created };
+      : kind === "componentPropertyExpose" || kind === "variantPropertyAdd" ? { propertyId: created } : { created };
     journal.push({ view: view.token, intent, ...creation,
       ...(imported && { imported: importedTokenIds(graph, imported) }) });
     return { ...metadata(view), ...creation, ...imported, ...(listEdit && { caret: listEdit.caret }) };

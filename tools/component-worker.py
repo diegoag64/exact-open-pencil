@@ -19,6 +19,8 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     subprocess.run([bun, "-e", (ROOT / "tools/session/component-text.mjs").read_text(),
                     str(work / "assets/text-property.fig"),
                     str(work / "assets/bound-text.fig")], cwd=SOURCE, check=True)
+    subprocess.run([bun, "-e", (ROOT / "tools/session/component-variant.mjs").read_text(),
+                    str(work / "assets/variants.fig")], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", (ROOT / "tools/session/component-exposure.mjs").read_text(),
                     str(work / "assets/nested-exposure.fig")], cwd=SOURCE, check=True)
     subprocess.run(["node", ROOT / "tools/session/component-worker.mjs", SOURCE, work / "assets"], check=True)

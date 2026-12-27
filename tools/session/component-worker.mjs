@@ -479,9 +479,10 @@ try {
         redoneDelete, reopenedDelete, png: [...rasters.get(textOverridden)] };
       const nestedExposure = await probeNestedExposure();
       const boundText = await probeBoundText();
+      const variants = await probeVariants();
       return { empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
         swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing,
-        visibility, textProperty, mutation, nestedExposure, boundText };
+        visibility, textProperty, mutation, nestedExposure, boundText, variants };
     } finally {
       worker?.terminate();
     }
@@ -563,6 +564,105 @@ try {
       return { initial, main, occurrence, undoOccurrence, undoMain, redoMain, redoOccurrence,
         unboundOffered, boundTextContents, reopened, draftIsIsolated, draftRevision, beforeRevision, draftOffset: draftPoint.offset,
         draftRaster: draftImage && await digest(draftImage.data), png: [...rasters.get(root(1).id)] };
+    }
+
+    async function probeVariants() {
+      const rasters = new Map();
+      const names = ["Inheriting instance", "Overridden instance"];
+      const updateRasters = () => {
+        for (const id of state.clearedImages) rasters.delete(id);
+        for (const { id, data } of state.images) rasters.set(id, data);
+      };
+      const act = async (kind, fields) => {
+        await apply(kind, fields);
+        updateRasters();
+      };
+      const open = async data => {
+        start();
+        rasters.clear();
+        await send("open", { name: "Variants.fig", data });
+        updateRasters();
+      };
+      const root = i => state.rows.find(row => row.name === names[i]);
+      const digest = async i => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", rasters.get(root(i).id))),
+        byte => byte.toString(16).padStart(2, "0")).join("");
+      const select = async i => {
+        await act("select", { ids: [root(i).id] });
+        return state.componentPropertyDefinitions.filter(def => def.type === "VARIANT");
+      };
+      const read = async () => {
+        const result = { axes: null, values: [], rasters: [] };
+        for (let i = 0; i < names.length; i++) {
+          const axes = await select(i);
+          result.axes = axes.map(({ name, variantOptions }) => [name, variantOptions]);
+          result.values.push(axes.map(({ id }) => state.componentPropertyAssignments[id]));
+          result.rasters.push(await digest(i));
+        }
+        return result;
+      };
+      const choose = async (i, name, value) => {
+        const axis = (await select(i)).find(def => def.name === name);
+        await act("instancePropertySet", { id: root(i).id, propertyId: axis.id, value });
+      };
+      await open(new Uint8Array(await (await fetch("/variants.fig")).arrayBuffer()));
+      const instances = state.page;
+      const initial = await read();
+      await choose(1, "State", "Hover");
+      const hovered = await read();
+      await act("undo");
+      const undone = await read();
+      await act("redo");
+      const redone = await read();
+      await choose(0, "State", "Hover");
+      const bothHovered = await read();
+
+      await send("nextPage");
+      updateRasters();
+      const components = state.page;
+      const set = state.rows.find(row => row.name === "Button").id;
+      const readSet = async () => {
+        await act("select", { ids: [set] });
+        return state.componentPropertyDefinitions.map(({ name, variantOptions }) => [name, variantOptions]);
+      };
+      await readSet();
+      const axis = state.componentPropertyDefinitions[0].id;
+      await act("variantPropertyAdd", { id: set, name: "Size", value: "Small" });
+      await readSet();
+      const size = state.componentPropertyDefinitions[1].id;
+      await act("variantValueAdd", { id: set, propertyId: size, value: "Large" });
+      await act("variantValueRename", { id: set, propertyId: axis, previousValue: "Hover", value: "Over" });
+      const variants = state.componentVariants.map(variant => variant.id);
+      for (const id of variants) await act("variantValueSet", { id, propertyId: size, value: "Large" });
+      const authored = await readSet();
+      const variantValues = state.componentVariants.map(variant => variant.componentPropertyValues);
+      const revision = state.revision;
+      const refusals = [];
+      for (const [kind, fields] of [
+        ["variantValueRemove", { id: set, propertyId: axis, value: "Over", replacement: "Default" }],
+        ["variantValueSet", { id: variants[1], propertyId: axis, value: "Default" }],
+        ["variantPropertyAdd", { id: set, name: "State", value: "Again" }],
+      ]) refusals.push((await ask("apply", { intent: { kind, ...fields } })).error);
+      const refusedRevision = state.revision === revision;
+      await act("undo");
+      await readSet();
+      const undoneValues = state.componentVariants.map(variant => variant.componentPropertyValues);
+      await act("redo");
+      await readSet();
+      const redoneValues = state.componentVariants.map(variant => variant.componentPropertyValues);
+
+      await send("previousPage");
+      updateRasters();
+      const renamed = await read();
+      await choose(1, "State", "Default");
+      const restored = await read();
+      const saved = await send("save");
+      await open(saved.data);
+      const reopened = await read();
+      await choose(1, "State", "Over");
+      const reswitched = await read();
+      return { initial, hovered, undone, redone, bothHovered, components, instances, authored, variantValues,
+        refusals, refusedRevision, undoneValues, redoneValues, renamed, restored, reopened, reswitched,
+        png: [...rasters.get(root(1).id)] };
     }
 
     async function probeNestedExposure() {
@@ -829,6 +929,36 @@ try {
     await writeFile(file, Uint8Array.from(bound.png));
     console.log("Reopened directly edited instance raster:", file);
   }
+  const variant = trace.variants;
+  const axes = [["State", ["Default", "Hover"]]];
+  const [plain, custom] = variant.initial.rasters;
+  const [hovered, customHovered] = variant.bothHovered.rasters;
+  assert.deepEqual([variant.initial.axes, variant.initial.values], [axes, [["Default"], ["Default"]]]);
+  assert.equal(new Set([plain, custom, hovered, customHovered]).size, 4, "Switched instances must keep their override");
+  assert.deepEqual(variant.hovered, { axes, values: [["Default"], ["Hover"]], rasters: [plain, customHovered] });
+  assert.deepEqual(variant.undone, variant.initial);
+  assert.deepEqual(variant.redone, variant.hovered);
+  assert.deepEqual(variant.bothHovered.values, [["Hover"], ["Hover"]]);
+  assert.notEqual(variant.components, variant.instances);
+  const authoredAxes = [["State", ["Default", "Over"]], ["Size", ["Small", "Large"]]];
+  assert.deepEqual(variant.authored, authoredAxes);
+  assert.deepEqual(variant.variantValues, [{ State: "Default", Size: "Large" }, { State: "Over", Size: "Large" }]);
+  assert.deepEqual(variant.refusals, ["invalid", "invalid", "invalid"]);
+  assert.equal(variant.refusedRevision, true);
+  assert.deepEqual(variant.undoneValues, [variant.variantValues[0], { State: "Over", Size: "Small" }]);
+  assert.deepEqual(variant.redoneValues, variant.variantValues);
+  const over = ["Over", "Large"];
+  assert.deepEqual(variant.renamed, { axes: authoredAxes, values: [over, over], rasters: [hovered, customHovered] });
+  assert.deepEqual(variant.restored,
+    { axes: authoredAxes, values: [over, ["Default", "Large"]], rasters: [hovered, custom] });
+  assert.deepEqual(variant.reopened, variant.restored);
+  assert.deepEqual(variant.reswitched, variant.renamed);
+  console.log("Variant authoring and compatible override after FIG reopen:", JSON.stringify(variant.reopened));
+  if (process.env.STEP13_CAPTURE_DIR) {
+    const file = join(process.env.STEP13_CAPTURE_DIR, "0301-variant-override.png");
+    await writeFile(file, Uint8Array.from(variant.png));
+    console.log("Reopened and switched overridden instance raster:", file);
+  }
   const nested = trace.nestedExposure;
   assert.deepEqual(nested.emptyDefinition, []);
   assert.deepEqual(nested.emptyOccurrence, []);
@@ -872,6 +1002,7 @@ try {
   console.log("Passed Text property defaults, instance assignments, raster pixels, refusals, undo/redo and FIG reopen");
   console.log("Passed nested instance exposure, isolated property assignment, raster SHA-256, history and FIG reopen");
   console.log("Passed component property rename and delete, raster SHA-256, history, refusals and FIG reopen");
+  console.log("Passed variant axis and value authoring, override preservation, raster SHA-256, history, refusals and FIG reopen");
 } finally {
   await browser.close();
   server.close();
