@@ -26,7 +26,7 @@ import { mapVariableValueReferences, variableValueReferences } from "@open-penci
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { inflateSync } from "fflate";
 import { preflight } from "./archive.mjs";
-import { checkSize, decodeFigmaHtmlPayload, wrapFigmaClipboardHtml } from "./transfer-format.mjs";
+import { checkSize, decodeFigmaHtmlPayload, DEFAULT_MAX_PAYLOAD_BYTES, wrapFigmaClipboardHtml } from "./transfer-format.mjs";
 import { fetchIconSet, visibleImageFillIndex } from "./transfer-media.mjs";
 import { TransferError } from "./transfer.mjs";
 
@@ -528,6 +528,24 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         validatePage?.();
         return [frame.id];
       });
+    },
+    async insertPhoto({ bytes, mimeType, name, point }) {
+      ensureActive();
+      if (!(bytes instanceof Uint8Array) || !Number.isFinite(point?.x) || !Number.isFinite(point?.y) ||
+          typeof name !== "string" || !name || name.length > 120) throw bad();
+      checkSize(bytes.byteLength, DEFAULT_MAX_PAYLOAD_BYTES);
+      const header = imageHeader(bytes);
+      if (!header || mimeType !== header.type || !fits(header.width, header.height)) throw unsupported();
+      const asset = await handleStore.acquire(bytes, { mimeType, signal });
+      try {
+        return await this.commitBatch("Insert photo", [{
+          id: this.nextId(), pageId: page, kind: "file", name, assets: [asset],
+          x: Math.round(point.x - header.width / 2), y: Math.round(point.y - header.height / 2),
+        }]);
+      } catch (error) {
+        handleStore.release(asset.handleId);
+        throw error;
+      }
     },
     async commitBatch(label, inserted, payload) {
       const images = new Map(), created = new Map(), roots = [], handles = [], claims = new Map();

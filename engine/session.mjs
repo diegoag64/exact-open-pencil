@@ -836,10 +836,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       };
       else if (endpoints) state.vectorEndpoints = { ...endpoints, cap: endpoints.cap ?? "MIXED" };
       const node = view.selection.length === 1 ? graph.getNode(view.selection[0]) : null;
-      if (node?.type === "VECTOR" && node.vectorNetwork?.vertices.length)
+      if (node?.type === "VECTOR" && node.vectorNetwork?.vertices.length) {
         state.vectorVertices = node.vectorNetwork.vertices.map(({ cornerRadius }, index) => ({
           index, cornerRadius: cornerRadius ?? 0,
         }));
+        const path = vector.inspectOpenPath(node.id);
+        if (path) state.openVectorPath = path;
+      }
     }
     return state;
   }
@@ -866,7 +869,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return frame?.type === "FRAME" && !frame.internalOnly && frame.parentId === page ? frame : null;
   }
 
-  function validateVector(page, { op, id, ids, points, closed, straight, operation, end, cap, vertexIndex, radius }) {
+  function validateVector(page, { op, id, ids, points, closed, straight, operation, end, cap, vertexIndex, radius, endpoint, tangent }) {
     const pen = op === "penCommit";
     if (pen || op === "pencilCommit") {
       if (pen ? closed !== undefined && typeof closed !== "boolean" : straight !== undefined && typeof straight !== "boolean")
@@ -884,6 +887,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       case "flatten":
       case "swapStrokeEndpoints":
+        break;
+      case "closeOpenPath":
+        if (!Number.isSafeInteger(endpoint) || endpoint < 0 ||
+            (tangent !== undefined && !finite(tangent?.dx, tangent?.dy))) return "invalid";
+        ids = [id];
         break;
       case "setVertexCornerRadius":
         if (!Number.isInteger(vertexIndex) || vertexIndex < 0 || !finite(radius) || radius < 0) return "invalid";
@@ -1306,7 +1314,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function editVector(view, intent, renderContext) {
-    const { op, id, ids, end, cap, vertexIndex, radius, points, operation } = intent;
+    const { op, id, ids, end, cap, vertexIndex, radius, points, operation, endpoint, tangent } = intent;
     const { page, selection } = view;
     editor.state.currentPageId = page;
     editor.select(selection);
@@ -1357,6 +1365,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       case "reverseOpenPath":
         result = vector.reverseOpenPath(id);
+        break;
+      case "closeOpenPath":
+        result = history.runBatch("Close path", () => editor.recordEdit({ label: "Close path", selection: "restore" },
+          () => vector.closeOpenPath(id, endpoint, tangent)));
         break;
       case "setVertexCornerRadius":
         result = vector.setVertexCornerRadius(id, vertexIndex, radius);
@@ -2062,10 +2074,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return active() ? readDocumentState(() => tokenStylesheet(graph, options)) : refuse("detached");
       },
       // The layer itself, or the closest one around it that can be selected.
-      selectable(id) {
+      selectable(id, page = view.page) {
         if (!active() || specWork) return;
         const seen = new Set();
-        while (id && !seen.has(id) && !selectable(view.page, id)) {
+        while (id && !seen.has(id) && !selectable(page, id)) {
           seen.add(id);
           id = graph.getNode(id)?.parentId;
         }
@@ -2382,7 +2394,7 @@ function* replaySteps(session, log, graph) {
       return { ...intent, parentId: ids.get(intent.parentId) };
     if (intent.kind === "vector" && ["boolean", "flatten", "setStrokeEndpoint", "swapStrokeEndpoints"].includes(intent.op))
       return { ...intent, ids: intent.ids.map(id => ids.get(id) ?? id) };
-    if (intent.kind === "vector" && ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op))
+    if (intent.kind === "vector" && ["closeOpenPath", "reverseOpenPath", "setVertexCornerRadius"].includes(intent.op))
       return { ...intent, id: ids.get(intent.id) ?? intent.id };
     if (intent.kind === "reparent") {
       return { ...intent, id: ids.get(intent.id), parentId: ids.get(intent.parentId) ?? session.ready().pageIds[0] };

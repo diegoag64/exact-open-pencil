@@ -67,12 +67,12 @@ async function interruptible(signal, start) {
   }
 }
 
-async function fetchBytes(value, { fetchImpl, allowedOrigins, maxBytes, signal }, mimeTypes) {
+async function fetchBytes(value, { fetchImpl, allowedOrigins, maxBytes, signal, headers, followRedirects = true }, mimeTypes) {
   checkSize(0, maxBytes);
   let url = assertScopedUrl(value, allowedOrigins);
   for (let redirects = 0; ; redirects++) {
     const response = await interruptible(signal, async () => {
-      const result = await fetchImpl(url, { signal, redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer" });
+      const result = await fetchImpl(url, { signal, headers, redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer" });
       if (signal?.aborted) {
         void result.body?.cancel().catch(() => {});
         ensureActive(signal);
@@ -87,7 +87,7 @@ async function fetchBytes(value, { fetchImpl, allowedOrigins, maxBytes, signal }
       if (response.type === "opaqueredirect") throw denied();
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers.get("location");
-        if (!location || redirects >= 5) throw denied();
+        if (!followRedirects || !location || redirects >= 5) throw denied();
         let next;
         try {
           next = new URL(location, url).href;
@@ -167,9 +167,100 @@ export async function acquireIcon({
   return { kind: "svg", markup: validateSafeSvg(markup, { maxBytes }), editableLink };
 }
 
+const STOCK_PHOTO_PROVIDERS = new Map([
+  ["unsplash", {
+    api: "https://api.unsplash.com", image: "https://images.unsplash.com",
+    links: ["https://unsplash.com", "https://www.unsplash.com"],
+    search: "/search/photos", browse: "/photos",
+  }],
+  ["pexels", {
+    api: "https://api.pexels.com", image: "https://images.pexels.com",
+    links: ["https://www.pexels.com", "https://pexels.com"],
+    search: "/v1/search", browse: "/v1/curated",
+  }],
+]);
+const providerTimeout = 15_000;
+const jsonTypes = new Set(["application/json"]);
+export const MAX_STOCK_PHOTO_JSON_BYTES = 1024 * 1024;
+
+function providerSignal(signal) {
+  const timeout = AbortSignal.timeout(providerTimeout);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+function parseJson(bytes) {
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw malformed();
+  }
+}
+
+export async function searchStockPhotos({
+  provider, apiKey, query = "", page = 1, perPage = 24, fetchImpl = globalThis.fetch, signal,
+}) {
+  const service = STOCK_PHOTO_PROVIDERS.get(provider);
+  const key = typeof apiKey === "string" ? apiKey.trim() : "";
+  if (!service || !key || /[^!-~]/.test(key) || typeof query !== "string" ||
+      !Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(perPage) || perPage < 1)
+    throw malformed();
+  const unsplash = provider === "unsplash";
+  const term = query.trim();
+  const url = new URL(term ? service.search : service.browse, service.api);
+  url.search = new URLSearchParams({ page, per_page: perPage, ...(term && { query: term }) });
+  const headers = unsplash ? { Authorization: `Client-ID ${key}`, "Accept-Version": "v1" } : { Authorization: key };
+  const { bytes } = await fetchBytes(url.href, {
+    fetchImpl, headers, followRedirects: false, allowedOrigins: [service.api], maxBytes: MAX_STOCK_PHOTO_JSON_BYTES,
+    signal: providerSignal(signal),
+  }, jsonTypes);
+  const body = parseJson(bytes);
+  const photos = unsplash ? (term ? body?.results : body) : body?.photos;
+  if (!Array.isArray(photos)) throw malformed();
+  const results = [];
+  const ids = new Set();
+  for (const photo of photos) {
+    if (!isObject(photo)) continue;
+    const { id, width, height } = photo;
+    if (!(unsplash ? typeof id === "string" && id.trim() : Number.isSafeInteger(id) && id > 0) ||
+        !Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1 ||
+        ids.has(id)) continue;
+    const author = unsplash ? photo.user?.name : photo.photographer;
+    const alt = unsplash ? (photo.alt_description || photo.description) : photo.alt;
+    if (typeof author !== "string" || !author.trim()) continue;
+    try {
+      const authorUrl = new URL(assertScopedUrl(unsplash ? photo.user?.links?.html : photo.photographer_url, service.links));
+      if (unsplash) {
+        authorUrl.searchParams.set("utm_source", "openpencil");
+        authorUrl.searchParams.set("utm_medium", "referral");
+      }
+      results.push({
+        id: String(id), provider, width, height,
+        previewUrl: assertScopedUrl(unsplash ? photo.urls?.small : photo.src?.medium, [service.image]),
+        assetUrl: assertScopedUrl(unsplash ? photo.urls?.regular : photo.src?.large, [service.image]),
+        linkUrl: assertScopedUrl(unsplash ? photo.links?.html : photo.url, service.links),
+        authorUrl: authorUrl.href, author: author.trim(), alt: typeof alt === "string" ? alt.trim() : "",
+      });
+    } catch {
+      continue;
+    }
+    ids.add(id);
+    if (results.length === perPage) break;
+  }
+  return results;
+}
+
+export function fetchStockPhotoBytes({
+  item, fetchImpl = globalThis.fetch, maxBytes = DEFAULT_MAX_PAYLOAD_BYTES, signal,
+}) {
+  const service = STOCK_PHOTO_PROVIDERS.get(item?.provider);
+  if (!service) return Promise.reject(malformed());
+  return fetchBytes(item.assetUrl, {
+    fetchImpl, allowedOrigins: [service.image], maxBytes, signal: providerSignal(signal), followRedirects: false,
+  }, rasterTypes);
+}
+
 export const ICONIFY_ORIGIN = "https://api.iconify.design";
 export const MAX_ICON_BYTES = 1024 * 1024;
-const iconTimeout = 15_000;
 const iconName = /^([a-z0-9]+(?:-[a-z0-9]+)*):([a-z0-9]+(?:-[a-z0-9]+)*)$/;
 
 function parseIconifyName(name) {
@@ -179,17 +270,11 @@ function parseIconifyName(name) {
 }
 
 async function fetchJson(url, { fetchImpl, signal }) {
-  const timeout = AbortSignal.timeout(iconTimeout);
   const { bytes } = await fetchBytes(url, {
-    fetchImpl, allowedOrigins: [ICONIFY_ORIGIN], maxBytes: MAX_ICON_BYTES,
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-  }, new Set(["application/json"]));
-  try {
-    const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    if (isObject(value)) return value;
-  } catch {
-    // Any unreadable body has the same outcome.
-  }
+    fetchImpl, allowedOrigins: [ICONIFY_ORIGIN], maxBytes: MAX_ICON_BYTES, signal: providerSignal(signal),
+  }, jsonTypes);
+  const value = parseJson(bytes);
+  if (isObject(value)) return value;
   throw malformed();
 }
 

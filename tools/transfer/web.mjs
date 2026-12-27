@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -38,17 +40,22 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.addInitScript(() => {
+  const photoKeys = { unsplash: randomUUID(), pexels: randomUUID() };
+  await page.addInitScript(secrets => {
     window.Worker = class extends Worker {
       postMessage(message, ...args) {
         if (window.holdTransfer && message.op === "transfer") {
           window.pendingTransfer = true;
           return;
         }
+        if (message.action === "insertPhoto") {
+          const encoded = JSON.stringify(message);
+          (window.photoIntents ??= []).push(secrets.some(secret => encoded.includes(secret)));
+        }
         super.postMessage(message, ...args);
       }
     };
-  });
+  }, Object.values(photoKeys));
   const iconRequests = [];
   const heart = '<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/>';
   // Canned Iconify answers keep the probe offline.
@@ -66,10 +73,43 @@ try {
     return { headers, contentType: "image/svg+xml",
       body: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#000">${heart}</svg>` };
   };
+  const photoRequests = [];
+  let stockBytes;
+  const stock = async (route, url) => {
+    const headers = { "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Headers": "Authorization, Accept-Version" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ headers, status: 204 });
+    photoRequests.push(url);
+    const request = await route.request().allHeaders();
+    if (url.hostname.startsWith("images.")) {
+      assert.equal(request.authorization, undefined, "API keys must not reach the image CDN");
+      return route.fulfill({ headers, contentType: "image/png", body: stockBytes });
+    }
+    const unsplash = url.hostname === "api.unsplash.com";
+    assert.equal(request.authorization, unsplash ? `Client-ID ${photoKeys.unsplash}` : photoKeys.pexels);
+    assert.equal(request["accept-version"], unsplash ? "v1" : undefined);
+    const query = url.searchParams.get("query");
+    if (query === "offline") return route.fulfill({ headers, status: 503 });
+    const cdn = unsplash ? "https://images.unsplash.com" : "https://images.pexels.com";
+    const preview = cdn + "/stock?size=preview", asset = cdn + "/stock?size=full";
+    const dimensions = { width: 120, height: 80 };
+    const item = unsplash
+      ? { ...dimensions, id: "reef", alt_description: "Reef", urls: { small: preview, regular: asset },
+        user: { name: "Ada", links: { html: "https://unsplash.com/@ada" } },
+        links: { html: "https://unsplash.com/photos/reef" } }
+      : { ...dimensions, id: 1, alt: "Forest", src: { medium: preview, large: asset },
+        photographer: "Lin", photographer_url: "https://www.pexels.com/@lin/", url: "https://www.pexels.com/photo/1/" };
+    const results = query === "nothing" ? [] : [item];
+    return route.fulfill({ headers, json: unsplash
+      ? (url.pathname === "/photos" ? results : { results }) : { photos: results } });
+  };
+  const photoOrigins = new Set(["https://api.unsplash.com", "https://images.unsplash.com",
+    "https://api.pexels.com", "https://images.pexels.com"]);
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.origin === origin) return route.continue();
     if (mode === "--insert-icon" && url.origin === "https://api.iconify.design") return route.fulfill(iconify(url));
+    if (mode === "--insert-photo" && photoOrigins.has(url.origin)) return stock(route, url);
     return route.abort();
   });
   await page.goto(origin);
@@ -119,7 +159,122 @@ try {
   if (mode === "--replace-image") await verifyReplacement();
   else if (mode === "--crop-image") await verifyCrop();
   else if (mode === "--insert-icon") await verifyIcon();
+  else if (mode === "--insert-photo") await verifyPhoto();
   else await verifyTransfer();
+
+  async function verifyPhoto() {
+    stockBytes = Buffer.from(await png("#7b53db", "#18be65"), "base64");
+    const insert = page.getByRole("button", { name: "Insert photo", exact: true });
+    const picker = page.locator("#photo-picker");
+    const service = picker.getByLabel("Service", { exact: true });
+    const key = picker.getByLabel("API key", { exact: true });
+    const search = picker.getByLabel("Search photos", { exact: true });
+    const status = picker.getByRole("status");
+    const reef = picker.getByRole("button", { name: "Reef — Ada" });
+    const forest = picker.getByRole("button", { name: "Forest — Lin" });
+    const x = page.getByLabel("X", { exact: true });
+    const y = page.getByLabel("Y", { exact: true });
+    await page.getByTestId("insert").click();
+    const initial = await snapshot(1);
+    await insert.click();
+    await expect(status).toHaveText("Enter an API key to search this service.");
+    await expect(key).toBeFocused();
+    await expect(key).toHaveAttribute("type", "password");
+    assert.equal(photoRequests.length, 0);
+    await key.fill(photoKeys.unsplash);
+    await expect(reef).toBeVisible();
+    await search.fill("nothing");
+    await expect(status).toHaveText("No photos found.");
+    await search.fill("offline");
+    await expect(status).toHaveText("Photos could not be loaded.");
+    await search.fill("reef");
+    for (const name of ["Backspace", "ArrowLeft", "ArrowUp", "Delete"]) await search.press(name);
+    assert.deepEqual(await snapshot(1), initial, "Search field keys must not edit the selected layer");
+    await search.press("Escape");
+    await expect(insert).toBeFocused();
+    await expect(picker).toBeHidden();
+    await insert.click();
+    await expect(key).toHaveValue(photoKeys.unsplash);
+    await service.selectOption("pexels");
+    await expect(key).toHaveValue("");
+    await expect(status).toHaveText("Enter an API key to search this service.");
+    await expect(reef).toHaveCount(0);
+    await key.fill(photoKeys.pexels);
+    await expect(forest).toBeVisible();
+    await expect(picker.getByRole("link", { name: "Lin" })).toHaveAttribute("href", "https://www.pexels.com/@lin/");
+    await service.selectOption("unsplash");
+    await expect(key).toHaveValue(photoKeys.unsplash);
+    await search.fill("reef");
+    await expect(reef).toBeVisible();
+    await expect(picker.getByRole("link", { name: "Ada" })).toHaveAttribute("href",
+      "https://unsplash.com/@ada?utm_source=openpencil&utm_medium=referral");
+    await expect.poll(() => reef.locator("img").evaluate(img => img.naturalWidth)).toBe(120);
+    await page.screenshot({ path: "/tmp/llp-0209-step13-picker.png", animations: "disabled" });
+    console.log("PASS photo key, provider switch, empty and error results, native field keys and Escape");
+
+    const [centerX, centerY] = await canvas.evaluate(element => {
+      const center = new DOMPoint(element.width / 2, element.height / 2)
+        .matrixTransform(element.getContext("2d").getTransform().inverse());
+      return [center.x, center.y];
+    });
+    await reef.click();
+    const inserted = await snapshot(2);
+    assert.equal(inserted.children.split(",").length, 2);
+    assert.equal(inserted.undo, "Insert photo");
+    assert.ok(Math.abs(Number(await x.inputValue()) + 60 - centerX) <= 1);
+    assert.ok(Math.abs(Number(await y.inputValue()) + 40 - centerY) <= 1);
+    await expect(page.getByRole("button", { name: "Replace image" })).toBeVisible();
+    const hasPixels = () => canvas.evaluate(element => {
+      const { data } = element.getContext("2d").getImageData(0, 0, element.width, element.height);
+      for (let i = 0; i < data.length; i += 4)
+        if (data[i] > 100 && data[i] < 150 && data[i + 1] > 60 && data[i + 1] < 105 &&
+            data[i + 2] > 200 && data[i + 3] === 255) return true;
+      return false;
+    });
+    await expect.poll(hasPixels).toBe(true);
+    await canvas.focus();
+    await page.keyboard.press(mod + "+z");
+    assert.equal((await snapshot(3)).children, initial.children);
+    await expect.poll(hasPixels).toBe(false);
+    await page.keyboard.press(mod + "+Shift+z");
+    assert.equal((await snapshot(4)).children, inserted.children);
+    await expect.poll(hasPixels).toBe(true);
+    const photoId = inserted.selection;
+    await page.locator(`button[data-layer="${photoId}"]`).click();
+    await board.and(page.locator(`[data-selection="${photoId}"][aria-busy="false"]`)).waitFor();
+    const moved = Number(await x.inputValue()) + 150;
+    await x.fill(String(moved));
+    await x.press("Enter");
+    await snapshot(5);
+    assert.equal(Number(await x.inputValue()), moved);
+    console.log("PASS centered raster, one-step undo/redo, and editable photo position");
+
+    await insert.click();
+    await service.selectOption("pexels");
+    await expect(key).toHaveValue(photoKeys.pexels);
+    await forest.click();
+    assert.equal((await snapshot(6)).children.split(",").length, 3);
+    await page.getByTestId("save").click();
+    await expect(board).toHaveAttribute("data-saved", "6");
+    const pending = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Download FIG" }).click();
+    const path = await (await pending).path();
+    const raw = await readFile(path);
+    const entries = execFileSync("unzip", ["-Z1", path], { encoding: "utf8" }).trim().split("\n");
+    assert.equal(entries.filter(entry => /^images\/[^/]+$/.test(entry)).length, 1, "Two photos with the same bytes must share one FIG asset");
+    const contents = execFileSync("unzip", ["-p", path]);
+    for (const secret of Object.values(photoKeys)) assert.ok(!raw.includes(secret) && !contents.includes(secret));
+    assert.deepEqual(await page.evaluate(() => window.photoIntents), [false, false], "No API key can reach the worker");
+    assert.equal((await drop([{ name: "Photos.fig", bytes: raw.toString("base64") }])).accepted, true);
+    await page.locator("#workspace-tabs").getByRole("button", { name: /^Photos\.fig/ }).waitFor();
+    assert.equal((await snapshot(0)).children.split(",").length, 3);
+    const rows = page.locator("button[data-layer]").filter({ hasText: "Stock photo" });
+    assert.equal(await rows.count(), 2);
+    await expect.poll(hasPixels).toBe(true);
+    await page.screenshot({ path: proof, animations: "disabled" });
+    assert.deepEqual(errors, []);
+    console.log("PASS Pexels placement, deduplicated FIG assets, key exclusion, and FIG reopen");
+  }
 
   async function verifyIcon() {
     const insert = page.getByRole("button", { name: "Insert icon", exact: true });
