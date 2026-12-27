@@ -21,7 +21,7 @@ import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/s
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { createStillPaint, paintShows, patternSourceIds, stillFramePixels } from "@open-pencil/scene-graph/paints";
 import { OPEN_PENCIL_PLUGIN_DATA, readPluginData, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
-import { readShaderPaints, shaderEffectChain, shaderEffectImages, shaderOfEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { readShaderPaints, shaderEffectChain, shaderEffectImages, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { layerImageHashes } from "@open-pencil/scene-graph/transfer";
 import demo from "./demo.fig";
 import { indexedPathGlyphs, openArchive } from "./archive.mjs";
@@ -2001,7 +2001,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   let { intent } = message;
   if (
-    !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
@@ -2038,13 +2038,17 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     }
   }
   const request = view.request(intent, message.requestId, message.revision);
-  // History can change text or effects without naming their layer.
+  // History can change text or shaders without naming their layer.
   // Watch the committed graph only, never a draft or a placement edit.
   const redraw = new Map();
   const layoutOrHistory = ["layout", "undo", "redo"].includes(intent.kind);
+  const fillEdit = intent.kind === "setShaderPaint";
   const effectEdit = intent.kind === "setShaderEffect" || intent.kind === "setShaderEffects";
+  const previousFill = fillEdit && graph.getNode(intent.id);
+  const previousPaint = previousFill && previousFill.fills[intent.index];
+  const previousFillImage = previousPaint && shaderOfPaint(previousFill, previousPaint)?.image;
   const previousFrames = effectEdit && new Set(shaderEffectImages(graph.getNode(intent.id)?.effects ?? []));
-  const release = (rasterizer?.effectInput || effectEdit) && graph.emitter.on("node:updated", (id, changes) => {
+  const release = (rasterizer || fillEdit || effectEdit) && graph.emitter.on("node:updated", (id, changes) => {
     const node = graph.getNode(id);
     if (!node) return;
     if (previousFrames && id === intent.id && "effects" in changes) {
@@ -2052,13 +2056,23 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         if (!previousFrames.has(frame) && !graph.images.has(frame)) privateFrames.add(frame);
       }
     }
-    if (!rasterizer?.effectInput) return;
-    const textEffect = node.type === "TEXT" && textRasterFields.some(key => key in changes) && shaderEffectChain(node);
+    if (fillEdit && id === intent.id && "pluginData" in changes) {
+      const paint = node.fills[intent.index];
+      const image = paint && shaderOfPaint(node, paint)?.image;
+      if (image && image !== previousFillImage && !graph.images.has(image)) privateFrames.add(image);
+    }
+    if (!rasterizer) return;
+    const textEffect = rasterizer.effectInput && node.type === "TEXT" &&
+      textRasterFields.some(key => key in changes) && shaderEffectChain(node);
     const changedGeometry = layoutOrHistory &&
       ("width" in changes || "height" in changes || "x" in changes || "y" in changes);
-    const changedEffectInput = ("fills" in changes || "effects" in changes || "pluginData" in changes || changedGeometry) &&
+    const changedEffectInput = rasterizer.effectInput &&
+      ("fills" in changes || "effects" in changes || "pluginData" in changes || changedGeometry) &&
       graph.closest(id, layer => !!shaderEffectChain(layer));
-    if (!textEffect && !changedEffectInput) return;
+    const changedFill = (fillEdit || layoutOrHistory) &&
+      ("fills" in changes || "pluginData" in changes || "width" in changes || "height" in changes) &&
+      node.fills.some(paint => paint.visible && shaderOfPaint(node, paint));
+    if (!textEffect && !changedEffectInput && !changedFill) return;
     const page = graph.pageOf(id);
     if (!page) return;
     if (!redraw.has(page)) redraw.set(page, new Set());
@@ -2078,7 +2092,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     // The edit has already committed. A renderer failure must not hide
     // its new revision from the host.
     try { await drawPageFrames(page, rasterizer, { changedTextIds: [...changedTextIds] }); }
-    catch (error) { console.warn("Could not refresh shader effects", error); }
+    catch (error) { console.warn("Could not refresh shaders", error); }
   }
   return projection();
 }

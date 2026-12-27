@@ -24511,6 +24511,117 @@ async function paintEffectUndo(browser, engine) {
   }, { install: installEffectEditProbe });
 }
 
+async function paintFillUndo(browser, engine) {
+  const red = [255, 0, 0, 255], aurora = [0, 0, 255, 255], swirl = [0, 255, 0, 255];
+  const install = () => {
+    window.fillDraws = [];
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          const { data, ports } = event;
+          if (this.fillEdit && (data.result || data.error)) {
+            this.fillEdit = false;
+            window.fillReply = data.error ?? null;
+          }
+          if (!data.procedural) return;
+          event.stopImmediatePropagation();
+          const { components, width, height, input } = data.procedural;
+          const type = components[0].type;
+          window.fillDraws.push({ type, width, height, input: !!input });
+          const surface = document.createElement("canvas");
+          surface.width = width;
+          surface.height = height;
+          const ctx = surface.getContext("2d");
+          ctx.fillStyle = type === "Aurora" ? "#0000ff" : "#00ff00";
+          ctx.fillRect(0, 0, width, height);
+          const bytes = Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0));
+          ports[0].postMessage(bytes);
+          ports[0].close();
+        });
+      }
+      postMessage(message, ...rest) {
+        if (message.op === "apply" && message.intent?.kind === "setShaderPaint") {
+          this.fillEdit = true;
+          window.fillReply = undefined;
+        }
+        return super.postMessage(message, ...rest);
+      }
+    };
+  };
+  await withPaintFixture(browser, engine, "fill-undo", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = (former = null) => worker.evaluate(former => {
+      const graph = self.viewportTestGraph();
+      const [card] = graph.getChildren(graph.getPages()[0].id);
+      const [paint] = card.fills;
+      const shader = self.testShaderOfPaint(card, former ?? paint);
+      return { id: card.id, paint, preset: shader?.preset ?? null };
+    }, former);
+    const initial = await read();
+    assert.equal(initial.paint.type, "SOLID");
+    const pixel = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [...ctx.getImageData(e + 140 * a, f + 120 * a, 1, 1).data];
+    });
+    const ready = (revision, dirty) => tab.locator(
+      `[data-revision="${revision}"][data-dirty="${dirty}"][aria-busy="false"]`).waitFor();
+    const edit = async intent => {
+      await tab.evaluate(intent => window.testSetShaderPaint(intent), intent);
+      await tab.waitForFunction(() => window.fillReply !== undefined);
+      return tab.evaluate(() => window.fillReply);
+    };
+    const set = async (type, revision, color) => {
+      const preset = { components: [{ type }] };
+      const error = await edit({ kind: "setShaderPaint", id: initial.id, list: "fills", index: 0, preset });
+      assert.equal(error, null, engine + " " + type + " fill edit");
+      await ready(revision, true);
+      const { paint, preset: actual } = await read();
+      assert.equal(paint.type, "IMAGE");
+      assert(paint.imageHash, engine + " fill image key");
+      assert.deepEqual(actual, preset);
+      assert.deepEqual(await pixel(), color, engine + " " + type + " fill pixel");
+      return paint;
+    };
+    const undo = tab.getByTestId("undo");
+    const box = await canvas.boundingBox();
+    const card = await canvas.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + 80 * a, y: f + 80 * a, width: 120 * a, height: 80 * a };
+    });
+    const clip = { x: box.x + card.x - 24, y: box.y + card.y - 24,
+      width: card.width + 48, height: card.height + 48 };
+    const captureState = name => tab.screenshot({ clip, path: `${capture}/${engine}-fill-undo-${name}.png` });
+    assert.deepEqual(await pixel(), red, engine + " original solid fill");
+    await captureState("before");
+    const original = await set("Aurora", 1, aurora);
+    await captureState("aurora");
+    assert.equal((await set("Swirl", 2, swirl)).imageHash, original.imageHash, engine + " preset keeps image key");
+    await captureState("swirl");
+    await undo.click();
+    await ready(3, true);
+    const restored = await read();
+    assert.deepEqual(restored.preset, { components: [{ type: "Aurora" }] });
+    assert.equal(restored.paint.imageHash, original.imageHash);
+    assert.deepEqual(await pixel(), aurora, engine + " Undo repaints Aurora");
+    await undo.click();
+    await ready(4, false);
+    assert.deepEqual(await read(original), initial, engine + " Undo restores exact solid fill and removes shader");
+    assert.deepEqual(await pixel(), red, engine + " Undo repaints solid fill");
+    assert(await undo.isDisabled());
+    await captureState("restored");
+    assert.equal(await edit({ kind: "setShaderPaint", id: initial.id, list: "strokes", index: 0,
+      preset: { components: [{ type: "Aurora" }] } }), "invalid");
+    await ready(4, false);
+    assert.deepEqual(await read(original), initial);
+    assert.deepEqual(await pixel(), red);
+    assert.deepEqual(await tab.evaluate(() => window.fillDraws), ["Aurora", "Swirl", "Aurora"]
+      .map(type => ({ type, width: 240, height: 160, input: false })));
+    console.log(engine, "paint.shader.fill-undo: restored exact solid fill and red pixels; invalid channel refused");
+    console.log(engine, "paint.shader.preset-image: same key across Aurora, Swirl and Undo; blue/green/blue pixels");
+  }, { install, disableGPU: true });
+}
+
 async function paintSplitEffects(browser, engine) {
   await withPaintFixture(browser, engine, "effect-undo", async (canvas, tab) => {
     const worker = tab.workers()[0];
@@ -28574,6 +28685,7 @@ const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
 const cancellationOnly = process.argv[6] === "--paint-cancellation";
 const effectUndoOnly = process.argv[6] === "--paint-effect-undo";
+const fillUndoOnly = process.argv[6] === "--paint-fill-undo";
 const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
 const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
@@ -28582,7 +28694,7 @@ const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const copyStaleOnly = process.argv[6] === "--paint-copy-stale";
 const viewportOnly = process.argv[6] === "--viewport";
 const helpOnly = process.argv[6] === "--help-menu";
-if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly ||
+if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
     authoringOnly || viewportOnly || helpOnly) {
   try {
@@ -28595,6 +28707,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
           await tourCommand(client, engine);
         } else if (cancellationOnly) await paintShaderCancellation(client, engine);
         else if (effectUndoOnly) await paintEffectUndo(client, engine);
+        else if (fillUndoOnly) await paintFillUndo(client, engine);
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
         else if (settleFrameOnly) await paintSettleFrame(client, engine);
@@ -28611,6 +28724,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
         if (!authoringOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
+          fillUndoOnly ? "Passed paint fill-undo" :
           splitEffectsOnly ? "Passed paint split-effects" :
           hiddenEffectsOnly ? "Passed paint hidden-effects" :
           settleFrameOnly ? "Passed paint settle-frame" :

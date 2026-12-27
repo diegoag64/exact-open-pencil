@@ -26,6 +26,7 @@ import { bindingError, collectionEdits, collectionError, editCollection, modeErr
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
+import { drawableFill } from "./shader-fills.mjs";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -149,7 +150,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -730,11 +731,17 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "opacity":
         if (!live(page, id)) return "unknown-layer";
         return finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid";
+      case "setShaderPaint":
       case "setShaderEffect":
       case "setShaderEffects": {
         const node = graph.getNode(id);
         if (!node || id === page || graph.pageOf(id) !== page ||
             graph.closest(id, layer => layer.locked || layer.internalOnly || layer.isMask)) return "unknown-layer";
+        if (intent.kind === "setShaderPaint") {
+          const { list, index, preset } = intent;
+          return list === "fills" && Number.isInteger(index) && index >= 0 && node.fills[index] && drawableFill(preset)
+            ? null : "invalid";
+        }
         if (intent.kind === "setShaderEffects") {
           const { presets } = intent;
           if (!Array.isArray(presets) || presets.length > 8 || !Array.from(presets).every(drawableEffects))
@@ -1130,6 +1137,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleBinding":
         created = editStyle(editor, history, page, intent);
         break;
+      case "setShaderPaint":
+        editor.setShaderPaint([id], intent.list, intent.index, intent.preset);
+        break;
       case "setShaderEffect":
         editor.setShaderEffect([id], intent.index, intent.preset);
         break;
@@ -1409,7 +1419,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId))
     views = new Map();
   function remap(intent) {
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move", "layout", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
+    if (["delete", "opacity", "move", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
