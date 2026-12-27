@@ -584,7 +584,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private var marquee: Marquee?
   private enum DrawShape: String {
-    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME"
+    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME", section = "SECTION"
 
     var name: String { rawValue.capitalized }
   }
@@ -3727,7 +3727,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         line.lineWidth = 1
         line.stroke()
       } else if let rect = draft.map({ $0.pane.project($0.box) }) ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
-        (draft?.shape == .frame ? NSColor.white : Self.selectionColor.withAlphaComponent(0.08)).setFill()
+        (draft?.shape == .frame || draft?.shape == .section ? NSColor.white : Self.selectionColor.withAlphaComponent(0.08)).setFill()
         let border = draft?.shape == .ellipse ? NSBezierPath(ovalIn: rect) : NSBezierPath(rect: rect)
         if draft?.shape == .ellipse { border.fill() } else { rect.fill() }
         Self.selectionColor.setStroke()
@@ -4656,9 +4656,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    let letter = typesOther(event, comma: false) ? [3: "f", 15: "r", 31: "o", 37: "l"][Int(event.keyCode)] : key?.lowercased()
+    let letter = typesOther(event, comma: false) ? [1: "s", 3: "f", 15: "r", 31: "o", 37: "l"][Int(event.keyCode)] : key?.lowercased()
     let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line, "f": .frame]
-    if flags.isEmpty, let letter, let shape = shapes[letter] {
+    let shape = flags == [.shift] ? (letter == "s" ? DrawShape.section : nil) : flags.isEmpty ? letter.flatMap { shapes[$0] } : nil
+    if let shape {
       if !event.isARepeat && !busy && start == nil && !hand && zoomKey == nil && resizing == nil {
         clearHover()
         drawTool = shape

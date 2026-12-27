@@ -28147,6 +28147,69 @@ async function drawAdditionalShapes(browser, engine) {
       assert.deepEqual(await snapshot(12), movedFrame, "Cancelled and empty frames leave history alone");
     }
     console.log("Passed frame authoring", engine, browser.version());
+
+    const beforeSection = await snapshot(12);
+    await canvas.press("s");
+    await press([360.2, 340.2], [296.2, 308.2]);
+    await tab.mouse.up();
+    const afterPlainS = await snapshot(12);
+    assert.deepEqual([afterPlainS.children, afterPlainS.undo], [beforeSection.children, beforeSection.undo],
+      "Plain S does not arm Section");
+    const blankSection = await image();
+    await canvas.press("Shift+S");
+    await press([360.2, 340.2], [296.2, 308.2]);
+    const freeSection = await image();
+    await tab.keyboard.down("Shift");
+    const squareSection = await image();
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), freeSection, "Shift release restores the stationary section draft");
+    await tab.keyboard.down("Shift");
+    assert.deepEqual(await snapshot(12), afterPlainS, "Section preview never commits");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const section = await snapshot(13);
+    assert.notEqual(freeSection, blankSection, "Section draft appears before release");
+    assert.notEqual(squareSection, freeSection, "Shift constrains the stationary section draft");
+    assert.equal(section.undo, "Create section");
+    assert.equal(section.children, beforeSection.children + "," + section.selection);
+    const layerSection = await row(section.selection);
+    assert.deepEqual([layerSection.name, layerSection.frame, layerSection.emptyFrame, layerSection.movableFrame, layerSection.parentId],
+      ["Section", true, true, true, layerLine.parentId]);
+    const sectionBounds = [layerSection.x, layerSection.y, layerSection.width, layerSection.height];
+    assert.deepEqual(sectionBounds, [296, 276, 64, 64]);
+    assert.throws(() => assert.deepEqual(sectionBounds, [296, 308, 64, 32]), assert.AssertionError);
+    console.log("Section negative control caught the unconstrained bounds", engine);
+    await action("undo");
+    assert.equal((await snapshot(14)).children, beforeSection.children);
+    await action("redo");
+    assert.equal((await snapshot(15)).children, section.children);
+    await selectLayer(frame.selection);
+    await selectLayer(section.selection);
+    assert.equal((await snapshot(15)).undo, "Create section", "Layers selection adds no history");
+    assert.deepEqual(await tab.getByRole("spinbutton").evaluateAll(inputs =>
+      inputs.map(input => [input.valueAsNumber, input.disabled])), [[296, false], [276, false]]);
+    await tab.waitForFunction(c => {
+      const ctx = c.getContext("2d");
+      const p = ctx.getTransform().transformPoint({ x: 328, y: 308 });
+      const { data: [r, g, b, a] } = ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1);
+      return r === 255 && g === 255 && b === 255 && a === 255;
+    }, await canvas.elementHandle());
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-section.png" });
+    await selectLayer(frame.selection);
+    await press([328, 308], [352, 308]);
+    await tab.mouse.up();
+    const movedSection = await snapshot(16);
+    assert.equal(movedSection.selection, section.selection);
+    assert.equal(movedSection.undo, "Move");
+    assert.equal((await row(section.selection)).x, 320);
+    for (const [end, cancel] of [[[370, 360], true], [[330, 360], false], [[370, 340], false]]) {
+      await canvas.press("Shift+S");
+      await press([330, 340], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(16), movedSection, "Cancelled and empty sections leave history alone");
+    }
+    console.log("Passed section authoring", engine, browser.version());
   } finally {
     await tab.close();
   }

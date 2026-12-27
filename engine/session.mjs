@@ -516,7 +516,7 @@ function row({ id, parentId, name, x, y, width, height, opacity, locked, type, c
   return { id, parentId, name, x, y, width, height, opacity,
     ...(locked && { locked }),
     ...(type === "FRAME" && guides.length && { guides: structuredClone(guides) }),
-    ...(type === "FRAME" && !childIds.length && { emptyFrame: true }) };
+    ...((type === "FRAME" || type === "SECTION") && !childIds.length && { emptyFrame: true }) };
 }
 
 // New documents can use an isolated GUID generator in a test.
@@ -661,9 +661,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
           return key(name) && finite(x, y, width, intent.rotation) && width > 0 && width <= 4096 &&
             height === 0 && Math.abs(intent.rotation) <= 180 ? null : "invalid";
         }
-        return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" || intent.shape === "FRAME") &&
+        return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" ||
+          intent.shape === "FRAME" || intent.shape === "SECTION") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
-          ((intent.shape !== "ELLIPSE" && intent.shape !== "FRAME") || (width <= 4096 && height <= 4096))
+          ((intent.shape !== "ELLIPSE" && intent.shape !== "FRAME" && intent.shape !== "SECTION") ||
+            (width <= 4096 && height <= 4096))
           ? null
           : "invalid";
       case "select":
