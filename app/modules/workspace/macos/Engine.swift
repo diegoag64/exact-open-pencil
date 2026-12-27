@@ -74,6 +74,7 @@ struct Layer: Decodable {
   let savedCircle: [[CGFloat]]?
   // Selected frames in a closed section have no part of their own.
   let parts, contents, coverage, picked: [Layer]?
+  let boundTextContents: Bool?
   let selectionParent: String?
   var opened: Bool { parts != nil || contents != nil || picked != nil }
   var selectionRows: [Layer] {
@@ -238,7 +239,7 @@ struct Layer: Decodable {
   func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false,
            deep: Bool = false, drill: Bool = false, selected: [String] = []) -> Layer? {
     guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
-    if !guide, nested != true, let contents {
+    if !guide, !(secondary && boundTextContents == true), nested != true, let contents {
       let pad = clip == true ? 0 : 3.5 / scale
       if (clip != true && childrenInside != true) ||
           (point.x >= box.minX - pad && point.x <= box.maxX + pad &&
@@ -591,6 +592,7 @@ struct LabelDraft: Decodable {
     var size: CGSize { CGSize(width: width, height: height) }
   }
   let box: Box
+  let rasterId: String?
   let caret: LabelSelection.Caret?
   let rects: [LabelSelection.Highlight]
   let pathCaret: LabelSelection.Segment?
@@ -602,6 +604,7 @@ struct LabelPreview {
   let box: LabelDraft.Box
   var size: CGSize { box.size }
   let id: String
+  let rasterId: String
   let selection: LabelSelection
   let image: Raster?
 }
@@ -1253,7 +1256,8 @@ struct CanvasTransferReply: Decodable {
     let draft: LabelDraft = try await request(message)
     let selection = LabelSelection(caseStyle: nil, textLink: nil, caret: draft.caret, offset: end, anchor: start,
       text: text, axes: draft.box.axes ?? base.axes, rects: draft.rects, pathCaret: draft.pathCaret, pathQuads: draft.pathQuads)
-    return LabelPreview(box: draft.box, id: id, selection: selection, image: draft.images.first)
+    return LabelPreview(box: draft.box, id: id, rasterId: draft.rasterId ?? id,
+                        selection: selection, image: draft.images.first)
   }
 
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {

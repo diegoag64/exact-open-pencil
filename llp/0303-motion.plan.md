@@ -30,7 +30,7 @@ Step 5 connects the projected slide order to a web presenter. It fits the curren
 
 Step 6 compares held-clock easing variants, ordered presets and stroke trim against the pinned Core slide player and headless renderer. The session suite verifies read-only sampling and FIG reopening. The Step 7 rerun with the pinned Exact SDK verified the workspace FIG scrub and saved-copy comparison.
 
-Step 7 adds read-only build samples to top-level presentation slides. The build clock measures seconds from slide entry or from the last click, separately from the existing timeline clock. Held samples match Core for an automatic entrance, click-triggered steps, sequential layers and an exit. The session and headless renderer checks do not exercise presenter controls or imported nested DECK slides.
+Step 7 adds read-only build samples to top-level presentation slides. The build clock measures seconds from slide entry or from the last click, separately from the existing timeline clock. Held samples match Core for an automatic entrance, click-triggered steps, sequential layers and an exit. The merged session suite passed 160 Bun cases and 147 Chromium worker cases. The session and headless renderer checks do not exercise presenter controls or imported nested DECK slides.
 
 Next open step: connect build sampling to presenter rendering and navigation. Interactive states, overlays, transitions, Lottie and authored DECK remain open.
 
