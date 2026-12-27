@@ -32,8 +32,10 @@
 
 [Top-level Section drawing](../evidence/0204.md#draw-a-top-level-section) covers Shift+S, plain-S non-arming, light-theme section defaults, stationary Shift constraint, selection, Layers reselection, canvas movement and one-step creation undo on the web.
 
-[Top-level Polygon drawing](../evidence/0204.md#draw-a-top-level-polygon) covers toolbar and Edit menu activation, triangle defaults and hit testing, stationary Shift constraint, selection, Layers reselection, canvas movement and FIG reopen on the web. The next open Step 1 slice is top-level Star creation.
+[Top-level Polygon drawing](../evidence/0204.md#draw-a-top-level-polygon) covers toolbar and Edit menu activation, triangle defaults and hit testing, stationary Shift constraint, selection, Layers reselection, canvas movement and FIG reopen on the web.
+
+**Step 8:** [Top-level Star drawing](../evidence/0204.md#draw-a-top-level-star) adds the five-point Star to the toolbar and Edit menu. Both browsers passed authoring and FIG reopen, and the scoped background macOS witness passed Star creation and concave hit testing. The next open Step 1 slice is drawing a rectangle inside a frame and preserving its parent on FIG reopen.
 
 [Square constraint and pixel snapping](../evidence/0204.md#constrain-and-snap-rectangle-drawing) covers one Step 2 slice. Next in Step 2, replay `viewport.depth.move` and compare the selected frame and its children before and after the auto-layout gap drag. The full authoring property remains unmeasured.
 
-The background macOS Polygon witness passed with only its branch compiled in a disposable checkout. The full `python3 tools/parity/scratch.py run python3 tools/native.py --authoring` build was killed by signal 9 compiling LocalWorkspace (`exact build macos` exit 4) on macOS 26.6.2 arm64. The Rectangle, Ellipse, Line, Frame and Section witnesses remain unverified. Retry the full command on a higher-memory Mac.
+The background macOS Polygon and Star witnesses passed in separate scoped disposable checkouts. The full `python3 tools/parity/scratch.py run python3 tools/native.py --authoring` build was killed by signal 9 compiling LocalWorkspace (`exact build macos` exit 4) on macOS 26.6.2 arm64. The Rectangle, Ellipse, Line, Frame and Section witnesses remain unverified. Retry the full command on a higher-memory Mac.

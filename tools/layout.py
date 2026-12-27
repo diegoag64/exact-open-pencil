@@ -17,19 +17,25 @@ TAFFY = "taffy-15f262bc037c8d91ec6b6cebdb1a736e65d68389"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–8)")
-    parser.add_argument("--step", choices=("1", "2", "3", "4", "5", "6", "7", "8"), default="1",
-                        help="session suite (1–3), FIG worker (4), or web workspace (5–8)")
+    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–11)")
+    parser.add_argument("--step", choices=("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"), default="1",
+                        help="session suite (1–3), FIG worker (4), or web workspace (5–11)")
     parser.add_argument("--suppress-gap-paint", action="store_true", help="step 5 negative control")
     parser.add_argument("--stale-save-bytes", action="store_true", help="step 6 negative control")
-    parser.add_argument("--suppress-padding-paint", action="store_true", help="step 7 or 8 negative control")
+    parser.add_argument("--suppress-padding-paint", action="store_true", help="steps 7–9 negative control")
+    parser.add_argument("--suppress-alignment-paint", action="store_true", help="step 10 negative control")
+    parser.add_argument("--suppress-sizing-paint", action="store_true", help="step 11 negative control")
     args = parser.parse_args()
     if args.suppress_gap_paint and args.step != "5":
         parser.error("--suppress-gap-paint requires --step 5")
     if args.stale_save_bytes and args.step != "6":
         parser.error("--stale-save-bytes requires --step 6")
-    if args.suppress_padding_paint and args.step not in ("7", "8"):
-        parser.error("--suppress-padding-paint requires --step 7 or 8")
+    if args.suppress_padding_paint and args.step not in ("7", "8", "9"):
+        parser.error("--suppress-padding-paint requires --step 7, 8 or 9")
+    if args.suppress_alignment_paint and args.step != "10":
+        parser.error("--suppress-alignment-paint requires --step 10")
+    if args.suppress_sizing_paint and args.step != "11":
+        parser.error("--suppress-sizing-paint requires --step 11")
     bun = runtime()
     taffy = SOURCE / "packages/taffy"
     release = json.loads((taffy / "release.json").read_text())
@@ -43,7 +49,7 @@ def main():
 
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         work = Path(tmp)
-        if args.step in ("4", "5", "6", "7", "8"):
+        if args.step in ("4", "5", "6", "7", "8", "9", "10", "11"):
             if args.step == "4":
                 bundle(work, work / "assets", False, "fig-worker.mjs", "worker.js")
             else:
@@ -65,6 +71,12 @@ def main():
                 command.append("--padding")
             if args.step == "8":
                 command.append("--padding-sides")
+            if args.step == "9":
+                command.append("--padding-pairs")
+            if args.step == "10":
+                command.append("--alignment")
+            if args.step == "11":
+                command.append("--sizing")
             if args.write_visual:
                 command.append(args.write_visual.resolve())
             if args.suppress_gap_paint:
@@ -73,6 +85,10 @@ def main():
                 command.append("--stale-save-bytes")
             if args.suppress_padding_paint:
                 command.append("--suppress-padding-paint")
+            if args.suppress_alignment_paint:
+                command.append("--suppress-alignment-paint")
+            if args.suppress_sizing_paint:
+                command.append("--suppress-sizing-paint")
             subprocess.run(command, check=True)
             return
         for directory in ("engine", "tools/layout"):
