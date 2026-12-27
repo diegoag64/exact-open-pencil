@@ -27952,6 +27952,133 @@ async function editTextProperty(browser, engine) {
   }
 }
 
+async function exposeNestedInstances(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const open = async file => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const select = async name => {
+      const layer = tab.locator(".layers button[data-layer]").filter({ hasText: new RegExp("^" + name + "$") });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+    };
+    const panel = tab.getByRole("region", { name: "Nested instances" });
+    const action = panel.getByRole("checkbox", { name: "Action" });
+    const group = panel.getByRole("group", { name: "Action" });
+    const caption = group.getByRole("textbox", { name: /^Caption/ });
+    const background = group.getByRole("checkbox", { name: /^Show background/ });
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getPages().flatMap(page => graph.getChildren(page.id));
+      const byName = name => roots.find(node => node.name === name);
+      const nested = owner => graph.getChildren(owner.id)[0];
+      const layers = owner => graph.getChildren(nested(owner).id);
+      const owners = ["Button", "Card", "Inheriting card", "Overridden card"].map(byName);
+      return {
+        exposed: nested(byName("Card")).isExposedInstance,
+        assignments: owners.slice(1).map(owner => Object.values(nested(owner).componentPropertyAssignments)),
+        texts: [graph.getChildren(owners[0].id)[1], ...owners.slice(1).map(owner => layers(owner)[1])]
+          .map(node => node.text),
+        backgrounds: [graph.getChildren(owners[0].id)[0], ...owners.slice(1).map(owner => layers(owner)[0])]
+          .map(node => node.visible),
+      };
+    });
+    const check = async (exposed, assignments, phase) => assert.deepEqual(await snapshot(), {
+      exposed, assignments: [[], [], assignments],
+      texts: ["Continue", "Continue", "Continue", assignments.includes("Upgrade") ? "Upgrade" : "Continue"],
+      backgrounds: [true, true, true, !assignments.includes("false")],
+    }, engine + " " + phase);
+
+    await open("component-nested.fig");
+    await select("Unrelated layer");
+    await expect(panel).toBeHidden();
+    await select("Overridden card");
+    await expect(panel).toBeHidden();
+    await select("Card");
+    await expect(action).toBeEnabled();
+    await expect(action).not.toBeChecked();
+    await expect(panel.getByRole("checkbox", { name: /^Glyph/ })).toBeDisabled();
+    await expect(panel.getByRole("checkbox", { name: /^Glyph/ })).toHaveAccessibleName(
+      "Glyph Its component has no properties to expose");
+    await expect(panel.getByRole("checkbox", { name: "Pinned" })).toBeDisabled();
+    await expect(panel.getByRole("group")).toHaveCount(0);
+    await check(false, [], "not exposed before the toggle");
+    await action.press("Space");
+    await ready(1);
+    await expect(action).toBeChecked();
+    await expect(action).toBeFocused();
+    await check(true, [], "exposed");
+
+    await select("Overridden card");
+    await expect(caption).toHaveValue("Continue");
+    await expect(group.getByText("Inherited", { exact: true })).toHaveCount(2);
+    await caption.fill("Upgrade");
+    await caption.press("Enter");
+    await ready(2);
+    await expect(group.getByText("Override", { exact: true })).toHaveCount(1);
+    await background.click();
+    await ready(3);
+    await expect(background).not.toBeChecked();
+    await check(true, ["Upgrade", "false"], "nested overrides leave the definition and sibling");
+    if (engine === "chromium" && process.env.PENCIL_NESTED_INSTANCES_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_NESTED_INSTANCES_PNG });
+    await select("Inheriting card");
+    await expect(caption).toHaveValue("Continue");
+    await expect(background).toBeChecked();
+    for (const [command, revision, assignments] of [
+      ["undo", 4, ["Upgrade"]], ["undo", 5, []], ["redo", 6, ["Upgrade"]], ["redo", 7, ["Upgrade", "false"]],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(true, assignments, command + " at revision " + revision);
+    }
+
+    await select("Card");
+    await action.click();
+    await ready(8);
+    await check(false, ["Upgrade", "false"], "hidden keeps the overrides");
+    await select("Overridden card");
+    await expect(panel).toBeHidden();
+    await select("Card");
+    await action.click();
+    await ready(9);
+    await select("Overridden card");
+    await expect(caption).toHaveValue("Upgrade");
+    await expect(background).not.toBeChecked();
+    await check(true, ["Upgrade", "false"], "re-exposed");
+
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="9"][aria-busy="false"]').waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-nested-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await open(copy);
+    await select("Overridden card");
+    await expect(caption).toHaveValue("Upgrade");
+    await expect(background).not.toBeChecked();
+    await check(true, ["Upgrade", "false"], "FIG reopen");
+    console.log("Passed workspace nested instance exposure, isolated overrides, undo/redo, hide, re-expose and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function editBoundText(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "en", viewport: { width: 1200, height: 800 },
@@ -30945,6 +31072,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
             await editTextProperty(client, engine);
             await editVisibilityProperty(client, engine);
+            await exposeNestedInstances(client, engine);
             await authorComponents(client, engine);
             await updateLibrary(client, engine);
             await editBoundText(client, engine);

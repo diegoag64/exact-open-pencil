@@ -1861,6 +1861,21 @@ export const textPropertyLabels = {
   "zh-CN": ["文本属性", "创建文本属性", "应用"],
 };
 
+export const nestedInstanceLabels = {
+  "en": ["Nested instances", "Its component has no properties to expose"],
+  "ar": ["النسخ المتداخلة", "لا يحتوي مكوّنها على خصائص لإظهارها"],
+  "de": ["Verschachtelte Instanzen", "Ihre Komponente hat keine Eigenschaften zum Freigeben"],
+  "es": ["Instancias anidadas", "Su componente no tiene propiedades que exponer"],
+  "fr": ["Instances imbriquées", "Son composant n’a aucune propriété à exposer"],
+  "it": ["Istanze nidificate", "Il suo componente non ha proprietà da esporre"],
+  "ja": ["ネストされたインスタンス", "このコンポーネントには公開できるプロパティがありません"],
+  "ko": ["중첩된 인스턴스", "이 컴포넌트에는 노출할 속성이 없습니다"],
+  "pl": ["Zagnieżdżone instancje", "Jej komponent nie ma właściwości do udostępnienia"],
+  "pt-BR": ["Instâncias aninhadas", "O componente dela não tem propriedades para expor"],
+  "ru": ["Вложенные экземпляры", "У его компонента нет свойств, которые можно показать"],
+  "zh-CN": ["嵌套实例", "其组件没有可公开的属性"],
+};
+
 export const homeActions = {
   "en": { newDesign: "New design", open: "Open…", close: "Close", settings: "Settings", tour: "Take the tour" },
   "ar": { newDesign: "تصميم جديد", open: "فتح…", close: "إغلاق", settings: "الإعدادات", tour: "خذ جولة" },
