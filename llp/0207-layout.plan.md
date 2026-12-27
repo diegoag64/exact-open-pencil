@@ -21,7 +21,9 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 4. Route the existing layout intents through the `.fig` worker. On a synthetic FIG, a gap edit and a Hug height edit match Core's settled frame and child projections and returned rasters through undo and redo.
 
-**Next:** Wire a single flex gap control in the workspace inspector to commit one layout intent, then check the changed canvas and undo/redo through the workspace. Still open in Step 2: nested layers (including Fill sizing), paired padding, wrap and counter-axis gap, grid tracks, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts.
+5. Wire one flex gap control in the web workspace inspector. The Chromium probe checks one layout intent, a canvas repaint matching Core's child spacing, and restoration of the gap and canvas through workspace Undo and Redo.
+
+**Next:** Verify a workspace inspector gap edit across FIG save and reopen. Still open in Step 2: nested layers (including Fill sizing), paired padding, wrap and counter-axis gap, grid tracks, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts.
 
 ## Verification
 
@@ -29,4 +31,4 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 ## Proof
 
-[Step 1 evidence](../evidence/0207.md) records the pinned checks, failing baseline, negative controls and visual. [Step 2 transaction evidence](../evidence/0207.md#step-2-layout-transaction-and-undo) covers the session intent and undo. [Alignment and sizing evidence](../evidence/0207.md#alignment-and-sizing-transactions) adds direct Core comparisons for flex and grid and checks for stable reflow after undo and redo. [Step 4 evidence](../evidence/0207.md#step-4-fig-worker-routing) covers the worker boundary. The full Step 3 property remains unmeasured.
+[Step 1 evidence](../evidence/0207.md) records the pinned checks, failing baseline, negative controls and visual. [Step 2 transaction evidence](../evidence/0207.md#step-2-layout-transaction-and-undo) covers the session intent and undo. [Alignment and sizing evidence](../evidence/0207.md#alignment-and-sizing-transactions) adds direct Core comparisons for flex and grid and checks for stable reflow after undo and redo. [Step 4 evidence](../evidence/0207.md#step-4-fig-worker-routing) covers the worker boundary. [Step 5 evidence](../evidence/0207.md#step-5-workspace-flex-gap) covers the web workspace gap control, repaint and history. The full Step 3 property remains unmeasured.

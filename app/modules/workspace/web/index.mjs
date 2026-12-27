@@ -9,6 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
+import { gapLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -988,8 +989,11 @@ class Workspace {
         <aside class="inspector" id="design-panel">
           <header id="design-heading"></header><strong id="name"></strong>
           <h3 id="position-heading"></h3>
-          <div class="fields"><label>X<input type="number" step="any" disabled></label>
+          <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
+          <div class="fields flex-gap" hidden>
+            <label><span></span><input type="number" step="any" min="0" disabled></label>
+          </div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
             <button type="button" data-property="remove-text-link" hidden>
@@ -2056,7 +2060,9 @@ class Workspace {
       if (root.activeElement === this.unlink || e.relatedTarget === this.linkInput) return;
       if (this.textSelection?.linking) this.endRangeLink({ blur: true });
     };
-    this.fields = [...root.querySelectorAll('[type="number"]')];
+    this.fields = [...root.querySelectorAll(".coordinates input")];
+    this.gapGroup = this.find(".flex-gap");
+    this.gap = this.gapGroup.querySelector("input");
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -2135,6 +2141,23 @@ class Workspace {
     window.addEventListener("dragover", this.dragFiles);
     window.addEventListener("drop", this.dropFiles);
     this.pendingEdits = [];
+    this.gap.onfocus = () => {
+      this.gapDraft = { tab: this.active, id: this.selected()?.id };
+    };
+    this.gap.oninput = () => this.publishHistory(this.gapEdit() !== undefined);
+    this.gap.onkeydown = event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") this.gapDraft = null;
+      this.gap.blur();
+    };
+    this.gap.onblur = () => {
+      const intent = this.gapEdit();
+      this.gapDraft = null;
+      if (!intent) return this.inspect();
+      this.apply(intent);
+    };
     this.fields.forEach((field, index) => {
       const axis = index ? "y" : "x";
       field.onblur = () => { if (this.draft?.field === field) this.draft = null; };
@@ -3603,6 +3626,7 @@ class Workspace {
     this.find("#layers-heading").textContent = this.panelText.layers;
     this.find("#design-heading").textContent = this.panelText.design;
     this.find("#position-heading").textContent = this.panelText.position;
+    this.labelGap();
     if (!this.state) this.find("#page").textContent = this.panelText.pages;
     this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
@@ -4901,7 +4925,7 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, this.linkInput, ...this.typography];
+    return [...this.fields, this.gap, this.linkInput, ...this.typography];
   }
   alignmentTabStop(group, button = group.querySelector('[aria-pressed="true"]') ?? group.firstElementChild) {
     for (const choice of group.children) choice.tabIndex = choice === button ? 0 : -1;
@@ -5141,11 +5165,27 @@ class Workspace {
     if (this.editing) this.pendingEdits.push({ format: link });
     else this.apply(link);
   }
+  gapEdit(row = this.selected()) {
+    const draft = this.gapDraft;
+    const value = this.gap.valueAsNumber;
+    if (this.busy || draft?.tab !== this.active || draft?.id !== row?.id ||
+        row?.itemSpacing == null || value === row.itemSpacing ||
+        !Number.isFinite(Math.fround(value)) || value < 0) return;
+    return { kind: "layout", id: row.id, field: "itemSpacing", value };
+  }
+  labelGap(row = this.selected()) {
+    this.gap.previousElementSibling.textContent = (gapLabels[this.language] ?? gapLabels.en)[row?.layoutMode] ?? "";
+  }
   inspect() {
     this.inspectLink();
-    this.publishHistory();
     const row = this.selected();
+    this.publishHistory(this.gapEdit(row) !== undefined);
     this.updateSelectionName(row);
+    this.gapGroup.hidden = row?.itemSpacing == null;
+    this.gap.disabled = this.busy || this.gapGroup.hidden;
+    this.labelGap(row);
+    if (this.gap.disabled || this.gapDraft?.tab !== this.active || this.gapDraft?.id !== row?.id)
+      this.gap.value = row?.itemSpacing ?? "";
     this.fields.forEach((field, index) => {
       field.disabled = (this.busy && !this.editing) || !row || row.nested || row.frame;
       if (!field.disabled && this.draft?.field === field && this.draft.id === row.id) return;

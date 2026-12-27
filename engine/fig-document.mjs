@@ -430,6 +430,11 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     // each simple section for read-only navigation.
     if (sectionDepth && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
+    if (!row.nested && frameTypes.has(n.type) &&
+        (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL")) {
+      row.layoutMode = n.layoutMode;
+      row.itemSpacing = n.itemSpacing;
+    }
     // Frame padding uses rectangular hits even outside a painted corner.
     // Keep the drawing path separate from rectangle hit geometry.
     if (n.type === "FRAME" && (n.cornerRadius > 0 || n.independentCorners))
