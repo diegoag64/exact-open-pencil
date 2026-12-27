@@ -292,6 +292,20 @@ export async function exportHTML(graph, target, options = {}) {
   };
 }
 
+export async function exportJSX(graph, target, { format = "jsx" } = {}) {
+  if (format !== "jsx" && format !== "tailwind-jsx") throw new Error(`Unknown JSX export format: ${format}`);
+  if (!exportAdapter(format).scopes.includes(target.scope))
+    throw new Error(`${format} does not support ${target.scope} export`);
+  resolveExportTarget(graph, target);
+  const result = await adapters.get(format).exportContent({ graph, target });
+  return {
+    ...result,
+    fileName: exportFileName(exportBaseName(graph, target), { format }),
+    warnings: [],
+    warningSummary: [],
+  };
+}
+
 // As the source Export button does: every row for each selected layer, zipped when there are several files.
 export async function exportAssets(graph, target, settings) {
   const { pageId, nodeIds } = resolveExportTarget(graph, target);
