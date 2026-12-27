@@ -600,13 +600,21 @@ function canvasGapMarks(node, scene) {
 }
 
 function canvasPaddingMarks(node) {
-  const height = Math.min(node.paddingTop, node.height);
-  if (!(height > 0 && node.width > 0)) return [];
-  return [{
+  if (!(node.width > 0 && node.height > 0)) return [];
+  const marks = [];
+  const top = Math.min(node.paddingTop, node.height);
+  if (top > 0) marks.push({
     field: "paddingTop", horizontal: false, direction: 1, index: 0,
-    rect: { x: 0, y: 0, width: node.width, height },
-    tick: { x: node.width / 2, y: height / 2 },
-  }];
+    rect: { x: 0, y: 0, width: node.width, height: top },
+    tick: { x: node.width / 2, y: top / 2 },
+  });
+  const right = Math.min(node.paddingRight, node.width);
+  if (right > 0) marks.push({
+    field: "paddingRight", horizontal: true, direction: -1, index: 0,
+    rect: { x: node.width - right, y: 0, width: right, height: node.height },
+    tick: { x: node.width - right / 2, y: node.height / 2 },
+  });
+  return marks;
 }
 
 function movableFrame(node, scene) {
@@ -1806,9 +1814,9 @@ async function withLayoutTrial(root, page, intent, inspect) {
   }
 }
 
-function draftCanvasPadding(current, { id, value }, rasterizer) {
+function draftCanvasPadding(current, { id, field, value }, rasterizer) {
   if (!Number.isFinite(value)) throw Error("Invalid canvas padding draft");
-  return draftCanvasSpacing(current, { id, field: "paddingTop", index: 0, value: Math.max(0, value) }, rasterizer, true);
+  return draftCanvasSpacing(current, { id, field, index: 0, value: Math.max(0, value) }, rasterizer, true);
 }
 
 function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, padding = false) {
@@ -1828,7 +1836,9 @@ function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, pa
       const { width, height } = frame;
       const marks = [...canvasGapMarks(frame, preview), ...canvasPaddingMarks(frame)];
       const tick = marks.find(mark => mark.field === field && mark.index === index)?.tick ??
-        (padding ? { x: width / 2, y: 0 } : field === "itemSpacing" ? gapTick(frame, preview, index)
+        (field === "paddingTop" ? { x: width / 2, y: 0 }
+          : field === "paddingRight" ? { x: width, y: height / 2 }
+          : field === "itemSpacing" ? gapTick(frame, preview, index)
           : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
       const previewBoxes = padding ? [
         { id, x: frame.x, y: frame.y, width, height },
