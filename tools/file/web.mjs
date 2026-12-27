@@ -15204,7 +15204,7 @@ async function paintRetryOutlined(browser, engine) {
     const pending = tab.waitForEvent("download");
     await tab.getByRole("link", { name: "Download FIG" }).click();
     await (await pending).saveAs(capture + "/overlap-" + saved + ".fig");
-  }, { install: () => {
+  }, { persistent: true, install: () => {
     Object.defineProperty(navigator, "gpu", { value: {} });
     window.Worker = class extends Worker {
       constructor(...args) {
@@ -22018,7 +22018,8 @@ async function labelPaintHue(browser, engine) {
     });
     assert.deepEqual(range, [64, 128, 128]);
     await trigger.click();
-    for (const [i, [key, expected]] of [["Shift+ArrowRight", "10"], ["Shift+ArrowLeft", "0"], ["PageUp", "10"], ["PageDown", "0"]].entries()) {
+    assert.equal(await hue.inputValue(), "360");
+    for (const [i, [key, expected]] of [["Shift+ArrowLeft", "350"], ["Shift+ArrowRight", "360"], ["PageDown", "350"], ["PageUp", "360"]].entries()) {
       await hue.press(key);
       await ready(8 + i);
       assert.equal(await hue.inputValue(), expected);
