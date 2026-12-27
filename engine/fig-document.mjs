@@ -68,7 +68,7 @@ import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLaye
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
-import { documentVariableCatalog, documentVariableValue, layerVariableBindings, layerVariableValues } from "./variables.mjs";
+import { documentVariableCatalog, documentVariableValue, layerVariableBindings, layerVariableValues, preserveRenderVariableModes } from "./variables.mjs";
 import { vectorArtworkChildren } from "./vector.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
@@ -2405,6 +2405,7 @@ async function renderMotionSample(state, viewport, takeSample, slideId) {
   if (slideId) {
     const slide = scene.getNode(slideId);
     if (slide.type === "SLIDE" && slide.parentId !== state.page) {
+      preserveRenderVariableModes(graph, scene, slide);
       // A deck presents each slide independently of its row's layout and clipping.
       scene.getNode(state.page).childIds = [slideId];
       slide.parentId = state.page;

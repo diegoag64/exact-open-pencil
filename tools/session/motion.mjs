@@ -1,9 +1,10 @@
-import { figFormat } from "@open-pencil/core/io";
+import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { createSlidePlayer } from "@open-pencil/core/present";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { defaultLayerAnimation, defaultSlideSettings, presentedSlides } from "@open-pencil/scene-graph/slides";
 import { bindDocument } from "../../engine/session.mjs";
+import { preserveRenderVariableModes } from "../../engine/variables.mjs";
 import { addMotionVariants, checkEasings, checkPresets, checkTrims, clocks, motionLayerReader } from "./motion-variants-fixture.mjs";
 
 const linear = (from, to) => ({
@@ -245,6 +246,37 @@ export function motionCases(test, equal, ids, send) {
     equal(view.sampleMotion(nested.id, 0.25).reason, "unknown-layer");
     equal(view.snapshot(), before);
     equal(JSON.stringify([...graph.getAllNodes()]), stored);
+  });
+
+  test("isolating a deck slide keeps grid and row themes without overwriting more specific modes", () => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const addTheme = id => {
+      graph.addCollection({ id, name: id, variableIds: [], defaultModeId: "default",
+        modes: ["default", "grid", "row", "slide", "child"].map(modeId => ({ modeId, name: modeId })) });
+      graph.addVariable({ id, name: id, collectionId: id, type: "FLOAT", description: "",
+        hiddenFromPublishing: false, valuesByMode: { default: 0, grid: 1, row: 2, slide: 3, child: 4 } });
+    };
+    for (const id of ["gridTheme", "rowTheme", "slideTheme", "defaultTheme"]) addTheme(id);
+    const grid = graph.createNode("SLIDE_GRID", page.id, {
+      variableModes: { gridTheme: "grid", rowTheme: "grid", slideTheme: "grid" },
+    });
+    const row = graph.createNode("SLIDE_ROW", grid.id, { variableModes: { rowTheme: "row", slideTheme: "row" } });
+    const slide = graph.createNode("SLIDE", row.id, { variableModes: { gridTheme: "removed", slideTheme: "slide" } });
+    const leaf = graph.createNode("RECTANGLE", slide.id, {
+      variableModes: { slideTheme: "child" },
+      boundVariables: { x: "gridTheme", y: "rowTheme", width: "slideTheme", height: "defaultTheme" },
+    });
+    const { graph: scene } = extractExportGraph(graph, { scope: "selection", nodeIds: [slide.id] });
+    const renderSlide = scene.getNode(slide.id);
+    preserveRenderVariableModes(graph, scene, renderSlide);
+    scene.getNode(page.id).childIds = [slide.id];
+    renderSlide.parentId = page.id;
+    const resolve = (id, theme) => scene.resolveVariableForNode(id, theme);
+    equal(["gridTheme", "rowTheme", "slideTheme", "defaultTheme"].map(theme => resolve(slide.id, theme)), [1, 2, 3, 0]);
+    equal(resolve(leaf.id, "slideTheme"), 4);
+    equal(slide.parentId, row.id);
+    equal(slide.variableModes, { gridTheme: "removed", slideTheme: "slide" });
   });
 
   test("held presentation builds match Core without affecting timeline-only samples or edits", () => {
