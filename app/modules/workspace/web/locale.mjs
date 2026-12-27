@@ -396,6 +396,21 @@ export const gapLabels = {
   "zh-CN": { HORIZONTAL: "水平间距", VERTICAL: "垂直间距" },
 };
 
+export const paddingTopLabels = {
+  "en": "Top padding",
+  "ar": "الحشوة العلوية",
+  "de": "Innenabstand oben",
+  "es": "Relleno superior",
+  "fr": "Marge intérieure en haut",
+  "it": "Spaziatura interna superiore",
+  "ja": "上パディング",
+  "ko": "위쪽 패딩",
+  "pl": "Dopełnienie górne",
+  "pt-BR": "Espaçamento interno superior",
+  "ru": "Отступ сверху",
+  "zh-CN": "上内边距",
+};
+
 // The Mac port saves a separate FIG and refuses to overwrite an existing file.
 const savePanelText = {
   en: [" copy", "Choose a new filename. Existing files cannot be replaced."],

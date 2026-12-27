@@ -20,7 +20,7 @@ const frame = graph.createNode("FRAME", page.id, {
 });
 graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
 graph.createNode("RECTANGLE", frame.id, { name: "Orange", width: 68, height: 16, fills: fill(1, 0.5, 0) });
-if (step === "5") {
+if (step === "5" || step === "7") {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
@@ -73,16 +73,25 @@ const boxes = () => {
 };
 computeAllLayouts(reference);
 const trace = [boxes()];
-editor.updateNodeWithUndo(id, { itemSpacing: 18 });
-trace.push(boxes());
-editor.updateNodeWithUndo(id, { primaryAxisSizing: "HUG" });
-trace.push(boxes());
-editor.undo.undo();
-trace.push(boxes());
-editor.undo.undo();
-trace.push(boxes());
-editor.undo.redo();
-trace.push(boxes());
-editor.undo.redo();
-trace.push(boxes());
+if (step === "7") {
+  editor.updateNodeWithUndo(id, { paddingTop: 24 });
+  trace.push(boxes());
+  editor.undo.undo();
+  trace.push(boxes());
+  editor.undo.redo();
+  trace.push(boxes());
+} else {
+  editor.updateNodeWithUndo(id, { itemSpacing: 18 });
+  trace.push(boxes());
+  editor.updateNodeWithUndo(id, { primaryAxisSizing: "HUG" });
+  trace.push(boxes());
+  editor.undo.undo();
+  trace.push(boxes());
+  editor.undo.undo();
+  trace.push(boxes());
+  editor.undo.redo();
+  trace.push(boxes());
+  editor.undo.redo();
+  trace.push(boxes());
+}
 await Bun.write(join(work, "expected.json"), JSON.stringify(trace));
