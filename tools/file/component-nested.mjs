@@ -31,6 +31,12 @@ for (const [i, name] of ["Inheriting card", "Overridden card"].entries()) {
   const instance = graph.createInstance(card.id, page.id);
   graph.updateNode(instance.id, { name, x: 180 + 160 * i, y: 110 });
 }
+const wrapper = graph.createNode("COMPONENT", library.id, { name: "Wrapper", x: 20, y: 120, width: 120, height: 40 });
+const action = graph.createInstance(button.id, wrapper.id);
+graph.updateNode(action.id, { name: "Action", isExposedInstance: true });
+const panel = graph.createNode("COMPONENT", page.id, { name: "Panel", x: 20, y: 280, width: 140, height: 60 });
+graph.updateNode(graph.createInstance(wrapper.id, panel.id).id, { name: "Wrap", x: 10, y: 10 });
+graph.updateNode(graph.createInstance(panel.id, page.id).id, { name: "Panel instance", x: 180, y: 280 });
 graph.createNode("RECTANGLE", page.id, { name: "Unrelated layer", x: 20, y: 240, width: 20, height: 20 });
 await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
 editor.dispose();

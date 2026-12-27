@@ -28117,6 +28117,47 @@ async function exposeNestedInstances(browser, engine) {
     await expect(caption).toHaveValue("Upgrade");
     await expect(background).not.toBeChecked();
     await check(true, ["Upgrade", "false"], "FIG reopen");
+
+    const deep = panel.getByRole("group", { name: "Wrap / Action" });
+    const deepCaption = deep.getByRole("textbox", { name: /^Caption/ });
+    const deepTexts = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getPages().flatMap(page => graph.getChildren(page.id));
+      const first = node => graph.getChildren(node.id)[0];
+      return ["Wrapper", "Panel", "Panel instance"].map(name => {
+        const owner = roots.find(node => node.name === name);
+        const action = name === "Wrapper" ? first(owner) : first(first(owner));
+        return graph.getChildren(action.id)[1].text;
+      });
+    });
+    await select("Panel instance");
+    await expect(panel).toBeHidden();
+    await select("Panel");
+    await panel.getByRole("checkbox", { name: "Wrap" }).click();
+    await ready(1);
+    await select("Panel instance");
+    await expect(deepCaption).toHaveValue("Continue");
+    await deepCaption.fill("Deeper");
+    await deepCaption.press("Enter");
+    await ready(2);
+    await expect(deep.getByText("Override", { exact: true })).toHaveCount(1);
+    assert.deepEqual(await deepTexts(), ["Continue", "Continue", "Deeper"], engine + " deep override");
+    await tab.getByTestId("undo").click();
+    await ready(3);
+    await expect(deepCaption).toHaveValue("Continue");
+    await tab.getByTestId("redo").click();
+    await ready(4);
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="4"][aria-busy="false"]').waitFor();
+    const deepDownload = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const deepCopy = engine + "-nested-deep-copy.fig";
+    await (await deepDownload).saveAs(capture + "/" + deepCopy);
+    await tab.getByTestId("close").click();
+    await open(deepCopy);
+    await select("Panel instance");
+    await expect(deepCaption).toHaveValue("Deeper");
+    assert.deepEqual(await deepTexts(), ["Continue", "Continue", "Deeper"], engine + " deep FIG reopen");
     console.log("Passed workspace nested instance exposure, isolated overrides, undo/redo, hide, re-expose and FIG reopen",
       engine, browser.version());
   } finally {

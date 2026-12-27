@@ -526,7 +526,7 @@ export function projectPropertyControls(graph, page, node, projected) {
       empty: disabled && !exposed && instanceExposureIssue(graph, nested) === "nothing-to-expose" };
   });
   const exposedGroups = (instance ? projected.exposedInstances ?? [] : []).map(nested => ({
-    id: nested.id, name: nested.name,
+    id: nested.id, name: layerPath(graph, graph.getNode(nested.id), id),
     properties: propertyValues(graph, page, kind, nested.id, nested),
   })).filter(group => group.properties.length);
   const sources = (definition ? componentBindingNodes(graph, id) : [node]).flatMap(source => {
