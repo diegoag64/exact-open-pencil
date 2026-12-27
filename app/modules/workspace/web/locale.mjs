@@ -492,6 +492,21 @@ export const variableBindingLabels = {
   }],
 };
 
+export const variableAliasLabels = {
+  "en": ["Retarget alias", "Detach alias"],
+  "ar": ["تغيير مرجع الاسم المستعار", "فصل الاسم المستعار"],
+  "de": ["Aliasziel ändern", "Alias lösen"],
+  "es": ["Cambiar destino del alias", "Desvincular alias"],
+  "fr": ["Changer la cible de l’alias", "Détacher l’alias"],
+  "it": ["Cambia destinazione alias", "Scollega alias"],
+  "ja": ["エイリアスの参照先を変更", "エイリアスを解除"],
+  "ko": ["별칭 대상 변경", "별칭 분리"],
+  "pl": ["Zmień cel aliasu", "Odłącz alias"],
+  "pt-BR": ["Alterar destino do alias", "Desvincular alias"],
+  "ru": ["Изменить цель псевдонима", "Отсоединить псевдоним"],
+  "zh-CN": ["更改别名目标", "解除别名"],
+};
+
 export const sharedStyleLabels = {
   "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Fill", "Stroke", "Text", "Effect", "Grid"],
   "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "تعبئة", "حد", "نص", "تأثير", "شبكة"],

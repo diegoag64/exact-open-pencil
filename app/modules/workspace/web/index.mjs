@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableAliasLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -2446,18 +2446,21 @@ class Workspace {
         this.apply({ kind: "variableBinding", id: row.id, field, variableId });
     };
     this.variableValueGroup = this.find(".variable-values");
-    this.variableValueGroup.oninput = ({ target }) => { this.valueDraft = target; };
+    this.variableValueGroup.oninput = ({ target }) => {
+      if (target.matches("input,textarea")) this.valueDraft = target;
+    };
     this.variableValueGroup.onfocusout = ({ target }) => { if (this.valueDraft === target) this.valueDraft = null; };
     this.variableValueGroup.onchange = ({ target }) => {
       this.valueDraft = null;
-      const { variableId, modeId } = target.dataset;
-      const variable = this.state.variableValues?.find(entry => entry.id === variableId);
-      const mode = variable?.modes.find(entry => entry.id === modeId);
-      const value = mode && !target.disabled ? variableInputValue(variable.type, target) : undefined;
-      if (value === undefined) return this.inspectVariableValues();
-      const intent = { kind: "variableValue", id: variableId, modeId, value };
-      if (this.editing) this.pendingEdits.push({ variableValue: intent });
-      else this.apply(intent);
+      this.editVariableValue(target, (variable, mode) => {
+        if (!mode.alias && target.matches("input,textarea")) return variableInputValue(variable.type, target);
+        const aliasId = target.value;
+        if (mode.alias?.targets.some(option => option.id === aliasId)) return { aliasId };
+      });
+    };
+    this.variableValueGroup.onclick = ({ target }) => {
+      if (target.matches("button[data-variable-id]"))
+        this.editVariableValue(target);
     };
     this.sharedStyleGroup = this.find(".shared-styles");
     // Contract's hostless test runner cannot mount pointerdown yet. Only
@@ -5184,9 +5187,10 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, alignment, variableValue } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, alignment, variableValue, detachAlias } = this.pendingEdits.shift();
         if (variableValue) {
-          await this.applyOnce(variableValue);
+          const intent = detachAlias ? this.variableValueIntent(variableValue.id, variableValue.modeId) : variableValue;
+          if (intent) await this.applyOnce(intent);
           continue;
         }
         if (alignment) {
@@ -6061,18 +6065,47 @@ class Workspace {
       select.disabled = this.busy;
     });
   }
+  variableValueIntent(id, modeId, readValue) {
+    const variable = this.state?.variableValues?.find(entry => entry.id === id);
+    const mode = variable?.modes.find(entry => entry.id === modeId);
+    if (!mode || variable.readOnly) return;
+    const value = readValue ? readValue(variable, mode) : mode.alias?.detachValue;
+    if (value !== undefined) return { kind: "variableValue", id, modeId, value };
+  }
+  editVariableValue(target, readValue) {
+    const { variableId, modeId } = target.dataset;
+    const intent = !target.disabled && this.variableValueIntent(variableId, modeId, readValue);
+    if (!intent) return this.inspectVariableValues();
+    if (this.editing) this.pendingEdits.push({ variableValue: intent, detachAlias: !readValue });
+    else this.apply(intent);
+  }
   inspectVariableValues(row = this.selected()) {
     const group = this.variableValueGroup;
+    const [retarget, detach] = variableAliasLabels[this.language] ?? variableAliasLabels.en;
+    const [, , unavailable] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
     const choices = (row ? this.state?.variableValues ?? [] : []).flatMap(variable =>
-      variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type]) })));
+      variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type, !!mode.alias]) })));
     group.hidden = !choices.length;
     if (group.children.length !== choices.length ||
         choices.some(({ key }, index) => group.children[index].dataset.key !== key)) {
       group.replaceChildren(...choices.map(({ variable, mode, key }) => {
-        const label = document.createElement("label");
+        const label = document.createElement(mode.alias ? "div" : "label");
         label.dataset.key = key;
         const name = document.createElement("span");
         name.dir = "auto";
+        if (mode.alias) {
+          label.className = "variable-alias";
+          const select = document.createElement("select");
+          select.dir = "auto";
+          const button = document.createElement("button");
+          button.type = "button";
+          for (const control of [select, button]) {
+            control.dataset.variableId = variable.id;
+            control.dataset.modeId = mode.id;
+          }
+          label.append(name, select, button);
+          return label;
+        }
         // A one-line input would drop a string's line breaks.
         const input = document.createElement(variable.type === "STRING" ? "textarea" : "input");
         if (variable.type === "BOOLEAN") input.type = "checkbox";
@@ -6088,14 +6121,37 @@ class Workspace {
       }));
     }
     choices.forEach(({ variable, mode }, index) => {
-      const [name, input] = group.children[index].children;
+      const [name, input, button] = group.children[index].children;
       name.textContent = [variable.collectionName, variable.name, mode.name].join(" / ");
+      const disabled = (this.busy && !this.editing) || variable.readOnly;
+      if (mode.alias) {
+        const { id, targets, detachValue } = mode.alias;
+        const current = mode.references[0] === "?" ? unavailable : mode.references[0];
+        const optionsKey = JSON.stringify([id, current, targets]);
+        if (input.dataset.options !== optionsKey) {
+          input.dataset.options = optionsKey;
+          input.replaceChildren(...targets.map(target => new Option(
+            [target.collectionName, target.name].join(" / "), target.id)));
+          if (!targets.some(target => target.id === id)) {
+            const option = new Option(current, id);
+            option.disabled = true;
+            input.prepend(option);
+          }
+        }
+        input.setAttribute("aria-label", `${retarget}: ${name.textContent}`);
+        input.value = id;
+        input.disabled = disabled || !targets.some(target => target.id !== id);
+        button.textContent = detach;
+        button.setAttribute("aria-label", `${detach}: ${name.textContent}`);
+        button.disabled = disabled || detachValue === undefined;
+        return;
+      }
       const literal = mode.value !== null;
-      // An alias or formula is shown by what it reads; its target has its own inputs.
-      input.disabled = (this.busy && !this.editing) || variable.readOnly || !literal;
+      input.disabled = disabled || !literal;
       if (!input.disabled && this.valueDraft === input) return;
       const pending = this.pendingEdits.findLast(edit =>
-        edit.variableValue?.id === variable.id && edit.variableValue.modeId === mode.id);
+        edit.variableValue?.id === variable.id && edit.variableValue.modeId === mode.id &&
+        typeof edit.variableValue.value?.aliasId !== "string");
       const value = pending ? pending.variableValue.value : mode.value;
       if (variable.type === "BOOLEAN") {
         input.checked = value === true;

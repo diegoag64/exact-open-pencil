@@ -253,7 +253,11 @@ button:disabled {cursor:default;color:var(--muted)}
 .padding-toggle[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 input:enabled {color:var(--surface)}
 input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums}
-.variable-values label {min-width:0;overflow-wrap:anywhere}
+.variable-values label,.variable-alias {min-width:0;overflow-wrap:anywhere}
+.variable-alias {color:var(--muted);font-size:12px}
+.variable-alias select,.variable-alias button {display:block;margin-top:4px}
+.variable-alias select {text-overflow:ellipsis}
+.variable-alias button {max-width:100%;font-size:inherit;overflow-wrap:anywhere}
 .variable-values textarea {display:block;width:100%;margin-top:4px;resize:vertical;font:inherit;color:var(--surface);background:var(--field);border:0;border-radius:6px;padding:8px}
 .variable-values input[type=checkbox] {width:auto}
 .shared-styles {margin-block:12px}
