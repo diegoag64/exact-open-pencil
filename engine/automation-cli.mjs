@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createAutomationHost, createCliAdapter } from "./automation.mjs";
 
@@ -56,8 +57,42 @@ function parse(argv, env) {
   return { ...options, command, name, args };
 }
 
+async function loadLocalSession() {
+  if (process.versions.bun) return import("./session.mjs");
+  const { registerHooks } = await import("node:module");
+  let figSource;
+  try {
+    figSource = pathToFileURL(realpathSync(new URL("../node_modules/@open-pencil/fig/src", import.meta.url))).href + "/";
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return import("./session.mjs");
+  }
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      try {
+        return nextResolve(specifier, context);
+      } catch (error) {
+        if (!context.parentURL?.startsWith(figSource) || !/^\.\.?\//.test(specifier)) throw error;
+        const target = new URL(specifier, context.parentURL);
+        if (!target.href.startsWith(figSource) || extname(target.pathname) || target.search || target.hash) throw error;
+        if (error.code === "ERR_UNSUPPORTED_DIR_IMPORT")
+          target.pathname = target.pathname.replace(/\/$/, "") + "/index.ts";
+        else if (error.code === "ERR_MODULE_NOT_FOUND") target.pathname += ".ts";
+        else throw error;
+        return nextResolve(target.href, context);
+      }
+    },
+  });
+  try {
+    return await import("./session.mjs");
+  } finally {
+    hooks.deregister();
+  }
+}
+
+let localSession;
 export async function openLocalDocument() {
-  const { openDocument } = await import("./session.mjs");
+  const { openDocument } = await (localSession ??= loadLocalSession());
   let next = 0;
   const session = openDocument("local", () => "4242:" + ++next);
   const { doc, incarnation } = session.ready();

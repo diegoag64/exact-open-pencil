@@ -2,9 +2,9 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
+**Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/scene-graph/src/slides`, `packages/fig/src/node-change/slides`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
 **Related:** LLP 0301, LLP 0205
-**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `tools/session/motion.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
+**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/session/motion.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
 
 ## Properties
 
@@ -36,7 +36,17 @@ Step 8 connects top-level slide builds to the web presenter. Automatic steps pla
 
 Step 9 admits imported DECKs to the web workspace and presents the slides in the first grid's row and child order, omitting skipped slides. The Node probes verify deck order and workspace navigation; the real-file browser and session checks are blocked on the verification host's missing runtimes.
 
-Next open step: run the imported DECK browser and session checks on a host with the pinned runtimes. Then verify imported slide transitions at a fixed clock. Interactive states, overlays, Lottie, DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 10 adds read-only, held-clock sampling from an imported DECK slide to the next presented slide. It uses the outgoing slide's transition and returns ordered frames and build and timeline overlays. The standalone Node probes passed; the Core comparison and imported-file browser checks remain blocked on this host. This does not play transitions in the web presenter.
+
+Step 11 connects forward DECK transitions to the web presenter. The worker draws Core's clipped slide frames and transient overlays in order; the presenter starts at zero, keeps the outgoing playhead and settled builds, and enters the incoming slide on completion. The standalone Node probe verifies fixed clocks, instant cuts, interruption and stale-reply handling without document edits. The real DECK rendering and archive checks are still blocked on the verification host's missing runtimes.
+
+Step 12 connects timed DECK advance to the web presenter. The delay starts when the slide first paints, and timed departure preserves the current timeline and leaves pending click builds unplayed. The standalone Node probe verifies the deadline, instant cuts, cancellation and unchanged document state. The real DECK rendering and archive checks remain blocked on this host.
+
+Step 13 adds Up/Down, Space, Enter, Home and End to the web presenter, preserving native activation and range keys where appropriate. Home and End jump directly, canceling active transitions and outgoing timed advance without changing the document. The Node probe fails on the Step 12 workspace and passes with the routes enabled; browser input and rendering remain unverified on this host.
+
+Step 14 projects speaker notes on DECK and top-level slides. The web presenter displays the current slide's notes as read-only text with a localized accessible label. Notes stay on the outgoing slide through a transition, clear on slides without notes and on exit, and do not change the editing state. The Node probes and isolated Chrome fragment passed; the packaged DECK check remains blocked on the missing pinned SDK and reference runtime.
+
+Next open step: on a host with the pinned runtimes, extend the headless DECK browser probe with distinct notes on two slides and a slide without notes. Drive keyboard navigation from the bar, buttons and timeline range, check notes through a timed transition and on exit, retain the manual and timed midpoint captures, and compare the saved DECK copies. Interactive states, overlays, Lottie, DECK authoring (including notes editing), the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -52,3 +62,8 @@ Next open step: run the imported DECK browser and session checks on a host with 
 - [Step 7: held-clock slide builds](../evidence/0303.md#step-7-held-clock-slide-builds)
 - [Step 8: web presenter build playback](../evidence/0303.md#step-8-web-presenter-build-playback)
 - [Step 9: imported DECK order](../evidence/0303.md#step-9-imported-deck-order)
+- [Step 10: held-clock imported slide transitions](../evidence/0303.md#step-10-held-clock-imported-slide-transitions)
+- [Step 11: forward DECK transitions in the web presenter](../evidence/0303.md#step-11-forward-deck-transitions-in-the-web-presenter)
+- [Step 12: timed DECK slide advance in the web presenter](../evidence/0303.md#step-12-timed-deck-slide-advance-in-the-web-presenter)
+- [Step 13: web presenter keyboard routes](../evidence/0303.md#step-13-web-presenter-keyboard-routes)
+- [Step 14: read-only speaker notes in the web presenter](../evidence/0303.md#step-14-read-only-speaker-notes-in-the-web-presenter)

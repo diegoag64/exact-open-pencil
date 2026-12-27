@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 
 import { fontsource, split } from "./fontsource.mjs";
@@ -403,7 +403,8 @@ async function paletteFiles(tab, engine) {
   assert.equal(await x.inputValue(), "83");
   await byId("commands").click();
   await search.fill("new");
-  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(), ["New designCmd + N", "New tabCmd + T"]);
+  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(),
+    ["New designCmd + N", "New tabCmd + T", "What’s new"]);
   await byId("palette-new-tab").click();
   await byId("file-search").waitFor();
   assert(await byId("file-search").evaluate(el => el.matches(":focus")));
@@ -19261,12 +19262,16 @@ function labelTransfer(canvas, type, value = "") {
 
 
 async function labelClipboard(browser, engine) {
-  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+  const pasted = "A\u0301 😀\nNext";
+  const selectLabel = async canvas => {
     const position = await canvas.evaluate(c => {
       const { e, f } = c.getContext("2d").getTransform();
       return { x: e + 100, y: f + 170 };
     });
     await canvas.click({ position });
+  };
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    await selectLabel(canvas);
     const wait = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"][data-selection]:not([data-selection=""])`).waitFor();
     await wait(0);
     const clipboard = (type, value) => labelTransfer(canvas, type, value);
@@ -19279,8 +19284,6 @@ async function labelClipboard(browser, engine) {
       return ctx.getImageData(e + 63, f + 94, 54, 150).data.reduce((hash, byte) => Math.imul(hash ^ byte, 16777619), 0);
     });
     const originalImage = await pixels();
-    const pasted = "A\u0301 😀\nNext";
-    assert.equal(await clipboard("paste", pasted), null);
     await canvas.press("Enter");
     await wait(0);
     assert.equal(await clipboard("paste"), null);
@@ -19290,7 +19293,6 @@ async function labelClipboard(browser, engine) {
     const pastedImage = await pixels();
     assert.notEqual(pastedImage, originalImage);
     await canvas.screenshot({ path: capture + "/" + engine + "-pasted.png" });
-    assert.equal(await clipboard("cut"), null);
     await canvas.press("Enter");
     await wait(1);
     assert.equal(await clipboard("cut"), pasted);
@@ -19307,6 +19309,28 @@ async function labelClipboard(browser, engine) {
       await tab.locator(`[data-dirty="${revision !== 4}"]`).waitFor();
     }
     console.log(engine, "plain text paste, cut and history");
+  });
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    await selectLabel(canvas);
+    const settled = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"][data-selection]:not([data-selection=""])`);
+    const layers = () => tab.workers()[0].evaluate(() => {
+      const g = self.viewportTestGraph();
+      return g.getChildren(g.getPages()[0].id).map(({ id, type, text }) => ({ id, type, text }));
+    });
+    await settled(0).waitFor();
+    assert(await canvas.evaluate(c => c.getRootNode().activeElement === c));
+    const before = await layers();
+    const labelId = await settled(0).getAttribute("data-selection");
+    assert.equal(before.find(layer => layer.id === labelId)?.text, "Turn 0");
+
+    assert.equal(await labelTransfer(canvas, "paste", pasted), pasted);
+    await settled(1).waitFor();
+    const after = await layers();
+    assert.equal(after.find(layer => layer.id === labelId)?.text, "Turn 0");
+    const inserted = after.filter(layer => !before.some(original => original.id === layer.id));
+    assert.equal(after.length, before.length + 1);
+    assert.deepEqual(inserted, [{ id: await settled(1).getAttribute("data-selection"), type: "TEXT", text: pasted }]);
+    console.log(engine, "canvas paste adds a text layer without editing the label");
   });
 }
 
@@ -21924,7 +21948,7 @@ async function labelPaintArea(browser, engine) {
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
     await tab.keyboard.press("Escape");
     await input.waitFor({ state: "detached" });
-    await hex.fill("00FFFF");
+    await hex.fill("008080");
     await hex.press("Enter");
     await ready(13);
     await trigger.click();
@@ -27711,6 +27735,269 @@ async function updateLibrary(browser, engine) {
   }
 }
 
+async function editVisibilityProperty(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const open = async file => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const select = async name => {
+      const layer = tab.locator(".layers button[data-layer]").filter({ hasText: new RegExp("^" + name + "$") });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+    };
+    const panel = tab.getByRole("region", { name: "Visibility properties" });
+    const create = panel.getByRole("button", { name: "Create visibility property" });
+    const layer = panel.getByRole("combobox", { name: "Layer" });
+    const propertyName = panel.getByRole("textbox", { name: "Property name" });
+    const toggle = panel.getByRole("checkbox", { name: /^Show badge/ });
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getChildren(graph.getPages()[0].id);
+      const byName = name => roots.find(node => node.name === name);
+      const set = byName("Badge variants");
+      const [variant] = graph.getChildren(set.id);
+      const instances = ["Inheriting instance", "Overridden instance"].map(byName);
+      const badge = node => graph.getChildren(node.id).find(child => child.name === "Badge");
+      const property = set.componentPropertyDefinitions.find(def => def.name === "Show badge");
+      return {
+        definitions: set.componentPropertyDefinitions.filter(def => def.type === "BOOLEAN")
+          .map(({ name, defaultValue }) => [name, defaultValue]),
+        linked: !!property && badge(variant).componentPropertyReferences.some(ref =>
+          ref.field === "VISIBLE" && ref.propertyId === property.id),
+        assignments: instances.map(instance => instance.componentPropertyAssignments[property?.id] ?? null),
+        visible: [variant, ...instances].map(node => badge(node).visible),
+      };
+    });
+    const check = async (value, override, visible, phase) => assert.deepEqual(await snapshot(), {
+      definitions: value === null ? [] : [["Show badge", value]], linked: value !== null,
+      assignments: [null, override], visible,
+    }, engine + " " + phase);
+    await open("component-visibility.fig");
+    await select("Unrelated layer");
+    await expect(panel).toBeHidden();
+    await check(null, null, [true, true, true], "no bindings before creation");
+    await select("Badge variants");
+    await expect(panel).toBeVisible();
+    await expect(layer.locator("option").filter({ hasText: "Accent" })).toHaveCount(0);
+    await expect(create).toBeDisabled();
+    await layer.selectOption({ label: "Default / Badge" });
+    await propertyName.fill("  ");
+    await expect(create).toBeDisabled();
+    await propertyName.fill("Show badge");
+    await propertyName.press("Enter");
+    await ready(1);
+    await check("true", null, [true, true, true], "created and linked Boolean");
+    await expect(toggle).toBeChecked();
+    await expect(layer.locator("option").filter({ hasText: "Badge" })).toHaveCount(0);
+    await propertyName.fill("Show badge");
+    await create.click();
+    await tab.locator("output.error").waitFor();
+    await ready(1);
+    await check("true", null, [true, true, true], "duplicate refused");
+
+    await select("Overridden instance");
+    await expect(toggle).toBeChecked();
+    await toggle.press("Space");
+    await ready(2);
+    await expect(toggle).toBeFocused();
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    await check("true", "false", [true, true, false], "instance override");
+    await select("Badge variants");
+    await toggle.click();
+    await ready(3);
+    await check("false", "false", [false, false, false], "default off");
+    await select("Inheriting instance");
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Inherited", { exact: true })).toBeVisible();
+    for (const [command, revision, value, override, visible] of [
+      ["undo", 4, "true", "false", [true, true, false]], ["undo", 5, "true", null, [true, true, true]],
+      ["redo", 6, "true", "false", [true, true, false]], ["redo", 7, "false", "false", [false, false, false]],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(value, override, visible, command + " at revision " + revision);
+    }
+    await select("Badge variants");
+    await toggle.click();
+    await ready(8);
+    await check("true", "false", [true, true, false], "default on preserves override");
+    await select("Overridden instance");
+    await expect(toggle).not.toBeChecked();
+    if (engine === "chromium" && process.env.PENCIL_VISIBILITY_PROPERTIES_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_VISIBILITY_PROPERTIES_PNG });
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="8"][aria-busy="false"]').waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-visibility-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await open(copy);
+    await check("true", "false", [true, true, false], "FIG reopen");
+    await select("Overridden instance");
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    await tab.getByTestId("edit-menu").click();
+    await tab.getByTestId("edit-instanceReset").click();
+    await ready(1);
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    await check("true", "false", [true, true, false], "instance reset preserves the explicit property assignment");
+    console.log("Passed workspace Boolean visibility creation, default, override, undo/redo, FIG reopen and reset semantics",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
+async function editTextProperty(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const open = async file => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const select = async name => {
+      const layer = tab.locator(".layers button[data-layer]").filter({ hasText: new RegExp("^" + name + "$") });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+    };
+    const panel = tab.getByRole("region", { name: "Text properties" });
+    const layer = panel.getByRole("combobox", { name: "Layer" });
+    const name = panel.getByRole("textbox", { name: "Property name" });
+    const create = panel.getByRole("button", { name: "Create text property" });
+    const subtitle = panel.getByRole("textbox", { name: /^Subtitle/ });
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getChildren(graph.getPages()[0].id);
+      const byName = name => roots.find(node => node.name === name);
+      const main = byName("Bound component");
+      const instances = ["Inheriting instance", "Overridden instance"].map(byName);
+      const subtitleLayer = node => graph.getChildren(node.id)[2];
+      const property = main.componentPropertyDefinitions.find(def => def.name === "Subtitle");
+      return {
+        definition: property ? [property.type, property.defaultValue] : null,
+        linked: !!property && subtitleLayer(main).componentPropertyReferences.some(ref =>
+          ref.field === "TEXT" && ref.propertyId === property.id),
+        assignments: instances.map(node => node.componentPropertyAssignments[property?.id] ?? null),
+        texts: [main, ...instances].map(node => subtitleLayer(node).text),
+      };
+    });
+    const check = async (value, override, phase) => assert.deepEqual(await snapshot(), {
+      definition: value === null ? null : ["TEXT", value], linked: value !== null,
+      assignments: [null, override], texts: [value ?? "Unbound", value ?? "Unbound", override ?? value ?? "Unbound"],
+    }, engine + " " + phase);
+
+    await open("bound-text.fig");
+    await select("Button bg");
+    await expect(panel).toBeHidden();
+    await check(null, null, "no definition before creation");
+    await select("Bound component");
+    await expect(panel).toBeVisible();
+    await expect(layer.locator("option:not([disabled])")).toHaveText(["Unbound"]);
+    await name.fill(" ");
+    await expect(create).toBeDisabled();
+    await name.fill("Caption");
+    await create.click();
+    await tab.locator("output.error").waitFor();
+    await ready(0);
+    await check(null, null, "duplicate refused");
+    await name.fill("Subtitle");
+    await name.press("Enter");
+    await ready(1);
+    await check("Unbound", null, "created and linked text");
+    await expect(create).toBeHidden();
+    await expect(subtitle).toHaveAccessibleName("Subtitle Default");
+    await expect(subtitle).toHaveValue("Unbound");
+    await subtitle.fill("Continue");
+    await subtitle.press("Enter");
+    await ready(2);
+    await expect(subtitle).toBeFocused();
+    await check("Continue", null, "default propagated");
+
+    await select("Overridden instance");
+    await expect(subtitle).toHaveAccessibleName("Subtitle Inherited");
+    await subtitle.fill("Discard me");
+    await subtitle.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+    await ready(2);
+    await check("Continue", null, "composing Enter did not commit");
+    await subtitle.press("Escape");
+    await expect(subtitle).toHaveValue("Continue");
+    await ready(2);
+    await check("Continue", null, "discarded draft did not edit document");
+    await subtitle.fill("");
+    await subtitle.press("Enter");
+    await ready(3);
+    await check("Continue", "", "explicit empty override");
+    await expect(subtitle).toHaveAccessibleName("Subtitle Override");
+    await select("Bound component");
+    await subtitle.fill("Proceed");
+    await subtitle.press("Shift+Enter");
+    await subtitle.pressSequentially("now");
+    await subtitle.press("Enter");
+    await ready(4);
+    await check("Proceed\nnow", "", "multiline default preserves override");
+    for (const [command, revision, value, override] of [
+      ["undo", 5, "Continue", ""], ["undo", 6, "Continue", null],
+      ["redo", 7, "Continue", ""], ["redo", 8, "Proceed\nnow", ""],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(value, override, command + " at revision " + revision);
+    }
+    await select("Overridden instance");
+    await subtitle.fill("Upgrade");
+    await panel.locator("form").filter({ has: tab.getByRole("textbox", { name: /^Subtitle/ }) })
+      .getByRole("button", { name: "Apply" }).click();
+    await ready(9);
+    await check("Proceed\nnow", "Upgrade", "explicit override");
+    await expect(subtitle).toHaveValue("Upgrade");
+    if (engine === "chromium" && process.env.PENCIL_TEXT_PROPERTIES_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_TEXT_PROPERTIES_PNG });
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="9"][aria-busy="false"]').waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-text-property-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await open(copy);
+    await check("Proceed\nnow", "Upgrade", "FIG reopen");
+    await select("Inheriting instance");
+    await expect(subtitle).toHaveValue("Proceed\nnow");
+    await expect(subtitle).toHaveAccessibleName("Subtitle Inherited");
+    console.log("Passed workspace text property creation, default, override, undo/redo and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function editBoundText(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "en", viewport: { width: 1200, height: 800 },
@@ -28048,6 +28335,54 @@ async function drawVectors(browser, engine) {
     assert.equal(await radius.inputValue(), "12");
     assert.equal(await pixels(), rounded);
     await tab.screenshot({ path: capture + "/" + engine + "-vector-inspector.png" });
+
+    const openId = (await vectors()).at(-1).id;
+    const beforeClose = (await vectors()).length;
+    await canvas.press("p");
+    await click(350, 275);
+    await tab.mouse.dblclick(x + 380, y + 230);
+    const ordinaryDraft = await pixels();
+    await move(450, 262);
+    assert.notEqual(await pixels(), ordinaryDraft, "Double-click replaced an ordinary Pen draft");
+    await canvas.press("Escape");
+    assert.equal(await pixels(), rounded, "Escape left an ordinary Pen draft");
+    assert.equal((await vectors()).length, beforeClose);
+
+    await canvas.press("Enter");
+    await canvas.press("p");
+    await click(380, 230);
+    await move(450, 262);
+    assert.notEqual(await pixels(), rounded, "Resumed path did not paint a preview");
+    assert.equal((await vectors()).length, beforeClose);
+    await canvas.press("Escape");
+    assert.equal(await pixels(), rounded, "Escape left a resumed path preview");
+    await tab.mouse.dblclick(x + 380, y + 230);
+    await canvas.press("p");
+    await click(380, 230);
+    await move(520, 230);
+    await tab.mouse.down();
+    await move(530, 230);
+    await tab.mouse.up();
+    assert.equal((await vectors()).length, beforeClose, "Release outside the close target dispatched");
+    await move(520, 230);
+    await tab.mouse.down();
+    assert.equal((await vectors()).length, beforeClose, "Close dispatched before release");
+    await move(523, 234);
+    await tab.mouse.up();
+    await ready(15);
+    const closure = (await vectors()).at(-1);
+    assert.equal(closure.op, "closeOpenPath");
+    assert.equal(closure.id, openId);
+    assert.ok(closure.tangent?.dx > 0 && closure.tangent?.dy > 0);
+    const closed = await pixels();
+    assert.notEqual(closed, rounded, "In-place close did not change the canvas");
+    await tab.screenshot({ path: capture + "/" + engine + "-vector-resumed-close.png" });
+    await tab.getByTestId("undo").click();
+    await ready(16);
+    assert.equal(await pixels(), rounded);
+    await tab.getByTestId("redo").click();
+    await ready(17);
+    assert.equal(await pixels(), closed);
     console.log("Passed canvas vector authoring", engine, browser.version());
 
     await tab.locator("#open-fig-file").setInputFiles(capture + "/vector-inspector.fig");
@@ -28977,6 +29312,8 @@ const commandHints = [
   ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["OpenPencil documentation"],
   ["Keyboard shortcuts"], ["What’s new"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"], ["Report a problem…"],
   ["Support OpenPencil…"],
+  ["Union selection", ""], ["Subtract selection", ""], ["Intersect selection", ""], ["Exclude selection", ""],
+  ["Polygon", ""],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -29036,8 +29373,8 @@ async function checkRanking(tab, engine) {
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
     ["new", [0, 1, 30]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
-    ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 15]],
-    ["o", [2, 3, 5, 9, 10, 35, 33, 29, 30, 32, 28, 34]], ["donate", [35]], ["save as", [4]],
+    ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 36, 37, 38, 39, 15]],
+    ["o", [2, 3, 9, 10, 40, 35, 33, 29, 30, 32, 28, 34]], ["donate", [35]], ["save as", [4]],
     ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
@@ -29808,7 +30145,7 @@ async function drawAdditionalShapes(browser, engine) {
     await action("redo");
     assert.equal((await snapshot(8)).children, line.children);
     const selectLayer = async id => {
-      await tab.locator(`[data-layer="${id}"]`).click();
+      await tab.locator(`button[data-layer="${id}"]`).click();
       await board.and(tab.locator(`[data-selection="${id}"]`)).waitFor();
     };
     await selectLayer(line.selection);
@@ -30182,6 +30519,48 @@ async function drawAdditionalShapes(browser, engine) {
     await board.and(tab.locator(`[data-selection="${nested.selection}"][aria-busy="false"]`)).waitFor();
     await tab.screenshot({ path: capture + "/" + engine + "-authoring-nested-rectangle.png" });
     console.log("Passed nested rectangle authoring and FIG reopen", engine, browser.version());
+
+    await canvas.press("r");
+    await press([448, 130], [488, 151]);
+    await tab.mouse.up();
+    const cutter = (await snapshot(1)).selection;
+    assert.ok((await row(parent.selection)).contents.some(child => child.id === cutter));
+    await tab.locator(`button[data-layer="${nested.selection}"]`).click({ modifiers: ["Meta"] });
+    await board.and(tab.locator(`[data-selection="${cutter},${nested.selection}"]`)).waitFor();
+    await action("edit-menu");
+    await action("edit-booleanSubtract");
+    const result = await snapshot(2);
+    assert.equal(result.children, parent.children);
+    assert.equal(result.undo, "Subtract");
+    const checkBoolean = async () => {
+      const frame = await row(parent.selection);
+      assert.deepEqual(frame.contents.map(child => child.id), [result.selection]);
+      const [child] = frame.contents;
+      assert.deepEqual([child.parentId, child.x, child.y, child.width, child.height],
+        [frame.id, 420, 120, 120, 40]);
+    };
+    const sample = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      return [[460, 141], [430, 145]].map(([x, y]) => {
+        const p = ctx.getTransform().transformPoint({ x, y });
+        return [...ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data];
+      });
+    });
+    await checkBoolean();
+    const [hole, solid] = await sample();
+    assert.deepEqual(hole, [255, 255, 255, 255], "Subtract reveals the frame through the cutter");
+    assert.notDeepEqual(solid, hole, "Subtract keeps the base outside the cutter");
+    await action("undo");
+    assert.equal((await snapshot(3)).selection, cutter + "," + nested.selection);
+    assert.deepEqual((await row(parent.selection)).contents.map(child => child.id), [nested.selection, cutter]);
+    assert.deepEqual(await sample(), [solid, solid]);
+    await action("redo");
+    assert.equal((await snapshot(4)).selection, result.selection);
+    await checkBoolean();
+    await selectLayer(parent.selection);
+    await selectLayer(result.selection);
+    await tab.screenshot({ path: capture + "/" + engine + "-nested-frame-boolean.png" });
+    console.log("Passed nested frame Boolean authoring and history", engine, browser.version());
   } finally {
     await profile.close();
   }
@@ -31278,6 +31657,53 @@ async function sectionCollapse(browser, engine) {
   }
 }
 
+async function captureVectorOutputs(client, engine) {
+  for (const file of (await readdir(capture)).filter(name => name.endsWith(".fig")).sort()) {
+    const folder = capture + "/" + engine + "/" + file.slice(0, -4);
+    await mkdir(folder, { recursive: true });
+    const options = { locale: "en", viewport: { width: 1200, height: 800 } };
+    // WebKit's ephemeral store cannot persist File objects for Save Copy.
+    const profile = engine === "webkit"
+      ? await client.browserType().launchPersistentContext(folder + "/profile", options)
+      : await client.newContext(options);
+    try {
+      const tab = await profile.newPage();
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await tab.getByTestId("welcome-skip").click();
+      const open = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await open).setFiles(capture + "/" + file);
+      const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+      await idle.waitFor();
+      await tab.getByTestId("save").click();
+      await expect(idle).toHaveAttribute("data-saved", "0");
+      const fig = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      await (await fig).saveAs(folder + "/output.fig");
+
+      const layer = tab.locator(".layers button[data-layer]").first();
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+      const panel = tab.locator(".asset-export");
+      await panel.getByRole("button", { name: "Add export" }).click();
+      const format = panel.getByRole("combobox", { name: "Export format" });
+      await format.selectOption("svg");
+      await expect(format).toHaveValue("svg");
+      const svg = tab.waitForEvent("download");
+      await panel.getByRole("button", { name: "Export", exact: true }).click();
+      const download = await svg;
+      assert.match(download.suggestedFilename(), /\.svg$/);
+      await download.saveAs(folder + "/output.svg");
+      console.log(`Captured ${engine} FIG and SVG: ${file}`);
+    } finally {
+      await profile.close();
+    }
+  }
+}
+
+const vectorHostReplay = process.argv[6] === "--vector-host-replay";
 const paintOnly = process.argv[6] === "--paint";
 const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
@@ -31296,15 +31722,18 @@ const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const copyStaleOnly = process.argv[6] === "--paint-copy-stale";
 const viewportOnly = process.argv[6] === "--viewport";
 const helpOnly = process.argv[6] === "--help-menu";
+const findOnly = process.argv[6] === "--find";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly ||
     multiFillOnly || strokeWeightOnly || previousPaintOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
-    authoringOnly || viewportOnly || helpOnly) {
+    authoringOnly || viewportOnly || helpOnly || findOnly || vectorHostReplay) {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        if (helpOnly) {
+        if (findOnly) await (await import("./find.mjs")).checkFind(client, origin, capture, engine, expect);
+        else if (vectorHostReplay) await captureVectorOutputs(client, engine);
+        else if (helpOnly) {
           await helpMenu(client, engine);
           await menuKeys(client, engine);
           await tourCommand(client, engine);
@@ -31334,6 +31763,8 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (authoringOnly) {
           const nudgeOnly = process.env.PENCIL_REPEATED_NUDGE === "1";
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
+            await editTextProperty(client, engine);
+            await editVisibilityProperty(client, engine);
             await authorComponents(client, engine);
             await updateLibrary(client, engine);
             await editBoundText(client, engine);
@@ -31359,7 +31790,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        if (!authoringOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
+        if (!authoringOnly && !vectorHostReplay && !findOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
           fillUndoOnly ? "Passed paint fill-undo" :
           presetRedrawOnly ? "Passed paint preset-redraw" :
           multiFillOnly ? "Passed paint multi-fill" :
