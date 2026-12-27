@@ -13,11 +13,12 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "padding-pairs": { type: "boolean" }, alignment: { type: "boolean" },
     "suppress-alignment-paint": { type: "boolean" },
     sizing: { type: "boolean" }, "suppress-sizing-paint": { type: "boolean" },
-    "grid-gaps": { type: "boolean" },
+    "grid-gaps": { type: "boolean" }, "grid-reopen": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const expected = JSON.parse(await readFile(join(work, "expected.json"), "utf8"));
+const gridOracle = join(work, "grid-expected.json");
 const dist = join(work, "dist");
 const mime = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript",
   ".wasm": "application/wasm", ".ttf": "font/ttf", ".woff2": "font/woff2" };
@@ -38,7 +39,7 @@ try {
   await once(server, "listening");
   const origin = "http://127.0.0.1:" + server.address().port;
   const errors = [];
-  async function openWorkspace(file, staleBytes) {
+  async function openWorkspace(file, staleBytes, gridId) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
       locale: "en", colorScheme: "light", reducedMotion: "reduce" });
     page.setDefaultTimeout(15000);
@@ -75,7 +76,7 @@ try {
           return add.call(this, file, ...args);
         };
       }
-    }, { staleBytes, gridId: values["grid-gaps"] ? expected[0][0].id : undefined });
+    }, { staleBytes, gridId });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -92,10 +93,12 @@ try {
     return { page, board, idle, column, gap, paddingTop, canvas };
   }
   const fixture = join(work, "layout.fig");
+  const seedGrid = values["grid-gaps"] || values["grid-reopen"];
   const original = await openWorkspace(fixture,
-    values["stale-save-bytes"] ? (await readFile(fixture)).toString("base64") : undefined);
+    values["stale-save-bytes"] ? (await readFile(fixture)).toString("base64") : undefined,
+    seedGrid ? expected[0][0].id : undefined);
   const { page, board, idle, column, gap, paddingTop, canvas } = original;
-  await idle(values["grid-gaps"] ? 1 : 0);
+  await idle(seedGrid ? 1 : 0);
   const measure = canvas => canvas.evaluate(canvas => {
     const { width, height } = canvas;
     const data = canvas.getContext("2d").getImageData(0, 0, width, height).data;
@@ -135,8 +138,8 @@ try {
   const siblingPoint = () => colorPoint([0, 255, 0]);
   const intents = () => page.evaluate(() => window.workspaceIntents.filter(intent =>
     ["layout", "undo", "redo"].includes(intent.kind)));
-  async function checkPixels(stage, revision, boxes) {
-    const pixels = await canvas.evaluate(canvas => {
+  async function checkPixels(stage, revision, boxes, drawing = canvas) {
+    const pixels = await drawing.evaluate(canvas => {
       const { width, height } = canvas;
       const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
       const boxes = [null, null, null];
@@ -171,10 +174,54 @@ try {
     }
     console.log(stage + ": revision " + revision + ", frame " + boxes[0].width + " × " + boxes[0].height +
       ", blue left offset " + (boxes[1].x - boxes[0].x) +
-      (values["padding-pairs"] || values.alignment || values.sizing || values["grid-gaps"]
+      (values["padding-pairs"] || values.alignment || values.sizing || seedGrid
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
-  if (values["grid-gaps"]) {
+  if (values["grid-reopen"]) {
+    const { edits, boxes: [frame, orange, blue] } = JSON.parse(await readFile(gridOracle, "utf8"));
+    let revision = 1;
+    for (const [id, changes] of edits) {
+      await page.evaluate(({ id, changes }) => window.testEditContent(id, changes), { id, changes });
+      await idle(++revision);
+    }
+    const selectGrid = async tab => {
+      const grid = tab.locator(".layers button").filter({ hasText: /^Grid$/ });
+      await grid.click();
+      await expect(grid).toHaveAttribute("aria-pressed", "true");
+      return ["Horizontal gap", "Vertical gap"].map(name => tab.getByRole("spinbutton", { name, exact: true }));
+    };
+    const inputs = await selectGrid(page);
+    for (const [index, value] of ["18", "24"].entries()) {
+      await inputs[index].fill(value);
+      await inputs[index].press("Enter");
+      await idle(++revision);
+    }
+    const boxes = [frame, blue, orange];
+    await checkPixels("Edited grid", revision, boxes);
+    await page.getByTestId("save").click();
+    await expect(board).toHaveAttribute("data-saved", String(revision));
+    const pending = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Download FIG" }).click();
+    const download = await pending;
+    const copy = join(work, "layout copy.fig");
+    await download.saveAs(copy);
+    const decoder = await readFile(new URL("./fig-grid-reopen.mjs", import.meta.url), "utf8");
+    execFileSync(values.bun, ["-e", decoder, copy, gridOracle, join(work, "engine/archive.mjs")],
+      { cwd: source, stdio: "inherit" });
+    await page.close();
+    const reopened = await openWorkspace(copy);
+    await reopened.idle(0);
+    const [columnGap, rowGap] = await selectGrid(reopened.page);
+    await expect(columnGap).toHaveValue("18");
+    await expect(rowGap).toHaveValue("24");
+    await expect(reopened.board).toHaveAttribute("data-dirty", "false");
+    await expect(reopened.page.getByTestId("undo")).toBeDisabled();
+    await expect(reopened.page.getByTestId("redo")).toBeDisabled();
+    await checkPixels("Reopened grid", 0, boxes, reopened.canvas);
+    assert.deepEqual(errors, []);
+    if (visual) await reopened.page.screenshot({ path: visual });
+    console.log("Passed workspace grid FIG save and fresh reopen · Chromium " + browser.version());
+  } else if (values["grid-gaps"]) {
     const columnGap = page.getByRole("spinbutton", { name: "Horizontal gap", exact: true });
     const rowGap = page.getByRole("spinbutton", { name: "Vertical gap", exact: true });
     const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
