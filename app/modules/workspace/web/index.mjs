@@ -5698,8 +5698,10 @@ class Workspace {
           tab.images.get(key)?.bitmap.close();
           tab.images.set(key, image);
         }
-        if (this.active === id) this.update(state);
-        else {
+        if (this.active === id) {
+          this.update(state);
+          if (this.showingRevision) this.showRevision();
+        } else {
           if (tab.state.revision !== state.revision) tab.edited = Date.now();
           tab.state = state;
           this.trackDraft(id);

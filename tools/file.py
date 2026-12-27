@@ -114,7 +114,8 @@ def palette_notices(folder):
     shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
 
 
-def build(work, dist, fixed, *, effect_undo=False, fill_undo=False, settle_frame=False, edit_content=False, automation=False):
+def build(work, dist, fixed, *, effect_undo=False, fill_undo=False, settle_frame=False, edit_content=False,
+          automation=False, automation_projection_control=False):
     app = shutil.copytree(ROOT / "app", work / "app")
     if effect_undo or fill_undo or settle_frame or edit_content:
         workspace = app / "modules/workspace/web/index.mjs"
@@ -138,12 +139,24 @@ def build(work, dist, fixed, *, effect_undo=False, fill_undo=False, settle_frame
                          '};\n')
     bundle_web_helpers(app / "modules/workspace/web")
     if automation:
-        with (app / "modules/workspace/web/index.mjs").open("a") as module:
+        workspace = app / "modules/workspace/web/index.mjs"
+        if automation_projection_control:
+            source = workspace.read_text()
+            anchor = 'const state = await this.ask(tab.worker, { op: "automationSnapshot", missingImages: tab.missingImages });'
+            assert source.count(anchor) == 1
+            workspace.write_text(source.replace(anchor, anchor + "\n        if (state.revision === 6) return;"))
+        with workspace.open("a") as module:
             module.write("""
 roster["drawing-view"].view = class extends Workspace {
   constructor(...args) {
     super(...args);
     window.testAttachAutomation = (id, port, options) => this.attachAutomationPort(id, port, options);
+    window.testAutomationProjection = id => {
+      const { doc, incarnation, page, revision, dirty, undo, redo, selection, rows } = this.tabs.get(id).state;
+      const layer = ({ id, parentId, type, name, x, y, width, height, parts, contents }) =>
+        ({ id, parentId, type, name, x, y, width, height, children: (parts ?? contents ?? []).map(layer) });
+      return { doc, incarnation, page, revision, dirty, undo, redo, selection, rows: rows.map(layer) };
+    };
   }
 };
 """)
@@ -643,6 +656,7 @@ if __name__ == "__main__":
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
     mode.add_argument("--automation", action="store_true", help="verify browser automation in live workspace tabs")
     mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
+    mode.add_argument("--automation-projection-control", action="store_true", help="drop the reparent workspace refresh")
     options = args.parse_args()
     out = options.build
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
@@ -653,14 +667,14 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         work = Path(tmp)
         dist = out.resolve() if out else work / "dist"
-        automation = options.automation or options.automation_negative_control
+        automation = options.automation or options.automation_negative_control or options.automation_projection_control
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
               or options.paint_hidden_effects, fill_undo=options.paint_fill_undo or options.paint_preset_redraw
               or options.paint_multi_fill or options.paint_stroke_weight or options.paint_previous_paint,
               settle_frame=options.paint or options.paint_settle_frame,
               edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image
               or options.paint_copy_stale,
-              automation=automation)
+              automation=automation, automation_projection_control=options.automation_projection_control)
         if out:
             print(dist)
         elif options.motion or options.motion_negative_control:
@@ -692,9 +706,11 @@ if __name__ == "__main__":
                                env={**os.environ, "AUTOMATION_FIXTURE": str(capture / "draft.fig")})
             result = subprocess.run(["node", ROOT / "tools/automation/workspace.mjs", SOURCE, dist, capture,
                                      *(["--negative-control"] if options.automation_negative_control else [])])
-            screenshot = capture / "automation-consent.png"
-            if not options.automation_negative_control and screenshot.exists() and "AUTOMATION_SCREENSHOT" in os.environ:
-                shutil.copyfile(screenshot, os.environ["AUTOMATION_SCREENSHOT"])
+            if result.returncode == 0:
+                for name, key in (("automation-consent.png", "AUTOMATION_SCREENSHOT"),
+                                  ("automation-layers.png", "AUTOMATION_LAYERS_SCREENSHOT")):
+                    if key in os.environ:
+                        shutil.copyfile(capture / name, os.environ[key])
             sys.exit(result.returncode)
         else:
             verify(dist, bun, viewport=options.viewport, paint=options.paint,

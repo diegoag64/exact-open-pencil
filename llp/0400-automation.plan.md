@@ -23,8 +23,12 @@
 
 9. Extend the Step 3 comparison to the 0204 layer edits: typed and nested creation, resize, duplicate and indexed reparent. Compare graph geometry and child order across the five concrete transports. Verify cycle refusal and undo/redo.
 
+10. Exercise those edits through the live web and macOS workspaces. Check workspace projections after reparent and undo independently of automation replies, and verify that the parked document stays unchanged. Suppress reparent refresh in each probe to verify that it detects stale state.
+
 ## Proof
 
 [Evidence](../evidence/0400.md) records the pinned source inventory, the Step 1 session adapter checks and the Step 2 transport probes. Step 6 wires browser automation into the live web workspace's trusted tab lifecycle and Contract consent dialog. Headless Chromium verified targeted permissions across two live workspace tabs. Step 7 verified the Step 3 rectangle creation, refusal, discovery, CLI JSON and one-step batch undo checks through the five concrete surfaces with the real session engine. Step 8 verified the native macOS live route with a background two-document consent, create and refusal probe. Step 9 adds broader 0204 editing to the shared registry and the five-surface comparison. The full `0400/automation` claim remains unmeasured.
 
-Next: exercise broader layer editing through the live web and macOS workspace routes, including projection refresh after reparent and undo while a second document stays unchanged. Recheck later domain tools at 0502. Cloud pairing, hosted MCP and Cloud OAuth remain deferred to 0403.
+[Step 10 evidence](../evidence/0400.md#step-10-delivery-live-workspace-layer-projection) records the passing Chromium and background macOS probes, their stale-projection controls, and the fix for the web revision notice.
+
+Next: restore the two real-engine `--local` subprocess checks by resolving the pinned OpenPencil import under Node, then rerun the unfiltered Step 3 suite. Recheck later domain tools at 0502. Cloud pairing, hosted MCP and Cloud OAuth remain deferred to 0403.
