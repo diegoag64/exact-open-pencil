@@ -3,6 +3,7 @@ import { createEditor } from "@open-pencil/core";
 import { computeAllLayouts, computeLayout } from "@open-pencil/core/layout";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { fitEnclosingGroups } from "@open-pencil/scene-graph/group-bounds";
+import { axisSizing, axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { constrainedChildRect, collectResizeDescendants, computeConstrainedResizeChanges } from "@open-pencil/scene-graph/resize";
 
 function fixture(build, graph = new SceneGraph(), page = graph.getPages()[0]) {
@@ -355,7 +356,7 @@ function toolbar(frame, add, page) {
 const layoutFields = ["x", "y", "width", "height", "layoutMode", "primaryAxisSizing", "counterAxisSizing",
   "primaryAxisAlign", "counterAxisAlign", "relativeWidth", "relativeHeight",
   "itemSpacing", "gridColumnGap", "gridRowGap", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
-  "boundVariables"];
+  "gridTemplateColumns", "gridTemplateRows", "boundVariables"];
 const state = ({ graph, nodes }) => Object.fromEntries(Object.entries(nodes).map(([name, { id }]) => {
   const node = graph.getNode(id);
   return [name, structuredClone(Object.fromEntries(layoutFields.map((field) => [field, node[field]])))];
@@ -471,6 +472,71 @@ function settledFixture(build, changes) {
   assert.deepEqual(state(target), before);
   session.close();
   console.log("Grid gaps: column and row edits matched Core and undid");
+}
+
+{
+  const columns = "gridTemplateColumns", rows = "gridTemplateRows";
+  const { target, reference, core, view, send, edit, settled, session } = transaction(grid);
+  const fr = { sizing: "FR", value: 1 }, fixed = { sizing: "FIXED", value: 68 }, auto = { sizing: "AUTO", value: 0 };
+  const steps = [
+    [columns, { op: "add" }, [fixed, fr, fr], "Add grid track"],
+    [columns, { op: "value", index: 1, value: 2.5 }, [fixed, { ...fr, value: 2.5 }, fr], "Change grid track"],
+    [columns, { op: "sizing", index: 1, sizing: "FIXED" }, [fixed, { ...fixed, value: 100 }, fr], "Change grid track"],
+    [columns, { op: "sizing", index: 1, sizing: "FR" }, [fixed, fr, fr], "Change grid track"],
+    [columns, { op: "remove", index: 0 }, [fr, fr], "Remove grid track"],
+    [rows, { op: "sizing", index: 0, sizing: "AUTO" }, [auto, fr], "Change grid track"],
+    [rows, { op: "remove", index: 1 }, [auto], "Remove grid track"],
+  ];
+  const before = state(target);
+  for (const [field, value, template, title] of steps) {
+    const revision = view.snapshot().revision;
+    const reply = edit(field, value);
+    assert.equal(reply.reason, undefined, title);
+    assert.equal(reply.revision, revision + 1, title);
+    assert.equal(reply.undo, title);
+    core.updateNodeWithUndo(reference.root.id, { [field]: template }, title);
+    settled(title);
+  }
+  assert.notDeepEqual(state(target)["Cell 2"], before["Cell 2"]);
+  const after = view.snapshot().revision;
+  for (const [field, value] of [
+    [rows, { op: "remove", index: 0 }], [rows, { op: "value", index: 0, value: 15 }],
+    [columns, { op: "remove", index: -1 }], [columns, { op: "remove", index: { toString: null } }],
+    [columns, { op: "sizing", index: 2, sizing: "AUTO" }],
+    [columns, { op: "sizing", index: 0, sizing: "HUG" }], [columns, { op: "value", index: 0, value: 0 }],
+    [columns, { op: "value", index: 0, value: Infinity }], [columns, { op: "value", index: 0, value: MAX_LAYOUT_LENGTH + 1 }],
+    [columns, []],
+  ]) assert.equal(edit(field, value).reason, "invalid");
+  assert.equal(edit(columns, { op: "add" }, "Cell 1").reason, "unknown-layer");
+  assert.equal(edit(columns, { op: "sizing", index: 0, sizing: "FR" }).revision, after);
+  assert.equal(edit(columns, { op: "value", index: 0, value: 1 }).revision, after);
+  for (const undo of [true, false]) {
+    for (let i = 0; i < steps.length; i++) {
+      const kind = undo ? "undo" : "redo";
+      assert.equal(send({ kind }).reason, undefined);
+      core.undo[kind]();
+      settled(kind + " " + i);
+    }
+    assert.equal(view.snapshot().dirty, !undo);
+  }
+  session.close();
+  const empty = transaction(grid, ({ graph, root }) => graph.updateNode(root.id, { [columns]: [] }));
+  assert.equal(empty.edit(columns, { op: "remove", index: 0 }).reason, "invalid");
+  assert.equal(empty.edit(columns, { op: "add" }).reason, undefined);
+  assert.deepEqual(empty.target.root[columns], [fr]);
+  empty.session.close();
+  const max = transaction(grid, ({ graph, root }) => graph.updateNode(root.id, { [rows]: Array(MAX_GRID_TRACKS).fill(fr) }));
+  assert.equal(max.edit(rows, { op: "add" }).reason, "invalid");
+  max.session.close();
+  for (const changes of [{ locked: true }, { visible: false }]) {
+    const unavailable = transaction(grid, ({ graph, root }) => graph.updateNode(root.id, changes));
+    assert.equal(unavailable.edit(columns, { op: "add" }).reason, "invalid");
+    unavailable.session.close();
+  }
+  const flex = transaction(wrapped);
+  assert.equal(flex.edit(columns, { op: "add" }).reason, "invalid");
+  flex.session.close();
+  console.log("Grid tracks: add, remove, sizing and numeric edits matched Core through Undo and Redo; empty, unchanged and invalid edits checked");
 }
 
 {
@@ -624,6 +690,62 @@ const step3 = [];
   console.log("Grid sizing: hug and fixed matched Core; invalid alignment and fill left no history");
 }
 
+for (const mode of ["VERTICAL", "GRID"]) {
+  const { target, reference, core, view, edit, send, settled, session } = transaction((frame, add, page) => {
+    const root = frame("Container", page, { layoutMode: mode });
+    add("Child", root, { width: 30, height: 20 });
+    add("Absolute", root, { width: 10, height: 10, layoutPositioning: "ABSOLUTE" });
+    add("Locked", root, { width: 10, height: 10, locked: true });
+    add("Hidden", root, { width: 10, height: 10, visible: false });
+    const auto = frame("Auto", root, { layoutMode: "HORIZONTAL" });
+    add("Content", auto, { width: 21, height: 19 });
+    const plain = frame("Plain", page);
+    add("Freeform child", plain, { width: 22, height: 18 });
+    return root;
+  });
+  const before = state(target);
+  assert.equal(edit("widthSizing", "FIXED", "Child").revision, 0, "unchanged child sizing");
+  assert.equal(edit("widthSizing", "HUG", "Child").reason, "invalid");
+  assert.equal(edit("widthSizing", "FILL").reason, "invalid");
+  for (const name of ["Absolute", "Locked", "Hidden", "Freeform child"])
+    assert.equal(edit("widthSizing", "FILL", name).reason, "unknown-layer", name);
+  assert.deepEqual(state(target), before);
+  assert.equal(view.snapshot().undo, null);
+  for (const [name, field, axis, value] of [["Child", "widthSizing", "HORIZONTAL", "FILL"],
+    ["Child", "heightSizing", "VERTICAL", "FILL"], ["Auto", "widthSizing", "HORIZONTAL", "HUG"]]) {
+    const node = reference.graph.getNode(reference.nodes[name].id);
+    core.updateNodeWithUndo(node.id, axisSizingUpdates(reference.graph, node, axis, value));
+    assert.equal(edit(field, value, name).reason, undefined);
+    assert.equal(axisSizing(target.graph, target.graph.getNode(target.nodes[name].id), axis), value);
+    settled(mode + " " + name + " " + field);
+  }
+  for (let i = 0; i < 3; i++) {
+    core.undo.undo();
+    assert.equal(send({ kind: "undo" }).reason, undefined);
+    settled(mode + " child sizing undo " + i);
+  }
+  assert.deepEqual(state(target), before);
+  assert.equal(view.snapshot().undo, null);
+  session.close();
+  console.log(mode + " child sizing: Fill on both axes, Hug on nested auto layout, and ineligible edits refused");
+}
+
+{
+  const { target, view, edit, session } = withTextMeasurer(() => ({ width: 81, height: 21 }), () =>
+    transaction((frame, add, page) => {
+      const root = frame("Row", page, { layoutMode: "HORIZONTAL" });
+      add("Child", root, { width: 30, height: 20 });
+      add("Caption", root, { text: "Measured", textAutoResize: "WIDTH_AND_HEIGHT", width: 40, height: 17 }, "TEXT");
+      return root;
+    }));
+  const before = state(target);
+  assert.equal(edit("widthSizing", "FILL", "Child").reason, "unmeasured-text");
+  assert.deepEqual(state(target), before);
+  assert.equal(view.snapshot().undo, null);
+  session.close();
+  console.log("Child sizing: refused without a measurer when a sibling resizes text");
+}
+
 {
   const { target, reference, core, view, edit, settled, session } = transaction(wrapped);
   const before = state(target);
@@ -652,6 +774,104 @@ const step3 = [];
   session.close();
   console.log("Wrapped alignment accepted without auto gap; fixing relative width cleared and restored the relative value");
 }
+
+function reorderFixture(mode, wrap, properties = {}, text = false) {
+  return (frame, add, page) => {
+    const root = frame("Reorder", page, { layoutMode: mode, layoutWrap: wrap, width: 95, itemSpacing: 8 });
+    add("First", root, { width: 45, height: 20, ...properties });
+    add("Absolute", root, { layoutPositioning: "ABSOLUTE", x: 80, y: 3, width: 10, height: 10 });
+    add("Second", root, { width: 50, height: 30 });
+    add("Hidden", root, { visible: false, width: 10, height: 10 });
+    const third = frame("Third", root, { width: 30, height: 15 });
+    add("Deeper", third, { width: 8, height: 8 });
+    if (text) add("Text", root, { text: "Measure me", textAutoResize: "WIDTH_AND_HEIGHT" }, "TEXT");
+    return root;
+  };
+}
+
+for (const [mode, wrap] of [["VERTICAL", "NO_WRAP"], ["HORIZONTAL", "NO_WRAP"], ["HORIZONTAL", "WRAP"]]) {
+  const { target, reference, core, view, send, edit, settled, session } = transaction(reorderFixture(mode, wrap));
+  const order = ({ graph, root }) => graph.getChildren(root.id).map(node => node.name);
+  const compare = stage => {
+    settled(stage);
+    assert.deepEqual(order(target), order(reference), stage + ": child order");
+  };
+  const before = state(target);
+  const initial = order(target);
+  const noop = edit("childOrder", 0, "First");
+  assert.equal(noop.reason, undefined, "Existing child index");
+  assert.equal(noop.revision, 0);
+  assert.equal(view.snapshot().undo, null);
+  assert.equal(send({ kind: "layout", id: target.nodes.First.id, field: "childOrder", value: 2,
+    parentId: target.page.id }).reason, "invalid", "Cross-parent reorder");
+  for (const index of [4, 2]) {
+    const revision = view.snapshot().revision;
+    const result = edit("childOrder", index, "First");
+    assert.equal(result.reason, undefined, mode + " " + wrap + ": reorder");
+    assert.equal(result.revision, revision + 1);
+    core.reorderChildWithUndo(reference.nodes.First.id, reference.root.id, index);
+    compare("Reorder " + index);
+  }
+  for (const kind of ["undo", "redo"]) {
+    for (let i = 0; i < 2; i++) {
+      send({ kind });
+      core.undo[kind]();
+      compare(kind + " " + i);
+    }
+    if (kind === "undo") {
+      assert.deepEqual(order(target), initial);
+      assert.deepEqual(state(target), before);
+      assert.equal(view.snapshot().undo, null);
+    }
+  }
+  core.dispose();
+  session.close();
+}
+
+for (const [mode, properties, text, name, index, reason] of [
+  ["GRID", {}, false, "First", 2, "invalid"],
+  ["NONE", {}, false, "First", 2, "invalid"],
+  ["VERTICAL", {}, false, "Absolute", 2, "invalid"],
+  ["VERTICAL", {}, false, "Deeper", 0, "invalid"],
+  ["VERTICAL", { locked: true }, false, "First", 2, "invalid"],
+  ["VERTICAL", { visible: false }, false, "First", 2, "invalid"],
+  ["VERTICAL", {}, false, "First", 5, "invalid"],
+  ["VERTICAL", {}, false, "First", -1, "invalid"],
+  ["VERTICAL", {}, false, "First", 0.5, "invalid"],
+  ["VERTICAL", {}, true, "First", 2, "unmeasured-text"],
+]) {
+  const { target, core, view, edit, settled, session } = transaction(reorderFixture(mode, "NO_WRAP", properties, text));
+  const order = [...target.root.childIds];
+  assert.equal(edit("childOrder", index, name).reason, reason, name + " at " + index);
+  assert.equal(view.snapshot().revision, 0);
+  assert.equal(view.snapshot().undo, null);
+  assert.deepEqual(target.root.childIds, order);
+  settled("Refused reorder");
+  core.dispose();
+  session.close();
+}
+
+{
+  const { graph, page, root } = fixture(reorderFixture("VERTICAL", "NO_WRAP"));
+  const component = graph.createNode("COMPONENT", page.id, { layoutMode: "VERTICAL" });
+  graph.createNode("RECTANGLE", component.id, { width: 20, height: 10 });
+  graph.createNode("RECTANGLE", component.id, { width: 20, height: 10 });
+  const instance = graph.createInstance(component.id, page.id);
+  const session = bindDocument("structural-reorder", graph);
+  const view = session.attach("main");
+  const reorder = id => view.apply(view.request({ kind: "layout", id, field: "childOrder", value: 1 }));
+  assert.equal(reorder(instance.childIds[0]).reason, "invalid", "Inherited instance content");
+  for (const [field, value] of [["locked", true], ["visible", false], ["internalOnly", true], ["isMask", true]]) {
+    const previous = root[field];
+    graph.updateNode(root.id, { [field]: value });
+    assert.equal(reorder(root.childIds[0]).reason, "invalid", "Ineligible parent: " + field);
+    graph.updateNode(root.id, { [field]: previous });
+  }
+  assert.equal(view.snapshot().revision, 0);
+  assert.equal(view.snapshot().undo, null);
+  session.close();
+}
+console.log("Flex child reorder: vertical, horizontal and wrapped order and boxes matched Core through undo and redo; no-op and refusals kept history unchanged");
 
 function visual(panels, heading = "OpenPencil layout parity", step = 1) {
   const palette = ["#a5d6ff", "#89e6cb", "#c9bcff", "#ffda9d", "#fbb8cf"];
