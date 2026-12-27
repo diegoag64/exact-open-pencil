@@ -514,6 +514,42 @@ async function withClipboard(source, target, run, validatePage) {
   }
 }
 
+async function existingPageOrder() {
+  const scene = types => {
+    const graph = new SceneGraph();
+    const [page] = graph.getPages();
+    for (const type of types) {
+      const node = graph.createNode(type, page.id, { name: type, width: 40, height: 40 });
+      if (type !== "RECTANGLE") graph.createNode("RECTANGLE", node.id, { name: "Child", width: 10, height: 10 });
+    }
+    return graph;
+  };
+  for (const [existing, pasted, expected] of [
+    [["RECTANGLE", "FRAME"], "RECTANGLE", ["RECTANGLE", "FRAME", "RECTANGLE"]],
+    [["RECTANGLE", "FRAME"], "FRAME", ["RECTANGLE", "FRAME", "FRAME"]],
+    [["RECTANGLE"], "FRAME", ["FRAME", "RECTANGLE"]],
+    [["RECTANGLE", "FRAME"], "SECTION", ["SECTION", "RECTANGLE", "FRAME"]],
+  ]) {
+    const source = scene([pasted]), target = scene(existing);
+    const [page] = target.getPages();
+    await withClipboard(source, target, async ({ copy, paste, view }) => {
+      await paste(await copy(source.getChildren(source.getPages()[0].id)));
+      const layers = target.getChildren(page.id);
+      assert.deepEqual(layers.map(node => node.type), expected, `Paste a ${pasted} onto ${existing}`);
+      const owner = new WorkspaceTransferController({ provider });
+      const doc = figTransferDocument({
+        graph: target, view, state: view.snapshot(), handleStore: owner.getHandleStore(view.snapshot().doc),
+      });
+      if (layers[0].type === "RECTANGLE") doc.validateRemove([layers.at(-1).id]);
+      else if (layers.slice(1).some(node => node.type !== "RECTANGLE")) {
+        assert.throws(() => doc.validateRemove([layers[0].id]), { code: "UNSUPPORTED_FLAVOR" });
+      }
+      owner.dispose();
+    });
+  }
+  console.log("PASS paste keeps existing frames above plain layers");
+}
+
 async function reopen(archive, verify) {
   const reopened = await openArchive((await archive.save()).data);
   try {
@@ -679,6 +715,8 @@ async function unresolvedClipboardVariables() {
   }
   console.log("PASS cyclic and missing aliases diagnose, and deleted collection stays linked, through paste and FIG reopen");
 }
+
+await existingPageOrder();
 
 const errors = [];
 for (const test of [sameDocumentVariables, crossDocumentVariables, unresolvedClipboardVariables]) {

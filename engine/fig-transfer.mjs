@@ -364,17 +364,20 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         if (selected.has(node.componentId) && !selected.has(node.id)) throw unsupported();
       }
     }
-    const remaining = graph.getChildren(page).filter(node => !selected.has(node.id));
-    if (!containers.has(remaining[0]?.type) && remaining.some(framing))
+    const layers = graph.getChildren(page);
+    const remaining = layers.filter(node => !selected.has(node.id));
+    if (containers.has(layers[0]?.type) && !containers.has(remaining[0]?.type) && remaining.some(framing))
       throw unsupported();
     return roots;
   };
-  const preservePageOrder = () => {
+  const preservePageOrder = inserted => {
     const layers = graph.getChildren(page);
-    if (!containers.has(layers[0]?.type)) {
-      const firstContainer = layers.find(framing);
-      if (firstContainer) graph.insertChildAt(firstContainer.id, page, 0);
-    }
+    if (containers.has(layers[0]?.type)) return;
+    const added = new Set(inserted);
+    // Existing frames keep their order, but a pasted section cannot follow a plain first layer.
+    const lead = layers.find(layers.some(node => !added.has(node.id) && framing(node))
+      ? node => added.has(node.id) && node.type === "SECTION" : framing);
+    if (lead) graph.insertChildAt(lead.id, page, 0);
   };
   const transferNodes = () => {
     const nodes = [], queue = [...graph.getChildren(page)].reverse();
@@ -610,7 +613,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
             const node = graph.getNode(id);
             for (const field of fields) setLayerOverride(graph, node, field);
           }
-          preservePageOrder();
+          preservePageOrder(roots);
           validatePage?.();
           return roots;
         });
