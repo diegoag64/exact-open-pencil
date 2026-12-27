@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { BUILTIN_IO_FORMATS, IORegistry, figFormat, svgFormat } from "@open-pencil/core/io";
 import { SceneGraph, setIdSession } from "@open-pencil/scene-graph";
 import { IDENTITY_GRADIENT_TRANSFORM } from "@open-pencil/scene-graph/gradient";
+import { computeImageHash } from "@open-pencil/scene-graph/images";
 import { createSlide, createSlideGrid, createSlideRow, defaultSlideSettings } from "@open-pencil/scene-graph/slides";
+import { easingPreset } from "@open-pencil/scene-graph/variables";
 import { DOMParser } from "@xmldom/xmldom";
 import { getCanvasKit } from "@open-pencil/core/canvaskit";
 import { unzipSync } from "fflate";
@@ -23,6 +25,8 @@ import {
 } from "../../engine/export.mjs";
 import { readPDF } from "./pdf.mjs";
 import { readPPTX } from "./pptx.mjs";
+import { readDotLottie, readLottie } from "./lottie.mjs";
+import { verifyJSX } from "./jsx.mjs";
 
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
@@ -575,6 +579,83 @@ for (const [index, text] of ["Opening & goals", "Closing <summary>"].entries()) 
 }
 await Bun.write("presentation.fig", (await figFormat.writeDocument(workspaceDeck)).data);
 
+const motion = new SceneGraph();
+const motionPage = motion.getPages()[0];
+const motionCard = motion.createNode("FRAME", motionPage.id, { name: "Motion card", x: 24, y: 24,
+  width: 160, height: 96, fills: [paint(0.09, 0.16, 0.3)],
+  timeline: { duration: 1, autoplay: true, loop: false, muted: false } });
+const moving = motion.createNode("RECTANGLE", motionCard.id, { name: "Moving square", x: 16, y: 17,
+  width: 28, height: 28, cornerRadius: 5, fills: [paint(0.2, 0.82, 0.7)], effects: [glass],
+  keyframeTracks: { "motion/translationX": { operation: "SET", keyframes: [0, 64].map((value, time) =>
+    ({ time, value: { type: "FLOAT", value }, easing: easingPreset("LINEAR") })) } } });
+const imageHash = computeImageHash(picture);
+motion.images.set(imageHash, picture);
+const photo = motion.createNode("RECTANGLE", motionCard.id, { name: "Embedded picture", x: 16, y: 56,
+  width: 24, height: 24, fills: [{ ...white, type: "IMAGE", imageHash, imageScaleMode: "FILL" }] });
+const motionNode = { scope: "node", nodeId: motionCard.id };
+const motionSelection = { scope: "selection", nodeIds: [motionCard.id] };
+const motionPageTarget = { scope: "page", pageId: motionPage.id };
+const motionRows = ["lottie", "dotlottie"].map(format => ({ format, scale: 2, quality: 25, suffix: "-motion" }));
+const savedMotion = structuredClone([...motion.getAllNodes()]);
+const lottieCore = await io.exportContent("lottie", { graph: motion, target: motionNode });
+const dotCore = await io.exportContent("dotlottie", { graph: motion, target: motionNode });
+const lottie = await exportAssets(motion, motionNode, [motionRows[0]]);
+const dot = await exportAssets(motion, motionSelection, [motionRows[1]]);
+assert.deepEqual([lottie.fileName, lottie.mimeType], ["Motion card-motion.json", "application/json"]);
+assert.deepEqual([dot.fileName, dot.mimeType], ["Motion card-motion.lottie", "application/zip+dotlottie"]);
+assert.equal(lottie.data, lottieCore.data);
+assert.deepEqual(unzipSync(dot.data), unzipSync(dotCore.data));
+assert.deepEqual(readLottie(lottie.data).picture, Buffer.from(picture));
+assert.deepEqual(readDotLottie(dot.data).picture, Buffer.from(picture));
+assert(lottieCore.warnings.some(warning => warning.nodeId === moving.id && warning.effect === "GLASS"));
+for (const [actual, core] of [[lottie, lottieCore], [dot, dotCore]]) {
+  assert.deepEqual(actual.warnings, core.warnings);
+  assert.deepEqual(actual.warningSummary, [{ fileName: actual.fileName, layers: [moving.name] }]);
+}
+assert.deepEqual([...motion.getAllNodes()], savedMotion, "Lottie exports must not edit the source graph");
+assert.deepEqual(motion.images.get(imageHash), picture);
+
+const motionZip = await exportAssets(motion, motionSelection, [...motionRows, { format: "svg" }]);
+assert.equal(motionZip.fileName, "Motion card.zip");
+const motionFiles = unzipSync(motionZip.data);
+assert.deepEqual(Object.keys(motionFiles), ["Motion card-motion.json", "Motion card-motion.lottie", "Motion card.svg"]);
+assert.equal(new TextDecoder().decode(motionFiles[lottie.fileName]), lottie.data);
+assert.deepEqual(unzipSync(motionFiles[dot.fileName]), unzipSync(dot.data));
+const still = await exportAssets(motion, { scope: "node", nodeId: photo.id }, [motionRows[0]]);
+assert(JSON.parse(still.data).layers.length, "a still layer can also export as Lottie");
+
+const combinedMotion = { scope: "selection", nodeIds: [motionCard.id, moving.id] };
+for (const row of motionRows) {
+  const { format } = row;
+  motion.updateNode(motionCard.id, { exportSettings: [row] });
+  motion.updateNode(motionPage.id, { exportSettings: [row] });
+  const single = projectExportSettings(motion, motionPage.id, motionSelection.nodeIds);
+  assert(single.formats.includes(format) && single.exportable);
+  for (const ids of [[], [motionPage.id], combinedMotion.nodeIds]) {
+    const projection = projectExportSettings(motion, motionPage.id, ids);
+    assert(!projection.formats.includes(format) && !projection.exportable);
+  }
+  for (const [target, message] of [
+    [documentTarget, /one layer at a time/],
+    [motionPageTarget, /one layer at a time/],
+    [combinedMotion, /one layer at a time/],
+    [{ scope: "node", nodeId: motionPage.id }, /Nothing to export/],
+    [{ scope: "selection", nodeIds: [] }, /Nothing to export/],
+    [{ scope: "node", nodeId: "missing" }, /Nothing to export/],
+  ]) await assert.rejects(exportAssets(motion, target, [row]), message);
+}
+motion.updateNode(motionPage.id, { exportSettings: [] });
+motion.updateNode(motionCard.id, { exportSettings: [] });
+await Bun.write("motion.fig", (await figFormat.writeDocument(motion)).data);
+await Bun.write("motion.png", picture);
+const beforeMotionLayout = structuredClone(graph.getNode(stale.id));
+for (const format of ["lottie", "dotlottie"]) {
+  await exportAssets(graph, { scope: "node", nodeId: row.id }, [{ format }]);
+}
+assert.deepEqual(graph.getNode(stale.id), beforeMotionLayout,
+  "Lottie exports must not lay out the open document");
+console.log("PASS Lottie and dotLottie match Core motion, assets and warnings; static layer, mixed ZIP, and target refusals");
+
 if (visualOut) {
   const { chromium } = await import("@playwright/test");
   const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -600,4 +681,8 @@ if (visualOut) {
     await browser.close();
   }
 }
-console.log("13 export checks passed");
+await verifyJSX(io, {
+  negativeControl: args.includes("--jsx-negative-control"),
+  visualOut: args[0] === "--jsx-out" ? args[1] : null,
+});
+console.log("15 export checks passed");

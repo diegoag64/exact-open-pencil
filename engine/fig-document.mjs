@@ -19,7 +19,7 @@ import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/c
 import { detectTextDirection } from "@open-pencil/scene-graph/text/direction";
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
-import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
+import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { connectorSublayers } from "@open-pencil/scene-graph/connectors";
@@ -36,6 +36,7 @@ import { readIcon } from "@open-pencil/scene-graph/icons";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { populateAllFigPages } from "@open-pencil/core/io/formats/fig";
 import { layOutPreparedText } from "@open-pencil/core/layout";
+import { placeSlide } from "@open-pencil/core/present";
 import {
   createLibraryUpdatePreview, findLibraryDefinition, publishLibraryInDocument, readPublishedLibraryRevision,
   readSourceLibraryPublication, serializeLibraryRevision, validateLibraryRevision, writeSourceLibraryPublication,
@@ -58,7 +59,7 @@ import { keepFonts } from "./kept-fonts.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { movableNestedFrame, nestedSizingParent, resizableLayer } from "./session.mjs";
+import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLayer } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
@@ -380,6 +381,34 @@ function supported(page, scene = graph) {
   );
 }
 
+function projectComponentProperties(node) {
+  const instance = node.type === "INSTANCE";
+  const definitions = instance ? componentPropertyDefinitions(graph, node) : node.componentPropertyDefinitions;
+  const supportedDefinitions = definitions.filter(def => def.type === "BOOLEAN" || def.type === "TEXT")
+    .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
+  const properties = { componentPropertyDefinitions: supportedDefinitions };
+  if (instance) {
+    properties.componentPropertyAssignments = Object.fromEntries(supportedDefinitions
+      .filter(({ id }) => Object.hasOwn(node.componentPropertyAssignments, id))
+      .map(({ id }) => [id, node.componentPropertyAssignments[id]]));
+  }
+  return properties;
+}
+
+function projectNestedInstances(node) {
+  const project = (instance, isExposedInstance) => ({
+    id: instance.id, name: instance.name, isExposedInstance, ...projectComponentProperties(instance),
+  });
+  if (node.type === "INSTANCE") {
+    return {
+      isExposedInstance: node.isExposedInstance,
+      exposedInstances: exposedInstances(graph, node).map(instance => project(instance, true)),
+    };
+  }
+  const candidates = exposableInstances(graph, node.id).map(instance => project(instance, instance.isExposedInstance));
+  return { exposableInstances: candidates, exposedInstances: candidates.filter(instance => instance.isExposedInstance) };
+}
+
 const discoveredLibraries = new Map();
 let lastPublication, documentName;
 
@@ -591,11 +620,16 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
     if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
+    if (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL") row.flexLayout = true;
     if (canNudge(n, graph.pageOf(n.id))) row.nudgable = true;
     if (!row.nested && canvasDuplicate(n, graph.pageOf(n.id))) row.duplicable = true;
     if (!row.nested && frameTypes.has(n.type) && n.visible && !n.locked &&
         graph.getNode(n.parentId)?.type === "CANVAS" && getNodeEditCapability(graph, n.id).editable)
       row.layoutMode = n.layoutMode;
+    if (row.nested) {
+      const parent = childOrderParent(graph, n, graph.pageOf(n.id));
+      if (parent) row.childOrderIndex = parent.childIds.indexOf(n.id);
+    }
     projectSizing(row, n);
     if (row.layoutMode != null && row.layoutMode !== "NONE") {
       row.paddingTop = n.paddingTop;
@@ -876,21 +910,16 @@ async function projection(index = chapter, prepared) {
   if (!chapters) {
     state.toolProfile = boardProfile(state.documentKind);
     state.motionTarget = motionTarget(state);
+    const presentation = view.presentationSlides();
+    if (!presentation.reason) state.presentationSlides = { ...presentation, slides: presentation.slides.map(slide =>
+      animatesUnder(graph, slide.id) ? slide : { ...slide, duration: 0 }) };
     const selected = state.selection.map(id => graph.getNode(id));
     const editable = selected.length && selected.every(node => node?.parentId === state.page &&
       !node.locked && !node.internalOnly && getNodeEditCapability(graph, node.id).editable);
     const single = selected.length === 1 ? selected[0] : undefined;
     if (editable && single?.type === "SPEC") state.specTarget = single.id;
     if (single?.type === "COMPONENT" || single?.type === "COMPONENT_SET" || single?.type === "INSTANCE") {
-      const definitions = single.type === "INSTANCE" ? componentPropertyDefinitions(graph, single)
-        : single.componentPropertyDefinitions;
-      state.componentPropertyDefinitions = definitions.filter(def => def.type === "BOOLEAN" || def.type === "TEXT")
-        .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
-      if (single.type === "INSTANCE") {
-        state.componentPropertyAssignments = Object.fromEntries(state.componentPropertyDefinitions
-          .filter(({ id }) => Object.hasOwn(single.componentPropertyAssignments, id))
-          .map(({ id }) => [id, single.componentPropertyAssignments[id]]));
-      }
+      Object.assign(state, projectComponentProperties(single), projectNestedInstances(single));
     }
     state.componentCommands = [
       ...(editable && single?.type !== "COMPONENT" ? ["componentCreate"] : []),
@@ -2118,8 +2147,10 @@ async function applyComponent(request, current, intent) {
   // Wrapping distant layers or swapping to a larger definition must not
   // commit a document that the workspace cannot render or reopen.
   const targets = intent.ids ?? (intent.id ? [intent.id] : selection);
+  // A property can change one nested instance, but its raster contains the whole page child.
+  const owner = intent.kind === "instancePropertySet" && graph.closest(intent.id, node => node.parentId === page);
   const componentId = definition?.id ?? intent.componentId;
-  const ids = [page, ...targets, ...(componentId ? [componentId] : [])];
+  const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : [])];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   const trial = bindDocument(crypto.randomUUID(), preview);
   try {
@@ -2201,47 +2232,79 @@ async function inspectLocalLibrary(data) {
 export const automationSession = () => chapters ? null : session;
 export const canRunAutomation = () => !ticket;
 
-async function scrubMotion(state, { frameId, time, viewport, activePane }) {
-  const target = motionTarget(state);
-  if (!target || frameId !== target.frameId ||
-      activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
-      !Number.isFinite(time)) throw Error("Invalid motion target");
+async function renderMotionSample(state, viewport, takeSample, slideId) {
   const { x, y, width, height, scale } = viewport ?? {};
   if (![x, y, scale].every(Number.isFinite) || scale <= 0 ||
       !Number.isInteger(width) || !Number.isInteger(height) || !fitsRaster(width, height))
     throw Error("Invalid motion viewport");
 
-  const { graph: scene } = extractExportGraph(graph, { scope: "page", pageId: state.page });
+  const { graph: scene } = extractExportGraph(graph,
+    slideId ? { scope: "selection", nodeIds: [slideId] } : { scope: "page", pageId: state.page });
+  if (slideId) prepareSelectionRenderGraph(graph, scene, state.page, [slideId]);
   return withHeadlessExport(async (renderer, ck) => {
     const ids = scene.getNode(state.page).childIds;
     await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
     renderer.syncFontGeneration();
     const sample = withTextMeasurer((node, maxWidth) => renderer.measureTextNode(node, maxWidth),
       () => withTextBaselineMeasurer(node => renderer.measureTextBaseline(node),
-        () => view.sampleMotion(frameId, time)));
+        takeSample));
     if (sample.reason) throw Error(sample.reason);
     const pageColor = toExtendedSRGB(getPageColor(scene.getNode(state.page)), scene.documentColorSpace);
+    const bounds = slideId ? getAxisAlignedWorldBounds(scene.getNode(slideId), scene) : null;
     const data = renderToBytes(ck, renderer, {
       graph: scene, pageId: state.page, width, height,
       overlays: { motion: new Map(sample.layers.map(({ id, ...layer }) => [id, layer])) },
       setup(canvas) {
-        canvas.clear(ck.Color4f(pageColor.r, pageColor.g, pageColor.b, 1));
-        canvas.scale(scale, scale);
-        canvas.translate(-x, -y);
+        if (bounds) {
+          const place = placeSlide(bounds.width, bounds.height, width, height);
+          canvas.clear(ck.BLACK);
+          canvas.translate(place.x, place.y);
+          canvas.scale(place.scale, place.scale);
+          canvas.translate(-bounds.x, -bounds.y);
+          canvas.clipRect(ck.XYWHRect(bounds.x, bounds.y, bounds.width, bounds.height), ck.ClipOp.Intersect, true);
+        } else {
+          canvas.clear(ck.Color4f(pageColor.r, pageColor.g, pageColor.b, 1));
+          canvas.scale(scale, scale);
+          canvas.translate(-x, -y);
+        }
       },
     }, { format: "PNG", quality: 100, trimTransparent: false });
     if (!data) throw Error("Cannot render motion");
-    return { frameId, time: sample.time, revision: sample.revision, visit: state.visit, data };
+    return { sample, data };
   });
 }
 
+async function scrubMotion(state, { frameId, time, viewport, activePane }) {
+  const target = motionTarget(state);
+  if (!target || frameId !== target.frameId ||
+      activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
+      !Number.isFinite(time)) throw Error("Invalid motion target");
+  const { sample, data } = await renderMotionSample(state, viewport, () => view.sampleMotion(frameId, time));
+  return { frameId, time: sample.time, revision: sample.revision, visit: state.visit, data };
+}
+
+async function samplePresentation(state, { slideIndex, time, viewport, activePane }) {
+  if (activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
+      !Number.isInteger(slideIndex) || !Number.isFinite(time)) throw Error("Invalid presentation target");
+  const { slides, reason } = view.presentationSlides();
+  if (reason) throw Error(reason);
+  const slide = slides[Math.min(Math.max(slideIndex, 0), slides.length - 1)];
+  if (!slide) throw Error("no-slides");
+  const { sample, data } = await renderMotionSample(state, viewport,
+    () => view.samplePresentation(slideIndex, time), slide.id);
+  return { slideIndex: sample.slideIndex, slideNumber: sample.slideNumber, slideCount: sample.slideCount,
+    slideId: sample.frameId, time: sample.time, revision: sample.revision, visit: state.visit, data };
+}
+
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
-  if (message.op === "scrubMotion") {
-    if (!view || chapters) throw Error("No motion view");
+  if (message.op === "scrubMotion" || message.op === "samplePresentation") {
+    const presenting = message.op === "samplePresentation";
+    if (!view || chapters) throw Error(presenting ? "No presentation view" : "No motion view");
     const current = view.snapshot();
+    if (current.reason) throw Error(current.reason);
     if (message.revision !== current.revision) throw Error("Revision changed");
     if (message.visit !== current.visit) throw Error("Page changed");
-    return scrubMotion(current, message);
+    return presenting ? samplePresentation(current, message) : scrubMotion(current, message);
   }
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
@@ -2497,7 +2560,9 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     intent = { kind: "batch", items, ...(nudge && { gesture }) };
   }
   const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
-  const layoutRoot = !layoutTarget ? null : layoutTarget.parentId === current.page ? layoutTarget
+  const layoutRoot = !layoutTarget ? null : intent.kind === "layout" && intent.field === "childOrder"
+    ? childOrderParent(graph, layoutTarget, current.page)
+    : layoutTarget.parentId === current.page ? layoutTarget
     : ["widthSizing", "heightSizing"].includes(intent.field) && nestedSizingParent(graph, layoutTarget, current.page);
   if (layoutRoot) {
     const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [layoutRoot.id] });
