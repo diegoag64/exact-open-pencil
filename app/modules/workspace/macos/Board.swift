@@ -847,7 +847,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let tab, page: String
     let index, visit, revision: Int
     let pane: Pane
-    let snapToPixels: Bool
+    let snapGrid: CGFloat?
     let parent: (id: String, transform: CGAffineTransform)?
     var connectorStart: [String: Any]?
     var point: CGPoint?
@@ -858,7 +858,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       func local(_ point: CGPoint) -> CGPoint {
         let world = pane.unproject(point)
         let local = parent.map { world.applying($0.transform.inverted()) } ?? world
-        return snapToPixels ? CGPoint(x: floor(local.x + 0.5), y: floor(local.y + 0.5)) : local
+        guard let snapGrid else { return local }
+        return CGPoint(x: floor(local.x / snapGrid + 0.5) * snapGrid,
+                       y: floor(local.y / snapGrid + 0.5) * snapGrid)
       }
       let origin = local(start), end = local(point)
       let x = origin.x, y = origin.y
@@ -7060,9 +7062,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       start = p
       let parent = shape == .rectangle ? DrawFrame.target(in: state.drawFrames ?? [], at: pane.unproject(p)) : nil
+      let snapGrid = state.boardMode
+        ? (shape == .shapeWithText ? state.toolProfile?.snapGrid : nil)
+        : 1
       shapeDraft = ShapeDraft(shape: shape, tab: active, page: state.page, index: index,
                               visit: state.visit, revision: state.revision, pane: pane,
-                              snapToPixels: snapToPixels && !state.boardMode, parent: parent,
+                              snapGrid: snapToPixels ? snapGrid : nil, parent: parent,
                               connectorStart: shape == .connector ? connectorEndpoint(p, pane: pane, index: index, state: state) : nil)
       return
     }

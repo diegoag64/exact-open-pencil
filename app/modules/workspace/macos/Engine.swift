@@ -692,6 +692,7 @@ struct Snapshot: Decodable {
   struct ToolProfile: Decodable {
     let tools: [String]?
     let toolKeys: [String: String]
+    let snapGrid: CGFloat?
 
     func allows(_ tool: String) -> Bool { tools?.contains(tool) ?? true }
   }
