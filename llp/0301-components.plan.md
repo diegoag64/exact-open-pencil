@@ -61,4 +61,8 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 17 evidence](../evidence/0301.md#step-17-author-text-definition-properties-in-the-workspace) verifies the Step 9 text property inspector in Chromium and WebKit: link a text layer, edit its definition default and an instance override, and preserve both through undo, redo and FIG reopen.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next: wire and verify Step 10 nested instance exposure in the workspace, including editing an exposed instance property without changing its definition. Step 11 property controls, Step 13 variant controls and Step 14 slot controls remain unwired, and native workspace parity remains unverified.
+[Step 18 evidence](../evidence/0301.md#step-18-expose-nested-instances-in-the-workspace) verifies the Step 10 workspace controls in Chromium and WebKit: expose a nested instance on its definition, then override its text and Boolean properties on one outer instance without changing the definitions or siblings, through undo, redo and FIG reopen.
+
+[Step 19 evidence](../evidence/0301.md#step-19-rename-and-delete-component-properties-in-the-workspace) verifies the Step 11 inspector controls for definition rows in Chromium and WebKit: renaming keeps property identity, bindings and assignments; deleting clears them in one undo step. Instance swap definitions offer rename and delete, but no value editor.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: wire and verify the Step 13 variant controls in the workspace. Step 14 slot controls remain unwired, exposed instances list no variant or instance swap properties, and native workspace parity remains unverified.

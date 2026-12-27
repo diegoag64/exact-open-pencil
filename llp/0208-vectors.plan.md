@@ -43,7 +43,13 @@
 
 17. Enable Union, Subtract, Intersect and Exclude on sibling layers inside an unlocked plain frame. Core wraps the operands in frame coordinates and preserves stacking order, with one undo step. Operands in different parents are refused. See Proof for the check results.
 
-    Next: verify image vectorization and closing an existing path in the hosts, then run Windows and Linux. `0208/vectors` remains `unmeasured`.
+18. Done on Chromium, WebKit, and macOS: close an existing open path in place. Enter path editing with Enter or a double-click, arm Pen, click either endpoint, and press and release near the opposite endpoint. See Proof for the engine comparison, negative control, and host checks.
+
+19. Done on Chromium, WebKit, and macOS with a registered provider: right-click an eligible image and choose **Convert to vector**. The host sends prepared PNG bytes to the provider and applies the returned SVG as editable vectors in one undo step. Providers, credentials, and network requests stay outside the engine. See Proof for negative controls, host witnesses, and captures.
+
+20. Done on Linux browsers: Chromium and WebKit pass vector authoring and FIG/SVG exchange. Host replay runs the native macOS witness only on macOS. Linux GTK still has no workspace provider (LLP 0500); the browser results do not qualify native Linux.
+
+    Next: run the Windows vector host witnesses and qualify native Linux and Windows when the workspace providers are available. `0208/vectors` remains `unmeasured`.
 
 ## Proof
 
@@ -64,3 +70,7 @@
 - [Step 15 macOS SVG export](../evidence/0208.md#step-15-macos-svg-export): failing-before, passing-after, negative control and native capture.
 - [Step 16 host FIG and SVG replay](../evidence/0208.md#step-16-host-fig-and-svg-replay): host-written artifacts, SVG drift, negative control and visual proof.
 - [Step 17 frame sibling Boolean operations](../evidence/0208.md#step-17-frame-sibling-boolean-operations): local placement, stacking, history, mixed-parent refusal and host checks.
+- [Step 18 close an existing open path](../evidence/0208.md#step-18-close-an-existing-open-path): reference comparison, negative control, and web and macOS gesture checks.
+- [Step 19 image vectorization](../evidence/0208.md#step-19-image-vectorization-engine-and-document-transport): workspace intent, negative control, replay, and Chromium worker check.
+- [Step 19 workspace action](../evidence/0208.md#step-19-image-vectorization-workspace-action): Chromium, WebKit, and macOS witnesses, including nested Layers and transformed canvas hits.
+- [Step 20 Linux verification](../evidence/0208.md#step-20-linux-verification): browser authoring, FIG/SVG replay, negative controls, and the native desktop limitation.

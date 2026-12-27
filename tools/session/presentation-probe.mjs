@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createPresentationSession, presentationSlides } from "../../engine/presentation.mjs";
+import * as presentation from "../../engine/presentation.mjs";
+
+const { createPresentationSession, presentationSlides } = presentation;
 
 const negative = process.argv[2];
 const nodes = {
@@ -30,7 +32,7 @@ const deckNodes = {
   left: { id: "left", type: "SLIDE", x: 10, y: 200 },
   earlier: { id: "earlier", type: "SLIDE", x: 0, y: 0, visible: false },
 };
-const deck = { getNode: id => deckNodes[id] };
+const deck = { documentKind: "slides", getNode: id => deckNodes[id] };
 const deckBefore = JSON.stringify(deckNodes);
 let projectDeck = presentationSlides;
 if (negative === "--negative-control=deck-order") {
@@ -53,6 +55,35 @@ assert.deepEqual(presentationSlides({ getNode: id => id === "grid" ? { ...deckNo
   "page"), [], "an empty deck does not fall back to loose frames");
 assert.equal(JSON.stringify(deckNodes), deckBefore, "presenting a deck does not mutate its graph");
 console.log("PASS deck order, skipped slides, empty deck and graph non-mutation");
+let { deckSlideEditorRows, deckSlideTarget } = presentation;
+assert.equal(typeof deckSlideEditorRows, "function", "DECK inspector needs an editor projection including skipped slides");
+if (negative === "--negative-control=skip-target") {
+  const source = await readFile(new URL("../../engine/presentation.mjs", import.meta.url), "utf8");
+  const broken = source.replace('if (graph.documentKind !== "slides") return null;',
+    'if (graph.documentKind !== "slides") return graph.getNode(id);');
+  assert.notEqual(broken, source);
+  ({ deckSlideTarget } = await import("data:text/javascript," + encodeURIComponent(broken)));
+}
+assert.deepEqual(deckSlideEditorRows(deck, "page").map(({ id, skipped }) => [id, skipped]),
+  [["right", false], ["skipped", true], ["left", false], ["earlier", false]]);
+assert.deepEqual(deckSlideEditorRows(deck, "missing"), []);
+assert.deepEqual(deckSlideEditorRows({ ...deck, documentKind: "design" }, "page"), []);
+const targetNodes = {
+  ...deckNodes,
+  right: { ...deckNodes.right, parentId: "rowTwo" },
+  rowTwo: { ...deckNodes.rowTwo, parentId: "grid" },
+  grid: { ...deckNodes.grid, parentId: "page" },
+  ignored: { ...deckNodes.ignored, parentId: "ignoredRow" },
+  ignoredRow: { ...deckNodes.ignoredRow, parentId: "otherGrid" },
+  otherGrid: { ...deckNodes.otherGrid, parentId: "page" },
+};
+const targetDeck = { ...deck, getNode: id => targetNodes[id] };
+assert.equal(deckSlideTarget(targetDeck, "page", "right"), targetNodes.right);
+assert.equal(deckSlideTarget(targetDeck, "page", "ignored"), null);
+assert.equal(deckSlideTarget(targetDeck, "missing", "right"), null);
+assert.equal(deckSlideTarget({ ...targetDeck, documentKind: "design" }, "page", "right"), null,
+  "a non-DECK slide cannot be a skip edit target");
+console.log("PASS DECK editor order includes skipped slides and skip targets are limited to the active deck");
 const expected = [
   { id: "intro", name: "Intro", index: 0, slideNumber: 1, duration: 2, autoplay: false, loop: false },
   { id: "last", name: "Last", index: 1, slideNumber: 2, duration: 4, autoplay: true, loop: true },
@@ -109,6 +140,32 @@ assert(!Object.hasOwn(notedPlayer.next().slide, "notes"));
 assert.equal(notedPlayer.close().slide, null);
 assert.deepEqual(notedDeckNodes, notedDeckBefore);
 console.log("PASS DECK and top-level speaker notes, omitted empty or invalid values and cloned session records");
+
+let notesTarget = presentation.slideNotesTarget;
+if (negative === "--negative-control=notes-target") {
+  const source = await readFile(new URL("../../engine/presentation.mjs", import.meta.url), "utf8");
+  const broken = source.replace('if (node?.type !== "SLIDE") return null;', "if (!node) return null;");
+  assert.notEqual(broken, source, "notes target negative control must remove the node type guard");
+  ({ slideNotesTarget: notesTarget } = await import("data:text/javascript," + encodeURIComponent(broken)));
+}
+const editableNodes = {
+  page: { id: "page", type: "CANVAS" },
+  grid: { id: "grid", type: "SLIDE_GRID", parentId: "page" },
+  row: { id: "row", type: "SLIDE_ROW", parentId: "grid" },
+  nested: { id: "nested", type: "SLIDE", parentId: "row" },
+  top: { id: "top", type: "SLIDE", parentId: "page" },
+  frame: { id: "frame", type: "FRAME", parentId: "page" },
+  invalid: { id: "invalid", type: "SLIDE", parentId: "frame" },
+};
+const editableGraph = { getNode: id => editableNodes[id] };
+assert.equal(typeof notesTarget, "function", "speaker notes edits must validate slide ancestry");
+assert.equal(notesTarget(editableGraph, "page", "nested"), editableNodes.nested);
+assert.equal(notesTarget(editableGraph, "page", "top"), editableNodes.top);
+assert.equal(notesTarget(editableGraph, "page", "frame"), null, "a non-slide cannot be a speaker notes edit target");
+assert.equal(notesTarget(editableGraph, "page", "invalid"), null);
+assert.equal(notesTarget(editableGraph, "other", "nested"), null);
+assert.equal(notesTarget(editableGraph, "page", "missing"), null);
+console.log("PASS speaker notes edit targets: nested DECK and top-level slides only on the active page");
 
 let create = createPresentationSession;
 if (negative === "--negative-control=clamp") {

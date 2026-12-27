@@ -53,3 +53,112 @@ test('R draws the mode-specific node from a host drag', async () => {
     await page.keyboard.press('Escape')
   }
 })
+
+test('a connected shape moves, deletes and comes back with its connector', async () => {
+  const { page, canvas } = editor
+  const origin = 100
+  await canvas.clearCanvas()
+  await board.open()
+  await canvas.setView({ zoom: 1, panX: origin, panY: origin })
+  await canvas.click(20, 20)
+  const drag = (x1: number, y1: number, x2: number, y2: number) =>
+    canvas.drag(origin + x1, origin + y1, origin + x2, origin + y2)
+  const drawn = () =>
+    page.evaluate(() => {
+      const store = window.openPencil?.getStore?.()
+      if (!store) throw new Error('Missing reference editor')
+      const [id] = store.state.selectedIds
+      const node = store.graph.getNode(id)
+      if (store.state.selectedIds.size !== 1 || !node) throw new Error('Expected one drawn node')
+      return { id, type: node.type, center: [node.x + node.width / 2, node.y + node.height / 2] }
+    })
+
+  // A new shape or sticky opens its text for typing; Escape ends that and keeps it selected.
+  await page.keyboard.press('r')
+  await drag(90, 75, 230, 150)
+  await page.keyboard.press('Escape')
+  const a = await drawn()
+  await page.keyboard.press('s')
+  await canvas.click(origin + 370, origin + 210)
+  await page.keyboard.press('Escape')
+  const b = await drawn()
+  await page.keyboard.press('x')
+  await drag(a.center[0], a.center[1], b.center[0], b.center[1])
+  // The connector tool stays armed with nothing selected; V goes back to moving.
+  await page.keyboard.press('v')
+  const connector = await page.evaluate(() => {
+    const store = window.openPencil?.getStore?.()
+    if (!store) throw new Error('Missing reference editor')
+    const connectors = store.graph
+      .getChildren(store.state.currentPageId)
+      .filter((node) => node.type === 'CONNECTOR')
+    if (connectors.length !== 1) throw new Error('Expected one connector')
+    return { id: connectors[0].id }
+  })
+
+  const record = async (phase: string) => {
+    await waitForSettledScene(page)
+    const entry = await page.evaluate(
+      ({ phase, a, b, connector }) => {
+        const store = window.openPencil?.getStore?.()
+        if (!store) throw new Error('Missing reference editor')
+        const box = (id: string) => {
+          const node = store.graph.getNode(id)
+          return node ? [node.x, node.y, node.width, node.height] : null
+        }
+        const route = () => {
+          const node = store.graph.getNode(connector)
+          if (!node) return null
+          const line = store.graph.getChildren(node.id).find((child) => child.type === 'VECTOR')
+          const network = line?.vectorNetwork
+          if (!line || !network) throw new Error('Missing connector line')
+          if (node.parentId !== store.state.currentPageId || line.rotation || line.flipX) {
+            throw new Error('Expected an untransformed connector on the page')
+          }
+          const point = (x: number, y: number) => `${node.x + line.x + x} ${node.y + line.y + y}`
+          const path = network.segments
+            .map(({ start, end, tangentStart, tangentEnd }) => {
+              const from = network.vertices[start]
+              const to = network.vertices[end]
+              return (
+                `M${point(from.x, from.y)}C${point(from.x + tangentStart.x, from.y + tangentStart.y)} ` +
+                `${point(to.x + tangentEnd.x, to.y + tangentEnd.y)} ${point(to.x, to.y)}`
+              )
+            })
+            .join('')
+          const end = (endpoint: typeof node.connectorStart) =>
+            endpoint && {
+              node: endpoint.nodeId === a ? 'a' : endpoint.nodeId === b ? 'b' : endpoint.nodeId,
+              magnet: endpoint.magnet,
+              position: [endpoint.position.x, endpoint.position.y]
+            }
+          return {
+            box: box(connector),
+            start: end(node.connectorStart),
+            end: end(node.connectorEnd),
+            path
+          }
+        }
+        return { phase, a: box(a), b: box(b), connector: route() }
+      },
+      { phase, a: a.id, b: b.id, connector: connector.id }
+    )
+    console.log(`0302 C ${JSON.stringify(entry)}`)
+    const output = process.env.BOARD_MODE_VISUAL_OUT
+    if (output) await page.screenshot({ path: join(output, `0302-openpencil-${phase}.png`) })
+    return entry
+  }
+
+  const connected = await record('connected')
+  await drag(a.center[0], a.center[1], a.center[0] + 15, a.center[1] + 42)
+  const moved = await record('moved')
+  expect(moved.a).not.toEqual(connected.a)
+  expect(moved.connector?.path).not.toBe(connected.connector?.path)
+  await page.keyboard.press('Delete')
+  const deleted = await record('deleted')
+  expect(deleted.a).toBeNull()
+  expect(deleted.connector).toBeNull()
+  await page.keyboard.press('ControlOrMeta+z')
+  const restored = await record('restored')
+  expect({ ...restored, phase: 'moved' }).toEqual(moved)
+})

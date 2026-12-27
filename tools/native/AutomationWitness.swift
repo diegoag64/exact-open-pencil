@@ -234,8 +234,62 @@ extension Board {
                "Closed Tab A answered or Tab B changed")
     try unchangedOther()
 
+    let file = URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!).appendingPathComponent("draft.fig")
+    func openFile() async throws -> (String, [String: String]) {
+      let tabs = order
+      open(file)
+      try await wait({ !busy && !tabs.contains(active) && paths[active] != nil && state?.revision == 0 },
+                     "open FIG: " + notice.stringValue, attempts: 750)
+      try expect(state?.rows.map(\.name) == ["Draft witness"], "Opened FIG has the wrong layers")
+      return (active, try await discover(active))
+    }
+    func grantEdit(_ tab: String, _ doc: [String: String]) async throws -> String {
+      async let grant = consent(tab, doc)
+      try await checkPrompt(doc)
+      answer("edit")
+      return try credential(await grant, access: "edit")
+    }
+    let (c, docC) = try await openFile()
+    let stale = try await grantEdit(c, docC)
+    _ = try result(await call(c, stale, "create", rectangle), "create before close")
+    try await wait({ !busy && state?.revision == 1 && !awaitingAutomation(c) }, "refresh before close")
+    closeTab(prompt: { _ in })
+    try expect(pendingClose?.id == c, "Edited FIG did not request close confirmation")
+    resolveClose("discard")
+    try await wait({ !busy && active == b && !order.contains(c) }, "close FIG: " + notice.stringValue, attempts: 750)
+    let (d, docD) = try await openFile()
+    try expect(docD["docId"] != docC["docId"] && docD["incarnation"] != docC["incarnation"],
+               "Reopen reused the closed document identity")
+    guard let reopened = state else { throw Failure("Missing reopened projection") }
+    func unchanged() throws {
+      try expect(state?.revision == 0 && state?.nodes == reopened.nodes && state?.dirty == reopened.dirty &&
+                 state?.undo == reopened.undo, "A refused request changed the reopened document")
+    }
+    try expect(code(try await call(c, stale, "inspect")) == "transport_error", "Closed tab answered")
+    for target in [docC, docC.merging(["tabId": d]) { _, tab in tab }] {
+      try expect(await consent(d, target).code == "wrong_session" && automationPrompt.isEmpty,
+                 "Old target was accepted after reopen")
+    }
+    try expect(code(try await call(d, stale, "create", rectangle)) == "invalid_credential",
+               "Stale credential was not refused before a fresh grant")
+    try unchanged()
+    let fresh = try await grantEdit(d, docD)
+    let unedited = try result(await call(d, fresh, "inspect"), "inspect reopened")
+    try expect(code(try await call(d, stale, "create", rectangle)) == "invalid_credential",
+               "stale credential edited the reopened document")
+    let after = try result(await call(d, fresh, "inspect"), "inspect reopened")
+    try expect(unedited["revision"] as? Int == 0 && NSDictionary(dictionary: after).isEqual(to: unedited),
+               "A refused request changed the reopened document")
+    try unchanged()
+    let accepted = try result(await call(d, fresh, "create", rectangle), "create after reopen")
+    try await wait({ !busy && state?.revision == 1 && !awaitingAutomation(d) }, "refresh reopened tab")
+    try expect(accepted["revision"] as? Int == 1 &&
+               state?.rows.contains { $0.name == rectangle["name"] as? String } == true,
+               "Fresh grant did not edit the reopened document")
+    print("Step 12 reopen passed: old target wrong_session; stale credential invalid_credential; fresh grant revision 1")
+
     // Leave the actual Contract consent dialog open for the host snapshot.
-    Task { _ = try? await consent(b, docB) }
-    try await checkPrompt(docB)
+    Task { _ = try? await consent(d, docD) }
+    try await checkPrompt(docD)
   }
 }

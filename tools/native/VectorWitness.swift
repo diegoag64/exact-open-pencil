@@ -19,6 +19,8 @@ extension Board {
           open(folder.appendingPathComponent("vector-inspector.fig"))
         } else if trial == "vector-host-replay" {
           open(folder.appendingPathComponent("input.fig"))
+        } else if trial == "vectorize-image" {
+          open(folder.appendingPathComponent("vectorize.fig"))
         } else {
           newDesign()
         }
@@ -51,24 +53,26 @@ extension Board {
             charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
         }
         @MainActor func pointer(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat,
-                                _ modifiers: NSEvent.ModifierFlags = []) {
+                                _ modifiers: NSEvent.ModifierFlags = [], clicks: Int = 1) {
           let point = singlePane.project(CGRect(x: x, y: y, width: 0, height: 0)).origin
           let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: modifiers,
             timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
-            clickCount: 1, pressure: 1)!
+            clickCount: clicks, pressure: 1)!
           switch type {
           case .leftMouseDown: mouseDown(with: event)
           case .leftMouseDragged: mouseDragged(with: event)
+          case .rightMouseDown: rightMouseDown(with: event)
           case .mouseMoved: mouseMoved(with: event)
           default: mouseUp(with: event)
           }
         }
-        @MainActor func snapshot(_ view: NSView) throws -> Data {
+        @MainActor func snapshot(_ view: NSView, in area: CGRect? = nil) throws -> Data {
           view.layoutSubtreeIfNeeded()
-          guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+          let rect = area ?? view.bounds
+          guard let bitmap = view.bitmapImageRepForCachingDisplay(in: rect) else {
             throw Failure("Missing bitmap capture")
           }
-          view.cacheDisplay(in: view.bounds, to: bitmap)
+          view.cacheDisplay(in: rect, to: bitmap)
           guard let png = bitmap.representation(using: .png, properties: [:]) else {
             throw Failure("Missing PNG representation")
           }
@@ -76,6 +80,147 @@ extension Board {
         }
 
         guard let before = state else { throw Failure("Missing initial vector state") }
+
+        if trial == "vectorize-image" {
+          let svg = """
+          <svg viewBox="0 0 96 72"><path fill="#275adb" d="M4 4H92V68H4Z"/><path fill="#ffd143" d="M12 24H28V40H12Z"/></svg>
+          """
+          guard let photo = before.rows.first(where: { $0.name == "Raster artwork" }) else {
+            throw Failure("Missing raster artwork")
+          }
+          var menu: NSMenu?
+          var target = photo
+          presentVectorizeMenu = { captured, _, _ in menu = captured }
+          defer { presentVectorizeMenu = { NSMenu.popUpContextMenu($0, with: $1, for: $2) } }
+          @MainActor func rightClick() async throws {
+            menu = nil
+            pointer(.rightMouseDown, target.worldBox.midX, target.worldBox.midY)
+            try await settleVector()
+          }
+          @MainActor func convert() async throws {
+            try await rightClick()
+            guard let item = menu?.item(withTitle: "Convert to vector"), let action = item.action,
+                  NSApp.sendAction(action, to: item.target, from: item) else {
+              throw Failure("Missing native Convert to vector menu action")
+            }
+          }
+          @MainActor func awaitConversion() async throws {
+            for _ in 0..<200 {
+              if vectorizing.isEmpty && !busy { return }
+              try await Task.sleep(for: .milliseconds(10))
+            }
+            throw Failure("Conversion did not finish")
+          }
+          try await rightClick()
+          guard menu == nil, state?.selection == [photo.id], state?.canVectorizeImage == true else {
+            throw Failure("Unavailable provider offered conversion or raster was not selected")
+          }
+          @MainActor func artworkPixels() throws -> Data {
+            let center = singlePane.project(photo.worldBox)
+            return try snapshot(self, in: CGRect(x: floor(center.midX) - 8, y: floor(center.midY) - 8,
+                                                 width: 16, height: 16))
+          }
+          let original = try artworkPixels()
+          var mode = "failure"
+          var calls = 0
+          var release: CheckedContinuation<String, Never>?
+          vectorizeProvider = { { png in
+            calls += 1
+            guard png.starts(with: [137, 80, 78, 71]) else { throw Failure("Missing native PNG") }
+            switch mode {
+            case "failure": throw Failure("Fixture vectorization failed")
+            case "invalid": return "not SVG"
+            case "wait": return await withCheckedContinuation { release = $0 }
+            default: return svg
+            }
+          } }
+          defer { vectorizeProvider = { nil } }
+          try await convert()
+          try await awaitConversion()
+          guard notice.stringValue == "Fixture vectorization failed", state?.revision == before.revision,
+                state?.undo == nil, state?.selection == [photo.id] else {
+            throw Failure("Provider failure changed native state")
+          }
+          mode = "invalid"
+          try await convert()
+          try await awaitConversion()
+          guard notice.stringValue.contains("vector-refused"), state?.revision == before.revision,
+                state?.undo == nil, state?.selection == [photo.id], try artworkPixels() == original else {
+            throw Failure("Invalid SVG changed native state")
+          }
+          mode = "wait"
+          try await convert()
+          for _ in 0..<200 {
+            if release != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+          }
+          guard let release else { throw Failure("Provider did not suspend") }
+          try await rightClick()
+          guard menu == nil, calls == 3 else { throw Failure("Pending conversion was offered again") }
+          changePage(next: true)
+          try await settleVector()
+          guard state?.page != before.page else { throw Failure("Pending provider blocked navigation") }
+          changePage(next: false)
+          try await settleVector()
+          try await rightClick()
+          guard menu == nil, state?.selection == [photo.id], state?.visit != before.visit else {
+            throw Failure("Returning to raster did not establish a new page visit")
+          }
+          release.resume(returning: svg)
+          try await awaitConversion()
+          guard state?.rows.first?.id == photo.id, state?.revision == before.revision, state?.undo == nil else {
+            throw Failure("Stale native conversion replaced artwork")
+          }
+          mode = "success"
+          try await convert()
+          try await awaitConversion()
+          guard let result = state, let frame = result.selected, frame.frame == true, frame.id != photo.id,
+                let children = frame.parts ?? frame.contents, children.count == 2,
+                result.revision == before.revision + 1, !result.canVectorizeImage else {
+            throw Failure("Missing selected native vector frame")
+          }
+          let replacement = try artworkPixels()
+          guard replacement != original else { throw Failure("Conversion did not change pixels") }
+          try snapshot(self).write(to: folder.appendingPathComponent("native-image-vectorized.png"))
+          apply(["kind": "select", "ids": [children[0].id]])
+          try await settleVector()
+          guard !(state?.vectorVertices?.isEmpty ?? true) else { throw Failure("Vector child is not editable") }
+          history("undo")
+          try await settleVector()
+          guard state?.selection == [photo.id], state?.canVectorizeImage == true, state?.undo == nil else {
+            throw Failure("Native undo did not restore raster selection and history")
+          }
+          guard try artworkPixels() == original else { throw Failure("Native undo did not restore raster pixels") }
+          history("redo")
+          try await settleVector()
+          guard state?.selection == [frame.id] else { throw Failure("Native redo did not restore frame selection") }
+          guard try artworkPixels() == replacement else { throw Failure("Native redo did not restore vector pixels") }
+          print("Passed background canvas image vectorization, refusals and history")
+
+          changePage(next: true)
+          try await settleVector()
+          changePage(next: true)
+          try await settleVector()
+          guard let parent = state?.rows.last, parent.name == "Plain frame",
+                let nestedPhoto = parent.contents?.first, nestedPhoto.name == "Raster artwork" else {
+            throw Failure("Missing raster in non-leading frame")
+          }
+          target = nestedPhoto
+          try await convert()
+          try await awaitConversion()
+          guard let nested = state, let parent = nested.rows.last,
+                let rows = parent.contents, rows.contains(where: { $0.name == "Existing sibling" }),
+                let converted = rows.first, let path = converted.contents?.last,
+                path.name == "path 2", path.axes != nil else {
+            throw Failure("Nested conversion lost sibling rows or path placement")
+          }
+          let center = CGPoint(x: path.worldBox.midX, y: path.worldBox.midY)
+          guard nested.layerHit(in: 0, at: center, scale: singlePane.scale, deep: true)?.id == path.id else {
+            throw Failure("Transformed nested path did not hit")
+          }
+          print("Passed background nested vectorization sibling and transformed path hits")
+          return
+        }
 
         if trial == "vector-frame-boolean" {
           @MainActor func create(_ name: String, _ x: Int, _ y: Int, _ w: Int, _ h: Int,
@@ -369,6 +514,7 @@ extension Board {
               dx > 0, dy > 0 else {
           throw Failure("Open pen commit failed")
         }
+        guard let openPathID = state?.openVectorPath?.id else { throw Failure("Missing open path") }
 
         // 4. Closed pen path by clicking within 8 screen px of first anchor.
         key(35, "p")
@@ -428,6 +574,84 @@ extension Board {
         history("redo")
         try await settleVector()
         guard state?.rows.count == 3 else { throw Failure("Pencil redo failed") }
+
+        apply(["kind": "select", "ids": [openPathID]])
+        try await settleVector()
+        guard let current = state, let network = current.openVectorPath,
+              let from = network.endpoints.first, let to = network.endpoints.last else {
+          throw Failure("Missing selected open path endpoints")
+        }
+        let count = intents.count
+        let area = singlePane.project(CGRect(x: 70, y: 70, width: 175, height: 90)).integral
+        let open = try snapshot(self, in: area)
+        key(35, "p")
+        pointer(.leftMouseDown, 80, 145)
+        pointer(.leftMouseUp, 80, 145)
+        pointer(.leftMouseDown, from.x, from.y)
+        pointer(.leftMouseUp, from.x, from.y)
+        pointer(.leftMouseDown, from.x, from.y, clicks: 2)
+        pointer(.leftMouseUp, from.x, from.y, clicks: 2)
+        guard penDraft?.points.count == 3, pathEdit == nil, intents.count == count else {
+          throw Failure("Double-click replaced an ordinary Pen draft")
+        }
+        key(53, "\u{1b}")
+        guard try snapshot(self, in: area) == open else { throw Failure("Escape left an ordinary Pen draft") }
+
+        key(36, "\r")
+        key(35, "p")
+        pointer(.leftMouseDown, from.x, from.y)
+        pointer(.leftMouseUp, from.x, from.y)
+        pointer(.mouseMoved, 225, 155)
+        guard try snapshot(self, in: area) != open, intents.count == count else { throw Failure("Missing local resume preview") }
+        key(53, "\u{1b}")
+        guard try snapshot(self, in: area) == open else { throw Failure("Escape left a resumed preview") }
+
+        key(36, "\r")
+        key(35, "p")
+        pointer(.leftMouseDown, from.x, from.y)
+        pointer(.leftMouseUp, from.x, from.y)
+        guard penDraft?.path?.id == openPathID else { throw Failure("Path did not resume before selection change") }
+        apply(["kind": "select", "ids": [String]()])
+        try await settleVector()
+        guard penDraft == nil, pathEdit == nil, state?.revision == current.revision,
+              intents.count == count else { throw Failure("Selection change did not discard the local draft") }
+        apply(["kind": "select", "ids": [openPathID]])
+        try await settleVector()
+
+        pointer(.leftMouseDown, from.x, from.y, clicks: 2)
+        pointer(.leftMouseUp, from.x, from.y, clicks: 2)
+        key(35, "p")
+        pointer(.leftMouseDown, from.x, from.y)
+        pointer(.leftMouseUp, from.x, from.y)
+        pointer(.leftMouseDown, to.x, to.y)
+        pointer(.leftMouseDragged, to.x + 10 / singlePane.scale, to.y)
+        pointer(.leftMouseUp, to.x + 10 / singlePane.scale, to.y)
+        guard intents.count == count else { throw Failure("Release outside the close target dispatched") }
+        pointer(.leftMouseDown, to.x, to.y)
+        guard intents.count == count else { throw Failure("Close dispatched before release") }
+        let dragX = to.x + 3 / singlePane.scale, dragY = to.y + 4 / singlePane.scale
+        pointer(.leftMouseDragged, dragX, dragY)
+        pointer(.leftMouseUp, dragX, dragY)
+        try await settleVector()
+        guard state?.revision == current.revision + 1, state?.selection == [openPathID],
+              state?.rows.count == 3, state?.openVectorPath == nil, intents.count == count + 1,
+              let close = intents.last, close["op"] as? String == "closeOpenPath",
+              close["id"] as? String == openPathID, close["endpoint"] as? Int == from.index,
+              let drag = close["tangent"] as? [String: CGFloat], drag["dx", default: 0] > 0,
+              drag["dy", default: 0] > 0 else { throw Failure("Resumed in-place closure failed") }
+        let closed = try snapshot(self, in: area)
+        guard closed != open else { throw Failure("In-place closure did not repaint") }
+        try closed.write(to: folder.appendingPathComponent("vector-resumed-close.png"))
+        history("undo")
+        try await settleVector()
+        guard state?.openVectorPath?.id == openPathID, try snapshot(self, in: area) == open else {
+          throw Failure("Closure undo did not restore the open path")
+        }
+        history("redo")
+        try await settleVector()
+        guard state?.openVectorPath == nil, try snapshot(self, in: area) == closed else {
+          throw Failure("Closure redo did not restore the closed path")
+        }
 
         print("Passed background vector gestures")
       } catch {

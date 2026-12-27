@@ -46,7 +46,17 @@ Step 13 adds Up/Down, Space, Enter, Home and End to the web presenter, preservin
 
 Step 14 projects speaker notes on DECK and top-level slides. The web presenter displays the current slide's notes as read-only text with a localized accessible label. Notes stay on the outgoing slide through a transition, clear on slides without notes and on exit, and do not change the editing state. The Node probes and isolated Chrome fragment passed; the packaged DECK check remains blocked on the missing pinned SDK and reference runtime.
 
-Next open step: on a host with the pinned runtimes, extend the headless DECK browser probe with distinct notes on two slides and a slide without notes. Drive keyboard navigation from the bar, buttons and timeline range, check notes through a timed transition and on exit, retain the manual and timed midpoint captures, and compare the saved DECK copies. Interactive states, overlays, Lottie, DECK authoring (including notes editing), the filmstrip and the separate speaker window remain open.
+Step 15 ran the packaged browser checks on a host with the pinned runtimes, the first browser run of the DECK checks. The DECK fixture has notes on two slides and none on a third. Headless Chromium drives keys from the presenter bar, its buttons and the timeline range, follows the notes through manual and timed transitions and exit, and compares the saved DECK copies. The run corrected two fixture expectations that had never executed: the decoded linear easing carries its Bezier handles, and at the timed midpoint the outgoing layer behind a waiting timeline is still invisible, as in pinned Core's `timelinePosition`. The product code did not change.
+
+Step 16 shows the incoming slide number and speaker notes as soon as a manual or timed transition starts, matching pinned Core. The outgoing slide still owns rendering, its timeline and builds until arrival. The Node probes and an isolated headless Chrome capture verified the display; the updated packaged DECK probe could not run on this host.
+
+Step 17 ran the packaged held-clock DECK probe with the pinned Exact SDK and OpenPencil runtime. The probe now waits for the transition to finish before advancing the clock toward the next slide's deadline. Chromium verified the incoming slide counter and speaker notes at manual and timed midpoints, along with unchanged saved DECK and FIG fields. WebKit runs the same keyboard checks from the presenter bar, buttons and timeline range.
+
+Step 18 adds reversible speaker notes editing in the web inspector for imported DECK and top-level slides. The presenter still displays notes without editing them. The session and packaged browser probes verify Undo/Redo and save/reopen, and the decoded DECK comparison shows that only the target slide's notes changed.
+
+Step 19 adds reversible skip and unskip to the web inspector. Its slide picker includes skipped slides without changing the presenter's filtering or transition order. The edit changes only the chosen slide's skip setting.
+
+Next open step: add reversible reordering within a DECK row and verify presenter order and saved sibling order after reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -67,3 +77,8 @@ Next open step: on a host with the pinned runtimes, extend the headless DECK bro
 - [Step 12: timed DECK slide advance in the web presenter](../evidence/0303.md#step-12-timed-deck-slide-advance-in-the-web-presenter)
 - [Step 13: web presenter keyboard routes](../evidence/0303.md#step-13-web-presenter-keyboard-routes)
 - [Step 14: read-only speaker notes in the web presenter](../evidence/0303.md#step-14-read-only-speaker-notes-in-the-web-presenter)
+- [Step 15: DECK notes and keyboard routes in the browser](../evidence/0303.md#step-15-deck-notes-and-keyboard-routes-in-the-browser)
+- [Step 16: live slide counter and speaker notes during transitions](../evidence/0303.md#step-16-live-slide-counter-and-speaker-notes-during-transitions)
+- [Step 17: packaged DECK transitions and WebKit presenter keyboard routes](../evidence/0303.md#step-17-packaged-deck-transitions-and-webkit-presenter-keyboard-routes)
+- [Step 18: reversible DECK speaker notes editing](../evidence/0303.md#step-18-reversible-deck-speaker-notes-editing)
+- [Step 19: reversible DECK slide skip editing](../evidence/0303.md#step-19-reversible-deck-slide-skip-editing)

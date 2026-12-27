@@ -1,4 +1,4 @@
-"""Check agent settings and process lifecycle in a disposable checkout."""
+"""Check agent settings, process lifecycle and scoped edit replay in a disposable checkout."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,8 +9,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
 from run import ROOT, SOURCE, WORK, pinned_bun
 
 args = sys.argv[1:]
-if args not in ([], ["--negative-control"], ["--negative-control-process"]):
-    sys.exit("usage: tools/agents.py [--negative-control | --negative-control-process]")
+controls = (
+    "--negative-control", "--negative-control-process", "--negative-control-workspace",
+    "--negative-control-subagents", "--negative-control-reconnect",
+    "--negative-control-replay-scope", "--negative-control-replay-redact",
+)
+if args and (len(args) != 1 or args[0] not in controls):
+    sys.exit("usage: tools/agents.py [" + " | ".join(controls) + "]")
 
 dependencies = SOURCE / "node_modules"
 if not dependencies.is_dir():
@@ -33,8 +38,35 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         redaction = "text: redactText(text, redactSecrets)"
         assert code.count(redaction) == 1, "negative control no longer matches engine/agent-process.mjs"
         module.write_text(code.replace(redaction, "text"))
+    if args == ["--negative-control-workspace"]:
+        module = work / "engine/agent-process.mjs"
+        code = module.read_text()
+        pin = "  params.cwd = workspace;\n"
+        assert code.count(pin) == 1, "negative control no longer matches the ACP workspace pin"
+        module.write_text(code.replace(pin, ""))
+    if args in (["--negative-control-subagents"], ["--negative-control-reconnect"]):
+        module = work / "engine/agent-process.mjs"
+        code = module.read_text()
+        invariant = (
+            "        if (finishedSubagentStates.has(state)) forgetCalls(child.sessionId);\n"
+            if args == ["--negative-control-subagents"]
+            else '        if (resumeSessionId !== null) {'
+        )
+        assert code.count(invariant) == 1, "negative control no longer matches the Step 4 invariant"
+        replacement = "" if args == ["--negative-control-subagents"] else "        if (false) {"
+        module.write_text(code.replace(invariant, replacement))
+    if args in (["--negative-control-replay-scope"], ["--negative-control-replay-redact"]):
+        module = work / "engine/agent-edits.mjs"
+        code = module.read_text()
+        invariant, replacement = (
+            ("if (!granted) return \"revoked\";", "if (false) return \"revoked\";")
+            if args == ["--negative-control-replay-scope"]
+            else ("redactText(text, [...secrets])", "text")
+        )
+        assert code.count(invariant) == 1, "negative control no longer matches the replay invariant"
+        module.write_text(code.replace(invariant, replacement))
     bun = pinned_bun()
-    for suite in ("suite.mjs", "process-suite.mjs"):
+    for suite in ("suite.mjs", "process-suite.mjs", "replay-suite.mjs"):
         result = subprocess.run(
             [bun, "tools/agents/" + suite, str(SOURCE.resolve())], cwd=work, timeout=120
         )
