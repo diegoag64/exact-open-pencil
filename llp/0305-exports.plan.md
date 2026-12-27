@@ -4,13 +4,13 @@
 **Status:** Active
 **Source:** `packages/core/src/io/targets.ts`, `packages/core/src/io/code.ts`, `packages/design-jsx/src`, `packages/dom-css/src`, `packages/emit/src`, `packages/core/tests/io/export-formats.test.ts`, `tests/e2e/export`, `tests/e2e/code`
 **Related:** LLP 0302, LLP 0303, LLP 0304
-**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/pdf.mjs`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`, `evidence/0305-step4.png`
+**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/pdf.mjs`, `tools/export/pptx.mjs`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`, `evidence/0305-step4.png`, `evidence/0305-step5.png`
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0305/exports` | Every advertised format and target pair produces a consumable artifact with source-equivalent content. (Step 4) | — | unmeasured |
+| `0305/exports` | Every advertised format and target pair produces a consumable artifact with source-equivalent content. (Step 5) | — | unmeasured |
 
 ## Implementation
 
@@ -47,5 +47,11 @@ The Core adapter's PDF pages, sizes and searchable text are checked from the
 bytes, including slide order and skipping. Non-runnable rows still prevent
 export, and exports leave the open document unchanged.
 
-Next open step in item 2: execute PPTX through the same button and verify slide
-order and media relationships in the downloaded package.
+[Step 5 PPTX exports](../evidence/0305.md#step-5-pptx-exports): the same button
+downloads a PPTX or includes it in a mixed ZIP. The downloaded files preserve
+slide order and editable text, and link each slide to its own raster fallback.
+The engine matches Core's deck order across pages and keeps skipped slides
+hidden. Export leaves the open document unchanged.
+
+Next open step in item 2: wire HTML deck export and verify the deck's slide
+order and bundled assets. The full property remains unmeasured.
