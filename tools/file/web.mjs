@@ -24740,6 +24740,69 @@ async function paintSettleFrame(browser, engine) {
   }
 }
 
+async function paintCopyImage(browser, engine) {
+  await withPaintFixture(browser, engine, "copy-image", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = () => worker.evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [page] = graph.getPages();
+      const [board] = graph.getChildren(page.id);
+      return graph.getChildren(board.id).map(node => {
+        const { image, preset } = self.testShaderOfEffect(node, node.effects[0]);
+        const bytes = graph.images.get(image);
+        return { id: node.id, x: node.x, fill: node.fills[0], image, preset,
+          effectImage: node.effects[0].shader.image, bytes: bytes ? [...bytes] : null };
+      });
+    });
+    const red = [255, 0, 0, 255], green = [0, 255, 0, 255];
+    const blue = [0, 0, 255, 255], yellow = [255, 255, 0, 255];
+    const samples = () => waveSamples(tab, [[10, 10], [70, 30]]);
+    const replies = () => tab.evaluate(() => window.waveReplies);
+
+    const [original] = await read();
+    assert.deepEqual(await samples(), [{ ...waveRequest, samples: [red, red] }], engine + " original Wave input");
+    assert(original.image && original.bytes?.length, engine + " original frame missing");
+    assert.equal(original.effectImage, original.image, engine + " original effect key");
+    assert.deepEqual([original.bytes], await replies(), engine + " original frame bytes");
+
+    // Mirror Core's graph copy, not the separate clipboard format.
+    await worker.evaluate(id => {
+      const graph = self.viewportTestGraph(), node = graph.getNode(id);
+      graph.createNode("FRAME", node.parentId, {
+        name: "Copy", x: 70, y: node.y, width: node.width, height: node.height,
+        fills: structuredClone(node.fills), effects: structuredClone(node.effects),
+        pluginData: structuredClone(node.pluginData),
+      });
+    }, original.id);
+    const [, copy] = await read();
+    assert.notEqual(copy.id, original.id, engine + " copy layer identity");
+    assert.deepEqual(copy, { ...original, id: copy.id, x: 70 }, engine + " copy starts with the original frame");
+
+    const fill = { ...copy.fill, color: { r: 0, g: 1, b: 0, a: 1 } };
+    await tab.evaluate(({ id, fill }) => window.testEditContent(id, { fills: [fill] }), { id: copy.id, fill });
+    await tab.locator('[data-revision="1"][data-dirty="true"][aria-busy="false"]').waitFor();
+    const [unchanged, recolored] = await read();
+    assert.deepEqual(await samples(), [{ ...waveRequest, samples: [red, red] },
+      { ...waveRequest, samples: [green, green] }], engine + " only the changed copy redraws");
+    assert(recolored.image && recolored.bytes?.length, engine + " copy frame missing");
+    assert.notEqual(recolored.image, original.image, engine + " copy must draw under its own image key");
+    assert.equal(recolored.effectImage, recolored.image, engine + " copy effect and preset reference different images");
+    assert.deepEqual(recolored.preset, original.preset, engine + " copy preset changed");
+    assert.deepEqual(recolored.fill, fill, engine + " copy fill did not commit");
+    assert.deepEqual(unchanged, original, engine + " copy redraw changed the original");
+    assert.deepEqual([original.bytes, recolored.bytes], await replies(), engine + " independent frame bytes");
+    const pixels = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [[15, 25], [75, 25], [100, 35]].map(([x, y]) =>
+        [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+    });
+    assert.deepEqual(pixels, [blue, yellow, blue], engine + " original and copy canvas pixels");
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-copy-image.png" });
+    console.log(engine, "shader copy shares the original frame, then owns its redraw",
+      "(red → green input; blue original, yellow/blue copy)");
+  }, { install: captureWaveInputs, installArg: true });
+}
+
 async function paintPendingWave(browser, engine) {
   const install = () => {
     Object.defineProperty(navigator, "gpu", { value: {} });
@@ -26345,6 +26408,7 @@ async function paintOverlap(browser, engine, { paintHooks = false } = {}) {
   await paintWave(browser, engine);
   await paintCardInputs(browser, engine);
   if (paintHooks) await paintContentRedraw(browser, engine);
+  if (paintHooks) await paintCopyImage(browser, engine);
   await paintCardRedraw(browser, engine);
   await paintPathClip(browser, engine);
   await paintPendingWave(browser, engine);
@@ -28255,9 +28319,10 @@ const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
 const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
 const contentRedrawOnly = process.argv[6] === "--paint-content-redraw";
+const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const viewportOnly = process.argv[6] === "--viewport";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly ||
-    hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || authoringOnly || viewportOnly) {
+    hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || authoringOnly || viewportOnly) {
   try {
     const wk = await webkit.launch();
     try {
@@ -28268,6 +28333,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
         else if (settleFrameOnly) await paintSettleFrame(client, engine);
         else if (contentRedrawOnly) await paintContentRedraw(client, engine);
+        else if (copyImageOnly) await paintCopyImage(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
         else if (authoringOnly) {
@@ -28282,6 +28348,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
           hiddenEffectsOnly ? "Passed paint hidden-effects" :
           settleFrameOnly ? "Passed paint settle-frame" :
           contentRedrawOnly ? "Passed paint content-redraw" :
+          copyImageOnly ? "Passed paint copy-image" :
           cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
           paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }
