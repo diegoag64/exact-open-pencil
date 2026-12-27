@@ -5,8 +5,12 @@ import WebKit
 // Serialise disk access with Clear, away from the UI thread.
 actor FontCache {
   static let shared = FontCache()
-  private let root = URL.cachesDirectory.appendingPathComponent("dev.exact.openpencil/font-cache/v1")
+  private let root: URL
   private var generation = 0
+
+  init(root: URL = URL.cachesDirectory.appendingPathComponent("dev.exact.openpencil/font-cache/v1")) {
+    self.root = root
+  }
 
   func access(key: String, value: String?, version: Int) throws -> String? {
     guard version == generation else { return nil }

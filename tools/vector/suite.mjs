@@ -12,6 +12,7 @@ import { strokeRuns } from "@open-pencil/scene-graph/paths";
 import { regionAtPoint } from "@open-pencil/core/vector";
 import {
   hasRegionFills,
+  transformVectorNetwork,
   vectorNetworksEqual,
 } from "@open-pencil/scene-graph/vector-network";
 import { createVectorController, exportVectorSVG, importVectorSVG } from "../../engine/vector.mjs";
@@ -33,6 +34,8 @@ const imageNegativeControl = process.env.EXACT_VECTOR_IMAGE_NEGATIVE_CONTROL ===
 const workspaceNegativeControl = process.env.EXACT_VECTOR_WORKSPACE_NEGATIVE_CONTROL === "1";
 const svgTransferNegativeControl = process.env.EXACT_VECTOR_SVG_TRANSFER_NEGATIVE_CONTROL === "1";
 const nestedFrameBooleanNegativeControl = process.env.EXACT_VECTOR_NESTED_FRAME_BOOLEAN_NEGATIVE_CONTROL === "1";
+const closePathNegativeControl = process.env.EXACT_VECTOR_CLOSE_PATH_NEGATIVE_CONTROL === "1";
+const hostImageNegativeControl = process.env.EXACT_VECTOR_HOST_IMAGE_NEGATIVE_CONTROL === "1";
 const visualFlagIndex = args.indexOf("--visual-out");
 const visualOut = visualFlagIndex >= 0 ? args[visualFlagIndex + 1] : null;
 
@@ -350,6 +353,128 @@ await runCase("workspace_frame_sibling_booleans_match_reference_and_history", as
     }
   }
   console.log("REFUSED mixed frame/page and separate-frame operands without edits");
+});
+
+await runCase("workspace_closes_existing_path_in_place", async () => {
+  const fixture = () => {
+    const { editor, pageId } = makeEditor();
+    const { graph } = editor;
+    const frame = graph.createNode("FRAME", pageId, { x: 32, y: 24, width: 220, height: 180 });
+    const node = graph.createNode("VECTOR", frame.id, {
+      name: "Curved artwork", x: 40, y: 30, width: 80, height: 70, rotation: 30, flipX: true,
+      fills: [solidPaint(0.75, 0.2, 0.45)], strokes: [solidStroke(0.1, 0.2, 0.7)], opacity: 0.8,
+      vectorNetwork: {
+        vertices: [{ x: 0, y: 50 }, { x: 40, y: 0 }, { x: 80, y: 70 }],
+        segments: [
+          { start: 0, end: 1, tangentStart: { x: 8, y: -6 }, tangentEnd: { x: -12, y: 0 } },
+          { start: 1, end: 2, tangentStart: { x: 10, y: 6 }, tangentEnd: { x: -4, y: -14 } },
+        ],
+        regions: [],
+      },
+    });
+    return { editor, graph, frame, node };
+  };
+  const { graph, frame, node } = fixture();
+  const id = node.id;
+  const reference = fixture();
+  const world = (graph, nodeId) => {
+    const node = graph.getNode(nodeId);
+    return transformVectorNetwork(getWorldMatrix(node, graph), node.vectorNetwork);
+  };
+  const original = structuredClone(node.vectorNetwork), originalWorld = world(graph, id);
+  const style = ({ name, fills, strokes, opacity }) => ({ name, fills, strokes, opacity });
+  const originalStyle = structuredClone(style(node));
+  const tangent = { dx: 14, dy: -19 };
+  const intent = { kind: "vector", op: "closeOpenPath", id, endpoint: 2, tangent };
+  const pen = reference.editor;
+  pen.penResumeFromEndpoint(reference.node.id, 2);
+  pen.penSetPendingClose(true);
+  pen.penSetDragTangent(tangent.dx, tangent.dy);
+  pen.penCommit(true);
+  const expected = reference.graph.getNode(reference.node.id).vectorNetwork;
+  const session = bindDocument("Close existing path", graph);
+  const view = session.attach("canvas");
+  const apply = intent => view.apply(view.request(intent));
+  try {
+    apply({ kind: "select", ids: [id] });
+    const before = view.snapshot(), journal = session.log();
+    for (const [bad, reason] of [
+      [{ id: "missing" }, "unknown-layer"],
+      [{ endpoint: 1 }, "vector-refused"],
+      [{ endpoint: 3 }, "vector-refused"],
+      [{ endpoint: -1 }, "invalid"],
+      [{ tangent: { dx: Infinity, dy: 0 } }, "invalid"],
+    ]) {
+      const refusal = apply({ ...intent, ...bad });
+      assert.equal(refusal.reason, reason, `closeOpenPath refusal for ${JSON.stringify(bad)}`);
+    }
+    assert.equal(view.apply(view.request(intent, undefined, before.revision + 1)).reason, "stale");
+    assert.deepEqual(view.snapshot(), before);
+    assert.deepEqual(session.log(), journal);
+    assert.deepEqual(graph.getNode(id).vectorNetwork, original);
+    assert.deepEqual(before.openVectorPath, {
+      id,
+      endpoints: [0, 2].map(index => ({ index, ...originalWorld.vertices[index] })),
+      vertices: originalWorld.vertices,
+      segments: originalWorld.segments,
+    });
+    const result = apply(intent);
+    assert.equal(result.reason, undefined, "Workspace refused closeOpenPath");
+    assert.equal(result.created, undefined);
+    assert.equal(result.revision, before.revision + 1);
+    assert.deepEqual(result.selection, [id]);
+    assert.deepEqual(graph.getNode(frame.id).childIds, [id]);
+    const closed = graph.getNode(id), network = structuredClone(closed.vectorNetwork);
+    assert.equal(closed.parentId, frame.id);
+    assert.deepEqual(style(closed), originalStyle);
+    if (closePathNegativeControl) {
+      network.segments.pop();
+      console.log("NEGATIVE_CONTROL omitted closing segment");
+    }
+    assert.deepEqual(network, expected, "Closed network must match pinned Core");
+    assert.equal(network.vertices.length, original.vertices.length);
+    assert.equal(network.segments.length, original.segments.length + 1);
+    assert.equal(network.regions.length, 1);
+    world(graph, id).segments.slice(0, original.segments.length).forEach((segment, i) => {
+      assertPointNear(segment.tangentStart, originalWorld.segments[i].tangentStart, "existing outgoing handle");
+      assertPointNear(segment.tangentEnd, originalWorld.segments[i].tangentEnd, "existing incoming handle");
+    });
+    assert.equal(view.snapshot().openVectorPath, undefined);
+    assert.equal(apply(intent).reason, "vector-refused", "A closed vector cannot be closed twice");
+    const undo = apply({ kind: "undo" });
+    assert(!undo.dirty && !undo.undo && undo.redo, "Closure is one undo step");
+    assert.deepEqual(undo.selection, [id]);
+    assert.deepEqual(graph.getNode(id).vectorNetwork, original);
+    assert.deepEqual(apply({ kind: "redo" }).selection, [id]);
+    assert.deepEqual(graph.getNode(id).vectorNetwork, expected);
+  } finally {
+    session.close();
+  }
+
+  const { editor, pageId } = makeEditor();
+  const source = bindDocument("Journal closure", editor.graph);
+  try {
+    const view = source.attach("canvas");
+    const apply = intent => view.apply(view.request(intent));
+    const points = [{ x: 30, y: 25, tangent: { dx: 18, dy: -20 } }, { x: 95, y: 80 }];
+    const { created } = apply({ kind: "vector", op: "penCommit", points });
+    assert.equal(apply({ kind: "vector", op: "closeOpenPath", id: created, endpoint: 0 }).reason, undefined);
+    const rebuilt = makeEditor().editor.graph;
+    setIdSession(209);
+    const copy = replay("Rebuilt closure", source.log(), undefined, rebuilt);
+    try {
+      const [replayed] = copy.views.get("canvas").snapshot().selection;
+      assert.notEqual(replayed, created, "Replay must remap the original path ID");
+      const expected = editor.graph.getNode(created).vectorNetwork;
+      assert.equal(expected.vertices.length, 2);
+      assert.deepEqual(rebuilt.getNode(replayed).vectorNetwork, expected);
+      assert.deepEqual(editor.graph.getNode(pageId).childIds, [created]);
+    } finally {
+      copy.session.close();
+    }
+  } finally {
+    source.close();
+  }
 });
 
 await runCase("workspace_vector_intents_history_and_fig", async () => {
@@ -2181,6 +2306,137 @@ await runCase("vectorize_keeps_flipped_and_rotated_placement", async () => {
     assert.equal(diffPixels(source, await renderNodeRgba(graph, board.id)).changed, 0);
     editor.redoAction();
     assert.equal(diffPixels(after, await renderNodeRgba(graph, board.id)).changed, 0);
+  }
+});
+
+await runCase("workspace_vectorizes_image_in_place", async () => {
+  const props = { x: 32, y: 32, rotation: 30, flipX: true };
+  const reference = imageFixture(props);
+  reference.graph.updateNode(reference.board.id, { width: 192, height: 160 });
+  const expectedFrame = await reference.vec.vectorizeImage(reference.image.id, async () => IMAGE_SVG);
+  assert(expectedFrame);
+  const expected = await renderNodeRgba(reference.graph, reference.board.id);
+
+  const { graph, board, image, hash } = imageFixture(props);
+  graph.updateNode(board.id, { width: 192, height: 160 });
+  const locked = graph.createNode("RECTANGLE", board.id, { locked: true, visible: false, fills: image.fills });
+  const original = await renderNodeRgba(graph, board.id);
+  const session = bindDocument("Workspace image vectorization", graph);
+  try {
+    const view = session.attach("canvas");
+    const apply = intent => view.apply(view.request(intent));
+    assert.equal(view.snapshot().canVectorizeImage, false);
+    apply({ kind: "select", ids: [image.id, locked.id] });
+    assert.equal(view.snapshot().canVectorizeImage, false);
+    apply({ kind: "select", ids: [locked.id] });
+    assert.equal(view.snapshot().canVectorizeImage, false);
+    apply({ kind: "select", ids: [image.id] });
+    const before = view.snapshot(), journal = session.log();
+    assert.equal(before.canVectorizeImage, true, "Workspace must offer vectorization for the selected image");
+    assert.equal(view.prepareVectorizeImage(locked.id, { ck, renderer }), null);
+    const prepared = view.prepareVectorizeImage(image.id, { ck, renderer });
+    assert.equal(prepared.id, image.id);
+    assert.equal(prepared.imageHash, hash);
+    assert(prepared.pngBytes instanceof Uint8Array);
+    assert.deepEqual([...prepared.pngBytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    const intent = { kind: "vector", op: "vectorizeImage", id: prepared.id, imageHash: prepared.imageHash, svg: IMAGE_SVG };
+    assert.equal(view.apply(view.request(intent, undefined, before.revision + 1)).reason, "stale");
+    for (const [fields, reason] of [
+      [{ id: "missing" }, "unknown-layer"],
+      [{ id: locked.id }, "unknown-layer"],
+      [{ imageHash: "" }, "invalid"],
+      [{ imageHash: "changed" }, "vector-refused"],
+      [{ svg: "" }, "invalid"],
+      [{ svg: "not svg" }, "vector-refused"],
+      [{ svg: '<svg xmlns="http://www.w3.org/2000/svg"/>' }, "vector-refused"],
+      [{ svg: '<svg viewBox="0 0 64 48"><path d="M4 4M60 44" /></svg>' }, "vector-refused"],
+      [{ svg: '<svg viewBox="0 0 64 48"><g display="none"><path d="M4 4H60V44Z"/></g></svg>' }, "vector-refused"],
+    ]) {
+      assert.equal(apply({ ...intent, ...fields }).reason, reason, JSON.stringify(fields));
+      assert.deepEqual(view.snapshot(), before);
+      assert.deepEqual(session.log(), journal);
+    }
+    assert.deepEqual(graph.getNode(board.id).childIds, [image.id, locked.id]);
+    assert.equal(diffPixels(original, await renderNodeRgba(graph, board.id)).changed, 0);
+    if (hostImageNegativeControl) {
+      intent.svg = intent.svg.replace('fill-opacity="0.5"', 'fill-opacity="1"');
+      console.log("NEGATIVE_CONTROL changed vectorized path opacity");
+    }
+    const result = apply(intent);
+    assert.equal(result.reason, undefined);
+    const { created } = result;
+    assert.deepEqual(result.selection, [created]);
+    assert.equal(result.canVectorizeImage, false);
+    assert.equal(result.revision, before.revision + 1);
+    assert.deepEqual(graph.getNode(board.id).childIds, [created, locked.id]);
+    assert.equal(graph.getNode(image.id), undefined);
+    const frame = graph.getNode(created);
+    assert.equal(frame.type, "FRAME");
+    assert.equal(frame.rotation, props.rotation);
+    assert.equal(frame.flipX, true);
+    const children = graph.getChildren(created);
+    assert.equal(children.length, 3);
+    assert(children.every(node => node.type === "VECTOR" && node.vectorNetwork.segments.length > 0));
+    assert(children.some(node => node.fillGeometry?.length), "Even-odd fill geometry must survive replacement");
+    assert.equal(session.log().at(-1).created, created);
+    const replacement = await renderNodeRgba(graph, board.id);
+    assert.equal(diffPixels(expected, replacement).changed, 0, "Vectorized pixels must match the controller");
+    const undo = apply({ kind: "undo" });
+    assert(!undo.dirty && !undo.undo && undo.redo, "Vectorization is one undo step");
+    assert.deepEqual(undo.selection, [image.id]);
+    assert.equal(undo.canVectorizeImage, true);
+    assert.equal(diffPixels(original, await renderNodeRgba(graph, board.id)).changed, 0);
+    const redo = apply({ kind: "redo" });
+    assert.deepEqual(redo.selection, [created]);
+    assert.equal(redo.canVectorizeImage, false);
+    assert.equal(diffPixels(replacement, await renderNodeRgba(graph, board.id)).changed, 0);
+  } finally {
+    session.close();
+  }
+
+  function replayFixture() {
+    const { editor, pageId } = makeEditor();
+    const { graph } = editor;
+    graph.images.set(hash, drawShapes(64, 48, 1).png);
+    const off = graph.emitter.on("node:created", node => {
+      if (node.type === "RECTANGLE") graph.updateNode(node.id, { fills: image.fills });
+    });
+    return { graph, off };
+  }
+  const source = replayFixture();
+  const recording = bindDocument("Journal vectorization", source.graph);
+  try {
+    const view = recording.attach("canvas");
+    const apply = intent => view.apply(view.request(intent));
+    const { created: id } = apply({ kind: "create", name: "Photo", ...props, width: 128, height: 96 });
+    const { created } = apply({ kind: "vector", op: "vectorizeImage", id, imageHash: hash, svg: IMAGE_SVG });
+    assert(created);
+    const child = source.graph.getChildren(created)[0].id;
+    assert.deepEqual(apply({ kind: "select", ids: [child] }).selection, [child]);
+    const rebuilt = replayFixture();
+    setIdSession(209);
+    try {
+      const copy = replay("Rebuilt vectorization", recording.log(), undefined, rebuilt.graph);
+      try {
+        const replayed = copy.views.get("canvas");
+        const [childId] = replayed.snapshot().selection;
+        assert.notEqual(childId, child, "Replay must remap the child vector ID");
+        const frame = rebuilt.graph.getNode(rebuilt.graph.getNode(childId).parentId);
+        assert.notEqual(frame.id, created);
+        assert.equal(frame.type, "FRAME");
+        const undo = replayed.apply(replayed.request({ kind: "undo" }));
+        const [imageId] = undo.selection;
+        assert.notEqual(imageId, id, "Replay must remap the image ID");
+        assert.equal(undo.canVectorizeImage, true);
+      } finally {
+        copy.session.close();
+      }
+    } finally {
+      rebuilt.off();
+    }
+  } finally {
+    source.off();
+    recording.close();
   }
 });
 

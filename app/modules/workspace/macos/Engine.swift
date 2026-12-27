@@ -260,8 +260,7 @@ struct Layer: Decodable {
       if ownsGaps != true && ((!secondary && !deep) || hasPaint != true) { return nil }
     }
     if let parts {
-      guard clip != true || (point.x >= box.minX && point.x <= box.maxX &&
-                             point.y >= box.minY && point.y <= box.maxY) else { return nil }
+      guard clip != true || containsPoint(point) else { return nil }
       var empty: Layer?
       for child in parts.reversed() where child.hidden != true {
         let candidate = child.hit(at: point, scale: scale, secondary: secondary, guide: guide)
@@ -691,7 +690,48 @@ struct VectorVertex: Decodable {
   let cornerRadius: Double
 }
 
+struct OpenVectorPath: Decodable {
+  struct Point: Decodable {
+    let x, y: CGFloat
+    var position: CGPoint { CGPoint(x: x, y: y) }
+  }
+  struct Endpoint: Decodable {
+    let index: Int
+    let x, y: CGFloat
+    var position: CGPoint { CGPoint(x: x, y: y) }
+  }
+  struct Segment: Decodable {
+    let start, end: Int
+    let tangentStart, tangentEnd: Point
+  }
+  let id: String
+  let endpoints: [Endpoint]
+  let vertices: [Point]
+  let segments: [Segment]
+
+  func outline() -> CGPath {
+    let path = CGMutablePath()
+    for segment in segments {
+      let from = vertices[segment.start], to = vertices[segment.end]
+      path.move(to: from.position)
+      path.addCurve(to: to.position,
+                    control1: CGPoint(x: from.x + segment.tangentStart.x, y: from.y + segment.tangentStart.y),
+                    control2: CGPoint(x: to.x + segment.tangentEnd.x, y: to.y + segment.tangentEnd.y))
+    }
+    return path
+  }
+
+  func hits(_ point: CGPoint, scale: CGFloat) -> Bool {
+    scale > 0 && outline().copy(strokingWithWidth: 7 / scale, lineCap: .round,
+                               lineJoin: .round, miterLimit: 1).contains(point)
+  }
+}
+
 struct Snapshot: Decodable {
+  struct ImageCropWindow: Decodable {
+    let x, y, width, height: Double
+    var percentages: [Double] { [x, y, width, height].map { $0 * 100 } }
+  }
   struct ToolProfile: Decodable {
     let tools: [String]?
     let toolKeys: [String: String]
@@ -766,7 +806,7 @@ struct Snapshot: Decodable {
         if (row.section == true || row.contents != nil) && row.marqueeScope(at: point, scale: scale) != nil { return nil }
         continue
       }
-      if row.section == true || row.contents != nil { return hit }
+      if row.section == true || (row.contents != nil && row.ownsGaps != false) { return hit }
       var current = hit, enter = drill
       while current.locked != true, let contents = current.contents {
         let open = contents.contains { part in part.selectionRows.contains { ids.contains($0.id) } }
@@ -793,8 +833,12 @@ struct Snapshot: Decodable {
   let paneCameras: [PaneCamera?]?
   let paneSelections: [[String]]?
   let selection: [String]
+  let imageTarget: String?
+  let imageCropWindow: ImageCropWindow?
+  let canVectorizeImage: Bool
   let vectorEndpoints: VectorEndpoints?
   let vectorVertices: [VectorVertex]?
+  let openVectorPath: OpenVectorPath?
   let rows: [Layer]
   let drawFrames: [DrawFrame]?
   let images: [Raster]
@@ -807,6 +851,11 @@ struct Snapshot: Decodable {
 }
 
 struct UnsupportedPage: Error {}
+
+struct VectorizeImageInput: Decodable {
+  let id, imageHash: String
+  let pngBytes: Data
+}
 
 struct Failure: LocalizedError {
   let errorDescription: String?
@@ -1277,6 +1326,10 @@ struct CanvasTransferReply: Decodable {
       text: text, axes: draft.box.axes ?? base.axes, rects: draft.rects, pathCaret: draft.pathCaret, pathQuads: draft.pathQuads)
     return LabelPreview(box: draft.box, id: id, rasterId: draft.rasterId ?? id,
                         selection: selection, image: draft.images.first)
+  }
+
+  func prepareVectorizeImage(_ id: String, revision: Int, visit: Int) async throws -> VectorizeImageInput? {
+    try await request(["op": "prepareVectorizeImage", "id": id, "revision": revision, "visit": visit])
   }
 
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {
