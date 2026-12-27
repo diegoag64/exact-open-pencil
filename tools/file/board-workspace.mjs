@@ -216,6 +216,14 @@ try {
   await idle();
   assert.equal((await select()).id, labeled.id);
   console.log("Connector hits follow the routed stroke and label; empty bounding-box space selects the sticky behind it");
+  const from = await position(labeled.connector.label);
+  const shapeBehind = board.rows.find(row => row.type === "SHAPE_WITH_TEXT");
+  const to = await position(shapeBehind);
+  await press("x");
+  await draw(from.x, from.y, to.x, to.y);
+  const attached = (await select()).connector;
+  assert.deepEqual([attached.start.nodeId, attached.end.nodeId], [sticky.id, shapeBehind.id]);
+  console.log("Connector drawing binds through a connector label to the sticky behind it");
   assert.deepEqual(errors, []);
   console.log("Board R/S/X/Shift+S draw board nodes; connector bindings survive move, delete/undo and JAM reopen; typing - Space starts a list");
 } finally {

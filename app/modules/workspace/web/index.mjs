@@ -7958,7 +7958,7 @@ class Workspace {
     this.hover = null;
     if (!this.closed && this.state) this.paintPane(this.panes[index], index);
   }
-  canvasHit(index, e, includeLocked = false, background = false, guide = false, drill = false, pendingSelection) {
+  canvasHit(index, e, includeLocked = false, background = false, guide = false, drill = false, pendingSelection, { skipConnectors = false } = {}) {
     const pane = this.panes[index];
     const x = (e.offsetX - pane.left) / pane.scale;
     const y = (e.offsetY - pane.top) / pane.scale;
@@ -7966,6 +7966,7 @@ class Workspace {
     const hits = r => {
       if (r.hidden || (!includeLocked && r.locked)) return false;
       if (r.connector) {
+        if (skipConnectors) return false;
         const { path, weight, label } = r.connector;
         if (label && x >= label.x - pad && x <= label.x + label.width + pad &&
             y >= label.y - pad && y <= label.y + label.height + pad) return true;
@@ -8537,6 +8538,7 @@ class Workspace {
   bindInput(c, index) {
     this.bindPinch(c, index);
     const pane = this.panes[index];
+    const connectorTarget = event => this.canvasHit(index, event, true, true, false, false, undefined, { skipConnectors: true });
     const vectorCurrent = ({ tab, worker, page, visit, revision, index: owner, pressView }) =>
       !this.closed && this.active === tab && this.worker === worker && this.state?.page === page &&
       this.state.visit === visit && this.state.revision === revision && owner === index &&
@@ -8995,8 +8997,8 @@ class Workspace {
           this.cancelMove();
           return this.apply({ kind: tool === "SPEC" ? "specCreate" : "stickyCreate", ...point });
         }
-        const hit = tool === "CONNECTOR" && this.canvasHit(index, e, true, true);
-        const start = hit && !hit.connector ? { nodeId: hit.id, position: point } : { position: point };
+        const hit = tool === "CONNECTOR" && connectorTarget(e);
+        const start = hit ? { nodeId: hit.id, position: point } : { position: point };
         const parent = tool === "RECTANGLE" ? rectangleDrawParent(this.state.drawFrames, point) : undefined;
         const { x, y } = parent?.toLocal.transformPoint(point) ?? point;
         c.setPointerCapture(e.pointerId);
@@ -9386,9 +9388,9 @@ class Workspace {
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale) return;
         if (shape === "CONNECTOR") {
           if (box.width * pane.scale < 3) return;
-          const hit = this.canvasHit(index, e, true, true);
+          const hit = connectorTarget(e);
           const position = { x: (e.offsetX - pane.left) / pane.scale, y: (e.offsetY - pane.top) / pane.scale };
-          const end = hit && !hit.connector ? { nodeId: hit.id, position } : { position };
+          const end = hit ? { nodeId: hit.id, position } : { position };
           return this.apply({ kind: "connectorCreate", start: shapeDraft.start, end });
         }
         if (shape === "SHAPE_WITH_TEXT") {
