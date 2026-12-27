@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { gapLabels, paddingTopLabels } from "./locale.mjs";
+import { gapLabels, paddingLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1003,11 +1003,14 @@ class Workspace {
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
-          <div class="fields flex-gap" hidden>
+          <div class="fields flex-gap" data-layout-field="itemSpacing" hidden>
             <label><span></span><input type="number" step="any" min="0" disabled></label>
           </div>
-          <div class="fields padding-top" hidden>
-            <label><span></span><input type="number" step="any" min="0" disabled></label>
+          <div class="fields">
+            <label data-layout-field="paddingTop" hidden><span></span><input type="number" step="any" min="0" disabled></label>
+            <label data-layout-field="paddingRight" hidden><span></span><input type="number" step="any" min="0" disabled></label>
+            <label data-layout-field="paddingBottom" hidden><span></span><input type="number" step="any" min="0" disabled></label>
+            <label data-layout-field="paddingLeft" hidden><span></span><input type="number" step="any" min="0" disabled></label>
           </div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
@@ -2076,14 +2079,9 @@ class Workspace {
       if (this.textSelection?.linking) this.endRangeLink({ blur: true });
     };
     this.fields = [...root.querySelectorAll(".coordinates input")];
-    this.gapGroup = this.find(".flex-gap");
-    this.gap = this.gapGroup.querySelector("input");
-    this.paddingTopGroup = this.find(".padding-top");
-    this.paddingTop = this.paddingTopGroup.querySelector("input");
-    this.layoutFields = [
-      { group: this.gapGroup, input: this.gap, field: "itemSpacing", draft: null },
-      { group: this.paddingTopGroup, input: this.paddingTop, field: "paddingTop", draft: null },
-    ];
+    this.layoutFields = [...root.querySelectorAll("[data-layout-field]")].map(group => ({
+      group, input: group.querySelector("input"), field: group.dataset.layoutField, draft: null,
+    }));
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -5008,7 +5006,7 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, this.gap, this.paddingTop, this.linkInput, ...this.typography];
+    return [...this.fields, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography];
   }
   alignmentTabStop(group, button = group.querySelector('[aria-pressed="true"]') ?? group.firstElementChild) {
     for (const choice of group.children) choice.tabIndex = choice === button ? 0 : -1;
@@ -5257,8 +5255,11 @@ class Workspace {
     return { kind: "layout", id: row.id, field: entry.field, value };
   }
   labelLayout(row = this.selected()) {
-    this.gap.previousElementSibling.textContent = (gapLabels[this.language] ?? gapLabels.en)[row?.layoutMode] ?? "";
-    this.paddingTop.previousElementSibling.textContent = paddingTopLabels[this.language] ?? paddingTopLabels.en;
+    const gap = gapLabels[this.language] ?? gapLabels.en;
+    const padding = paddingLabels[this.language] ?? paddingLabels.en;
+    for (const { input, field } of this.layoutFields) {
+      input.previousElementSibling.textContent = field === "itemSpacing" ? gap[row?.layoutMode] ?? "" : padding[field];
+    }
   }
   inspect() {
     this.inspectLink();
@@ -6790,7 +6791,8 @@ class Workspace {
       // the drag from that coordinate even if the worker has yet to reply.
       const field = this.draft?.field;
       const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
-      const commitsOnBlur = [this.linkInput, this.gap, this.paddingTop].includes(this.host.shadowRoot.activeElement);
+      const focused = this.host.shadowRoot.activeElement;
+      const commitsOnBlur = focused === this.linkInput || this.layoutFields.some(entry => entry.input === focused);
       c.focus();
       if (commitsOnBlur && this.editing) {
         // Preserve the click that ended the edit.
