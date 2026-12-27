@@ -20810,6 +20810,7 @@ async function withLengthFixture(browser, engine, check) {
 
 async function labelLengthScrub(browser, engine) {
   const scrub = tab => async field => {
+    await field.scrollIntoViewIfNeeded();
     const box = await field.boundingBox();
     const x = Math.floor(box.x + box.width / 2), y = Math.floor(box.y + box.height / 2);
     await tab.mouse.move(x, y);
@@ -20867,6 +20868,7 @@ async function labelLengthScrub(browser, engine) {
     for (const key of ["ArrowLeft", "ArrowRight", "Shift+ArrowRight"]) await tab.keyboard.press(key);
     move = await press(offset);
     await move(-20);
+    await expect(offset).toBeFocused();
     await tab.keyboard.down("Escape");
     await tab.keyboard.down("Escape");
     await tab.keyboard.up("Escape");
