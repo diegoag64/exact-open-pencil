@@ -12441,13 +12441,144 @@ async function moveNestedFrame(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-nested-frame-move.fig";
     await (await download).saveAs(copy);
-    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await tab.locator("#open-fig-file").setInputFiles(copy);
     await idle(0).waitFor();
     assert.deepEqual(await scene(), moved);
     if (engine === "chromium" && process.env.PENCIL_NESTED_FRAME_MOVE_PNG)
       await writeFile(process.env.PENCIL_NESTED_FRAME_MOVE_PNG,
         await readFile(capture + "/" + engine + "-nested-frame-move.png"));
     console.log("Passed nested frame move, cancellation, undo/redo and FIG reopen", engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
+async function reverseParent(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.nestedRows = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.nested-board.fig");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const idle = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`);
+    const scene = () => tab.evaluate(() => {
+      const read = (row, parent) => ({
+        id: row.id, name: row.name, parent: row.parentId ?? parent?.id ?? null,
+        local: [row.x - (parent?.x ?? 0), row.y - (parent?.y ?? 0)],
+        world: [row.x, row.y], size: [row.width, row.height],
+        children: (row.parts ?? row.contents ?? []).map(child => read(child, row)),
+      });
+      return read(window.nestedRows[0]);
+    });
+    const layers = () => tab.locator(".layers button").evaluateAll(buttons =>
+      buttons.map(b => [b.textContent, Number(b.dataset.depth)]));
+    const pixel = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const ctx = c.getContext("2d"), m = ctx.getTransform();
+      return ctx.getImageData(m.e + x * m.a, m.f + y * m.d, 1, 1).data[0];
+    }, [x, y]);
+    const dragLayer = async (from, to, ratio = 0.5, cancel = false) => {
+      const src = await tab.locator(".layers button", { hasText: from }).boundingBox();
+      const dst = await tab.locator(".layers button", { hasText: to }).boundingBox();
+      await tab.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+      await tab.mouse.down();
+      await tab.mouse.move(dst.x + dst.width / 2, dst.y + dst.height * ratio, { steps: 4 });
+      if (cancel) await tab.keyboard.press("Escape");
+      await tab.mouse.up();
+    };
+    await idle(0).waitFor();
+    const initial = await scene();
+    const grid = initial.children[0], cell = grid.children[0], label = cell.children[0];
+    const cellBefore = await pixel(168, 168);
+    assert.ok(cellBefore < 80, "Cell fill is dark before reversal");
+    assert.deepEqual(await layers(), [["Board", 0], ["Grid", 1], ["Cell", 2], ["Label", 3]]);
+    // Negative control: Escape cancels a layer drag with zero delta.
+    await dragLayer("Cell", "Board", 0.5, true);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "Escape cancels layer drag");
+    // Negative control: cycle attempts (Grid -> Cell, Board -> Cell) are rejected with zero delta.
+    await dragLayer("Grid", "Cell", 0.5);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "Grid -> Cell cycle rejected");
+    assert.equal(await idle(0).getAttribute("data-undo"), "");
+    await dragLayer("Board", "Cell", 0.5);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "Board -> Cell cycle rejected");
+    // Select Cell and promote it from Grid to Board at index 0.
+    await tab.locator(".layers button", { hasText: "Cell" }).click();
+    await idle(0).and(tab.locator(`[data-selection="${cell.id}"]`)).waitFor();
+    await dragLayer("Cell", "Board", 0.5);
+    await idle(1).and(tab.locator(`[data-selection="${cell.id}"]`)).waitFor();
+    const promoted = await scene();
+    assert.deepEqual(await layers(), [["Board", 0], ["Cell", 1], ["Label", 2], ["Grid", 1]]);
+    assert.deepEqual(promoted.children.map(c => c.name), ["Cell", "Grid"]);
+    assert.deepEqual(promoted.children[0].local, [60, 60]);
+    assert.deepEqual(promoted.children[0].world, [160, 160]);
+    assert.deepEqual(promoted.children[0].children[0].world, [180, 180]);
+    // Reverse parent: drag Grid into Cell at index 0 (before Label).
+    await dragLayer("Grid", "Cell", 0.5);
+    await idle(2).waitFor();
+    const reversed = await scene();
+    assert.deepEqual(await layers(), [["Board", 0], ["Cell", 1], ["Grid", 2], ["Label", 2]]);
+    assert.deepEqual(reversed.children.map(c => c.name), ["Cell"]);
+    assert.deepEqual(reversed.children[0].children.map(c => c.name), ["Grid", "Label"]);
+    assert.deepEqual(reversed.children[0].children[0].local, [-40, -40]);
+    assert.deepEqual(reversed.children[0].children[0].world, [120, 120]);
+    assert.deepEqual(reversed.children[0].children[1].world, [180, 180]);
+    const cellAfter = await pixel(168, 168);
+    assert.ok(cellAfter > 200, "Grid paints on top of Cell once reparented inside Cell");
+    // Negative control after reversal: Cell -> Grid is now a cycle and leaves no delta.
+    await dragLayer("Cell", "Grid", 0.5);
+    await idle(2).waitFor();
+    assert.deepEqual(await scene(), reversed, "Cell -> Grid cycle rejected after reversal");
+    // Undo twice to initial, then redo twice to reversed.
+    await tab.getByTestId("undo").click();
+    await idle(3).waitFor();
+    assert.deepEqual(await scene(), promoted);
+    await tab.getByTestId("undo").click();
+    await idle(4).waitFor();
+    assert.deepEqual(await scene(), initial);
+    assert.equal(await idle(4).getAttribute("data-undo"), "");
+    assert.equal(await pixel(168, 168), cellBefore, "undo restores original z-order raster");
+    await tab.getByTestId("redo").click();
+    await idle(5).waitFor();
+    assert.deepEqual(await scene(), promoted);
+    await tab.getByTestId("redo").click();
+    await idle(6).waitFor();
+    assert.deepEqual(await scene(), reversed);
+    await tab.screenshot({ path: capture + "/" + engine + "-parent-reversal.png" });
+    // Save Copy and reopen FIG: verify parentage, sibling order and world bounds persist.
+    await tab.getByTestId("save").click();
+    await idle(6).and(tab.locator('[data-saved="6"]')).waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-parent-reversal.fig";
+    await (await download).saveAs(copy);
+    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), reversed);
+    assert.deepEqual(await layers(), [["Board", 0], ["Cell", 1], ["Grid", 2], ["Label", 2]]);
+    if (engine === "chromium" && process.env.PENCIL_PARENT_REVERSAL_PNG)
+      await writeFile(process.env.PENCIL_PARENT_REVERSAL_PNG,
+        await readFile(capture + "/" + engine + "-parent-reversal.png"));
+    console.log("Passed parent reversal, cycle rejection, undo/redo and FIG reopen", engine, browser.version());
   } finally {
     await profile.close();
   }
@@ -12636,7 +12767,7 @@ async function clickCards(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-viewport-depth-move.fig";
     await (await download).saveAs(copy);
-    await tab.locator('input[accept=".fig"]').setInputFiles(copy);
+    await tab.locator("#open-fig-file").setInputFiles(copy);
     await idleCard(0).waitFor();
     assert.deepEqual(await card(auto), moved);
     assert.deepEqual((await card(plain)).position, [400, 100]);
@@ -27423,6 +27554,99 @@ async function authorComponents(browser, engine) {
   }
 }
 
+async function updateLibrary(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.libraryProjection = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const panel = tab.locator("#library-panel");
+    const check = panel.getByRole("button", { name: "Check library file…" });
+    const update = panel.getByRole("button", { name: "Update selected" });
+    const disconnect = panel.getByRole("button", { name: "Disconnect", exact: true });
+    const choose = async (button, inputId, file) => {
+      const chooser = tab.waitForEvent("filechooser");
+      await button.click();
+      const picker = await chooser;
+      assert.equal(await picker.element().getAttribute("id"), inputId, "Use the correct FIG picker");
+      await picker.setFiles(capture + "/" + file);
+    };
+    const sizes = () => tab.evaluate(() => ["Primary Button", "Status Chip"].map(name => {
+      const { width, height } = window.libraryProjection.find(row => row.name === name);
+      return [width, height];
+    }));
+    await choose(tab.getByTestId("open"), "open-fig-file", "library-consumer.fig");
+    await expect(panel.getByText("Design Kit", { exact: true })).toBeVisible();
+    await ready(0);
+    assert.deepEqual(await sizes(), [[80, 40], [64, 32]]);
+
+    await choose(check, "library-file", "library-plain.fig");
+    await expect(tab.locator("output.error")).toHaveText("Choose a published .fig library file.");
+    await ready(0);
+    await choose(check, "library-file", "library-v2.fig");
+    const button = panel.getByRole("checkbox", { name: "Button (Modified, 1)" });
+    const chip = panel.getByRole("checkbox", { name: "Chip (Modified, 1)" });
+    await expect(button).toBeChecked();
+    await expect(chip).toBeChecked();
+    for (const [caption, dimensions] of [["Current", [160, 80]], ["Updated", [240, 96]]]) {
+      const image = panel.getByRole("img", { name: "Button " + caption });
+      await expect.poll(() => image.evaluate(img => [img.naturalWidth, img.naturalHeight])).toEqual(dimensions);
+    }
+    await chip.uncheck();
+    await expect(button).toBeChecked();
+    if (engine === "chromium") await panel.screenshot({ path: capture + "/chromium-library-review.png" });
+    await update.click();
+    await ready(1);
+    await expect(update).toBeHidden();
+    assert.deepEqual(await sizes(), [[120, 48], [64, 32]], "Only the selected asset should update");
+
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    assert.deepEqual(await sizes(), [[80, 40], [64, 32]]);
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    assert.deepEqual(await sizes(), [[120, 48], [64, 32]]);
+    await disconnect.click();
+    await ready(4);
+    await expect(panel.getByText("· Disconnected", { exact: true })).toBeVisible();
+    await expect(disconnect).toBeHidden();
+    assert.deepEqual(await sizes(), [[120, 48], [64, 32]], "Disconnect should keep held assets");
+
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="4"][aria-busy="false"]').waitFor()
+      .catch(async error => { throw Error(`Library save: ${await tab.locator("output").textContent()}`, { cause: error }); });
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-library-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await choose(tab.getByTestId("open"), "open-fig-file", copy);
+    await ready(0);
+    await expect(tab.getByTestId("document")).toContainText(copy);
+    await expect(panel.getByText("· Disconnected", { exact: true })).toBeVisible();
+    assert.deepEqual(await sizes(), [[120, 48], [64, 32]]);
+    console.log("Passed workspace Libraries: open, preview, selective update, undo/redo, disconnect and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function drawVectors(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
   try {
@@ -27776,6 +28000,7 @@ async function drawRectangle(browser, engine) {
 
 async function viewportTests(browser, engine) {
   if (process.env.PENCIL_NESTED_FRAME_MOVE === "1") return moveNestedFrame(browser, engine);
+  if (process.env.PENCIL_PARENT_REVERSAL === "1") return reverseParent(browser, engine);
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
   await frameCards(browser, engine);
@@ -28882,7 +29107,7 @@ async function resizeDuringOpen(revision, geometry) {
   assert.equal(edited.dirty, "true");
 
   // Hold this one read until the pointer is down, regardless of file size or host speed.
-  await page.locator('input[type="file"]').evaluate(input => {
+  await page.locator("#open-fig-file").evaluate(input => {
     input.addEventListener("change", () => {
       const file = input.files[0];
       const read = file.arrayBuffer.bind(file);
@@ -29469,7 +29694,7 @@ async function drawAdditionalShapes(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-authoring-polygon.fig";
     await (await download).saveAs(copy);
-    await tab.locator('input[accept=".fig"]').setInputFiles(copy);
+    await tab.locator("#open-fig-file").setInputFiles(copy);
     await snapshot(0);
     const reopenedPolygon = await row(polygon.selection);
     assert.deepEqual([reopenedPolygon.name, reopenedPolygon.outline.type, reopenedPolygon.outline.pointCount,
@@ -29549,7 +29774,7 @@ async function drawAdditionalShapes(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const starCopy = capture + "/" + engine + "-authoring-star.fig";
     await (await starDownload).saveAs(starCopy);
-    await tab.locator('input[accept=".fig"]').setInputFiles(starCopy);
+    await tab.locator("#open-fig-file").setInputFiles(starCopy);
     await snapshot(0);
     const reopenedStar = await row(star.selection);
     assert.deepEqual([reopenedStar.name, reopenedStar.parentId, reopenedStar.outline.type, reopenedStar.outline.pointCount,
@@ -29600,7 +29825,7 @@ async function drawAdditionalShapes(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const nestedCopy = capture + "/" + engine + "-authoring-nested-rectangle.fig";
     await (await nestedDownload).saveAs(nestedCopy);
-    await tab.locator('input[type="file"]').setInputFiles(nestedCopy);
+    await tab.locator("#open-fig-file").setInputFiles(nestedCopy);
     assert.equal((await snapshot(0)).children, parent.children);
     await checkNested();
     await point(450, 140);
@@ -29661,6 +29886,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
         else if (authoringOnly) {
           await authorComponents(client, engine);
+          await updateLibrary(client, engine);
           await drawVectors(client, engine);
           await drawRectangle(client, engine);
           await drawAdditionalShapes(client, engine);

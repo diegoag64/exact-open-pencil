@@ -1,7 +1,8 @@
 # LLP 0302: Edit boards and Markdown specs
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
+**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `tools/session/boards.mjs`, `tools/session/suite.mjs`
 **Source:** `packages/scene-graph/src/figjam`, `packages/core/src/editor/connectors`, `packages/core/src/specs`, `packages/comark/src`, `tests/e2e/canvas/board`, `tests/e2e/tools/spec`, `packages/core/tests/specs`
 **Related:** LLP 0200, LLP 0207, LLP 0208
 
@@ -19,3 +20,9 @@
 ## Verification
 
 3. Press R in a design and a board and compare the tool and resulting node. Move a connected shape, delete and restore it. Edit a Markdown block, undo and reopen. Compare generated bounds, connector bindings and spec tree. Test broken references and unsafe links.
+
+## Proof
+
+[Step 1 evidence](../evidence/0302.md) verifies board document-mode semantics, board commands, synchronous connector routing, and `.jam` save/reopen in Bun and headless Chromium. `engine/boards.mjs` and `engine/session.mjs` expose `documentKind`, Core's document-kind tool visibility and shortcut mappings (`R` -> `RECTANGLE` in design vs `SHAPE_WITH_TEXT` in board; `S` -> `STICKY`, `X` -> `CONNECTOR` in board), sticky-note/shape-with-text/section/palette/connector commands with undo/redo and journal replay parity against Core, synchronous connector routing in `updateRevision()` (with delta negative control and delete/undo restore), and `.jam` round-trip preservation via `engine/formats.mjs`.
+
+`0302/boards-specs` remains `unmeasured`: board typed list shorthands, Markdown spec blocks, source metadata preservation, Comark exchange, broken references/unsafe links, and workspace toolbar/shortcut UI are not yet covered. Next: implement board list shorthands and Markdown spec block editing/rebuilds/Comark exchange (Step 2).

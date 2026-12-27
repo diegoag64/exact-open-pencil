@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -17,7 +17,7 @@ import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRg
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, writeWebSelection } from "./transfer.mjs";
+import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, iconPreviewUrl, searchIcons, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageCropFields = ["x", "y", "width", "height"];
@@ -502,6 +502,19 @@ function layerRows(row) {
   // Selected frames in a closed section have no part of their own.
   const children = [...(row.parts ?? row.contents ?? []), ...(row.picked ?? [])];
   return [row, ...children.flatMap(layerRows)];
+}
+
+function layerTree(rows, pageId) {
+  const items = [];
+  const walk = (list, parentId, depth) => {
+    list.forEach((row, index) => {
+      items.push({ row, parentId, index, depth });
+      const children = row.parts ?? row.contents;
+      if (children?.length) walk(children, row.id, depth + 1);
+    });
+  };
+  walk(rows, pageId, 0);
+  return items;
 }
 
 function rectangleDrawParent(frames, point) {
@@ -1133,6 +1146,12 @@ class Workspace {
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
+          <button type="button" id="insert-icon" aria-controls="icon-picker" aria-expanded="false" disabled></button>
+          <form id="icon-picker" role="search" hidden>
+            <input type="search" maxlength="64" autocomplete="off" aria-labelledby="insert-icon">
+            <p role="status" hidden></p>
+            <div></div>
+          </form>
           <button type="button" id="replace-image" hidden disabled></button>
           <input type="file" id="replacement-image" accept="${replacementImageTypes.join(",")}" hidden>
           <button type="button" id="crop-image" aria-controls="image-crop" aria-expanded="false" hidden disabled></button>
@@ -1160,6 +1179,7 @@ class Workspace {
           <label class="layout-mode" hidden><span></span>
             <select disabled>${layoutModes.map(mode => `<option value="${mode}"></option>`).join("")}</select>
           </label>
+          <button type="button" class="layout-wrap" aria-pressed="false" disabled hidden></button>
           <div class="fields layout-sizing" hidden>
             ${["widthSizing", "heightSizing"].map(field => `<label><span></span>
               <select data-sizing-field="${field}" disabled>
@@ -1172,6 +1192,9 @@ class Workspace {
             <div class="flex-align-grid" role="group" dir="ltr"></div>
             <div>
               <div data-layout-field="itemSpacing" hidden>
+                <label><span></span><input type="number" step="any" min="0" disabled></label>
+              </div>
+              <div data-layout-field="counterAxisSpacing" hidden>
                 <label><span></span><input type="number" step="any" min="0" disabled></label>
               </div>
               <button type="button" class="auto-gap" aria-pressed="false" disabled hidden></button>
@@ -1290,7 +1313,7 @@ class Workspace {
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
           <select class="copies" hidden></select><a class="download-copy" hidden></a>
-          <input type="file" accept=".fig" hidden>
+          <input type="file" id="open-fig-file" accept=".fig" hidden>
         </aside>
       </div>`;
     this.find = (q) => root.querySelector(q);
@@ -1466,7 +1489,7 @@ class Workspace {
         selection.canvas.focus({ preventScroll: true });
       }
     };
-    this.file = this.find('[accept=".fig"]');
+    this.file = this.find("#open-fig-file");
     this.replaceImageButton = this.find("#replace-image");
     this.bindImageCrop();
     this.instanceSwap = this.find("#instance-swap select");
@@ -1476,6 +1499,7 @@ class Workspace {
       if (!this.busy && selection?.length === 1 && instanceSwapTargets?.some(target => target.id === componentId))
         this.apply({ kind: "instanceSwap", id: selection[0], componentId });
     };
+    this.bindIconPicker();
     this.libraryPanel = this.find("#library-panel");
     this.libraryList = this.find(".library-list");
     this.libraryCheckButton = this.find("#library-check");
@@ -1490,7 +1514,8 @@ class Workspace {
     this.libraryCheckButton.onclick = () => {
       const tab = this.tabs.get(this.active);
       if (!this.state?.libraries?.length || !tab?.worker || this.busy) return;
-      libraryChoice = { tab, worker: tab.worker, revision: this.state.revision };
+      const { revision, visit } = this.state;
+      libraryChoice = { tab, worker: tab.worker, revision, visit };
       this.libraryFile.click();
     };
     this.libraryFile.oncancel = () => { libraryChoice = undefined; };
@@ -1500,9 +1525,9 @@ class Workspace {
       const choice = libraryChoice;
       libraryChoice = undefined;
       if (!file || !choice) return;
-      const { tab, worker, revision } = choice;
+      const { tab, worker, revision, visit } = choice;
       const isCurrent = () => !this.closed && !this.busy && this.tabs.get(this.active) === tab &&
-        this.worker === worker && this.state?.revision === revision;
+        this.worker === worker && this.state?.revision === revision && this.state.visit === visit;
       if (!isCurrent()) return;
       if (!file.name.toLowerCase().endsWith(".fig")) return this.notice(libraryLabels[this.language].notLibrary, true);
       let data;
@@ -1511,7 +1536,7 @@ class Workspace {
       await this.run(async () => {
         let library;
         try {
-          ({ library } = await this.sendRequest(worker, { op: "inspectLibrary", data }));
+          ({ library } = await this.ask(worker, { op: "inspectLibrary", data, revision, visit }));
         } catch (error) {
           throw error.message === "not-a-library" ? Error(libraryLabels[this.language].notLibrary) : error;
         }
@@ -1570,6 +1595,86 @@ class Workspace {
       const { tab, nodeId } = choice;
       await this.canvasTransfer("replaceImage", { doc: tab, nodeId, bytes, mimeType, resetCrop: false });
     };
+    this.find(".layers").addEventListener("pointerdown", event => {
+      if (event.button !== 0 || this.busy || this.editing || !this.state || this.state.tour) return;
+      const source = event.target.closest("button[data-layer]");
+      if (!source) return;
+      this.cancelLayerDrag();
+      const drag = {
+        id: source.dataset.layer,
+        pointer: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+        target: null,
+        mode: null,
+      };
+      const clearDrop = () => {
+        for (const el of this.find(".layers").querySelectorAll("[data-drop]")) delete el.dataset.drop;
+      };
+      const onMove = moveEvent => {
+        if (moveEvent.pointerId !== drag.pointer || this.layerDrag !== drag) return;
+        if (!drag.moved && Math.hypot(moveEvent.clientX - drag.startX, moveEvent.clientY - drag.startY) < 4) return;
+        drag.moved = true;
+        clearDrop();
+        const hit = this.host.shadowRoot.elementFromPoint(moveEvent.clientX, moveEvent.clientY)?.closest?.(".layers button[data-layer]");
+        if (hit && hit.dataset.layer !== drag.id) {
+          const rect = hit.getBoundingClientRect();
+          const ratio = rect.height ? (moveEvent.clientY - rect.top) / rect.height : 0.5;
+          drag.target = hit.dataset.layer;
+          drag.mode = hit.classList.contains("frame") && ratio >= 0.25 && ratio <= 0.75
+            ? "into" : (ratio < 0.5 ? "before" : "after");
+          hit.dataset.drop = drag.mode;
+        } else {
+          drag.target = null;
+          drag.mode = null;
+        }
+      };
+      const onKey = keyEvent => {
+        if (keyEvent.key === "Escape") {
+          keyEvent.preventDefault();
+          this.cancelLayerDrag();
+        }
+      };
+      const finish = endEvent => {
+        if (endEvent && endEvent.pointerId !== drag.pointer) return;
+        if (this.layerDrag !== drag) return;
+        const commit = endEvent?.type === "pointerup" && drag.moved && drag.target && this.state;
+        const { id, target, mode } = drag;
+        this.cancelLayerDrag();
+        if (!commit) return;
+        this.suppressLayerClick = true;
+        setTimeout(() => { this.suppressLayerClick = false; }, 0);
+        const tree = layerTree(this.state.rows, this.state.page);
+        const sourceItem = tree.find(item => item.row.id === id);
+        const targetItem = tree.find(item => item.row.id === target);
+        if (!targetItem) return;
+        let parentId, index;
+        if (mode === "into") {
+          parentId = targetItem.row.id;
+          index = 0;
+        } else {
+          parentId = targetItem.parentId;
+          const same = sourceItem && sourceItem.parentId === parentId && sourceItem.index < targetItem.index;
+          index = mode === "before" ? (same ? targetItem.index - 1 : targetItem.index) : (same ? targetItem.index : targetItem.index + 1);
+        }
+        this.apply({ kind: "reparent", id, parentId, index });
+      };
+      drag.cleanup = () => {
+        clearDrop();
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("keydown", onKey, true);
+        window.removeEventListener("blur", finish);
+      };
+      this.layerDrag = drag;
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
+      window.addEventListener("keydown", onKey, true);
+      window.addEventListener("blur", finish);
+    });
     this.boxOptions = this.find(".text-box-options");
     this.axisGroup = this.find(".font-axes");
     this.textLengths = this.find(".text-lengths");
@@ -2378,6 +2483,16 @@ class Workspace {
       const layout = { kind: "layout", id: row.id, field: "layoutMode", value };
       if (this.editing) this.pendingEdits.push({ layout });
       else if (row.layoutMode !== value) this.apply(layout);
+    };
+    this.layoutWrap = this.find(".layout-wrap");
+    this.layoutWrap.onclick = () => {
+      const row = this.selected();
+      if (this.layoutWrap.disabled || row?.layoutWrap == null) return;
+      const pending = this.pendingEdits.findLast(edit => edit.layout?.field === "layoutWrap" && edit.layout.id === row.id);
+      const current = pending?.layout.value ?? row.layoutWrap;
+      const layout = { kind: "layout", id: row.id, field: "layoutWrap", value: current === "WRAP" ? "NO_WRAP" : "WRAP" };
+      if (this.editing) this.pendingEdits.push({ layout });
+      else this.apply(layout);
     };
     this.layoutSizing = this.find(".layout-sizing");
     this.sizingMenus = [...this.layoutSizing.querySelectorAll("select")];
@@ -3793,6 +3908,7 @@ class Workspace {
     this.busy = true;
     this.find(".asset-export").disabled = true;
     this.replaceImageButton.disabled = true;
+    this.iconButton.disabled = true;
     this.libraryCheckButton.disabled = true;
     this.libraryApplyButton.disabled = true;
     this.cropImageButton.disabled = true;
@@ -3802,6 +3918,7 @@ class Workspace {
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
       this.layoutMode.disabled = true;
+      this.layoutWrap.disabled = true;
       for (const menu of this.sizingMenus) menu.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
@@ -3905,6 +4022,91 @@ class Workspace {
     return current?.tab === tab && this.worker === worker && current.nodeId === nodeId && current.page === page &&
       current.activePane === activePane && current.visit === visit && current.revision === revision;
   }
+  bindIconPicker() {
+    const button = this.iconButton = this.find("#insert-icon");
+    const form = this.iconPicker = this.find("#icon-picker");
+    const field = form.querySelector("input");
+    const status = form.querySelector("p");
+    const results = form.querySelector("div");
+    let timer, request;
+    const report = (index = 0) => {
+      status.hidden = !index;
+      status.dataset.label = index;
+      status.textContent = index ? iconLabels[this.language][index] : "";
+    };
+    const stop = () => {
+      clearTimeout(timer);
+      request?.abort();
+      request = undefined;
+    };
+    const choose = async name => {
+      const tab = this.tabs.get(this.active);
+      if (!tab?.worker || this.busy) return;
+      const canvas = this.activeCanvas();
+      const pane = this.panes[this.state.activePane ?? 0];
+      const point = { x: (canvas.clientWidth / 2 - pane.left) / pane.scale,
+        y: (canvas.clientHeight / 2 - pane.top) / pane.scale };
+      this.closeIconPicker();
+      canvas.focus({ preventScroll: true });
+      await this.canvasTransfer("insertIcon", { doc: tab, name, point });
+    };
+    const search = async () => {
+      stop();
+      const query = field.value.trim();
+      results.replaceChildren();
+      report();
+      if (!query) return;
+      const current = request = new AbortController();
+      try {
+        const names = await searchIcons({ query, signal: current.signal });
+        if (request !== current) return;
+        report(names.length ? 0 : 2);
+        results.replaceChildren(...names.map(name => {
+          const choice = document.createElement("button");
+          choice.type = "button";
+          choice.title = name;
+          choice.setAttribute("aria-label", name);
+          const preview = Object.assign(document.createElement("img"),
+            { alt: "", loading: "lazy", crossOrigin: "anonymous", referrerPolicy: "no-referrer" });
+          preview.src = iconPreviewUrl(name);
+          choice.append(preview);
+          choice.onclick = () => choose(name);
+          return choice;
+        }));
+      } catch {
+        if (request === current) report(3);
+      }
+    };
+    this.closeIconPicker = () => {
+      stop();
+      form.hidden = true;
+      field.value = "";
+      results.replaceChildren();
+      report();
+      button.setAttribute("aria-expanded", "false");
+    };
+    button.onclick = () => {
+      if (!form.hidden) return this.closeIconPicker();
+      form.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      field.focus({ preventScroll: true });
+    };
+    field.oninput = () => {
+      stop();
+      timer = setTimeout(search, 250);
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      search();
+    };
+    form.onkeydown = event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeIconPicker();
+      button.focus({ preventScroll: true });
+    };
+  }
   bindImageCrop() {
     const button = this.cropImageButton = this.find("#crop-image");
     const form = this.imageCropForm = this.find("#image-crop");
@@ -3964,7 +4166,7 @@ class Workspace {
     this.imageCropForm.hidden = true;
     this.cropImageButton.setAttribute("aria-expanded", "false");
   }
-  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop }) {
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
     const contents = channel && Promise.withResolvers();
@@ -3991,9 +4193,10 @@ class Workspace {
       this.transferring = tab;
       try {
         await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
-          nodeId, crop, bytes, mimeType, resetCrop,
+          nodeId, crop, bytes, mimeType, resetCrop, name,
           revision: this.state.revision, pane: this.state.activePane });
       } catch (error) {
+        if (action === "insertIcon") throw Error(iconLabels[this.language][4]);
         if (action === "cropImage") throw Error(imageCropLabels[this.language][7]);
         if (action !== "replaceImage") throw error;
         throw Error(imageReplacementLabels[this.language][1]);
@@ -4037,6 +4240,12 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    const [insertIcon, searchIcon] = iconLabels[code];
+    this.iconButton.textContent = insertIcon;
+    const iconSearch = this.iconPicker.querySelector("input");
+    iconSearch.placeholder = searchIcon;
+    const iconStatus = this.iconPicker.querySelector("p");
+    if (!iconStatus.hidden) iconStatus.textContent = iconLabels[code][iconStatus.dataset.label];
     this.replaceImageButton.textContent = imageReplacementLabels[code][0];
     const [crop, ...cropLabels] = imageCropLabels[code];
     this.cropImageButton.textContent = crop;
@@ -5500,14 +5709,16 @@ class Workspace {
     this.layoutPanes();
     const layers = this.find(".layers");
     const focused = layers.querySelector("button:focus")?.dataset.layer;
+    const tree = layerTree(rows, state.page);
     // A blur can commit and redraw between pointerdown and click on
     // another layer. Keep its button mounted when the order is unchanged.
-    if (rows.length !== layers.children.length ||
-        rows.some((row, i) => layers.children[i].dataset.layer !== row.id)) {
-      layers.replaceChildren(...rows.map(({ id }) => {
+    if (tree.length !== layers.children.length ||
+        tree.some(({ row }, i) => layers.children[i].dataset.layer !== row.id)) {
+      layers.replaceChildren(...tree.map(({ row: { id } }) => {
         const button = document.createElement("button");
         button.dataset.layer = id;
         button.onclick = () => {
+          if (this.suppressLayerClick) return;
           if (this.editing) this.pendingEdits.push({ selection: [id] });
           else this.apply({ kind: "select", ids: [id] });
         };
@@ -5515,9 +5726,14 @@ class Workspace {
       }));
       if (focused) ([...layers.children].find(button => button.dataset.layer === focused) || this.activeCanvas()).focus();
     }
-    rows.forEach((row, i) => {
+    tree.forEach(({ row, parentId, index, depth }, i) => {
       const button = layers.children[i];
       button.classList.toggle("frame", !!row.frame);
+      button.dataset.parent = parentId;
+      button.dataset.index = String(index);
+      button.dataset.depth = String(depth);
+      if (depth > 0) button.style.setProperty("--depth", String(depth));
+      else button.style.removeProperty("--depth");
       if (button.textContent !== row.name) button.textContent = row.name;
       button.setAttribute("aria-pressed", selection.includes(row.id));
     });
@@ -5924,12 +6140,15 @@ class Workspace {
     const [flow, ...flows] = layoutModeLabels[this.language] ?? layoutModeLabels.en;
     this.layoutMode.previousElementSibling.textContent = flow;
     for (const [index, label] of flows.entries()) this.layoutMode.options[index].textContent = label;
+    this.layoutWrap.textContent = layoutWrapLabels[this.language] ?? layoutWrapLabels.en;
     for (const [index, menu] of this.sizingMenus.entries()) {
       menu.previousElementSibling.textContent = index ? height : width;
       for (const [option, label] of modes.entries()) menu.options[option].textContent = label;
     }
     for (const { input, field } of this.layoutFields) {
-      const axis = field === "itemSpacing" ? row?.layoutMode : gridGapAxes.get(field);
+      const axis = field === "itemSpacing" ? row?.layoutMode
+        : field === "counterAxisSpacing" ? (row?.layoutMode === "HORIZONTAL" ? "VERTICAL" : row?.layoutMode === "VERTICAL" ? "HORIZONTAL" : undefined)
+        : gridGapAxes.get(field);
       input.previousElementSibling.textContent = gap[axis] ?? padding[field] ?? "";
     }
     this.paddingToggle.textContent = padding.individualPadding;
@@ -6105,6 +6324,8 @@ class Workspace {
   inspect() {
     this.inspectExport();
     this.inspectLink();
+    this.iconButton.disabled = !this.state || this.state.tour || this.busy;
+    if (this.state?.tour) this.closeIconPicker();
     this.replaceImageButton.hidden = !this.state?.imageTarget;
     this.replaceImageButton.disabled = this.replaceImageButton.hidden || this.busy;
     this.cropImageButton.hidden = !this.state?.imageCropWindow;
@@ -6130,6 +6351,10 @@ class Workspace {
     this.inspectVariableModes(row);
     this.inspectVariableBindings(row);
     this.inspectVariableValues(row);
+    this.layoutWrap.hidden = row?.layoutWrap == null;
+    this.layoutWrap.disabled = this.layoutWrap.hidden || (this.busy && !this.editing);
+    const wrap = this.pendingEdits.findLast(edit => edit.layout?.field === "layoutWrap" && edit.layout.id === row?.id);
+    this.layoutWrap.setAttribute("aria-pressed", String((wrap?.layout.value ?? row?.layoutWrap) === "WRAP"));
     this.inspectLayoutSizing(row);
     const automatic = this.inspectFlexAlignment(row);
     const paired = !this.individualPadding &&
@@ -8385,6 +8610,12 @@ class Workspace {
     for (const { bitmap } of tab.images.values()) bitmap.close();
     tab.images.clear();
   }
+  cancelLayerDrag() {
+    if (!this.layerDrag) return;
+    const drag = this.layerDrag;
+    this.layerDrag = null;
+    drag.cleanup();
+  }
   clearLibraryPreview() {
     if (this.libraryPreview) {
       for (const url of this.libraryPreview.urls) URL.revokeObjectURL(url);
@@ -8494,6 +8725,7 @@ class Workspace {
   }
   destroy() {
     this.clearLibraryPreview();
+    this.cancelLayerDrag();
     this.styleDraft?.raster?.bitmap.close();
     this.styleDraft = null;
     this.releaseStylePreview(false);
