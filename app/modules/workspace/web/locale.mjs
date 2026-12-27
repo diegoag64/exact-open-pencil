@@ -2002,6 +2002,20 @@ export const assetExportLabels = {
   "ru": ["Экспорт", "Добавить экспорт", "Удалить экспорт", "Формат экспорта", "Масштаб экспорта", "Смешанное", "Неподдерживаемые эффекты"],
   "zh-CN": ["导出", "添加导出", "移除导出", "导出格式", "导出缩放", "混合", "不支持的效果"],
 };
+export const cancelExportLabels = {
+  "en": "Cancel export",
+  "ar": "إلغاء التصدير",
+  "de": "Export abbrechen",
+  "es": "Cancelar exportación",
+  "fr": "Annuler l’export",
+  "it": "Annulla esportazione",
+  "ja": "エクスポートをキャンセル",
+  "ko": "내보내기 취소",
+  "pl": "Anuluj eksport",
+  "pt-BR": "Cancelar exportação",
+  "ru": "Отменить экспорт",
+  "zh-CN": "取消导出",
+};
 
 export const gamutLabels = {
   "en": ["The canvas previews Display-P3 colors in sRGB. The document keeps its color space.", "Check browser support", "Dismiss"],

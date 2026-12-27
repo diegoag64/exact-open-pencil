@@ -29,6 +29,7 @@ import { readDotLottie, readLottie } from "./lottie.mjs";
 import { verifyJSX } from "./jsx.mjs";
 import { verifyCode } from "./code.mjs";
 import { verifyDocuments } from "./documents.mjs";
+import { verifyCancellation } from "./cancel.mjs";
 
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
@@ -731,4 +732,5 @@ await verifyCode(io, {
 const missingAdapters = EXPORT_ADAPTER_MATRIX.filter(({ format }) => !coveredAdapters.has(format)).map(({ format }) => format);
 assert.deepEqual(missingAdapters, [], `Missing artifact checks for: ${missingAdapters.join(", ")}`);
 console.log(`PASS all ${EXPORT_ADAPTER_MATRIX.length} export adapters have an artifact check`);
-console.log("23 export checks passed");
+await verifyCancellation(args.includes("--cancel-negative-control"));
+console.log("26 export checks passed");

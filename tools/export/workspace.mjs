@@ -131,6 +131,46 @@ try {
     return context.getImageData(0, 0, bitmap.width, bitmap.height).data.filter((value, i) => i % 4 === 3 && value > 200).length;
   }, [...layers["Export label@2x.png"]]);
   assert(ink > 500, `worker PNG must draw text, found ${ink} opaque pixels`);
+  const cancel = page.getByRole("button", { name: "Cancel export" });
+  await expect(cancel).toBeHidden();
+  let downloads = 0;
+  const count = () => downloads++;
+  page.on("download", count);
+  await page.evaluate(() => {
+    window.replies = [];
+    workspace.worker.addEventListener("message", ({ data }) => {
+      if (data.error || data.result) window.replies.push(data.error ? "aborted" : "file");
+    });
+  });
+  const cancelled = async expected => {
+    await expect(cancel).toBeHidden();
+    await expect(download).toBeEnabled();
+    assert.deepEqual(await page.evaluate(() => window.replies.splice(0)), expected);
+    await expect(page.locator(".inspector output")).not.toContainText("Unsupported effects");
+    assert.deepEqual(await documentState(), unexported, "a cancelled export must not edit the document");
+  };
+  // Both clicks land in one task, so the request to cancel follows the export into the worker.
+  await page.evaluate(buttons => { for (const button of buttons) button.click(); },
+    [await download.elementHandle(), await page.locator(".cancel-export").elementHandle()]);
+  await cancelled(["aborted"]);
+  // Holding the request back keeps the button on screen, and cancels before the worker has the export.
+  await page.evaluate(() => { workspace.worker.draftReply = new Promise(resolve => { window.release = resolve; }); });
+  await download.click();
+  await expect(cancel).toBeVisible();
+  await expect(cancel).toBeEnabled();
+  await expect(download).toBeDisabled();
+  if (mode === "--cancel-workspace-out") await page.screenshot({ path: visual });
+  await cancel.click();
+  await expect(cancel).toBeDisabled();
+  await page.evaluate(() => window.release());
+  await cancelled(["aborted"]);
+  assert.equal(downloads, 0, "a cancelled export must not download");
+  const [againName, again] = await save();
+  assert.equal(againName, "export.zip");
+  assert.deepEqual(Object.keys(unzipSync(again)), Object.keys(layers));
+  assert.equal(downloads, 1);
+  page.off("download", count);
+  console.log("PASS workspace Cancel export aborts in the worker, downloads nothing and exports again");
   await page.evaluate(() => workspace.apply({ kind: "select", ids: [] }));
   assert.deepEqual(await documentState(), unexported, "export must not edit the document");
   await layer.click();
@@ -340,6 +380,35 @@ try {
     console.log("PASS captured the verified Lottie and dotLottie workspace rows in headless Chromium");
   }
   console.log("PASS workspace direct Lottie and dotLottie downloads, keyframes and picture, mixed ZIP, and unchanged history");
+
+  // An autosave snapshot still unanswered when its tab goes, with the export queued behind it.
+  await page.evaluate(() => {
+    const worker = workspace.worker, post = worker.postMessage.bind(worker);
+    worker.postMessage = message => message.op === "snapshot" || post(message);
+    void workspace.ask(worker, { op: "snapshot" }).catch(() => {});
+  });
+  await download.click();
+  await expect(cancel).toBeVisible();
+  // This page has no tab strip, so mounting stops before it releases commands.
+  await page.evaluate(() => { workspace.early = null; });
+  const tabs = () => page.evaluate(() => workspace.tabs.size);
+  const openTabs = await tabs();
+  const close = choice => page.evaluate(choice => choice
+    ? workspace.command("resolveClose", { choice }) : workspace.command("closeTab", { fromMenu: true }), choice);
+  await close();
+  assert.equal(await page.evaluate(() => workspace.pendingClose?.id === workspace.active), true,
+    "closing an edited tab mid-export must ask about its changes");
+  await close("cancel");
+  assert.equal(await tabs(), openTabs);
+  await expect(cancel).toBeVisible();
+  await close();
+  // Discarding terminates the worker the export is waiting on.
+  await close("discard");
+  assert.equal(await tabs(), openTabs - 1);
+  await expect(cancel).toBeHidden();
+  await expect.poll(() => page.evaluate(() => workspace.busy)).toBe(false);
+  await expect(page.locator(".inspector output")).not.toContainText("abort");
+  console.log("PASS workspace closing a tab mid-export releases the workspace");
 
   for (const entry of ["Single.html", "Deck.html"]) {
     const show = await browser.newPage({ viewport: { width: 320, height: 180 }, reducedMotion: "reduce" });

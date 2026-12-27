@@ -10,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1570,6 +1570,7 @@ class Workspace {
             <div class="export-rows"></div>
             <button type="button" class="run-export" hidden></button>
           </fieldset>
+          <button type="button" class="cancel-export" hidden></button>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
           <select class="copies" hidden></select><a class="download-copy" hidden></a>
@@ -5179,7 +5180,7 @@ class Workspace {
       this.afterEdit ??= [name, args];
       return;
     }
-    if (this.busy && this.transferring && !this.closed) {
+    if (this.busy && (this.transferring || this.exporting) && !this.closed) {
       if (name === "closeTab") return this.closeTab(this.active, args.fromMenu, args.middle);
       if (name === "resolveClose" && args.choice !== "save") return this.resolveClose(args.choice);
       if (name === "resolveClose") this.afterEdit ??= [name, args];
@@ -5515,12 +5516,13 @@ class Workspace {
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
     const pageSwitch = message.op === "previousPage" || message.op === "nextPage";
-    const signal = message.op === "transfer" ? worker.transferAbort.signal : null;
+    // Closing the tab terminates its worker, which then never replies.
+    const { signal } = worker.transferAbort;
     let cancel;
     const reply = new Promise((resolve, reject) => {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       cancel = () => reject(signal.reason);
-      signal?.addEventListener("abort", cancel, { once: true });
+      signal.addEventListener("abort", cancel, { once: true });
       worker.onmessage = ({ data, ports }) => {
         if (data.automationConsent || data.automationConsentCancelled || data.automationChanged || data.automationClosed) return;
         if (data.progress) {
@@ -5546,8 +5548,8 @@ class Workspace {
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
-    if (signal) return reply.finally(() => signal.removeEventListener("abort", cancel));
-    return pageSwitch ? reply.finally(() => { delete this.host.dataset.phase; }) : reply;
+    const settled = reply.finally(() => signal.removeEventListener("abort", cancel));
+    return pageSwitch ? settled.finally(() => { delete this.host.dataset.phase; }) : settled;
   }
   async open(file, sourceKey, tour = false, documentKind = "design") {
     if (file && !workspaceFile.test(file.name))
@@ -7626,8 +7628,29 @@ class Workspace {
     return this.run(async () => {
       const { revision, visit } = this.state;
       const tab = this.active;
-      const file = await this.ask(this.worker, { op: "export", revision, visit, target });
+      const worker = this.worker;
+      const cancel = this.find(".cancel-export");
+      const request = { op: "export", revision, visit, target };
+      let file;
+      cancel.textContent = cancelExportLabels[this.language];
+      cancel.onclick = () => {
+        // The request may still be waiting behind a preview.
+        request.cancelled = cancel.disabled = true;
+        worker.postMessage({ cancelExport: true });
+      };
+      cancel.disabled = cancel.hidden = false;
+      this.exporting = true;
+      try {
+        file = await this.ask(worker, request);
+      } catch (error) {
+        if (!request.cancelled && !worker.transferAbort.signal.aborted) throw error;
+      } finally {
+        cancel.hidden = true;
+        this.exporting = false;
+      }
       if (this.closed || this.active !== tab) return;
+      // The worker may have finished before the request to cancel reached it.
+      if (request.cancelled) return this.showRevision();
       const url = URL.createObjectURL(new Blob([file.data], { type: file.mimeType }));
       const link = document.createElement("a");
       link.href = url;
