@@ -45,6 +45,7 @@ import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
 import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
+import { setHTMLEngineLocator } from "@open-pencil/html-engine/styles";
 import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
@@ -64,10 +65,12 @@ import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFont
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
 import { documentVariableCatalog, documentVariableValue, layerVariableBindings, layerVariableValues } from "./variables.mjs";
+import { vectorArtworkChildren } from "./vector.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
+setHTMLEngineLocator(() => asset("html-engine.wasm"));
 // Core loads its other bundled fonts when text first needs them, but finds no
 // window in a worker and looks for them on disk. Styles that load together
 // share one file, as in Core.
@@ -360,7 +363,7 @@ function motionTarget(state) {
 
 function supportedBox(n) {
   if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
-  if (vectorLayer(n) || n.type === "CONNECTOR") return n.width >= 0 && n.height >= 0 &&
+  if (vectorLayer(n) || n.type === "GROUP" || n.type === "CONNECTOR") return n.width >= 0 && n.height >= 0 &&
     fitsRaster(Math.max(1, n.width), Math.max(1, n.height));
   return n.width > 0 && n.height > 0 && ((n.width <= 4096 && n.height <= 4096) ||
     (container(n) && fitsRaster(n.width, n.height)));
@@ -372,7 +375,8 @@ function supported(page, scene = graph) {
     !layers ||
     layers.some(
       (n, i) =>
-        (!pageLeaf(n) && !wholePageFrame(n, scene) && !rectangleFrame(n, scene) &&
+        (!pageLeaf(n) && !(n.type === "GROUP" && vectorArtworkChildren(scene, n)) &&
+          !wholePageFrame(n, scene) && !rectangleFrame(n, scene) &&
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
             (n.rotation && !(i === 0 && transformedSection(n, scene))))) ||
@@ -707,6 +711,22 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       row.bounds = getAxisAlignedWorldBounds(n, graph);
       const label = frameLabelPlacement(n, graph, undefined, { x: 0.5, y: 1 });
       row.sizeAnchor = [label.x - row.x, label.y - row.y, label.rotation];
+    }
+    const artwork = vectorArtworkChildren(graph, n);
+    if (artwork) {
+      row.frame = true;
+      row.hidden = row.hidden || !n.visible;
+      row.clip = clipsChildren(n);
+      row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
+      const children = artwork.filter(child => !child.isMask && !child.internalOnly).map(child => ({
+        id: child.id, parentId: n.id, name: child.name, nested: true,
+        locked: row.locked || child.locked, hidden: row.hidden || !child.visible,
+        x: row.x + child.x, y: row.y + child.y, width: child.width, height: child.height,
+      }));
+      if (row.nested) row.contents = children;
+      else row.parts = children;
+      hitRows(children, 0, false, world);
+      continue;
     }
     if (n.type === "SECTION") {
       // Open a simple frame row for navigation only. More complex sections
@@ -1618,7 +1638,7 @@ async function render(rows, scene = graph) {
       withTextInkMeasurer(text => measureInk(renderer, text), () => {
         const bounds = rasterBounds(scene, node);
         // Keep unpainted layers selectable without an empty PNG.
-        if (!bounds && (pageLeaf(node) || container(node))) {
+        if (!bounds && (pageLeaf(node) || container(node) || (node.type === "GROUP" && vectorArtworkChildren(scene, node)))) {
           // The host may still hold the layer's previous painted image.
           clearedImages.push(row.id);
           return;
