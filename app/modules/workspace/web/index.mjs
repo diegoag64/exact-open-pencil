@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, paddingLabels, sizingLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, paddingLabels, sizingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -517,8 +517,8 @@ function rectangleDrawParent(frames, point) {
   }
 }
 
-// Page guides apply to the whole moving selection. Nested layers are
-// still read-only. Rows with rotation already carry their world box.
+// Page guides apply to the whole moving top-level selection.
+// Rows with rotation already carry their world box.
 function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
   const ids = drag.group ?? new Set([drag.id]);
   const boxes = [], targets = [];
@@ -634,7 +634,10 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
     }
     if (selection.length && (row.parts || row.contents || row.picked)) {
       for (const child of layerRows(row).slice(1)) {
-        if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
+        if (!child.hidden && selection.includes(child.id)) {
+          const { x, y } = moving?.id === child.id ? moving : child;
+          outlines.push({ x, y, row: child });
+        }
       }
     }
   }
@@ -1155,6 +1158,7 @@ class Workspace {
             <label data-layout-field="paddingLeft" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <button type="button" class="padding-toggle" aria-pressed="false" hidden></button>
           </div>
+          <div class="fields variable-modes" hidden></div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
             <button type="button" data-property="remove-text-link" hidden>
@@ -2317,6 +2321,20 @@ class Workspace {
     };
     this.autoGap = this.find(".auto-gap");
     this.autoGap.onclick = () => this.setFlexAlignment({ auto: true });
+    this.variableModeGroup = this.find(".variable-modes");
+    this.variableModeGroup.onchange = ({ target }) => {
+      const row = this.selected();
+      if (!row || !target.matches("select")) return;
+      const { collectionId } = target.dataset;
+      const choice = this.state.variableModes?.find(mode => mode.collectionId === collectionId);
+      const modeId = target.value || null;
+      if (!choice || target.disabled || this.busy) {
+        target.value = choice?.explicitModeId ?? "";
+        return;
+      }
+      if (modeId !== choice.explicitModeId)
+        this.apply({ kind: "variableMode", id: row.id, collectionId, modeId });
+    };
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -3994,6 +4012,7 @@ class Workspace {
     this.find("#position-heading").textContent = this.panelText.position;
     this.inspectExport();
     this.labelLayout();
+    this.inspectVariableModes();
     if (!this.state) this.find("#page").textContent = this.panelText.pages;
     this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
@@ -5828,6 +5847,40 @@ class Workspace {
     this.alignmentTabStop(group, group.contains(focused) ? focused : undefined);
     return automatic;
   }
+  inspectVariableModes(row = this.selected()) {
+    const group = this.variableModeGroup;
+    const choices = row ? this.state.variableModes ?? [] : [];
+    const [field, inherit, unavailable] = variableModeLabels[this.language] ?? variableModeLabels.en;
+    group.hidden = !choices.length;
+    if (group.children.length !== choices.length ||
+        choices.some(({ collectionId }, index) => group.children[index].dataset.collectionId !== collectionId)) {
+      group.replaceChildren(...choices.map(({ collectionId }) => {
+        const label = document.createElement("label");
+        label.dataset.collectionId = collectionId;
+        const select = document.createElement("select");
+        select.dataset.collectionId = collectionId;
+        label.append(document.createElement("span"), select);
+        return label;
+      }));
+    }
+    choices.forEach(({ collectionName, modes, explicitModeId }, index) => {
+      const [labelText, select] = group.children[index].children;
+      labelText.textContent = `${field}: ${collectionName}`;
+      const options = [{ id: "", name: inherit }, ...modes];
+      if (explicitModeId !== null && !modes.some(({ id }) => id === explicitModeId))
+        options.push({ id: explicitModeId, name: unavailable, disabled: true });
+      if (select.options.length !== options.length ||
+          options.some(({ id, name, disabled }, i) => select.options[i].value !== id ||
+            select.options[i].text !== name || select.options[i].disabled !== !!disabled))
+        select.replaceChildren(...options.map(({ name, id, disabled }) => {
+          const option = new Option(name, id);
+          option.disabled = !!disabled;
+          return option;
+        }));
+      select.value = explicitModeId ?? "";
+      select.disabled = this.busy;
+    });
+  }
   inspect() {
     this.inspectExport();
     this.inspectLink();
@@ -5852,6 +5905,7 @@ class Workspace {
     this.layoutMode.disabled = this.layoutMode.parentElement.hidden || (this.busy && !this.editing);
     const mode = this.pendingEdits.findLast(edit => edit.layout?.field === "layoutMode" && edit.layout.id === row?.id);
     this.layoutMode.value = mode?.layout.value ?? row?.layoutMode ?? "";
+    this.inspectVariableModes(row);
     this.inspectLayoutSizing(row);
     const automatic = this.inspectFlexAlignment(row);
     const paired = !this.individualPadding &&
@@ -7186,7 +7240,14 @@ class Workspace {
       if (drag?.canvas !== c || !drag.id || drag.touch) return;
       e.preventDefault();
       this.cancelMove();
-      if (drag.group) {
+      if (drag.moveOrigin) {
+        const hit = this.canvasHit(index, e, false, true, false, true);
+        if (hit && hit.id !== drag.id) {
+          this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
+          nestedPress = hit.id;
+          this.apply({ kind: "select", ids: [hit.id] }).finally(() => { nestedPress = null; });
+        }
+      } else if (drag.group) {
         const ids = [drag.id];
         if (this.busy) this.pendingEdits.push({ selection: ids });
         else this.apply({ kind: "select", ids });
@@ -7466,8 +7527,8 @@ class Workspace {
       if (hit && e.shiftKey && e.pointerType === "mouse" && !this.busy) {
         const rows = (this.state.panePages?.[index] ?? this.state).rows;
         const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-        // A nested selection has no move intent yet. Toggle it without
-        // arming a top-level drag. Adding a child replaces its ancestor.
+        // Toggle nested members without arming a group drag.
+        // Adding a child replaces its ancestor.
         if ((hit.frame && !hit.movableFrame) || hit.nested || selected.some(id => parentOf(rows, id))) {
           const ancestors = new Set();
           for (let parent = parentOf(rows, hit.id); parent; parent = parentOf(rows, parent.id))
@@ -7551,7 +7612,9 @@ class Workspace {
       }
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
-      if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || (hit.frame && !hit.movableFrame)) {
+      const nestedMove = hit?.moveOrigin && prior.length === 1 && prior[0] === hit.id;
+      if (!hit || (hit.nested && !nestedMove) || (e.pointerType === "touch" && hit !== this.selected()) ||
+          (hit.frame && !hit.movableFrame)) {
         const ids = pressIds;
         // A second contact may turn the first press into a pinch. Leave the
         // worker free and preserve selection until a single finger lifts.
@@ -7709,7 +7772,7 @@ class Workspace {
       dx /= pane.scale;
       dy /= pane.scale;
       const page = this.state.panePages?.[index] ?? this.state;
-      const snap = e.ctrlKey ? null : moveSnap(this.drag, page, pane.scale, dx, dy, !this.pixelSnapOff);
+      const snap = e.ctrlKey || row.moveOrigin ? null : moveSnap(this.drag, page, pane.scale, dx, dy, !this.pixelSnapOff);
       this.drag.snaps = snap?.guides;
       // OpenPencil chooses the dominant axis again after applying both corrections.
       dx += snap?.correction.x ?? 0;
@@ -7796,7 +7859,7 @@ class Workspace {
       }
       // Like OpenPencil onMouseUp, commit the last displayed move or pan.
       if (!this.drag.id && !this.drag.pan) c.onpointermove(e);
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy } = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin } = this.drag;
       this.drag = null;
       if (removeOnClick && !dragStarted) {
         if (this.busy) this.pendingEdits.push({ selection: removeOnClick });
@@ -7825,7 +7888,7 @@ class Workspace {
       }
       if (dragStarted) {
         const move = group ? { kind: "translateSelection", ids: [...group], dx, dy }
-          : { kind: "move", id, x, y };
+          : { kind: "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
@@ -7833,6 +7896,8 @@ class Workspace {
           this.queuedMove = true;
           this.pendingEdits.push({ id, move });
         } else if (this.state.selection.includes(id)) this.apply(move);
+      } else if (moveOrigin && e.pointerType === "mouse") {
+        this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
       }
     };
     const zoomAlt = held => {
