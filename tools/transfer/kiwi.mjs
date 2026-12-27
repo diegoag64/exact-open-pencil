@@ -23,7 +23,10 @@ const digest = sha256(png);
 const fixture = new SceneGraph();
 const [page] = fixture.getPages();
 const frame = fixture.createNode("FRAME", page.id, { name: "Outer", x: 12, y: 30, width: 160, height: 130 });
-const nested = fixture.createNode("FRAME", frame.id, { name: "Inner", x: 5, y: 8, width: 115, height: 100 });
+const nested = fixture.createNode("FRAME", frame.id, {
+  name: "Inner", x: 5, y: 8, width: 115, height: 100, cornerRadius: 12,
+  topLeftRadius: 12, topRightRadius: 12, bottomLeftRadius: 12, bottomRightRadius: 12,
+});
 fixture.createNode("RECTANGLE", nested.id, {
   name: "Photo", x: 2, y: 3, width: 100, height: 65, fills: [{
     type: "IMAGE", color: { r: 0, g: 0, b: 0, a: 0 }, opacity: 1, visible: true,
@@ -80,6 +83,7 @@ try {
   assert.equal(images.size, 1);
   const imported = materializeFigFragment(parsed.nodes, parsed.blobs, { images });
   assert.deepEqual(imported.rootIds.map(id => project(imported.graph, id)), [expected]);
+  assert.equal(imported.graph.getChildren(imported.rootIds[0])[0].cornerRadius, 12);
   console.log("PASS port -> pinned OpenPencil reader: nested coordinates, text, image SHA-256", digest);
 
   const paste = (html, owner = controller) => owner.paste({
@@ -90,6 +94,7 @@ try {
   const result = await paste(foreign);
   assert.ok(result.undoGroupId);
   assert.deepEqual(destination.getChildren(destinationPage.id).map(node => project(destination, node.id)), [expected]);
+  assert.equal(destination.getNode(result.inserted[1].id).cornerRadius, 12);
   assert.equal(view.snapshot().undo, "Paste");
   const undo = view.apply(view.request({ kind: "undo" }));
   assert.equal(undo.reason, undefined);

@@ -23,6 +23,7 @@ const strings = ["name", "text", "fontFamily", "fontStyle", "textAlignHorizontal
   "textDirection", "textAutoResize"];
 const colorKeys = ["r", "g", "b", "a"];
 const matrixKeys = ["m00", "m01", "m02", "m10", "m11", "m12"];
+const cornerKeys = ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"];
 const notCopied = new Set(["id", "parentId", "childIds", "type", "x", "y", "source", "expanded",
   "derivedLayout", "textPicture", "derivedTextGlyphs", "derivedTextHeight"]);
 const clipboardFileKey = "exact-open-pencil";
@@ -76,7 +77,9 @@ function layer(node) {
 function capture(node, graph) {
   const props = layer(node);
   const defaults = createDefaultNode(() => node.id, node.type);
+  const mirroredCorners = !node.independentCorners && cornerKeys.every(key => node[key] === node.cornerRadius);
   if (Object.entries(node).some(([key, value]) => !notCopied.has(key) && !Object.hasOwn(props, key) &&
+      !(mirroredCorners && cornerKeys.includes(key)) &&
       !isEqual(value, defaults[key]))) throw unsupported();
   if (node.fills.some((fill, index) => Object.entries(fill).some(([key, value]) =>
       value != null && !(key === "blendMode" && value === "NORMAL") &&
