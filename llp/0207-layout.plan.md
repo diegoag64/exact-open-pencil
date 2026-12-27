@@ -35,13 +35,17 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 11. Wire width and height Hug/Fixed controls in the web workspace inspector for a single top-level auto-layout frame, component, component set or instance. Use the existing sizing intents. Compare frame and child pixel boxes with Core through both axis changes, Undo and Redo.
 
-**Next:** Wire the grid row and column gap controls in the web workspace inspector to the existing grid gap intents. Verify against a grid-capable input: the pinned FIG reader and writer do not preserve grid layout. Still open in Step 2: nested layers (including Fill sizing), wrap and counter-axis gap, grid tracks, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts.
+12. Wire grid column and row gaps in the web workspace inspector for a single top-level grid container. Use the existing grid gap intents, with one Undo step per axis edit. Compare canvas pixels through both edits, Undo and Redo after setting grid mode through the existing worker intent.
+
+**Next:** Establish a grid save and reopen path before exposing grid creation through inspector layout-mode controls. The pinned FIG reader and writer do not preserve grid layout. Still open in Step 2: nested layers (including Fill sizing), wrap and counter-axis gap, grid tracks, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 12 evidence](../evidence/0207.md#step-12-workspace-grid-gaps) covers the web workspace grid gap controls, repaint and history.
 
 [Step 11 evidence](../evidence/0207.md#step-11-workspace-width-and-height-sizing) covers the web workspace sizing controls, repaint and history.
 

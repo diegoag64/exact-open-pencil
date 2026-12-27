@@ -468,6 +468,8 @@ const paddingPairs = new Map([
   ["paddingVertical", ["paddingTop", "paddingBottom"]],
 ]);
 
+const gridGapAxes = new Map([["gridColumnGap", "HORIZONTAL"], ["gridRowGap", "VERTICAL"]]);
+
 const flexPositions = ["MIN", "CENTER", "MAX"];
 
 function flexAlignmentValue(row, index) {
@@ -1121,6 +1123,9 @@ class Workspace {
             </div>
           </div>
           <div class="fields">
+            ${[...gridGapAxes.keys()].map(field => `<label data-layout-field="${field}" hidden>
+              <span></span><input type="number" step="any" min="0" disabled>
+            </label>`).join("")}
             <label data-layout-field="paddingHorizontal" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingVertical" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingTop" hidden><span></span><input type="number" step="any" min="0" disabled></label>
@@ -5708,7 +5713,8 @@ class Workspace {
       for (const [option, label] of modes.entries()) menu.options[option].textContent = label;
     }
     for (const { input, field } of this.layoutFields) {
-      input.previousElementSibling.textContent = field === "itemSpacing" ? gap[row?.layoutMode] ?? "" : padding[field];
+      const axis = field === "itemSpacing" ? row?.layoutMode : gridGapAxes.get(field);
+      input.previousElementSibling.textContent = gap[axis] ?? padding[field] ?? "";
     }
     this.paddingToggle.textContent = padding.individualPadding;
     this.flexAlignment.firstElementChild.setAttribute("aria-label", alignment);
@@ -5785,7 +5791,9 @@ class Workspace {
     this.paddingToggle.setAttribute("aria-pressed", String(this.individualPadding));
     for (const entry of this.layoutFields) {
       const current = layoutFieldValue(row, entry.field);
-      entry.group.hidden = current == null || (entry.field === "itemSpacing" ? automatic : paddingPairs.has(entry.field) !== paired);
+      entry.group.hidden = current == null ||
+        (entry.field === "itemSpacing" ? automatic :
+          entry.field.startsWith("padding") && paddingPairs.has(entry.field) !== paired);
       entry.input.disabled = (this.busy && !this.editing) || entry.group.hidden;
       if (entry.input.disabled || entry.draft?.tab !== this.active || entry.draft?.id !== row?.id) {
         const pending = this.pendingEdits.findLast(edit => edit.layout?.field === entry.field && edit.layout.id === row?.id);

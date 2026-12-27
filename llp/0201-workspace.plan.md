@@ -399,7 +399,7 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 
 [Support OpenPencil…](../evidence/0201.md#support-openpencil) opens the pinned funding page from Help and Commands. Locales and keyboard activation pass in the browser. [Native Help link activation](../evidence/0201.md#native-help-link-activation) verifies both links by scripted AppKit press with a stubbed URL opener.
 
-Next, distinguish the background probe’s Return result from ordinary AppKit key delivery. When the full witness builds, run `verify_menu_keys` and `verify_file_shortcuts`. The full step 3 matrix remains open; Check for Updates… and Diagnostics… keep their separate prerequisites.
+[Return through the AppKit window](../evidence/0201.md#return-through-the-appkit-window) now activates the enabled Help item once and restores focus to Help. The probe delivered a plain Return event through the window; physical keyboard input remains unmeasured. The next native check is to run `verify_menu_keys` and `verify_file_shortcuts` on a host that can compile the full Swift witness: this 16 GiB host lost the `LocalWorkspace` compile to signal 9 before either verifier ran. The full step 3 matrix remains open; Check for Updates… and Diagnostics… keep their separate prerequisites.
 
 [Rulers, layout guides and pixel grid](../evidence/0201.md#rulers-layout-guides-and-pixel-grid) covers their View menu and Commands entries on both hosts.
 

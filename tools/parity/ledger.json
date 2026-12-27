@@ -390,9 +390,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::a stroke keeps its weight when it becomes a shader",
       "owner": "0205",
-      "expected": "a stroke keeps its weight when it becomes a shader",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "A centered weight-3 stroke becomes an IMAGE paint with the same weight and alignment; the stored frame stays clipped to the stroke and one Undo restores the original solid",
+      "evidence": "evidence/0205.md#keep-stroke-weight-when-applying-a-shader",
+      "target": "python3 tools/file.py --paint-stroke-weight",
+      "result": "matched"
     },
     {
       "id": "paint.shader.previous-paint",
