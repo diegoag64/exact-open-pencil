@@ -28007,6 +28007,135 @@ async function editTextProperty(browser, engine) {
   }
 }
 
+async function manageComponentProperties(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 1020 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(20000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const chooser = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await chooser).setFiles(capture + "/component-property-management.fig");
+    await ready(0);
+    const select = async name => {
+      const layer = tab.locator(".layers button[data-layer]").filter({ hasText: new RegExp("^" + name + "$") });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+    };
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getChildren(graph.getPages()[0].id);
+      const set = roots.find(node => node.name === "Button variants");
+      const instance = roots.find(node => node.name === "Button instance");
+      const [variant] = graph.getChildren(set.id);
+      const sources = graph.getChildren(variant.id);
+      return {
+        definitions: set.componentPropertyDefinitions.filter(def => ["TEXT", "INSTANCE_SWAP"].includes(def.type)),
+        references: Object.fromEntries(sources.map(node => [node.name, node.componentPropertyReferences])),
+        assignments: instance.componentPropertyAssignments,
+      };
+    });
+    const check = async (expected, phase) => assert.deepEqual(await snapshot(), expected, engine + " " + phase);
+    const history = async (command, revision, expected, phase) => {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(expected, phase);
+    };
+    const renamed = (state, id, name) => ({
+      ...state, definitions: state.definitions.map(def => def.id === id ? { ...def, name } : def),
+    });
+    const deleted = (state, id) => ({
+      definitions: state.definitions.filter(def => def.id !== id),
+      references: Object.fromEntries(Object.entries(state.references).map(([key, refs]) =>
+        [key, refs.filter(ref => ref.propertyId !== id)])),
+      assignments: Object.fromEntries(Object.entries(state.assignments).filter(([key]) => key !== id)),
+    });
+    const nameField = name => tab.getByRole("textbox", { name: "Rename property: " + name, exact: true });
+    const action = (verb, name) => tab.getByRole("button", { name: verb + " property: " + name, exact: true });
+    const textPanel = tab.getByRole("region", { name: "Text properties" });
+    const swapPanel = tab.getByRole("region", { name: "Instance swap properties" });
+
+    const before = await snapshot();
+    const caption = before.definitions.find(def => def.name === "Caption");
+    const swap = before.definitions.find(def => def.name === "Leading icon");
+    assert.equal(caption.type, "TEXT");
+    assert.equal(swap.type, "INSTANCE_SWAP");
+    assert.equal(before.references.Label[0].propertyId, caption.id);
+    assert.equal(before.references.Icon[0].propertyId, swap.id);
+    assert.equal(before.assignments[caption.id], "Upgrade");
+    assert.ok(before.assignments[swap.id]);
+    await select("Button instance");
+    await expect(textPanel.getByRole("textbox", { name: "Caption Override" })).toHaveValue("Upgrade");
+    await expect(action("Rename", "Caption")).toHaveCount(0);
+    await expect(action("Delete", "Caption")).toHaveCount(0);
+    await expect(swapPanel).toBeHidden();
+    await select("Button variants");
+    await expect(nameField("Caption")).toHaveValue("Caption");
+    await expect(action("Rename", "Caption")).toBeDisabled();
+    await select("Locked component");
+    await expect(nameField("Locked visibility")).toHaveAttribute("readonly", "");
+    await expect(action("Rename", "Locked visibility")).toBeDisabled();
+    await expect(action("Delete", "Locked visibility")).toBeDisabled();
+    await select("Button variants");
+    await nameField("Caption").fill("  ");
+    await expect(action("Rename", "Caption")).toBeDisabled();
+    await nameField("Caption").press("Escape");
+    await expect(nameField("Caption")).toHaveValue("Caption");
+    await nameField("Caption").fill("Leading icon");
+    await nameField("Caption").press("Enter");
+    await tab.locator("output.error").waitFor();
+    await ready(0);
+    await check(before, "duplicate refused");
+    await nameField("Caption").fill("  Button label  ");
+    await nameField("Caption").press("Enter");
+    await ready(1);
+    const textRenamed = renamed(before, caption.id, "Button label");
+    await check(textRenamed, "text rename keeps identity, links and assignments");
+    await expect(nameField("Button label")).toHaveValue("Button label");
+    await expect(action("Delete", "Button label")).toBeEnabled();
+    await expect(swapPanel.getByRole("textbox")).toHaveCount(1);
+    await expect(swapPanel.getByRole("combobox")).toHaveCount(0);
+    if (engine === "chromium" && process.env.PENCIL_PROPERTY_MANAGEMENT_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_PROPERTY_MANAGEMENT_PNG });
+    await select("Button instance");
+    await expect(textPanel.getByRole("textbox", { name: "Button label Override" })).toHaveValue("Upgrade");
+    await select("Button variants");
+    await history("undo", 2, before, "undo rename");
+    await history("redo", 3, textRenamed, "redo rename");
+    await action("Delete", "Button label").press("Space");
+    await ready(4);
+    const textDeleted = deleted(textRenamed, caption.id);
+    await check(textDeleted, "delete removes the definition, binding and assignment");
+    await expect(action("Delete", "Button label")).toHaveCount(0);
+    await history("undo", 5, textRenamed, "one undo restores text definition, binding and assignment");
+    await history("redo", 6, textDeleted, "redo text delete");
+    await nameField("Leading icon").fill("Symbol");
+    await action("Rename", "Leading icon").click();
+    await ready(7);
+    const swapRenamed = renamed(textDeleted, swap.id, "Symbol");
+    await check(swapRenamed, "swap rename keeps identity and binding");
+    await action("Delete", "Symbol").click();
+    await ready(8);
+    const swapDeleted = deleted(swapRenamed, swap.id);
+    await check(swapDeleted, "swap delete removes the definition and binding");
+    await expect(swapPanel).toBeHidden();
+    await history("undo", 9, swapRenamed, "undo swap delete");
+    await history("undo", 10, textDeleted, "undo swap rename");
+    await history("redo", 11, swapRenamed, "redo swap rename");
+    await history("redo", 12, swapDeleted, "redo swap delete");
+    console.log("Passed workspace component property rename/delete, permissions, bindings, assignments and history",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function exposeNestedInstances(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "en", viewport: { width: 1200, height: 800 },
@@ -28093,6 +28222,7 @@ async function exposeNestedInstances(browser, engine) {
     await select("Inheriting card");
     await expect(caption).toHaveValue("Continue");
     await expect(background).toBeChecked();
+    await expect(group.getByRole("button", { name: /^(Rename|Delete) property:/ })).toHaveCount(0);
     for (const [command, revision, assignments] of [
       ["undo", 4, ["Upgrade"]], ["undo", 5, []], ["redo", 6, ["Upgrade"]], ["redo", 7, ["Upgrade", "false"]],
     ]) {
@@ -32133,6 +32263,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
           const nudgeOnly = process.env.PENCIL_REPEATED_NUDGE === "1";
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
             await convertRaster(client, engine);
+            await manageComponentProperties(client, engine);
             await editTextProperty(client, engine);
             await editVisibilityProperty(client, engine);
             await exposeNestedInstances(client, engine);
