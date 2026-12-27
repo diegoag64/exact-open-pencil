@@ -1016,6 +1016,24 @@ test("AbortSignal stops SDK eval and create plus other adapter calls without edi
   });
 });
 
+test("browser abort after an edit commits preserves the successful reply", () => using({}, async f => {
+  const controller = new AbortController();
+  let committed;
+  const host = { ...f.host, async route(...args) {
+    committed = await f.host.route(...args);
+    controller.abort();
+    return committed;
+  } };
+  await withBrowser(f, { host }, async client => {
+    const reply = await bounded(client.call("tab-a", "create", shape, { signal: controller.signal }));
+    assert.equal(controller.signal.aborted, true);
+    assert.deepEqual(reply, committed);
+    const inspected = await success(f.writer.call(f.doc, "inspect"));
+    matchSession(await success(reply), inspected);
+    assert.equal(inspected.rows.length, 1);
+  });
+}));
+
 test("browser cancel and close stop a pending evaluation without mutating the document", async () => {
   const evaluator = waitingEvaluator();
   await using(evaluator.options, async f => withBrowser(f, {}, async (client, transport) => {

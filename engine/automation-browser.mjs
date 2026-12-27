@@ -101,8 +101,6 @@ export function createBrowserAutomationClient(port) {
         try {
           port.postMessage({ method: "cancel", requestId });
         } catch {
-          // A disconnected port has nothing left to cancel.
-        } finally {
           finish(refuse("cancelled"));
         }
       }
