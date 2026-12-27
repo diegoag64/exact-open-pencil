@@ -47,6 +47,13 @@ function compareDocuments(host, guest, a, b) {
   assert.deepEqual(guest.snapshot(), host.snapshot(), "normalized room documents diverged");
 }
 
+function replay(relay, host, guest) {
+  relay.setBuffered(true);
+  guest.reconnect();
+  host.reconnect();
+  assert.ok(relay.flush({ reverse: true, duplicate: true }) >= 4);
+}
+
 test("account-free link round-trip, disclosure and offline local editing", () => {
   const id = createRoomId();
   assert.ok(isRoomId(id));
@@ -165,7 +172,7 @@ test("disconnected reorder, field edits, delete-parent and comments converge und
   assert.ok(relay.flush({ reverse: true, duplicate: true }) >= 8);
   compareDocuments(host, guest, a, b);
   const converged = host.snapshot();
-  assert.deepEqual(rows(a).filter(row => [left, middle, right].includes(row.id)).map(row => row.id), [right, left, middle]);
+  assert.deepEqual(rows(a).filter(row => [left, middle, right].includes(row.id)).map(row => row.id), [right, middle, left]);
   assert.equal(rows(b).find(row => row.id === middle).x, 120);
   assert.equal(rows(b).find(row => row.id === middle).opacity, 0.5);
   assert.equal(converged.nodes.some(node => node.id === parent || node.id === nested), false);
@@ -175,6 +182,83 @@ test("disconnected reorder, field edits, delete-parent and comments converge und
   assert.deepEqual(readComments(f.graphB), converged.comments);
   console.log("Converged:", JSON.stringify({ order: rows(b).map(row => row.name),
     middle: { x: 120, opacity: 0.5 }, comments: converged.comments.map(thread => thread.id) }));
+}));
+
+test("converting a frame propagates its new type and keeps its children in place", () => using(f => {
+  const { a, b, graphB } = f;
+  const frame = edit(a, { ...shape, shape: "FRAME", name: "Badge" }).created;
+  const child = edit(a, { ...shape, name: "Badge child", parentId: frame }).created;
+  const host = f.host(), guest = f.guest();
+  assert.equal(graphB.getNode(frame).type, "FRAME");
+  assert.equal(edit(a, { kind: "componentCreate", ids: [frame] }).created, frame);
+  assert.equal(graphB.getNode(frame).type, "COMPONENT");
+  assert.equal(graphB.getNode(child).parentId, frame);
+  assert.equal(b.snapshot().undo, null);
+  compareDocuments(host, guest, a, b);
+}));
+
+test("offline append stays after siblings whose order keys outlasted earlier deletions", () => using(f => {
+  const { a, b, relay, graphA, graphB } = f;
+  const page = a.snapshot().page;
+  const first = edit(a, { ...shape, name: "First" }).created;
+  const second = edit(a, { ...shape, name: "Second" }).created;
+  const third = edit(a, { ...shape, name: "Third" }).created;
+  const last = edit(a, { ...shape, name: "Last" }).created;
+  const host = f.host(), guest = f.guest();
+  host.disconnect();
+  guest.disconnect();
+  edit(a, { kind: "delete", id: first });
+  edit(a, { kind: "delete", id: second });
+  edit(b, move(third, 32));
+  edit(b, move(third, 64));
+  edit(b, { kind: "reparent", id: last, parentId: page, index: 0 });
+  replay(relay, host, guest);
+  assert.deepEqual(graphA.getNode(page).childIds, [last, third]);
+  host.disconnect();
+  const appended = edit(a, { ...shape, name: "Appended" }).created;
+  replay(relay, host, guest);
+  assert.deepEqual(graphB.getNode(page).childIds, [last, third, appended]);
+  compareDocuments(host, guest, a, b);
+}));
+
+test("a sibling deletion does not override a concurrent move to another frame", () => using(f => {
+  const { a, b, relay, graphA, graphB } = f;
+  const removed = edit(a, { ...shape, name: "Removed" }).created;
+  const moved = edit(a, { ...shape, name: "Moved" }).created;
+  const frame = edit(a, { ...shape, shape: "FRAME", name: "Destination" }).created;
+  const host = f.host(), guest = f.guest();
+  host.disconnect();
+  guest.disconnect();
+  edit(a, { kind: "delete", id: removed });
+  edit(b, { kind: "reparent", id: moved, parentId: frame });
+  replay(relay, host, guest);
+  assert.equal(graphA.getNode(moved).parentId, frame);
+  assert.equal(graphB.getNode(moved).parentId, frame);
+  assert.equal(graphA.getNode(removed), undefined);
+  compareDocuments(host, guest, a, b);
+}));
+
+test("concurrent frame moves break only the losing edge within the cycle", () => using(f => {
+  const { a, b, relay, graphA, graphB } = f;
+  const page = a.snapshot().page;
+  const child = edit(a, { ...shape, name: "Earlier child" }).created;
+  const frameA = edit(a, { ...shape, shape: "FRAME", name: "Frame A" }).created;
+  const frameB = edit(a, { ...shape, shape: "FRAME", name: "Frame B" }).created;
+  edit(a, { kind: "reparent", id: child, parentId: frameA });
+  assert.ok(child < frameA && child < frameB);
+  const host = f.host(), guest = f.guest();
+  host.disconnect();
+  guest.disconnect();
+  edit(a, { kind: "reparent", id: frameA, parentId: frameB });
+  edit(b, move(frameB, 64));
+  edit(b, { kind: "reparent", id: frameB, parentId: frameA });
+  replay(relay, host, guest);
+  for (const graph of [graphA, graphB]) {
+    assert.equal(graph.getNode(child).parentId, frameA);
+    assert.equal(graph.getNode(frameA).parentId, page);
+    assert.equal(graph.getNode(frameB).parentId, frameA);
+  }
+  compareDocuments(host, guest, a, b);
 }));
 
 test("leave removes the peer and prevents subsequent room edits changing its local copy", () => using(f => {

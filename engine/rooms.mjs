@@ -67,14 +67,25 @@ function project(nodes, comments) {
     const { parentId } = node.placement.value;
     parents.set(id, node.exists.value === "CANVAS" ? null : live.has(parentId) ? parentId : fallback(node));
   }
-  for (const [id, node] of ordered) {
-    const seen = new Set([id]);
-    let parent = parents.get(id);
-    while (parent !== null && !seen.has(parent)) {
-      seen.add(parent);
-      parent = parents.get(parent);
+  const visited = new Set();
+  for (const [id] of ordered) {
+    const path = new Map();
+    let current = id;
+    while (current !== null && !visited.has(current) && !path.has(current)) {
+      path.set(current, path.size);
+      current = parents.get(current);
     }
-    if (parent !== null) parents.set(id, fallback(node));
+    if (path.has(current)) {
+      const start = path.get(current);
+      let loser = current;
+      for (const [member, index] of path) {
+        if (index < start) continue;
+        const a = live.get(loser).placement, b = live.get(member).placement;
+        if (newer(b, a) || (!newer(a, b) && compare(member, loser) < 0)) loser = member;
+      }
+      parents.set(loser, fallback(live.get(loser)));
+    }
+    for (const member of path.keys()) visited.add(member);
   }
   const children = new Map();
   for (const [id, node] of ordered) {
@@ -96,6 +107,61 @@ function project(nodes, comments) {
 }
 
 const byOrder = (a, b) => a.orderKey - b.orderKey || compare(a.id, b.id);
+
+function captureOrder(next, old, entries) {
+  const groups = new Map(), keys = new Map();
+  for (const node of next) {
+    const siblings = groups.get(node.parentId) ?? [];
+    siblings.push(node);
+    groups.set(node.parentId, siblings);
+  }
+  for (const siblings of groups.values()) {
+    siblings.sort(byOrder);
+    const tails = [], links = [];
+    for (const node of siblings) {
+      const prior = old.get(node.id);
+      if (!prior || prior.parentId !== node.parentId) {
+        links.push(-1);
+        continue;
+      }
+      let low = 0, high = tails.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (old.get(siblings[tails[mid]].id).orderKey < prior.orderKey) low = mid + 1;
+        else high = mid;
+      }
+      tails[low] = links.length;
+      links.push(tails[low - 1] ?? -1);
+    }
+    const anchors = [];
+    for (let index = tails.at(-1); index >= 0; index = links[index]) anchors.push(index);
+    let start = 0, left;
+    for (const end of [...anchors.reverse(), siblings.length]) {
+      const anchor = siblings[end];
+      const right = anchor && entries.get(anchor.id).placement.value.orderKey;
+      let key = left;
+      for (let i = start; i < end; i++) {
+        const offset = i - start + 1;
+        const nextKey = left === undefined ? (right ?? end) - (end - i)
+          : right === undefined ? left + offset : left + (right - left) * (offset / (end - start + 1));
+        if ((key !== undefined && nextKey <= key) || (right !== undefined && nextKey >= right)) {
+          start = -1;
+          break;
+        }
+        keys.set(siblings[i].id, nextKey);
+        key = nextKey;
+      }
+      if (start === -1) {
+        for (const node of siblings) keys.set(node.id, node.orderKey);
+        break;
+      }
+      if (anchor) keys.set(anchor.id, right);
+      left = right;
+      start = end + 1;
+    }
+  }
+  return keys;
+}
 
 export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, seed = false }) {
   if (!isRoomId(roomId) || !token(peerId) || typeof joinRoom !== "function") throw new TypeError("invalid room");
@@ -119,6 +185,7 @@ export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, s
       return;
     }
     const next = document.read(), old = new Map(previous.nodes.map(node => [node.id, node]));
+    const keys = captureOrder(next.nodes, old, nodes);
     const oldComments = new Map(previous.comments.map(comment => [comment.id, comment]));
     let changed = false;
     const stamp = value => {
@@ -128,11 +195,12 @@ export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, s
     for (const node of next.nodes) {
       const prior = old.get(node.id);
       old.delete(node.id);
-      if (equal(prior, node)) continue;
       const entry = nodes.get(node.id) ?? { fields: new Map() };
+      const orderKey = keys.get(node.id);
+      if (equal(prior, node) && orderKey === entry.placement.value.orderKey) continue;
       if (prior?.type !== node.type) entry.exists = stamp(node.type);
-      const { pageId, parentId, orderKey } = node;
-      if (!prior || prior.pageId !== pageId || prior.parentId !== parentId || prior.orderKey !== orderKey)
+      const { pageId, parentId } = node;
+      if (!prior || prior.pageId !== pageId || prior.parentId !== parentId || entry.placement.value.orderKey !== orderKey)
         entry.placement = stamp({ pageId, parentId, orderKey });
       for (const key of new Set([...Object.keys(prior?.fields ?? {}), ...Object.keys(node.fields)])) {
         if (!prior || !equal(prior.fields[key], node.fields[key])) entry.fields.set(key, stamp(node.fields[key]));

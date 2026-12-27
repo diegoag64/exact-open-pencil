@@ -29,6 +29,9 @@ converged after concurrent sibling moves, field edits, parent deletion and
 comment changes with reordered and duplicate delivery. Presence stayed off
 the document path, and leaving detached the local session. This is an
 Exact-to-Exact protocol proof, not a Yjs interoperability result.
+The PR review recheck also covers live component conversion, sibling order
+after deletion and append, concurrent reparenting, and cycle repair that
+keeps children outside the cycle attached.
 
 Next: wire the Step 2 room link, guest, cursor/follow, comments and voice
 workflows through the account-free transport boundary. Keep the pinned Yjs
