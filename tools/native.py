@@ -3021,10 +3021,12 @@ def verify_vectors(product, folder, bun, visual_out=None):
     assert "Passed background vector gestures" in result, result
     assert (folder / "vector-pen-preview.png").exists(), "Missing pen preview capture"
     assert (folder / "vector-drawing.png").exists(), "Missing vector drawing capture"
+    assert (folder / "vector-resumed-close.png").exists(), "Missing resumed closure capture"
     if visual_out is not None:
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(folder / "vector-pen-preview.png", visual_out / "vector-pen-preview.png")
         shutil.copy(folder / "vector-drawing.png", visual_out / "vector-drawing.png")
+        shutil.copy(folder / "vector-resumed-close.png", visual_out / "vector-resumed-close.png")
     cmd_folder = folder / "commands"
     cmd_folder.mkdir()
     (cmd_folder / "welcome.done").touch()

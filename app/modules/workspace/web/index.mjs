@@ -847,6 +847,16 @@ const propertyPanels = [
 ];
 const componentCommands = new Set(["componentCreate", "componentSetCreate", "instanceCreate", "instanceReset", "instanceDetach"]);
 
+function openVectorOutline({ vertices, segments }) {
+  const path = new Path2D();
+  for (const { start, end, tangentStart: a, tangentEnd: b } of segments) {
+    const from = vertices[start], to = vertices[end];
+    path.moveTo(from.x, from.y);
+    path.bezierCurveTo(from.x + a.x, from.y + a.y, to.x + b.x, to.y + b.y, to.x, to.y);
+  }
+  return path;
+}
+
 function drawVectorDraft(ctx, draft, ratio) {
   const { points, cursor, straight, pressView: { left, top, scale } } = draft;
   const first = points[0], last = points.at(-1);
@@ -854,6 +864,26 @@ function drawVectorDraft(ctx, draft, ratio) {
   ctx.setTransform(scale * ratio, 0, 0, scale * ratio, left * ratio, top * ratio);
   ctx.strokeStyle = ctx.fillStyle = selectionColor;
   ctx.lineWidth = 1 / scale;
+  if (draft.path) {
+    const { vertices, endpoints } = draft.path;
+    ctx.stroke(openVectorOutline(draft.path));
+    const from = vertices[draft.endpoint];
+    if (from && cursor) {
+      const tangent = draft.tangent;
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      if (tangent) ctx.bezierCurveTo(from.x, from.y, cursor.x - tangent.dx, cursor.y - tangent.dy, cursor.x, cursor.y);
+      else ctx.lineTo(cursor.x, cursor.y);
+      ctx.stroke();
+    }
+    for (const { x, y } of endpoints) {
+      ctx.beginPath();
+      ctx.arc(x, y, 3 / scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
   ctx.beginPath();
   ctx.moveTo(first.x, first.y);
   if (straight) {
@@ -3215,6 +3245,8 @@ class Workspace {
       this.zoomKey = null;
     };
     this.cancelMove = () => {
+      const pathEdit = this.pathEdit;
+      this.pathEdit = null;
       this.drawTool = null;
       this.syncModeTools();
       const pen = this.penDraft;
@@ -3224,7 +3256,7 @@ class Workspace {
       this.cancelWheel();
       this.releaseHand();
       if (!this.drag) {
-        if (pen) this.paint();
+        if (pen || pathEdit) this.paint();
         return;
       }
       const { canvas, pointer, mapPane } = this.drag;
@@ -6461,6 +6493,9 @@ class Workspace {
     const sameDocument = this.state?.incarnation === state.incarnation;
     const selectionChanged = sameDocument && (this.state.selection.length !== state.selection.length ||
       state.selection.some((id, i) => id !== this.state.selection[i]));
+    if (this.pathEdit && (!sameDocument || selectionChanged || this.state.page !== state.page ||
+        this.state.visit !== state.visit || this.state.activePane !== state.activePane ||
+        this.state.revision !== state.revision || state.openVectorPath?.id !== this.pathEdit)) this.cancelMove();
     if (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane || !sameDocument || selectionChanged) this.clearNudge();
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
@@ -6635,10 +6670,13 @@ class Workspace {
     if (this.closed || !state || state.tour || this.busy || this.drag || this.hand || this.zoomKey ||
         this.textSelection || !drawingTools.has(tool) || (state.toolProfile?.tools && !state.toolProfile.tools.includes(tool))) return;
     this.activeCanvas().focus();
+    const leavingPathEdit = tool !== "PEN" && this.pathEdit;
     if (this.penDraft) this.cancelMove();
     else this.clearHover();
+    if (tool !== "PEN") this.pathEdit = null;
     this.drawTool = tool;
     this.syncModeTools();
+    if (leavingPathEdit) this.paint();
   }
   syncModeTools() {
     const toolbar = this.find(".mode-tools");
@@ -8875,6 +8913,11 @@ class Workspace {
     }
     const vector = this.penDraft ?? this.drag?.pencilDraft;
     if (vector?.index === index) drawVectorDraft(ctx, vector, ratio);
+    else if (index === (this.state.activePane ?? 0) && this.pathEdit &&
+        this.state.openVectorPath?.id === this.pathEdit) {
+      const { left, top, scale } = this.panes[index];
+      drawVectorDraft(ctx, { path: this.state.openVectorPath, pressView: { left, top, scale }, points: [] }, ratio);
+    }
     const shapeDraft = this.drag?.shapeDraft;
     const marquee = this.drag?.canvas === canvas && (shapeDraft?.box ?? this.drag.marquee);
     const lineDraft = shapeDraft?.shape === "LINE" || shapeDraft?.shape === "CONNECTOR";
@@ -9520,11 +9563,12 @@ class Workspace {
     this.bindPinch(c, index);
     const pane = this.panes[index];
     const connectorTarget = event => this.canvasHit(index, event, true, true, false, false, undefined, { skipConnectors: true });
-    const vectorCurrent = ({ tab, worker, page, visit, revision, index: owner, pressView }) =>
+    const vectorCurrent = ({ tab, worker, page, visit, revision, index: owner, pressView, path }) =>
       !this.closed && this.active === tab && this.worker === worker && this.state?.page === page &&
       this.state.visit === visit && this.state.revision === revision && owner === index &&
       owner === (this.state.activePane ?? 0) && pane.left === pressView.left &&
-      pane.top === pressView.top && pane.scale === pressView.scale;
+      pane.top === pressView.top && pane.scale === pressView.scale &&
+      (!path || this.state.openVectorPath?.id === path.id);
     const vectorPoint = (event, { pressView: { left, top, scale } }) => {
       const box = c.getBoundingClientRect();
       return { x: (event.clientX - box.left - left) / scale, y: (event.clientY - box.top - top) / scale };
@@ -9533,8 +9577,39 @@ class Workspace {
       const draft = this.penDraft;
       const valid = !this.busy && vectorCurrent(draft);
       this.cancelMove();
-      if (valid && draft.points.length >= (closed ? 3 : 2))
+      if (valid && !draft.path && draft.points.length >= (closed ? 3 : 2))
         return this.apply({ kind: "vector", op: "penCommit", points: draft.points, closed });
+    };
+    const enterPathEdit = () => {
+      if (this.closed || this.busy || this.drag || this.hand || this.zoomKey || this.resizing ||
+          index !== (this.state.activePane ?? 0) || !this.state.openVectorPath) return false;
+      const pen = this.drawTool === "PEN";
+      this.cancelMove();
+      this.pathEdit = this.state.openVectorPath.id;
+      if (pen) this.drawTool = "PEN";
+      this.syncModeTools();
+      this.paintPane(pane, index);
+      return true;
+    };
+    const endpointDistance = (end, point) => Math.hypot(end.x - point.x, end.y - point.y) * pane.scale;
+    const openPathStrokeHit = event => {
+      const path = this.state.openVectorPath;
+      if (!path || index !== (this.state.activePane ?? 0)) return false;
+      const ctx = c.getContext("2d");
+      ctx.save();
+      ctx.resetTransform();
+      ctx.setLineDash([]);
+      ctx.lineWidth = 2 * LAYER_HIT_PAD / pane.scale;
+      ctx.lineCap = "round";
+      const hit = ctx.isPointInStroke(openVectorOutline(path), (event.offsetX - pane.left) / pane.scale,
+        (event.offsetY - pane.top) / pane.scale);
+      ctx.restore();
+      return hit;
+    };
+    const closeTangent = (point, { press, target }) => {
+      if (point.x === press.x && point.y === press.y) return undefined;
+      const dx = point.x - target.x, dy = point.y - target.y;
+      return dx || dy ? { dx, dy } : undefined;
     };
     const extendPencil = (event, draft) => {
       const point = vectorPoint(event, draft);
@@ -9673,6 +9748,8 @@ class Workspace {
       if (e.button || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || this.drag || this.hand ||
           this.zoomKey || !this.state || this.state.tour || this.resizing || guideTarget(e)) return;
       const hit = this.canvasHit(index, e, false, true);
+      if ((!this.drawTool || this.drawTool === "PEN") && !this.penDraft &&
+          (hit ? hit.id === this.state.openVectorPath?.id : openPathStrokeHit(e)) && enterPathEdit()) return;
       if (!hit || (hit.nested && !hit.editableText) || hit.frame) return;
       // A fast second click can land while the first is still selecting.
       if (hit.nested && this.labelTarget() !== hit.id && !this.busy) {
@@ -10022,6 +10099,22 @@ class Workspace {
             index, pressView: { left, top, scale }, points: [] };
           if (!vectorCurrent(draft)) return this.cancelMove();
           const point = vectorPoint(e, draft);
+          const path = tool === "PEN" && this.pathEdit && this.state.openVectorPath;
+          if (path) {
+            if (draft.path) {
+              const target = path.endpoints.find(end => end.index !== draft.endpoint);
+              if (endpointDistance(target, point) > 8) return;
+              draft.cursor = target;
+              c.setPointerCapture(e.pointerId);
+              this.drag = { canvas: c, pointer: e.pointerId, pressView: draft.pressView, penClose: { target, press: point } };
+            } else {
+              const endpoint = path.endpoints.reduce((a, b) =>
+                endpointDistance(a, point) <= endpointDistance(b, point) ? a : b);
+              if (endpointDistance(endpoint, point) > 8) return;
+              this.penDraft = { ...draft, path, endpoint: endpoint.index, cursor: endpoint };
+            }
+            return this.paintPane(pane, index);
+          }
           const first = draft.points[0];
           if (tool === "PEN" && draft.points.length >= 3 &&
               Math.hypot(first.x - point.x, first.y - point.y) * scale <= 8) return finishPen(true);
@@ -10092,6 +10185,11 @@ class Workspace {
         this.paint();
       }
       const target = this.canvasHit(index, e, false, true);
+      if (!target && !this.busy && !e.button && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey &&
+          openPathStrokeHit(e)) {
+        c.focus({ preventScroll: true });
+        return;
+      }
       if ((!this.busy || this.tickingCanvas === c) && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey &&
           e.button === 0 && !this.textSelection) {
         const tick = this.canvasCheckbox(pane, e, target, index);
@@ -10343,13 +10441,18 @@ class Workspace {
       const pencil = this.drag?.pencilDraft;
       if (pen?.index === index || pencil?.index === index) {
         if (this.drag && (this.drag.canvas !== c || this.drag.pointer !== e.pointerId)) return;
-        if (!this.drag || pencil || this.drag.penAnchor) {
+        if (!this.drag || pencil || this.drag.penAnchor || this.drag.penClose) {
           const draft = pen ?? pencil;
           if (!vectorCurrent(draft)) return this.cancelMove();
           if (pencil) extendPencil(e, pencil);
           else {
             const point = vectorPoint(e, pen);
-            if (this.drag) {
+            if (pen.path) {
+              const target = pen.path.endpoints.find(end => end.index !== pen.endpoint);
+              const close = this.drag?.penClose;
+              pen.cursor = close || endpointDistance(target, point) <= 8 ? target : point;
+              pen.tangent = close ? closeTangent(point, close) : undefined;
+            } else if (this.drag) {
               const anchor = pen.points.at(-1);
               const dx = point.x - anchor.x, dy = point.y - anchor.y;
               if (dx || dy) anchor.tangent = { dx, dy };
@@ -10464,6 +10567,21 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.penClose) {
+        const close = this.drag.penClose, draft = this.penDraft;
+        this.drag = null;
+        if (this.busy || !vectorCurrent(draft)) return this.cancelMove();
+        const point = vectorPoint(e, draft);
+        if (endpointDistance(close.target, point) > 8) {
+          draft.cursor = point;
+          draft.tangent = undefined;
+          return this.paintPane(pane, index);
+        }
+        const tangent = closeTangent(point, close);
+        this.cancelMove();
+        return this.apply({ kind: "vector", op: "closeOpenPath", id: draft.path.id, endpoint: draft.endpoint,
+          ...(tangent && { tangent }) });
+      }
       if (this.drag.canvasSpacing) {
         const draft = this.drag.canvasSpacing;
         const value = spacingValue(draft, e);
@@ -10735,10 +10853,10 @@ class Workspace {
         updateResizeConstraint(e.shiftKey);
       }
       if (e.key === "Escape" && !e.isComposing && this.drag) {
-        if (this.drag.penAnchor || this.drag.pencilDraft || this.drag.canvasSpacing) e.preventDefault();
+        if (this.drag.penAnchor || this.drag.penClose || this.drag.pencilDraft || this.drag.canvasSpacing) e.preventDefault();
         return cancelPreview();
       }
-      if (e.key === "Escape" && !e.isComposing && this.drawTool) {
+      if (e.key === "Escape" && !e.isComposing && (this.drawTool || this.pathEdit)) {
         e.preventDefault();
         return this.cancelMove();
       }
@@ -10747,6 +10865,11 @@ class Workspace {
       if (!mod && !e.shiftKey && e.key === "Enter" && this.penDraft?.index === index) {
         e.preventDefault();
         if (!e.repeat && !this.drag) return finishPen(false);
+        return;
+      }
+      if (!mod && !e.shiftKey && e.key === "Enter" && (!this.drawTool || this.drawTool === "PEN") &&
+          this.state.openVectorPath) {
+        if (!e.repeat && enterPathEdit()) e.preventDefault();
         return;
       }
       const key = e.key.toLowerCase();
