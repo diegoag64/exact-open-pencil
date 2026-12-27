@@ -1606,18 +1606,18 @@ export function fontNotice(code, issues) {
 }
 
 export const motionScrubLabels = {
-  en: ["Scrub motion", "End motion preview", "Time (s)"],
-  ar: ["معاينة الحركة", "إنهاء معاينة الحركة", "الوقت (ث)"],
-  de: ["Bewegung prüfen", "Bewegungsvorschau beenden", "Zeit (s)"],
-  es: ["Explorar movimiento", "Cerrar vista previa de movimiento", "Tiempo (s)"],
-  fr: ["Parcourir l’animation", "Fermer l’aperçu de l’animation", "Temps (s)"],
-  it: ["Esplora animazione", "Chiudi anteprima animazione", "Tempo (s)"],
-  ja: ["モーションをスクラブ", "モーションのプレビューを終了", "時間（秒）"],
-  ko: ["모션 탐색", "모션 미리보기 종료", "시간(초)"],
-  pl: ["Przewiń animację", "Zakończ podgląd animacji", "Czas (s)"],
-  "pt-BR": ["Percorrer animação", "Encerrar prévia da animação", "Tempo (s)"],
-  ru: ["Прокрутить анимацию", "Закрыть предпросмотр анимации", "Время (с)"],
-  "zh-CN": ["拖动查看动画", "结束动画预览", "时间（秒）"],
+  en: ["Scrub motion", "End motion preview", "Time (s)", "Play motion", "Pause motion"],
+  ar: ["معاينة الحركة", "إنهاء معاينة الحركة", "الوقت (ث)", "تشغيل الحركة", "إيقاف الحركة مؤقتًا"],
+  de: ["Bewegung prüfen", "Bewegungsvorschau beenden", "Zeit (s)", "Bewegung abspielen", "Bewegung pausieren"],
+  es: ["Explorar movimiento", "Cerrar vista previa de movimiento", "Tiempo (s)", "Reproducir movimiento", "Pausar movimiento"],
+  fr: ["Parcourir l’animation", "Fermer l’aperçu de l’animation", "Temps (s)", "Lire l’animation", "Mettre l’animation en pause"],
+  it: ["Esplora animazione", "Chiudi anteprima animazione", "Tempo (s)", "Riproduci animazione", "Metti in pausa l’animazione"],
+  ja: ["モーションをスクラブ", "モーションのプレビューを終了", "時間（秒）", "モーションを再生", "モーションを一時停止"],
+  ko: ["모션 탐색", "모션 미리보기 종료", "시간(초)", "모션 재생", "모션 일시 정지"],
+  pl: ["Przewiń animację", "Zakończ podgląd animacji", "Czas (s)", "Odtwórz animację", "Wstrzymaj animację"],
+  "pt-BR": ["Percorrer animação", "Encerrar prévia da animação", "Tempo (s)", "Reproduzir animação", "Pausar animação"],
+  ru: ["Прокрутить анимацию", "Закрыть предпросмотр анимации", "Время (с)", "Воспроизвести анимацию", "Приостановить анимацию"],
+  "zh-CN": ["拖动查看动画", "结束动画预览", "时间（秒）", "播放动画", "暂停动画"],
 };
 
 export const motionLabels = {

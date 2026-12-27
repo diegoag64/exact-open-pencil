@@ -1218,7 +1218,9 @@ class Workspace {
           <header id="design-heading"></header><strong id="name"></strong>
           <div class="motion-scrub" hidden>
             <button type="button" aria-expanded="false" aria-controls="motion-clock"></button>
-            <div id="motion-clock" hidden><label><span></span><input type="range" min="0" step="any" dir="ltr"></label></div>
+            <div id="motion-clock" hidden>
+              <button type="button"></button><label><span></span><input type="range" min="0" step="any" dir="ltr"></label>
+            </div>
           </div>
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
@@ -1415,6 +1417,7 @@ class Workspace {
     this.motionControl = this.find(".motion-scrub");
     this.motionButton = this.motionControl.querySelector("button");
     this.motionClock = this.find("#motion-clock");
+    this.motionPlay = this.motionClock.querySelector("button");
     this.motionRange = this.motionClock.querySelector("input");
     this.motionButton.onclick = () => {
       if (this.motionScrub) this.endMotionScrub();
@@ -1422,9 +1425,22 @@ class Workspace {
     };
     this.motionRange.oninput = () => {
       const scrub = this.motionScrub;
-      if (!scrub) return;
-      scrub.time = this.motionRange.valueAsNumber;
+      const time = this.motionRange.valueAsNumber;
+      if (!scrub || !Number.isFinite(time)) return;
+      this.stopMotionPlayback(scrub);
+      scrub.time = Math.min(Math.max(time, 0), scrub.duration);
+      scrub.seek++;
+      this.syncMotionControl();
       this.requestMotion(scrub);
+    };
+    this.motionPlay.onclick = () => {
+      const scrub = this.motionScrub;
+      if (!scrub) return;
+      if (scrub.startedAt === null) this.startMotionPlayback(scrub);
+      else {
+        this.stopMotionPlayback(scrub);
+        this.syncMotionControl();
+      }
     };
     this.motionClock.onkeydown = event => {
       if (event.key !== "Escape") return;
@@ -7094,12 +7110,13 @@ class Workspace {
     };
   }
   syncMotionControl() {
-    const [open, close, time] = motionScrubLabels[this.language ?? "en"];
+    const [open, close, time, play, pause] = motionScrubLabels[this.language ?? "en"];
     this.motionControl.hidden = !this.state?.motionTarget;
     this.motionButton.textContent = this.motionScrub ? close : open;
     this.motionButton.setAttribute("aria-expanded", String(Boolean(this.motionScrub)));
     this.motionClock.hidden = !this.motionScrub;
     this.motionClock.querySelector("span").textContent = time;
+    this.motionPlay.textContent = this.motionScrub && this.motionScrub.startedAt !== null ? pause : play;
   }
   motionViewport(pane) {
     const { canvas, left, top, scale } = pane;
@@ -7119,49 +7136,85 @@ class Workspace {
     const viewport = this.motionViewport(this.panes[activePane]);
     if (![viewport.x, viewport.y, viewport.scale].every(Number.isFinite) ||
         !viewport.width || !viewport.height) return;
-    const { frameId, duration } = motionTarget;
+    const { frameId, duration, autoplay, loop } = motionTarget;
     const scrub = this.motionScrub = {
       tab: this.active, worker: this.worker, page, visit, revision, activePane,
-      frameId, viewport, time: 0,
+      frameId, viewport, duration, loop, time: 0, seek: 0, startedAt: null, frame: null,
     };
     this.motionRange.max = duration;
     this.motionRange.value = 0;
-    this.syncMotionControl();
+    if (autoplay) this.startMotionPlayback(scrub);
+    else {
+      this.syncMotionControl();
+      this.requestMotion(scrub);
+    }
     this.motionRange.focus();
+  }
+  startMotionPlayback(scrub) {
+    if (!this.currentMotion(scrub)) return;
+    if (scrub.time >= scrub.duration) {
+      scrub.time = 0;
+      scrub.seek++;
+    }
+    scrub.startedAt = performance.now() - scrub.time * 1000;
+    const step = () => {
+      scrub.frame = null;
+      if (!this.currentMotion(scrub) || scrub.startedAt === null) return;
+      const elapsed = Math.max(0, (performance.now() - scrub.startedAt) / 1000);
+      scrub.time = scrub.loop ? elapsed % scrub.duration : Math.min(elapsed, scrub.duration);
+      this.motionRange.value = scrub.time;
+      if (!scrub.loop && elapsed >= scrub.duration) {
+        this.stopMotionPlayback(scrub);
+        this.syncMotionControl();
+      } else scrub.frame = requestAnimationFrame(step);
+      this.requestMotion(scrub);
+    };
+    this.motionRange.value = scrub.time;
+    this.syncMotionControl();
+    scrub.frame = requestAnimationFrame(step);
     this.requestMotion(scrub);
+  }
+  stopMotionPlayback(scrub) {
+    if (scrub.frame !== null) cancelAnimationFrame(scrub.frame);
+    scrub.frame = scrub.startedAt = null;
   }
   endMotionScrub(repaint = true) {
     const scrub = this.motionScrub;
     if (!scrub) return;
     this.motionScrub = null;
+    this.stopMotionPlayback(scrub);
     scrub.bitmap?.close();
     delete this.motionClock.dataset.time;
     this.syncMotionControl();
     if (repaint) this.paint();
   }
   async requestMotion(scrub) {
-    if (scrub.pending || !this.currentMotion(scrub)) return;
-    scrub.pending = true;
-    const { time, viewport, frameId, revision, visit, activePane, worker } = scrub;
+    const { time, seek, viewport, frameId, revision, visit, activePane, worker } = scrub;
+    if (worker.motionPending || !this.currentMotion(scrub)) return;
+    worker.motionPending = true;
+    const currentSample = () => this.currentMotion(scrub) && scrub.seek === seek &&
+      (scrub.startedAt !== null || scrub.time === time);
     try {
       const result = await this.ask(worker, { op: "scrubMotion", frameId, revision, visit, activePane, time, viewport });
-      if (!this.currentMotion(scrub) || scrub.time !== time) return;
+      if (!currentSample()) return;
       if (result.frameId !== frameId || result.revision !== revision || result.visit !== visit || result.time !== time)
         throw Error("Stale motion sample");
       const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
-      if (!this.currentMotion(scrub) || scrub.time !== time) return bitmap.close();
+      if (!currentSample()) return bitmap.close();
       scrub.bitmap?.close();
       scrub.bitmap = bitmap;
       this.motionClock.dataset.time = time;
       this.paint();
     } catch (error) {
-      if (this.currentMotion(scrub) && scrub.time === time) {
+      if (currentSample()) {
         this.endMotionScrub();
         this.notice(error.message, true);
       }
     } finally {
-      scrub.pending = false;
-      if (scrub.time !== time) this.requestMotion(scrub);
+      worker.motionPending = false;
+      const current = this.motionScrub;
+      if (current?.worker === worker && (current !== scrub || current.seek !== seek || current.time !== time))
+        this.requestMotion(current);
     }
   }
   paint() {
