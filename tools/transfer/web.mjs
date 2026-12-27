@@ -229,6 +229,30 @@ try {
     await snapshot(1);
     assert.deepEqual(errors, []);
     console.log("PASS FIG save/reopen keeps both icons movable");
+
+    await page.getByTestId("file-menu").click();
+    await page.getByTestId("file-new-design").click();
+    await snapshot(0);
+    for (const revision of [1, 2]) {
+      await page.getByTestId("insert").click();
+      await snapshot(revision);
+    }
+    await choose();
+    const stacked = (await snapshot(3)).children.split(",");
+    await page.locator("[data-layer]").filter({ hasText: "Port witness" }).first().click();
+    await board.and(page.locator('[data-selection]:not([data-selection=""])[aria-busy="false"]')).waitFor();
+    const cut = (await snapshot(3)).selection;
+    assert.notEqual(cut, stacked[2]);
+    await canvas.focus();
+    await page.keyboard.press(mod + "+x");
+    assert.deepEqual((await snapshot(4)).children.split(","), stacked.filter(id => id !== cut),
+      "Cut must allow a rectangle below an icon");
+    await page.keyboard.press(mod + "+v");
+    const restacked = (await snapshot(5)).children.split(",");
+    assert.deepEqual(restacked.slice(0, 2), stacked.filter(id => id !== cut), "Paste must not move an icon to the back");
+    assert.equal(restacked.length, 3);
+    assert.deepEqual(errors, []);
+    console.log("PASS cut and paste keep an icon above rectangles");
   }
 
   async function verifyTransfer() {

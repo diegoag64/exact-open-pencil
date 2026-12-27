@@ -337,12 +337,15 @@ export function imageCropWindow(graph, node, index) {
   return { x, y, width, height };
 }
 
-export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage }) {
+export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage,
+  isWholeLayer }) {
   const { doc: id, page } = state;
   const issued = new Set();
   const ensureActive = () => {
     if (signal?.aborted || handleStore.disposed) throw new TransferError("CANCELLED");
   };
+  // Whole-layer frames may sit above plain layers, so they do not fix the page order.
+  const framing = node => containers.has(node.type) && !isWholeLayer?.(node);
   const validateRemove = ids => {
     ensureActive();
     const selected = new Set(ids);
@@ -362,14 +365,14 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       }
     }
     const remaining = graph.getChildren(page).filter(node => !selected.has(node.id));
-    if (!containers.has(remaining[0]?.type) && remaining.some(node => containers.has(node.type)))
+    if (!containers.has(remaining[0]?.type) && remaining.some(framing))
       throw unsupported();
     return roots;
   };
   const preservePageOrder = () => {
     const layers = graph.getChildren(page);
     if (!containers.has(layers[0]?.type)) {
-      const firstContainer = layers.find(node => containers.has(node.type));
+      const firstContainer = layers.find(framing);
       if (firstContainer) graph.insertChildAt(firstContainer.id, page, 0);
     }
   };
