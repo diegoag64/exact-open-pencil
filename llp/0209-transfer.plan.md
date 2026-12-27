@@ -64,9 +64,17 @@ undo. The legacy payload remains readable. The Kiwi probe also covers strict
 chunk count, explicit text direction, uniform corners, and cross-profile
 solid fills.
 
+[Step 7 component clipboard](../evidence/0209.md#step-7): exchange an
+image-filled component and nested instance with the pinned OpenPencil
+reader and writer. A plain-text instance override, component and source
+layer remapping, hidden definitions for instance-only selections, and
+single-step undo are covered. Invalid instance payloads leave the target
+unchanged.
+
 Next open step: provision the pinned Exact SDK and run
 `python3 tools/parity/scratch.py run python3 tools/native.py --transfer`
-for the packaged cross-document proof. If the previously observed Swift
+for the packaged cross-document proof, then exercise the component scene
+against live Figma. If the previously observed Swift
 signal 9 recurs, compare a production-only package with a transfer-only
-witness build. Live Figma, instances, image/icon acquisition and
-crop/replacement are still open.
+witness build. Broader instance features, image/icon acquisition and
+crop/replacement are still open; `0209/transfer` remains unmeasured.

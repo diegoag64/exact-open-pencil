@@ -109,6 +109,7 @@ export class WorkspaceTransferController {
       const encode = nodes => encodeTransferDocument({ sourceDocId: doc.id, sourcePageId: pageId, nodes }, {
         handleStore: operation.handleStore, maxBytes: this.maxBytes,
       });
+      const options = { maxBytes: this.maxBytes };
       const portable = nodes => {
         const ids = new Set(nodes.map(node => node.id));
         const byId = new Map(doc.nodes.map(node => [node.id, node]));
@@ -129,18 +130,26 @@ export class WorkspaceTransferController {
         });
       };
       const selection = portable(nodes);
-      const beforeCut = cut ? encode(selection) : null;
-      const figmaHtml = doc.encodeClipboard
-        ? await doc.encodeClipboard(selection, { maxBytes: this.maxBytes })
-        : beforeCut ?? encode(selection);
+      const figmaHtml = doc.encodeClipboard ? await doc.encodeClipboard(selection, options) : encode(selection);
       ensureActive(operation.signal);
       const plainText = nodes.map(node => node.text || node.name).filter(Boolean).join("\n");
       await this.provider.writeTransfer({ figmaHtml, plainText }, { signal: operation.signal });
       ensureActive(operation.signal);
       if (cut) {
         const current = selectedNodes(doc, pageId, copied);
-        if (current.some((node, index) => node.parentId !== parents[index]) ||
-            encode(portable(current)) !== beforeCut) throw new TransferError("CANCELLED");
+        if (current.length !== copied.length || current.some((node, index) =>
+          node.id !== copied[index] || node.parentId !== parents[index])) throw new TransferError("CANCELLED");
+        const currentSelection = portable(current);
+        let unchanged;
+        if (doc.encodeClipboard) {
+          const currentHtml = await doc.encodeClipboard(currentSelection, options);
+          unchanged = doc.sameClipboard
+            ? await doc.sameClipboard(figmaHtml, currentHtml) : figmaHtml === currentHtml;
+        } else {
+          unchanged = figmaHtml === encode(currentSelection);
+        }
+        ensureActive(operation.signal);
+        if (!unchanged) throw new TransferError("CANCELLED");
         undoGroupId = doc.removeBatch("Cut", copied);
       }
     }
