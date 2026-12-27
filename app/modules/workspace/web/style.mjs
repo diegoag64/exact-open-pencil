@@ -141,6 +141,13 @@ canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3
 .home aside {display:flex;height:100%;align-items:center;gap:16px;padding:0 6%;justify-content:flex-end}
 .home.mirrored .inspector {flex-direction:row-reverse}
 .home.arabic .inspector :is(output,select,a) {direction:rtl}
+.asset-export {border:0;padding:0;margin:8px 0;min-width:0}
+.asset-export:not([hidden]) {display:grid;gap:4px}
+.export-rows,.export-row {display:flex;flex-wrap:wrap;gap:4px}
+.export-row {width:100%}
+.export-row :is(select,input) {width:auto;min-width:0;max-width:100%}
+.export-row input {width:4em}
+.arabic .asset-export {direction:rtl}
 .home.arabic:not(.mirrored) output {text-align:left}
 .home output {flex:1;color:var(--muted)}
 .home aside:has(output.error) {flex-wrap:wrap;align-content:center;gap:6px 12px}

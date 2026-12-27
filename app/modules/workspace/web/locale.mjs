@@ -1579,6 +1579,21 @@ export const vectorLabels = {
   "zh-CN": "钢笔|铅笔|合并所选内容|减去所选内容|相交所选内容|排除所选内容|扁平化|交换起点和终点|反转开放路径",
 };
 
+export const componentLabels = {
+  "en": "Create component|Combine as variants|Create instance|Reset instance|Detach instance|Swap instance",
+  "ar": "إنشاء مكوّن|دمج كمتغيرات|إنشاء مثيل|إعادة ضبط المثيل|فصل المثيل|تبديل المثيل",
+  "de": "Komponente erstellen|Als Varianten kombinieren|Instanz erstellen|Instanz zurücksetzen|Instanz lösen|Instanz austauschen",
+  "es": "Crear componente|Combinar como variantes|Crear instancia|Restablecer instancia|Desvincular instancia|Cambiar instancia",
+  "fr": "Créer un composant|Combiner en variantes|Créer une instance|Réinitialiser l’instance|Détacher l’instance|Remplacer l’instance",
+  "it": "Crea componente|Combina come varianti|Crea istanza|Reimposta istanza|Scollega istanza|Sostituisci istanza",
+  "ja": "コンポーネントを作成|バリアントとして結合|インスタンスを作成|インスタンスをリセット|インスタンスを切り離す|インスタンスを入れ替える",
+  "ko": "컴포넌트 만들기|변형으로 결합|인스턴스 만들기|인스턴스 재설정|인스턴스 분리|인스턴스 교체",
+  "pl": "Utwórz komponent|Połącz jako warianty|Utwórz instancję|Zresetuj instancję|Odłącz instancję|Zamień instancję",
+  "pt-BR": "Criar componente|Combinar como variantes|Criar instância|Redefinir instância|Desvincular instância|Trocar instância",
+  "ru": "Создать компонент|Объединить в варианты|Создать экземпляр|Сбросить экземпляр|Отсоединить экземпляр|Заменить экземпляр",
+  "zh-CN": "创建组件|合并为变体|创建实例|重置实例|分离实例|交换实例",
+};
+
 export const homeActions = {
   "en": { newDesign: "New design", open: "Open…", close: "Close", settings: "Settings", tour: "Take the tour" },
   "ar": { newDesign: "تصميم جديد", open: "فتح…", close: "إغلاق", settings: "الإعدادات", tour: "خذ جولة" },
@@ -1704,6 +1719,22 @@ export function zoomSpeedLabels(code) {
   const format = new Intl.NumberFormat(code);
   return [speedText[code], ...zoomSpeeds.map(value => format.format(Number(value)) + "×")].join("|");
 }
+
+// OpenPencil panels export controls.
+export const assetExportLabels = {
+  "en": ["Export", "Add export", "Remove export", "Export format", "Export scale", "Mixed", "Unsupported effects"],
+  "ar": ["تصدير", "إضافة تصدير", "إزالة التصدير", "تنسيق التصدير", "مقياس التصدير", "مختلط", "تأثيرات غير مدعومة"],
+  "de": ["Export", "Export hinzufügen", "Export entfernen", "Exportformat", "Exportmaßstab", "Gemischt", "Nicht unterstützte Effekte"],
+  "es": ["Exportar", "Añadir exportación", "Eliminar exportación", "Formato de exportación", "Escala de exportación", "Mixto", "Efectos no compatibles"],
+  "fr": ["Export", "Ajouter un export", "Supprimer l’export", "Format d’export", "Échelle d’export", "Mixte", "Effets non pris en charge"],
+  "it": ["Esporta", "Aggiungi esportazione", "Rimuovi esportazione", "Formato esportazione", "Scala esportazione", "Misto", "Effetti non supportati"],
+  "ja": ["エクスポート", "エクスポートを追加", "エクスポートを削除", "エクスポート形式", "エクスポート倍率", "複数選択", "未対応のエフェクト"],
+  "ko": ["내보내기", "내보내기 추가", "내보내기 제거", "내보내기 형식", "내보내기 배율", "혼합", "지원되지 않는 효과"],
+  "pl": ["Eksport", "Dodaj eksport", "Usuń eksport", "Format eksportu", "Skala eksportu", "Mieszane", "Nieobsługiwane efekty"],
+  "pt-BR": ["Exportar", "Adicionar exportação", "Remover exportação", "Formato de exportação", "Escala de exportação", "Misto", "Efeitos não compatíveis"],
+  "ru": ["Экспорт", "Добавить экспорт", "Удалить экспорт", "Формат экспорта", "Масштаб экспорта", "Смешанное", "Неподдерживаемые эффекты"],
+  "zh-CN": ["导出", "添加导出", "移除导出", "导出格式", "导出缩放", "混合", "不支持的效果"],
+};
 
 export const gamutLabels = {
   "en": ["The canvas previews Display-P3 colors in sRGB. The document keeps its color space.", "Check browser support", "Dismiss"],

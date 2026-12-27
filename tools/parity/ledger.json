@@ -260,8 +260,9 @@
       "selector": "tests/e2e/canvas/top-level-frame-click.spec.ts::dragging the empty area of a top-level auto layout frame moves it",
       "owner": "0204",
       "expected": "Dragging auto-layout padding moves the frame",
-      "target": null,
-      "result": "unmeasured"
+      "evidence": "evidence/0204.md#move-a-top-level-auto-layout-frame",
+      "target": "python3 tools/file.py --viewport",
+      "result": "matched"
     },
     {
       "id": "viewport.depth.plain",
@@ -401,9 +402,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::a shader keeps the colour or gradient it replaced, for switching back",
       "owner": "0205",
-      "expected": "a shader keeps the colour or gradient it replaced, for switching back",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "Shader image fills retain the original colour, gradient stops and transform; one Undo restores both original fills",
+      "evidence": "evidence/0205.md#keep-the-paint-a-shader-replaces",
+      "target": "python3 tools/file.py --paint-previous-paint",
+      "result": "matched"
     },
     {
       "id": "paint.shader.prepare-page",
