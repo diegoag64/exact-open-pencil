@@ -8,7 +8,7 @@ import { withTextBaselineMeasurer, withTextMeasurer } from "../node_modules/@ope
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
-import { axisSizing, counterAxisSpacingOf, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
+import { axisSizing, counterAxisSpacingOf, flowChildren, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
@@ -504,7 +504,51 @@ function supportedCardChildren(children, auto, nestedFrames = false) {
 
 function canvasGapFrame(node, page) {
   return node && node.parentId === page && node.visible && !node.locked && simpleFrame(node) &&
-    (node.layoutMode === "HORIZONTAL" || node.layoutMode === "VERTICAL") && node.primaryAxisAlign !== "SPACE_BETWEEN";
+    (node.layoutMode === "HORIZONTAL" || node.layoutMode === "VERTICAL");
+}
+
+function counterGapMarks(node, scene) {
+  if (node.layoutWrap !== "WRAP" || node.counterAxisAlignContent === "SPACE_BETWEEN") return [];
+  const row = node.layoutMode === "HORIZONTAL";
+  const alongStart = row ? node.paddingLeft : node.paddingTop;
+  const alongEnd = row ? node.width - node.paddingRight : node.height - node.paddingBottom;
+  if (alongEnd <= alongStart) return [];
+  const lines = [];
+  for (const child of flowChildren(scene, node)) {
+    const start = row ? child.y : child.x;
+    const end = start + (row ? child.height : child.width);
+    const line = lines.at(-1);
+    if (line && start < line.end && end > line.start) {
+      line.start = Math.min(start, line.start);
+      line.end = Math.max(end, line.end);
+    } else lines.push({ start, end });
+  }
+  const alongMiddle = (alongStart + alongEnd) / 2;
+  return lines.slice(1).map((next, index) => {
+    const previous = lines[index];
+    const direction = next.start < previous.start ? -1 : 1;
+    const start = direction === 1 ? previous.end : next.end;
+    const end = direction === 1 ? next.start : previous.start;
+    const middle = (start + end) / 2;
+    return {
+      field: "counterAxisSpacing", horizontal: !row, direction, index,
+      rect: row ? { x: alongStart, y: start, width: alongEnd - alongStart, height: end - start }
+        : { x: start, y: alongStart, width: end - start, height: alongEnd - alongStart },
+      tick: row ? { x: alongMiddle, y: middle } : { x: middle, y: alongMiddle },
+    };
+  });
+}
+
+function canvasGapMarks(node, scene) {
+  const horizontal = node.layoutMode === "HORIZONTAL";
+  const rtl = horizontal && resolveNodeLayoutDirection(node, resolveNodeLayoutDirection(scene.getNode(node.parentId))) === "RTL";
+  const marks = node.primaryAxisAlign === "SPACE_BETWEEN" ? [] : flowGaps(node, scene)
+    .map(gap => ({ ...gap, field: "itemSpacing", horizontal, direction: rtl ? -1 : 1 }));
+  if (node.layoutWrap === "WRAP" && counterAxisSpacingOf(node) > 0) {
+    for (const mark of counterGapMarks(node, scene))
+      if ((mark.horizontal ? mark.rect.width : mark.rect.height) > 0) marks.push(mark);
+  }
+  return marks;
 }
 
 function movableFrame(node, scene) {
@@ -662,7 +706,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         row.layoutWrap = n.layoutWrap;
         if (n.layoutWrap === "WRAP") row.counterAxisSpacing = counterAxisSpacingOf(n);
         if (canvasGapFrame(n, n.parentId)) {
-          row.canvasGaps = flowGaps(n, graph);
+          row.canvasGaps = canvasGapMarks(n, graph);
           if (n.layoutMode === "HORIZONTAL")
             row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(graph.getNode(n.parentId))) === "RTL";
         }
@@ -1682,20 +1726,25 @@ async function withLayoutTrial(root, page, intent, inspect) {
   }
 }
 
-function draftCanvasGap(current, { id, index, value }, rasterizer) {
+function draftCanvasGap(current, { id, field, index, value }, rasterizer) {
   const node = graph.getNode(id);
   if (chapters || current.selection.length !== 1 || current.selection[0] !== id ||
       !canvasGapFrame(node, current.page) || !getNodeEditCapability(graph, id).editable ||
-      !flowGaps(node, graph).some(gap => gap.index === index) || !Number.isFinite(Math.fround(value)) ||
+      !canvasGapMarks(node, graph).some(gap => gap.field === field && gap.index === index) ||
+      !Number.isFinite(Math.fround(value)) ||
       !Number.isFinite(value) || value < 0) throw Error("Invalid canvas gap draft");
-  const intent = { kind: "layout", id, field: "itemSpacing", value };
+  const intent = { kind: "layout", id, field, value };
   return withLayoutTrial(node, current.page, intent, async (preview, frame, trial) => {
     const posters = new Map(preview.images);
     try {
       await drawEffectFrames(preview, trial, current.page, rasterizer);
       const { images } = await render([{ id, x: frame.x, y: frame.y }], preview);
       const { width, height } = frame;
-      return { images, box: { width, height }, gaps: flowGaps(frame, preview), tick: gapTick(frame, preview, index) };
+      const gaps = canvasGapMarks(frame, preview);
+      const tick = gaps.find(gap => gap.field === field && gap.index === index)?.tick ??
+        (field === "itemSpacing" ? gapTick(frame, preview, index)
+          : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
+      return { images, box: { width, height }, gaps, tick };
     } finally {
       // The headless renderer is shared with the live graph, but the trial's posters are not.
       const changed = [...preview.images].filter(([key, bytes]) => posters.get(key) !== bytes);

@@ -717,19 +717,18 @@ function strokeLine(ctx, x, y, endX, endY) {
 const canvasGapTickHalf = 12;
 
 function hitCanvasGap(row, x, y, scale) {
-  const horizontal = row.layoutMode === "HORIZONTAL";
-  return row.canvasGaps.find(({ rect, tick }) =>
+  return row.canvasGaps.find(({ rect, tick, horizontal }) =>
     x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height &&
     Math.abs(x - tick.x) * scale <= (horizontal ? 8 : canvasGapTickHalf) &&
     Math.abs(y - tick.y) * scale <= (horizontal ? canvasGapTickHalf : 8));
 }
 
 function drawCanvasGaps(ctx, row, gaps, tick, value, scale) {
-  const horizontal = row.layoutMode === "HORIZONTAL";
   ctx.save();
   ctx.strokeStyle = "#ff52ad";
   ctx.lineWidth = 1.5 / scale;
   for (const gap of gaps) {
+    const { horizontal } = gap;
     const x = row.x + gap.tick.x, y = row.y + gap.tick.y;
     const half = Math.min(canvasGapTickHalf / scale, (horizontal ? gap.rect.height : gap.rect.width) / 2);
     if (horizontal) strokeLine(ctx, x, y - half, x, y + half);
@@ -8188,10 +8187,10 @@ class Workspace {
     if (canvasGap) {
       const { row, mark, preview } = canvasGap;
       drawCanvasGaps(ctx, row, preview?.gaps ?? row.canvasGaps,
-        preview ? preview.tick ?? mark.tick : mark.tick, preview?.value ?? row.itemSpacing, displayScale);
+        preview ? preview.tick ?? mark.tick : mark.tick, preview?.value ?? row[mark.field], displayScale);
     } else if (gapHover && !this.drag) {
       const { gapRow, gap } = gapHover;
-      drawCanvasGaps(ctx, gapRow, gapRow.canvasGaps, gap?.tick, gapRow.itemSpacing, displayScale);
+      drawCanvasGaps(ctx, gapRow, gapRow.canvasGaps, gap?.tick, gap && gapRow[gap.field], displayScale);
     }
     const vector = this.penDraft ?? this.drag?.pencilDraft;
     if (vector?.index === index) drawVectorDraft(ctx, vector, ratio);
@@ -8244,7 +8243,7 @@ class Workspace {
       this.clearHover();
       if (hovered || gap) {
         this.hover = { index, row: hovered, gapRow: gap?.row, gap: gap?.mark };
-        if (gap?.mark) this.panes[index].canvas.style.cursor = gap.row.layoutMode === "HORIZONTAL" ? "ew-resize" : "ns-resize";
+        if (gap?.mark) this.panes[index].canvas.style.cursor = gap.mark.horizontal ? "ew-resize" : "ns-resize";
         this.paintPane(this.panes[index], index);
       }
     }
@@ -9133,7 +9132,7 @@ class Workspace {
           this.busy || this.drawTool || this.textSelection || index !== (this.state.activePane ?? 0) ||
           pane.scale < minZoom) return;
       const row = this.selected();
-      if (!row?.canvasGaps?.length || row.primaryAxisAlign === "SPACE_BETWEEN") return;
+      if (!row?.canvasGaps?.length) return;
       const x = (e.offsetX - pane.left) / pane.scale - row.x;
       const y = (e.offsetY - pane.top) / pane.scale - row.y;
       if (x >= 0 && y >= 0 && x <= row.width && y <= row.height)
@@ -9143,11 +9142,11 @@ class Workspace {
       index === (this.state.activePane ?? 0) && this.state.page === draft.page &&
       this.state.visit === draft.visit && this.state.revision === draft.revision && this.selected()?.id === draft.row.id;
     const gapValue = (draft, e) => {
-      const { row, horizontal, start, scale } = draft;
+      const { row, mark: { field, horizontal, direction }, start, scale } = draft;
       const delta = (horizontal ? e.clientX : e.clientY) - start;
-      if (!draft.started && Math.abs(delta) <= 2) return row.itemSpacing;
+      if (!draft.started && Math.abs(delta) <= 2) return row[field];
       draft.started = true;
-      return Math.max(0, row.itemSpacing + Math.round(delta / scale * (horizontal && row.layoutRTL ? -1 : 1)));
+      return Math.max(0, row[field] + Math.round(delta / scale * direction));
     };
     const scrubGap = async (draft, value) => {
       draft.value = value;
@@ -9157,14 +9156,14 @@ class Workspace {
       try {
         while (live() && draft.sampled !== draft.value) {
           const sample = draft.sampled = draft.value;
-          const { row, worker, revision, visit } = draft;
-          if (sample === row.itemSpacing) {
+          const { row, mark: { field, index }, worker, revision, visit } = draft;
+          if (sample === row[field]) {
             draft.preview?.raster?.bitmap.close();
             draft.preview = null;
           } else {
             const { id } = row;
-            const result = await this.ask(worker, { op: "draftCanvasGap", id, value: sample,
-              index: draft.mark.index, revision, visit });
+            const result = await this.ask(worker, { op: "draftCanvasGap", id, field, index, value: sample,
+              revision, visit });
             if (!live() || draft.value !== sample) continue;
             const raster = (await this.decode(result)).get(id);
             if (!live() || draft.value !== sample) {
@@ -9394,11 +9393,11 @@ class Workspace {
         e.preventDefault();
         c.setPointerCapture(e.pointerId);
         const { page, visit, revision } = this.state;
-        const horizontal = gap.row.layoutMode === "HORIZONTAL";
+        const { horizontal, field } = gap.mark;
         c.style.cursor = horizontal ? "ew-resize" : "ns-resize";
         this.drag = { canvas: c, pointer: e.pointerId, canvasGap: { ...gap, page, visit, revision,
-          worker: this.worker, tab: this.active, horizontal, scale: pane.scale,
-          start: horizontal ? e.clientX : e.clientY, sampled: gap.row.itemSpacing } };
+          worker: this.worker, tab: this.active, scale: pane.scale,
+          start: horizontal ? e.clientX : e.clientY, sampled: gap.row[field] } };
         return this.paintPane(pane, index);
       }
       if (this.tabs.get(this.active)?.selectedGuide) {
@@ -9772,9 +9771,10 @@ class Workspace {
       if (this.drag.canvasGap) {
         const draft = this.drag.canvasGap;
         const value = gapValue(draft, e);
+        const { field } = draft.mark;
         this.cancelMove();
-        if (!this.busy && currentGap(draft) && value !== draft.row.itemSpacing)
-          return this.apply({ kind: "layout", id: draft.row.id, field: "itemSpacing", value });
+        if (!this.busy && currentGap(draft) && value !== draft.row[field])
+          return this.apply({ kind: "layout", id: draft.row.id, field, value });
         return;
       }
       if (this.drag.penAnchor) {
