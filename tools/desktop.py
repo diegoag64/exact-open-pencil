@@ -219,7 +219,7 @@ def negative_controls(root, table):
     rejected["missing workspace registration"] = expect_rejection(
         lambda: validate_admission(root, {"packages": []}), "local/workspace is not registered")
     swift = (root / MAC_PROVIDER).read_text()
-    factory = r"^([ \t]*)(\[Drawing\.tag:\s*Drawing\.factory[^\n]*)"
+    factory = r"^([ \t]*)(.*?\bDrawing\.tag:\s*Drawing\.factory\b[^\n]*)"
     for name, replacement in (("line", r"\1// \2"), ("block", r"\1/* /* nested */ \2 */")):
         commented, count = re.subn(factory, replacement, swift, flags=re.MULTILINE)
         require(count == 1, "negative control: expected one Swift factory to comment out")
