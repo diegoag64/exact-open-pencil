@@ -1,0 +1,232 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { once } from "node:events";
+import { resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "@playwright/test";
+
+const html = `<!doctype html><style>html,body,#mount { margin:0; height:100% }</style>
+<div hidden><div id="workspace-tabs"></div></div><div id="mount"></div>
+<script type="module">
+  import { roster } from "/workspace/index.mjs";
+  window.workspace = new roster["drawing-view"].view({
+    element: document.querySelector("#mount"), events: { emit() {} },
+  });
+</script>`;
+const types = { js: "text/javascript", mjs: "text/javascript", wasm: "application/wasm" };
+const site = resolve(fileURLToPath(new URL("./site/", import.meta.url)));
+const server = createServer(async (req, res) => {
+  const path = req.url.split("?")[0];
+  if (path === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end(html);
+  try {
+    const file = resolve(site, "." + decodeURIComponent(path));
+    if (!file.startsWith(site + sep)) throw Error("outside site");
+    const data = await readFile(file);
+    res.writeHead(200, { "Content-Type": types[path.split(".").at(-1)] ?? "application/octet-stream" }).end(data);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+const browser = await chromium.launch();
+try {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const page = await browser.newPage({ viewport: { width: 1100, height: 700 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.context().route("**/*", route => route.request().url().startsWith(origin + "/")
+    ? route.continue() : route.abort());
+  await page.goto(origin);
+  await page.waitForFunction(() => window.workspace?.language);
+  await page.evaluate(() => workspace.open());
+  const canvas = page.locator("section:visible canvas[tabindex]").first();
+  await canvas.focus();
+  await page.keyboard.press("r");
+  assert.equal(await page.evaluate(() => workspace.drawTool), "RECTANGLE");
+  await page.keyboard.press("d");
+  assert.equal(await page.evaluate(() => workspace.drawTool), "SPEC", "design D must arm the spec tool");
+  const idle = () => page.waitForFunction(() => !workspace.busy && !workspace.drag);
+  const select = () => page.evaluate(() => workspace.selected());
+  const snapshot = () => page.evaluate(() => workspace.state);
+  const press = async key => { await canvas.focus(); await page.keyboard.press(key); await idle(); };
+  const draw = async (x, y, x2, y2) => {
+    const { x: left, y: top } = await canvas.boundingBox();
+    await page.mouse.move(left + x, top + y);
+    await page.mouse.down();
+    await page.mouse.move(left + x2, top + y2, { steps: 5 });
+    await page.mouse.up();
+    await idle();
+  };
+  const position = row => page.evaluate(({ x, y, width, height }) => {
+    const pane = workspace.panes[workspace.state.activePane ?? 0];
+    return { x: pane.left + (x + width / 2) * pane.scale, y: pane.top + (y + height / 2) * pane.scale };
+  }, row);
+  await press("r");
+  await draw(90, 75, 200, 155);
+  assert.equal((await select()).type, "RECTANGLE");
+  await press("d");
+  await canvas.click({ position: { x: 245, y: 185 } });
+  await idle();
+  const spec = (await select()).id;
+  assert.equal((await snapshot()).specTarget, spec);
+  await press("Enter");
+  const dialog = page.locator(".spec-source");
+  const markdown = "# Release notes\n\nVerify the workspace.";
+  const revision = (await snapshot()).revision;
+  await dialog.locator("textarea").fill("");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  assert.ok(await dialog.isVisible());
+  assert.equal((await snapshot()).revision, revision);
+  await dialog.locator("textarea").fill(markdown);
+  const commandEvents = () => page.evaluate(() => window.commandEvents);
+  await page.evaluate(() => {
+    window.commandEvents = 0;
+    document.addEventListener("keydown", event => {
+      if (event.key.toLowerCase() === "k" && event.ctrlKey !== event.metaKey) window.commandEvents++;
+    });
+  });
+  await page.keyboard.press("ControlOrMeta+k");
+  assert.equal(await commandEvents(), 0);
+  assert.equal(await dialog.locator("textarea").inputValue(), markdown);
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await idle();
+  await press("ControlOrMeta+k");
+  assert.equal(await commandEvents(), 1);
+  const source = id => page.evaluate(async id => {
+    if (workspace.state.specTarget !== id) await workspace.apply({ kind: "select", ids: [id] });
+    const { revision, visit } = workspace.state;
+    const { markdown } = await workspace.ask(workspace.worker, { op: "readSpec", id, revision, visit });
+    return markdown;
+  }, id);
+  assert.equal((await source(spec)).trim(), markdown);
+  await press("ControlOrMeta+z");
+  assert.notEqual((await source(spec)).trim(), markdown);
+  await press("ControlOrMeta+Shift+z");
+  assert.equal((await source(spec)).trim(), markdown);
+  const reopen = suffix => page.evaluate(async suffix => {
+    await workspace.save();
+    const copy = workspace.recent[0];
+    if (!copy?.name.endsWith(suffix)) throw Error("Wrong saved file extension");
+    workspace.command("reopen", { token: String(copy.key) });
+  }, suffix).then(idle);
+  await reopen(".fig");
+  const restoredSpec = (await snapshot()).rows.find(row => row.type === "SPEC");
+  assert.ok(restoredSpec);
+  await page.evaluate(id => workspace.apply({ kind: "select", ids: [id] }), restoredSpec.id);
+  assert.equal((await source(restoredSpec.id)).trim(), markdown);
+  if (process.env.SPEC_SCREENSHOT) await page.screenshot({ path: process.env.SPEC_SCREENSHOT });
+  console.log("Design R draws a rectangle; D places a spec; Markdown edit, undo/redo and FIG reopen preserve source");
+  await page.evaluate(() => workspace.command("newBoard"));
+  await idle();
+  assert.equal((await snapshot()).documentKind, "board");
+  assert.equal(await page.locator('.mode-tools [data-tool="SPEC"]').count(), 0);
+  await press("d");
+  assert.equal(await page.evaluate(() => workspace.drawTool), null);
+  console.log("Negative control: design D does not arm a spec in a board and board toolbar hides it");
+  const boardRevision = (await snapshot()).revision;
+  await assert.rejects(page.evaluate(() => {
+    const { revision, visit } = workspace.state;
+    return workspace.ask(workspace.worker, {
+      op: "apply", revision, visit,
+      intent: { kind: "connectorCreate", start: { position: { x: 0, y: 0 } }, end: { position: { x: 12000, y: 0 } } },
+    });
+  }), /Unsupported page|DocumentFailure/i);
+  assert.equal((await page.evaluate(() => workspace.ask(workspace.worker, { op: "automationSnapshot" }))).revision, boardRevision);
+  await press("r");
+  assert.equal(await page.evaluate(() => workspace.drawTool), "SHAPE_WITH_TEXT");
+  await draw(90, 75, 200, 155);
+  const a = await select();
+  assert.equal(a.type, "SHAPE_WITH_TEXT");
+  await press("s");
+  await canvas.click({ position: { x: 390, y: 250 } });
+  await idle();
+  const b = await select();
+  assert.equal(b.type, "STICKY");
+  const p = await position(a), q = await position(b);
+  await press("x");
+  await draw(p.x, p.y, q.x, q.y);
+  const connector = await select();
+  assert.equal(connector.type, "CONNECTOR");
+  assert.deepEqual([connector.connector.start.nodeId, connector.connector.end.nodeId], [a.id, b.id]);
+  await draw(p.x, p.y, p.x + 20, p.y + 35);
+  const moved = (await snapshot()).rows.find(row => row.id === a.id);
+  assert.notEqual(moved.y, a.y);
+  const rerouted = (await snapshot()).rows.find(row => row.id === connector.id);
+  const box = ({ x, y, width, height }) => [x, y, width, height];
+  assert.notDeepEqual(box(rerouted), box(connector));
+  assert.equal(rerouted.connector.start.nodeId, a.id);
+  await press("Delete");
+  assert.ok(!(await snapshot()).rows.some(row => row.id === a.id));
+  assert.ok(!(await snapshot()).rows.some(row => row.id === connector.id));
+  await press("ControlOrMeta+z");
+  const restored = (await snapshot()).rows.find(row => row.id === connector.id);
+  assert.equal(restored.connector.start.nodeId, a.id);
+  assert.deepEqual(box(restored), box(rerouted));
+  await press("Shift+s");
+  assert.equal(await page.evaluate(() => workspace.drawTool), "SECTION");
+  await draw(65, 260, 210, 360);
+  assert.equal((await select()).type, "SECTION");
+  await page.locator('.mode-tools [data-tool="TEXT"]').click();
+  await canvas.click({ position: { x: 280, y: 120 } });
+  await idle();
+  assert.equal((await select()).type, "TEXT");
+  await press("Enter");
+  await page.locator(".label-input").focus();
+  await page.keyboard.type("- ");
+  await page.waitForFunction(() => workspace.state.listParagraphs?.[0]?.listType === "UNORDERED");
+  await page.keyboard.type("Board item");
+  await page.keyboard.press("Escape");
+  await idle();
+  await reopen(".jam");
+  const board = await snapshot();
+  assert.equal(board.documentKind, "board");
+  assert.ok(board.rows.some(row => row.type === "CONNECTOR" && row.connector.start.nodeId));
+  assert.ok(board.rows.some(row => row.type === "TEXT" && row.name === "Board item"));
+  if (process.env.BOARD_SCREENSHOT) await page.screenshot({ path: process.env.BOARD_SCREENSHOT });
+  const sticky = board.rows.find(row => row.type === "STICKY");
+  const center = { x: sticky.x + sticky.width / 2, y: sticky.y + sticky.height / 2 };
+  await page.evaluate(({ x, y }) => workspace.apply({
+    kind: "connectorCreate", lineType: "STRAIGHT",
+    start: { position: { x: x - 60, y: y - 60 } },
+    end: { position: { x: x + 60, y: y + 60 } },
+  }), center);
+  const diagonal = (await select()).id;
+  await canvas.click({ position: await position({ ...center, width: 0, height: 0 }) });
+  await idle();
+  assert.equal((await select()).id, diagonal);
+  await canvas.click({ position: await position({ x: center.x - 40, y: center.y + 40, width: 0, height: 0 }) });
+  await idle();
+  assert.equal((await select()).id, sticky.id);
+  await page.evaluate(({ x, y }) => workspace.apply({
+    kind: "connectorCreate", lineType: "STRAIGHT", text: "A wide connector label",
+    start: { position: { x: x - 120, y: y - 80 } },
+    end: { position: { x: x + 120, y: y - 80 } },
+  }), center);
+  const labeled = await select();
+  await press("Escape");
+  assert.equal(await select(), undefined);
+  await canvas.click({ position: await position(labeled.connector.label) });
+  await idle();
+  assert.equal((await select()).id, labeled.id);
+  await press("Escape");
+  const labelEdge = { ...labeled.connector.label, y: labeled.connector.label.y + 1, height: 0 };
+  await canvas.click({ position: await position(labelEdge) });
+  await idle();
+  assert.equal((await select()).id, labeled.id);
+  console.log("Connector hits follow the routed stroke and label; empty bounding-box space selects the sticky behind it");
+  const from = await position(labeled.connector.label);
+  const shapeBehind = board.rows.find(row => row.type === "SHAPE_WITH_TEXT");
+  const to = await position(shapeBehind);
+  await press("x");
+  await draw(from.x, from.y, to.x, to.y);
+  const attached = (await select()).connector;
+  assert.deepEqual([attached.start.nodeId, attached.end.nodeId], [sticky.id, shapeBehind.id]);
+  console.log("Connector drawing binds through a connector label to the sticky behind it");
+  assert.deepEqual(errors, []);
+  console.log("Board R/S/X/Shift+S draw board nodes; connector bindings survive move, delete/undo and JAM reopen; typing - Space starts a list");
+} finally {
+  await browser.close();
+  server.close();
+}

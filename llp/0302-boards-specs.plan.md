@@ -29,4 +29,6 @@
 
 [Step 3 evidence](../evidence/0302.md#step-3-markdown-spec-source-and-exchange) verifies whole-source spec placement and rebuild against Core, transaction isolation, journal replay, FIG provenance and reopen, token references and tables, unsafe links, and Markdown, DESIGN.md and Comark bundle exchange.
 
-`0302/boards-specs` remains `unmeasured`. Next (Step 4): wire the workspace toolbar, shortcuts and text input for board and design modes, including in-canvas spec block editing, then verify switching modes end to end.
+[Step 4 evidence](../evidence/0302.md#step-4-web-workspace) verifies mode-specific tools and graph edits, typed list shorthand, Markdown editing and history, and FIG/JAM save and reopen in the web workspace on macOS.
+
+`0302/boards-specs` remains `unmeasured` for the full property. Next (Step 5): wire the native workspace and compare the same workflows against the reference through real host input, including generated bounds, connector routes, and the spec tree.
