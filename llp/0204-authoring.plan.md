@@ -64,8 +64,10 @@
 
 **Step 21:** [Live nested drag repaint](../evidence/0204.md#preview-nested-layer-pixels-during-a-drag) moved both selection outlines and pixels by the snapped page delta while the pointer was held. Chromium and WebKit verified plain and transformed parents, single- and multi-layer drags, and Escape without an edit. The release path still commits one undoable move.
 
-Next, replay equivalent nested placement through the background native AppKit harness once its build blocker is resolved. Page-level rotated frames and rotated rectangle leaves remain read-only. The full authoring property remains unmeasured.
+**Step 22:** [Native nested placement](../evidence/0204.md#replay-nested-placement-in-appkit) passed in background AppKit for plain and quarter-turned parents. Canvas snapping, Layers selection plus repeated nudges and Properties Y reached the same sibling bounds, order and one-step history. The witness also checked held ink, Escape, invalid input, locked-only selection and FIG reopen.
+
+Next, replay moving a nested frame as a unit in AppKit, checking that child-local coordinates survive preview, undo/redo and FIG reopen. Page-level rotated frames and rotated rectangle leaves remain read-only. The full authoring property remains unmeasured.
 
 On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
 
-The background macOS Polygon and Star witnesses passed in separate scoped disposable checkouts. The full `python3 tools/parity/scratch.py run python3 tools/native.py --authoring` build was killed by signal 9 compiling LocalWorkspace (`exact build macos` exit 4) on macOS 26.6.2 arm64. The Rectangle, Ellipse, Line, Frame and Section witnesses remain unverified. Retry the full command on a higher-memory Mac.
+The background macOS Polygon and Star witnesses previously passed in separate scoped disposable checkouts. The full `python3 tools/parity/scratch.py run python3 tools/native.py --authoring` build was previously killed by signal 9 compiling LocalWorkspace. On the Step 22 base it built and passed Rectangle, Ellipse, Line, Frame and Section, but the Polygon success marker was missing. Isolate Polygon and compare its completion time with the launcher wait before rerunning Star and nested creation.

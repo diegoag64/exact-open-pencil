@@ -135,6 +135,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
       board.configureImageReplacement(label: labels[0], failure: labels[1])
     }
     board.operationLabels = operations
+    if let title = module.forProperty("panelLabels")?.forProperty(code)?.forProperty("layers")?.toString() {
+      board.layersTitle = title
+    }
     board.documentErrors = module.forProperty("documentErrors")?.forProperty(code)?.toDictionary() as? [String: String] ?? [:]
     if let labels = module.forProperty("minimapLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 2 {
       board.minimapLabels = labels

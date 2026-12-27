@@ -11,6 +11,100 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private let inspectorContent = InspectorContent()
   private let inspectorScroll = NSScrollView()
+  private final class LayerButton: NSButton {
+    var selectWithModifiers: ((NSEvent.ModifierFlags) -> Void)?
+    override func mouseDown(with event: NSEvent) {
+      if isEnabled { selectWithModifiers?(event.modifierFlags) }
+    }
+  }
+  private let layersScroll = NSScrollView()
+  private let layersContent = InspectorContent()
+  private let layersHeading = NSTextField(labelWithString: "Layers")
+  var layersTitle: String {
+    get { layersHeading.stringValue }
+    set { layersHeading.stringValue = newValue }
+  }
+  private var layerButtons = [String: LayerButton]()
+  private var layerAnchor: (id: String, tab: String, visit: Int, pane: Int?)?
+  private var layersHeight: CGFloat { layersScroll.isHidden ? 0 : min(180, bounds.height / 3) }
+
+  private func layoutLayers() {
+    var tree = [(Layer, Int)]()
+    func walk(_ rows: [Layer], depth: Int) {
+      for row in rows {
+        tree.append((row, depth))
+        walk(row.parts ?? row.contents ?? [], depth: depth + 1)
+      }
+    }
+    if !panelsHidden, let state, !state.tour { walk(state.rows, depth: 0) }
+    layersScroll.isHidden = !tree.contains { $0.1 > 0 }
+    if layersScroll.isHidden { tree = [] }
+    let ids = Set(tree.map { $0.0.id })
+    for id in layerButtons.keys.filter({ !ids.contains($0) }) {
+      layerButtons.removeValue(forKey: id)?.removeFromSuperview()
+    }
+    guard !layersScroll.isHidden else { return }
+    layersScroll.frame = CGRect(x: bounds.width - 198, y: bounds.height - layersHeight, width: 198, height: layersHeight)
+    layersContent.frame = CGRect(x: 0, y: 0, width: 198, height: max(layersHeight, CGFloat(tree.count) * 24 + 28))
+    layersHeading.frame = CGRect(x: 8, y: 4, width: 176, height: 20)
+    let selected = Set(state?.selection ?? [])
+    for (index, entry) in tree.enumerated() {
+      let (row, depth) = entry
+      let id = row.id
+      let button: LayerButton
+      if let existing = layerButtons[id] { button = existing }
+      else {
+        button = LayerButton(frame: .zero)
+        button.identifier = NSUserInterfaceItemIdentifier("layer-" + id)
+        button.setButtonType(.pushOnPushOff)
+        button.bezelStyle = .accessoryBarAction
+        button.alignment = .natural
+        button.target = self
+        button.action = #selector(activateLayer(_:))
+        button.selectWithModifiers = { [weak self] flags in self?.pickLayer(id, flags: flags) }
+        layersContent.addSubview(button)
+        layerButtons[id] = button
+      }
+      button.tag = index
+      button.title = row.name
+      button.state = selected.contains(id) ? .on : .off
+      let left = 6 + CGFloat(min(depth, 8)) * 12
+      button.frame = CGRect(x: left, y: CGFloat(index) * 24 + 28, width: 176 - left, height: 23)
+    }
+  }
+
+  @objc private func activateLayer(_ sender: NSButton) {
+    (sender as? LayerButton)?.selectWithModifiers?([])
+  }
+
+  private func pickLayer(_ id: String, flags: NSEvent.ModifierFlags) {
+    afterInspector { [weak self] in
+      guard let self, let state = self.state, self.start == nil, !state.tour else { return }
+      let order = self.layerButtons.sorted { $0.value.tag < $1.value.tag }.map(\.key)
+      guard let to = order.firstIndex(of: id) else { return }
+      let current = state.selection
+      let additive = flags.contains(.command) || flags.contains(.control)
+      let anchor = self.layerAnchor
+      let anchorId = anchor?.tab == self.active && anchor?.visit == state.visit && anchor?.pane == state.activePane
+        ? anchor?.id : current.first
+      var ids = [id]
+      if flags.contains(.shift), let anchorId, let from = order.firstIndex(of: anchorId) {
+        let range = order[min(from, to)...max(from, to)]
+        ids = additive ? current + range.filter { !current.contains($0) } : Array(range)
+      } else {
+        self.layerAnchor = (id, self.active, state.visit, state.activePane)
+        if additive {
+          if current.contains(id) { ids = current.filter { $0 != id } }
+          else {
+            let related = state.rows.ancestors(of: id).union(state.rows.layer(id)?.selectionRows.map(\.id) ?? [])
+            ids = current.filter { !related.contains($0) } + [id]
+          }
+        }
+      }
+      self.window?.makeFirstResponder(self)
+      if ids != current { self.apply(["kind": "select", "ids": ids]) }
+    }
+  }
   var welcome: ((String) -> Void)?
   private let welcomeKey = "pencil.welcome.v1"
   var themeChanged: ((String) -> Void)?
@@ -576,12 +670,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private enum InspectorEdit {
     case vectorRadius(index: Int, radius: Double)
-    case position(CGPoint)
+    case positionSelection(ids: [String], axis: String, value: Double)
     case link(String)
     case typography(String, TypographyValue)
   }
-  private var inspectorEdits = [(String, InspectorEdit)]()
-  private var pendingPosition: CGPoint?
+  private var inspectorEdits = [(String?, InspectorEdit)]()
   private var pendingLink: String?
   private var invalidLinkDraft: String?
   // The field takes focus immediately, even before the queued caret
@@ -909,6 +1002,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var moveBounds = CGRect.null
   private var moveGuides = [CanvasGuide]()
   private var moveTargets = [CGRect]()
+  private var nestedMoveRequest: UUID?
+  private var nestedMoveDelta: CGPoint?
+  private var nestedMovePainting = false
+  private var nestedMoveRaster: (id: String, picture: (NSImage, CGPoint)?)?
+  private var nudgeGesture: (id: String, time: TimeInterval, tab: String, visit: Int, pane: Int?, ids: [String])?
+  private var nudging = false
+  private var pendingNudges = [[String: Any]]()
   private struct SnapLine {
     let axis: String
     let position: CGFloat
@@ -2779,7 +2879,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   // Quartz otherwise blends in the display profile. Composite in the document profile
   // before the final color conversion, one device-aligned patch at a time.
-  private func composite(_ layers: [Layer], profile: String?, page: PagePaint, target: (Layer) -> CGRect?) -> Bool {
+  private func composite(_ layers: [Layer], profile: String?, page: PagePaint,
+                         imageFor: ((String) -> (NSImage, CGPoint)?)? = nil, target: (Layer) -> CGRect?) -> Bool {
     // Source-over also needs the document profile when the destination is sRGB.
     guard profile == "display-p3" || layers.contains(where: { blend($0) != .normal }),
           let display = NSGraphicsContext.current?.cgContext,
@@ -2788,7 +2889,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard !clip.isEmpty, !clip.isInfinite, !clip.isNull else { return false }
     var sources: [(CGImage, CGRect, CGBlendMode)] = []
     for row in layers {
-      guard let box = target(row), let (image, _) = picture(row.id) else { continue }
+      guard let box = target(row), let (image, _) = (imageFor ?? picture)(row.id) else { continue }
       let rect = display.convertToDeviceSpace(box)
       if !clip.intersects(rect) { continue }
       guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
@@ -2894,6 +2995,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     inspectorScroll.autohidesScrollers = true
     inspectorScroll.documentView = inspectorContent
     addSubview(inspectorScroll)
+    layersScroll.hasVerticalScroller = true
+    layersScroll.autohidesScrollers = true
+    layersScroll.documentView = layersContent
+    layersContent.addSubview(layersHeading)
+    addSubview(layersScroll)
     for (shape, button) in boardTools {
       button.board = self
       button.target = self
@@ -3638,6 +3744,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       restorePanels.setFrameOrigin(CGPoint(x: 12, y: 10))
     }
     inspectorScroll.isHidden = panelsHidden || state == nil || state?.tour == true
+    layoutLayers()
     let noticeParent: NSView = inspectorScroll.isHidden ? self : inspectorContent
     if notice.superview !== noticeParent { noticeParent.addSubview(notice) }
     if state == nil {
@@ -3673,7 +3780,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     } else {
       let mirrored = title.alignment == .right
       inspectorScroll.frame = CGRect(x: bounds.width - 198, y: inspectorTop, width: 198,
-                                     height: max(0, bounds.height - inspectorTop))
+                                     height: max(0, bounds.height - inspectorTop - layersHeight))
       let left: CGFloat = 4
       var toolsBottom: CGFloat = 4
       for button in boardTools.map({ $0.1 }) + [editSpecButton] where !button.isHidden {
@@ -4175,9 +4282,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     for i in overviewFits.keys where i >= max(1, panes.count) { resetOverview(i) }
     let moving = Set(movable)
-    func displayedBox(_ row: Layer) -> CGRect {
+    func displayedBox(_ row: Layer, in index: Int) -> CGRect {
       if let box = previewBox(row.id) { return CGRect(origin: row.box.origin, size: box.size) }
-      guard let preview, let target = moveTarget, moving.contains(row.id) else { return row.box }
+      guard index == movePane, let preview, let target = moveTarget, moving.contains(row.id) else { return row.box }
       return row.box.offsetBy(dx: preview.minX - target.x, dy: preview.minY - target.y)
     }
     for (index, pane) in (panes.isEmpty ? [singlePane] : panes).enumerated() {
@@ -4189,17 +4296,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let boxDrag = marquee?.index == index ? marquee : nil
       let selection = Set(boxDrag?.ids ?? state.paneSelections?[index] ?? state.selection)
       let rows = state.visibleLayers(in: index)
+      func raster(_ id: String) -> (NSImage, CGPoint)? {
+        if index == movePane, let draft = nestedMoveRaster, draft.id == id { return draft.picture }
+        return picture(id)
+      }
       func position(_ row: Layer) -> CGRect? {
-        guard let (image, offset) = picture(row.id) else { return nil }
-        let box = displayedBox(row)
+        guard let (image, offset) = raster(row.id) else { return nil }
+        let box = displayedBox(row, in: index)
         let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
         return pane.visibleRaster(raster, delta: delta)
       }
-      if !composite(rows, profile: state.colorSpace, page: state.panePages?[index].pageColor ?? state.pageColor, target: position) {
+      if !composite(rows, profile: state.colorSpace, page: state.panePages?[index].pageColor ?? state.pageColor,
+                    imageFor: raster, target: position) {
         pane.bounds.offsetBy(dx: -delta.x, dy: -delta.y).fill()
         for row in rows {
           guard let box = position(row) else { continue }
-          picture(row.id)?.0.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1,
+          raster(row.id)?.0.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1,
                                   respectFlipped: true, hints: nil)
         }
       }
@@ -4245,7 +4357,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         for row in targets where row.hidden != true {
           let highlighted = hover?.index == index && hover?.id == row.id
           guard highlighted || selection.contains(row.id) else { continue }
-          let box = displayedBox(row)
+          let box = displayedBox(row, in: index)
           let axes = previewBox(row.id)?.axes
           let placement = row.transform(at: box.origin, using: axes)
           if selection.contains(row.id) {
@@ -4284,14 +4396,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       if !state.tour && boxDrag == nil {
         if let sizeLayer {
-          drawSizeLabel(displayedBox(sizeLayer), layer: sizeLayer, in: pane, delta: delta)
+          drawSizeLabel(displayedBox(sizeLayer, in: index), layer: sizeLayer, in: pane, delta: delta)
         } else if selection.count > 1 {
           // The label includes hidden members, but outlines and rulers do not.
           var group = CGRect.null
           var remaining = selection
           for root in state.panePages?[index].rows ?? state.rows {
             for member in root.selectionRows where remaining.remove(member.id) != nil {
-              let origin = displayedBox(member).origin
+              let origin = displayedBox(member, in: index).origin
               group = group.union(member.localBox.applying(member.transform(at: origin)))
             }
             if remaining.isEmpty { break }
@@ -4442,12 +4554,23 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       linkField.stringValue = draft ?? inspectedLink?.value ?? ""
       linkField.textColor = draft == nil ? .labelColor : .systemRed
     }
-    for (field, value) in [(xField, row?.panel?.x ?? row?.x), (yField, row?.panel?.y ?? row?.y)] {
-      field.isEnabled = (!busy || row?.id == rangeLengthBlurTarget) && row?.nested != true &&
-        (row?.frame != true || row?.movableFrame == true) && row?.locked != true && row != nil
+    let positioned = positionRows
+    for field in [xField, yField] {
+      field.isEnabled = (!busy || editingInspector || row?.id == rangeLengthBlurTarget) &&
+        positioned.contains { $0.positionable == true }
       if field.currentEditor() != nil && field.isEnabled { continue }
-      field.stringValue = value.map { String(Double($0)) } ?? ""
+      field.stringValue = commonPosition(field, positioned).map { String($0) } ?? ""
     }
+  }
+  private func commonPosition(_ field: NSTextField, _ rows: [Layer]) -> Double? {
+    let key = field === xField ? \Layer.Panel.x : \Layer.Panel.y
+    guard let value = rows.first?.panel?[keyPath: key],
+          rows.allSatisfy({ $0.panel?[keyPath: key] == value }) else { return nil }
+    return Double(value)
+  }
+  private var positionRows: [Layer] {
+    guard let state else { return [] }
+    return state.selection.compactMap { state.rows.layer($0) }
   }
   private func show(_ next: Snapshot, replacing: Bool = false, consumePicker: Bool = false,
                     keepingPaintSample: Bool = false) throws {
@@ -4628,6 +4751,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let flushCommittedWheel = wheelCommitPending && failure == nil
       wheelCommitPending = false
       busy = false
+      if nestedMoveRequest != nil { paintNestedMove() }
       steppingSibling = false
       activatingMap = nil
       labelPress = nil
@@ -4635,7 +4759,6 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       nestedPress = nil
       queuedDrill = nil
       inspectorEdits.removeAll()
-      pendingPosition = nil
       pendingLengths.removeAll()
       pendingOpticalAuto = nil
       pendingColor = nil
@@ -5863,7 +5986,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   // A Tab can submit both a position and a link before the first edit
   // returns. Keep their Undo order, then run the command that ended editing.
-  private func queueInspector(_ edit: InspectorEdit, id: String) {
+  private func queueInspector(_ edit: InspectorEdit, id: String? = nil) {
     inspectorEdits.append((id, edit))
     guard !editingInspector else { return }
     editingInspector = true
@@ -5871,23 +5994,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       while !closed, !inspectorEdits.isEmpty {
         let (id, edit) = inspectorEdits.removeFirst()
         switch edit {
-        case .link, .typography:
-          guard state?.textTarget == id else { continue }
-        case .position, .vectorRadius:
-          guard state?.selected?.id == id else { continue }
-        }
-        switch edit {
         case .vectorRadius(let index, let radius):
+          guard let id, state?.selected?.id == id else { continue }
           try await submit(["kind": "vector", "op": "setVertexCornerRadius", "id": id,
                             "vertexIndex": index, "radius": radius])
-        case .position(let point):
-          if point != state?.selected?.box.origin {
-            try await submit(["kind": "move", "id": id, "x": point.x, "y": point.y])
-          }
+        case .positionSelection(let ids, let axis, let value):
+          guard state?.selection == ids else { continue }
+          try await submit(["kind": "positionSelection", "ids": ids, "axis": axis, "value": value])
         case .typography(let toggle, let value):
+          guard let id, state?.textTarget == id else { continue }
           try await submit(["kind": "formatText", "id": id, "toggle": toggle, "layer": true,
                             "start": 0, "end": 0, "input": value.input])
         case .link(let input):
+          guard let id, state?.textTarget == id else { continue }
           try await submit(["kind": "formatText", "id": id, "toggle": "link", "start": 0, "end": 0, "input": input])
           // Return can leave the shared field editor active. Normalize
           // its text only if the user has not started the next draft.
@@ -5900,23 +6019,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   @objc private func position(_ field: NSTextField) {
-    guard !closed, start == nil, let row = state?.selected, row.nested != true,
-          let number = Double(field.stringValue), number.isFinite else {
+    let rows = positionRows
+    guard !closed, start == nil, rows.contains(where: { $0.positionable == true }),
+          let number = Double(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)), number.isFinite else {
       inspect()
       return
     }
-    // Tab can commit the other axis before the previous move returns.
-    var point = pendingPosition ?? row.box.origin
-    if field === xField {
-      point.x = CGFloat(number) == row.panel?.x ? row.x : number + (row.panel?.dx ?? 0)
-    } else {
-      point.y = CGFloat(number) == row.panel?.y ? row.y : number + (row.panel?.dy ?? 0)
+    // Tab through a rounded common coordinate must not quantize the selection.
+    if rows.count > 1, commonPosition(field, rows) == number { return }
+    let axis = field === xField ? "x" : "y"
+    guard let row = state?.selected, row.id == rangeLengthBlurTarget else {
+      if !busy || editingInspector {
+        queueInspector(.positionSelection(ids: state?.selection ?? [], axis: axis, value: number))
+      }
+      return
     }
-    let rangeLengthBlur = row.id == rangeLengthBlurTarget
-    guard !busy || editingInspector || rangeLengthBlur, point != (pendingPosition ?? row.box.origin) else { return }
-    pendingPosition = point
-    if rangeLengthBlur { labelEdits.append(.position(point)) }
-    else { queueInspector(.position(point), id: row.id) }
+    labelEdits.append(.position(axis: axis, value: number))
   }
   // AppKit sends plain keys to keyDown and command chords to performKeyEquivalent.
   var canvasAids: ((String) -> Void)?
@@ -6090,6 +6208,41 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     guard ids != state.selection else { return false }
     select(ids)
+    return true
+  }
+
+  private func nudge(_ event: NSEvent) -> Bool {
+    guard !closed, (123...126).contains(event.keyCode), window?.firstResponder === self,
+          event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+          let state, !state.tour, start == nil, resizing == nil, !hand, zoomKey == nil,
+          selectedText == nil else { return false }
+    let ids = state.selection.filter { state.rows.layer($0)?.nudgable == true }
+    guard !ids.isEmpty else { return false }
+    let tab = active, pane = state.activePane, visit = state.visit
+    let time = event.timestamp
+    let id: String
+    if let previous = nudgeGesture, previous.tab == tab, previous.pane == pane, previous.visit == visit,
+       previous.ids == ids, (0..<0.3).contains(time - previous.time) {
+      id = previous.id
+    } else { id = UUID().uuidString }
+    let step = event.modifierFlags.contains(.shift) ? 10 : 1
+    let intent: [String: Any] = ["kind": "translateSelection", "ids": ids, "gesture": id,
+      "dx": event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0,
+      "dy": event.keyCode == 126 ? -step : event.keyCode == 125 ? step : 0]
+    if nudging {
+      pendingNudges.append(intent)
+    } else if !busy {
+      pendingNudges.append(intent)
+      nudging = true
+      run { [self] in
+        defer { nudging = false; pendingNudges.removeAll() }
+        while !closed, !pendingNudges.isEmpty, active == tab, self.state?.visit == visit,
+              self.state?.activePane == pane, self.state?.selection == state.selection {
+          try await submit(pendingNudges.removeFirst())
+        }
+      }
+    } else { return true }
+    nudgeGesture = (id, time, tab, visit, pane, ids)
     return true
   }
 
@@ -6393,7 +6546,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       var intent: [String: Any] = ["kind": "removeGuide", "index": source.index]
       if let owner = source.owner { intent["from"] = owner }
       apply(intent)
-    } else if !selectionKey(event) && !viewShortcut(event) {
+    } else if !nudge(event) && !selectionKey(event) && !viewShortcut(event) {
       super.keyDown(with: event)
     }
   }
@@ -6447,7 +6600,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case point(CGPoint, word: Bool, extend: Bool, dragging: Bool = false)
     case move(String, Bool)
     case format(String, NSEvent?, LinkEdit? = nil, value: TypographyValue? = nil)
-    case position(CGPoint)
+    case position(axis: String, value: Double)
     case history(String, retainCaret: Bool = false)
 
     var isPreview: Bool {
@@ -6594,10 +6747,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           continue
         }
         guard state.labelTarget == id else { return }
-        if case .position(let point) = labelEdits.first {
+        if case .position(let axis, let value) = labelEdits.first {
           labelEdits.removeFirst()
-          if let row = state.selected, row.id == id, point != row.box.origin {
-            try await submit(["kind": "move", "id": id, "x": point.x, "y": point.y])
+          if state.selection == [id] {
+            try await submit(["kind": "positionSelection", "ids": [id], "axis": axis, "value": value])
           }
           continue
         }
@@ -7658,8 +7811,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       needsDisplay = true
       return
     }
-    // A nested selection cannot start a rectangle move. As on web,
-    // Shift adds the child in place of its parent, keeping other IDs.
+    // Shift adds a nested child in place of its parent, keeping other IDs.
     if let hit, event.modifierFlags.contains(.shift), !busy,
        rows.contains(where: \.opened),
        hit.nested == true || selected.contains(where: { rows.parentOf($0) != nil }) {
@@ -7706,11 +7858,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     window?.makeFirstResponder(self)
     guard !busy else { return }
-    if let hit, hit.nested != true || (hit.moveOrigin != nil && selected == [hit.id]),
+    if let hit, hit.nested != true || hit.positionOrigin != nil || (hit.moveOrigin != nil && selected == [hit.id]),
        hit.frame != true || hit.movableFrame == true {
       // Keep the pressed row while the engine acknowledges its selection.
       // Pointer events can finish the gesture before the reply arrives.
-      let candidates = rows.filter { ($0.frame != true || $0.movableFrame == true || $0.locked == true) && $0.nested != true }
+      let nested = hit.nested == true
+      let siblings = nested ? (rows.parentOf(hit.id).map { $0.parts ?? $0.contents ?? [] } ?? []) : rows
+      let candidates = nested ? siblings.filter {
+        $0.hidden != true && ($0.positionOrigin != nil || $0.locked == true || $0.id == hit.id)
+      } : rows.filter { ($0.frame != true || $0.movableFrame == true || $0.locked == true) && $0.nested != true }
       let eligible = Set(candidates.map(\.id))
       let extend = selected.allSatisfy { eligible.contains($0) }
       let shift = extend && event.modifierFlags.contains(.shift)
@@ -7735,7 +7891,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       movePane = index
       moveGuides = state.panePages?[index].guides ?? state.guides ?? []
       let excluded = Set(moveSelection)
-      moveTargets = rows.compactMap { $0.hidden == true || excluded.contains($0.id) ? nil : $0.worldBox }
+      moveTargets = siblings.compactMap { $0.hidden == true || excluded.contains($0.id) ? nil : $0.worldBox }
       let moving = Set(movable)
       moveBounds = candidates.reduce(CGRect.null) { moving.contains($1.id) ? $0.union($1.worldBox) : $0 }
       moveTarget = hit
@@ -7914,7 +8070,52 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
     }
     preview = row.box.offsetBy(dx: dx, dy: dy)
+    if row.nested == true {
+      let delta = CGPoint(x: dx, y: dy)
+      if nestedMoveDelta != delta {
+        nestedMoveDelta = delta
+        nestedMoveRequest = UUID()
+        paintNestedMove()
+      }
+    }
     needsDisplay = true
+  }
+
+  private func nestedMoveIntent(_ row: Layer, ids: [String], delta: CGPoint) -> [String: Any] {
+    if let origin = row.moveOrigin {
+      return ["kind": "move", "id": row.id, "x": origin.x + delta.x, "y": origin.y + delta.y]
+    }
+    return ["kind": "translateSelection", "ids": ids, "dx": delta.x, "dy": delta.y]
+  }
+
+  private func paintNestedMove() {
+    guard !nestedMovePainting else { return }
+    nestedMovePainting = true
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer { self.nestedMovePainting = false }
+      while !self.closed, let request = self.nestedMoveRequest, let delta = self.nestedMoveDelta {
+        if self.busy { return }
+        guard let state = self.state, let engine = self.engine, let row = self.moveTarget,
+              state.selection == self.moveSelection else { return }
+        let draft: NestedMoveDraft? = try? await engine.request(["op": "draftNestedMove",
+          "revision": state.revision, "visit": state.visit,
+          "intent": self.nestedMoveIntent(row, ids: self.movable, delta: delta)])
+        guard self.nestedMoveRequest == request else { continue }
+        guard !self.closed, self.engine === engine, self.state?.visit == state.visit,
+              self.state?.revision == state.revision, self.state?.selection == state.selection,
+              self.state?.activePane == state.activePane else { return }
+        if let raster = draft?.images.first, let image = NSImage(data: raster.data) {
+          self.nestedMoveRaster = (raster.id, (image, CGPoint(x: raster.dx, y: raster.dy)))
+        } else if let id = draft?.clearedImages.first {
+          self.nestedMoveRaster = (id, nil)
+        } else {
+          self.nestedMoveRaster = nil
+        }
+        self.needsDisplay = true
+        return
+      }
+    }
   }
   override func mouseUp(with event: NSEvent) {
     if labelDrag != nil {
@@ -8118,11 +8319,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard row.box != box else { return }
     let commit = { [weak self] in
       guard let self, self.state?.selection == selected else { return }
-      if selected.count > 1 {
-        self.apply(["kind": "translateSelection", "ids": ids, "dx": box.minX - row.x, "dy": box.minY - row.y])
-      } else if let origin = row.moveOrigin {
-        self.apply(["kind": "move", "id": row.id, "x": origin.x + (box.minX - row.x),
-                    "y": origin.y + (box.minY - row.y)])
+      if row.nested == true || selected.count > 1 {
+        self.apply(self.nestedMoveIntent(row, ids: ids, delta: CGPoint(x: box.minX - row.x, y: box.minY - row.y)))
       } else {
         self.apply(["kind": "move", "id": row.id, "x": box.minX, "y": box.minY])
       }
@@ -8159,6 +8357,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     moveTarget = nil
     moveGuides = []
     moveTargets = []
+    nestedMoveRequest = nil
+    nestedMoveDelta = nil
+    nestedMoveRaster = nil
     snapLines = []
     moveBounds = .null
     moveSelection = []

@@ -157,6 +157,10 @@ extension Board {
   }
 
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
+    if trial.hasPrefix("placement-") {
+      completion(folder.appendingPathComponent(trial + "-copy.fig"))
+      return
+    }
     if ["small-caps-save", "small-caps-edit", "small-caps-range"].contains(trial) {
       completion(folder.appendingPathComponent("saved.fig"))
       return
@@ -231,6 +235,10 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial.hasPrefix("placement-") {
+          try await checkNestedPlacement()
+          return
+        }
         if ["authoring-rectangle", "authoring-polygon", "authoring-star", "authoring-nested-rectangle"].contains(trial) {
           try await checkTrialAuthoringRectangle()
           return
@@ -732,6 +740,236 @@ extension Board {
         try await checkTrialEdit(window, name: name)
       } catch { print("probe failure", error) }
     }
+  }
+
+  private func checkNestedPlacement() async throws {
+    guard let window, let initial = state else { throw Failure("Placement fixture") }
+    let turned = trial.contains("transformed")
+    let parentName = turned ? "Turned Frame" : "Placement Frame"
+    let names = ["Blue", "Green", "Snap Target"]
+    let initialY: CGFloat = turned ? 190 : 150
+    let panelY: CGFloat = turned ? 40 : 60
+    let x: [CGFloat] = turned ? [410, 330] : [148, 302]
+    let lockedTrial = trial.hasSuffix("-locked")
+    func children(_ snapshot: Snapshot) throws -> (Layer, [Layer]) {
+      guard let parent = snapshot.rows.flatMap(\.selectionRows).first(where: { $0.name == parentName }),
+            let rows = parent.contents ?? parent.parts, rows.map(\.name) == names,
+            rows.allSatisfy({ $0.parentId == parent.id })
+      else { throw Failure("Placement parent and sibling order") }
+      return (parent, rows)
+    }
+    let (parent, original) = try children(initial)
+    let ids = original.map(\.id)
+    let single = trial.hasSuffix("-single")
+    let selected = Array(ids.prefix(single ? 1 : 2))
+    func check(_ revision: Int, _ chosen: [String], _ dy: CGFloat, _ undo: Bool, _ redo: Bool,
+               reopened: Bool = false) throws {
+      guard let state, state.revision == revision, state.selection == chosen,
+            (state.undo != nil) == undo, (state.redo != nil) == redo
+      else { throw Failure("Placement state at revision \(revision): \(String(describing: state?.revision)) \(state?.selection ?? [])") }
+      let (currentParent, rows) = try children(state)
+      guard reopened || (currentParent.id == parent.id && rows.map(\.id) == ids)
+      else { throw Failure("Placement layer IDs") }
+      func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.01 }
+      for (index, row) in rows.enumerated() {
+        let before = original[index], offset = selected.contains(ids[index]) ? dy : 0
+        let expected = before.worldBox.offsetBy(dx: 0, dy: offset)
+        guard let panel = row.panel, let prior = before.panel,
+              near(row.worldBox.minX, expected.minX), near(row.worldBox.minY, expected.minY),
+              near(row.worldBox.width, expected.width), near(row.worldBox.height, expected.height),
+              near(panel.x, prior.x), near(panel.y, prior.y + offset),
+              near(panel.x + panel.dx, prior.x + prior.dx + (turned ? offset : 0)),
+              near(panel.y + panel.dy, prior.y + prior.dy + (turned ? 0 : offset))
+        else { throw Failure("Placement bounds and coordinates for \(row.name): \(row.worldBox) != \(expected)") }
+      }
+    }
+    func pointer(_ type: NSEvent.EventType, _ point: CGPoint, _ flags: NSEvent.ModifierFlags = []) {
+      let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+      if type == .leftMouseDown { mouseDown(with: event) }
+      else if type == .leftMouseDragged { mouseDragged(with: event) }
+      else { mouseUp(with: event) }
+    }
+    func click(_ point: CGPoint, _ flags: NSEvent.ModifierFlags = []) {
+      pointer(.leftMouseDown, point, flags)
+      pointer(.leftMouseUp, point, flags)
+    }
+    func canvas(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+      singlePane.project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+    }
+    func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = []) {
+      for type: NSEvent.EventType in [.keyDown, .keyUp] {
+        let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+        if type == .keyDown { window.firstResponder?.keyDown(with: event) }
+        else { window.firstResponder?.keyUp(with: event) }
+      }
+    }
+    func layerButton(_ view: NSView, _ id: String) -> NSView? {
+      if view.identifier?.rawValue == "layer-" + id { return view }
+      return view.subviews.lazy.compactMap { layerButton($0, id) }.first
+    }
+    func layer(_ index: Int, _ flags: NSEvent.ModifierFlags = []) async throws {
+      guard let button = layerButton(self, ids[index]) else { throw Failure("Native Layers selection unavailable") }
+      let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+      guard hitTest(convert(point, from: nil)) === button else { throw Failure("Native Layer row is not hittable") }
+      button.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 1, clickCount: 1, pressure: 1)!)
+      try await settle()
+    }
+    func sample(_ image: NSBitmapImageRep, _ point: CGPoint) -> NSColor? {
+      let px = Int(point.x * CGFloat(image.pixelsWide) / bounds.width)
+      let py = Int(point.y * CGFloat(image.pixelsHigh) / bounds.height)
+      guard (0..<image.pixelsWide).contains(px), (0..<image.pixelsHigh).contains(py) else { return nil }
+      return image.colorAt(x: px, y: py)?.usingColorSpace(.sRGB)
+    }
+    func capture() throws -> NSBitmapImageRep {
+      guard let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Placement capture") }
+      cacheDisplay(in: bounds, to: image)
+      return image
+    }
+    func ink(_ image: NSBitmapImageRep, _ y: CGFloat) -> [Bool] {
+      x.enumerated().map { i, x in
+        // Sample below the old fill but above the single selection's size label.
+        let sampleY = single && !turned && i == 0 && y > initialY + 67 ? initialY + 71 : y
+        guard let color = sample(image, canvas(x, sampleY)) else { return false }
+        return i == 0 ? color.blueComponent - color.redComponent > 0.3
+          : color.greenComponent - color.redComponent > 0.3
+      }
+    }
+    func field(_ field: NSTextField, _ value: String) async throws {
+      guard field.isEnabled, window.makeFirstResponder(field),
+            let editor = field.currentEditor() as? NSTextView
+      else { throw Failure("Native nested Properties unavailable") }
+      editor.selectAll(nil)
+      editor.insertText(value, replacementRange: editor.selectedRange())
+      key(36, "\r")
+      window.makeFirstResponder(self)
+      try await settle()
+    }
+    var revision = 1
+    if trial.hasSuffix("-rounded") {
+      try await layer(0)
+      try await layer(1, .shift)
+      guard Double(yField.stringValue) == 60, original[0].worldBox.minY > 150.001,
+            window.makeFirstResponder(yField) else { throw Failure("Rounded position fixture") }
+      key(36, "\r")
+      window.makeFirstResponder(self)
+      try await settle()
+      try check(0, selected, 0, false, false)
+      print("Passed " + trial)
+      return
+    } else if lockedTrial {
+      try await layer(2)
+      guard original[2].locked == true, !xField.isEnabled, !yField.isEnabled else {
+        throw Failure("Locked-only Properties must be disabled")
+      }
+      window.makeFirstResponder(yField)
+      key(18, "1")
+      key(36, "\r")
+      try await settle()
+      try check(0, [ids[2]], 0, false, false)
+      print("Passed " + trial)
+      return
+    } else if trial.hasSuffix("-layers") {
+      try await layer(0)
+      try check(0, [ids[0]], 0, false, false)
+      try await layer(2, .shift)
+      try check(0, ids, 0, false, false)
+      try await layer(2, .command)
+      try check(0, selected, 0, false, false)
+      for _ in 0..<2 {
+        key(turned ? 124 : 125, turned ? "\u{F703}" : "\u{F701}", [.shift, .function, .numericPad])
+      }
+      try await settle()
+      revision = 2
+    } else {
+      window.makeFirstResponder(self)
+      let press = canvas(x[0], initialY + 27)
+      click(press, .command)
+      try await settle()
+      if state?.selection != [ids[0]] {
+        click(press, .command)
+        try await settle()
+      }
+      if !single {
+        click(canvas(x[1], initialY + 27), [.command, .shift])
+        try await settle()
+      }
+      try check(0, selected, 0, false, false)
+      if trial.hasSuffix("-canvas") || single {
+        let end = canvas(x[0], initialY + 45)
+        let old = initialY + 7, new = initialY + (turned ? 65 : 77)
+        func guide(_ bitmap: NSBitmapImageRep) -> Bool {
+          let anchor = canvas(turned ? 293 : 205, initialY + 20)
+          return (-2...2).contains { dy in (0...12).contains { dx in
+            guard let color = sample(bitmap, CGPoint(x: anchor.x + CGFloat(dx), y: anchor.y + CGFloat(dy))) else {
+              return false
+            }
+            // A one-point pink stroke can straddle two backing pixels.
+            return color.redComponent - color.greenComponent > 0.35 &&
+              color.blueComponent - color.greenComponent > 0.16
+          } }
+        }
+        let baseline = try capture()
+        guard !guide(baseline), ink(baseline, old) == [true, true], ink(baseline, new) == [false, false]
+        else { throw Failure("Placement fixture ink") }
+        let heldOld = [false, single], heldNew = [true, !single]
+        for cancel in [true, false] {
+          pointer(.leftMouseDown, press)
+          pointer(.leftMouseDragged, end)
+          guard snapLines.contains(where: { $0.axis == "y" && abs($0.position - initialY - 20) < 0.01 })
+          else { throw Failure("Nested drag did not paint the snapped guide") }
+          var held = try capture()
+          for _ in 0..<80 {
+            if ink(held, old) == heldOld && ink(held, new) == heldNew { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+            held = try capture()
+          }
+          guard ink(held, old) == heldOld, ink(held, new) == heldNew
+          else { throw Failure("Held nested ink old \(ink(held, old)), new \(ink(held, new))") }
+          guard guide(held) else { throw Failure("Nested snap line not visible in the held raster") }
+          try check(0, selected, 0, false, false)
+          if cancel { key(53, "\u{1b}") }
+          else if let png = held.representation(using: .png, properties: [:]) {
+            try png.write(to: folder.appendingPathComponent(trial + ".png"))
+          }
+          pointer(.leftMouseUp, end)
+          try await settle()
+          guard snapLines.isEmpty else { throw Failure("Nested snap line survived release") }
+          if cancel {
+            try check(0, selected, 0, false, false)
+            guard ink(try capture(), old) == [true, true] else { throw Failure("Escape did not restore ink") }
+          }
+        }
+      } else {
+        guard xField.isEnabled, xField.stringValue.isEmpty, yField.isEnabled,
+              Double(yField.stringValue) == Double(panelY) else { throw Failure("Native nested Properties common/mixed values unavailable") }
+        try await field(xField, "invalid")
+        try check(0, selected, 0, false, false)
+        try await field(yField, String(Int(panelY + 20)))
+      }
+    }
+    try check(revision, selected, 20, true, false)
+    guard xField.isEnabled, single || xField.stringValue.isEmpty,
+          Double(yField.stringValue) == Double(panelY + 20) else {
+      throw Failure("Settled Properties coordinates")
+    }
+    history("undo")
+    try await settle()
+    try check(revision + 1, selected, 0, false, true)
+    history("redo")
+    try await settle()
+    try check(revision + 2, selected, 20, true, false)
+    saveCopy()
+    try await settle()
+    open(folder.appendingPathComponent(trial + "-copy.fig"))
+    try await settle()
+    try check(0, [], 20, false, false, reopened: true)
+    print("Passed " + trial)
   }
 
   private func checkTrialAuthoringRectangle() async throws {
