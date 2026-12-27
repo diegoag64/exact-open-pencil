@@ -44,7 +44,9 @@
 
 **Step 11:** [Moving a nested frame](../evidence/0204.md#move-a-nested-frame) passed in the session suite and scoped Chromium and WebKit replays. The frame moves within its parent without changing sibling order or child-local geometry. Escape and an ineligible hit leave no edit; undo, redo and FIG reopen preserve the expected geometry. Exact's macOS checks and signed development build passed, but native pointer behavior was not replayed.
 
-Next, replay parent reversal and verify parentage, order and world bounds, including a rejected cycle with no delta. The full authoring property remains unmeasured.
+**Step 12:** [Parent reversal](../evidence/0204.md#reverse-parent-frames) passed in the session suite and scoped Chromium and WebKit replays. Dragging layers in the indented web Layers tree reverses `Grid` and `Cell` inside `Board` while preserving world bounds, sibling order, selection, undo/redo and FIG reopen. Cycle attempts (before and after reversal), locked layers/targets, non-containers, invalid indices and Escape leave no delta. Exact's app contract, web, macOS and test checks passed; native macOS layer-tree reparenting was not implemented or replayed.
+
+Next, replay Shift resize and verify constrained bounds, handles, undo/redo and FIG reopen. The full authoring property remains unmeasured.
 
 On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
 

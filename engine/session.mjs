@@ -22,6 +22,7 @@ import { exportAssets, planExportSettingEdit, projectExportSettings } from "./ex
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
+import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
@@ -45,11 +46,21 @@ const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 
-export function movableNestedFrame(graph, node, page) {
-  const plain = frame => frame.type === "FRAME" && frame.visible && !frame.locked &&
+function plainFrame(frame) {
+  return frame?.type === "FRAME" && frame.visible && !frame.locked &&
     !frame.isMask && !frame.internalOnly && frame.layoutMode === "NONE" && !isTransformed(frame);
-  if (!node || !plain(node) || graph.getNode(node.parentId)?.type !== "FRAME") return false;
-  return graph.closest(node.id, frame => !plain(frame))?.id === page;
+}
+
+function plainFrameAncestry(graph, parentId, page) {
+  if (parentId === page) return true;
+  const parent = graph.getNode(parentId);
+  if (!plainFrame(parent)) return false;
+  return graph.closest(parent.id, frame => !plainFrame(frame))?.id === page;
+}
+
+export function movableNestedFrame(graph, node, page) {
+  if (!node || !plainFrame(node) || graph.getNode(node.parentId)?.type !== "FRAME") return false;
+  return graph.closest(node.id, frame => !plainFrame(frame))?.id === page;
 }
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
@@ -173,7 +184,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -831,6 +842,23 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       }
       case "move":
         return moveError(page, id) ?? (finite(x, y) ? null : "invalid");
+      case "reparent": {
+        if (!key(id) || !key(intent.parentId)) return "invalid";
+        if (intent.index !== undefined && (!Number.isInteger(intent.index) || intent.index < 0)) return "invalid";
+        const node = graph.getNode(id), target = graph.getNode(intent.parentId);
+        if (!node || !target || id === page || graph.pageOf(id) !== page ||
+            (intent.parentId !== page && graph.pageOf(intent.parentId) !== page) ||
+            node.internalOnly || node.isMask || target.internalOnly || target.isMask) return "unknown-layer";
+        if (id === intent.parentId || graph.isDescendant(intent.parentId, id) ||
+            createsComponentCycle(graph, id, intent.parentId)) return "cycle";
+        if (graph.closest(id, layer => layer.id !== page && layer.locked) ||
+            (intent.parentId !== page && graph.closest(intent.parentId, layer => layer.id !== page && layer.locked)))
+          return "locked";
+        if (!node.visible || isTransformed(node) || (node.type === "FRAME" && node.layoutMode !== "NONE") ||
+            !plainFrameAncestry(graph, node.parentId, page) || !plainFrameAncestry(graph, intent.parentId, page))
+          return "unknown-layer";
+        return null;
+      }
       case "batch":
         if (!Array.isArray(items) || !items.length) return "invalid";
         for (const item of items) {
@@ -1179,6 +1207,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
+    if (kind === "reparent") {
+      const node = graph.getNode(id);
+      const siblings = graph.getNode(intent.parentId).childIds;
+      const without = siblings.filter(cid => cid !== id);
+      const at = intent.index === undefined ? without.length : Math.min(intent.index, without.length);
+      if (node.parentId === intent.parentId && siblings.indexOf(id) === at) return metadata(view);
+    }
     if (componentEdits.has(kind) && unchangedComponent(graph, intent, view.selection)) return metadata(view);
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
     const importsTokens = kind === "designTokensImport";
@@ -1349,6 +1384,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         const introduced = new Map();
         move(intent, introduced);
         if (cursor() !== before) moveMarks.set(history.peekUndo(), introduced);
+        break;
+      }
+      case "reparent": {
+        const siblings = graph.getNode(intent.parentId).childIds;
+        const without = siblings.filter(cid => cid !== id);
+        const at = intent.index === undefined ? without.length : Math.min(intent.index, without.length);
+        editor.reorderChildWithUndo(id, intent.parentId, at);
         break;
       }
       case "opacity": {
@@ -1721,6 +1763,9 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
       return { ...intent, ids: intent.ids.map(id => ids.get(id) ?? id) };
     if (intent.kind === "vector" && ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op))
       return { ...intent, id: ids.get(intent.id) ?? intent.id };
+    if (intent.kind === "reparent") {
+      return { ...intent, id: ids.get(intent.id), parentId: ids.get(intent.parentId) ?? session.ready().pageIds[0] };
+    }
     if (intent.kind === "batch") return { ...intent, items: intent.items.map(remap) };
     if (variableEdits.has(intent.kind)) {
       const next = { ...intent };
