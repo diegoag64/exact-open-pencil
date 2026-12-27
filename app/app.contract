@@ -69,9 +69,18 @@ type EditorCommand = { id: string, group: string, label: string, keys: string, e
 
 type CommandMenu = { id: string, title: string, items: EditorCommand[], enabled: string[] }
 
-type Tab = { id: string, label: string, status: string, query: string, picker: bool }
+type DocumentTab = { id: string, label: string, status: string, query: string, picker: bool }
+
+routes nav:
+  home "/":
+  open "/open"
 
 component App:
+  state launchCount = 0
+  state launchURL = ""
+  action navigate(url: string):
+    launchURL = searchParam(top(push(nav, url)), "source")
+    launchCount = launchCount + 1
   state tourLabels = "Read only|Previous|Next"
   action setTourLabels(value: string):
     tourLabels = value
@@ -388,7 +397,7 @@ component App:
     drawing-view.reopen(target="board", token=token)
   action forget(token: string):
     drawing-view.forget(target="board", token=token)
-  state tabs: Tab[] = []
+  state tabs: DocumentTab[] = []
   state active = ""
   state picking = false
   state query = ""
@@ -441,7 +450,7 @@ component App:
     if active == "":
       homeQuery = value
     else:
-      tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=t.label, status=t.status, query=value, picker=t.picker) : t)
+      tabs = tabs.map(t => t.id == active ? DocumentTab(id=t.id, label=t.label, status=t.status, query=value, picker=t.picker) : t)
   action clearSearch():
     search("")
     focus("file-search")
@@ -479,7 +488,7 @@ component App:
     query = match tabs.filter(t => t.id == value).at(0) { case some(tab) => tab.query, case none => "" }
     historyState = "none"
     if !tabs.map(t => t.id).includes(value):
-      tabs = tabs.concat([Tab(id=value, label="", status="", query="", picker=true)])
+      tabs = tabs.concat([DocumentTab(id=value, label="", status="", query="", picker=true)])
     scrollIntoView(`tab-${value}`, block="nearest", inline="nearest")
   state focusedTab = ""
   action markTab(id: string):
@@ -525,7 +534,7 @@ component App:
       // Removing the native search field can skip its blur event.
       searchFocused = false
       if !tabs.map(t => t.id).includes(value):
-        tabs = tabs.concat([Tab(id=value, label="", status="opening", query="", picker=false)])
+        tabs = tabs.concat([DocumentTab(id=value, label="", status="opening", query="", picker=false)])
     else:
       scrollIntoView("home", block="nearest", inline="nearest")
   action forgetTab(value: string):
@@ -651,7 +660,7 @@ component App:
   action tourTab(value: string):
     updateTab(value, "tour")
   action updateTab(value: string, status: string):
-    tabs = tabs.map(t => t.id == active ? Tab(id=t.id, label=value, status=status, query="", picker=false) : t)
+    tabs = tabs.map(t => t.id == active ? DocumentTab(id=t.id, label=value, status=status, query="", picker=false) : t)
     revealActiveTab()
     if toolbarFocus != "":
       scrollIntoView(toolbarFocus, block="nearest", inline="nearest")
@@ -1156,7 +1165,7 @@ component App:
   action save():
     drawing-view.saveCopy(target="board")
   view:
-    column(direction="ltr", keydown=shortcut("")):
+    column(direction="ltr", keydown=shortcut(""), navigationKey="root", navigate=navigate):
       // Shortcuts work on every screen, so their buttons cannot live in a menu.
       row(inert=covered, aria-hidden=true, position="absolute", width=1, height=1, overflow="hidden", opacity=0):
         for item in fileCommands key=item.id:
@@ -1533,4 +1542,4 @@ component App:
                       text(recentDetail(entry, recentLocation), direction=(language == "ar" && part(entry, 2) == "" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"), overflow-wrap="anywhere", color="muted", font-size=13)
                   button(tabindex=0, style=[Card], id=`actions-${part(entry, 0)}`, width=44, height=44, padding-left=0, padding-right=0, justify-content="center", aria-haspopup="menu", popovertarget="recent-actions", press=aimActions(part(entry, 0)), keydown=guardActivationRepeat, aria-label=`${recentActions.split("{name}").join(part(entry, 1))} (${recentDetail(entry, recentLocation)})`, testId=`file-actions-${index}`):
                     text("⋯", font-size=20, color="muted")
-      drawing-view(canvasAidLabels=setCanvasAidLabels, canvasAids=setCanvasAids, hasSelection=setLayersSelected, hasLayers=setPageHasLayers, selectLabels=setSelectLabels, commandKey=setCommandKey, shortcut=runShortcut, modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, minimapLabel=setMinimapLabel, minimapShown=setMinimapShown, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, zoomSpeedLabels=setZoomSpeedLabels, zoomSpeed=receiveZoomSpeed, onlineFontLabels=setOnlineFontLabels, onlineFonts=receiveOnlineFonts, systemFontLabels=setSystemFontLabels, fontCache=receiveFontCache, fontRetention=receiveFontRetention, fallbackLabels=setFallbackLabels, fallbackStatus=receiveFallbackStatus, fontCacheLabels=setFontCacheLabels, systemFonts=receiveSystemFonts, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, automationConsent=askAutomationConsent, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, reportContext=setReportContext, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, boardMode=setBoardMode, homeBoardLabel=setHomeBoardLabel, polygonLabel=setPolygonLabel, starLabel=setStarLabel, vectorLabels=setVectorLabels, componentLabels=setComponentLabels, componentCommands=setComponentCommands, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, removedKeepingFocus=forgetTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))
+      drawing-view(launch=`${launchCount}:${launchCount == 0 ? searchParam(top(nav), "source") : launchURL}`, canvasAidLabels=setCanvasAidLabels, canvasAids=setCanvasAids, hasSelection=setLayersSelected, hasLayers=setPageHasLayers, selectLabels=setSelectLabels, commandKey=setCommandKey, shortcut=runShortcut, modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, minimapLabel=setMinimapLabel, minimapShown=setMinimapShown, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, zoomSpeedLabels=setZoomSpeedLabels, zoomSpeed=receiveZoomSpeed, onlineFontLabels=setOnlineFontLabels, onlineFonts=receiveOnlineFonts, systemFontLabels=setSystemFontLabels, fontCache=receiveFontCache, fontRetention=receiveFontRetention, fallbackLabels=setFallbackLabels, fallbackStatus=receiveFallbackStatus, fontCacheLabels=setFontCacheLabels, systemFonts=receiveSystemFonts, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, automationConsent=askAutomationConsent, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, reportContext=setReportContext, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, boardMode=setBoardMode, homeBoardLabel=setHomeBoardLabel, polygonLabel=setPolygonLabel, starLabel=setStarLabel, vectorLabels=setVectorLabels, componentLabels=setComponentLabels, componentCommands=setComponentCommands, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, removedKeepingFocus=forgetTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))

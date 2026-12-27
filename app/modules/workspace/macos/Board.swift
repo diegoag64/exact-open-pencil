@@ -264,8 +264,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   var focusHome: (() -> Void)?
   func finishWelcome() {
     recentStore.set(true, forKey: welcomeKey)
-    DispatchQueue.main.async { [weak self] in
-      guard let self, !closed, active.isEmpty else { return }
+    Task { @MainActor [weak self] in
+      // Skip can arrive while Take the tour is still loading its first tab.
+      while self?.closed == false, self?.busy == true {
+        try? await Task.sleep(nanoseconds: 50_000_000)
+      }
+      guard let self, !closed else { return }
+      guard active.isEmpty else {
+        acceptLaunches()
+        if state?.tour == true { openDrops(returningTo: active) }
+        return
+      }
       focusHome?()
       restoreDrafts()
     }
@@ -461,6 +470,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func restoreDrafts() {
     run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      // Launched files join the queued drops, which open after the drafts are back.
+      defer { acceptLaunches() }
       var failures: [String] = []
       for draft in try await ScopedFileRecords.shared.drafts() {
         guard !closed else { return }
@@ -468,6 +479,31 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         catch { failures.append(error.localizedDescription) }
       }
       if !failures.isEmpty { throw Failure(failures.joined(separator: "\n")) }
+    }
+  }
+
+  private let launches = LaunchRouter()
+  private var launched = ""
+
+  // The value counts deliveries, so opening the same file again is a new value.
+  func openLaunch(_ value: String) {
+    guard value != launched else { return }
+    launched = value
+    guard let url = URL(string: String(value.drop { $0 != ":" }.dropFirst())) else { return }
+    launches.route([url])
+  }
+
+  private func acceptLaunches() {
+    launches.attach { [weak self] intent in
+      guard let self, case .openFile(let file) = intent else { return }
+      drops.append(file)
+      // A file panel keeps its tab until it ends.
+      Task { @MainActor [weak self] in
+        while self?.closed == false, self?.window?.attachedSheet != nil {
+          try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        self?.openDrops()
+      }
     }
   }
 
@@ -5222,7 +5258,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   // Open dropped files in order, each in a new tab, once other work is done.
   // Opening them must not hide why that work failed.
-  private func openDrops(after earlier: String? = nil) {
+  private func openDrops(after earlier: String? = nil, returningTo tab: String? = nil) {
     guard !drops.isEmpty, !closed, !busy else { return }
     // Commit a typed coordinate to its own document. That move opens the files when it ends.
     if inspectorFocused { window?.makeFirstResponder(self) }
@@ -5249,6 +5285,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           }
         }
       }
+      if let tab { switchTab(tab) }
       if !failures.isEmpty { throw Failure(failures.joined(separator: " ")) }
     }
   }
@@ -8380,6 +8417,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
     cancelOperation(nil)
     closed = true
+    launches.dispose()
     if let id = pendingAutomationConsent?.tabId { dismissAutomationConsent(for: id) }
     restoreAppearance()
     afterEdit = nil
