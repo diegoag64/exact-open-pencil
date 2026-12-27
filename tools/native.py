@@ -161,7 +161,7 @@ FOREGROUND = False
 
 def launch(product, folder, trial, script, appearance=None):
     report = folder / (trial + ".json")
-    opening = "" if trial.startswith("welcome") else "press:open;"
+    opening = "" if trial.startswith("welcome") or trial == "scoped-files-relaunch" else "press:open;"
     panel = trial == "close-real-panel" or trial.startswith("commands-panel-")
     if panel and not FOREGROUND:
         raise RuntimeError("Real panels require --check-panel")
@@ -185,10 +185,16 @@ def launch(product, folder, trial, script, appearance=None):
 
 def verify_scoped_files(product, folder):
     (folder / "welcome.done").touch()
-    shutil.copyfile(SOURCE / FIXTURE, folder / "gold-preview.fig")
-    output = launch(product, folder, "scoped-files", "wait:9000", "light")
+    source = folder / "gold-preview.fig"
+    shutil.copyfile(SOURCE / FIXTURE, source)
+    (folder / "recent-paths.json").write_text(json.dumps([str(source)]))
+    output = launch(product, folder, "scoped-files-edit", "wait:10000")
+    assert "scoped-files migrated path-only recent" in output
+    assert "scoped-files draft ready for relaunch" in output
+    output = launch(product, folder, "scoped-files-relaunch", "wait:10000", "light")
     assert "scoped-files workspace passed" in output
-    assert (folder / "scoped-files-host.png").stat().st_size > 0
+    assert (folder / "scoped-files-relaunch-host.png").stat().st_size > 0
+    assert (folder / "scoped-files-restored.png").stat().st_size > 0
 
 
 def verify_palette_history(product, folder):
@@ -2819,6 +2825,9 @@ def verify_authoring(product, folder):
     assert "Passed background ellipse authoring" in result, result
     assert "Passed background line authoring" in result, result
     assert "Passed background frame authoring" in result, result
+    assert "Passed background section authoring" in result, result
+    result = launch(product, folder, "authoring-polygon", "wait:9000", "light")
+    assert "Passed background polygon authoring" in result, result
 
 
 def verify(product, folder, bun):
