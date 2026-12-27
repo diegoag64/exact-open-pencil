@@ -494,6 +494,75 @@ def vectorize_fixture(bun, path):
                    cwd=SOURCE, check=True)
 
 
+def placement_fixtures(bun, capture, *, locked_control=False):
+    subprocess.run([bun, "-e", """
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { figFormat } from "@open-pencil/core/io";
+const rects = [
+  ["Blue", 120, 150, 66, 67, [0.15, 0.40, 0.89]],
+  ["Green", 260, 150, 114, 73, [0.15, 0.70, 0.48]],
+  ["Snap Target", 430, 170, 90, 95, [0.86, 0.42, 0.26]],
+];
+for (const fixture of ["placement", "nested-placement", "overflow-placement"]) {
+  const nested = fixture !== "placement", overflow = fixture === "overflow-placement";
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  let ox = nested ? 80 : 0, oy = nested ? 90 : 0;
+  let parent = nested ? graph.createNode("FRAME", page, { name: "Placement Frame", x: ox, y: oy,
+    width: 480, height: 240, fills: [] }).id : page;
+  if (overflow) {
+    parent = graph.createNode("FRAME", parent, { name: "Inner Frame", x: 20, y: 20, clipsContent: false,
+      width: 440, height: 100, fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 },
+        opacity: 1, visible: true }] }).id;
+    ox += 20;
+    oy += 20;
+  }
+  for (const [name, x, y, width, height, [r, g, b]] of rects) {
+    graph.createNode("RECTANGLE", parent, { name, x: x - ox, y: y - oy, width, height,
+      fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+  }
+  await Bun.write(process.env.PLACEMENT_CAPTURE + "/" + fixture + ".fig",
+    (await figFormat.writeDocument(graph)).data);
+  if (fixture === "nested-placement" && process.env.PLACEMENT_LOCKED === "1") {
+    const target = graph.getChildren(parent).find(node => node.name === "Snap Target");
+    graph.updateNode(target.id, { locked: true });
+    await Bun.write(process.env.PLACEMENT_CAPTURE + "/locked-placement.fig",
+      (await figFormat.writeDocument(graph)).data);
+  }
+}
+const graph = new SceneGraph(), page = graph.getPages()[0].id;
+const section = graph.createNode("SECTION", page, { name: "Placement Section", x: 40, y: 50,
+  width: 600, height: 420 }).id;
+const turned = graph.createNode("FRAME", section, { name: "Turned Frame", x: 200, y: 120, width: 240,
+  height: 200, rotation: 90, fills: [] }).id;
+for (const [name, x, y, width, height, [r, g, b]] of [
+  ["Blue", 40, 30, 50, 40, rects[0][5]],
+  ["Green", 40, 110, 50, 40, rects[1][5]],
+  ["Snap Target", 60, 170, 50, 30, rects[2][5]],
+]) {
+  graph.createNode("RECTANGLE", turned, { name, x, y, width, height,
+    fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+}
+await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-placement.fig",
+  (await figFormat.writeDocument(graph)).data);
+const edge = new SceneGraph(), edgePage = edge.getPages()[0].id;
+const edgeSection = edge.createNode("SECTION", edgePage, { name: "Edge Section", x: 40, y: 50,
+  width: 600, height: 420 }).id;
+for (const [name, child, props] of [
+  ["Level Frame", "Blue", { x: 20, y: 20, width: 440, height: 100, clipsContent: false,
+    fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true }] }],
+  ["Turned Frame", "Green", { x: 200, y: 220, width: 140, height: 100, rotation: 90, fills: [] }],
+]) {
+  const frame = edge.createNode("FRAME", edgeSection, { name, ...props }).id;
+  const [r, g, b] = rects[child === "Blue" ? 0 : 1][5];
+  edge.createNode("RECTANGLE", frame, { name: child, x: 40, y: 30, width: 50, height: 40,
+    fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+}
+await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-edge.fig",
+  (await figFormat.writeDocument(edge)).data);
+"""], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_CAPTURE": str(capture),
+                                  "PLACEMENT_LOCKED": str(int(locked_control))})
+
+
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
            cancellation=False, effect_undo=False, fill_undo=False, preset_redraw=False, multi_fill=False, stroke_weight=False,
            previous_paint=False, split_effects=False, hidden_effects=False,
@@ -601,65 +670,7 @@ await Bun.write(process.env.POSITION_FIXTURE, (await figFormat.writeDocument(gra
     if authoring and (placement_only or all(os.environ.get(scope) != "1" for scope in
                                            ("PENCIL_MIXED_POSITION", "PENCIL_SECTION_COLLAPSE",
                                             "PENCIL_REPEATED_NUDGE", "PENCIL_ALT_DUPLICATE", "PENCIL_SHIFT_RESIZE"))):
-        subprocess.run([bun, "-e", """
-import { SceneGraph } from "@open-pencil/scene-graph";
-import { figFormat } from "@open-pencil/core/io";
-const rects = [
-  ["Blue", 120, 150, 66, 67, [0.15, 0.40, 0.89]],
-  ["Green", 260, 150, 114, 73, [0.15, 0.70, 0.48]],
-  ["Snap Target", 430, 170, 90, 95, [0.86, 0.42, 0.26]],
-];
-for (const fixture of ["placement", "nested-placement", "overflow-placement"]) {
-  const nested = fixture !== "placement", overflow = fixture === "overflow-placement";
-  const graph = new SceneGraph(), page = graph.getPages()[0].id;
-  let ox = nested ? 80 : 0, oy = nested ? 90 : 0;
-  let parent = nested ? graph.createNode("FRAME", page, { name: "Placement Frame", x: ox, y: oy,
-    width: 480, height: 240, fills: [] }).id : page;
-  if (overflow) {
-    parent = graph.createNode("FRAME", parent, { name: "Inner Frame", x: 20, y: 20, clipsContent: false,
-      width: 440, height: 100, fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 },
-        opacity: 1, visible: true }] }).id;
-    ox += 20;
-    oy += 20;
-  }
-  for (const [name, x, y, width, height, [r, g, b]] of rects) {
-    graph.createNode("RECTANGLE", parent, { name, x: x - ox, y: y - oy, width, height,
-      fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
-  }
-  await Bun.write(process.env.PLACEMENT_CAPTURE + "/" + fixture + ".fig",
-    (await figFormat.writeDocument(graph)).data);
-}
-const graph = new SceneGraph(), page = graph.getPages()[0].id;
-const section = graph.createNode("SECTION", page, { name: "Placement Section", x: 40, y: 50,
-  width: 600, height: 420 }).id;
-const turned = graph.createNode("FRAME", section, { name: "Turned Frame", x: 200, y: 120, width: 240,
-  height: 200, rotation: 90, fills: [] }).id;
-for (const [name, x, y, width, height, [r, g, b]] of [
-  ["Blue", 40, 30, 50, 40, rects[0][5]],
-  ["Green", 40, 110, 50, 40, rects[1][5]],
-  ["Snap Target", 60, 170, 50, 30, rects[2][5]],
-]) {
-  graph.createNode("RECTANGLE", turned, { name, x, y, width, height,
-    fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
-}
-await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-placement.fig",
-  (await figFormat.writeDocument(graph)).data);
-const edge = new SceneGraph(), edgePage = edge.getPages()[0].id;
-const edgeSection = edge.createNode("SECTION", edgePage, { name: "Edge Section", x: 40, y: 50,
-  width: 600, height: 420 }).id;
-for (const [name, child, props] of [
-  ["Level Frame", "Blue", { x: 20, y: 20, width: 440, height: 100, clipsContent: false,
-    fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true }] }],
-  ["Turned Frame", "Green", { x: 200, y: 220, width: 140, height: 100, rotation: 90, fills: [] }],
-]) {
-  const frame = edge.createNode("FRAME", edgeSection, { name, ...props }).id;
-  const [r, g, b] = rects[child === "Blue" ? 0 : 1][5];
-  edge.createNode("RECTANGLE", frame, { name: child, x: 40, y: 30, width: 50, height: 40,
-    fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
-}
-await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-edge.fig",
-  (await figFormat.writeDocument(edge)).data);
-"""], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_CAPTURE": str(capture)})
+        placement_fixtures(bun, capture)
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
             else "--paint-content-redraw" if content_redraw
             else "--paint-settle-frame" if settle_frame

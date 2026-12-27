@@ -17,7 +17,7 @@ from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, ch
 
 def package(work, out, test, scoped_files=False, automation=False, vectors=False, board_specs=False,
             negative_control=False, automation_projection_control=False, automation_reopen_control=False,
-            image_crop_negative_control=False):
+            image_crop_negative_control=False, nested_placement=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
@@ -244,6 +244,11 @@ window.exchange = async message => {
             source = board.read_text()
             assert source.count(original) == 1, original
             board.write_text(source.replace(original, original.replace("!event.isARepeat", "shape != .spec && !event.isARepeat")))
+        elif negative_control and nested_placement:
+            source = board.read_text()
+            original = "if let raster = draft?.images.first, let image = NSImage(data: raster.data) {"
+            assert source.count(original) == 1, original
+            board.write_text(source.replace(original, original.replace("if let raster", "if false, let raster")))
         elif negative_control:
             target_line = 'case .booleanUnion: board.vectorBoolean("UNION")'
             if provider_text.count(target_line) != 1:
@@ -3158,6 +3163,29 @@ def verify_board_specs(product, folder, visual_out):
             shutil.copy(capture, visual_out / name)
 
 
+def verify_nested_placement(product, folder, bun, visual_out, *, negative=False):
+    (folder / "welcome.done").touch()
+    web.placement_fixtures(bun, folder, locked_control=True)
+    failures = []
+    for fixture in (("transformed-placement",) if negative else ("nested-placement", "transformed-placement")):
+        shutil.copyfile(folder / (fixture + ".fig"), folder / "gold-preview.fig")
+        for route in (("canvas",) if negative else ("canvas", "single", "layers", "properties")):
+            trial = f"placement-{fixture}-{route}"
+            result = launch(product, folder, trial, "wait:9000", "light")
+            if "Passed " + trial not in result:
+                failures.append(trial)
+    if not negative:
+        trial = "placement-locked"
+        shutil.copyfile(folder / "locked-placement.fig", folder / "gold-preview.fig")
+        if "Passed " + trial not in launch(product, folder, trial, "wait:9000", "light"):
+            failures.append(trial)
+    assert not failures, "Native placement failed: " + ", ".join(failures)
+    if visual_out and not negative:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        for capture in folder.glob("placement-*.png"):
+            shutil.copy(capture, visual_out)
+
+
 def verify_authoring(product, folder):
     (folder / "welcome.done").touch()
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
@@ -3410,6 +3438,7 @@ if __name__ == "__main__":
     mode.add_argument("--paint", action="store_true", help="compare background AppKit drawing with Core")
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
+    mode.add_argument("--nested-placement", action="store_true", help="replay background nested placement")
     mode.add_argument("--vectors", action="store_true", help="run only the background vector drawing and command tests")
     mode.add_argument("--workspace-keys", action="store_true", help="run the background workspace menu and file keys")
     mode.add_argument("--workspace-scenario", action="store_true", help="run the background two-document workspace scenario")
@@ -3442,14 +3471,15 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if (args.viewport or args.paint or args.authoring or args.vectors or args.workspace_keys or args.workspace_scenario
+        if (args.viewport or args.paint or args.authoring or args.nested_placement or args.vectors or args.workspace_keys or args.workspace_scenario
                 or args.board_specs or args.scoped_files or args.transfer or automation or image_crop):
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
                           automation_projection_control=args.automation_projection_control,
                           automation_reopen_control=args.automation_reopen_control,
-                          image_crop_negative_control=args.image_crop_negative_control)
+                          image_crop_negative_control=args.image_crop_negative_control,
+                          nested_placement=args.nested_placement)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
@@ -3462,6 +3492,9 @@ if __name__ == "__main__":
                 verify_paint(product, folder)
             elif args.authoring:
                 verify_authoring(product, folder)
+            elif args.nested_placement:
+                verify_nested_placement(product, folder, bun, args.visual_out.resolve() if args.visual_out else None,
+                                        negative=args.negative_control)
             elif args.vectors:
                 verify_vectors(product, folder, bun, visual_out=args.visual_out.resolve() if args.visual_out else None)
             elif args.workspace_keys:

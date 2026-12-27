@@ -75,6 +75,8 @@ struct Layer: Decodable {
   let panel: Panel?
   struct MoveOrigin: Decodable { let x, y: CGFloat }
   let moveOrigin: MoveOrigin?
+  let positionOrigin: MoveOrigin?
+  let positionable, nudgable: Bool?
   let axes, sizeAnchor: [CGFloat]?
   let circleStart: CGFloat?
   let savedCircle: [[CGFloat]]?
@@ -619,6 +621,11 @@ struct Raster: Decodable {
   let id: String
   let dx, dy: CGFloat
   let data: Data
+}
+
+struct NestedMoveDraft: Decodable {
+  let images: [Raster]
+  let clearedImages: [String]
 }
 
 struct PaneLayout: Decodable {
