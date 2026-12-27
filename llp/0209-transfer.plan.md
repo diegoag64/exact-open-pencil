@@ -106,7 +106,8 @@ vectors, so its artwork cannot be selected or recolored there.
 Next open step: add stock photo search, selection and placement to the web
 workspace. The pinned providers need an Unsplash or Pexels key, so decide how
 a user supplies one, and keep keys out of documents and tests. Selecting and
-editing vectors inside frames, vector layers in the clipboard codec, the native icon picker, native media controls and
+editing vectors inside frames, vector layers in the clipboard codec, the
+native icon picker, native media controls and
 verification against live Figma remain open. For the outstanding clipboard
 verification, run
 `python3 tools/parity/scratch.py run python3 tools/native.py --transfer`
