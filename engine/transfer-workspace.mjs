@@ -128,14 +128,19 @@ export class WorkspaceTransferController {
           return { ...node, parentId: pageId, x, y };
         });
       };
-      const figmaHtml = encode(portable(nodes));
+      const selection = portable(nodes);
+      const beforeCut = cut ? encode(selection) : null;
+      const figmaHtml = doc.encodeClipboard
+        ? await doc.encodeClipboard(selection, { maxBytes: this.maxBytes })
+        : beforeCut ?? encode(selection);
+      ensureActive(operation.signal);
       const plainText = nodes.map(node => node.text || node.name).filter(Boolean).join("\n");
       await this.provider.writeTransfer({ figmaHtml, plainText }, { signal: operation.signal });
       ensureActive(operation.signal);
       if (cut) {
         const current = selectedNodes(doc, pageId, copied);
         if (current.some((node, index) => node.parentId !== parents[index]) ||
-            encode(portable(current)) !== figmaHtml) throw new TransferError("CANCELLED");
+            encode(portable(current)) !== beforeCut) throw new TransferError("CANCELLED");
         undoGroupId = doc.removeBatch("Cut", copied);
       }
     }

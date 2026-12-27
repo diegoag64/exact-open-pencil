@@ -184,7 +184,7 @@ export class TransferSession {
     });
   }
 
-  async #payload(flavor, offers, signal) {
+  async #payload(flavor, offers, signal, targetDoc) {
     // The host returns raw HTML/SVG/text, image {bytes, mimeType, name}, file arrays,
     // or a normalized {sourcePageId, nodes} batch (binary assets live on each node).
     const data = await this.provider.readFlavor(flavor, { offers, signal });
@@ -193,7 +193,9 @@ export class TransferSession {
       case "figma-html": {
         const envelope = decodeFigmaHtmlPayload(data, this);
         if (typeof this.provider.decodeFigma !== "function") throw new TransferError("UNSUPPORTED_FLAVOR");
-        return this.provider.decodeFigma(envelope, { signal });
+        return this.provider.decodeFigma(envelope, {
+          signal, maxBytes: this.maxBytes, decodeForeignFigma: targetDoc.decodeClipboard,
+        });
       }
       case "svg": return { nodes: [{ id: "svg", x: 0, y: 0, kind: "svg", svg: validateSafeSvg(data, this) }] };
       case "text":
@@ -227,14 +229,14 @@ export class TransferSession {
     if (!flavor) throw new TransferError("UNSUPPORTED_FLAVOR");
     let payload;
     try {
-      payload = await this.#payload(flavor, offers, signal);
+      payload = await this.#payload(flavor, offers, signal, targetDoc);
     } catch (error) {
       if (flavor !== "figma-html" || !(error instanceof TransferError) || error.code !== "UNSUPPORTED_FLAVOR") throw error;
       ensureActive();
       const otherOffers = offers.filter(offer => negotiateClipboardFlavor([offer], platform) !== "figma-html");
       flavor = negotiateClipboardFlavor(otherOffers, platform);
       if (!flavor) throw error;
-      payload = await this.#payload(flavor, otherOffers, signal);
+      payload = await this.#payload(flavor, otherOffers, signal, targetDoc);
     }
     ensureActive();
     if (flavor === "files") {
@@ -255,7 +257,8 @@ export class TransferSession {
           if (!Array.isArray(assets)) throw malformed();
           const handles = [];
           for (const file of assets) {
-            handles.push(await this.#asset(file, owned));
+            const handle = await this.#asset(file, owned);
+            handles.push({ ...handle, name: file.name ?? "" });
             ensureActive();
           }
           deduplicatedAssets += handles.filter(asset => asset.deduplicated).length;
