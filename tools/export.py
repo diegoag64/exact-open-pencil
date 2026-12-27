@@ -14,14 +14,15 @@ workspace_out = []
 if len(args) == 2 and args[0] == "--visual-out":
     output = Path(args[1]).resolve()
     args = ["--visual-out", str(output)]
-elif len(args) == 2 and args[0] in ("--workspace-out", "--pptx-workspace-out"):
+elif len(args) == 2 and args[0] in ("--workspace-out", "--pptx-workspace-out", "--html-deck-out"):
     workspace_out = [args[0], str(Path(args[1]).resolve())]
     args = []
-elif args == ["--pptx-negative-control"]:
+elif args in (["--pptx-negative-control"], ["--html-negative-control"], ["--html-asset-negative-control"]):
     workspace_out, args = args, []
 elif args not in ([], ["--negative-control"], ["--pdf-negative-control"]):
     sys.exit("usage: tools/export.py [--negative-control | --pdf-negative-control | --pptx-negative-control | "
-             "--visual-out PROOF.png | --workspace-out PROOF.png | --pptx-workspace-out PROOF.png]")
+             "--html-negative-control | --html-asset-negative-control | --visual-out PROOF.png | "
+             "--workspace-out PROOF.png | --pptx-workspace-out PROOF.png | --html-deck-out PROOF.png]")
 
 bun = runtime()
 print("OpenPencil", LEDGER["source"], "Bun", LEDGER["bun"], flush=True)
