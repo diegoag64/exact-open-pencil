@@ -1,5 +1,6 @@
 // LLP 0208 Verification 3: one vector workflow through the pinned actions and through the port.
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { computed } from "vue";
 import { createEditor } from "@open-pencil/core";
 import { SkiaRenderer } from "@open-pencil/core/canvas";
@@ -14,11 +15,16 @@ import { exportSVG } from "../../engine/export.mjs";
 import { bindDocument } from "../../engine/session.mjs";
 import { createVectorController } from "../../engine/vector.mjs";
 
+const option = (name) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null;
+const hostFixtures = option("--host-fixtures");
+const hostOutputs = option("--host-outputs");
 const negativeControl = process.argv.includes("--negative-control");
-const visualOut = process.argv.includes("--visual-out") ? process.argv[process.argv.indexOf("--visual-out") + 1] : null;
+const visualOut = option("--visual-out");
 // Pixels each fixture's SVG exchange may differ from its source, as the pinned exporter does on this backend.
 const SVG_DRIFT_LIMITS = { open_path: 1096, closed_path: 870, resumed_path: 1873, nested_subtraction: 175, vectorized_alpha: 0 };
 const captures = [];
+const hosts = ["chromium", "webkit", "macos"];
+const hostCaptures = new Map(hosts.map(host => [host, []]));
 
 const ck = await getCanvasKit();
 const surface = ck.MakeSurface(800, 600);
@@ -96,7 +102,7 @@ const figRoundTrip = async (graph) => {
 };
 
 let stages = 0;
-async function compare(stage, reference, port) {
+async function compare(stage, reference, port, report = !hostFixtures && !hostOutputs) {
   const expected = top(reference), actual = top(port);
   assert.equal(actual.length, expected.length, `${stage}: layer count`);
   for (let i = 0; i < expected.length; i++) {
@@ -104,12 +110,60 @@ async function compare(stage, reference, port) {
     assert.equal(changedPixels(await raster(reference, expected[i].id), await raster(port, actual[i].id)), 0,
       `${stage}: layer ${i} pixels`);
   }
-  stages++;
-  console.log(`MATCH ${stage} layers=${expected.length}`);
+  if (report) {
+    stages++;
+    console.log(`MATCH ${stage} layers=${expected.length}`);
+  }
+}
+
+async function compareHostOutputs(name, reference) {
+  const [source] = top(reference);
+  const target = { scope: "node", nodeId: source.id };
+  const { data } = await svgFormat.exportContent({ graph: reference, target });
+  const options = { transparentFrame: true };
+  const expectedSVG = newGraph();
+  assert(createSVGNodes(expectedSVG, firstPage(expectedSVG), data, options));
+  const before = await raster(reference, source.id);
+  for (const host of hosts) {
+    const folder = join(hostOutputs, host, name);
+    const fig = Bun.file(join(folder, "output.fig"));
+    let figBytes = new Uint8Array(await fig.arrayBuffer());
+    if (negativeControl && host === "chromium" && name === "open_path") {
+      const { graph } = await figFormat.readDocument({ name: fig.name, data: figBytes });
+      const [path] = top(graph);
+      graph.updateNode(path.id, { vectorNetwork: { ...path.vectorNetwork,
+        vertices: path.vectorNetwork.vertices.map((vertex, i) => i === 0 ? { ...vertex, strokeCap: "NONE" } : vertex),
+      } });
+      ({ data: figBytes } = await figFormat.writeDocument(graph));
+      console.log("NEGATIVE_CONTROL removed the start cap from captured chromium/open_path FIG");
+    }
+    const { graph: saved } = await figFormat.readDocument({ name: fig.name, data: figBytes });
+    await compare(`${host}.${name}.fig`, reference, saved, true);
+
+    const svg = newGraph();
+    const markup = await Bun.file(join(folder, "output.svg")).text();
+    assert(await placeSVG(svg, firstPage(svg), markup, options), `${host}.${name}: SVG has no artwork`);
+    const after = await raster(svg, top(svg)[0].id);
+    const drift = changedPixels(before, after);
+    assert(drift <= SVG_DRIFT_LIMITS[name], `${host}.${name}: SVG drift ${drift}`);
+    await compare(`${host}.${name}.svg`, expectedSVG, svg, true);
+    console.log(`HOST_SVG_DRIFT ${host}.${name} changed=${drift}/${before.width * before.height}`);
+    hostCaptures.get(host).push([before, await raster(saved, top(saved)[0].id), after]);
+  }
 }
 
 // Reference FIG and SVG exchange use Core's adapters; the port uses the hosts' export and placement.
 async function exchange(name, reference, port) {
+  if (hostFixtures || hostOutputs) {
+    assert.equal(top(reference).length, 1, name);
+    if (hostFixtures) {
+      const { data } = await figFormat.writeDocument(reference);
+      await Bun.write(join(hostFixtures, name + ".fig"), data);
+    } else {
+      await compareHostOutputs(name, reference);
+    }
+    return;
+  }
   const referenceFig = await figRoundTrip(reference), portFig = await figRoundTrip(port);
   await compare(`${name}.fig`, referenceFig, portFig);
   await compare(`${name}.fig_second_save`, await figRoundTrip(referenceFig), await figRoundTrip(portFig));
@@ -181,7 +235,7 @@ async function openPath() {
   const caps = () => portGraph.getNode(portId).vectorNetwork.vertices.map((vertex) => vertex.strokeCap ?? "NONE");
   assert.deepStrictEqual(caps(), ["ARROW_EQUILATERAL", "NONE", "CIRCLE_FILLED"]);
   endpoints().swap();
-  if (!negativeControl) send({ kind: "vector", op: "swapStrokeEndpoints", ids: [portId] });
+  if (!negativeControl || hostOutputs) send({ kind: "vector", op: "swapStrokeEndpoints", ids: [portId] });
   await compare("open_path.swap", reference.graph, portGraph);
   assert.deepStrictEqual(caps(), ["CIRCLE_FILLED", "NONE", "ARROW_EQUILATERAL"]);
   reference.undoAction();
@@ -339,12 +393,12 @@ async function vectorizedAlpha() {
 }
 
 // Rows are fixtures; columns are the source, the port's FIG reopen and its SVG reimport.
-async function writeCaptures(path) {
+async function writeCaptures(path, rows) {
   const cell = { width: 480, height: 320 };
-  const sheet = ck.MakeSurface(cell.width * 3, cell.height * captures.length);
+  const sheet = ck.MakeSurface(cell.width * 3, cell.height * rows.length);
   const canvas = sheet.getCanvas();
   canvas.clear(ck.WHITE);
-  captures.forEach((row, y) => row.forEach(({ width, height, rgba }, x) => {
+  rows.forEach((row, y) => row.forEach(({ width, height, rgba }, x) => {
     const image = ck.MakeImage({
       width, height, alphaType: ck.AlphaType.Unpremul,
       colorType: ck.ColorType.RGBA_8888, colorSpace: ck.ColorSpace.SRGB,
@@ -363,5 +417,10 @@ await closedPath();
 await resumeAndClose();
 await nestedSubtraction();
 await vectorizedAlpha();
-if (visualOut) await writeCaptures(visualOut);
-console.log(`ALL ${stages} REFERENCE COMPARISONS MATCH`);
+if (visualOut) await writeCaptures(visualOut, hostOutputs ? [...hostCaptures.values()].flat() : captures);
+if (hostOutputs) {
+  assert.equal(stages, hosts.length * Object.keys(SVG_DRIFT_LIMITS).length * 2);
+  console.log(`ALL ${stages} HOST OUTPUT COMPARISONS MATCH`);
+} else if (!hostFixtures) {
+  console.log(`ALL ${stages} REFERENCE COMPARISONS MATCH`);
+}

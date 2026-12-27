@@ -165,6 +165,7 @@ canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3
 .export-row :is(select,input) {width:auto;min-width:0;max-width:100%}
 .export-row input {width:4em}
 .arabic .asset-export {direction:rtl}
+.arabic .cancel-export {direction:rtl}
 .home.arabic:not(.mirrored) output {text-align:left}
 .home output {flex:1;color:var(--muted)}
 .home aside:has(output.error) {flex-wrap:wrap;align-content:center;gap:6px 12px}
@@ -373,7 +374,17 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
   grid-area:4/1;max-height:30vh;max-width:100%;margin:0
 }
 .compact.drawer-full[data-drawer="layer-panel"] output {margin:0}
-.library-panel {margin-top:12px}
+.component-properties,.library-panel {margin-top:12px}
+.property-values:not(:empty),.property-create:not([hidden]) {display:grid;gap:6px;margin-bottom:8px}
+.property-values > label,.property-values > form {padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--field);overflow-wrap:anywhere}
+.property-values > label {display:flex;align-items:center;gap:8px}
+.property-values > label input {flex:none;inline-size:auto}
+.property-values > form {display:grid;gap:6px;min-width:0}
+.property-values > form button {justify-self:start}
+.property-values small {display:block;color:var(--muted)}
+.property-create label,.property-values form label {display:grid;gap:4px;min-width:0}
+.property-create input,.property-create select,.property-values textarea {inline-size:100%;min-width:0}
+.property-values textarea {resize:vertical;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--border);border-radius:4px;padding:4px}
 .library-list,.library-assets,.library-changes {display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
 .library-assets-heading {margin:8px 0 4px}
 .library-row {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--field)}
