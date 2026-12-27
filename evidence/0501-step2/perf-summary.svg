@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="744" height="858" role="img" aria-labelledby="title description">
+  <title id="title">Engine session performance</title>
+  <desc id="description">Warm latency percentiles and process memory after each open/close cycle, with and without forced collection.</desc>
+  <style>text { font: 14px system-ui, sans-serif; } .number { text-anchor: end; font-variant-numeric: tabular-nums; } .section { font-weight: 700; } .heading { font-size: 24px; font-weight: 700; }</style>
+  <rect width="100%" height="100%" fill="#f7f9fc"/>
+  <g fill="#18283c">
+    <text class="heading" x="32" y="40">Engine session performance</text>
+    <text x="32" y="66">LLP 0501 · Bun · 5 warm runs per workload · latencies in ms</text>
+    <text class="number" x="460" y="91">p50</text>
+    <text class="number" x="572" y="91">p95</text>
+    <text class="number" x="684" y="91">max</text>
+    <text class="section" x="32" y="116">FIG open and save</text>
+    <text x="48" y="138">openMs</text>
+    <text class="number" x="460" y="138">206.668</text>
+    <text class="number" x="572" y="138">216.317</text>
+    <text class="number" x="684" y="138">216.317</text>
+    <text x="48" y="160">firstPageMs</text>
+    <text class="number" x="460" y="160">207.157</text>
+    <text class="number" x="572" y="160">216.858</text>
+    <text class="number" x="684" y="160">216.858</text>
+    <text x="48" y="182">saveMs</text>
+    <text class="number" x="460" y="182">32.581</text>
+    <text class="number" x="572" y="182">38.320</text>
+    <text class="number" x="684" y="182">38.320</text>
+    <text class="section" x="32" y="218">Camera replay</text>
+    <text x="48" y="240">submissionMs</text>
+    <text class="number" x="460" y="240">0.003</text>
+    <text class="number" x="572" y="240">0.005</text>
+    <text class="number" x="684" y="240">0.023</text>
+    <text x="48" y="262">deliveryMs</text>
+    <text class="number" x="460" y="262">0.001</text>
+    <text class="number" x="572" y="262">0.001</text>
+    <text class="number" x="684" y="262">0.005</text>
+    <text x="48" y="284">inputToSettledMs</text>
+    <text class="number" x="460" y="284">0.003</text>
+    <text class="number" x="572" y="284">0.007</text>
+    <text class="number" x="684" y="284">0.024</text>
+    <text class="section" x="32" y="320">500-node edits</text>
+    <text x="48" y="342">hitTestMissMs</text>
+    <text class="number" x="460" y="342">0.208</text>
+    <text class="number" x="572" y="342">0.397</text>
+    <text class="number" x="684" y="342">0.397</text>
+    <text x="48" y="364">hitTestHitMs</text>
+    <text class="number" x="460" y="364">0.092</text>
+    <text class="number" x="572" y="364">0.153</text>
+    <text class="number" x="684" y="364">0.153</text>
+    <text x="48" y="386">editCommitMs</text>
+    <text class="number" x="460" y="386">0.341</text>
+    <text class="number" x="572" y="386">0.538</text>
+    <text class="number" x="684" y="386">0.538</text>
+    <text x="48" y="408">undoRedoMs</text>
+    <text class="number" x="460" y="408">0.625</text>
+    <text class="number" x="572" y="408">0.776</text>
+    <text class="number" x="684" y="408">0.776</text>
+    <text x="48" y="430">saveMs</text>
+    <text class="number" x="460" y="430">5.609</text>
+    <text class="number" x="572" y="430">9.577</text>
+    <text class="number" x="684" y="430">9.577</text>
+    <text class="section" x="32" y="466">2,000-node edits</text>
+    <text x="48" y="488">hitTestMissMs</text>
+    <text class="number" x="460" y="488">0.822</text>
+    <text class="number" x="572" y="488">1.166</text>
+    <text class="number" x="684" y="488">1.166</text>
+    <text x="48" y="510">hitTestHitMs</text>
+    <text class="number" x="460" y="510">0.316</text>
+    <text class="number" x="572" y="510">0.370</text>
+    <text class="number" x="684" y="510">0.370</text>
+    <text x="48" y="532">editCommitMs</text>
+    <text class="number" x="460" y="532">0.939</text>
+    <text class="number" x="572" y="532">1.143</text>
+    <text class="number" x="684" y="532">1.143</text>
+    <text x="48" y="554">undoRedoMs</text>
+    <text class="number" x="460" y="554">2.140</text>
+    <text class="number" x="572" y="554">2.534</text>
+    <text class="number" x="684" y="554">2.534</text>
+    <text x="48" y="576">saveMs</text>
+    <text class="number" x="460" y="576">16.076</text>
+    <text class="number" x="572" y="576">17.816</text>
+    <text class="number" x="684" y="576">17.816</text>
+    <text class="section" x="32" y="612">20 FIG open / close cycles (MiB)</text>
+    <text x="32" y="636">Live documents and views after each close: 0</text>
+    <text x="32" y="659" fill="#135db4">rss: 898.0 → 1244.5</text>
+    <polyline fill="none" stroke="#135db4" stroke-width="2" points="54,725.5384086056099 86,722.3133869314619 118,723.4179876206839 150,719.4719703675466 182,718.8450759010807 214,715.3927478388716 246,715.2204869596843 278,712.2352167451687 310,711.656278120271 342,707.9056013188508 374,707.7599787199501 406,704.3680238226722 438,703.9631219623142 470,699.9229758484452 502,699.1131721277293 534,695.1405027202011 566,694.84215398099 598,690.3118635098456 630,689.5713193178752 662,686 694,686.150950254958"/>
+    <text x="262" y="659" fill="#8161b5">heapUsed: 392.7 → 766.5</text>
+    <polyline fill="none" stroke="#8161b5" stroke-width="2" points="54,782.9675800831712 86,779.7302905574561 118,779.7302905574561 150,775.5639688948884 182,775.5639688948884 214,771.3586882054442 246,771.3586882054442 278,767.0937720632094 310,767.0937720632094 342,762.7761778979326 374,762.7761778979326 406,758.2352065342936 438,758.2352065342936 470,753.7459754993495 502,753.7459754993495 534,749.3217589507958 566,749.3217589507958 598,744.9206994746513 630,744.9206994746513 662,740.4775755568752 694,740.4775755568752"/>
+    <text x="492" y="659" fill="#0b7a4b">heapUsed after GC: 295.6 → 299.3</text>
+    <polyline fill="none" stroke="#0b7a4b" stroke-width="2" points="54,794 86,793.7341851682784 118,793.7322064825418 150,793.7306687331829 182,793.7324813632335 214,793.7286115720437 246,793.7312140505175 278,792.2663503476598 310,792.2370934385749 342,792.2288301087574 374,793.7135163297651 406,793.7104978449448 438,793.7038514986289 470,793.6986424228069 502,793.6915159024118 534,793.6835360162098 566,792.1992777246071 598,792.1777605062932 630,792.1061600476188 662,792.0995543480927 694,793.5824757396748"/>
+    <text x="32" y="681">1245.8 MiB</text>
+    <text x="32" y="811">295.6 MiB</text>
+    <text x="54" y="831">Before cycle 1</text>
+    <text class="number" x="694" y="831">Cycle 20</text>
+  </g>
+</svg>

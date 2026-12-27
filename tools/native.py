@@ -17,7 +17,8 @@ from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, ch
 
 def package(work, out, test, scoped_files=False, automation=False, vectors=False, board_specs=False,
             negative_control=False, automation_projection_control=False, automation_reopen_control=False,
-            image_crop_negative_control=False, nested_placement=False):
+            image_crop_negative_control=False, image_replace=False, image_replace_negative_control=False,
+            nested_placement=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
@@ -141,7 +142,16 @@ window.exchange = async message => {
             focused = "BoardSpecWitness.swift" if board_specs else "VectorWitness.swift"
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native" / focused).read_text())
+        elif image_replace:
+            witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
+                              (ROOT / "tools/native/ImageReplaceWitness.swift").read_text())
         board_source = board.read_text()
+        if image_replace:
+            board_source = board_source.replace("chooseReplacementImage(window) {", "testReplacementURL {")
+        if image_replace_negative_control:
+            reset = 'message["resetCrop"] = false'
+            assert board_source.count(reset) == 1
+            board_source = board_source.replace(reset, 'message["resetCrop"] = true')
         if image_crop_negative_control:
             dispatch = 'transferCanvas("cropImage", imageCrop: (choice.layer, crop))'
             assert board_source.count(dispatch) == 1
@@ -212,7 +222,7 @@ window.exchange = async message => {
         if engine.read_text().count(address) != 1:
             raise RuntimeError("Expected one font download to replace in the test engine")
         transfer_write = "replyHandler(writer.board.writeObjects([item]), nil)"
-        if not (scoped_files or automation or vectors or board_specs):
+        if not (scoped_files or automation or vectors or board_specs or image_replace):
             engine.write_text(engine.read_text().replace(transfer_write,
                               "replyHandler(!denyWitnessTransfer() && writer.board.writeObjects([item]), nil)"))
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
@@ -854,9 +864,13 @@ def verify_transfer(product, folder, bun, visual_out=None):
 def verify_image_crop(product, folder, visual_out):
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     (folder / "welcome.done").touch()
-    result = launch(product, folder, "image-crop", "wait:25000", "light")
-    assert "Passed background image crop" in result, result
-    proof = folder / "image-crop-inspector.png"
+    capture_image_inspector(product, folder, visual_out, "image-crop", "crop")
+
+
+def capture_image_inspector(product, folder, visual_out, trial, action):
+    result = launch(product, folder, trial, "wait:25000", "light")
+    assert f"Passed background image {action}" in result, result
+    proof = folder / f"{trial}-inspector.png"
     assert proof.stat().st_size > 0
     if visual_out is not None:
         visual_out.mkdir(parents=True, exist_ok=True)
@@ -3451,6 +3465,8 @@ if __name__ == "__main__":
     mode.add_argument("--transfer", action="store_true", help="run background canvas and File Open drop tests")
     mode.add_argument("--image-crop", action="store_true", help="verify background image cropping")
     mode.add_argument("--image-crop-negative-control", action="store_true", help="drop the image crop Apply dispatch")
+    mode.add_argument("--image-replace", action="store_true", help="verify background image replacement")
+    mode.add_argument("--image-replace-negative-control", action="store_true", help="reset the crop on replacement")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
@@ -3462,6 +3478,7 @@ if __name__ == "__main__":
     automation = (args.automation or args.automation_negative_control or args.automation_projection_control
                   or args.automation_reopen_control)
     image_crop = args.image_crop or args.image_crop_negative_control
+    image_replace = args.image_replace or args.image_replace_negative_control
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -3471,14 +3488,16 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if (args.viewport or args.paint or args.authoring or args.nested_placement or args.vectors or args.workspace_keys or args.workspace_scenario
-                or args.board_specs or args.scoped_files or args.transfer or automation or image_crop):
+        if (args.viewport or args.paint or args.authoring or args.nested_placement or args.vectors
+                or args.workspace_keys or args.workspace_scenario
+                or args.board_specs or args.scoped_files or args.transfer or automation or image_crop or image_replace):
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
                           automation_projection_control=args.automation_projection_control,
                           automation_reopen_control=args.automation_reopen_control,
-                          image_crop_negative_control=args.image_crop_negative_control,
+                          image_crop_negative_control=args.image_crop_negative_control, image_replace=image_replace,
+                          image_replace_negative_control=args.image_replace_negative_control,
                           nested_placement=args.nested_placement)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
@@ -3508,6 +3527,9 @@ if __name__ == "__main__":
                 verify_drop(product, folder)
             elif image_crop:
                 verify_image_crop(product, folder, args.visual_out)
+            elif image_replace:
+                (folder / "welcome.done").touch()
+                capture_image_inspector(product, folder, args.visual_out, "image-replace", "replacement")
             elif args.viewport:
                 verify_page_visits(product, folder)
                 print("Passed macOS page and viewport tests", flush=True)

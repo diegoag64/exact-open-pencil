@@ -199,6 +199,11 @@ async function exchange(message, signal) {
     else if (message.op === "scopedDiscard") return JSON.stringify(await storage.discard());
     else {
       const nativeTransfer = signal && bindPasteboard(message, signal);
+      if (nativeTransfer && message.action === "replaceImage") {
+        const [file] = nativeTransfer.files;
+        message.bytes = file?.bytes;
+        message.mimeType = file?.mimeType;
+      }
       result = await dispatch(message, undefined, undefined, nativeTransfer);
       if (message.op === "open" || message.op === "new")
         storage.opened(message.name, message.recovered ? message.draftId : undefined);

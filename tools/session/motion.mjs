@@ -93,6 +93,53 @@ export function slideBuildDocument(ids) {
 }
 
 export function motionCases(test, equal, ids, send) {
+  test("DECK skip edits validate targets and access, preserve settings and reverse presenter order", () => {
+    const { graph, page, slide, other } = notesDocument(ids, true);
+    const loose = graph.createNode("SLIDE", page.id);
+    const protectedSlide = graph.createNode("SLIDE", slide.parentId, {
+      slide: { ...defaultSlideSettings(), skipped: true },
+      librarySource: { readOnly: true, sourceNodeId: "source",
+        identity: { libraryId: "library", assetKey: "slide", revisionId: "v1" } },
+    });
+    const alternate = graph.addPage("Elsewhere");
+    const session = bindDocument("slide skip", graph);
+    const writer = session.attach("writer"), reader = session.attach("reader", "read"), mover = session.attach("mover", "move");
+    const original = structuredClone(slide.slide), otherSettings = structuredClone(other.slide);
+    const edit = { kind: "slideSkip", id: slide.id, skipped: true };
+    const reason = (view, intent) => view.apply(view.request(intent)).reason;
+    const order = () => writer.presentationSlides().slides.map(({ id }) => id);
+    equal(reason(writer, { ...edit, skipped: null }), "invalid");
+    equal(reason(writer, { ...edit, id: "missing" }), "unknown-layer");
+    equal(reason(writer, { ...edit, id: loose.id }), "unknown-layer");
+    equal(reason(writer, { ...edit, id: protectedSlide.id, skipped: false }), "library-definition");
+    equal(reason(reader, edit), "forbidden");
+    equal(reason(mover, edit), "forbidden");
+    const design = notesDocument(ids, false);
+    equal(reason(bindDocument("design", design.graph).attach("writer"), { ...edit, id: design.slide.id }), "unknown-layer");
+    send(writer, { kind: "page", id: alternate.id });
+    equal(reason(writer, edit), "unknown-layer");
+    send(writer, { kind: "page", id: page.id });
+    equal(order(), [slide.id]);
+    const noOp = send(writer, { ...edit, skipped: false });
+    equal([noOp.revision, noOp.dirty], [0, false]);
+    const stale = writer.request({ ...edit, id: other.id, skipped: false });
+    const skipped = send(writer, edit);
+    equal([skipped.revision, skipped.dirty, order()], [1, true, []]);
+    equal(writer.apply(stale).reason, "stale");
+    equal(graph.getNode(slide.id).slide, { ...original, skipped: true });
+    equal(graph.getNode(other.id).slide, otherSettings);
+    equal(send(writer, edit).revision, 1);
+    const undone = send(writer, { kind: "undo" });
+    equal([undone.revision, undone.dirty, order()], [2, false, [slide.id]]);
+    equal(graph.getNode(slide.id).slide, original);
+    const redone = send(writer, { kind: "redo" });
+    equal([redone.revision, redone.dirty, order()], [3, true, []]);
+    send(writer, { ...edit, id: other.id, skipped: false });
+    equal(order(), [other.id]);
+    send(writer, { ...edit, skipped: false });
+    equal(order(), [slide.id, other.id]);
+  });
+
   test("speaker notes edits validate access, target, revision and visit and reverse cleanly", () => {
     const { graph, page, slide, other } = notesDocument(ids, true);
     const shape = graph.createNode("RECTANGLE", page.id, { width: 100, height: 100 });
@@ -509,6 +556,21 @@ export async function motionArchiveCase(equal, ids) {
       equal(apply({ kind: "undo" }).dirty, false);
       equal(source.graph.getNode(id).slide, original);
       equal(view.presentationSlides().slides[0].notes, original.notes);
+      if (deck) {
+        const other = [...source.graph.getAllNodes()].find(node => node.name === "Other slide");
+        equal(apply({ kind: "slideSkip", id, skipped: true }).dirty, true);
+        equal(apply({ kind: "slideSkip", id: other.id, skipped: false }).dirty, true);
+        const saved = await openArchive((await source.save()).data);
+        try {
+          const reopened = bindDocument("reopened skip", saved.graph).attach("reader", "read");
+          equal(reopened.presentationSlides().slides.map(slide => slide.name), [other.name]);
+          const nodes = [...saved.graph.getAllNodes()];
+          equal(nodes.find(node => node.name === "Speaker").slide, { ...original, skipped: true });
+          equal(nodes.find(node => node.name === other.name).slide, { ...other.slide, skipped: false });
+        } finally {
+          saved.close();
+        }
+      }
     } finally {
       source.close();
     }

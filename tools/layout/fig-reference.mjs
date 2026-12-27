@@ -22,7 +22,7 @@ const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
 const canvasGap = step === "20" || crossGap;
-const canvasPadding = { "22": "top", "23": "right", "24": "bottom", "25": "left", "26": "top" }[step];
+const canvasPadding = { "22": "top", "23": "right", "24": "bottom", "25": "left", "26": "top", "27": "right" }[step];
 const overlapSide = { right: "top", bottom: "bottom" }[canvasPadding];
 const leftOverlapCases = [
   ["Top over left priority", 212, 36, { paddingTop: 52, paddingLeft: 20 }, "left"],
@@ -250,12 +250,12 @@ if (gridReopen) {
   for (const [node, changes] of edits) editor.updateNodeWithUndo(node, changes);
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
-} else if (step === "26") {
-  const field = "paddingTop";
+} else if (step === "26" || step === "27") {
+  const field = canvasPadding === "right" ? "paddingRight" : "paddingTop";
   const start = reference.getNode(id)[field], value = 24;
   const tick = () => {
     const root = reference.getNode(id);
-    const mark = paddingTick(root, "top");
+    const mark = paddingTick(root, canvasPadding);
     return { x: root.x + mark.x, y: root.y + mark.y };
   };
   const marks = [tick()];
@@ -264,7 +264,7 @@ if (gridReopen) {
   const edit = createAutoLayoutValueEdit(editor);
   const open = point => {
     if (!edit.start(point.x, point.y) || edit.edit.value?.field !== field)
-      throw Error("Pinned top-padding editor did not open");
+      throw Error("Pinned " + canvasPadding + "-padding editor did not open");
   };
   open(marks[0]);
   edit.update(value);
@@ -280,7 +280,21 @@ if (gridReopen) {
     editor.undo[action]();
     trace.push(boxes());
   }
-  await Bun.write(join(work, "canvas-padding.json"), JSON.stringify({ start, value, marks, preview }));
+  const overlaps = [];
+  if (canvasPadding === "right") {
+    for (const frame of reference.getChildren(reference.getPages()[0].id)) {
+      const { id, name, x, y } = frame;
+      if (!name.endsWith(" priority")) continue;
+      const tick = paddingTick(frame, "right");
+      const mark = { x: x + tick.x, y: y + tick.y };
+      editor.select([id]);
+      if (!edit.start(mark.x, mark.y) || edit.edit.value?.nodeId !== id)
+        throw Error("Pinned padding editor did not open for " + name);
+      overlaps.push({ id, name, mark, start: edit.edit.value.value, field: edit.edit.value.field });
+      edit.cancel();
+    }
+  }
+  await Bun.write(join(work, "canvas-padding.json"), JSON.stringify({ start, value, marks, preview, overlaps }));
 } else if (canvasPadding) {
   const field = { top: "paddingTop", right: "paddingRight", bottom: "paddingBottom", left: "paddingLeft" }[canvasPadding];
   const start = reference.getNode(id)[field];

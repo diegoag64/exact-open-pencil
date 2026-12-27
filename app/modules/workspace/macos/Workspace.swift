@@ -131,6 +131,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let labels = module.forProperty("imageCropLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 8 {
       board.configureImageCrop(labels)
     }
+    if let labels = module.forProperty("imageReplacementLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 2 {
+      board.configureImageReplacement(label: labels[0], failure: labels[1])
+    }
     board.operationLabels = operations
     if let title = module.forProperty("panelLabels")?.forProperty(code)?.forProperty("layers")?.toString() {
       board.layersTitle = title

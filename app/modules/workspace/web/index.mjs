@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -10,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, nestedInstanceLabels, paddingLabels, photoLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -849,6 +849,7 @@ const booleanOperations = new Map([
 const propertyPanels = [
   { key: "visibility", field: "VISIBLE", type: "BOOLEAN" },
   { key: "text", field: "TEXT", type: "TEXT" },
+  { key: "instance-swap", type: "INSTANCE_SWAP" },
 ];
 const componentCommands = new Set(["componentCreate", "componentSetCreate", "instanceCreate", "instanceReset", "instanceDetach"]);
 
@@ -1285,8 +1286,9 @@ function variableInputValue(type, input) {
 }
 
 class Workspace {
-  constructor({ element, events }) {
+  constructor({ element, events, roomTransport }) {
     this.events = events;
+    this.roomTransport = roomTransport;
     const html = document.documentElement;
     this.initialScale = html.getAttribute("data-interface-scale");
     this.initialFontSize = html.style.fontSize;
@@ -1469,6 +1471,7 @@ class Workspace {
           <div class="slide-notes-editor" hidden>
             <label><span></span><select></select></label>
             <label><span></span><textarea rows="3" dir="auto"></textarea></label>
+            <button type="button" hidden></button>
           </div>
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
@@ -1498,15 +1501,15 @@ class Workspace {
           <div class="fields" id="instance-swap" hidden>
             <label><span></span><select disabled></select></label>
           </div>
-          ${propertyPanels.map(({ key }) => `
+          ${propertyPanels.map(({ key, field }) => `
           <div class="component-properties" id="${key}-properties" role="region" aria-labelledby="${key}-properties-heading" hidden>
             <h3 id="${key}-properties-heading"></h3>
             <div class="property-values"></div>
-            <form class="property-create" hidden>
+            ${field ? `<form class="property-create" hidden>
               <label><span></span><select required></select></label>
               <label><span></span><input type="text" dir="auto" autocomplete="off" required></label>
               <button type="submit" disabled></button>
-            </form>
+            </form>` : ""}
           </div>`).join("")}
           <div class="component-properties" id="nested-instances" role="region" aria-labelledby="nested-instances-heading" hidden>
             <h3 id="nested-instances-heading"></h3>
@@ -1915,6 +1918,7 @@ class Workspace {
     this.propertyPanels = propertyPanels.map(config => {
       const panel = this.find("#" + config.key + "-properties");
       const form = panel.querySelector(".property-create");
+      if (!form) return { ...config, panel };
       const source = form.querySelector("select");
       const name = form.querySelector("input");
       name.oninput = source.onchange = () => {
@@ -4518,7 +4522,7 @@ class Workspace {
     this.inspectPropertyControls();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
-      this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
+      this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
@@ -6314,7 +6318,9 @@ class Workspace {
       if (this.closed || this.tabs.get(id) !== tab || tab.room !== room) return;
       const { port1, port2 } = new MessageChannel();
       const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) || location.hostname.endsWith(".localhost");
-      room.dispose = attachWindowRoomTransport(port1, local ? createBroadcastRoomTransport : createTrysteroRoomTransport, roomId);
+      const joinRoom = this.roomTransport ? id => createTrysteroRoomTransport(id, this.roomTransport) :
+        local ? createBroadcastRoomTransport : createTrysteroRoomTransport;
+      room.dispose = attachWindowRoomTransport(port1, joinRoom, roomId);
       room.listener = ({ data }) => {
         if (this.closed || tab.room !== room) return;
         if (data.roomChanged) this.refreshAutomationTab(id, tab);
@@ -8774,6 +8780,7 @@ class Workspace {
     this.slideNotesEditor = this.find(".slide-notes-editor");
     this.slideNotesPicker = this.find(".slide-notes-editor select");
     this.slideNotesField = this.find(".slide-notes-editor textarea");
+    this.slideSkipButton = this.find(".slide-notes-editor button");
     this.slideNotesPicker.onchange = () => this.syncSlideNotesEditor(this.slideNotesPicker.value);
     this.slideNotesField.onchange = async () => {
       const target = this.slideNotesTarget;
@@ -8785,6 +8792,15 @@ class Workspace {
       this.slideNotesCommit = commit;
       try { await commit; }
       finally { if (this.slideNotesCommit === commit) this.slideNotesCommit = null; }
+    };
+    this.slideSkipButton.onclick = async () => {
+      const target = this.slideNotesTarget;
+      if (this.slideNotesCommit) await this.slideNotesCommit;
+      const current = this.slideNotesTarget;
+      if (target?.tab !== current?.tab || target?.page !== current?.page || target?.visit !== current?.visit ||
+          target?.id !== current?.id || target?.skipped !== current?.skipped) return;
+      if (typeof target?.skipped !== "boolean" || this.presentation || this.busy || this.slideSkipButton.disabled) return;
+      return this.apply({ kind: "slideSkip", id: target.id, skipped: !target.skipped });
     };
     this.presentationButton.onclick = async () => {
       const tab = this.active;
@@ -8850,7 +8866,9 @@ class Workspace {
   }
   syncSlideNotesEditor(picked) {
     const state = this.state;
-    const slides = this.presentation ? [] : state?.presentationSlides?.slides.filter(slide => slide.notesEditable) ?? [];
+    const deck = state?.deckSlideEditorRows;
+    const slides = this.presentation ? [] : deck?.length ? deck :
+      state?.presentationSlides?.slides.filter(slide => slide.notesEditable) ?? [];
     const editor = this.slideNotesEditor, picker = this.slideNotesPicker, field = this.slideNotesField;
     editor.hidden = !slides.length;
     if (editor.hidden) {
@@ -8859,7 +8877,7 @@ class Workspace {
     }
     const { slideLabel, notesLabel } = speakerNotesLabels(this.language ?? "en");
     this.find(".slide-notes-editor label:first-child span").textContent = slideLabel;
-    this.find(".slide-notes-editor label:last-child span").textContent = notesLabel;
+    this.find(".slide-notes-editor label:nth-child(2) span").textContent = notesLabel;
     picker.setAttribute("aria-label", slideLabel);
     field.setAttribute("aria-label", notesLabel);
     this.find(".slide-notes-editor label:first-child").hidden = slides.length === 1;
@@ -8877,7 +8895,15 @@ class Workspace {
     picker.value = slide.id;
     const notes = typeof slide.notes === "string" ? slide.notes : "";
     if (!samePage || previous.id !== slide.id || previous.notes !== notes) field.value = notes;
-    this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected, id: slide.id, notes };
+    const { skipped } = slide;
+    const skip = this.slideSkipButton;
+    skip.hidden = typeof skipped !== "boolean";
+    skip.disabled = skip.hidden || !!this.busy;
+    if (!skip.hidden) {
+      const labels = slideSkipLabels[this.language] ?? slideSkipLabels.en;
+      skip.textContent = labels[Number(skipped)];
+    }
+    this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected, id: slide.id, notes, skipped };
   }
   syncPresentationControl() {
     const language = this.language ?? "en";
@@ -11331,7 +11357,7 @@ class Workspace {
         const value = spacingValue(draft, e);
         const { field } = draft.mark;
         this.cancelMove();
-        if (!draft.started && field === "paddingTop") spacingClick = draft;
+        if (!draft.started && (field === "paddingTop" || field === "paddingRight")) spacingClick = draft;
         if (!this.busy && currentSpacing(draft) && value !== draft.row[field])
           return this.apply({ kind: "layout", id: draft.row.id, field, value });
         return;
@@ -11847,11 +11873,14 @@ class Workspace {
     }
     const [heading, values, form] = panel.children;
     const [visibilityTitle, layer, choose, nameLabel, visibilityCreate] = visibilityPropertyLabels[this.language];
-    const [title, create] = type === "TEXT" ? textPropertyLabels[this.language] : [visibilityTitle, visibilityCreate];
+    const [title, create] = type === "INSTANCE_SWAP" ? propertyManagementLabels[this.language] :
+      type === "TEXT" ? textPropertyLabels[this.language] : [visibilityTitle, visibilityCreate];
     const selection = [this.active, view.id];
     const changed = selection.some((value, i) => value !== config.selection?.[i]);
     heading.textContent = title;
     this.renderPropertyValues(values, view.kind, view.id, properties, changed);
+    config.selection = selection;
+    if (!form) return;
     const [layerField, nameField, button] = form.children;
     const [layerText, source] = layerField.children;
     const [nameText, name] = nameField.children;
@@ -11864,7 +11893,6 @@ class Workspace {
       source.value = sources.some(({ id }) => id === previous) ? previous : sources.length === 1 ? sources[0].id : "";
       if (changed || (previous && source.value !== previous)) name.value = "";
     }
-    config.selection = selection;
     source.options[0].text = choose;
     form.hidden = !sources.length;
     layerText.textContent = layer;
@@ -11879,10 +11907,16 @@ class Workspace {
     const instance = kind === "instancePropertySet";
     if (changed || values.children.length !== properties.length ||
         properties.some(({ id }, i) => values.children[i].dataset.propertyId !== id)) {
-      values.replaceChildren(...properties.map(({ id, type }) => {
+      values.replaceChildren(...properties.map(({ id, type, management }) => {
+        const wrapper = management && document.createElement("div");
+        if (wrapper) wrapper.className = "property-definition";
         const text = type === "TEXT";
         const row = document.createElement(text ? "form" : "label");
-        row.dataset.propertyId = id;
+        (wrapper || row).dataset.propertyId = id;
+        if (wrapper && type === "INSTANCE_SWAP") {
+          wrapper.append(this.makePropertyManagement());
+          return wrapper;
+        }
         const label = text ? document.createElement("label") : row;
         const input = document.createElement(text ? "textarea" : "input");
         const description = document.createElement("span");
@@ -11898,11 +11932,17 @@ class Workspace {
           button.type = "submit";
           row.append(label, button);
         }
-        return row;
+        if (!wrapper) return row;
+        wrapper.append(row, this.makePropertyManagement());
+        return wrapper;
       }));
     }
-    properties.forEach(({ id, name, type, value, overridden: assigned, disabled }, i) => {
-      const row = values.children[i];
+    properties.forEach((property, i) => {
+      const { id, name, type, value, overridden: assigned, disabled, management } = property;
+      const entry = values.children[i];
+      if (management) this.inspectPropertyManagement(entry.lastElementChild, target, property);
+      if (type === "INSTANCE_SWAP") return;
+      const row = management ? entry.firstElementChild : entry;
       const input = row.querySelector("input,textarea");
       const description = row.querySelector("span");
       description.firstElementChild.textContent = name;
@@ -11950,6 +11990,56 @@ class Workspace {
       };
       update();
     });
+  }
+  makePropertyManagement() {
+    const form = document.createElement("form");
+    form.className = "property-management";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.dir = "auto";
+    input.autocomplete = "off";
+    const rename = document.createElement("button");
+    rename.type = "submit";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    form.append(input, rename, remove);
+    return form;
+  }
+  inspectPropertyManagement(form, target, { id, name, management: { canRename, canDelete } }) {
+    const [, renameLabel, deleteLabel] = propertyManagementLabels[this.language];
+    const [input, rename, remove] = form.children;
+    if (input.dataset.committed !== name) {
+      input.dataset.committed = name;
+      input.value = name;
+    }
+    input.setAttribute("aria-label", renameLabel + ": " + name);
+    rename.textContent = renameLabel;
+    rename.setAttribute("aria-label", renameLabel + ": " + name);
+    remove.textContent = deleteLabel;
+    remove.setAttribute("aria-label", deleteLabel + ": " + name);
+    input.readOnly = !canRename || this.busy;
+    remove.disabled = !canDelete || this.busy;
+    const update = () => { rename.disabled = input.readOnly || !input.value.trim() || input.value.trim() === name; };
+    input.oninput = update;
+    input.onkeydown = event => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape" && input.value !== name) {
+        event.preventDefault();
+        event.stopPropagation();
+        input.value = name;
+        update();
+      }
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!rename.disabled && !this.busy)
+        this.apply({ kind: "componentPropertyRename", id: target, propertyId: id, name: input.value });
+    };
+    remove.onclick = () => {
+      if (!remove.disabled && !this.busy)
+        this.apply({ kind: "componentPropertyDelete", id: target, propertyId: id });
+    };
+    update();
   }
   inspectNestedInstances() {
     const panel = this.nestedPanel;

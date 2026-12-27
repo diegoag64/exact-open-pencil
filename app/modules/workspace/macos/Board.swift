@@ -1141,18 +1141,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let vectorSwap = NSButton()
   private let vectorRadius = InspectorField()
   private let svgExportButton = NSButton(title: "Export SVG", target: nil, action: nil)
+  private let imageReplaceButton = NSButton(title: "Replace image", target: nil, action: nil)
+  private var imageReplaceFailure = "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."
   private let imageCropButton = NSButton(title: "Crop image", target: nil, action: nil)
   private let imageCropLabels = ["X (%)", "Y (%)", "Width (%)", "Height (%)"].map { NSTextField(labelWithString: $0) }
   private let imageCropFields = (0..<4).map { _ in InspectorField() }
   private let imageCropApply = NSButton(title: "Apply crop", target: nil, action: nil)
   private let imageCropCancel = NSButton(title: "Cancel", target: nil, action: nil)
   private var imageCropFailure = "The image could not be cropped."
-  private struct ImageCropChoice: Equatable {
+  private struct ImageChoice: Equatable {
     let tab, page, layer: String
     let engine: ObjectIdentifier
     let revision, visit, pane: Int
   }
-  private var imageCropDraft: (choice: ImageCropChoice, initial: [Double])?
+  private var imageCropDraft: (choice: ImageChoice, initial: [Double])?
   private var svgEffectWarning = "Unsupported effects"
   private let vectorCaps = ["MIXED", "NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
                             "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]
@@ -1198,6 +1200,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     imageCropApply.title = labels[5]
     imageCropCancel.title = labels[6]
     imageCropFailure = labels[7]
+  }
+
+  func configureImageReplacement(label: String, failure: String) {
+    imageReplaceButton.title = label
+    imageReplaceFailure = failure
   }
 
   private func inspectVector() {
@@ -3038,6 +3045,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     svgExportButton.isHidden = true
     inspectorContent.addSubview(svgExportButton)
     for (button, id, action) in [
+      (imageReplaceButton, "replace-image", #selector(replaceImage)),
       (imageCropButton, "crop-image", #selector(toggleImageCrop)),
       (imageCropApply, "apply-image-crop", #selector(applyImageCrop)),
       (imageCropCancel, "cancel-image-crop", #selector(cancelImageCrop))
@@ -3059,7 +3067,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       inspectorContent.addSubview(field)
       field.nextKeyView = i == 3 ? imageCropApply : imageCropFields[i + 1]
     }
-    svgExportButton.nextKeyView = imageCropButton
+    svgExportButton.nextKeyView = imageReplaceButton
+    imageReplaceButton.nextKeyView = imageCropButton
     imageCropButton.nextKeyView = imageCropFields[0]
     imageCropApply.nextKeyView = imageCropCancel
     let symbols = ["text.alignleft", "text.aligncenter", "text.alignright", "text.justify",
@@ -3888,6 +3897,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         svgExportButton.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
         inspectorBottom = svgExportButton.frame.maxY + 4
       }
+      if !imageReplaceButton.isHidden {
+        imageReplaceButton.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
+        inspectorBottom = imageReplaceButton.frame.maxY + 4
+      }
       if !imageCropButton.isHidden {
         imageCropButton.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
         inspectorBottom = imageCropButton.frame.maxY + 4
@@ -4526,6 +4539,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     inspectVector()
     svgExportButton.isHidden = svgExportContext == nil
     svgExportButton.isEnabled = !busy
+    imageReplaceButton.isHidden = imageChoice == nil
+    imageReplaceButton.isEnabled = !imageReplaceButton.isHidden && canTransferCanvas
     inspectImageCrop()
     linkField.isEnabled = rangeLink != nil || (!busy && state?.textTarget != nil && inspectedLink?.type != "NODE")
     unlink.isEnabled = !busy && inspectedLink != nil
@@ -5088,6 +5103,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func transferCanvas(_ action: String, board: NSPasteboard? = nil, files: [URL] = [],
                               drop: (pane: Int, page: String, point: CGPoint)? = nil,
                               imageCrop: (nodeId: String, crop: [String: Double])? = nil,
+                              imageReplacement: (nodeId: String, file: ScopedFile)? = nil,
                               opening: [URL] = []) {
     guard canTransferCanvas, let state, let engine else { return }
     let id = UUID().uuidString
@@ -5112,6 +5128,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         message["nodeId"] = imageCrop.nodeId
         message["crop"] = imageCrop.crop
       }
+      if let imageReplacement {
+        message["nodeId"] = imageReplacement.nodeId
+        message["resetCrop"] = false
+      }
       var urls = files
       if action == "paste", let board {
         guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
@@ -5122,19 +5142,24 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         }
         guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
       }
-      if !urls.isEmpty {
-        let reading = Task.detached { [urls] in try CanvasPasteboard.read(urls, deferringDesign: action == "drop") }
-        let input = try await reading.value
-        guard !closed, afterTransfer == nil else { return }
-        message["files"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
-      }
       let reply: CanvasTransferReply
       do {
+        if !urls.isEmpty || imageReplacement != nil {
+          let reading = Task.detached { [urls, file = imageReplacement?.file] in
+            if let file { return try file.withAccess { try CanvasPasteboard.read([file.url], deferringDesign: false) } }
+            return try CanvasPasteboard.read(urls, deferringDesign: action == "drop")
+          }
+          let input = try await reading.value
+          guard !closed, afterTransfer == nil else { return }
+          message["files"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
+        }
         reply = try await engine.transfer(message, id: id, writingTo: action == "paste" ? nil : board)
       } catch where afterTransfer != nil || closed {
         return
       } catch where imageCrop != nil {
         throw Failure(imageCropFailure)
+      } catch where imageReplacement != nil {
+        throw Failure(imageReplaceFailure)
       }
       guard !closed, active == owner, self.engine === engine else { return }
       if let next = reply.state { try show(next) }
@@ -5251,12 +5276,35 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  private var imageCropChoice: ImageCropChoice? {
-    guard !closed, let state, !state.tour, let engine, let layer = state.imageTarget,
-          state.imageCropWindow != nil else { return nil }
+  private var imageChoice: ImageChoice? {
+    guard !closed, let state, !state.tour, let engine, let layer = state.imageTarget else { return nil }
     return .init(tab: active, page: state.page, layer: layer, engine: ObjectIdentifier(engine),
                  revision: state.revision, visit: state.visit, pane: state.activePane ?? 0)
   }
+
+  @objc private func replaceImage() {
+    guard canTransferCanvas, let choice = imageChoice, let window else { return }
+    chooseReplacementImage(window) { [weak self, weak window] url in
+      guard let self, let window, self.window === window, let url, self.imageChoice == choice else { return }
+      self.presentFilePanel { board, window in
+        guard board.canTransferCanvas, board.imageChoice == choice else { return }
+        window.makeFirstResponder(board)
+        board.transferCanvas("replaceImage", imageReplacement: (choice.layer, ScopedFile(url, access: .read)))
+      }
+    }
+  }
+
+  private func chooseReplacementImage(_ window: NSWindow, completion: @escaping (URL?) -> Void) {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.png, .jpeg, .webP]
+    panel.allowsOtherFileTypes = false
+    panel.prompt = imageReplaceButton.title
+    panel.beginSheetModal(for: window) { result in
+      completion(result == .OK ? panel.url : nil)
+    }
+  }
+
+  private var imageCropChoice: ImageChoice? { state?.imageCropWindow == nil ? nil : imageChoice }
 
   private func imageCropValue() -> [String: Double]? {
     guard let draft = imageCropDraft, draft.choice == imageCropChoice, canTransferCanvas else { return nil }
