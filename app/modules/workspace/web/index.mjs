@@ -1091,9 +1091,9 @@ function drawPixelGrid(ctx, step, left, top, page) {
 
 // Top-level inspector edits translate the displayed bounding box.
 // Keep the exact stored coordinate if its rounded text didn't change.
-function coordinate(row, axis, value) {
+function coordinate(row, axis, value, preserveRounded = true) {
   if (!row?.panel || !Number.isFinite(value)) return value;
-  return row.panel[axis] === value ? row[axis] : value + row.panel["d" + axis];
+  return preserveRounded && row.panel[axis] === value ? row[axis] : value + row.panel["d" + axis];
 }
 
 const layoutKey = "open-pencil:editor-layout";
@@ -2963,26 +2963,32 @@ class Workspace {
     }
     this.fields.forEach((field, index) => {
       const axis = index ? "y" : "x";
-      field.onblur = () => { if (this.draft?.field === field) this.draft = null; };
+      field.onfocus = () => {
+        if (!this.state) return;
+        const { page, visit, activePane, selection } = this.state;
+        this.draft = { field, axis, tab: this.active, page, visit, activePane, ids: [...selection],
+          start: field.valueAsNumber };
+      };
       // The first edit has no history until blur. Keep Undo clickable
       // while that move is pending so the click can queue behind it.
-      field.oninput = () => {
-        const row = this.selected();
-        const value = coordinate(row, axis, field.valueAsNumber);
-        this.draft = { field, id: row?.id };
-        this.publishHistory(row && Number.isFinite(value) && value !== (index ? row.y : row.x));
+      field.oninput = () => this.publishHistory(!!this.positionEdit(field));
+      field.onkeydown = event => {
+        if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") this.draft = null;
+        field.blur();
       };
-      field.onchange = () => {
+      field.onblur = () => {
+        const position = this.positionEdit(field);
         this.draft = null;
-        const row = this.selected();
-        const value = coordinate(row, axis, field.valueAsNumber);
-        if (!row || !Number.isFinite(value)) return this.inspect();
+        if (!position || field.disabled) return this.inspect();
         if (this.editing) {
-          this.pendingEdits.push({ id: row.id, axis, value });
-          return;
+          this.pendingEdits.push({ position });
+          return this.inspect();
         }
         if (this.busy) return this.inspect();
-        this.apply({ kind: "move", id: row.id, x: row.x, y: row.y, [axis]: value });
+        this.apply(position.intent);
       };
     });
     this.find(".copies").onchange = () =>
@@ -5421,6 +5427,7 @@ class Workspace {
     const changed = this.active !== id;
     if (changed) {
       this.clearNudge();
+      this.draft = null;
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
@@ -5717,7 +5724,7 @@ class Workspace {
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
         const edit = this.pendingEdits.shift();
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, gridTrackCount, alignment, variableValue, detachAlias, nudge } = edit;
+        const { id, history, fromPalette, move, position, selection, guide, tick, format, layout, gridTrackCount, alignment, variableValue, detachAlias, nudge } = edit;
         if (nudge) {
           await this.applyNudge(edit);
           continue;
@@ -5767,11 +5774,10 @@ class Workspace {
           }
           continue;
         }
-        const row = this.selected();
-        if (move) {
+        if (position) {
+          if (this.currentPosition(position.draft)) await this.applyOnce(position.intent);
+        } else if (move) {
           if (this.state.selection.includes(id)) await this.applyOnce(move);
-        } else if (row?.id === id && row[axis] !== value) {
-          await this.applyOnce({ kind: "move", id, x: row.x, y: row.y, [axis]: value });
         }
       }
     // Nobody asked for the redraw after fonts arrive. Keep commands given meanwhile.
@@ -6044,6 +6050,7 @@ class Workspace {
       this.hoverPoint = null;
     this.panes.forEach(releaseTiles);
     this.state = state;
+    if (this.draft && !this.currentPosition(this.draft)) this.draft = null;
     if (this.motionScrub && !this.currentMotion(this.motionScrub)) this.endMotionScrub(false);
     if (this.presentation && !this.currentPresentation(this.presentation)) this.endPresentation(false);
     this.syncMotionControl();
@@ -6158,6 +6165,19 @@ class Workspace {
     const id = this.state.selection[0];
     const rows = this.state.rows;
     return findLayer(rows, id);
+  }
+  currentPosition(draft) {
+    const state = this.state;
+    return draft && state && draft.tab === this.active && draft.page === state.page &&
+      draft.visit === state.visit && draft.activePane === state.activePane &&
+      draft.ids.length === state.selection.length && draft.ids.every((id, i) => id === state.selection[i]);
+  }
+  positionEdit(field) {
+    const draft = this.draft;
+    if (!field || draft?.field !== field || !this.currentPosition(draft)) return;
+    const value = field.valueAsNumber;
+    if (!Number.isFinite(value) || value === draft.start) return;
+    return { draft, intent: { kind: "positionSelection", ids: draft.ids, axis: draft.axis, value } };
   }
   publishHistory(draft = false) {
     if (!this.state || this.closed) return;
@@ -7065,7 +7085,8 @@ class Workspace {
       this.instanceSwap.replaceChildren(...options);
     }
     this.inspectLibrary();
-    this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined) ||
+    this.publishHistory(!!this.positionEdit(this.draft?.field) ||
+      this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined) ||
       this.gridTrackValue(row) !== undefined);
     this.updateSelectionName(row);
     this.layoutMode.parentElement.hidden = row?.layoutMode == null;
@@ -7101,13 +7122,19 @@ class Workspace {
       }
     }
     this.labelLayout(row);
+    const positioned = this.state?.selection.map(id => findLayer(this.state.rows, id)).filter(Boolean) ?? [];
     this.fields.forEach((field, index) => {
-      field.disabled = (this.busy && !this.editing) || !row || row.nested || (row.frame && !row.movableFrame);
-      if (!field.disabled && this.draft?.field === field && this.draft.id === row.id) return;
+      field.disabled = (this.busy && !this.editing) || !positioned.some(row => row.positionable);
+      if (!field.disabled && this.draft?.field === field && this.currentPosition(this.draft)) return;
       const axis = index ? "y" : "x";
-      const pending = this.pendingEdits.findLast(move => move.axis === axis && move.id === row?.id);
-      field.value = pending ? pending.value - (row?.panel?.["d" + axis] ?? 0)
-        : row?.panel?.[axis] ?? row?.[axis] ?? "";
+      const pending = this.pendingEdits.findLast(({ position }) =>
+        position?.intent.axis === axis && this.currentPosition(position.draft));
+      const values = positioned.map(row => row.positionable && pending
+        ? pending.intent.value : row.panel?.[axis] ?? row[axis]);
+      const mixed = values.some(value => value !== values[0]);
+      field.toggleAttribute("data-mixed", mixed);
+      field.placeholder = mixed ? spacingLabels[this.language][3] : "";
+      field.value = mixed ? "" : values[0] ?? "";
     });
   }
 
@@ -9085,11 +9112,9 @@ class Workspace {
       if (!hit && canMarquee && (!this.busy || canQueueFocus())) {
         // Preserve the focused view until release, as for a pan preview.
         e.preventDefault();
-        const draft = this.draft;
-        const value = coordinate(this.selected(), draft?.field === this.fields[0] ? "x" : "y", draft?.field.valueAsNumber);
+        const position = this.positionEdit(this.draft?.field)?.intent;
         this.activeCanvas().focus();
-        const edit = this.editing && Number.isFinite(value)
-          ? { id: draft.id, axis: draft.field === this.fields[0] ? "x" : "y", value } : null;
+        const edit = this.editing ? position : null;
         c.setPointerCapture(e.pointerId);
         const { left, top, scale } = pane;
         this.drag = { canvas: c, pointer: e.pointerId,
@@ -9135,12 +9160,13 @@ class Workspace {
       if (this.busy) return;
       // Focusing the canvas can submit an inspector coordinate. Start
       // the drag from that coordinate even if the worker has yet to reply.
-      const field = this.draft?.field;
-      const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
+      const position = this.positionEdit(this.draft?.field)?.intent;
+      const value = position?.ids.length === 1 && position.ids[0] === hit?.id
+        ? coordinate(hit, position.axis, position.value) : NaN;
       const focused = this.host.shadowRoot.activeElement;
       const commitsOnBlur = focused === this.linkInput || this.variableValueGroup.contains(focused) ||
         (this.gridTrackDraft && focused === this.gridTrackDraft.input) ||
-        this.layoutFields.some(entry => entry.input === focused);
+        this.layoutFields.some(entry => entry.input === focused) || position?.ids.length > 1;
       c.focus();
       if (commitsOnBlur && this.editing) {
         // Preserve the click that ended the edit.
@@ -9151,7 +9177,7 @@ class Workspace {
         return;
       }
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
-      const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
+      const origin = this.busy ? { ...hit, [position.axis]: value } : hit;
       if (!this.busy && e.pointerType === "mouse" && !e.altKey && !e.ctrlKey && !e.metaKey &&
           hit?.childOrderIndex !== undefined && pressIds.length === 1) {
         const rows = (this.state.panePages?.[index] ?? this.state).rows;
@@ -9347,8 +9373,9 @@ class Workspace {
         this.drag.boxIds = (this.drag.scope ?? page.rows).filter(item => {
           if (item.hidden || item.locked) return false;
           const box = item.bounds ?? item;
-          const row = edit?.id === item.id
-            ? { ...box, [edit.axis]: box[edit.axis] + (edit.value - item[edit.axis]) } : box;
+          const row = edit?.ids.includes(item.id) && item.positionable
+            ? { ...box, [edit.axis]: box[edit.axis] +
+                (coordinate(item, edit.axis, edit.value, edit.ids.length === 1) - item[edit.axis]) } : box;
           if (!this.drag.scope && item.frame && !item.emptyFrame)
             return row.x >= x && row.y >= y && row.x + row.width <= x + width && row.y + row.height <= y + height;
           return row.x < x + width && row.x + row.width > x && row.y < y + height && row.y + row.height > y;
