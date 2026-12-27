@@ -3,6 +3,7 @@ import { fontVerticalMetricsSync, shapedAdvancesSync } from "../node_modules/@op
 import { alignedInk, measureInk } from "./text-ink.mjs";
 import { pathTextEditChanges } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { renderShaderEffectInput } from "../node_modules/@open-pencil/core/dist/editor/shaders/input.js";
+import { variantPropertyValues } from "../node_modules/@open-pencil/core/dist/editor/components/variants/saved.js";
 import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/layout/text/auto-resize.js";
 import { withTextBaselineMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
@@ -20,6 +21,8 @@ import { detectTextDirection, resolveNodeLayoutDirection } from "@open-pencil/sc
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
+import { instanceMainComponent } from "@open-pencil/scene-graph/instances";
+import { slotPropertyId } from "@open-pencil/scene-graph/slots";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { connectorSublayers } from "@open-pencil/scene-graph/connectors";
@@ -28,6 +31,7 @@ import { OPEN_PENCIL_PLUGIN_DATA, readPluginData, withAllPluginData } from "@ope
 import { readShaderPaints, shaderEffectChain, shaderEffectImages, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { layerImageHashes } from "@open-pencil/scene-graph/transfer";
 import { animatesUnder, motionTimeline } from "@open-pencil/scene-graph/motion";
+import { timedBuild } from "@open-pencil/scene-graph/slides";
 import demo from "./demo.fig";
 import { indexedPathGlyphs, openArchive, writeExportSettingsFig } from "./archive.mjs";
 import { createDocumentGraph, getNodeEditCapability, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
@@ -52,7 +56,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { boardEdits, boardProfile } from "./boards.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
-  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, unchangedComponent,
+  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, switchedVariant, unchangedComponent,
 } from "./components.mjs";
 import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -60,7 +64,7 @@ import { keepFonts } from "./kept-fonts.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLayer } from "./session.mjs";
+import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLayer, selectionTranslation } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
@@ -271,7 +275,7 @@ function fitsRaster(width, height) {
 }
 
 function container(node) {
-  return ["FRAME", "SECTION", "COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(node?.type);
+  return ["FRAME", "SECTION", "COMPONENT", "COMPONENT_SET", "INSTANCE", "SLIDE"].includes(node?.type);
 }
 
 // A transformed section can expose ordinary frames and rectangle leaves.
@@ -325,7 +329,7 @@ function pageLeaf(node) {
 
 // Empty frames and placed icons move as one layer on any page.
 function wholePageFrame(node, scene = graph) {
-  return node && container(node) && !node.isMask && !node.internalOnly &&
+  return node && node.type !== "SLIDE" && container(node) && !node.isMask && !node.internalOnly &&
     !node.rotation && !node.skew && !node.flipX && !node.flipY && node.visible &&
     node.layoutMode === "NONE" && scene.getNode(node.parentId)?.type === "CANVAS" &&
     (node.childIds.length === 0 ||
@@ -334,6 +338,10 @@ function wholePageFrame(node, scene = graph) {
 
 function movableLayer(node, scene = graph) {
   return pageLeaf(node) || movableFrame(node, scene);
+}
+
+function positionableLayer(node, page) {
+  return node?.parentId === page && !node.internalOnly && !node.isMask && movableLayer(node);
 }
 
 function canNudge(node, page) {
@@ -388,14 +396,38 @@ function supported(page, scene = graph) {
 function projectComponentProperties(node) {
   const instance = node.type === "INSTANCE";
   const definitions = instance ? componentPropertyDefinitions(graph, node) : node.componentPropertyDefinitions;
+  const main = instance ? instanceMainComponent(graph, node) : undefined;
+  const frames = new Map();
+  function findSlotFrames(parent) {
+    for (const child of graph.getChildren(parent.id)) {
+      const propertyId = slotPropertyId(child);
+      if (propertyId) {
+        if (!frames.has(propertyId)) frames.set(propertyId, []);
+        frames.get(propertyId).push(child.id);
+      }
+      if (child.type !== "INSTANCE") findSlotFrames(child);
+    }
+  }
+  if (definitions.some(def => def.type === "SLOT")) findSlotFrames(node);
   const supportedDefinitions = definitions.filter(def =>
-    def.type === "BOOLEAN" || def.type === "TEXT" || def.type === "INSTANCE_SWAP")
-    .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
+    def.type === "BOOLEAN" || def.type === "TEXT" || def.type === "INSTANCE_SWAP" || def.type === "VARIANT" || def.type === "SLOT")
+    .map(({ id, name, type, defaultValue, description, preferredValues, slotSettings }) => ({ id, name, type, defaultValue,
+      // A FIG can keep a property's values only on the variants.
+      ...(type === "VARIANT" && { variantOptions: variantPropertyValues(graph, instance ? main?.parentId : node.id, id) }),
+      ...(type === "SLOT" && { description, preferredValues: preferredValues ?? [], slotSettings, frameIds: frames.get(id) ?? [] }) }));
   const properties = { componentPropertyDefinitions: supportedDefinitions };
   if (instance) {
-    properties.componentPropertyAssignments = Object.fromEntries(supportedDefinitions
-      .filter(({ id }) => Object.hasOwn(node.componentPropertyAssignments, id))
-      .map(({ id }) => [id, node.componentPropertyAssignments[id]]));
+    // A variant instance shows its component's values, not an assignment.
+    const values = main?.componentPropertyValues;
+    properties.componentPropertyAssignments = Object.fromEntries(supportedDefinitions.flatMap(({ id, name, type }) => {
+      const source = type === "VARIANT" ? values : node.componentPropertyAssignments;
+      const key = type === "VARIANT" ? name : id;
+      return source && Object.hasOwn(source, key) ? [[id, source[key]]] : [];
+    }));
+  } else if (node.type === "COMPONENT_SET") {
+    // Variants are not selectable layers, so their values are edited from the set.
+    properties.componentVariants = graph.getChildren(node.id).filter(child => child.type === "COMPONENT")
+      .map(({ id, componentPropertyValues }) => ({ id, componentPropertyValues }));
   }
   return properties;
 }
@@ -427,7 +459,7 @@ async function open({ name, data, recovered, documentKind = "design" }) {
   documentName = name.replace(/\.(fig|jam)$/i, "");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, components, component sets, instances and supported section pages");
+    throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, slides, components, component sets, instances and supported section pages");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
@@ -480,7 +512,7 @@ async function open({ name, data, recovered, documentKind = "design" }) {
   graph.emitter.on("node:reordered", (id, parent, index, previous) => changeParent(id, previous, parent));
   await fonts();
   session = bindDocument(crypto.randomUUID(), graph, insertShape, recovered || archive?.repaired,
-    ({ shape = "RECTANGLE", width, height }) => shape !== "RECTANGLE" || fitsRaster(width, height));
+    ({ shape = "RECTANGLE", width, height }) => shape !== "RECTANGLE" || fitsRaster(width, height), positionableLayer);
   view = session.attach("canvas");
 }
 
@@ -621,6 +653,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       row.p3Blend = n.blendMode;
     const { x, y } = panelPosition(n, graph);
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };
+    if (!n.locked && !row.nested && positionableLayer(n, graph.pageOf(n.id)) &&
+        getNodeEditCapability(graph, n.id).editable) row.positionable = true;
     // A leading frame owns guide navigation. On section pages expose
     // each simple section for read-only navigation.
     if (sectionDepth && !n.visible) row.hidden = true;
@@ -973,8 +1007,15 @@ async function projection(index = chapter, prepared) {
     state.toolProfile = boardProfile(state.documentKind);
     state.motionTarget = motionTarget(state);
     const presentation = view.presentationSlides();
-    if (!presentation.reason) state.presentationSlides = { ...presentation, slides: presentation.slides.map(slide =>
-      animatesUnder(graph, slide.id) ? slide : { ...slide, duration: 0 }) };
+    if (!presentation.reason) state.presentationSlides = { ...presentation, slides: presentation.slides.map(slide => {
+      const steps = timedBuild(graph, slide.id);
+      const durations = steps.map(({ seconds, layers }) =>
+        layers.at(-1)?.seconds === 0 && Number.isFinite(seconds)
+          ? Math.max(seconds + Number.EPSILON * seconds, Number.MIN_VALUE) : seconds);
+      if (steps[0]?.onClick) durations.unshift(0);
+      return { ...slide, duration: animatesUnder(graph, slide.id) ? slide.duration : 0,
+        ...(durations.length && { buildDurations: durations }) };
+    }) };
     const selected = state.selection.map(id => graph.getNode(id));
     const editable = selected.length && selected.every(node => node?.parentId === state.page &&
       !node.locked && !node.internalOnly && getNodeEditCapability(graph, node.id).editable);
@@ -2219,7 +2260,7 @@ async function transfer(message, state, native, rasterizer) {
   }
 }
 
-async function applyVariables(request) {
+async function applyVariableOrStyleEdit(request) {
   return withHeadlessExport(async renderer => {
     const textIds = [...graph.getAllNodes()].filter(node => node.type === "TEXT").map(node => node.id);
     const options = { treatUnknownCoverageAsMissing: true };
@@ -2233,8 +2274,8 @@ async function applyVariables(request) {
     };
     const result = withTextMeasurer(measure, () => view.apply(request));
     if (!result.reason && pending.size) {
-      // The edit itself can introduce a new face or script, like a text style
-      // or a string token. Retry only the text measured before its fonts were ready.
+      // Edits can introduce faces or scripts or load unopened pages. Retry only
+      // the text measured before its fonts were ready.
       await prepareGraphFonts(graph, [...pending], options);
       renderer.syncFontGeneration();
       withTextMeasurer((node, width) => renderer.measureTextNode(node, width), () =>
@@ -2260,7 +2301,10 @@ async function applyComponent(request, current, intent) {
   const targets = intent.ids ?? (intent.id ? [intent.id] : selection);
   // A property can change one nested instance, but its raster contains the whole page child.
   const owner = intent.kind === "instancePropertySet" && graph.closest(intent.id, node => node.parentId === page);
-  const componentId = definition?.id ?? intent.componentId;
+  // Variant switches and values validate against the whole set.
+  const variant = inserting ? undefined : switchedVariant(graph, intent);
+  const set = intent.kind === "variantValueSet" ? graph.getNode(intent.id).parentId : variant?.parentId;
+  const componentId = definition?.id ?? set ?? intent.componentId;
   const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : [])];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   const trial = bindDocument(crypto.randomUUID(), preview);
@@ -2271,7 +2315,7 @@ async function applyComponent(request, current, intent) {
     const result = draft.apply(draft.request(intent));
     if (result.reason) return result;
     if (!supported(preview.getNode(page), preview)) throw new UnsupportedPage();
-    const node = preview.closest(result.created ?? intent.id,
+    const node = preview.closest(result.created ?? intent.id ?? targets[0],
       layer => layer.parentId === page);
     if (node) {
       if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))
@@ -2364,7 +2408,13 @@ async function renderMotionSample(state, viewport, takeSample, slideId) {
     const bounds = slideId ? getAxisAlignedWorldBounds(scene.getNode(slideId), scene) : null;
     const data = renderToBytes(ck, renderer, {
       graph: scene, pageId: state.page, width, height,
-      overlays: { motion: new Map(sample.layers.map(({ id, ...layer }) => [id, layer])) },
+      overlays: {
+        motion: new Map(sample.layers.map(({ id, ...layer }) => [id, layer])),
+        ...(sample.build && {
+          layerMotion: new Map(sample.build.layers.map(({ id, ...layer }) => [id, layer])),
+          playing: true,
+        }),
+      },
       setup(canvas) {
         if (bounds) {
           const place = placeSlide(bounds.width, bounds.height, width, height);
@@ -2394,7 +2444,7 @@ async function scrubMotion(state, { frameId, time, viewport, activePane }) {
   return { frameId, time: sample.time, revision: sample.revision, visit: state.visit, data };
 }
 
-async function samplePresentation(state, { slideIndex, time, viewport, activePane }) {
+async function samplePresentation(state, { slideIndex, time, buildClock, viewport, activePane }) {
   if (activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
       !Number.isInteger(slideIndex) || !Number.isFinite(time)) throw Error("Invalid presentation target");
   const { slides, reason } = view.presentationSlides();
@@ -2402,9 +2452,10 @@ async function samplePresentation(state, { slideIndex, time, viewport, activePan
   const slide = slides[Math.min(Math.max(slideIndex, 0), slides.length - 1)];
   if (!slide) throw Error("no-slides");
   const { sample, data } = await renderMotionSample(state, viewport,
-    () => view.samplePresentation(slideIndex, time), slide.id);
+    () => view.samplePresentation(slideIndex, time, buildClock), slide.id);
   return { slideIndex: sample.slideIndex, slideNumber: sample.slideNumber, slideCount: sample.slideCount,
-    slideId: sample.frameId, time: sample.time, revision: sample.revision, visit: state.visit, data };
+    slideId: sample.frameId, time: sample.time, revision: sample.revision, visit: state.visit, data,
+    ...(sample.build && { buildClock: { clicks: sample.build.clicks, time: sample.build.time } }) };
 }
 
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
@@ -2470,7 +2521,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     browsedVariableId = message.id;
     return projection();
   }
-  if (message.op === "export") return view.exportCurrent(message.target);
+  if (message.op === "export") return view.exportCurrent(message.target, message.format);
   if (message.op === "transfer") return transfer(message, current, nativeTransfer, rasterizer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
     const { x, y, scale, page } = message;
@@ -2652,7 +2703,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
       !boardEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
       !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
-      !["formatText", "editText", "replaceText", "create", "duplicate", "move", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
@@ -2664,20 +2715,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     intent = { ...intent, revision: discoveredLibraries.get(`${intent.libraryId}\0${intent.revisionId}`) ?? null };
   }
   if (intent.kind === "translateSelection") {
-    const { ids, dx, dy, gesture } = intent;
-    const nudge = Object.hasOwn(intent, "gesture");
-    if (nudge && (typeof gesture !== "string" || !gesture.length)) throw Error("Invalid selection move");
-    const movable = current.selection.filter(id => nudge
-      ? canNudge(graph.getNode(id), current.page) : !graph.getNode(id)?.locked);
-    if (!Array.isArray(ids) || !ids.length || ids.length !== movable.length ||
-        !ids.every((id, i) => id === movable[i]) || !Number.isFinite(dx) || !Number.isFinite(dy))
-      throw Error("Invalid selection move");
-    const items = ids.map(id => {
-      const node = graph.getNode(id);
-      if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
-      return { kind: "move", id, x: node.x + dx, y: node.y + dy };
-    });
-    intent = { kind: "batch", items, ...(nudge && { gesture }) };
+    intent = selectionTranslation(graph, current, intent, canNudge, movableLayer);
   }
   const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
   const layoutRoot = !layoutTarget ? null : intent.kind === "layout" && intent.field === "childOrder"
@@ -2795,7 +2833,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
           : applyVector()
         : componentEdits.has(intent.kind) || intent.kind === "libraryInsert" ? await applyComponent(request, current, intent)
           : asyncSpecEdits.has(intent.kind) ? await view.applySpec(request)
-            : laysVariables ? await applyVariables(request) : view.apply(request);
+            : laysVariables ? await applyVariableOrStyleEdit(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);
   } finally {
     if (release) release();

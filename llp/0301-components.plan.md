@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-exposure.mjs`, `tools/session/component-library.mjs`, `tools/session/component-text.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
+**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-exposure.mjs`, `tools/session/component-library.mjs`, `tools/session/component-slot.mjs`, `tools/session/component-text.mjs`, `tools/session/component-variant.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
 **Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/fixtures/slots.fig`
 **Related:** LLP 0300, LLP 0209
 
@@ -51,4 +51,8 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 12 evidence](../evidence/0301.md#step-12-synchronize-direct-bound-text-edits) shows that editing bound text in a main component updates the default, linked layers and inheriting instances without changing explicit assignments. Editing an instance updates only its assignment and linked layers. The session and Chromium FIG worker verify history, reopen and refusals; the worker also checks draft isolation and raster changes.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next: author variant axes and values on an existing component set and verify that selecting a variant preserves compatible overrides through undo, redo and FIG reopen. Slot authoring remains open. Use the pinned Exact SDK to verify the Step 7 publishing, browsing and insertion workflow and the Step 12 direct text edit in the workspace. The Step 8–11 property controls are not wired into the workspace, and native workspace parity remains unverified.
+[Step 13 evidence](../evidence/0301.md#step-13-author-variant-axes-and-values) shows that the session and FIG worker add, rename and remove variant axes and values on a component set and switch an instance's variant through its `VARIANT` property. A compatible text override survives switching, undo, redo and FIG reopen. Core parity, replay and refusal checks pass, with a Chromium worker raster.
+
+[Step 14 evidence](../evidence/0301.md#step-14-author-component-slots) shows that the session and FIG worker convert frames into slots, wrap sibling layers, update slot definitions and remove them. Removal clears assignments even on unopened pages; undo restores owned and explicitly empty content. Core parity, replay, refusals, FIG reopen and Chromium worker raster checks pass.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: verify the Step 7 publishing, browsing and insertion workflow and the Step 12 direct text edit in the workspace with the pinned Exact SDK. The Step 8–11 property controls, Step 13 variant controls and Step 14 slot controls are not wired into the workspace, and native workspace parity remains unverified.

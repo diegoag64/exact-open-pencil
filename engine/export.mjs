@@ -52,7 +52,7 @@ function isRunnable(format, scope, nodes) {
   if (specFormats.has(format))
     return (scope === "selection" || scope === "node") && nodes.length === 1 &&
       !!nodes[0] && adapters.get(format).exportsNode(nodes[0]);
-  return format === "svg" || fixedDrawingFormats.has(format) || adapters.get(format)?.category === "raster";
+  return format === "svg" || format === "drawio" || fixedDrawingFormats.has(format) || adapters.get(format)?.category === "raster";
 }
 
 function exportAdapter(format) {
@@ -234,6 +234,23 @@ export function exportPDF(graph, target, setting = {}) {
   return writeDrawing(copyDrawingGraph(graph, target, pageId), target, { ...setting, format: "pdf" });
 }
 
+export async function exportFIG(graph, target) {
+  resolveExportTarget(graph, target);
+  const result = await adapters.get("fig").exportContent({ graph, target });
+  const file = {
+    ...result,
+    fileName: fileName(exportBaseName(graph, target), { tail: "." + result.extension, fallback: "Export" }),
+    warnings: result.warnings ?? [],
+  };
+  return { ...file, warningSummary: summarizeExportWarnings([file]) };
+}
+
+export async function exportDrawio(graph, target) {
+  resolveExportTarget(graph, target);
+  const file = await writeDrawing(graph, target, { format: "drawio" });
+  return { ...file, warningSummary: summarizeExportWarnings([file]) };
+}
+
 export async function exportSVG(graph, target, setting = {}) {
   const { format, colorSpace, useAbsoluteBounds, svgIdAttribute } = normalizeExportSetting({ format: "svg", ...setting });
   if (format !== "svg") throw new Error(`Expected SVG export settings, got: ${format}`);
@@ -378,6 +395,7 @@ export async function exportAssets(graph, target, settings) {
   for (const each of targets) {
     for (const setting of settings) {
       if (setting.format === "svg") files.push(await exportSVG(graph, each, setting));
+      else if (setting.format === "drawio") files.push(await writeDrawing(graph, each, setting));
       else if (fixedDrawingFormats.has(setting.format)) files.push(await writeDrawing(drawingGraph, each, setting));
       else if (specFormats.has(setting.format))
         files.push(await writeDrawing(setting.format === "spec" ? bundleGraph : graph, each, setting));

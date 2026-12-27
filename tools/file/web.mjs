@@ -7236,7 +7236,7 @@ async function queuedSection(browser, engine, mode = "touch") {
     await tab.evaluate(() => {
       const post = Worker.prototype.postMessage;
       Worker.prototype.postMessage = function (message, ...args) {
-        if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+        if (message.intent?.kind !== "positionSelection") return post.call(this, message, ...args);
         Worker.prototype.postMessage = post;
         window.finishEdit = () => post.call(this, message, ...args);
       };
@@ -12983,7 +12983,7 @@ async function draftBox(browser, engine) {
       await tab.evaluate(() => {
         const post = Worker.prototype.postMessage;
         Worker.prototype.postMessage = function (message, ...args) {
-          if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+          if (message.intent?.kind !== "positionSelection") return post.call(this, message, ...args);
           Worker.prototype.postMessage = post;
           window.finishEdit = () => post.call(this, message, ...args);
         };
@@ -13485,7 +13485,7 @@ async function firstMove(browser, engine) {
     await tab.evaluate(() => {
       const post = Worker.prototype.postMessage;
       Worker.prototype.postMessage = function (message, ...args) {
-        if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+        if (message.intent?.kind !== "positionSelection") return post.call(this, message, ...args);
         Worker.prototype.postMessage = post;
         window.sendDraft = () => post.call(this, message, ...args);
       };
@@ -16250,7 +16250,7 @@ async function canvasCheckBoxes(browser, engine) {
     await tab.evaluate(() => {
       const post = Worker.prototype.postMessage;
       Worker.prototype.postMessage = function(message, ...args) {
-        if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+        if (message.intent?.kind !== "positionSelection") return post.call(this, message, ...args);
         Worker.prototype.postMessage = post;
         window.resumeCoordinate = () => post.call(this, message, ...args);
       };
@@ -30487,6 +30487,311 @@ async function repeatedNudge(browser, engine) {
   }
 }
 
+async function mixedPosition(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.positionRows = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    const action = id => tab.getByTestId(id).click();
+    await action("welcome-skip");
+    const open = tab.waitForEvent("filechooser");
+    await action("home-open");
+    await (await open).setFiles(capture + "/position.fig");
+    const board = tab.locator("[data-revision][aria-busy]");
+    const idle = revision => board.and(tab.locator(`[data-revision="${revision}"][aria-busy="false"]`));
+    const rows = () => tab.evaluate(() => window.positionRows);
+    const canvas = tab.getByLabel("Drawing");
+    const [x, y] = [tab.locator(".coordinates input").nth(0), tab.locator(".coordinates input").nth(1)];
+    await idle(0).waitFor();
+    const initial = await rows(), locked = initial.find(row => row.name === "Locked");
+    const ids = initial.map(row => row.id);
+    const all = ids.join(",");
+    const order = await board.getAttribute("data-children");
+    const select = selection => idle(0).and(tab.locator(`[data-selection="${selection}"]`)).waitFor();
+    const original = [["Blue", 120, 150.00390625], ["Green", 260, 150], ["Locked", 430, 150]];
+    const aligned = [["Blue", 120, 150], ...original.slice(1)];
+    const moved = (x, y) => [["Blue", x, y], ["Green", x, y], original[2]];
+    const check = async (revision, expected, selection = all) => {
+      await idle(revision).and(tab.locator(`[data-selection="${selection}"]`)).waitFor();
+      assert.deepEqual((await rows()).map(row => [row.name, row.x, row.y]), expected,
+        engine + " absolute position and row order");
+      assert.equal(await board.getAttribute("data-children"), order, engine + " tree order");
+      assert.equal(await board.getAttribute("data-selection"), selection, engine + " selection");
+    };
+    await tab.locator(`[data-layer="${locked.id}"]`).click();
+    await select(locked.id);
+    assert.equal(await x.isDisabled(), true, engine + " locked position disabled");
+    await check(0, original, locked.id);
+    assert.equal(await board.getAttribute("data-undo"), "");
+
+    await canvas.focus();
+    await tab.keyboard.press("ControlOrMeta+a");
+    await select(all);
+    assert.equal(await x.getAttribute("placeholder"), "Mixed", engine + " mixed X placeholder");
+    assert.notEqual(await x.getAttribute("data-mixed"), null);
+    assert.equal(await x.inputValue(), "");
+    assert.equal(await y.getAttribute("data-mixed"), null);
+    assert.equal(await y.inputValue(), "150");
+    await x.fill("33");
+    await x.press("Escape");
+    await check(0, original);
+    assert.equal(await x.inputValue(), "");
+    await y.fill("");
+    await canvas.focus();
+    await check(0, original);
+    assert.equal(await y.inputValue(), "150");
+    assert.equal(await board.getAttribute("data-undo"), "");
+
+    await y.focus();
+    await canvas.focus();
+    await check(0, original);
+    await y.fill("");
+    await y.pressSequentially("150");
+    await y.press("Enter");
+    await check(1, aligned);
+
+    await x.fill("0");
+    await x.press("Enter");
+    await check(2, moved(process.env.PENCIL_MIXED_POSITION_NEGATIVE === "1" ? 1 : 0, 150));
+    await action("undo");
+    await check(3, aligned);
+    await action("undo");
+    await check(4, original);
+    assert.equal(await board.getAttribute("data-undo"), "");
+    await action("redo");
+    await check(5, aligned);
+    await action("redo");
+    await check(6, moved(0, 150));
+    await y.fill("204.25");
+    await canvas.focus();
+    await check(7, moved(0, 204.25));
+    await action("undo");
+    await check(8, moved(0, 150));
+    await action("redo");
+    await check(9, moved(0, 204.25));
+
+    const png = capture + "/" + engine + "-mixed-position.png";
+    await tab.screenshot({ path: png });
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.intent?.kind !== "positionSelection") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseMixedPosition = () => post.call(this, message, ...args);
+      };
+    });
+    const point = async (x, y) => {
+      const bounds = await canvas.boundingBox();
+      const [left, top] = await canvas.evaluate((c, [x, y]) => {
+        const p = c.getContext("2d").getTransform().transformPoint({ x, y });
+        return [p.x / devicePixelRatio, p.y / devicePixelRatio];
+      }, [x, y]);
+      await tab.mouse.move(bounds.x + left, bounds.y + top);
+    };
+    await y.fill("310");
+    await point(30, 227);
+    await tab.mouse.down();
+    await tab.waitForFunction(() => !!window.releaseMixedPosition);
+    await point(62, 227);
+    await tab.mouse.up();
+    await tab.evaluate(() => window.releaseMixedPosition());
+    await idle(11).waitFor();
+    const translatedX = (await rows()).find(row => row.name === "Blue").x;
+    assert.ok(Math.abs(translatedX - 32) <= 2, engine + " dragging after blur translates the selected group");
+    await check(11, moved(translatedX, 310));
+    await action("undo");
+    await check(12, moved(0, 310));
+    await action("undo");
+    await check(13, moved(0, 204.25));
+
+    await y.fill("310");
+    await point(30, 277);
+    await tab.mouse.down();
+    await check(14, moved(0, 310));
+    await point(62, 286);
+    await tab.mouse.up();
+    await idle(15).waitFor();
+    const snapped = (await rows()).find(row => row.name === "Blue");
+    assert.equal(snapped.y, 320, engine + " group snaps to the guide after the position reply");
+    await check(15, moved(snapped.x, 320));
+    await action("undo");
+    await check(16, moved(0, 310));
+    await action("undo");
+    await check(17, moved(0, 204.25));
+    await action("save");
+    await idle(17).and(tab.locator('[data-saved="17"]')).waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-mixed-position.fig";
+    await (await download).saveAs(copy);
+    await tab.locator("#open-fig-file").setInputFiles(copy);
+    await check(0, moved(0, 204.25), "");
+    assert.equal(await board.getAttribute("data-undo"), "");
+    if (engine === "chromium" && process.env.PENCIL_MIXED_POSITION_PNG)
+      await writeFile(process.env.PENCIL_MIXED_POSITION_PNG, await readFile(png));
+    console.log("Passed mixed X/common Y, Enter and blur, Escape and invalid input, locked refusal, selection and order, undo/redo and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
+async function equivalentPlacement(browser, engine) {
+  const negative = process.env.PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE === "1";
+  const route = async method => {
+    const profile = await browser.browserType().launchPersistentContext("", {
+      locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+    });
+    try {
+      await profile.addInitScript(() => {
+        window.Worker = class extends Worker {
+          constructor(...args) {
+            super(...args);
+            this.addEventListener("message", ({ data }) => {
+              if (data.result?.rows) window.placementRows = data.result.rows;
+            });
+          }
+        };
+      });
+      await profile.route("**/*", localOnly);
+      const tab = profile.pages()[0] ?? await profile.newPage();
+      tab.setDefaultTimeout(8000);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      const action = id => tab.getByTestId(id).click();
+      await action("welcome-skip");
+      const open = tab.waitForEvent("filechooser");
+      await action("home-open");
+      await (await open).setFiles(capture + "/placement.fig");
+      const board = tab.locator("[data-revision][aria-busy]");
+      const selection = (...ids) => ids.join(",");
+      const idle = (revision, selected) => board.and(tab.locator(
+        `[data-revision="${revision}"][aria-busy="false"][data-selection="${selected}"]`)).waitFor();
+      const rows = () => tab.evaluate(() => window.placementRows);
+      const canvas = tab.getByLabel("Drawing");
+      const field = tab.locator(".coordinates input").nth(1);
+      const layer = id => tab.locator(`button[data-layer="${id}"]`);
+      const buttons = tab.locator("button[data-layer]");
+      const point = (x, y) => canvas.evaluate((c, [x, y]) => {
+        const p = c.getContext("2d").getTransform().transformPoint({ x, y });
+        const rect = c.getBoundingClientRect();
+        return [rect.left + p.x / devicePixelRatio, rect.top + p.y / devicePixelRatio];
+      }, [x, y]);
+      const guide = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { x, y } = ctx.getTransform().transformPoint({ x: 205, y: 170 });
+        const pixels = ctx.getImageData(Math.floor(x), Math.floor(y) - 2, 18, 5).data;
+        for (let i = 0; i < pixels.length; i += 4)
+          if (pixels[i] > 230 && pixels[i + 1] < 30 && pixels[i + 2] > 120 && pixels[i + 2] < 165 &&
+              pixels[i + 3] > 40) return true;
+        return false;
+      });
+      await idle(0, "");
+      const ids = (await rows()).map(row => row.id);
+      const [blue, green, target] = ids, selected = selection(blue, green);
+      const check = async (revision, chosen, y, history) => {
+        await idle(revision, chosen);
+        const boxes = (await rows()).map(({ id, name, x, y, width, height }) => [id, name, x, y, width, height]);
+        const order = await buttons.evaluateAll(nodes => nodes.map(node => [node.dataset.layer, node.dataset.depth]));
+        const pressed = await buttons.evaluateAll(nodes => nodes.filter(node => node.getAttribute("aria-pressed") === "true")
+          .map(node => node.dataset.layer));
+        const steps = await board.evaluate(node => [!!node.dataset.undo, !!node.dataset.redo]);
+        assert.deepEqual(boxes, [[blue, "Blue", 120, y, 66, 67], [green, "Green", 260, y, 114, 73],
+          [target, "Snap Target", 430, 170, 90, 95]], engine + " " + method + " exact bounds and sibling order");
+        assert.deepEqual(order, ids.map(id => [id, "0"]), engine + " Layers order");
+        assert.deepEqual(pressed, ids.filter(id => chosen.split(",").includes(id)), engine + " Layers selection");
+        assert.equal(await board.getAttribute("data-children"), ids.join(","));
+        assert.deepEqual(steps, history, engine + " " + method + " history boundary");
+        return { boxes, order, selection: await board.getAttribute("data-selection"), steps };
+      };
+      const empty = [false, false], done = [true, false];
+      await check(0, "", 150, empty);
+      let revision = 1;
+      if (method === "layers") {
+        await layer(blue).click();
+        await check(0, blue, 150, empty);
+        await layer(green).click({ modifiers: ["Meta"] });
+        await check(0, selected, 150, empty);
+        await layer(green).click({ modifiers: ["Meta"] });
+        await check(0, blue, 150, empty);
+        await layer(blue).dispatchEvent("click", { ctrlKey: true });
+        await check(0, "", 150, empty);
+        await layer(blue).click();
+        await check(0, blue, 150, empty);
+        await layer(target).click({ modifiers: ["Shift"] });
+        await check(0, selection(...ids), 150, empty);
+        await layer(green).click({ modifiers: ["Shift"] });
+        await check(0, selected, 150, empty);
+        await tab.mouse.click(...await point(148, 180));
+        await check(0, selected, 150, empty);
+        await tab.keyboard.press("Shift+ArrowDown");
+        await tab.keyboard.press("Shift+ArrowDown");
+        revision = 2;
+      } else {
+        await tab.mouse.click(...await point(148, 180));
+        await idle(0, blue);
+        await tab.keyboard.down("Shift");
+        await tab.mouse.click(...await point(302, 180));
+        await tab.keyboard.up("Shift");
+        await check(0, selected, 150, empty);
+        if (method === "canvas") {
+          assert.equal(await guide(), false, engine + " no snap line before dragging");
+          await tab.mouse.move(...await point(148, 180));
+          await tab.mouse.down();
+          await tab.mouse.move(...await point(148, 198));
+          assert.equal(await guide(), true, engine + " live magenta snap line at Y 170");
+          await check(0, selected, 150, empty);
+          await tab.mouse.up();
+          await idle(1, selected);
+          assert.equal(await guide(), false, engine + " no snap line after release");
+        } else {
+          assert.equal(await field.inputValue(), "150", engine + " shared Properties Y");
+          await field.fill("170");
+          await field.press("Enter");
+        }
+      }
+      const settled = await check(revision, selected, negative ? 171 : 170, done);
+      await action("undo");
+      const undone = await check(revision + 1, selected, 150, [false, true]);
+      await action("redo");
+      const redone = await check(revision + 2, selected, 170, done);
+      assert.deepEqual(redone, settled, engine + " " + method + " redo restores the exact result");
+      if (method === "layers" && engine === "chromium" && process.env.PENCIL_EQUIVALENT_PLACEMENT_PNG)
+        await tab.screenshot({ path: process.env.PENCIL_EQUIVALENT_PLACEMENT_PNG });
+      await action("save");
+      await board.and(tab.locator(`[data-saved="${revision + 2}"]`)).waitFor();
+      const download = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      const copy = `${capture}/${engine}-placement-${method}.fig`;
+      await (await download).saveAs(copy);
+      await tab.locator("#open-fig-file").setInputFiles(copy);
+      const reopened = await check(0, "", 170, empty);
+      return { settled, undone, redone, reopened };
+    } finally {
+      await profile.close();
+    }
+  };
+  const canvas = await route("canvas");
+  assert.deepEqual(await route("layers"), canvas, engine + " Layers placement equals canvas");
+  assert.deepEqual(await route("properties"), canvas, engine + " Properties placement equals canvas");
+  console.log("Passed equivalent canvas, Layers and Properties placement, snap line preview, one-step undo/redo and FIG reopen",
+    engine, browser.version());
+}
+
 async function sectionCollapse(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
@@ -30671,6 +30976,9 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (copyStaleOnly) await paintCopyStale(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
+        else if (authoringOnly && (process.env.PENCIL_EQUIVALENT_PLACEMENT === "1" ||
+            process.env.PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE === "1")) await equivalentPlacement(client, engine);
+        else if (authoringOnly && process.env.PENCIL_MIXED_POSITION === "1") await mixedPosition(client, engine);
         else if (authoringOnly && process.env.PENCIL_SECTION_COLLAPSE === "1") await sectionCollapse(client, engine);
         else if (authoringOnly) {
           const nudgeOnly = process.env.PENCIL_REPEATED_NUDGE === "1";
@@ -30688,8 +30996,11 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
           if (!nudgeOnly && process.env.PENCIL_SHIFT_RESIZE !== "1") await altDuplicate(client, engine);
           if (nudgeOnly || (process.env.PENCIL_SHIFT_RESIZE !== "1" && process.env.PENCIL_ALT_DUPLICATE !== "1"))
             await repeatedNudge(client, engine);
-          if (!nudgeOnly && process.env.PENCIL_SHIFT_RESIZE !== "1" && process.env.PENCIL_ALT_DUPLICATE !== "1")
+          if (!nudgeOnly && process.env.PENCIL_SHIFT_RESIZE !== "1" && process.env.PENCIL_ALT_DUPLICATE !== "1") {
             await sectionCollapse(client, engine);
+            await mixedPosition(client, engine);
+            await equivalentPlacement(client, engine);
+          }
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);

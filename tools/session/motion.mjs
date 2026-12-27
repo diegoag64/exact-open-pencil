@@ -2,7 +2,7 @@ import { figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { createSlidePlayer } from "@open-pencil/core/present";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { defaultLayerAnimation } from "@open-pencil/scene-graph/slides";
+import { defaultLayerAnimation, defaultSlideSettings } from "@open-pencil/scene-graph/slides";
 import { bindDocument } from "../../engine/session.mjs";
 import { addMotionVariants, checkEasings, checkPresets, checkTrims, clocks, motionLayerReader } from "./motion-variants-fixture.mjs";
 
@@ -43,6 +43,9 @@ function presentationDocument(ids) {
   graph.createNode("FRAME", frame.id, { name: "Nested" });
   graph.createNode("RECTANGLE", page.id, { name: "Not a slide" });
   graph.createNode("FRAME", page.id, { name: "Hidden", visible: false });
+  graph.createNode("SLIDE", page.id, {
+    name: "Skipped slide", slide: { ...defaultSlideSettings(), skipped: true },
+  });
   const last = graph.createNode("FRAME", page.id, {
     name: "Last", timeline: { duration: 2, autoplay: false, loop: true, muted: false },
   });
