@@ -199,6 +199,11 @@ async function exchange(message, signal) {
     else if (message.op === "scopedDiscard") return JSON.stringify(await storage.discard());
     else {
       const nativeTransfer = signal && bindPasteboard(message, signal);
+      if (nativeTransfer && message.action === "replaceImage") {
+        const [file] = nativeTransfer.files;
+        message.bytes = file?.bytes;
+        message.mimeType = file?.mimeType;
+      }
       result = await dispatch(message, undefined, undefined, nativeTransfer);
       if (message.op === "open" || message.op === "new")
         storage.opened(message.name, message.recovered ? message.draftId : undefined);
@@ -216,6 +221,7 @@ async function exchange(message, signal) {
   if (snapshot) {
     if (typeof snapshot.dirty === "boolean") await storage.changed(snapshot);
     if (snapshot.pixels instanceof Uint8Array) snapshot.pixels = Array.from(snapshot.pixels);
+    if (snapshot.pngBytes instanceof Uint8Array) snapshot.pngBytes = encode(snapshot.pngBytes);
     traceRows(snapshot.rows);
     for (const page of snapshot.panePages ?? []) if (page.rows !== snapshot.rows) traceRows(page.rows);
     if (snapshot.data) snapshot.data = encode(snapshot.data);

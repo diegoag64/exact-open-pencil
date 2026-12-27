@@ -35,6 +35,7 @@ const workspaceNegativeControl = process.env.EXACT_VECTOR_WORKSPACE_NEGATIVE_CON
 const svgTransferNegativeControl = process.env.EXACT_VECTOR_SVG_TRANSFER_NEGATIVE_CONTROL === "1";
 const nestedFrameBooleanNegativeControl = process.env.EXACT_VECTOR_NESTED_FRAME_BOOLEAN_NEGATIVE_CONTROL === "1";
 const closePathNegativeControl = process.env.EXACT_VECTOR_CLOSE_PATH_NEGATIVE_CONTROL === "1";
+const hostImageNegativeControl = process.env.EXACT_VECTOR_HOST_IMAGE_NEGATIVE_CONTROL === "1";
 const visualFlagIndex = args.indexOf("--visual-out");
 const visualOut = visualFlagIndex >= 0 ? args[visualFlagIndex + 1] : null;
 
@@ -2305,6 +2306,137 @@ await runCase("vectorize_keeps_flipped_and_rotated_placement", async () => {
     assert.equal(diffPixels(source, await renderNodeRgba(graph, board.id)).changed, 0);
     editor.redoAction();
     assert.equal(diffPixels(after, await renderNodeRgba(graph, board.id)).changed, 0);
+  }
+});
+
+await runCase("workspace_vectorizes_image_in_place", async () => {
+  const props = { x: 32, y: 32, rotation: 30, flipX: true };
+  const reference = imageFixture(props);
+  reference.graph.updateNode(reference.board.id, { width: 192, height: 160 });
+  const expectedFrame = await reference.vec.vectorizeImage(reference.image.id, async () => IMAGE_SVG);
+  assert(expectedFrame);
+  const expected = await renderNodeRgba(reference.graph, reference.board.id);
+
+  const { graph, board, image, hash } = imageFixture(props);
+  graph.updateNode(board.id, { width: 192, height: 160 });
+  const locked = graph.createNode("RECTANGLE", board.id, { locked: true, visible: false, fills: image.fills });
+  const original = await renderNodeRgba(graph, board.id);
+  const session = bindDocument("Workspace image vectorization", graph);
+  try {
+    const view = session.attach("canvas");
+    const apply = intent => view.apply(view.request(intent));
+    assert.equal(view.snapshot().canVectorizeImage, false);
+    apply({ kind: "select", ids: [image.id, locked.id] });
+    assert.equal(view.snapshot().canVectorizeImage, false);
+    apply({ kind: "select", ids: [locked.id] });
+    assert.equal(view.snapshot().canVectorizeImage, false);
+    apply({ kind: "select", ids: [image.id] });
+    const before = view.snapshot(), journal = session.log();
+    assert.equal(before.canVectorizeImage, true, "Workspace must offer vectorization for the selected image");
+    assert.equal(view.prepareVectorizeImage(locked.id, { ck, renderer }), null);
+    const prepared = view.prepareVectorizeImage(image.id, { ck, renderer });
+    assert.equal(prepared.id, image.id);
+    assert.equal(prepared.imageHash, hash);
+    assert(prepared.pngBytes instanceof Uint8Array);
+    assert.deepEqual([...prepared.pngBytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    const intent = { kind: "vector", op: "vectorizeImage", id: prepared.id, imageHash: prepared.imageHash, svg: IMAGE_SVG };
+    assert.equal(view.apply(view.request(intent, undefined, before.revision + 1)).reason, "stale");
+    for (const [fields, reason] of [
+      [{ id: "missing" }, "unknown-layer"],
+      [{ id: locked.id }, "unknown-layer"],
+      [{ imageHash: "" }, "invalid"],
+      [{ imageHash: "changed" }, "vector-refused"],
+      [{ svg: "" }, "invalid"],
+      [{ svg: "not svg" }, "vector-refused"],
+      [{ svg: '<svg xmlns="http://www.w3.org/2000/svg"/>' }, "vector-refused"],
+      [{ svg: '<svg viewBox="0 0 64 48"><path d="M4 4M60 44" /></svg>' }, "vector-refused"],
+      [{ svg: '<svg viewBox="0 0 64 48"><g display="none"><path d="M4 4H60V44Z"/></g></svg>' }, "vector-refused"],
+    ]) {
+      assert.equal(apply({ ...intent, ...fields }).reason, reason, JSON.stringify(fields));
+      assert.deepEqual(view.snapshot(), before);
+      assert.deepEqual(session.log(), journal);
+    }
+    assert.deepEqual(graph.getNode(board.id).childIds, [image.id, locked.id]);
+    assert.equal(diffPixels(original, await renderNodeRgba(graph, board.id)).changed, 0);
+    if (hostImageNegativeControl) {
+      intent.svg = intent.svg.replace('fill-opacity="0.5"', 'fill-opacity="1"');
+      console.log("NEGATIVE_CONTROL changed vectorized path opacity");
+    }
+    const result = apply(intent);
+    assert.equal(result.reason, undefined);
+    const { created } = result;
+    assert.deepEqual(result.selection, [created]);
+    assert.equal(result.canVectorizeImage, false);
+    assert.equal(result.revision, before.revision + 1);
+    assert.deepEqual(graph.getNode(board.id).childIds, [created, locked.id]);
+    assert.equal(graph.getNode(image.id), undefined);
+    const frame = graph.getNode(created);
+    assert.equal(frame.type, "FRAME");
+    assert.equal(frame.rotation, props.rotation);
+    assert.equal(frame.flipX, true);
+    const children = graph.getChildren(created);
+    assert.equal(children.length, 3);
+    assert(children.every(node => node.type === "VECTOR" && node.vectorNetwork.segments.length > 0));
+    assert(children.some(node => node.fillGeometry?.length), "Even-odd fill geometry must survive replacement");
+    assert.equal(session.log().at(-1).created, created);
+    const replacement = await renderNodeRgba(graph, board.id);
+    assert.equal(diffPixels(expected, replacement).changed, 0, "Vectorized pixels must match the controller");
+    const undo = apply({ kind: "undo" });
+    assert(!undo.dirty && !undo.undo && undo.redo, "Vectorization is one undo step");
+    assert.deepEqual(undo.selection, [image.id]);
+    assert.equal(undo.canVectorizeImage, true);
+    assert.equal(diffPixels(original, await renderNodeRgba(graph, board.id)).changed, 0);
+    const redo = apply({ kind: "redo" });
+    assert.deepEqual(redo.selection, [created]);
+    assert.equal(redo.canVectorizeImage, false);
+    assert.equal(diffPixels(replacement, await renderNodeRgba(graph, board.id)).changed, 0);
+  } finally {
+    session.close();
+  }
+
+  function replayFixture() {
+    const { editor, pageId } = makeEditor();
+    const { graph } = editor;
+    graph.images.set(hash, drawShapes(64, 48, 1).png);
+    const off = graph.emitter.on("node:created", node => {
+      if (node.type === "RECTANGLE") graph.updateNode(node.id, { fills: image.fills });
+    });
+    return { graph, off };
+  }
+  const source = replayFixture();
+  const recording = bindDocument("Journal vectorization", source.graph);
+  try {
+    const view = recording.attach("canvas");
+    const apply = intent => view.apply(view.request(intent));
+    const { created: id } = apply({ kind: "create", name: "Photo", ...props, width: 128, height: 96 });
+    const { created } = apply({ kind: "vector", op: "vectorizeImage", id, imageHash: hash, svg: IMAGE_SVG });
+    assert(created);
+    const child = source.graph.getChildren(created)[0].id;
+    assert.deepEqual(apply({ kind: "select", ids: [child] }).selection, [child]);
+    const rebuilt = replayFixture();
+    setIdSession(209);
+    try {
+      const copy = replay("Rebuilt vectorization", recording.log(), undefined, rebuilt.graph);
+      try {
+        const replayed = copy.views.get("canvas");
+        const [childId] = replayed.snapshot().selection;
+        assert.notEqual(childId, child, "Replay must remap the child vector ID");
+        const frame = rebuilt.graph.getNode(rebuilt.graph.getNode(childId).parentId);
+        assert.notEqual(frame.id, created);
+        assert.equal(frame.type, "FRAME");
+        const undo = replayed.apply(replayed.request({ kind: "undo" }));
+        const [imageId] = undo.selection;
+        assert.notEqual(imageId, id, "Replay must remap the image ID");
+        assert.equal(undo.canVectorizeImage, true);
+      } finally {
+        copy.session.close();
+      }
+    } finally {
+      rebuilt.off();
+    }
+  } finally {
+    source.off();
+    recording.close();
   }
 });
 

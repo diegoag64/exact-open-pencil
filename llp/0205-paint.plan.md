@@ -35,9 +35,9 @@
 
 3. Compare the visual suites at 1× and 2×, zoom boundaries, sRGB and Display P3. Force a late tile after page switch and a font or image arriving mid-pan. Check pixels, no handles in export, no missing tiles at settlement and no leaking GPU resources.
 
-The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe passes on arm64 macOS in headless Chromium and WebKit, including the shader checks. Chromium has no WebGPU adapter there and skips the live GPU checks. Earlier runs stopped at `selectLabelText`, `styledLabelKeys` or `labelPaintArea`. WebKit is intermittent: one run timed out opening a label editor in `styledLabelPointer` and another crashed the page in `paintOpacityScale`, both undiagnosed. If either recurs, record the case and repeat it alone before changing it.
+The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe passed at `f92cfc1b` on arm64 macOS in headless Chromium and WebKit, including the shader checks. Chromium had no WebGPU adapter and skipped live GPU checks. Later WebKit runs timed out clicking Skip in `paintAuroraPhoto` before the fixture opened.
 
-Next: reproduce the macOS packaging failure below.
+Next on web: trace why the welcome dialog does not become interactive in the isolated WebKit `paintAuroraPhoto` case. On macOS, reproduce the packaging failure below.
 
 The background `python3 tools/parity/scratch.py run python3 tools/native.py --paint` probe passed the Exact checks and tests, but `exact build macos` stopped before launch when the `LocalWorkspace` Swift compilation was killed by signal 9. Reproduce packaging without concurrent browser activity and record the compiler process's resource use before attributing the kill to a cause.
 

@@ -20,11 +20,14 @@ const mutations = {
   notes: ["this.presentationNotes.hidden = !notes;", "this.presentationNotes.hidden = true;"],
   "transition-display": ["const displayedIndex = pres?.transition?.slideIndex ?? pres?.slideIndex;",
     "const displayedIndex = pres?.slideIndex;"],
+  "notes-edit": ['this.apply({ kind: "slideNotes", id, notes })', 'this.apply({ kind: "slideNotes", id, notes: "" })'],
+  "notes-reload": ["working || notesDraft ||", "working ||"],
+  "skip-edit": ["skipped: !target.skipped", "skipped: target.skipped"],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
 const source = readFileSync(workspaceURL, "utf8");
-const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "transfer"]);
+const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer"]);
 const imports = new Map();
 const paintChannels = readFileSync(new URL("./paint-channels.mjs", workspaceURL), "utf8");
 for (const [, names, path, module] of (source + "\n" + paintChannels).matchAll(/import\s*\{([^}]+)\}\s*from\s*"(\.\/([\w-]+)\.mjs)";/g)) {
@@ -82,11 +85,18 @@ const clock = {
 };
 function element() {
   return { dataset: {}, attrs: {}, textContent: "", children: [], classList: { toggle: noOp, remove: noOp },
+    replaceChildren(...children) { this.children = children; },
     setAttribute(name, value) { this.attrs[name] = value; }, querySelector: () => null, focus() { focused = this; } };
 }
+globalThis.Option = class {
+  constructor(text, value) { Object.assign(this, { text, value }); }
+};
 const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".restore-panels bdi", ".inspector",
   "#page", ".layers", "toggle", ".presentation-prev", ".presentation-next", ".presentation-slide",
-  ".presentation-play", ".presentation-notes", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form"]
+  ".presentation-play", ".presentation-notes", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form",
+  ".slide-notes-editor", ".slide-notes-editor select", ".slide-notes-editor textarea",
+  ".slide-notes-editor label:first-child", ".slide-notes-editor label:first-child span",
+  ".slide-notes-editor label:nth-child(2) span", ".slide-notes-editor button", ".room-share", ".room-details"]
   .map(key => [key, element()]));
 const find = key => els.get(key);
 const notes = find(".presentation-notes");
@@ -119,7 +129,8 @@ const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
   tabs: new Map([["one", { state: initial, worker: firstWorker, images: new Map() }],
     ["two", { state: projection(), worker: secondWorker, images: new Map() }]]),
   motionControl: element(), motionButton: element(), motionPlay: element(), motionRange: element(),
-  motionClock: { ...element(), querySelector: element }, host: element(), gamut: element(),
+  motionClock: { ...element(), querySelector: element },
+  host: { ...element(), shadowRoot: { querySelectorAll: () => [] } }, gamut: element(),
   images: new Map(), previews: { updated: noOp }, events: { emit: noOp }, trackDraft: noOp, paint: noOp,
   showFontIssues: noOp, layoutPanes: noOp, showRevision: noOp, inspect: noOp, clearTextSelection: noOp,
   cancelWheel: noOp, closeFileMenu: noOp, clearLibraryPreview: noOp, setDrawer: noOp, redrawFonts: noOp,
@@ -144,16 +155,16 @@ for (const language of Object.keys(presentationLabels)) {
 ws.language = "en";
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
-async function reply(index, time, { error, stale, staleBuild, motion = false, buildClock } = {}) {
+async function reply(index, time, { error, stale, staleBuild, motion = false, buildClock, revision = 7 } = {}) {
   assert.equal(requests.length, 1, "at most one fixed-clock request is in flight");
   const { worker: target, message } = requests.shift();
   const { onlineFonts, fontList, ...sample } = message;
   const identity = motion ? { frameId: slides[index].id } : { slideIndex: index };
   assert.deepEqual(sample, { op: motion ? "scrubMotion" : "samplePresentation", ...identity,
-    revision: 7, visit: 2, activePane: 0, time, ...(buildClock && { buildClock }),
+    revision, visit: 2, activePane: 0, time, ...(buildClock && { buildClock }),
     viewport: { x: -15, y: -10, scale: 2, width: 640, height: 480 } });
   const result = { ...identity, slideId: stale ? "wrong" : slides[index].id, slideNumber: index + 1, slideCount: slides.length,
-    time, revision: 7, visit: 2, ...(buildClock && { buildClock: staleBuild ? { ...buildClock, time: -1 } : buildClock }),
+    time, revision, visit: 2, ...(buildClock && { buildClock: staleBuild ? { ...buildClock, time: -1 } : buildClock }),
     data: new Uint8Array([1]) };
   target.onmessage({ data: error ? { error } : { result } });
   await settle();
@@ -806,3 +817,93 @@ assert.equal(timers.size, 0);
 assert.equal(requests.length, 0, "showing notes sends no additional worker messages");
 assert.deepEqual(noted, beforeNotes, "showing notes does not mutate the document projection");
 console.log("PASS localized read-only notes through timed transitions, navigation and Escape without edits");
+
+const editor = find(".slide-notes-editor"), picker = find(".slide-notes-editor select");
+const field = find(".slide-notes-editor textarea");
+const editableSlides = slides.slice(0, 2).map((slide, index) => ({ ...slide, name: ["Blue", "Green"][index], notesEditable: true }));
+const editBefore = projection(editableSlides);
+ws.update(editBefore);
+assert.equal(editor.hidden, false, "speaker notes editor is visible outside presentation");
+assert.equal(picker.value, "blue");
+assert.equal(field.attrs["aria-label"], "Speaker notes");
+assert.equal(field.value, openingNotes);
+picker.value = "green";
+picker.onchange();
+assert.equal(field.value, "");
+picker.value = "blue";
+picker.onchange();
+const edits = [];
+ws.clearNudge = noOp;
+ws.pendingEdits = [];
+ws.run = async work => work();
+ws.applyOnce = async intent => {
+  edits.push(intent);
+  await settle();
+  const nextSlides = intent.kind === "undo" ? editableSlides :
+    editableSlides.map(slide => slide.id === intent.id ? { ...slide, notes: intent.notes } : slide);
+  ws.update({ ...projection(nextSlides), revision: 7 + edits.length });
+};
+const editedNotes = "Edited cue\n第二行";
+function beforeUnloadPrevented() {
+  const event = new Event("beforeunload", { cancelable: true });
+  ws.beforeUnload(event);
+  return event.defaultPrevented;
+}
+assert.equal(beforeUnloadPrevented(), false, "saved notes do not block reload");
+field.value = editedNotes;
+assert.equal(beforeUnloadPrevented(), true, "a notes draft blocks reload even on a clean document");
+console.log("PASS reload warns only when the clean document has a speaker-notes draft");
+await Promise.all([field.onchange(), toggle.onclick()]);
+assert.deepEqual(edits, [{ kind: "slideNotes", id: "blue", notes: editedNotes }], "notes editor forwards the edited value");
+assert.equal(editor.hidden, true);
+shownNotes(editedNotes);
+await reply(0, 0, { revision: 8 });
+field.value = "Cannot edit during playback";
+await field.onchange();
+assert.equal(edits.length, 1);
+toggle.onclick();
+await ws.apply({ kind: "undo" });
+assert.equal(field.value, openingNotes);
+toggle.onclick();
+shownNotes(openingNotes);
+await reply(0, 0, { revision: 9 });
+toggle.onclick();
+ws.update({ ...editBefore, page: "next", selection: ["green"] });
+assert.equal(picker.value, "green");
+assert.equal(field.value, "");
+console.log("PASS inspector notes editor submits through applyOnce, hides during playback and refreshes on undo and page change");
+
+const skip = find(".slide-notes-editor button");
+assert.equal(skip.hidden, true, "non-DECK notes editor has no skip button");
+const deckRows = [{ ...editableSlides[0], skipped: false }, { ...editableSlides[1], skipped: true }];
+const deckProjection = (rows, revision = 9) => ({
+  ...projection(rows.filter(slide => !slide.skipped)), revision, deckSlideEditorRows: rows,
+});
+ws.update(deckProjection(deckRows));
+assert.deepEqual(picker.children.map(option => option.value), ["blue", "green"]);
+picker.value = "green";
+picker.onchange();
+assert.equal(skip.textContent, "Unskip slide");
+ws.applyOnce = async intent => {
+  edits.push(intent);
+  ws.update(deckProjection(intent.kind === "undo" ? deckRows :
+    deckRows.map(slide => slide.id === intent.id ? { ...slide, skipped: intent.skipped } : slide), 9 + edits.length));
+};
+await skip.onclick();
+assert.deepEqual(edits.at(-1), { kind: "slideSkip", id: "green", skipped: false }, "skip editor sends the reversed flag");
+assert.equal(picker.value, "green");
+assert.equal(skip.textContent, "Skip slide");
+await ws.apply({ kind: "undo" });
+assert.equal(skip.textContent, "Unskip slide");
+toggle.onclick();
+assert.equal(editor.hidden, true);
+const beforeBlockedSkip = edits.length;
+await skip.onclick();
+assert.equal(edits.length, beforeBlockedSkip);
+toggle.onclick();
+ws.update(deckProjection(deckRows.map(slide => ({ ...slide, skipped: true }))));
+assert.equal(editor.hidden, false, "an all-skipped deck remains editable");
+assert.equal(skip.textContent, "Unskip slide");
+ws.update({ ...projection([]), page: "empty", deckSlideEditorRows: [] });
+assert.equal(editor.hidden, true);
+console.log("PASS DECK inspector can unskip, refreshes on history and page change, and is read-only during playback");

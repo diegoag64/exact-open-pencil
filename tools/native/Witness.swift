@@ -633,6 +633,10 @@ extension Board {
           try await verifyCanvasTransfer()
           return
         }
+        if trial == "image-crop" {
+          try await verifyImageCrop()
+          return
+        }
         if trial == "drop" {
           try await verifyDrops()
           return
@@ -8431,40 +8435,134 @@ extension Board {
   }
 
   private func testWorkspace() async throws {
+    guard let window, let root = window.contentView else { throw Failure("Workspace window") }
+    func view(_ id: String, in parent: NSView) -> NSView? {
+      guard !parent.isHidden else { return nil }
+      if parent.accessibilityIdentifier() == id { return parent }
+      for child in parent.subviews {
+        if let match = view(id, in: child) { return match }
+      }
+      return nil
+    }
+    func waitFor(_ label: String, _ ready: () -> Bool) async throws {
+      let deadline = ProcessInfo.processInfo.systemUptime + 3
+      while !ready() {
+        guard ProcessInfo.processInfo.systemUptime < deadline else { throw Failure("Workspace \(label)") }
+        try await Task.sleep(nanoseconds: 10_000_000)
+      }
+    }
+    func focused(_ id: String) -> Bool {
+      guard let target = view(id, in: root) else { return false }
+      return window.firstResponder === target
+    }
+    func press(_ id: String, focus: Bool = false) throws {
+      guard let button = view(id, in: root), (!focus || window.makeFirstResponder(button)),
+            button.accessibilityPerformPress() else { throw Failure("Workspace press \(id)") }
+    }
+    func key(_ character: String, _ code: UInt16) {
+      window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: character, charactersIgnoringModifiers: character,
+        isARepeat: false, keyCode: code)!)
+    }
+    func enabled(_ id: String, _ expected: Bool, at stage: String) throws {
+      guard let button = view(id, in: root), button.isAccessibilityEnabled() == expected else {
+        throw Failure("Workspace \(stage): \(id) expected enabled=\(expected), got \(String(describing: view(id, in: root)?.isAccessibilityEnabled()))")
+      }
+    }
+    func menus(_ stage: String, undo: Bool, redo: Bool, leaveOpen: Bool = false) async throws {
+      try await waitFor("\(stage): toolbar history") {
+        view("undo", in: root)?.isAccessibilityEnabled() == undo &&
+        view("redo", in: root)?.isAccessibilityEnabled() == redo
+      }
+      for id in ["file-menu", "edit-menu", "view-menu"] { try enabled(id, true, at: stage) }
+      try press("file-menu")
+      try await waitFor("\(stage): File focus") { focused("file-new-design") }
+      for id in ["file-save-copy", "file-close-tab", "file-previous-tab", "file-next-tab"] {
+        try enabled(id, true, at: stage)
+      }
+      key("\u{F703}", 124)
+      let editFocus = undo ? "edit-undo" : redo ? "edit-redo" : "edit-select-all"
+      try await waitFor("\(stage): Edit focus on \(editFocus)") { focused(editFocus) }
+      try enabled("edit-undo", undo, at: stage)
+      try enabled("edit-redo", redo, at: stage)
+      if !leaveOpen {
+        key("\u{1B}", 53)
+        try await waitFor("\(stage): Edit dismissed") {
+          focused("edit-menu") && view("edit-redo", in: root) == nil
+        }
+      }
+      print("workspace menus \(stage): File enabled, Undo \(undo), Redo \(redo), focus file-new-design → \(editFocus)")
+    }
+    func accessible(_ id: String, role: NSAccessibility.Role, contains text: String, selected: Bool? = nil) throws {
+      guard let element = view(id, in: root), element.accessibilityRole() == role,
+            let label = element.accessibilityLabel(), label.contains(text),
+            selected.map({ element.isAccessibilitySelected() == $0 }) ?? true else {
+        throw Failure("Workspace accessibility \(id): expected \(role.rawValue), label containing \(text), selected \(String(describing: selected))")
+      }
+    }
     let first = active
-    guard state?.undo == nil, state?.dirty == false else { throw Failure("First document") }
+    guard state?.undo == nil, state?.dirty == false, window.firstResponder === self else {
+      throw Failure("First document")
+    }
+    try await menus("first open", undo: false, redo: false)
     open(folder.appendingPathComponent("Plan.fig"))
     try await settle()
     let second = active
     guard second != first, order == [first, second], state?.undo == nil else {
       throw Failure("Second document")
     }
-    guard window?.firstResponder === self else { throw Failure("Open focus") }
+    guard window.firstResponder === self else { throw Failure("Open focus") }
+    try await menus("second open", undo: false, redo: false)
+    try accessible("tab-\(first)", role: .button, contains: "gold-preview.fig", selected: false)
+    try accessible("tab-\(second)", role: .button, contains: "Plan.fig", selected: true)
+    try accessible("dismiss-\(first)", role: .button, contains: "Schließen · gold-preview.fig")
     split(down: false)
     try await settle()
-    insert()
-    try await settle()
-    guard panes.count == 2, state?.activePane == 1, state?.revision == 1 else {
-      throw Failure("Split insertion")
-    }
+    guard panes.count == 2, window.firstResponder === self else { throw Failure("Split focus") }
+    try await menus("split", undo: false, redo: false)
+    try press("insert", focus: true)
+    try await waitFor("insertion revision") { state?.revision == 1 && !busy }
+    guard panes.count == 2, state?.activePane == 1 else { throw Failure("Split insertion") }
+    guard window.firstResponder === self else { throw Failure("Insertion did not focus canvas") }
+    try await menus("insertion", undo: true, redo: false)
     try type("79", into: xField)
-    guard xField.currentEditor() != nil else { throw Failure("Inspector focus") }
-    // The toolbar action commits the field before undoing the move.
-    for _ in 0..<900 where state?.revision != 3 {
-      try await Task.sleep(nanoseconds: 10_000_000)
+    guard let editor = xField.currentEditor() as? NSTextView, window.firstResponder === editor else {
+      throw Failure("Inspector focus")
     }
-    try await settle()
+    editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try await waitFor("inspector commit") { state?.revision == 2 && !busy }
+    guard state?.selected?.x == 79, xField.currentEditor() === window.firstResponder else {
+      throw Failure("Inspector commit value or focus")
+    }
+    try await menus("inspector commit", undo: true, redo: false)
+    try press("undo", focus: true)
+    try await waitFor("Undo revision") { state?.revision == 3 && !busy }
     guard state?.selected?.x == 16, state?.dirty == true, state?.redo != nil,
-          state?.undo != nil, state?.revision == 3 else { throw Failure("Inspector undo") }
-    for _ in 0..<900 where active == second {
-      try await Task.sleep(nanoseconds: 10_000_000)
+          state?.undo != nil, focused("undo") else { throw Failure("Inspector undo or focus") }
+    try await menus("Undo", undo: true, redo: true)
+    try press("file-menu")
+    try await waitFor("File close menu") { focused("file-new-design") }
+    try press("file-close-tab")
+    try await waitFor("close prompt focus") { focused("close-cancel") }
+    try press("close-cancel")
+    try await waitFor("Cancel focus returned to File") {
+      focused("file-menu") && view("close-cancel", in: root) == nil
     }
+    guard active == second, order == [first, second], panes.count == 2, state?.revision == 3,
+          state?.dirty == true else { throw Failure("Cancel retained dirty split tab") }
+    try await menus("Cancel", undo: true, redo: true)
+    try press("close", focus: true)
+    try await waitFor("discard prompt focus") { focused("close-cancel") }
+    try press("close-discard")
+    try await waitFor("discard switched documents") { active != second }
     try await settle()
     guard order == [first], active == first, state?.revision == 0,
           state?.dirty == false, state?.undo == nil, state?.redo == nil,
-          state?.layout == nil, window?.firstResponder === self else {
+          state?.layout == nil, window.firstResponder === self else {
       throw Failure("Restore clean tab")
     }
+    try await menus("Discard", undo: false, redo: false, leaveOpen: true)
     print("workspace scenario passed")
   }
 
@@ -9566,6 +9664,107 @@ extension Board {
     }
   }
 
+
+  private func verifyImageCrop() async throws {
+    func expect(_ value: Bool, _ label: String) throws {
+      guard value else { throw Failure("Image crop " + label + ": " + notice.stringValue) }
+    }
+    func cropControl<T: NSView>(_ id: String, in view: NSView) -> T? {
+      if view.accessibilityIdentifier() == id { return view as? T }
+      return view.subviews.lazy.compactMap { cropControl(id, in: $0) as T? }.first
+    }
+    let photo = NSImage(size: CGSize(width: 120, height: 80), flipped: false) { rect in
+      NSColor.red.setFill()
+      rect.fill()
+      NSColor.green.setFill()
+      CGRect(x: 60, y: 0, width: 60, height: 80).fill()
+      return true
+    }
+    guard let tiff = photo.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+          let png = bitmap.representation(using: .png, properties: [:]) else { throw Failure("Image crop fixture") }
+    try png.write(to: folder.appendingPathComponent("crop-photo.png"))
+    newDesign()
+    try await settle()
+    let drag = transferDrag(["crop-photo.png"])
+    defer { drag.draggingPasteboard.releaseGlobally() }
+    drag.draggingLocation = convert(project(CGRect(x: 40, y: 50, width: 0, height: 0)).origin, to: nil)
+    try expect(draggingEntered(drag) == .copy && performDragOperation(drag), "fixture drop")
+    try await settle()
+    guard let layer = state?.selected, let revision = state?.revision else { throw Failure("Image crop fixture not selected") }
+    guard let crop: NSButton = cropControl("crop-image", in: self), !crop.isHiddenOrHasHiddenAncestor, crop.isEnabled else {
+      throw Failure("Image crop control missing for selected image")
+    }
+    guard let left: NSTextField = cropControl("image-crop-x", in: self),
+          let width: NSTextField = cropControl("image-crop-width", in: self),
+          let applyCrop: NSButton = cropControl("apply-image-crop", in: self),
+          let cancel: NSButton = cropControl("cancel-image-crop", in: self) else { throw Failure("Image crop form missing") }
+    func set(_ field: NSTextField, _ value: String) {
+      if let editor = field.currentEditor() as? NSTextView { editor.string = value }
+      else { field.stringValue = value }
+      controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+    }
+    func pixels(cropped: Bool, saving: Bool = false) throws {
+      try expect(state?.rows.first(where: { $0.id == layer.id })?.box == layer.box, "layer geometry unchanged")
+      let box = project(layer.box)
+      guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Image crop PNG capture") }
+      cacheDisplay(in: bounds, to: rep)
+      let scale = CGFloat(rep.pixelsWide) / bounds.width
+      func sample(_ fraction: CGFloat) -> NSColor? {
+        rep.colorAt(x: Int((box.minX + box.width * fraction) * scale), y: Int(box.midY * scale))?.usingColorSpace(.sRGB)
+      }
+      guard let a = sample(0.25), let b = sample(0.75) else { throw Failure("Image crop no canvas pixels") }
+      try expect((cropped ? a.greenComponent - a.redComponent : a.redComponent - a.greenComponent) > 0.3 &&
+                 b.greenComponent - b.redComponent > 0.3, cropped ? "expected green-only canvas" : "expected red and green canvas")
+      if saving, let png = rep.representation(using: .png, properties: [:]) {
+        try png.write(to: folder.appendingPathComponent("image-crop-inspector.png"))
+      }
+    }
+    try pixels(cropped: false)
+    crop.performClick(nil)
+    try expect(left.stringValue == "0" && width.stringValue == "100" && !applyCrop.isEnabled, "default window")
+    set(left, "50")
+    try expect(!applyCrop.isEnabled, "overflowing window unavailable")
+    set(width, "")
+    try expect(!applyCrop.isEnabled, "empty width unavailable")
+    set(width, "50")
+    try expect(applyCrop.isEnabled, "valid draft can apply")
+    cancel.performClick(nil)
+    try expect(applyCrop.isHidden && state?.revision == revision, "Cancel must not commit")
+    crop.performClick(nil)
+    set(left, "50")
+    set(width, "50")
+    guard let editor = left.currentEditor() as? NSTextView else { throw Failure("Image crop field did not take focus") }
+    try expect(self.control(left, textView: editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))) &&
+               applyCrop.isHidden && state?.revision == revision, "Escape must not commit")
+    crop.performClick(nil)
+    set(left, "50")
+    set(width, "50")
+    apply(["kind": "select", "ids": [String]()])
+    try await settle()
+    try expect(crop.isHidden && applyCrop.isHidden && state?.revision == revision, "selection change discards draft")
+    apply(["kind": "select", "ids": [layer.id]])
+    try await settle()
+    crop.performClick(nil)
+    try expect(left.stringValue == "0" && width.stringValue == "100" && !applyCrop.isEnabled, "stale draft did not return")
+    set(left, "50")
+    set(width, "50")
+    applyCrop.performClick(nil)
+    try await settle()
+    try expect(state?.revision == revision + 1 && applyCrop.isHidden, "Apply must commit exactly once")
+    try pixels(cropped: true)
+    history("undo")
+    try await settle()
+    try expect(state?.revision == revision + 2, "single Undo revision")
+    try pixels(cropped: false)
+    history("redo")
+    try await settle()
+    try expect(state?.revision == revision + 3, "single Redo revision")
+    crop.performClick(nil)
+    try await settle()
+    try expect(left.stringValue == "50" && width.stringValue == "50", "reopened inspector matches restored crop")
+    try pixels(cropped: true, saving: true)
+    print("Passed background image crop: pixels and dimensions; invalid, empty, cancelled and stale draft; Undo/Redo")
+  }
 
   private func verifyCanvasTransfer() async throws {
     struct Tree: Decodable {

@@ -17,6 +17,12 @@ extension Board {
   private func holdDialogSave() async throws {}
   func testSave() { saveCopy() }
 
+  private struct Endpoint: Decodable, Equatable {
+    struct Point: Decodable, Equatable { let x, y: CGFloat }
+    let nodeId: String?
+    let magnet: String
+    let position: Point
+  }
   private struct GraphNode: Decodable, Equatable {
     let type: String
     let text: String?
@@ -24,6 +30,7 @@ extension Board {
     let children: [GraphNode]
     let lists: [String]
     let shapeKind: String?
+    let start, end: Endpoint?
   }
   private struct SpecSource: Decodable { let markdown: String }
   private struct ModeTrace: Encodable {
@@ -31,6 +38,32 @@ extension Board {
     let thin: Bool
     let box: [CGFloat]
     let shapeKind: String
+  }
+
+  private struct ConnectorTrace: Encodable {
+    struct End: Encodable {
+      let node: String?
+      let magnet: String
+      let position: [CGFloat]
+    }
+    struct Route: Encodable {
+      let box: [CGFloat]
+      let start, end: End?
+      let path: String
+    }
+    let phase: String
+    let a, b: [CGFloat]?
+    let connector: Route?
+  }
+  private struct PostDrawTrace: Encodable {
+    let step: String
+    let editingBeforeEscape: Bool?
+    let toolAfterDraw: String
+    let selectionCountAfterEscape: Int?
+    let text: String?
+    let box: [CGFloat]?
+    let selectionCountAfterDraw: Int?
+    let toolAfterV: String?
   }
 
   func testOpen() {
@@ -126,6 +159,27 @@ extension Board {
       if !thin { try capture("0302-macos-" + mode + "-r.png") }
       print("0302 R " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
     }
+    func recordConnector(_ phase: String, _ a: Layer, _ b: Layer, _ connector: Layer) async throws {
+      func box(_ row: Layer) async throws -> [CGFloat]? {
+        guard let current = state?.rows.layer(row.id) else { return nil }
+        return try await node(current).box
+      }
+      func end(_ value: Endpoint?) -> ConnectorTrace.End? {
+        value.map {
+          ConnectorTrace.End(node: $0.nodeId == a.id ? "a" : $0.nodeId == b.id ? "b" : $0.nodeId,
+                             magnet: $0.magnet, position: [$0.position.x, $0.position.y])
+        }
+      }
+      var route: ConnectorTrace.Route?
+      if let row = state?.rows.layer(connector.id) {
+        guard let path = row.connector?.path else { throw Failure("Connector shows no route") }
+        let graph = try await node(row)
+        route = ConnectorTrace.Route(box: graph.box, start: end(graph.start), end: end(graph.end), path: path)
+      }
+      let entry = try await ConnectorTrace(phase: phase, a: box(a), b: box(b), connector: route)
+      try capture("0302-macos-" + phase + ".png")
+      print("0302 C " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+    }
     func reopen(_ ext: String) async throws {
       let url = folder.appendingPathComponent(savePanel.suggestion(for: filename, fileExtension: ext))
       let tab = active
@@ -201,16 +255,28 @@ extension Board {
     try await draw(CGPoint(x: 90, y: 75), CGPoint(x: 230, y: 150))
     let a = try await selected("SHAPE_WITH_TEXT")
     try await recordMode(boardTool, a)
+    key(53, "\u{1b}")
+    try await settle()
     key(1, "s")
     try expect(drawTool == .sticky, "Board S must arm Sticky")
     try await draw(CGPoint(x: 370, y: 210))
     let b = try await selected("STICKY")
+    key(53, "\u{1b}")
+    try await settle()
     key(7, "x")
     try expect(drawTool == .connector, "Board X must arm Connector")
     try await draw(center(a), center(b))
-    let connector = try await selected("CONNECTOR")
+    try expect(drawTool == .connector && state?.selection.isEmpty == true,
+               "Connector draw must keep the connector tool armed with nothing selected")
+    key(9, "v")
+    try await settle()
+    try expect(drawTool == nil, "V must return to Select after drawing a connector")
+    guard let connector = state?.rows.first(where: { $0.connector != nil }) else {
+      throw Failure("Expected one connector")
+    }
     try expect(connector.connector?.start?.nodeId == a.id && connector.connector?.end?.nodeId == b.id,
                "Connector did not bind both nodes")
+    try await recordConnector("connected", a, b, connector)
     let p = center(a)
     try await draw(p, CGPoint(x: p.x + 15, y: p.y + 42))
     guard let moved = state?.rows.layer(a.id), moved.y != a.y,
@@ -218,15 +284,18 @@ extension Board {
           path != connector.connector?.path, routed.start?.nodeId == a.id, routed.end?.nodeId == b.id else {
       throw Failure("Move did not synchronously reroute the connector")
     }
+    try await recordConnector("moved", a, b, connector)
     key(117, "\u{7f}")
     try await settle()
     try expect(state?.rows.layer(a.id) == nil && state?.rows.layer(connector.id) == nil,
                "Delete did not remove shape and dependent connector")
+    try await recordConnector("deleted", a, b, connector)
     key(6, "z", .command)
     try await settle()
     let restored = state?.rows.layer(connector.id)?.connector
     try expect(restored?.start?.nodeId == a.id && restored?.end?.nodeId == b.id && restored?.path == path,
                "Undo did not restore the connector's bindings and route")
+    try await recordConnector("restored", a, b, connector)
     key(1, "S", .shift)
     try expect(drawTool == .section, "Board Shift+S must arm Section")
     try await draw(CGPoint(x: 65, y: 320), CGPoint(x: 235, y: 445))
@@ -270,6 +339,8 @@ extension Board {
     try await draw(CGPoint(x: 250, y: 420), CGPoint(x: 365, y: 422))
     let thin = try await selected("SHAPE_WITH_TEXT")
     try await recordMode(thinTool, thin, thin: true)
+    key(53, "\u{1b}")
+    try await settle()
     let thinNode = try await node(thin)
     try await reopen("jam")
     guard let reopenedThin = state?.rows.layer(thin.id) else { throw Failure("JAM lost the thin shape") }
@@ -286,5 +357,94 @@ extension Board {
     }
     try capture("0302-macos-board.png")
     print("Board R/S/X/Shift+S create board nodes; move and delete/undo restore connector routing; six typed lists and JAM reopen preserve metadata")
+
+    newBoard()
+    try await settle()
+    func typeWord(_ letters: [(UInt16, String)]) async throws {
+      for (code, ch) in letters {
+        key(code, ch)
+        try await settle()
+      }
+    }
+    func recordPostDraw(_ entry: PostDrawTrace) throws {
+      print("0302 P " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+    }
+    func childText(_ row: Layer) async throws -> String {
+      let g = try await node(row)
+      return g.children.first(where: { $0.type == "TEXT" })?.text ?? ""
+    }
+
+    key(15, "r")
+    try await draw(CGPoint(x: 90, y: 75), CGPoint(x: 230, y: 150))
+    let shapeEditing = selectedText != nil
+    let shapeTool = drawTool?.rawValue ?? "SELECT"
+    try await typeWord([(15, "r"), (1, "s")])
+    key(53, "\u{1b}")
+    try await settle()
+    let postShape = try await selected("SHAPE_WITH_TEXT")
+    let postShapeNode = try await node(postShape)
+    try recordPostDraw(PostDrawTrace(
+      step: "shape", editingBeforeEscape: shapeEditing, toolAfterDraw: shapeTool,
+      selectionCountAfterEscape: state?.selection.count ?? 0,
+      text: try await childText(postShape), box: postShapeNode.box,
+      selectionCountAfterDraw: nil, toolAfterV: nil))
+
+    key(1, "s")
+    try await draw(CGPoint(x: 370, y: 210))
+    let stickyClickEditing = selectedText != nil
+    let stickyClickTool = drawTool?.rawValue ?? "SELECT"
+    try await typeWord([(15, "r"), (7, "x")])
+    let stickyOwner = try await selected("STICKY")
+    let stickyGraph = try await node(stickyOwner)
+    guard let label = stickyGraph.children.first(where: { $0.type == "TEXT" }),
+          let axes = selectedText?.axes else { throw Failure("Missing sticky label placement") }
+    try expect(abs(axes[4] - label.box[0]) < 0.01 && abs(axes[5] - label.box[1]) < 0.01,
+               "Caret must include the sticky label inset")
+    try await draw(CGPoint(x: stickyOwner.x + axes[4] + 1, y: stickyOwner.y + axes[5] + 5))
+    try expect(selectedText?.offset == 0 && state?.selected?.id == stickyOwner.id,
+               "Clicking the start of the label must move the caret without leaving editing")
+    key(53, "\u{1b}")
+    try await settle()
+    let postStickyClick = try await selected("STICKY")
+    let postStickyClickNode = try await node(postStickyClick)
+    try recordPostDraw(PostDrawTrace(
+      step: "stickyClick", editingBeforeEscape: stickyClickEditing, toolAfterDraw: stickyClickTool,
+      selectionCountAfterEscape: state?.selection.count ?? 0,
+      text: try await childText(postStickyClick), box: postStickyClickNode.box,
+      selectionCountAfterDraw: nil, toolAfterV: nil))
+
+    key(1, "s")
+    try await draw(CGPoint(x: 90, y: 310), CGPoint(x: 230, y: 410))
+    let stickyDragEditing = selectedText != nil
+    let stickyDragTool = drawTool?.rawValue ?? "SELECT"
+    try await typeWord([(1, "s"), (7, "x")])
+    key(53, "\u{1b}")
+    try await settle()
+    let postStickyDrag = try await selected("STICKY")
+    let postStickyDragNode = try await node(postStickyDrag)
+    try recordPostDraw(PostDrawTrace(
+      step: "stickyDrag", editingBeforeEscape: stickyDragEditing, toolAfterDraw: stickyDragTool,
+      selectionCountAfterEscape: state?.selection.count ?? 0,
+      text: try await childText(postStickyDrag), box: postStickyDragNode.box,
+      selectionCountAfterDraw: nil, toolAfterV: nil))
+
+    key(7, "x")
+    try await draw(center(postShape), center(postStickyClick))
+    let connTool = drawTool?.rawValue ?? "SELECT"
+    let connSelCount = state?.selection.count ?? 0
+    key(9, "v")
+    try await settle()
+    let connToolAfterV = drawTool?.rawValue ?? "SELECT"
+    try capture("0302-macos-post-draw.png")
+    try recordPostDraw(PostDrawTrace(
+      step: "connector", editingBeforeEscape: nil, toolAfterDraw: connTool,
+      selectionCountAfterEscape: nil, text: nil, box: nil,
+      selectionCountAfterDraw: connSelCount, toolAfterV: connToolAfterV))
+    try await draw(center(postStickyClick))
+    try expect(state?.selected?.id == postStickyClick.id, "Expected sticky for link inspection")
+    linkField.stringValue = "https://example.org/"
+    editLink(linkField)
+    try await settle()
+    try expect(state?.textLink?.value == "https://example.org/", "Inspector lost generated label link")
   }
 }

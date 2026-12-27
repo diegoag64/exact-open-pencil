@@ -2,6 +2,9 @@ import { drawableEffects } from "./layer-effects.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { createAutomationHost } from "./automation.mjs";
 import { attachBrowserAutomationTransport } from "./automation-browser.mjs";
+import { createPortRoomTransport } from "./room-port.mjs";
+import { openYjsRoom } from "./yjs-room.mjs";
+import { createAgentHost } from "./agent-host.mjs";
 
 // One worker owns the loaded graph, the editor and its original archive.
 // Queue requests from startup, including while Taffy initializes.
@@ -16,6 +19,65 @@ const transports = new Set();
 const automationHosts = new Map();
 let automationTab, automationClosed = false;
 let exportAbort;
+let activeRoom;
+
+function enqueueRoomEvent(action) {
+  queue = queue.then(module => {
+    try { action(); }
+    catch (error) { console.error("[Collab]", error); }
+    return module;
+  });
+}
+
+function leaveRoom() {
+  activeRoom?.room.leave();
+}
+
+function attachRoom(module, { roomId, seed, guestName }, port) {
+  const session = module.automationSession();
+  if (!session || !port || activeRoom) throw Error("Cannot attach room to this document");
+  const binding = { publish };
+  function publish() {
+    if (binding.pending) return;
+    binding.pending = true;
+    queueMicrotask(() => {
+      binding.pending = false;
+      if (activeRoom !== binding) return;
+      const { room } = binding;
+      self.postMessage({ roomState: { roomId, hasDocument: room.hasDocument(), peers: room.getPeers(),
+        following: room.getFollowingPeerId() } });
+    });
+  }
+  binding.room = openYjsRoom({
+    roomId, session, seed, joinRoom: () => createPortRoomTransport(port, enqueueRoomEvent),
+    onPresenceChange: publish,
+    onDocumentChange: () => {
+      if (activeRoom !== binding) return;
+      self.postMessage({ roomChanged: true });
+      publish();
+    },
+    onFollowViewport: roomViewport => self.postMessage({ roomViewport }),
+    onLeave: () => {
+      if (activeRoom !== binding) return;
+      activeRoom = undefined;
+      port.close();
+      self.postMessage({ roomState: { roomId, left: true } });
+    },
+  });
+  activeRoom = binding;
+  binding.room.setGuestName(guestName);
+  publish();
+}
+
+const roomActions = {
+  roomSetGuestName: (room, data) => room.setGuestName(data.name),
+  roomSetCursor: (room, data) => room.setCursor(data.point, data.pageId),
+  roomSetViewport: (room, data) => room.setViewport(data.viewport, data.pageId, { localInteraction: false }),
+  roomFollowPeer: (room, data) => room.followPeer(data.peerId),
+  roomUnfollow: room => room.unfollow(),
+  roomSetBackgrounded: (room, data) => room.setBackgrounded(data.backgrounded),
+};
+let agentHost, agentClosed = false;
 
 function requestConsent({ clientName, origin, target, access }, { signal }) {
   if (signal.aborted || automationClosed) return { approved: false };
@@ -67,7 +129,76 @@ function attachAutomation(module, { origin, tabId, allowedOrigins }, port) {
   port.addEventListener("close", () => transports.delete(transport), { once: true });
 }
 
+function enqueue(work) {
+  const done = queue.then(async module => {
+    await work(module);
+    return module;
+  });
+  queue = done.catch(() => import("./fig-document.mjs"));
+  return done;
+}
+
+function attachAgent(module, port) {
+  const views = !agentClosed && module.agentViews();
+  if (!views) return port.close();
+  agentHost ??= createAgentHost({
+    ...views, enqueue,
+    ready: module.canRunAutomation,
+    publish: state => self.postMessage({ agentState: state }),
+    changed: () => self.postMessage({ agentChanged: true }),
+  });
+  agentHost.connect(port);
+}
+
+// Controls that arrive before the provider attaches wait behind it.
+function controlAgent({ action, prompt }) {
+  const run = () => agentHost?.control(action, prompt)
+    .catch(error => console.warn("Could not control the agent", error));
+  if (agentHost) run();
+  // Do not return the control to the queue it is waiting on.
+  else enqueue(() => { run(); });
+}
+
 self.onmessage = ({ data, ports }) => {
+  if (Object.hasOwn(roomActions, data.op)) {
+    queue = queue.then(async module => {
+      if (activeRoom?.room.roomId === data.roomId) {
+        try {
+          await roomActions[data.op](activeRoom.room, data);
+          if (activeRoom) {
+            if (data.op === "roomSetBackgrounded" && !data.backgrounded) activeRoom.room.setGuestName(data.name);
+            if (["roomFollowPeer", "roomUnfollow", "roomSetBackgrounded"].includes(data.op)) activeRoom.publish();
+          }
+        } catch (error) { console.error("[Collab]", error); }
+      }
+      return module;
+    });
+    return;
+  }
+  if (data.roomClose) {
+    enqueueRoomEvent(() => {
+      try { leaveRoom(); }
+      finally { self.postMessage({ roomClosed: true }); }
+    });
+    return;
+  }
+  if (data.agentAttach && ports[0]) {
+    enqueue(module => attachAgent(module, ports[0])).catch(error => {
+      ports[0].close();
+      console.warn("Could not attach an agent", error);
+    });
+    return;
+  }
+  if (data.agentControl) {
+    controlAgent(data.agentControl);
+    return;
+  }
+  if (data.agentClose) {
+    agentClosed = true;
+    agentHost?.close();
+    self.postMessage({ agentClosed: true });
+    return;
+  }
   if (data.automationAttach && ports[0]) {
     const attached = queue.then(module => {
       attachAutomation(module, data.automationAttach, ports[0]);
@@ -114,6 +245,13 @@ self.onmessage = ({ data, ports }) => {
   queue = queue.then(
     async (module) => {
       try {
+        if (data.op === "roomAttach" || data.op === "roomLeave") {
+          waiting.delete(data);
+          if (data.op === "roomAttach") attachRoom(module, data, ports[0]);
+          else leaveRoom();
+          self.postMessage({ result: true });
+          return module;
+        }
         if ((data.fontList ?? 0) !== fontList) {
           await module.useBrowserFonts(data.fontList ?? 0);
           fontList = data.fontList ?? 0;
@@ -122,9 +260,12 @@ self.onmessage = ({ data, ports }) => {
         // Keep this request cancellable until dispatch consumes the setting.
         waiting.delete(data);
         const result = await module.dispatch(data, pageRasterizer(data.effectInput), progress => self.postMessage({ progress }));
-        self.postMessage({ result });
+        if (data.op === "prepareVectorizeImage" && result) {
+          self.postMessage({ result }, [result.pngBytes.buffer]);
+        } else self.postMessage({ result });
       } catch (error) {
         waiting.delete(data);
+        if (data.op === "roomAttach") ports[0]?.close();
         self.postMessage({ error: error.message, unsupportedPage: error instanceof module.UnsupportedPage });
       }
       return module;

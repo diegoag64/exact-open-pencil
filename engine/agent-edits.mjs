@@ -1,0 +1,229 @@
+import { redactText } from "./redact.mjs";
+
+const stopped = Symbol();
+const maxText = 64 * 1024;
+const maxCalls = 128;
+
+function untilStop(signal, run) {
+  if (signal.aborted) return Promise.resolve(stopped);
+  return new Promise((resolve, reject) => {
+    const abort = () => resolve(stopped);
+    signal.addEventListener("abort", abort, { once: true });
+    Promise.resolve().then(() => signal.aborted ? stopped : run()).then(resolve, reject).finally(() => {
+      signal.removeEventListener("abort", abort);
+    });
+  });
+}
+
+function moveIntent(intent) {
+  if (intent?.kind !== "move" || typeof intent.id !== "string" || !intent.id ||
+      !Number.isFinite(intent.x) || !Number.isFinite(intent.y)) return null;
+  const { kind, id, x, y } = intent;
+  return { kind, id, x, y };
+}
+
+function sameTarget(left, right) {
+  return !left.reason && !right.reason && left.doc === right.doc &&
+    left.incarnation === right.incarnation && left.page === right.page;
+}
+
+export function createAgentEdits({ view, resolveCredential, openStream, schedule = work => work() }) {
+  if (!["move", "edit"].includes(view.sync(-1).access)) throw new TypeError("Agent edit attachment required");
+  let granted = true;
+  let credentialRevision = 0;
+  let current;
+  const conversation = [];
+  const diagnostics = [];
+  const secrets = new Set();
+  const safeText = text => redactText(text, [...secrets]);
+
+  function scope(turn, state) {
+    if (!granted) return "revoked";
+    if (current !== turn || turn.signal.aborted) return "stopped";
+    if (!sameTarget(turn.target, state) || turn.target.visit !== state.visit) return "target_changed";
+    return null;
+  }
+
+  function finish(turn, state, reason) {
+    if (current !== turn) return;
+    current = undefined;
+    turn.state = state;
+    for (const call of turn.calls.values()) {
+      if (call.state !== "preview") continue;
+      call.state = reason ? "refused" : "discarded";
+      call.reason = reason;
+    }
+    turn.controller.abort();
+  }
+
+  async function updateCall(turn, event) {
+    const { callId } = event;
+    if (typeof callId !== "string" || !callId || callId.length > 256) return;
+    const prior = turn.calls.get(callId);
+    const intent = moveIntent(event.intent);
+    const signature = JSON.stringify(intent);
+    if (prior && prior.state !== "preview") {
+      if (event.type === "commit" && signature !== prior.signature) {
+        diagnostics.push("call_conflict");
+        finish(turn, "failed");
+      }
+      return;
+    }
+    if (!prior && turn.calls.size === maxCalls) {
+      diagnostics.push("call_limit");
+      finish(turn, "failed");
+      return;
+    }
+    let renderable = true;
+    if (intent && event.type === "commit" && view.checkMove && view.canMove(intent.id)) {
+      try { await view.checkMove(intent); }
+      catch { renderable = false; }
+      if (current !== turn) return;
+    }
+    const call = prior ?? { requestId: crypto.randomUUID(), tool: "move" };
+    turn.calls.set(callId, call);
+    const state = view.sync(-1);
+    const reason = scope(turn, state);
+    if (reason) {
+      call.state = "refused";
+      call.reason = reason;
+      finish(turn, reason, reason);
+      return;
+    }
+    call.signature = signature;
+    if (!intent || !renderable) {
+      call.state = "refused";
+      call.reason = "invalid";
+      return;
+    }
+    if (event.type === "preview") {
+      call.state = "preview";
+      call.preview = view.canMove(intent.id) ? { intent, revision: state.revision } : null;
+      return;
+    }
+    const before = view.undoStep();
+    const result = view.apply(view.request(intent, call.requestId, state.revision, state.visit));
+    const after = view.undoStep();
+    if (result.reason) {
+      call.state = "refused";
+      call.reason = result.reason;
+    } else if (before !== after) {
+      call.state = "committed";
+      call.step = after;
+      call.undoState = view.trackUndoStep(after);
+      turn.edits.push(call);
+    } else {
+      call.state = "unchanged";
+    }
+  }
+
+  function send(prompt) {
+    if (typeof prompt !== "string" || !prompt || prompt.length > maxText) throw new TypeError("Invalid agent prompt");
+    if (!granted || current) return Promise.resolve(false);
+    const target = view.sync(-1);
+    if (target.reason) return Promise.resolve(false);
+    const controller = new AbortController();
+    const turn = { target, controller, signal: controller.signal, state: "streaming",
+      calls: new Map(), edits: [], prompt, text: "" };
+    conversation.push(turn);
+    current = turn;
+    return run(turn, credentialRevision);
+  }
+
+  async function run(turn, revision) {
+    let iterator;
+    let exhausted = false;
+    const { signal } = turn;
+    try {
+      const credential = await untilStop(signal, () => resolveCredential({ signal }));
+      if (credential === stopped || signal.aborted) return false;
+      if (typeof credential === "string" && credential) secrets.add(credential);
+      const stream = await untilStop(signal, () => openStream({
+        credential, credentialRevision: revision, prompt: turn.prompt, signal,
+      }));
+      if (stream === stopped || signal.aborted) return false;
+      iterator = stream[Symbol.asyncIterator]();
+      while (current === turn) {
+        const next = await untilStop(signal, () => iterator.next());
+        if (next === stopped || current !== turn) return false;
+        if (next.done) {
+          exhausted = true;
+          const reason = scope(turn, view.sync(-1));
+          finish(turn, reason ?? "completed", reason);
+          return !reason;
+        }
+        const event = next.value;
+        if (event?.type === "preview" || event?.type === "commit") {
+          await schedule(() => current === turn && updateCall(turn, event));
+        } else if (event?.type === "text" && typeof event.text === "string") {
+          if (turn.text.length + event.text.length > maxText) {
+            diagnostics.push("text_limit");
+            finish(turn, "failed");
+          } else {
+            turn.text += event.text;
+          }
+        } else if (event?.type === "diagnostic" && typeof event.text === "string" && event.text.length <= maxText) {
+          diagnostics.push(event.text);
+        }
+      }
+    } catch {
+      if (current === turn) {
+        diagnostics.push("stream_failed");
+        finish(turn, "failed");
+      }
+    } finally {
+      if (iterator && !exhausted) Promise.resolve().then(() => iterator.return?.()).catch(() => {});
+    }
+    return false;
+  }
+
+  function callState(call) {
+    return call.undoState?.() === "undone" ? "undone" : call.state;
+  }
+
+  function undo() {
+    if (!granted || current) return false;
+    const turn = conversation.at(-1);
+    if (!turn || !sameTarget(turn.target, view.sync(-1))) return false;
+    const calls = turn.edits.filter(call => callState(call) === "committed");
+    return calls.length > 0 && view.undoSteps(calls.map(call => call.step));
+  }
+
+  return {
+    send, undo,
+    regenerate() {
+      if (!granted || current || !conversation.length) return Promise.resolve(false);
+      const { prompt } = conversation.at(-1);
+      undo();
+      return send(prompt);
+    },
+    stop() {
+      if (current) finish(current, "stopped");
+    },
+    revoke() {
+      granted = false;
+      if (current && scope(current, view.sync(-1)) === "revoked") finish(current, "revoked", "revoked");
+    },
+    rotateCredential() {
+      credentialRevision++;
+    },
+    snapshot(visible = view) {
+      const live = view.sync(-1);
+      const preview = current && !scope(current, live) && sameTarget(live, visible.sync(-1))
+        ? [...current.calls.values()].findLast(call =>
+            call.state === "preview" && call.preview?.revision === live.revision)?.preview
+        : null;
+      return {
+        preview: preview ? structuredClone(preview) : null,
+        conversation: conversation.map(turn => ({
+          state: turn.state,
+          text: turn.state === "streaming" ? "" : safeText(turn.text),
+          calls: [...turn.calls.values()].map(call => ({
+            tool: call.tool, state: callState(call), ...(call.reason && { reason: call.reason }),
+          })),
+        })),
+        diagnostics: diagnostics.map(safeText),
+      };
+    },
+  };
+}

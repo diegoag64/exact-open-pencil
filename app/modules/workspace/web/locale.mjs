@@ -1,16 +1,48 @@
 export const findLabels = {
-  "en": "Find|Search in|This page|All pages|Match case|Whole word|Previous match|Next match|{current} of {total}|No matches",
-  "ar": "بحث|البحث في|هذه الصفحة|كل الصفحات|مطابقة حالة الأحرف|كلمة كاملة|النتيجة السابقة|النتيجة التالية|{current} من {total}|لا توجد نتائج",
-  "de": "Suchen|Suchen in|Diese Seite|Alle Seiten|Groß-/Kleinschreibung beachten|Ganzes Wort|Vorheriger Treffer|Nächster Treffer|{current} von {total}|Keine Treffer",
-  "es": "Buscar|Buscar en|Esta página|Todas las páginas|Coincidir mayúsculas y minúsculas|Palabra completa|Coincidencia anterior|Coincidencia siguiente|{current} de {total}|Sin coincidencias",
-  "fr": "Rechercher|Rechercher dans|Cette page|Toutes les pages|Respecter la casse|Mot entier|Occurrence précédente|Occurrence suivante|{current} sur {total}|Aucune occurrence",
-  "it": "Trova|Cerca in|Questa pagina|Tutte le pagine|Maiuscole/minuscole|Parola intera|Risultato precedente|Risultato successivo|{current} di {total}|Nessun risultato",
-  "ja": "検索|検索範囲|このページ|すべてのページ|大文字と小文字を区別|単語単位|前の一致|次の一致|{current} / {total}|一致なし",
-  "ko": "찾기|찾을 범위|이 페이지|모든 페이지|대소문자 구분|단어 단위로|이전 결과|다음 결과|{total}개 중 {current}번째|결과 없음",
-  "pl": "Znajdź|Szukaj w|Ta strona|Wszystkie strony|Uwzględnij wielkość liter|Całe wyrazy|Poprzednie trafienie|Następne trafienie|{current} z {total}|Brak trafień",
-  "pt-BR": "Localizar|Buscar em|Esta página|Todas as páginas|Diferenciar maiúsculas de minúsculas|Palavra inteira|Resultado anterior|Próximo resultado|{current} de {total}|Nenhum resultado",
-  "ru": "Найти|Искать в|Эта страница|Все страницы|Учитывать регистр|Слово целиком|Предыдущее совпадение|Следующее совпадение|{current} из {total}|Нет совпадений",
-  "zh-CN": "查找|查找范围|当前页面|所有页面|区分大小写|全字匹配|上一个匹配项|下一个匹配项|第 {current} 项，共 {total} 项|无匹配项",
+  "en": "Find|Search in|This page|All pages|Match case|Whole word|Previous match|Next match|{current} of {total}|No matches|Replace|Replace with|Replace all",
+  "ar": "بحث|البحث في|هذه الصفحة|كل الصفحات|مطابقة حالة الأحرف|كلمة كاملة|النتيجة السابقة|النتيجة التالية|{current} من {total}|لا توجد نتائج|استبدال|استبدال بـ|استبدال الكل",
+  "de": "Suchen|Suchen in|Diese Seite|Alle Seiten|Groß-/Kleinschreibung beachten|Ganzes Wort|Vorheriger Treffer|Nächster Treffer|{current} von {total}|Keine Treffer|Ersetzen|Ersetzen durch|Alle ersetzen",
+  "es": "Buscar|Buscar en|Esta página|Todas las páginas|Coincidir mayúsculas y minúsculas|Palabra completa|Coincidencia anterior|Coincidencia siguiente|{current} de {total}|Sin coincidencias|Reemplazar|Reemplazar con|Reemplazar todo",
+  "fr": "Rechercher|Rechercher dans|Cette page|Toutes les pages|Respecter la casse|Mot entier|Occurrence précédente|Occurrence suivante|{current} sur {total}|Aucune occurrence|Remplacer|Remplacer par|Tout remplacer",
+  "it": "Trova|Cerca in|Questa pagina|Tutte le pagine|Maiuscole/minuscole|Parola intera|Risultato precedente|Risultato successivo|{current} di {total}|Nessun risultato|Sostituisci|Sostituisci con|Sostituisci tutto",
+  "ja": "検索|検索範囲|このページ|すべてのページ|大文字と小文字を区別|単語単位|前の一致|次の一致|{current} / {total}|一致なし|置換|置換後|すべて置換",
+  "ko": "찾기|찾을 범위|이 페이지|모든 페이지|대소문자 구분|단어 단위로|이전 결과|다음 결과|{total}개 중 {current}번째|결과 없음|바꾸기|바꿀 내용|모두 바꾸기",
+  "pl": "Znajdź|Szukaj w|Ta strona|Wszystkie strony|Uwzględnij wielkość liter|Całe wyrazy|Poprzednie trafienie|Następne trafienie|{current} z {total}|Brak trafień|Zamień|Zamień na|Zamień wszystko",
+  "pt-BR": "Localizar|Buscar em|Esta página|Todas as páginas|Diferenciar maiúsculas de minúsculas|Palavra inteira|Resultado anterior|Próximo resultado|{current} de {total}|Nenhum resultado|Substituir|Substituir por|Substituir tudo",
+  "ru": "Найти|Искать в|Эта страница|Все страницы|Учитывать регистр|Слово целиком|Предыдущее совпадение|Следующее совпадение|{current} из {total}|Нет совпадений|Заменить|Заменить на|Заменить все",
+  "zh-CN": "查找|查找范围|当前页面|所有页面|区分大小写|全字匹配|上一个匹配项|下一个匹配项|第 {current} 项，共 {total} 项|无匹配项|替换|替换为|全部替换",
+};
+
+export const findKindLabels = {
+  "en": "Find options|All|Text|Frame / Group|Component|Instance|Image|Shape|Other",
+  "ar": "خيارات البحث|الكل|نص|إطار / مجموعة|مكوّن|نسخة|صورة|شكل|أخرى",
+  "de": "Suchoptionen|Alle|Text|Frame / Gruppe|Komponente|Instanz|Bild|Form|Andere",
+  "es": "Opciones de búsqueda|Todo|Texto|Marco / Grupo|Componente|Instancia|Imagen|Forma|Otros",
+  "fr": "Options de recherche|Tout|Texte|Cadre / Groupe|Composant|Instance|Image|Forme|Autre",
+  "it": "Opzioni di ricerca|Tutto|Testo|Cornice / Gruppo|Componente|Istanza|Immagine|Forma|Altro",
+  "ja": "検索オプション|すべて|テキスト|フレーム / グループ|コンポーネント|インスタンス|画像|シェイプ|その他",
+  "ko": "찾기 옵션|전체|텍스트|프레임 / 그룹|컴포넌트|인스턴스|이미지|도형|기타",
+  "pl": "Opcje wyszukiwania|Wszystko|Tekst|Ramka / Grupa|Komponent|Instancja|Obraz|Kształt|Inne",
+  "pt-BR": "Opções de busca|Tudo|Texto|Frame / Grupo|Componente|Instância|Imagem|Forma|Outros",
+  "ru": "Параметры поиска|Все|Текст|Фрейм / Группа|Компонент|Экземпляр|Изображение|Фигура|Другое",
+  "zh-CN": "查找选项|全部|文本|画框 / 编组|组件|实例|图片|形状|其他",
+};
+
+// OpenPencil statuses, from the pinned catalogs. layerCount holds its one and many forms.
+export const statusKeys = ["status", "statuses", "addStatus", "removeStatus", "editStatuses", "mixed", "setFor", "moveTo", "hiddenInside", "preset", "presetHandoff", "presetSimple", "presetReview", "custom", "name", "color", "newStatus", "deleteStatus", "inUse", "noStatus", "figmaShows", "readyForDev", "completed", "oneLayer", "manyLayers", "impactHeading", "restore", "chooseWhere", "discardTitle", "discardDescription", "discard", "cancel", "apply", "close", "moveUp", "moveDown", "workflowChanged"];
+export const statusLabels = {
+  "en": "Status|Statuses|Add status|Remove status|Edit statuses…|Mixed|Set for {count} of {total} layers|Move to|{state} is hidden while this layer is inside {layer}|Preset|Figma handoff|Simple|Design review|Custom|Name|Color|New status|Delete status|{state} is on {layers}. Move them to:|No status|Shows in Figma as {status}|Ready for dev|Completed|{count} layer|{count} layers|Applying changes what these layers show|Restore|Choose where the layers in each deleted status go|Discard changes to statuses?|The changes you made here have not been applied.|Discard|Cancel|Apply|Close|Move up|Move down|Statuses changed. Reopen this dialog to edit the latest version.",
+  "ar": "الحالة|الحالات|إضافة حالة|إزالة الحالة|تعديل الحالات…|مختلطة|معيّنة لـ {count} من {total} طبقة|نقل إلى|الحالة {state} مخفية ما دامت هذه الطبقة داخل {layer}|إعداد مسبق|تسليم Figma|بسيط|مراجعة التصميم|مخصّص|الاسم|اللون|حالة جديدة|حذف الحالة|الحالة {state} مستخدمة في {layers}. انقلها إلى:|بلا حالة|تظهر في Figma بالحالة {status}|جاهز للتطوير|مكتمل|طبقة واحدة|{count} طبقة|سيؤدي التطبيق إلى تغيير ما تعرضه هذه الطبقات|استعادة|اختر وجهة الطبقات في كل حالة محذوفة|تجاهل التغييرات على الحالات؟|لم تُطبَّق التغييرات التي أجريتها هنا.|تجاهل|إلغاء|تطبيق|إغلاق|نقل لأعلى|نقل لأسفل|تغيرت الحالات. أعد فتح الحوار لتعديل أحدث إصدار.",
+  "de": "Status|Status|Status hinzufügen|Status entfernen|Status bearbeiten…|Gemischt|Für {count} von {total} Ebenen|Verschieben nach|{state} ist ausgeblendet, solange die Ebene in {layer} liegt|Vorlage|Figma-Übergabe|Einfach|Design-Review|Eigene|Name|Farbe|Neuer Status|Status löschen|{state} ist auf {layers}. Verschieben nach:|Kein Status|In Figma als {status} angezeigt|Bereit für die Entwicklung|Abgeschlossen|{count} Ebene|{count} Ebenen|Beim Anwenden ändert sich, was diese Ebenen zeigen|Wiederherstellen|Wähle, wohin die Ebenen gelöschter Status gehen|Änderungen an den Status verwerfen?|Die Änderungen hier wurden noch nicht angewendet.|Verwerfen|Abbrechen|Anwenden|Schließen|Nach oben|Nach unten|Status geändert. Dialog erneut öffnen, um die aktuelle Version zu bearbeiten.",
+  "es": "Estado|Estados|Añadir estado|Quitar estado|Editar estados…|Mixto|Para {count} de {total} capas|Mover a|{state} está oculto mientras la capa esté dentro de {layer}|Plantilla|Entrega en Figma|Sencillo|Revisión de diseño|Personalizado|Nombre|Color|Nuevo estado|Eliminar estado|{state} está en {layers}. Moverlas a:|Sin estado|En Figma se muestra como {status}|Listo para desarrollo|Completado|{count} capa|{count} capas|Al aplicar cambia lo que muestran estas capas|Restaurar|Elige adónde van las capas de cada estado eliminado|¿Descartar los cambios en los estados?|Los cambios hechos aquí no se han aplicado.|Descartar|Cancelar|Aplicar|Cerrar|Subir|Bajar|Los estados cambiaron. Vuelve a abrir el diálogo para editar la última versión.",
+  "fr": "Statut|Statuts|Ajouter un statut|Retirer le statut|Modifier les statuts…|Mixte|Pour {count} calques sur {total}|Déplacer vers|{state} est masqué tant que le calque est dans {layer}|Modèle|Transmission Figma|Simple|Revue de design|Personnalisé|Nom|Couleur|Nouveau statut|Supprimer le statut|{state} est sur {layers}. Les déplacer vers :|Aucun statut|Affiché dans Figma comme {status}|Prêt pour le développement|Terminé côté dev|{count} calque|{count} calques|Appliquer change ce qu’affichent ces calques|Rétablir|Choisissez où vont les calques de chaque statut supprimé|Abandonner les modifications des statuts ?|Les modifications faites ici n’ont pas été appliquées.|Abandonner|Annuler|Appliquer|Fermer|Monter|Descendre|Les statuts ont changé. Rouvrez la fenêtre pour modifier la dernière version.",
+  "it": "Stato|Stati|Aggiungi stato|Rimuovi stato|Modifica stati…|Misto|Per {count} livelli su {total}|Sposta in|{state} è nascosto finché il livello è dentro {layer}|Modello|Consegna in Figma|Semplice|Revisione del design|Personalizzato|Nome|Colore|Nuovo stato|Elimina stato|{state} è su {layers}. Spostali in:|Nessuno stato|In Figma appare come {status}|Pronto per lo sviluppo|Completato|{count} livello|{count} livelli|Applicando cambia ciò che mostrano questi livelli|Ripristina|Scegli dove vanno i livelli di ogni stato eliminato|Annullare le modifiche agli stati?|Le modifiche fatte qui non sono state applicate.|Annulla modifiche|Annulla|Applica|Chiudi|Sposta su|Sposta giù|Gli stati sono cambiati. Riapri la finestra per modificare la versione aggiornata.",
+  "ja": "ステータス|ステータス|ステータスを追加|ステータスを削除|ステータスを編集…|混在|{total} 件中 {count} 件のレイヤーに設定|移動先|レイヤーが {layer} の中にある間、{state} は非表示です|プリセット|Figma への引き渡し|シンプル|デザインレビュー|カスタム|名前|色|新しいステータス|ステータスを削除|{state} は {layers}に設定されています。移動先:|ステータスなし|Figma では {status} と表示|開発準備完了|開発完了|{count} レイヤー|{count} レイヤー|適用すると、これらのレイヤーの表示が変わります|元に戻す|削除するステータスのレイヤーの移動先を選んでください|ステータスの変更を破棄しますか？|ここでの変更はまだ適用されていません。|破棄|キャンセル|適用|閉じる|上へ移動|下へ移動|ステータスが変更されました。ダイアログを開き直して最新版を編集してください。",
+  "ko": "상태|상태|상태 추가|상태 제거|상태 편집…|혼합|총 {total}개 중 {count}개 레이어에 설정됨|이동 위치|이 레이어가 {layer} 안에 있는 동안 {state} 상태는 숨겨집니다|프리셋|Figma 핸드오프|심플|디자인 리뷰|사용자 지정|이름|색상|새 상태|상태 삭제|{state} 상태가 {layers}에 사용 중입니다. 이동할 상태:|상태 없음|Figma에서 {status}(으)로 표시됨|개발 준비 완료|완료됨|레이어 {count}개|레이어 {count}개|적용하면 이 레이어들의 표시 상태가 바뀝니다|복원|삭제된 각 상태에 속한 레이어를 어디로 옮길지 선택하세요|상태 변경 사항을 버리시겠습니까?|여기서 변경한 내용은 아직 적용되지 않았습니다.|버리기|취소|적용|닫기|위로 이동|아래로 이동|상태가 변경되었습니다. 대화 상자를 다시 열어 최신 버전을 편집하세요.",
+  "pl": "Status|Statusy|Dodaj status|Usuń status|Edytuj statusy…|Różne|Dla {count} z {total} warstw|Przenieś do|{state} jest ukryty, dopóki warstwa jest w {layer}|Szablon|Przekazanie w Figmie|Prosty|Przegląd projektu|Własny|Nazwa|Kolor|Nowy status|Usuń status|{state} ma {layers}. Przenieś je do:|Bez statusu|W Figmie widoczny jako {status}|Gotowe do wdrożenia|Ukończone|{count} warstwa|{count} warstw|Po zastosowaniu te warstwy będą wyglądać inaczej|Przywróć|Wybierz, dokąd trafią warstwy z usuniętych statusów|Odrzucić zmiany statusów?|Zmiany wprowadzone tutaj nie zostały zastosowane.|Odrzuć|Anuluj|Zastosuj|Zamknij|Przesuń w górę|Przesuń w dół|Statusy się zmieniły. Otwórz okno ponownie, aby edytować najnowszą wersję.",
+  "pt-BR": "Status|Status|Adicionar status|Remover status|Editar status…|Misto|Definido para {count} de {total} camadas|Mover para|{state} fica oculto enquanto esta camada estiver dentro de {layer}|Predefinição|Handoff do Figma|Simples|Revisão de design|Personalizado|Nome|Cor|Novo status|Excluir status|{state} está em {layers}. Mova-as para:|Sem status|Aparece no Figma como {status}|Pronto para desenvolvimento|Concluído|{count} camada|{count} camadas|Aplicar muda o que estas camadas mostram|Restaurar|Escolha para onde vão as camadas de cada status excluído|Descartar as alterações nos status?|As alterações que você fez aqui não foram aplicadas.|Descartar|Cancelar|Aplicar|Fechar|Mover para cima|Mover para baixo|Os status mudaram. Reabra a janela para editar a versão mais recente.",
+  "ru": "Статус|Статусы|Добавить статус|Убрать статус|Изменить статусы…|Разные|Для {count} из {total} слоёв|Перенести в|«{state}» скрыт, пока слой находится внутри «{layer}»|Шаблон|Передача в Figma|Простой|Дизайн-ревью|Свой|Название|Цвет|Новый статус|Удалить статус|«{state}» у {layers}. Перенести их в:|Без статуса|В Figma показывается как «{status}»|Готово к разработке|Завершено|{count} слой|{count} слоёв|После применения эти слои будут выглядеть иначе|Вернуть|Выберите, куда перенести слои из удалённых статусов|Отменить изменения статусов?|Изменения ещё не применены.|Отменить|Отмена|Применить|Закрыть|Переместить вверх|Переместить вниз|Статусы изменились. Откройте окно заново для редактирования последней версии.",
+  "zh-CN": "状态|状态|添加状态|移除状态|编辑状态…|混合|已为 {total} 个图层中的 {count} 个设置|移至|图层位于「{layer}」内时，「{state}」处于隐藏状态|预设|Figma 交付|简单|设计审查|自定义|名称|颜色|新状态|删除状态|「{state}」用于 {layers}。将它们移至：|无状态|在 Figma 中显示为「{status}」|可供开发|开发完成|{count} 个图层|{count} 个图层|应用后，这些图层的显示会改变|恢复|请选择已删除状态中的图层移至何处|放弃对状态的更改？|此处的更改尚未应用。|放弃|取消|应用|关闭|上移|下移|状态已更改。请重新打开对话框以编辑最新版本。",
 };
 
 // OpenPencil files.searchFiles, checked against the pinned catalogs in tools/file/locale.mjs.
@@ -1695,6 +1727,26 @@ export const motionScrubLabels = {
   "zh-CN": ["拖动查看动画", "结束动画预览", "时间（秒）", "播放动画", "暂停动画"],
 };
 
+export function speakerNotesLabels(language) {
+  const labels = presentationLabels[language] ?? presentationLabels.en;
+  return { slideLabel: labels[4], notesLabel: labels[8] };
+}
+
+export const slideSkipLabels = {
+  en: ["Skip slide", "Unskip slide"],
+  ar: ["تخطي الشريحة", "إظهار الشريحة في العرض"],
+  de: ["Folie überspringen", "Folie wieder anzeigen"],
+  es: ["Omitir diapositiva", "Volver a mostrar diapositiva"],
+  fr: ["Ignorer la diapositive", "Réinclure la diapositive"],
+  it: ["Salta diapositiva", "Includi di nuovo la diapositiva"],
+  ja: ["スライドをスキップ", "スライドのスキップを解除"],
+  ko: ["슬라이드 건너뛰기", "슬라이드 건너뛰기 해제"],
+  pl: ["Pomiń slajd", "Pokaż ponownie slajd"],
+  "pt-BR": ["Pular slide", "Voltar a exibir slide"],
+  ru: ["Пропустить слайд", "Снова показывать слайд"],
+  "zh-CN": ["跳过幻灯片", "取消跳过幻灯片"],
+};
+
 export const presentationLabels = {
   en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause", "Speaker notes"],
   ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت", "ملاحظات المتحدث"],
@@ -1889,6 +1941,36 @@ export const textPropertyLabels = {
   "pt-BR": ["Propriedades de texto", "Criar propriedade de texto", "Aplicar"],
   "ru": ["Текстовые свойства", "Создать текстовое свойство", "Применить"],
   "zh-CN": ["文本属性", "创建文本属性", "应用"],
+};
+
+export const propertyManagementLabels = {
+  "en": ["Instance swap properties", "Rename property", "Delete property"],
+  "ar": ["خصائص تبديل النسخة", "إعادة تسمية الخاصية", "حذف الخاصية"],
+  "de": ["Eigenschaften zum Instanztausch", "Eigenschaft umbenennen", "Eigenschaft löschen"],
+  "es": ["Propiedades de intercambio de instancias", "Renombrar propiedad", "Eliminar propiedad"],
+  "fr": ["Propriétés de permutation d’instance", "Renommer la propriété", "Supprimer la propriété"],
+  "it": ["Proprietà di sostituzione delle istanze", "Rinomina proprietà", "Elimina proprietà"],
+  "ja": ["インスタンス交換プロパティ", "プロパティ名を変更", "プロパティを削除"],
+  "ko": ["인스턴스 교체 속성", "속성 이름 바꾸기", "속성 삭제"],
+  "pl": ["Właściwości zamiany instancji", "Zmień nazwę właściwości", "Usuń właściwość"],
+  "pt-BR": ["Propriedades de troca de instância", "Renomear propriedade", "Excluir propriedade"],
+  "ru": ["Свойства замены экземпляра", "Переименовать свойство", "Удалить свойство"],
+  "zh-CN": ["实例交换属性", "重命名属性", "删除属性"],
+};
+
+export const nestedInstanceLabels = {
+  "en": ["Nested instances", "Its component has no properties to expose"],
+  "ar": ["النسخ المتداخلة", "لا يحتوي مكوّنها على خصائص لإظهارها"],
+  "de": ["Verschachtelte Instanzen", "Ihre Komponente hat keine Eigenschaften zum Freigeben"],
+  "es": ["Instancias anidadas", "Su componente no tiene propiedades que exponer"],
+  "fr": ["Instances imbriquées", "Son composant n’a aucune propriété à exposer"],
+  "it": ["Istanze nidificate", "Il suo componente non ha proprietà da esporre"],
+  "ja": ["ネストされたインスタンス", "このコンポーネントには公開できるプロパティがありません"],
+  "ko": ["중첩된 인스턴스", "이 컴포넌트에는 노출할 속성이 없습니다"],
+  "pl": ["Zagnieżdżone instancje", "Jej komponent nie ma właściwości do udostępnienia"],
+  "pt-BR": ["Instâncias aninhadas", "O componente dela não tem propriedades para expor"],
+  "ru": ["Вложенные экземпляры", "У его компонента нет свойств, которые можно показать"],
+  "zh-CN": ["嵌套实例", "其组件没有可公开的属性"],
 };
 
 export const homeActions = {

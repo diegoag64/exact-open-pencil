@@ -8,13 +8,14 @@ import {
   figJamToolbarKind,
   resolveEditorProfile,
 } from "@open-pencil/core";
+import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { createConnector, layoutConnector } from "@open-pencil/scene-graph/connectors";
 import { figJamColor } from "@open-pencil/scene-graph/figjam";
 import { boardProfile, selectionBoardToolbar, shortcutTool } from "../../engine/boards.mjs";
 import { findDocumentReader, readDocument, writeDocument } from "../../engine/formats.mjs";
 import { receive } from "../../engine/projection.mjs";
-import { bindDocument, replay } from "../../engine/session.mjs";
+import { bindDocument, replay, selectedTextTarget } from "../../engine/session.mjs";
 
 const undo = { kind: "undo" };
 const redo = { kind: "redo" };
@@ -215,6 +216,55 @@ export function boardCases(test, equal, ids, send, reject) {
     }
   });
 
+  test("board drawing targets generated labels across undo and fresh-ID replay", () => {
+    const portGraph = new SceneGraph(ids());
+    portGraph.documentKind = "board";
+    const session = bindDocument("drawing", portGraph);
+    const view = session.attach("writer");
+    try {
+      // Scaled sticky drag (single undo step) + invalid scale/position rejection
+      reject(view, { kind: "stickyCreate", x: 216, y: 424, scale: 0, position: { x: 96, y: 304 } }, "invalid");
+      reject(view, { kind: "stickyCreate", x: 216, y: 424, scale: 0.5 }, "invalid");
+      const scaledSticky = send(view, {
+        kind: "stickyCreate", x: 216, y: 424, scale: 128 / 240, position: { x: 96, y: 304 },
+      }).created;
+      const scaledNode = portGraph.getNode(scaledSticky);
+      equal([round(scaledNode.x), round(scaledNode.y), round(scaledNode.width), round(scaledNode.height)],
+        [96, 304, 128, 128]);
+      const stickyLabelId = selectedTextTarget(portGraph, view.snapshot().selection, view.snapshot().page);
+      equal(Boolean(stickyLabelId), true);
+      const measured = run => withTextMeasurer(node => ({ width: node.width, height: node.height }), run);
+      measured(() => send(view, { kind: "replaceText", id: stickyLabelId, start: 0, end: 0, text: "sx" }));
+      equal(portGraph.getNode(stickyLabelId).text, "sx");
+      measured(() => send(view, undo));
+      equal(portGraph.getNode(stickyLabelId).text, "");
+      send(view, undo);
+      equal(portGraph.getNode(scaledSticky), undefined);
+
+      const shape = send(view, { kind: "shapeWithTextCreate", x: 96, y: 80, width: 128, height: 64 }).created;
+      const shapeLabelId = selectedTextTarget(portGraph, [shape], view.snapshot().page);
+      equal(Boolean(shapeLabelId), true);
+      measured(() => send(view, { kind: "replaceText", id: shapeLabelId, start: 0, end: 0, text: "rs" }));
+      equal(portGraph.getNode(shapeLabelId).text, "rs");
+      measured(() => send(view, undo));
+      equal(portGraph.getNode(shapeLabelId).text, "");
+
+      measured(() => send(view, redo));
+      const graph = new SceneGraph(ids(9900));
+      graph.documentKind = "board";
+      const result = measured(() => replay("drawing", session.log(), ids(9900), graph));
+      try {
+        const { selection, page } = result.views.get("writer").snapshot();
+        equal(graph.getNode(selectedTextTarget(graph, selection, page)).text, "rs");
+        equal(boardState(graph, true), boardState(portGraph, true));
+      } finally {
+        result.session.close();
+      }
+    } finally {
+      session.close();
+    }
+  });
+
   test("board palette, sticky notes, shapes with text, and sections match Core with undo, redo, and replay", () => {
     const portGraph = new SceneGraph(ids());
     portGraph.documentKind = "board";
@@ -326,12 +376,13 @@ export function boardCases(test, equal, ids, send, reject) {
       const a = send(view, { kind: "shapeWithTextCreate", x: 0, y: 0, width: 120, height: 80 }).created;
       const b = send(view, { kind: "shapeWithTextCreate", x: 300, y: 0, width: 120, height: 80 }).created;
       const conn = send(view, {
-        kind: "connectorCreate",
+        kind: "connectorCreate", clearSelection: true,
         start: { nodeId: a, magnet: "RIGHT" },
         end: { nodeId: b, magnet: "LEFT" },
         lineType: "ELBOWED",
         endCap: "ARROW_LINES",
       }).created;
+      equal(view.snapshot().selection, []);
       send(view, {
         kind: "connectorStyle",
         ids: [conn],

@@ -7,9 +7,8 @@ import {
 } from "@open-pencil/core";
 import { adjustRunsForDelete } from "@open-pencil/core/text";
 import { boundEndpoint, connectorsAffectedBy, createConnector, freeEndpoint, layoutConnector } from "@open-pencil/scene-graph/connectors";
-import { generatedFrameOwner } from "@open-pencil/scene-graph/generated";
+import { SHAPE_WITH_TEXT_SIZE, STICKY_SIZE, generatedFrameOwner } from "@open-pencil/scene-graph/generated";
 import { FIGJAM_COLOR_NAMES, FIGJAM_TEXT_SIZES, figJamColor } from "@open-pencil/scene-graph/figjam";
-import { SHAPE_WITH_TEXT_SIZE } from "@open-pencil/scene-graph/generated";
 import { isShapeWithTextType } from "@open-pencil/scene-graph/shape-with-text";
 import { paragraphIndexAt, paragraphStylesAfterEdit, paragraphStylesInRange, withListType } from "@open-pencil/scene-graph/text";
 
@@ -195,8 +194,17 @@ function validEndpoint(graph, page, endpoint) {
 export function boardError(graph, page, intent, selection) {
   const { kind } = intent;
   switch (kind) {
-    case "stickyCreate":
-      return finite(intent.x, intent.y) ? null : "invalid";
+    case "stickyCreate": {
+      if (!finite(intent.x, intent.y)) return "invalid";
+      if (intent.scale !== undefined || intent.position !== undefined) {
+        if (!finite(intent.scale) || intent.scale <= 0 ||
+            !intent.position || typeof intent.position !== "object" ||
+            !finite(intent.position.x, intent.position.y)) return "invalid";
+        const side = STICKY_SIZE * intent.scale;
+        if (side < 1 || side > 4096) return "invalid";
+      }
+      return null;
+    }
     case "stickyColor": {
       const ids = targetIds(intent, selection);
       if (!ids) return "invalid";
@@ -268,6 +276,7 @@ export function boardError(graph, page, intent, selection) {
       return editableTargets(graph, page, ids, "SECTION");
     }
     case "connectorCreate": {
+      if (intent.clearSelection !== undefined && typeof intent.clearSelection !== "boolean") return "invalid";
       const startError = validEndpoint(graph, page, intent.start);
       if (startError) return startError;
       const endError = validEndpoint(graph, page, intent.end);
@@ -301,8 +310,18 @@ export function boardError(graph, page, intent, selection) {
 export function editBoard(editor, page, intent, selection) {
   const ids = intent.ids ?? selection;
   switch (intent.kind) {
-    case "stickyCreate":
-      return editor.createStickyNote(page, { x: intent.x, y: intent.y }).id;
+    case "stickyCreate": {
+      if (intent.scale === undefined) {
+        return editor.createStickyNote(page, { x: intent.x, y: intent.y }).id;
+      }
+      let created;
+      editor.undo.runBatch("Create sticky", () => {
+        const sticky = editor.createStickyNote(page, { x: intent.x, y: intent.y });
+        editor.scaleStickyNote(sticky.id, intent.scale, intent.position);
+        created = sticky.id;
+      });
+      return created;
+    }
     case "stickyColor": {
       const color = typeof intent.color === "string" ? figJamColor(intent.color) : intent.color;
       editor.setStickyColor(ids, color);
@@ -373,7 +392,8 @@ export function editBoard(editor, page, intent, selection) {
           ...(intent.text !== undefined && { text: intent.text }),
         });
         editor.runLayoutForNode(connector.id);
-        editor.select([connector.id]);
+        if (intent.clearSelection) editor.clearSelection();
+        else editor.select([connector.id]);
         return connector.id;
       });
       return id;
