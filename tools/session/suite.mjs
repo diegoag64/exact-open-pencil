@@ -3,6 +3,8 @@ import { fontManager, getStyleAt } from "@open-pencil/core/text";
 import { createEditor } from "@open-pencil/core";
 import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { sharedStyleDetachPatch, sharedStylePatch } from "@open-pencil/scene-graph/shared-styles";
+import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { shaderOfEffect } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
@@ -2569,6 +2571,209 @@ test("variable bindings and their history require a text measurer", () => {
   doc.close();
 });
 
+const createStyle = (id, styleType, name) => ({ kind: "styleCreate", id, styleType, name });
+const applyStyle = (id, styleKind, styleId) => ({ kind: "styleApply", id, styleKind, styleId });
+const updateStyle = (styleId, changes) => ({ kind: "styleUpdate", styleId, ...changes });
+const styleNames = { FILL: "createPaintStyle", TEXT: "createTextStyle", EFFECT: "createEffectStyle", GRID: "createGridStyle" };
+function styled() {
+  const fixture = bindable();
+  const { graph, page, leaf, label, outer } = fixture;
+  graph.updateNode(leaf, { boundVariables: { "fills/0/color": "accent" } });
+  const other = graph.createNode("RECTANGLE", page, { name: "other", strokes: [{ ...paint, weight: 4, align: "OUTSIDE" }] }).id;
+  const heading = graph.createNode("TEXT", page, { text: "Title", fontSize: 32, textAutoResize: "NONE" }).id;
+  graph.updateNode(outer, { layoutGrids: [{ pattern: "GRID", visible: true, color: { r: 1, g: 0, b: 0, a: 0.1 }, sectionSize: 8 }] });
+  return { ...fixture, other, heading, label };
+}
+// Stands in for Inter being loaded, without font bytes.
+function styleTest(name, run) {
+  test(name, () => {
+    fontManager.isStyleLoaded = family => family === "Inter";
+    try {
+      run();
+    } finally {
+      delete fontManager.isStyleLoaded;
+    }
+  });
+}
+const styleId = (graph, name) => [...graph.getAllNodes()].find(node => node.sharedStyleType && node.name === name).source.id;
+// Everything a style command may touch, with random style IDs replaced by names.
+function styleState(graph, fixture) {
+  const nodes = [...graph.getAllNodes()];
+  const styles = nodes.filter(node => node.sharedStyleType);
+  const state = [...["outer", "leaf", "other", "label", "heading"].map(key => graph.getNode(fixture[key])), ...styles]
+    .map(node => Object.fromEntries(["name", "fills", "strokes", "effects", "layoutGrids", "fontSize", "fontFamily",
+      "styleRuns", "boundVariables", "fillStyleId", "strokeStyleId", "textStyleId", "effectStyleId", "gridStyleId",
+      "sharedStyleType", "internalOnly"].map(key => [key, node[key]])));
+  return styles.reduce((json, style) => json.replaceAll(style.source.id, "style:" + style.name), JSON.stringify(state));
+}
+const layerStyles = [["leaf", "fill", "FILL", "Brand"], ["leaf", "effect", "EFFECT", "Raised"],
+  ["outer", "grid", "GRID", "Eight"], ["heading", "text", "TEXT", "Heading"]];
+const takers = { fill: "other", effect: "other", grid: "inner", text: "label" };
+
+styleTest("shared styles are created, applied, updated and detached as pinned Core does", () => {
+  const port = styled(), reference = styled();
+  const source = createEditor({ graph: reference.graph });
+  const figma = new FigmaAPI(reference.graph);
+  const doc = bindDocument("styles", port.graph);
+  const view = doc.attach("writer");
+  const same = () => equal(styleState(port.graph, port), styleState(reference.graph, reference));
+  const steps = [styleState(port.graph, port)];
+  const step = (label) => {
+    same();
+    equal(view.snapshot().undo, label);
+    steps.push(styleState(port.graph, port));
+  };
+  measured(() => {
+    for (const [layer, styleKind, type, name] of layerStyles) {
+      const { created } = send(view, createStyle(port[layer], type, ` ${name} `));
+      equal(created, styleId(port.graph, name));
+      const style = figma[styleNames[type]]();
+      style.name = name;
+      const from = figma.getNodeById(reference[layer]);
+      if (type === "TEXT") Object.assign(style, { fontName: from.fontName, fontSize: from.fontSize });
+      else if (type === "FILL") style.paints = from.fills;
+      else if (type === "GRID") style.layoutGrids = from.layoutGrids;
+      else style.effects = from.effects;
+      step(`Create ${{ FILL: "paint", TEXT: "text", EFFECT: "effect", GRID: "grid" }[type]} style`);
+      const taker = takers[styleKind];
+      for (const target of styleKind === "fill" ? [[taker, "fill"], [taker, "stroke"]] : [[taker, styleKind]]) {
+        const [key, kind] = target;
+        equal(send(view, applyStyle(port[key], kind, created)).created, undefined);
+        const node = reference.graph.getNode(reference[key]);
+        source.updateNodeWithUndo(node.id, sharedStylePatch(reference.graph, kind, node, style.id,
+          reference.graph.getSharedStyleNode(style.id, type)), `Apply ${kind} style`);
+        step(`Apply ${kind} style`);
+        equal(port.graph.getNode(port[key])[`${kind}StyleId`], created);
+      }
+    }
+    // Updating a style restyles what uses it, and keeps the variable it takes from the layer.
+    port.graph.updateNode(port.leaf, { fills: [{ ...paint, color: port.red }], boundVariables: {} });
+    reference.graph.updateNode(reference.leaf, { fills: [{ ...paint, color: reference.red }], boundVariables: {} });
+    steps.length = 0;
+    steps.push(styleState(port.graph, port));
+    send(view, updateStyle(styleId(port.graph, "Brand"), { id: port.leaf, name: "Ink" }));
+    const brand = figma.getStyleById(styleId(reference.graph, "Brand"));
+    brand.name = "Ink";
+    brand.paints = figma.getNodeById(reference.leaf).fills;
+    step("Update style");
+    for (const key of ["leaf", "other"]) equal(port.graph.getNode(port[key]).fills[0].color, port.red);
+    equal(port.graph.getNode(port.other).strokes[0].color, port.red);
+    equal(port.graph.getNode(port.other).strokes[0].weight, 4);
+    send(view, applyStyle(port.other, "fill", null));
+    source.updateNodeWithUndo(reference.other, sharedStyleDetachPatch("fill"), "Detach fill style");
+    step("Detach fill style");
+    equal(port.graph.getNode(port.other).fills[0].color, port.red);
+
+    const final = styleState(port.graph, port);
+    for (let i = steps.length - 2; i >= 0; i--) {
+      send(view, undo);
+      equal(styleState(port.graph, port), steps[i]);
+    }
+    while (view.snapshot().redo) send(view, redo);
+    equal(styleState(port.graph, port), final);
+  });
+  doc.close();
+});
+
+styleTest("shared style commands refuse what they cannot apply and record no no-op", () => {
+  const fixture = styled();
+  const { graph, page, leaf, other, label, outer } = fixture;
+  const doc = bindDocument("style refusals", graph);
+  const view = doc.attach("writer");
+  measured(() => {
+    const fill = send(view, createStyle(leaf, "FILL", "Brand")).created;
+    const text = send(view, createStyle(label, "TEXT", "Body")).created;
+    const before = styleState(graph, fixture);
+    const { revision } = view.snapshot();
+    const nodes = [...graph.getAllNodes()].length;
+    for (const [intent, reason] of [
+      [createStyle("missing", "FILL", "x"), "unknown-layer"],
+      [createStyle(leaf, "PAINT", "x"), "invalid"],
+      [createStyle(leaf, "FILL", "  "), "invalid"],
+      [createStyle(leaf, "FILL", "a\0"), "invalid"],
+      [createStyle(leaf, "TEXT", "x"), "unknown-field"],
+      [createStyle(leaf, "GRID", "x"), "unknown-field"],
+      [updateStyle("S:none,", { name: "x" }), "unknown-style"],
+      [updateStyle(fill, {}), "invalid"],
+      [updateStyle(fill, { name: "" }), "invalid"],
+      [updateStyle(fill, { id: "missing" }), "unknown-layer"],
+      [updateStyle(text, { id: leaf }), "unknown-field"],
+      [applyStyle("missing", "fill", fill), "unknown-layer"],
+      [applyStyle(leaf, "paint", fill), "invalid"],
+      [applyStyle(leaf, "fill", "S:none,"), "unknown-style"],
+      [applyStyle(leaf, "effect", fill), "type"],
+      [applyStyle(leaf, "text", text), "unknown-field"],
+    ]) reject(view, intent, reason);
+    equal(send(view, applyStyle(other, "fill", null)).revision, revision);
+    equal(send(view, updateStyle(fill, { name: "Brand" })).revision, revision);
+    equal([styleState(graph, fixture), [...graph.getAllNodes()].length], [before, nodes]);
+    send(view, applyStyle(other, "fill", fill));
+    equal(send(view, applyStyle(other, "fill", fill)).revision, revision + 1);
+  });
+  const path = graph.createNode("TEXT", page, { text: "Arc", textAutoResize: "NONE",
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true } }).id;
+  measured(() => {
+    const text = styleId(graph, "Body");
+    reject(view, applyStyle(path, "text", text), "invalid");
+    graph.updateNode(path, { textStyleId: text });
+    reject(view, updateStyle(text, { id: label }), "invalid");
+    send(view, updateStyle(text, { name: "Copy" }));
+    send(view, applyStyle(path, "text", null));
+  });
+  doc.close();
+});
+
+styleTest("text styles require loaded faces", () => {
+  const { graph, label } = styled();
+  graph.updateNode(label, { fontFamily: "Unloaded Witness" });
+  const doc = bindDocument("style faces", graph);
+  const view = doc.attach("writer");
+  reject(view, createStyle(label, "TEXT", "Body"), "unloaded-font");
+  graph.updateNode(label, { fontFamily: "Inter" });
+  const { created } = measured(() => send(view, createStyle(label, "TEXT", "Body")));
+  graph.updateNode([...graph.getAllNodes()].find(node => node.source.id === created).id, { fontFamily: "Unloaded Witness" });
+  reject(view, updateStyle(created, { id: label }), "unloaded-font");
+  measured(() => send(view, updateStyle(created, { name: "Copy" })));
+  doc.close();
+});
+
+styleTest("shared style edits and their history require a text measurer", () => {
+  const { graph, leaf, label } = styled();
+  graph.updateNode(label, { textAutoResize: "HEIGHT" });
+  const doc = bindDocument("style measurement", graph);
+  const view = doc.attach("writer");
+  const edit = createStyle(leaf, "FILL", "Brand");
+  reject(view, edit, "unmeasured-text");
+  const { created } = measured(() => send(view, edit));
+  reject(view, applyStyle(label, "fill", created), "unmeasured-text");
+  reject(view, updateStyle(created, { id: leaf }), "unmeasured-text");
+  reject(view, undo, "unmeasured-text");
+  equal(measured(() => send(view, undo)).revision, 2);
+  reject(view, redo, "unmeasured-text");
+  equal(measured(() => send(view, redo)).revision, 3);
+  doc.close();
+});
+
+styleTest("shared style journal replays with fresh style and layer IDs", () => {
+  const { graph } = styled();
+  const doc = bindDocument("style journal", graph);
+  const view = doc.attach("writer");
+  const { created: layer } = send(view, create);
+  const { created } = measured(() => send(view, createStyle(layer, "FILL", "Brand")));
+  measured(() => {
+    send(view, applyStyle(layer, "stroke", created));
+    send(view, updateStyle(created, { name: "Ink" }));
+  });
+  const copy = styled().graph;
+  const playback = measured(() => replay("style journal copy", doc.log(), undefined, copy));
+  const copied = styleId(copy, "Ink");
+  equal(copied === created, false);
+  const [page] = copy.getPages();
+  equal(copy.getChildren(page.id).find(node => node.name === create.name).strokeStyleId, copied);
+  playback.session.close();
+  doc.close();
+});
+
 test("binding journal replays onto layers created in the session", () => {
   const { graph } = variables();
   const doc = bindDocument("binding journal", graph);
@@ -2834,6 +3039,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 80) throw Error(`incomplete session suite: ${passed.length} of 80`);
+if (passed.length !== 85) throw Error(`incomplete session suite: ${passed.length} of 85`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
