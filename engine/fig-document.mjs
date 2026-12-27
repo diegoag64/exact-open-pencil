@@ -28,6 +28,7 @@ import demo from "./demo.fig";
 import { indexedPathGlyphs, openArchive, writeExportSettingsFig } from "./archive.mjs";
 import { createDocumentGraph, getNodeEditCapability, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
+import { readIcon } from "@open-pencil/scene-graph/icons";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { layOutPreparedText } from "@open-pencil/core/layout";
 import {
@@ -306,10 +307,13 @@ function pageLeaf(node) {
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
 }
 
-function emptyPageFrame(node, scene = graph) {
+// Empty frames and placed icons move as one layer on any page.
+function wholePageFrame(node, scene = graph) {
   return node && container(node) && !node.isMask && !node.internalOnly &&
     !node.rotation && !node.skew && !node.flipX && !node.flipY && node.visible &&
-    node.layoutMode === "NONE" && node.childIds.length === 0 && scene.getNode(node.parentId)?.type === "CANVAS";
+    node.layoutMode === "NONE" && scene.getNode(node.parentId)?.type === "CANVAS" &&
+    (node.childIds.length === 0 ||
+      (!!readIcon(node) && scene.getChildren(node.id).every(child => child.type === "VECTOR" && vectorLayer(child))));
 }
 
 function movableLayer(node, scene = graph) {
@@ -318,7 +322,7 @@ function movableLayer(node, scene = graph) {
 
 function framedPage(page) {
   const [first] = graph.getChildren(page);
-  return container(first) && !emptyPageFrame(first);
+  return container(first) && !wholePageFrame(first);
 }
 
 function supportedBox(n) {
@@ -335,7 +339,7 @@ function supported(page, scene = graph) {
     !layers ||
     layers.some(
       (n, i) =>
-        (!pageLeaf(n) && !emptyPageFrame(n, scene) && !rectangleFrame(n, scene) &&
+        (!pageLeaf(n) && !wholePageFrame(n, scene) && !rectangleFrame(n, scene) &&
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
             (n.rotation && !(i === 0 && transformedSection(n, scene))))) ||
@@ -428,7 +432,7 @@ function supportedCardChildren(children, auto) {
 }
 
 function movableFrame(node, scene) {
-  return emptyPageFrame(node, scene) || (node?.visible && !node.locked &&
+  return wholePageFrame(node, scene) || (node?.visible && !node.locked &&
     node.layoutMode !== "NONE" && simpleFrame(node) && scene.getNode(node.parentId)?.type === "CANVAS" &&
     supportedCardChildren(scene.getChildren(node.id), true));
 }
@@ -1896,6 +1900,7 @@ async function transfer(message, state, native, rasterizer) {
   const controller = new WorkspaceTransferController({ provider });
   const doc = figTransferDocument({
     graph, view: target, state, signal: transferSignal, handleStore: controller.getHandleStore(state.doc),
+    isWholeLayer: node => wholePageFrame(node),
     validatePage() {
       if (!supported(graph.getNode(state.page))) throw new UnsupportedPage();
     },
@@ -1939,6 +1944,8 @@ async function transfer(message, state, native, rasterizer) {
         : (await controller.replaceImageAsset({ ...options, nodeId, bytes, mimeType, resetCrop: resetCrop === true })).undoGroupId;
       if (undoGroupId && rasterizer?.effectInput && graph.closest(nodeId, layer => !!shaderEffectChain(layer)))
         await refreshShaders(state.page, rasterizer);
+    } else if (action === "insertIcon") {
+      await doc.insertIcon({ name: message.name, point, signal: transferSignal });
     } else if (action === "drop") {
       const { deferredDocuments, inserted } = await controller.drop({
         ...options, dataTransfer: data, files: transferFiles, point,

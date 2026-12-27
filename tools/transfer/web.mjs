@@ -49,7 +49,29 @@ try {
       }
     };
   });
-  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  const iconRequests = [];
+  const heart = '<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/>';
+  // Canned Iconify answers keep the probe offline.
+  const iconify = url => {
+    iconRequests.push(url.pathname + url.search);
+    const headers = { "Access-Control-Allow-Origin": "*" };
+    const json = body => ({ headers, contentType: "application/json", body: JSON.stringify(body) });
+    const query = url.searchParams.get("query");
+    if (url.pathname === "/search")
+      return query === "offline" ? { headers, status: 503 } :
+        json({ icons: query === "nothing" ? [] : ["lucide:heart", "lucide:missing", "../escape:x"] });
+    if (url.pathname === "/lucide.json") return json(url.searchParams.get("icons") === "heart"
+      ? { prefix: "lucide", width: 24, height: 24, icons: { heart: { body: heart } } }
+      : { prefix: "lucide", icons: {}, not_found: ["missing"] });
+    return { headers, contentType: "image/svg+xml",
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#000">${heart}</svg>` };
+  };
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin) return route.continue();
+    if (mode === "--insert-icon" && url.origin === "https://api.iconify.design") return route.fulfill(iconify(url));
+    return route.abort();
+  });
   await page.goto(origin);
   await page.getByTestId("welcome-skip").click();
   await page.getByTestId("home-new-design").click();
@@ -96,7 +118,142 @@ try {
   const image = { name: "Probe.png", bytes: await png("#7b53db"), type: "image/png" };
   if (mode === "--replace-image") await verifyReplacement();
   else if (mode === "--crop-image") await verifyCrop();
+  else if (mode === "--insert-icon") await verifyIcon();
   else await verifyTransfer();
+
+  async function verifyIcon() {
+    const insert = page.getByRole("button", { name: "Insert icon", exact: true });
+    const field = page.getByRole("searchbox");
+    const heartChoice = page.getByRole("button", { name: "lucide:heart", exact: true });
+    const status = page.locator('output[role="status"]');
+    const x = page.getByLabel("X", { exact: true });
+    const darkPixels = () => canvas.evaluate(element => {
+      const { data } = element.getContext("2d").getImageData(0, 0, element.width, element.height);
+      let dark = 0;
+      for (let i = 0; i < data.length; i += 4)
+        if (data[i + 3] === 255 && data[i] < 40 && data[i + 1] < 40 && data[i + 2] < 40) dark++;
+      return dark;
+    });
+    const choose = async (name = heartChoice) => {
+      await insert.click();
+      await field.fill("heart");
+      await name.click();
+    };
+    const before = await darkPixels();
+    await insert.click();
+    await field.fill("nothing");
+    await page.getByText("No icons found.").waitFor();
+    await field.fill("offline");
+    await page.getByText("Icons could not be loaded.").waitFor();
+    await field.fill("");
+    await field.pressSequentially("heart");
+    await heartChoice.waitFor();
+    assert.equal(await page.locator("#icon-picker button").count(), 2, "Invalid result names are dropped");
+    await expect.poll(() => heartChoice.locator("img").evaluate(img => img.naturalWidth)).toBe(24);
+    await page.screenshot({ path: proof.replace(/\.png$/, "-picker.png"), animations: "disabled" });
+    await field.press("Escape");
+    assert.equal(await field.isVisible(), false);
+    await snapshot(0);
+
+    await choose(page.getByRole("button", { name: "lucide:missing", exact: true }));
+    await status.and(page.locator(".error")).filter({ hasText: "The icon could not be inserted." }).waitFor();
+    assert.equal((await snapshot(0)).children, "");
+
+    await choose();
+    const inserted = await snapshot(1);
+    assert.equal(inserted.undo, "Insert icon");
+    assert.equal(inserted.selection, inserted.children);
+    assert.equal(await field.isVisible(), false);
+    const drawn = await darkPixels();
+    assert.ok(drawn > before + 20, `Icon must paint: ${before} then ${drawn}`);
+    assert.deepEqual(iconRequests.filter(path => path.startsWith("/lucide.json")),
+      ["/lucide.json?icons=missing", "/lucide.json?icons=heart"]);
+    await canvas.focus();
+    await page.keyboard.press(mod + "+z");
+    assert.equal((await snapshot(2)).children, "");
+    assert.equal(await darkPixels(), before);
+    await page.keyboard.press(mod + "+Shift+z");
+    assert.equal((await snapshot(3)).children, inserted.children);
+    console.log("PASS icon search states, invalid names, failed icon, one-step insert and undo/redo");
+
+    await page.getByTestId("insert").click();
+    const mixed = await snapshot(4);
+    assert.equal(mixed.children.split(",").length, 2);
+    await insert.click();
+    await field.pressSequentially("hearts");
+    for (const key of ["Backspace", "ArrowLeft", "ArrowUp", "Delete"]) await field.press(key);
+    assert.deepEqual(await snapshot(4), mixed, "Search field keys must not edit the selected layer");
+    await field.press("Escape");
+    await choose();
+    const third = await snapshot(5);
+    assert.equal(third.children.split(",").length, 3, "Icons must join a page of plain layers");
+    const moved = Number(await x.inputValue()) + 100;
+    await x.fill(String(moved));
+    await x.press("Enter");
+    await snapshot(6);
+    assert.equal(Number(await x.inputValue()), moved);
+    const y = page.getByLabel("Y", { exact: true });
+    const top = Number(await y.inputValue());
+    const box = await canvas.boundingBox();
+    const center = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(...center);
+    await page.mouse.down();
+    await page.mouse.move(center[0], center[1] + 60, { steps: 4 });
+    await page.mouse.up();
+    assert.equal((await snapshot(7)).undo, "Move");
+    assert.ok(Math.abs(Number(await y.inputValue()) - top - 60) < 2, "A canvas drag must move the whole icon");
+    await canvas.focus();
+    const kept = await snapshot(7);
+    await page.keyboard.press(mod + "+x");
+    await status.and(page.locator(".error")).waitFor();
+    assert.equal((await snapshot(7)).children, kept.children, "Cut must not delete an icon it cannot copy");
+    await page.screenshot({ path: proof, animations: "disabled" });
+    console.log("PASS icons share a page with shapes and move as one layer");
+
+    await page.getByTestId("save").click();
+    await expect(board).toHaveAttribute("data-saved", "7");
+    const pending = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Download FIG" }).click();
+    const bytes = await readFile(await (await pending).path());
+    assert.equal((await drop([{ name: "Icons.fig", bytes: bytes.toString("base64") }])).accepted, true);
+    await page.locator("#workspace-tabs").getByRole("button", { name: /^Icons\.fig/ }).waitFor();
+    const reopened = await snapshot(0);
+    assert.equal(reopened.children.split(",").length, 3);
+    const rows = page.locator("[data-layer]").filter({ hasText: /heart/i });
+    assert.equal(await rows.count(), 2);
+    await rows.first().click();
+    await board.and(page.locator('[data-selection]:not([data-selection=""])[aria-busy="false"]')).waitFor();
+    const reopenedX = Number(await x.inputValue());
+    await x.fill(String(reopenedX + 10));
+    await x.press("Enter");
+    await snapshot(1);
+    assert.deepEqual(errors, []);
+    console.log("PASS FIG save/reopen keeps both icons movable");
+
+    await page.getByTestId("file-menu").click();
+    await page.getByTestId("file-new-design").click();
+    await snapshot(0);
+    for (const revision of [1, 2]) {
+      await page.getByTestId("insert").click();
+      await snapshot(revision);
+    }
+    await choose();
+    const stacked = (await snapshot(3)).children.split(",");
+    await page.locator("[data-layer]").filter({ hasText: "Port witness" }).first().click();
+    await board.and(page.locator('[data-selection]:not([data-selection=""])[aria-busy="false"]')).waitFor();
+    const cut = (await snapshot(3)).selection;
+    assert.notEqual(cut, stacked[2]);
+    await canvas.focus();
+    await page.keyboard.press(mod + "+x");
+    assert.deepEqual((await snapshot(4)).children.split(","), stacked.filter(id => id !== cut),
+      "Cut must allow a rectangle below an icon");
+    await page.keyboard.press(mod + "+v");
+    const restacked = (await snapshot(5)).children.split(",");
+    assert.deepEqual(restacked.slice(0, 2), stacked.filter(id => id !== cut), "Paste must not move an icon to the back");
+    assert.equal(restacked.length, 3);
+    assert.deepEqual(errors, []);
+    console.log("PASS cut and paste keep an icon above rectangles");
+  }
 
   async function verifyTransfer() {
     const fill = { type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, visible: true, opacity: 1 };

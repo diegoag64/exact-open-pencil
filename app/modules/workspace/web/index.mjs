@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -17,7 +17,7 @@ import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRg
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, writeWebSelection } from "./transfer.mjs";
+import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, iconPreviewUrl, searchIcons, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageCropFields = ["x", "y", "width", "height"];
@@ -1129,6 +1129,12 @@ class Workspace {
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
+          <button type="button" id="insert-icon" aria-controls="icon-picker" aria-expanded="false" disabled></button>
+          <form id="icon-picker" role="search" hidden>
+            <input type="search" maxlength="64" autocomplete="off" aria-labelledby="insert-icon">
+            <p role="status" hidden></p>
+            <div></div>
+          </form>
           <button type="button" id="replace-image" hidden disabled></button>
           <input type="file" id="replacement-image" accept="${replacementImageTypes.join(",")}" hidden>
           <button type="button" id="crop-image" aria-controls="image-crop" aria-expanded="false" hidden disabled></button>
@@ -1471,6 +1477,7 @@ class Workspace {
       if (!this.busy && selection?.length === 1 && instanceSwapTargets?.some(target => target.id === componentId))
         this.apply({ kind: "instanceSwap", id: selection[0], componentId });
     };
+    this.bindIconPicker();
     this.libraryPanel = this.find("#library-panel");
     this.libraryList = this.find(".library-list");
     this.libraryCheckButton = this.find("#library-check");
@@ -3854,6 +3861,7 @@ class Workspace {
     this.busy = true;
     this.find(".asset-export").disabled = true;
     this.replaceImageButton.disabled = true;
+    this.iconButton.disabled = true;
     this.libraryCheckButton.disabled = true;
     this.libraryApplyButton.disabled = true;
     this.cropImageButton.disabled = true;
@@ -3966,6 +3974,91 @@ class Workspace {
     return current?.tab === tab && this.worker === worker && current.nodeId === nodeId && current.page === page &&
       current.activePane === activePane && current.visit === visit && current.revision === revision;
   }
+  bindIconPicker() {
+    const button = this.iconButton = this.find("#insert-icon");
+    const form = this.iconPicker = this.find("#icon-picker");
+    const field = form.querySelector("input");
+    const status = form.querySelector("p");
+    const results = form.querySelector("div");
+    let timer, request;
+    const report = (index = 0) => {
+      status.hidden = !index;
+      status.dataset.label = index;
+      status.textContent = index ? iconLabels[this.language][index] : "";
+    };
+    const stop = () => {
+      clearTimeout(timer);
+      request?.abort();
+      request = undefined;
+    };
+    const choose = async name => {
+      const tab = this.tabs.get(this.active);
+      if (!tab?.worker || this.busy) return;
+      const canvas = this.activeCanvas();
+      const pane = this.panes[this.state.activePane ?? 0];
+      const point = { x: (canvas.clientWidth / 2 - pane.left) / pane.scale,
+        y: (canvas.clientHeight / 2 - pane.top) / pane.scale };
+      this.closeIconPicker();
+      canvas.focus({ preventScroll: true });
+      await this.canvasTransfer("insertIcon", { doc: tab, name, point });
+    };
+    const search = async () => {
+      stop();
+      const query = field.value.trim();
+      results.replaceChildren();
+      report();
+      if (!query) return;
+      const current = request = new AbortController();
+      try {
+        const names = await searchIcons({ query, signal: current.signal });
+        if (request !== current) return;
+        report(names.length ? 0 : 2);
+        results.replaceChildren(...names.map(name => {
+          const choice = document.createElement("button");
+          choice.type = "button";
+          choice.title = name;
+          choice.setAttribute("aria-label", name);
+          const preview = Object.assign(document.createElement("img"),
+            { alt: "", loading: "lazy", crossOrigin: "anonymous", referrerPolicy: "no-referrer" });
+          preview.src = iconPreviewUrl(name);
+          choice.append(preview);
+          choice.onclick = () => choose(name);
+          return choice;
+        }));
+      } catch {
+        if (request === current) report(3);
+      }
+    };
+    this.closeIconPicker = () => {
+      stop();
+      form.hidden = true;
+      field.value = "";
+      results.replaceChildren();
+      report();
+      button.setAttribute("aria-expanded", "false");
+    };
+    button.onclick = () => {
+      if (!form.hidden) return this.closeIconPicker();
+      form.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      field.focus({ preventScroll: true });
+    };
+    field.oninput = () => {
+      stop();
+      timer = setTimeout(search, 250);
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      search();
+    };
+    form.onkeydown = event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeIconPicker();
+      button.focus({ preventScroll: true });
+    };
+  }
   bindImageCrop() {
     const button = this.cropImageButton = this.find("#crop-image");
     const form = this.imageCropForm = this.find("#image-crop");
@@ -4025,7 +4118,7 @@ class Workspace {
     this.imageCropForm.hidden = true;
     this.cropImageButton.setAttribute("aria-expanded", "false");
   }
-  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop }) {
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
     const contents = channel && Promise.withResolvers();
@@ -4052,9 +4145,10 @@ class Workspace {
       this.transferring = tab;
       try {
         await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
-          nodeId, crop, bytes, mimeType, resetCrop,
+          nodeId, crop, bytes, mimeType, resetCrop, name,
           revision: this.state.revision, pane: this.state.activePane });
       } catch (error) {
+        if (action === "insertIcon") throw Error(iconLabels[this.language][4]);
         if (action === "cropImage") throw Error(imageCropLabels[this.language][7]);
         if (action !== "replaceImage") throw error;
         throw Error(imageReplacementLabels[this.language][1]);
@@ -4098,6 +4192,12 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    const [insertIcon, searchIcon] = iconLabels[code];
+    this.iconButton.textContent = insertIcon;
+    const iconSearch = this.iconPicker.querySelector("input");
+    iconSearch.placeholder = searchIcon;
+    const iconStatus = this.iconPicker.querySelector("p");
+    if (!iconStatus.hidden) iconStatus.textContent = iconLabels[code][iconStatus.dataset.label];
     this.replaceImageButton.textContent = imageReplacementLabels[code][0];
     const [crop, ...cropLabels] = imageCropLabels[code];
     this.cropImageButton.textContent = crop;
@@ -6121,6 +6221,8 @@ class Workspace {
   inspect() {
     this.inspectExport();
     this.inspectLink();
+    this.iconButton.disabled = !this.state || this.state.tour || this.busy;
+    if (this.state?.tour) this.closeIconPicker();
     this.replaceImageButton.hidden = !this.state?.imageTarget;
     this.replaceImageButton.disabled = this.replaceImageButton.hidden || this.busy;
     this.cropImageButton.hidden = !this.state?.imageCropWindow;
