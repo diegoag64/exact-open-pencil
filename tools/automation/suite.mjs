@@ -959,6 +959,127 @@ test("wrong origin cannot create through the browser MessageChannel", () => usin
   });
 }));
 
+function concreteCalls(f, url, browser) {
+  const flags = (from, target) => ["--url", url, "--origin", from,
+    ...(target ? ["--doc", target.docId, "--incarnation", target.incarnation] : [])];
+  return {
+    sdk: (name, args, { credential = "edit", target = f.doc } = {}) => f.sdk(credential).call(target, name, args),
+    cli: (name, args, { credential = "edit", from = origin, target } = {}) =>
+      subprocess(credential, ...flags(from, target), ...(name ? ["call", name, JSON.stringify(args)] : ["tools"])),
+    stdio: async (name, args, { credential = "edit", from = origin, target } = {}) => {
+      const messages = await stdioReplies(credential, flags(from, target), [handshake,
+        name ? rpc("tools/call", { name, arguments: args }) : rpc("tools/list", {})]);
+      assert.equal(messages.length, 2);
+      assert.equal(messages[0].result.protocolVersion, handshake.params.protocolVersion);
+      return messages[1];
+    },
+    http: (name, args, { credential = "edit", from = origin, target } = {}) =>
+      http(url, name ? rpc("tools/call", { name, arguments: args }) : rpc("tools/list", {}), {
+        auth: "Bearer " + credential, from,
+        headers: target && { "X-OpenPencil-Doc": target.docId, "X-OpenPencil-Incarnation": target.incarnation },
+      }),
+    browser: (name, args, { credential = "tab-a", from = origin, target } = {}) => {
+      const invoke = client => name ? client.call(credential, name, args) : client.listTools(credential);
+      return target ? withBrowser(f, { origin: from, target, tabId: "tab-b" }, invoke)
+        : from !== origin ? withBrowser(f, { origin: from }, invoke) : invoke(browser);
+    },
+  };
+}
+
+function assertConcreteResult(surface, reply, result, tool, message) {
+  const envelope = { ok: true, result };
+  const response = { jsonrpc: "2.0", id: create.id, result };
+  const expected = { sdk: envelope, browser: envelope, cli: { exitCode: 0, json: envelope },
+    http: { status: 200, message: response }, stdio: tool ? { ...response, result: content(result) } : response };
+  assert.deepEqual(reply, expected[surface], message);
+}
+
+function assertConcreteRefusal(surface, reply, reason) {
+  const toolError = reason === "unknown-layer";
+  const error = stdioError(create.id, -32000, reason);
+  const expected = { sdk: denied(reason), browser: denied(reason), cli: { exitCode: 1, json: denied(reason) },
+    http: { status: toolError ? 200 : 403, message: error },
+    stdio: toolError ? { jsonrpc: "2.0", id: create.id, result: { ...content({ error: reason }), isError: true } } : error };
+  assert.deepEqual(reply, expected[surface], `${surface} ${reason} envelope`);
+}
+
+function assertConcreteCommit(surface, tool, reply, witness, before, { rows, changed, selection, created }) {
+  const { doc, incarnation, revision, sequence, page, visit, dirty, undo, redo } = witness.snapshot();
+  const message = `${surface} ${tool} trace`;
+  assert.equal(revision, before.revision + 1, message);
+  assert.equal(sequence, before.sequence + 1, message);
+  assert.deepEqual(witness.snapshot().rows, rows, message);
+  assert.deepEqual(witness.sync(before.revision, before.visit).delta,
+    { page, changed, removed: [], order: rows.map(row => row.id) }, message);
+  assertConcreteResult(surface, reply, { docId: doc, incarnation, revision, sequence, page, visit,
+    selection, rows, dirty, undo, redo, ...(created === undefined ? {} : { created }) }, true, message);
+}
+
+test("concrete transport Step 3 parity and batch undo", () => using({}, f => withHttp(f, url =>
+  withBrowser(f, {}, async browser => {
+    const witness = f.session.attach("step-3-witness", "edit");
+    const other = f.other.attach("step-3-other", "edit");
+    const state = () => [witness.snapshot(), other.snapshot()];
+    const seeded = witness.apply(witness.request({ kind: "create", ...shape, name: "Batch anchor" }));
+    assert.ok(seeded.created);
+    const otherBefore = other.snapshot();
+    const discovery = { tools: listTools() };
+    assert.equal(hashDiscovery(discovery), discoveryHash);
+
+    for (const [surface, call] of Object.entries(concreteCalls(f, url, browser))) {
+      const [before] = state();
+      if (surface !== "sdk") {
+        assertConcreteResult(surface, await call(), discovery, false, `${surface} discovery snapshot`);
+      }
+      assert.deepEqual(state(), [before, otherBefore], `${surface} discovery state`);
+
+      const made = await call("create", shape);
+      if (control && surface === "sdk") made.result.sequence++;
+      const row = witness.snapshot().rows.at(-1);
+      assert.ok(row);
+      for (const [key, value] of Object.entries(shape)) assert.equal(row[key], value, `${surface} rectangle ${key}`);
+      assert.equal(row.parentId, before.page);
+      const selection = [row.id];
+      const rows = [...before.rows, row];
+      assertConcreteCommit(surface, "create", made, witness, before, { rows, changed: [row], selection, created: row.id });
+      assert.deepEqual(other.snapshot(), otherBefore, `${surface} creation changed the other document`);
+
+      const anchor = before.rows.find(layer => layer.id === seeded.created);
+      const items = [{ id: anchor.id, x: 31, y: 47 }, { id: row.id, x: 53, y: 61 }];
+      const stable = state();
+      const refused = await call("batch", { items: [items[0], { ...items[1], id: "missing" }] });
+      assertConcreteRefusal(surface, refused, "unknown-layer");
+      assert.deepEqual(state(), stable, `${surface} invalid batch changed session state`);
+      const attempts = [
+        [{ credential: "unknown" }, "invalid_credential"],
+        [{ target: f.second }, "wrong_session"],
+        ...(surface === "sdk" ? [] : [[{ from: foreignOrigin }, "wrong_origin"]]),
+      ];
+      for (const [options, reason] of attempts) {
+        assertConcreteRefusal(surface, await call("create", shape, options), reason);
+        assert.deepEqual(state(), stable, `${surface} ${reason} changed session state`);
+      }
+      if (surface === "cli") {
+        assert.deepEqual(await subprocess("edit", "--url", url, "--origin", origin, "call", "create", "{"),
+          { exitCode: 2, json: denied("invalid_usage") });
+        assert.deepEqual(state(), stable, "CLI usage error changed session state");
+      }
+
+      const moved = rows.map(layer => {
+        const item = items.find(({ id }) => id === layer.id);
+        return item ? { ...layer, x: item.x, y: item.y } : layer;
+      });
+      const changed = moved.filter((layer, index) => layer !== rows[index]);
+      assertConcreteCommit(surface, "batch", await call("batch", { items }), witness, stable[0],
+        { rows: moved, changed, selection });
+      const beforeUndo = witness.snapshot();
+      assertConcreteCommit(surface, "undo", await call("undo", {}), witness, beforeUndo,
+        { rows, changed: rows.filter((layer, index) => layer !== moved[index]), selection });
+      assert.equal(witness.snapshot().undo, stable[0].undo, `${surface} undo did not restore the prior history boundary`);
+      assert.deepEqual(other.snapshot(), otherBefore, `${surface} batch or undo changed the other document`);
+    }
+  }))));
+
 const evalParams = { name: "eval", arguments: { code: "wait for cancellation" } };
 const cancelRpc = requestId => ({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId } });
 function waitingEvaluator() {
@@ -1257,7 +1378,8 @@ test("roots are validated, narrowed by consent, and scoped across browser, HTTP 
   }
 });
 
-const selected = cases.filter(({ name }) => !control || name.startsWith("wrong origin"));
+const selected = cases.filter(({ name }) => !control || name.startsWith("wrong origin") ||
+  name === "concrete transport Step 3 parity and batch undo");
 let failures = 0;
 for (const { name, run } of selected) {
   try {

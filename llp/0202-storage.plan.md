@@ -10,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0202/storage` | Every interrupted write recovers a consistent version and never marks a later edit clean. (Step 3) | — | unmeasured |
+| `0202/storage` | Every interrupted write recovers a consistent version and never marks a later edit clean. (Step 3) | `python3 tools/storage.py`, `python3 tools/file.py --drafts`, `python3 tools/native.py --scoped-files` | holds |
 
 ## Implementation
 
@@ -45,11 +45,36 @@ identity do not carry over. A draft is checked only for a FIG signature before
 it is stored; opening it is the full parse. The reference lists recovery copies
 on Home instead of opening them; that list is not ported.
 
+[Step 2 browser drop, download, quota and eviction](../evidence/0202.md#step-2-browser-drop-download-quota-and-eviction):
+browser drafts write name metadata only after validated draft bytes persist,
+recovery ignores malformed keys and prunes unowned orphan names, browser copies
+validate FIG headers and use strict IndexedDB durability, and evicted IndexedDB
+copies are pruned from recents and the copy shelf when reopened. Headless
+Chromium and WebKit replay covers dropping a `.fig` file, editing and restoring
+its draft across restart, out-of-space Save Copy keeping dirty state and draft,
+retrying Save Copy, downloading and reopening the saved FIG ZIP, and pruning an
+evicted recent copy.
+
 [Step 4 macOS scoped files](../evidence/0202.md#step-4-macos-scoped-files):
 keep selected URLs in the native host and route Save Copy and Discard through
 the shared storage and autosave controller. Save Copy only creates a new
 destination; the source and any file already at the destination are left intact.
 
-Next open step: restore macOS drafts and durable recent-file grants after
-relaunch, and complete the drop/download and recent restoration workflows.
-Repeat the interruption and revision races through the shipped hosts for Step 3.
+[Step 6 macOS relaunch recovery](../evidence/0202.md#step-6-macos-relaunch-recovery):
+the native workspace lists private FIG drafts and opens them as dirty tabs
+without a destination. Recent files reopen through persisted read-only
+bookmarks; a missing or inaccessible recent entry is removed on reopen.
+The background two-launch witness restores the inserted layer, reopens the
+unchanged original from recents, clears the draft after Save Copy, and
+prunes the original after it is deleted.
+
+[Step 7 shipped-host interruption and revision races](../evidence/0202.md#step-7-shipped-host-interruption-and-revision-races):
+web Save Copy persists the current dirty draft before publishing the copy.
+Chromium, WebKit and the macOS workspace recover the edited draft after
+process kills on both sides of publication. A second edit during a draft
+write stays dirty and is recovered. Concurrent same-name browser saves
+produce distinct copies, and macOS refuses a racing destination writer.
+
+Next open step: verify real file panels, OS-level scope revocation and
+sandboxed distribution on macOS, and repeat applicable checks on non-macOS
+desktop hosts.
