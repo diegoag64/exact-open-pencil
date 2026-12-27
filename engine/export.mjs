@@ -211,7 +211,7 @@ async function writeDrawing(graph, target, setting) {
   const result = await adapters.get(setting.format).exportContent({ graph, target });
   return {
     ...result,
-    fileName: exportFileName(exportBaseName(graph, target), setting),
+    fileName: setting.format === "design-md" ? "DESIGN.md" : exportFileName(exportBaseName(graph, target), setting),
     warnings: result.warnings ?? [],
   };
 }

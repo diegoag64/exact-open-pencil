@@ -4,7 +4,7 @@ import { readSpecBundle, specBundle } from "@open-pencil/comark";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { isDesignSystemSpec, MAX_SPEC_SOURCE_LENGTH, readSpecBlock } from "@open-pencil/scene-graph/specs";
 import { parseMarkdown } from "comark";
-import { readDocument, writeDocument } from "../../engine/formats.mjs";
+import { findDocumentReader, readDocument, writeDocument } from "../../engine/formats.mjs";
 import { bindDocument, replay, replayAsync } from "../../engine/session.mjs";
 import { bundleSpec, readDesignSpec, readSpec, writeDesignSpec } from "../../engine/specs.mjs";
 
@@ -280,6 +280,12 @@ export async function specArchiveCase(equal, ids, send) {
       else if (format === "design-md") {
         equal((await readDesignSpec(file.data, "DESIGN.md")).issues, []);
         equal(file.data.includes("#0080FF"), true);
+        equal(findDocumentReader(file.fileName, file.mimeType), "design-md");
+        equal(file.fileName, "DESIGN.md");
+        const { graph: design } = await readDocument({
+          name: file.fileName, mimeType: file.mimeType, data: new TextEncoder().encode(file.data),
+        });
+        equal([...design.variables.values()].map(variable => variable.name), ["colors/unused"]);
       }
       else equal(readSpecBundle(file.data).ok, true);
       send(view, { kind: "exportSetting", target: settingsTarget, op: "remove", index: 0 });
