@@ -592,6 +592,33 @@ for (const [code, expected] of [[-32000, "auth_required"], [-32600, "resume_retr
   });
 }
 
+await check("stops an active Harness turn without closing its session", async () => {
+  const { launcher, starts, children: [child] } = sessionDouble({});
+  const owner = createAgentSession(harness, { launcher, sessionId: "logical" });
+  const sendTurn = id => owner.send({ id, method: "session.turn", params: { prompt: "work" } });
+  const turn = sendTurn("turn");
+  await tick();
+  await owner.cancelTurn();
+  await owner.cancelTurn();
+  const cancellations = child.writes.slice(2);
+  assert.deepEqual(cancellations.map(({ method, params }) => ({ method, params })),
+    [{ method: "session.cancel", params: { sessionId: "logical" } }]);
+  assert.equal(typeof cancellations[0].id, "string");
+  assert.notEqual(cancellations[0].id, "turn");
+  child.stdout(JSON.stringify({ type: "response", id: cancellations[0].id, result: { cancelled: true } }) + "\n");
+  child.stdout(JSON.stringify({ type: "response", id: "turn", result: { cancelled: true } }) + "\n");
+  assert.deepEqual((await turn).result, { cancelled: true });
+  await owner.cancelTurn();
+  const next = sendTurn("next");
+  await tick();
+  assert.deepEqual(child.writes.map(w => w.method), ["session.create", "session.turn", "session.cancel", "session.turn"]);
+  child.stdout(JSON.stringify({ type: "response", id: "next", result: { completed: true } }) + "\n");
+  assert.deepEqual((await next).result, { completed: true });
+  assert.equal(starts.length, 1);
+  assert.equal(child.kills, 0);
+  await owner.close();
+});
+
 await check("recreates the logical Harness session on next send without replaying pending work", async () => {
   const { launcher, starts, children: [first, second] } = sessionDouble({}, {});
   const configuration = { adapter: "pi", sandbox: "just-bash" };

@@ -579,6 +579,7 @@ export function createAgentSession(session, {
     if (!isTurn) return attempt.process.request(request);
     if (attempt.busy) throw failure("turn_in_progress", "The agent session already has an active turn.");
     attempt.busy = true;
+    attempt.cancelSent = false;
     if (isAcp) attempt.turn = createAcpSubagentTracker(chatId, attempt.sessionId);
     try {
       return await attempt.process.request(request, isAcp ? () => recordSession(attempt) : undefined);
@@ -599,8 +600,11 @@ export function createAgentSession(session, {
     },
     async cancelTurn() {
       const attempt = current;
-      if (!attempt?.turn || attempt.process.state !== "running") return;
-      const cancellation = attempt.process.cancelTurn({ sessionId: attempt.sessionId });
+      if (!attempt?.busy || attempt.cancelSent || attempt.process.state !== "running") return;
+      attempt.cancelSent = true;
+      const params = { sessionId: attempt.sessionId };
+      const cancellation = isAcp ? attempt.process.cancelTurn(params)
+        : attempt.process.send({ id: crypto.randomUUID(), method: "session.cancel", params });
       finishTurn(attempt);
       await cancellation;
     },
