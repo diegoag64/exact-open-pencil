@@ -103,9 +103,9 @@ def palette_notices(folder):
     shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
 
 
-def build(work, dist, fixed, *, effect_undo=False):
+def build(work, dist, fixed, *, effect_undo=False, settle_frame=False):
     app = shutil.copytree(ROOT / "app", work / "app")
-    if effect_undo:
+    if effect_undo or settle_frame:
         with (app / "modules/workspace/web/index.mjs").open("a") as module:
             module.write('\nroster["drawing-view"].view = class extends Workspace {\n'
                          '  constructor(...args) {\n'
@@ -120,7 +120,7 @@ def build(work, dist, fixed, *, effect_undo=False):
                     ["--static-web", "build", ".", "--out", dist]]:
         subprocess.run([CLI, *command], cwd=app, check=True)
     engine = dist / "engine"
-    bundle(work, engine, fixed, "fig-worker.mjs", "worker.js")
+    bundle(work, engine, fixed, "fig-worker.mjs", "worker.js", settle_frame=settle_frame)
     scene = SOURCE / "packages/scene-graph/node_modules"
     shutil.copyfile(scene / "image-size/LICENSE", engine / "image-size-LICENSE.txt")
     shutil.copyfile(scene / "valibot/LICENSE.md", engine / "valibot-LICENSE.md")
@@ -218,7 +218,7 @@ def restore_fig_bindings(script):
     script.write_text(source)
 
 
-def bundle(work, engine, fixed, entry, output):
+def bundle(work, engine, fixed, entry, output, *, settle_frame=False):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
     if fixed:
@@ -233,6 +233,16 @@ def bundle(work, engine, fixed, entry, output):
                              'self.testPathFont = data => fontManager.markLoaded("Path Arabic", "Regular", data);\n')
             elif entry == "mac-host.mjs":
                 module.write('self.testDeleteLayer = id => view.apply(view.request({ kind: "delete", id }));\n')
+        if settle_frame:
+            session = work / "engine/session.mjs"
+            source = session.read_text()
+            anchor = "  return {\n    attach,\n"
+            if source.count(anchor) != 1:
+                raise ValueError("Missing document session for shader settlement probe")
+            session.write_text(source.replace(anchor, anchor +
+                "    testSettleShaderFrames: () => editor.settleShaderFrames(),\n"))
+            with (work / "engine/fig-document.mjs").open("a") as module:
+                module.write("self.testSettleShaderFrames = () => session.testSettleShaderFrames();\n")
     demo = "public/demo.fig"
     check_asset(SOURCE / demo, LEDGER["sha256"][demo])
     shutil.copyfile(SOURCE / demo, work / "engine/demo.fig")
@@ -377,8 +387,9 @@ def verify_aurora_photo(capture):
 
 
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
-           cancellation=False, effect_undo=False, split_effects=False, hidden_effects=False, authoring=False):
-    focused = prepare_page or cancellation or effect_undo or split_effects or hidden_effects or authoring
+           cancellation=False, effect_undo=False, split_effects=False, hidden_effects=False,
+           settle_frame=False, authoring=False):
+    focused = prepare_page or cancellation or effect_undo or split_effects or hidden_effects or settle_frame or authoring
     if (viewport or paint or focused) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
@@ -400,7 +411,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
                             "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
-    mode = ("--paint-hidden-effects" if hidden_effects else "--paint-split-effects" if split_effects
+    mode = ("--paint-settle-frame" if settle_frame else "--paint-hidden-effects" if hidden_effects
+            else "--paint-split-effects" if split_effects
             else "--paint-effect-undo" if effect_undo
             else "--paint-cancellation" if cancellation
             else "--paint-prepare-page" if prepare_page else "--paint" if paint
@@ -434,6 +446,7 @@ if __name__ == "__main__":
     mode.add_argument("--paint-effect-undo", action="store_true", help="check shader effect edits and undo on Chromium and WebKit")
     mode.add_argument("--paint-split-effects", action="store_true", help="check shader effect splitting and removal on Chromium and WebKit")
     mode.add_argument("--paint-hidden-effects", action="store_true", help="check hidden shader effect splitting on Chromium and WebKit")
+    mode.add_argument("--paint-settle-frame", action="store_true", help="check settlement during a shader effect edit on Chromium and WebKit")
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
     options = args.parse_args()
     out = options.build
@@ -446,11 +459,12 @@ if __name__ == "__main__":
         work = Path(tmp)
         dist = out.resolve() if out else work / "dist"
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
-              or options.paint_hidden_effects)
+              or options.paint_hidden_effects, settle_frame=options.paint or options.paint_settle_frame)
         if out:
             print(dist)
         else:
             verify(dist, bun, viewport=options.viewport, paint=options.paint,
                    prepare_page=options.paint_prepare_page, cancellation=options.paint_cancellation,
                    effect_undo=options.paint_effect_undo, split_effects=options.paint_split_effects,
-                   hidden_effects=options.paint_hidden_effects, authoring=options.authoring)
+                   hidden_effects=options.paint_hidden_effects, settle_frame=options.paint_settle_frame,
+                   authoring=options.authoring)
