@@ -165,6 +165,14 @@ try {
         const red = top => ctx.getImageData(4, top - image.dy, 1, 1).data[0];
         if (red(y) !== 255 || red(y - 1) === 255) throw Error("Shader " + intent.kind + ": stale gap pixels");
       }
+      for (const [axis, end] of [["height", { x: 80, y: 180 }], ["width", { x: 24, y: 236 }]]) {
+        state = await ask("Straight vector", "apply", {
+          intent: { kind: "vector", op: "penCommit", points: [{ x: 24, y: 180 }, end] },
+        });
+        const row = state.rows.find(row => row.id === state.selection[0]);
+        if (row?.[axis] !== 0 || !row.boxHit || !state.images.some(image => image.id === row.id))
+          throw Error("Painted zero-" + axis + " vector needs a padded canvas hit box");
+      }
       return { trace, png: visual && strip.toDataURL("image/png").split(",")[1] };
     } finally {
       worker.terminate();
