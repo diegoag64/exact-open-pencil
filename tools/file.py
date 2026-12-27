@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +32,7 @@ def bundle_web_helpers(folder):
                     "--outfile=" + str(folder / "transfer.mjs")],
                    cwd=ROOT / "engine", check=True,
                    input=(b'export { bindWebWorkspace } from "./transfer-workspace.mjs";'
+                          b'export { DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";'
                           b'export { captureWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'))
     # This browser-only module has no Vue dependency. Load it on demand.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
@@ -217,11 +219,6 @@ def restore_fig_bindings(script):
     # Fig shifts variable IDs when inserting baked effects, but leaves
     # their multipliers at the raw record positions. Shift both maps
     # together in the same update, including for lazily loaded pages.
-    fields = [field for field in ("field", "field2")
-              if f"let updates = resolvedNumericBindingUpdate({field}, effectiveValue);" in source]
-    if len(fields) != 1:
-        raise ValueError("Check Fig's restored numeric binding layout")
-    field = fields[0]
     shifts = {
         "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables;":
             "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables, scales = node2.variableBindingScales;",
@@ -240,10 +237,6 @@ def restore_fig_bindings(script):
         # Fig stores the percentage conversion in scales.opacity, which
         # also includes the expression multiplier. Apply it once in the
         # layout pass so ordinary layers and shader frames agree.
-        f"let updates = resolvedNumericBindingUpdate({field}, effectiveValue);":
-            f"""let updates = {field} === "opacity" && scales.opacity !== undefined
-        ? {{ opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }}
-        : resolvedNumericBindingUpdate({field}, effectiveValue);""",
         "effects: effects2,\n      boundVariables: boundVariables2,":
             "effects: effects2,\n      boundVariables: boundVariables2, variableBindingScales: scales,",
     }
@@ -251,6 +244,13 @@ def restore_fig_bindings(script):
         if source.count(lookup) != 1:
             raise ValueError("Check Fig's restored variable bindings: " + lookup)
         source = source.replace(lookup, replacement)
+    source, count = re.subn(
+        r"let updates = resolvedNumericBindingUpdate\((field\d*), effectiveValue\);",
+        r'''let updates = \1 === "opacity" && scales.opacity !== undefined
+        ? { opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }
+        : resolvedNumericBindingUpdate(\1, effectiveValue);''', source)
+    if count != 1:
+        raise ValueError("Check Fig's restored numeric variable bindings")
     script.write_text(source)
 
 
@@ -451,10 +451,11 @@ def verify_aurora_photo(capture):
 
 
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
-           cancellation=False, effect_undo=False, fill_undo=False, split_effects=False, hidden_effects=False,
+           cancellation=False, effect_undo=False, fill_undo=False, preset_redraw=False, multi_fill=False, stroke_weight=False,
+           split_effects=False, hidden_effects=False,
            settle_frame=False, content_redraw=False, copy_image=False, copy_stale=False, authoring=False, help_menu=False,
            drafts=False, drafts_negative=False):
-    focused = (prepare_page or cancellation or effect_undo or fill_undo or split_effects or hidden_effects or
+    focused = (prepare_page or cancellation or effect_undo or fill_undo or preset_redraw or multi_fill or stroke_weight or split_effects or hidden_effects or
                settle_frame or content_redraw or copy_image or copy_stale or authoring or help_menu or drafts or drafts_negative)
     if (viewport or paint or focused) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
@@ -488,6 +489,9 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
             else "--paint-settle-frame" if settle_frame
             else "--paint-hidden-effects" if hidden_effects
             else "--paint-split-effects" if split_effects
+            else "--paint-preset-redraw" if preset_redraw
+            else "--paint-multi-fill" if multi_fill
+            else "--paint-stroke-weight" if stroke_weight
             else "--paint-fill-undo" if fill_undo
             else "--paint-effect-undo" if effect_undo
             else "--paint-cancellation" if cancellation
@@ -526,6 +530,9 @@ if __name__ == "__main__":
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
     mode.add_argument("--paint-effect-undo", action="store_true", help="check shader effect edits and undo on Chromium and WebKit")
     mode.add_argument("--paint-fill-undo", action="store_true", help="check shader fill edits and undo on Chromium and WebKit")
+    mode.add_argument("--paint-preset-redraw", action="store_true", help="check shader fill redraw after layout resize and preset undo")
+    mode.add_argument("--paint-multi-fill", action="store_true", help="check a single shader fill edit across several layers and undo")
+    mode.add_argument("--paint-stroke-weight", action="store_true", help="check centered shader stroke width, canvas clipping and undo")
     mode.add_argument("--paint-split-effects", action="store_true", help="check shader effect splitting and removal on Chromium and WebKit")
     mode.add_argument("--paint-hidden-effects", action="store_true", help="check hidden shader effect splitting on Chromium and WebKit")
     mode.add_argument("--paint-settle-frame", action="store_true", help="check settlement during a shader effect edit on Chromium and WebKit")
@@ -549,7 +556,8 @@ if __name__ == "__main__":
         dist = out.resolve() if out else work / "dist"
         automation = options.automation or options.automation_negative_control
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
-              or options.paint_hidden_effects, fill_undo=options.paint_fill_undo,
+              or options.paint_hidden_effects, fill_undo=options.paint_fill_undo or options.paint_preset_redraw
+              or options.paint_multi_fill or options.paint_stroke_weight,
               settle_frame=options.paint or options.paint_settle_frame,
               edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image
               or options.paint_copy_stale,
@@ -573,6 +581,8 @@ if __name__ == "__main__":
             verify(dist, bun, viewport=options.viewport, paint=options.paint,
                    prepare_page=options.paint_prepare_page, cancellation=options.paint_cancellation,
                    effect_undo=options.paint_effect_undo, fill_undo=options.paint_fill_undo,
+                   preset_redraw=options.paint_preset_redraw, multi_fill=options.paint_multi_fill,
+                   stroke_weight=options.paint_stroke_weight,
                    split_effects=options.paint_split_effects,
                    hidden_effects=options.paint_hidden_effects, settle_frame=options.paint_settle_frame,
                    content_redraw=options.paint_content_redraw, copy_image=options.paint_copy_image,

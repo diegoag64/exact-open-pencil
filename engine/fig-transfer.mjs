@@ -17,6 +17,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { inflateSync } from "fflate";
 import { preflight } from "./archive.mjs";
 import { checkSize, decodeFigmaHtmlPayload, wrapFigmaClipboardHtml } from "./transfer-format.mjs";
+import { visibleImageFillIndex } from "./transfer-media.mjs";
 import { TransferError } from "./transfer.mjs";
 
 const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
@@ -220,6 +221,12 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
   return { sourcePageId, sourceDocId, nodes };
 }
 
+export function editableImageFillIndex(graph, node, page) {
+  if (!node || graph.pageOf(node.id) !== page || overrideTarget(graph, node) ||
+      graph.closest(node.id, ancestor => ancestor.locked || ancestor.internalOnly || ancestor.isMask)) return;
+  return visibleImageFillIndex(node.fills);
+}
+
 export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage }) {
   const { doc: id, page } = state;
   const issued = new Set();
@@ -349,9 +356,8 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
     async updateNode(id, { fills }, label, { signal: editSignal, mimeType } = {}) {
       ensureActive();
       const node = graph.getNode(id);
-      if (!node || graph.pageOf(id) !== page || overrideTarget(graph, node) ||
-          graph.closest(id, ancestor => ancestor.locked || ancestor.internalOnly || ancestor.isMask)) throw unsupported();
-      const index = node.fills.findIndex(fill => fill.type === "IMAGE");
+      const index = editableImageFillIndex(graph, node, page);
+      if (index === undefined) throw unsupported();
       if (index < 0 || fills[index]?.type !== "IMAGE") throw bad();
       const { imageHandleId, imageDigest, editableLink, cropRect, ...fill } = fills[index];
       const bytes = imageHandleId === undefined ? graph.images.get(fill.imageHash) : handleStore.read(imageHandleId);

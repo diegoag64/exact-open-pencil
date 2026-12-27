@@ -84,10 +84,17 @@ and FIG edit transaction. The pinned Kiwi exchange checks one-step
 history and reopened image bytes; background Chromium reads back the
 worker's rendered pixels through replacement, undo/redo and reopen.
 
-Next open step: wire the workspace pickers to the scoped acquisition and
-FIG edit commands, including editable icon insertion and live service
-checks. For the outstanding clipboard verification, provision the pinned
-Exact SDK and run
+[Step 10 web image replacement](../evidence/0209.md#step-10): expose the
+replacement picker for a selected editable image fill. The web host reads
+the file and sends the bytes to the FIG worker without resetting the crop.
+Packaged Chromium witnesses cancellation, invalid input, replacement and
+one-step undo. FIG crop and replacement target the first visible image
+fill, leaving earlier hidden fills unchanged.
+
+Next open step: expose workspace image crop through the existing FIG crop
+command and verify the rendered result and one-step undo. Scoped stock
+photo and icon acquisition, editable icon insertion and live service
+checks remain open. For the outstanding clipboard verification, run
 `python3 tools/parity/scratch.py run python3 tools/native.py --transfer`
 for the packaged cross-document proof, then exercise the component scene
 against live Figma. If the previously observed Swift

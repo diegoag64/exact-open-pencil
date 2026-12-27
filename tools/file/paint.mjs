@@ -46,6 +46,34 @@ fillUndo.createNode("RECTANGLE", fillUndo.getPages()[0].id, {
 });
 await Bun.write(path + "-fill-undo.fig", (await figFormat.writeDocument(fillUndo)).data);
 
+const presetRedraw = new SceneGraph();
+const redrawCard = presetRedraw.createNode("FRAME", presetRedraw.getPages()[0].id, {
+  name: "Redraw card", x: 80, y: 80, width: 120, height: 80,
+  layoutMode: "VERTICAL", primaryAxisSizing: "HUG", counterAxisSizing: "FIXED",
+  paddingTop: 20, paddingBottom: 20,
+  fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }],
+});
+presetRedraw.createNode("RECTANGLE", redrawCard.id, { width: 40, height: 40, fills: [] });
+await Bun.write(path + "-preset-redraw.fig", (await figFormat.writeDocument(presetRedraw)).data);
+
+const multiFill = new SceneGraph();
+for (const [x, width, height, r, b] of [[80, 120, 80, 1, 0], [224, 96, 64, 0, 1]]) {
+  multiFill.createNode("RECTANGLE", multiFill.getPages()[0].id, {
+    x, y: 80, width, height,
+    fills: [{ type: "SOLID", color: { r, g: 0, b, a: 1 }, opacity: 1, visible: true }],
+  });
+}
+await Bun.write(path + "-multi-fill.fig", (await figFormat.writeDocument(multiFill)).data);
+
+const strokeWeight = new SceneGraph();
+strokeWeight.createNode("RECTANGLE", strokeWeight.getPages()[0].id, {
+  name: "Stroke card", x: 80, y: 80, width: 120, height: 80,
+  fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }],
+  strokes: [{ type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 },
+    opacity: 1, visible: true, weight: 3, align: "CENTER" }],
+});
+await Bun.write(path + "-stroke-weight.fig", (await figFormat.writeDocument(strokeWeight)).data);
+
 // Sample the red layer, overlap, selected right edge and blue layer.
 // Stay clear of selection handles and text.
 const points = [[60, 60], [100, 75], [120, 75], [140, 75], [121, 75], [118, 75], [90, 108]];

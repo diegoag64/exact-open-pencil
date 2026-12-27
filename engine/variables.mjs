@@ -1,7 +1,9 @@
 // Mode selection and typed variable values for the document session, with
 // pinned Core's resolution and the reference editor's choice of targets.
-import { executeAtomicTool } from "@open-pencil/core";
+import { createEditor, executeAtomicTool } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
+import { extractExportGraph } from "@open-pencil/core/io";
+import { defaultTokenImportOptions, planTokenImport, readDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
 import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { rangePaintBindingRuns } from "../node_modules/@open-pencil/core/dist/text/character/bindings.js";
@@ -131,6 +133,55 @@ export function variableDefinition(graph, { id, modeId, value }) {
 
 export function setValue(editor, intent) {
   editor.updateVariableValue(intent.id, intent.modeId, variableDefinition(editor.graph, intent).value);
+}
+
+export function validDesignTokenFiles(files) {
+  if (!Array.isArray(files) || files.length === 0) return false;
+  for (const file of files)
+    if (!file || typeof file !== "object" || Array.isArray(file) ||
+        typeof file.path !== "string" || typeof file.text !== "string") return false;
+  return true;
+}
+
+export function planDesignTokens(graph, files) {
+  const bundle = readDesignTokens(files);
+  const plan = planTokenImport(graph, bundle, defaultTokenImportOptions(graph, bundle));
+  return { plan, issues: bundle.issues };
+}
+
+export function importedTokenIds(graph, result) {
+  return [
+    result.collectionIds,
+    result.variableIds,
+    result.styleNodeIds,
+    result.styleNodeIds.map(id => graph.getNode(id).source.id),
+    ...result.collectionIds.map(id => graph.variableCollections.get(id).modes.map(mode => mode.modeId)),
+  ];
+}
+
+export function losesPathLettering(graph, intent, page) {
+  const lettering = [...graph.getAllNodes()].filter(node => node.textPathData);
+  if (!lettering.length) return false;
+  // Rehearse Core's edit off the live graph so its binding, layout and
+  // instance rules make the same decision without touching the saved lettering.
+  const { graph: draft } = extractExportGraph(graph, { scope: "document" });
+  draft.variables = structuredClone(graph.variables);
+  draft.variableCollections = structuredClone(graph.variableCollections);
+  const editor = createEditor({ graph: draft });
+  try {
+    editor.state.currentPageId = page;
+    if (intent.kind === "variableValue") setValue(editor, intent);
+    else if (intent.kind === "designTokensImport") editor.importDesignTokens(intent.plan);
+    else setMode(editor, editor.undo, intent);
+    editor.flushComponentSync();
+    return lettering.some(node => {
+      const changed = draft.getNode(node.id);
+      return !isEqual(changed?.textPathData, node.textPathData) ||
+        !isEqual(changed?.derivedTextGlyphs, node.derivedTextGlyphs);
+    });
+  } finally {
+    editor.dispose();
+  }
 }
 
 // The variable types a binding field takes. A paint or effect the field names must be on the layer.
