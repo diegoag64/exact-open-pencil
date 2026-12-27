@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/io/targets.ts`, `packages/core/src/io/code.ts`, `packages/design-jsx/src`, `packages/dom-css/src`, `packages/emit/src`, `packages/core/tests/io/export-formats.test.ts`, `tests/e2e/export`, `tests/e2e/code`
 **Related:** LLP 0302, LLP 0303, LLP 0304
-**Governs:** `engine/export.mjs`, `tools/export.py`, `tools/export/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`
+**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`
 
 ## Properties
 
@@ -29,5 +29,11 @@ workspace or host file picker. Verify structured warnings, saved text, bounds,
 clipping and masks, and collision-safe package entry names. The full property
 remains unmeasured.
 
-Next open step in item 1: connect the export settings and warnings to the
-workspace, then verify scoped raster options and packaging actual files.
+[Step 2 workspace export](../evidence/0305.md#step-2-workspace-export-settings-and-warnings):
+the web inspector edits settings for the active page or selection. Verify
+undo/redo, FIG reopen, and the downloaded SVG and warnings for a single layer.
+Page SVG also runs through the session boundary. Other formats are settings
+only in this slice.
+
+Next open step in item 1: execute scoped raster exports with their options
+and verify packaging of actual files.

@@ -74,6 +74,23 @@ strokeWeight.createNode("RECTANGLE", strokeWeight.getPages()[0].id, {
 });
 await Bun.write(path + "-stroke-weight.fig", (await figFormat.writeDocument(strokeWeight)).data);
 
+const previousPaint = new SceneGraph();
+const priorRed = { r: 1, g: 0, b: 0, a: 1 };
+const priorBlue = { r: 0, g: 0, b: 1, a: 1 };
+const priorGreen = { r: 0, g: 1, b: 0, a: 1 };
+const priorFills = [
+  { type: "SOLID", color: priorRed, opacity: 1, visible: true },
+  { type: "GRADIENT_LINEAR", color: priorBlue, opacity: 1, visible: true,
+    gradientStops: [{ position: 0, color: priorBlue }, { position: 1, color: priorGreen }],
+    gradientTransform: { m00: 0, m01: 1, m02: 0, m10: -1, m11: 0, m12: 1 } },
+];
+for (const [index, fill] of priorFills.entries()) {
+  previousPaint.createNode("RECTANGLE", previousPaint.getPages()[0].id, {
+    x: 80 + index * 144, y: 80, width: 120, height: 80, fills: [fill],
+  });
+}
+await Bun.write(path + "-previous-paint.fig", (await figFormat.writeDocument(previousPaint)).data);
+
 // Sample the red layer, overlap, selected right edge and blue layer.
 // Stay clear of selection handles and text.
 const points = [[60, 60], [100, 75], [120, 75], [140, 75], [121, 75], [118, 75], [90, 108]];

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
+import { buildFigmaClipboardHTML, importClipboardNodes } from "@open-pencil/core/clipboard";
+import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import { materializeFigFragment } from "@open-pencil/fig";
 import { encodeFigmaClipboard, parseFigmaClipboard } from "@open-pencil/fig/clipboard";
@@ -472,3 +473,220 @@ try {
     session.close();
   }
 }
+
+const fillField = "fills/0/color";
+const red = { r: 1, g: 0, b: 0, a: 1 };
+const blue = { r: 0, g: 0, b: 1, a: 1 };
+function swatch(graph, name, variableId, variableModes = {}) {
+  return graph.createNode("RECTANGLE", graph.getPages()[0].id, {
+    name, width: 40, height: 30, fills: [{ type: "SOLID", color: red, opacity: 1, visible: true }],
+    boundVariables: { [fillField]: variableId }, variableModes,
+  });
+}
+
+async function withClipboard(source, target, run, validatePage) {
+  const owner = new WorkspaceTransferController({ provider });
+  const sourceSession = bindDocument("source", source);
+  const targetSession = source === target ? sourceSession : bindDocument("target", target);
+  const sourceView = sourceSession.attach("clipboard");
+  const targetView = source === target ? sourceView : targetSession.attach("clipboard");
+  const doc = (graph, view) => figTransferDocument({
+    graph, view, state: view.snapshot(), handleStore: owner.getHandleStore(view.snapshot().doc),
+    validatePage,
+  });
+  try {
+    await run({
+      view: targetView,
+      copy: async nodes => {
+        await owner.copy({
+          doc: doc(source, sourceView), pageId: sourceView.snapshot().page, selectionIds: nodes.map(node => node.id),
+        });
+        return written.figmaHtml;
+      },
+      paste: html => owner.paste({
+        doc: doc(target, targetView), pageId: targetView.snapshot().page, clipboardData: event(html),
+      }),
+    });
+  } finally {
+    owner.dispose();
+    sourceSession.close();
+    if (sourceSession !== targetSession) targetSession.close();
+  }
+}
+
+async function reopen(archive, verify) {
+  const reopened = await openArchive((await archive.save()).data);
+  try {
+    verify(reopened.graph);
+  } finally {
+    reopened.close();
+  }
+}
+
+const archiveOf = async (graph = new SceneGraph()) => openArchive((await figFormat.writeDocument(graph)).data);
+
+async function sameDocumentVariables() {
+  const seed = new SceneGraph();
+  const theme = seed.createCollection("Theme");
+  const dark = seed.createMode(theme.id, "Dark");
+  const token = seed.createVariable("Accent", "COLOR", theme.id, red);
+  token.valuesByMode[dark] = blue;
+  swatch(seed, "Local accent", token.id, { [theme.id]: dark });
+  const archive = await archiveOf(seed);
+  try {
+    await sameDocumentArchive(archive.graph);
+  } finally {
+    archive.close();
+  }
+  console.log("PASS same-document copy preserves binding, explicit mode and original resource IDs");
+}
+
+async function sameDocumentArchive(graph) {
+  const [theme] = graph.variableCollections.values();
+  const [token] = graph.variables.values();
+  const [original] = graph.getChildren(graph.getPages()[0].id);
+  const reference = new FigmaAPI(graph);
+  const modes = (await reference.getNodeByIdAsync(original.id)).explicitVariableModes;
+  await withClipboard(graph, graph, async ({ copy, paste, view }) => {
+    const { inserted: [copyNode] } = await paste(await copy([original]));
+    if (process.argv.includes("--negative-control")) graph.updateNode(copyNode.id, { boundVariables: {} });
+    assert.deepEqual(graph.getNode(copyNode.id).boundVariables, original.boundVariables, "same-document binding");
+    assert.deepEqual((await reference.getNodeByIdAsync(copyNode.id)).explicitVariableModes, modes, "explicit variable modes");
+    assert.equal(Object.keys(modes).length, 1);
+    assert.deepEqual([...graph.variables.keys()], [token.id]);
+    assert.deepEqual([...graph.variableCollections.keys()], [theme.id]);
+    assert.deepEqual(view.resolveVariable(copyNode.id, token.id).value, blue);
+  });
+}
+
+async function crossDocumentVariables() {
+  const source = new SceneGraph();
+  const theme = source.createCollection("Library");
+  theme.key = "8".repeat(40);
+  theme.version = "8:1";
+  const token = source.createVariable("Library accent", "COLOR", theme.id, red);
+  token.key = "9".repeat(40);
+  token.version = "9:1";
+  const dark = source.createMode(theme.id, "Dark");
+  token.valuesByMode[dark] = blue;
+  const original = swatch(source, "Library swatch", token.id, { [theme.id]: dark });
+  const verify = (graph, count) => {
+    assert.equal(graph.variables.size, 1);
+    assert.equal(graph.variableCollections.size, 1);
+    const [copy] = graph.variables.values(), [collection] = graph.variableCollections.values();
+    assert.deepEqual([copy.key, copy.version, collection.key, collection.version],
+      [token.key, token.version, theme.key, theme.version]);
+    const { variables } = new FigmaAPI(graph);
+    assert.equal(variables.getVariableById(copy.id).remote, true);
+    assert.equal(variables.getVariableCollectionById(collection.id).remote, true);
+    assert.equal(copy.collectionId, collection.id);
+    const layers = graph.getChildren(graph.getPages()[0].id);
+    assert.equal(layers.length, count);
+    const mode = collection.modes.find(({ name }) => name === "Dark").modeId;
+    for (const node of layers) {
+      assert.deepEqual(node.boundVariables, { [fillField]: copy.id });
+      assert.deepEqual(node.variableModes, { [collection.id]: mode });
+    }
+    assert.deepEqual(copy.valuesByMode[mode], blue);
+  };
+  const archive = await archiveOf();
+  const target = archive.graph;
+  let refuse = true;
+  try {
+    await withClipboard(source, target, async ({ copy, paste, view }) => {
+      const fromPort = await copy([original]);
+      const fromCore = await buildFigmaClipboardHTML([original], source);
+      assert.notEqual(fromPort, fromCore);
+      const reference = new SceneGraph();
+      const { nodes, blobs } = await parseFigmaClipboard(fromCore);
+      for (let i = 0; i < 2; i++)
+        importClipboardNodes(nodes, reference, reference.getPages()[0].id, 0, 0, blobs);
+      verify(reference, 2);
+      await assert.rejects(paste(fromPort), /Refused page/);
+      assert.equal(target.variables.size + target.variableCollections.size, 0);
+      assert.equal(target.getChildren(target.getPages()[0].id).length, 0);
+      refuse = false;
+      await paste(fromPort);
+      verify(target, 1);
+      await paste(fromCore);
+      verify(target, 2);
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      verify(target, 1);
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      assert.equal(target.variables.size + target.variableCollections.size, 0, "undo removes imported resources");
+      assert.equal(view.apply(view.request({ kind: "redo" })).reason, undefined);
+      assert.equal(view.apply(view.request({ kind: "redo" })).reason, undefined);
+      verify(target, 2);
+    }, () => {
+      if (refuse) throw Error("Refused page");
+    });
+    await reopen(archive, graph => verify(graph, 2));
+  } finally {
+    archive.close();
+  }
+  console.log("PASS port and Core Kiwi paste share one remote variable and collection through rollback, undo, redo and FIG reopen");
+}
+
+async function unresolvedClipboardVariables() {
+  const source = new SceneGraph();
+  const theme = source.createCollection("Diagnostics");
+  const create = name => source.createVariable(name, "COLOR", theme.id, blue);
+  const cycle = create("Cycle"), leg = create("Cycle leg"), missing = create("Missing"), deleted = create("Deleted alias");
+  const removed = source.createCollection("Removed");
+  const removedTarget = source.createVariable("Removed target", "COLOR", removed.id, blue);
+  const absent = "3000:301";
+  for (const [variable, id] of [[cycle, leg.id], [leg, cycle.id], [missing, absent], [deleted, removedTarget.id]])
+    variable.valuesByMode[theme.defaultModeId] = { aliasId: id };
+  source.deleteCollection(removed.id);
+  const layers = [cycle, missing, deleted].map(token => swatch(source, token.name, token.id));
+  const archive = await archiveOf();
+  const target = archive.graph;
+  const verify = (graph, view) => {
+    const variables = new Map([...graph.variables.values()].map(variable => [variable.name, variable]));
+    for (const [name, alias, diagnostic] of [
+      ["Cycle", variables.get("Cycle leg").id, { code: "cycle", variableId: variables.get("Cycle").id }],
+      ["Missing", absent, { code: "missing-variable", variableId: absent }],
+      ["Deleted alias", variables.get("Removed target").id, undefined],
+    ]) {
+      const node = graph.getChildren(graph.getPages()[0].id).find(node => node.name === name);
+      const token = variables.get(name);
+      assert.deepEqual(node.boundVariables, { [fillField]: token.id }, name);
+      const collection = graph.variableCollections.get(token.collectionId);
+      assert.deepEqual(token.valuesByMode[collection.defaultModeId], { aliasId: alias }, name);
+      const resolved = view.resolveVariable(node.id, token.id);
+      assert.deepEqual(resolved.unresolved, diagnostic, name);
+      if (!diagnostic) assert.deepEqual(resolved.value, blue, name);
+    }
+    const removedToken = variables.get("Removed target");
+    assert.equal(removedToken.deleted, true);
+    assert.equal(graph.variableCollections.get(removedToken.collectionId).deleted, true);
+  };
+  try {
+    await withClipboard(source, target, async ({ copy, paste, view }) => {
+      await paste(await copy(layers));
+      verify(target, view);
+    });
+    await reopen(archive, graph => {
+      const session = bindDocument("reopened", graph);
+      try {
+        verify(graph, session.attach("clipboard"));
+      } finally {
+        session.close();
+      }
+    });
+  } finally {
+    archive.close();
+  }
+  console.log("PASS cyclic and missing aliases diagnose, and deleted collection stays linked, through paste and FIG reopen");
+}
+
+const errors = [];
+for (const test of [sameDocumentVariables, crossDocumentVariables, unresolvedClipboardVariables]) {
+  try {
+    await test();
+  } catch (error) {
+    console.error(test.name, error);
+    errors.push(test.name);
+  }
+}
+assert.deepEqual(errors, [], "variable clipboard cases");

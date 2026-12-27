@@ -91,10 +91,14 @@ Packaged Chromium witnesses cancellation, invalid input, replacement and
 one-step undo. FIG crop and replacement target the first visible image
 fill, leaving earlier hidden fills unchanged.
 
-Next open step: expose workspace image crop through the existing FIG crop
-command and verify the rendered result and one-step undo. Scoped stock
-photo and icon acquisition, editable icon insertion and live service
-checks remain open. For the outstanding clipboard verification, run
+[Step 11 web workspace crop](../evidence/0209.md#step-11): edit the
+image-space window of a selected image fill from the web inspector. The
+FIG worker applies the crop as a single undoable edit.
+
+Next open step: connect scoped stock photo and icon acquisition to the
+workspace pickers, including editable icon insertion, then verify live
+services. The native media controls remain open. For the outstanding
+clipboard verification, run
 `python3 tools/parity/scratch.py run python3 tools/native.py --transfer`
 for the packaged cross-document proof, then exercise the component scene
 against live Figma. If the previously observed Swift
