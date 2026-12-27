@@ -4107,8 +4107,18 @@ if (typeof WorkerGlobalScope === "undefined") {
       error => equal(error.message, message),
     );
   }
+  send(view, select());
+  send(view, { kind: "exportSetting", target: page, op: "format", index: 0, format: "pptx" });
+  const beforePPTX = view.snapshot();
+  equal(beforePPTX.exportSettings.settings, [{ format: "pptx" }]);
+  equal(beforePPTX.exportSettings.exportable, true);
+  const pptx = await view.exportCurrent(page);
+  equal(pptx.mimeType, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+  equal(pptx.fileName.endsWith(".pptx"), true);
+  equal([...pptx.data.slice(0, 4)], [80, 75, 3, 4]);
+  equal(view.snapshot(), beforePPTX);
   session.close();
-  passed.push("session exports fixed-size PDF without editing and refuses stale or empty targets");
+  passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
 const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 115 : 114;
