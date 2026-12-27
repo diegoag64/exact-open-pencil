@@ -21,7 +21,7 @@ import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
-import { bindingError, collectionEdits, collectionError, editCollection, modeError, needsTextMeasurer,
+import { bindingError, collectionEdits, collectionError, editCollection, losesPathLettering, modeError, needsTextMeasurer,
   onPage, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
@@ -938,7 +938,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
-    if (kind === "styleBinding") {
+    const mayReshapePath = kind === "variableValue" || kind === "variableMode";
+    if (kind === "styleBinding" || mayReshapePath) {
       try {
         if (populateAllFigPages(graph)) {
           const error = validate(page, intent);
@@ -949,6 +950,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       }
     }
     if (laysVariables(kind) && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
+    if (mayReshapePath && losesPathLettering(graph, intent)) return refuse("invalid");
     let layoutChange;
     if (kind === "layout") {
       const node = graph.getNode(id);

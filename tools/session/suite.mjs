@@ -2596,6 +2596,73 @@ test("variable bindings refuse to reshape path lettering", () => {
   doc.close();
 });
 
+test("variable values and modes cannot erase pre-bound path lettering", () => {
+  const results = [];
+  for (const kind of ["variableValue", "variableMode"]) {
+    const { graph, outer, inner, variable } = variables();
+    variable("path-size", "FLOAT", "primitives", { base: { aliasId: "size" } });
+    const id = graph.createNode("TEXT", inner, {
+      text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "path-size" },
+    }).id;
+    graph.updateNode(id, {
+      textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+      derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+    });
+    const doc = bindDocument("path variable", graph);
+    const view = doc.attach("writer");
+    send(view, create);
+    send(view, undo);
+    const state = () => {
+      const { revision, undo, redo, dirty } = view.snapshot();
+      const { fontSize, textPathData, derivedTextGlyphs } = graph.getNode(id);
+      return structuredClone({ revision, undo, redo, dirty, fontSize,
+        path: !!textPathData, glyphs: derivedTextGlyphs?.length ?? 0,
+        value: graph.variables.get("size").valuesByMode.light, modes: graph.getNode(outer).variableModes,
+        textPathData, derivedTextGlyphs });
+    };
+    const before = state();
+    const intent = kind === "variableValue" ? setValue("size", "light", 52) : setMode(outer, "dark");
+    const reason = measured(() => view.apply(view.request(intent))).reason ?? null;
+    results.push({ kind, reason, actual: state(), expected: before });
+    doc.close();
+  }
+  equal(results.map(({ kind, reason, actual }) => ({ kind, reason, ...actual })),
+    results.map(({ kind, expected }) => ({ kind, reason: "invalid", ...expected })));
+});
+
+test("unaffected variable values and modes still apply with path lettering present", () => {
+  const { graph, page, outer, leaf } = variables();
+  const ordinary = graph.createNode("TEXT", outer, {
+    text: "Go", textAutoResize: "NONE", boundVariables: { text: "label" },
+  }).id;
+  const path = graph.createNode("TEXT", page, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "size" },
+  }).id;
+  graph.updateNode(path, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const { textPathData, derivedTextGlyphs } = graph.getNode(path);
+  graph.updateNode(leaf, { boundVariables: { width: "size" } });
+  const doc = bindDocument("unaffected path variable", graph);
+  const view = doc.attach("writer");
+  const initial = view.snapshot();
+  measured(() => {
+    send(view, setValue("size", "light", 40));
+    send(view, setMode(outer, null));
+  });
+  equal(view.snapshot(), initial);
+  measured(() => {
+    send(view, setValue("size", "dark", 64));
+    send(view, setValue("label", "base", "Stop"));
+    send(view, setMode(outer, "dark"));
+  });
+  equal([view.snapshot().revision, graph.getNode(ordinary).text, graph.getNode(leaf).width,
+    graph.getNode(path).textPathData, graph.getNode(path).derivedTextGlyphs],
+  [3, "Stop", 64, textPathData, derivedTextGlyphs]);
+  doc.close();
+});
+
 test("variable bindings and their history require a text measurer", () => {
   const { graph, leaf, label } = bindable();
   graph.updateNode(label, { textAutoResize: "HEIGHT" });
@@ -3307,6 +3374,32 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 93) throw Error(`incomplete session suite: ${passed.length} of 93`);
+{
+  const { graph, page } = variables();
+  const component = graph.createNode("COMPONENT", page);
+  const source = graph.createNode("TEXT", component.id, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "size" },
+  });
+  const instance = graph.createInstance(component.id, page);
+  const copy = graph.getNode(instance.childIds[0]);
+  graph.updateNode(copy.id, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const doc = bindDocument("instance path variable", graph);
+  const view = doc.attach("writer");
+  const state = () => structuredClone({
+    snapshot: view.snapshot(), modes: source.variableModes, size: source.fontSize,
+    copySize: copy.fontSize, path: copy.textPathData, glyphs: copy.derivedTextGlyphs,
+  });
+  const before = state();
+  const { reason } = measured(() => view.apply(view.request(setMode(source.id, "dark"))));
+  await Promise.resolve();
+  test("a variable mode cannot erase path lettering during component sync", () =>
+    equal([reason, state()], ["invalid", before]));
+  doc.close();
+}
+
+if (passed.length !== 96) throw Error(`incomplete session suite: ${passed.length} of 96`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
