@@ -376,7 +376,7 @@ await run("variable-override-precedence", () => {}, ({ graph, view, both }) => {
   }
 }
 
-// A value edit can reach imported path lettering on an unopened page.
+// A value edit or token import can reach baked path lettering on an unopened page.
 {
   const seed = await open("circle-text");
   let port;
@@ -423,6 +423,26 @@ await run("variable-override-precedence", () => {}, ({ graph, view, both }) => {
       }
     } finally {
       doc.close();
+    }
+    const tokens = await openArchive(data);
+    const tokenDoc = bindDocument("unopened lettering tokens", tokens.graph);
+    try {
+      const view = tokenDoc.attach("writer");
+      const before = view.snapshot();
+      equal(tokens.pending(late), true, "token import begins before the path page loads");
+      reject(view, { kind: "designTokensImport", files: [{
+        path: "Lettering/Default.tokens.json",
+        text: JSON.stringify({ Size: { $type: "number", $value: path.fontSize + 8 } }),
+      }] }, "invalid");
+      equal(tokens.pending(late), false, "token import inspected the unopened path page");
+      const lettering = tokens.graph.getNode(path.id), expected = port.graph.getNode(path.id);
+      equal([lettering.textPathData, lettering.derivedTextGlyphs], [expected.textPathData, expected.derivedTextGlyphs]);
+      equal(tokens.graph.variables.get("900:3").valuesByMode["900:2"], expected.fontSize, "unchanged value");
+      equal(view.snapshot(), before, "token refusal leaves the current view and history unchanged");
+      console.log("Unopened FIG page: designTokensImport refused; baked glyphs, value, revision and history preserved");
+    } finally {
+      tokenDoc.close();
+      tokens.close();
     }
   } finally {
     port?.close();

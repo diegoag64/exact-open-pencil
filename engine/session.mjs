@@ -4,10 +4,12 @@ import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { createEditor, getNodeEditCapability } from "@open-pencil/core";
 import { PEN_CLOSE_MIN_POINTS } from "@open-pencil/core/constants";
+import { exportDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
 import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { getTextMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
+import { tokenStylesheet } from "@open-pencil/dom-css/export";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { resolveEffectiveBindingValue } from "../node_modules/@open-pencil/vue/src/controls/binding-provider/resolution.ts";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
@@ -23,8 +25,8 @@ import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-g
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
-import { bindingError, collectionEdits, collectionError, editCollection, losesPathLettering, modeError, needsTextMeasurer,
-  onPage, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
+import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
+  onPage, planDesignTokens, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles, variableDefinition } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { componentEdits, componentError, editComponent, remapComponent, unchangedComponent } from "./components.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
@@ -158,7 +160,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", ...collectionEdits, ...styleEdits]);
+export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
 const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
@@ -839,6 +841,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return variableDefinition(graph, intent).reason ?? null;
       case "variableBinding":
         return bindingError(graph, page, intent);
+      case "designTokensImport":
+        return validDesignTokenFiles(intent.files) ? null : "invalid";
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
@@ -1113,7 +1117,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     if (componentEdits.has(kind) && unchangedComponent(graph, intent, view.selection)) return metadata(view);
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
-    const mayReshapePath = kind === "variableValue" || kind === "variableMode";
+    const importsTokens = kind === "designTokensImport";
+    const mayReshapePath = kind === "variableValue" || kind === "variableMode" || importsTokens;
     if (kind === "styleBinding" || mayReshapePath) {
       try {
         if (populateAllFigPages(graph)) {
@@ -1125,7 +1130,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       }
     }
     if (laysVariables(kind) && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
-    if (mayReshapePath && losesPathLettering(graph, intent)) return refuse("invalid");
+    const tokenImport = importsTokens ? planDesignTokens(graph, intent.files) : null;
+    if (mayReshapePath && losesPathLettering(graph, tokenImport ? { kind, plan: tokenImport.plan } : intent, page))
+      return refuse("invalid");
     let layoutChange;
     if (kind === "layout") {
       const node = graph.getNode(id);
@@ -1157,6 +1164,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const oldest = history.stacks.undo[0];
     const previous = kind === "select" ? null : rows(page);
     let created;
+    let imported;
     if (kind !== "opacity" && kind !== "select") picker = null;
     const typed = kind === "replaceText" && key(intent.textSession) && key(intent.typing);
     if (typed) {
@@ -1299,6 +1307,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "variableBinding":
         setBinding(editor, history, page, intent);
         break;
+      case "designTokensImport": {
+        const { plan, issues } = tokenImport;
+        imported = { ...editor.importDesignTokens(plan), counts: plan.counts, skipped: plan.skipped, issues };
+        break;
+      }
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
@@ -1333,8 +1346,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     const creation = kind === "variableCollectionAdd"
       ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId } : { created };
-    journal.push({ view: view.token, intent, ...creation });
-    return { ...metadata(view), ...creation };
+    journal.push({ view: view.token, intent, ...creation,
+      ...(imported && { imported: importedTokenIds(graph, imported) }) });
+    return { ...metadata(view), ...creation, ...imported };
   }
 
   function apply(view, request, textBudget, renderContext) {
@@ -1463,6 +1477,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!active()) return refuse("detached");
         const result = resolveOnPage(graph, view.page, nodeId, variableId);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
+      },
+      exportDesignTokens() {
+        return active() ? exportDesignTokens(graph) : refuse("detached");
+      },
+      async exportTokenStylesheet(options = { format: "css" }) {
+        return active() ? tokenStylesheet(graph, options) : refuse("detached");
       },
       // The layer itself, or the closest one around it that can be selected.
       selectable(id) {
@@ -1608,7 +1628,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
     if (intent.kind === "batch") return { ...intent, items: intent.items.map(remap) };
     if (variableEdits.has(intent.kind)) {
       const next = { ...intent };
-      for (const field of ["id", "collectionId", "modeId", "styleId"]) {
+      for (const field of ["id", "collectionId", "modeId", "styleId", "variableId"]) {
         if (ids.has(next[field])) next[field] = ids.get(next[field]);
       }
       return next;
@@ -1637,6 +1657,10 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
         if (result.reason) throw new Error(result.reason);
         if (entry.created) ids.set(entry.created, result.created);
         if (entry.defaultModeId) ids.set(entry.defaultModeId, result.defaultModeId);
+        if (entry.imported) {
+          const current = importedTokenIds(graph, result);
+          entry.imported.forEach((group, i) => group.forEach((id, j) => ids.set(id, current[i][j])));
+        }
       }
     }
     // In-flight I/O belongs to the original incarnation. Keep the last confirmed checkpoint.
