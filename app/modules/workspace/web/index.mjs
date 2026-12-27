@@ -467,6 +467,14 @@ function findLayer(rows, id) {
   }
 }
 
+function nestedMoveParent(rows, hit, ids) {
+  if (!hit?.nested || !hit.positionable || !ids.includes(hit.id)) return;
+  const parent = parentOf(rows, hit.id);
+  const siblings = parent?.parts ?? parent?.contents;
+  if (siblings && ids.every(id => siblings.some(row => row.id === id && (row.positionable || row.locked))))
+    return parent;
+}
+
 const paddingPairs = new Map([
   ["paddingHorizontal", ["paddingLeft", "paddingRight"]],
   ["paddingVertical", ["paddingTop", "paddingBottom"]],
@@ -540,12 +548,14 @@ function rectangleDrawParent(frames, point) {
   }
 }
 
-// Page guides apply to the whole moving top-level selection.
+// Page guides apply to the whole moving selection.
 // Rows with rotation already carry their world box.
 function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
   const ids = drag.group ?? new Set([drag.id]);
   const boxes = [], targets = [];
-  for (const row of page.rows) {
+  const parent = drag.snapParent && findLayer(page.rows, drag.snapParent);
+  const siblings = drag.snapParent ? parent?.parts ?? parent?.contents ?? [] : page.rows;
+  for (const row of siblings) {
     if (!ids.has(row.id) && (row.hidden || drag.selected?.has(row.id))) continue;
     const origin = !drag.group && row.id === drag.id ? drag.origin : row;
     const box = row.bounds ?? row;
@@ -647,12 +657,13 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
       else drawRaster(ctx, row, bitmap, u, v);
     }
   };
+  const placement = row => moving?.group?.has(row.id)
+    ? { x: row.x + (moving.dx ?? 0) + positionOffset(row, moving.position, "x"),
+        y: row.y + (moving.dy ?? 0) + positionOffset(row, moving.position, "y") }
+    : moving?.id === row.id ? moving : row;
   let copy;
   for (const row of candidates) {
-    const { x, y } = moving?.group?.has(row.id)
-      ? { x: row.x + (moving.dx ?? 0) + positionOffset(row, moving.position, "x"),
-          y: row.y + (moving.dy ?? 0) + positionOffset(row, moving.position, "y") }
-      : moving?.id === row.id ? moving : row;
+    const { x, y } = placement(row);
     const raster = draft?.ready && (draft.rasterId ?? draft.id) === row.id ? draft.raster : images.get(row.id);
     if (moving?.duplicate && moving.id === row.id && (x !== row.x || y !== row.y)) {
       draw(row, raster, row.x, row.y);
@@ -666,7 +677,7 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
     if (selection.length && (row.parts || row.contents || row.picked)) {
       for (const child of layerRows(row).slice(1)) {
         if (!child.hidden && selection.includes(child.id)) {
-          const { x, y } = moving?.id === child.id ? moving : child;
+          const { x, y } = placement(child);
           outlines.push({ x, y, row: child });
         }
       }
@@ -1131,11 +1142,13 @@ function drawPixelGrid(ctx, step, left, top, page) {
   ctx.restore();
 }
 
-// Top-level inspector edits translate the displayed bounding box.
+// Inspector edits translate the displayed bounding box.
 // Keep the exact stored coordinate if its rounded text didn't change.
 function coordinate(row, axis, value, preserveRounded = true) {
   if (!row?.panel || !Number.isFinite(value)) return value;
-  return preserveRounded && row.panel[axis] === value ? row[axis] : value + row.panel["d" + axis];
+  if (preserveRounded && row.panel[axis] === value) return row[axis];
+  const offset = row.positionOrigin ? row[axis] - row.positionOrigin[axis] : 0;
+  return value + row.panel["d" + axis] + offset;
 }
 
 function positionOffset(row, position, axis) {
@@ -9144,11 +9157,15 @@ class Workspace {
       this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
       this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
     };
-    const beginMove = (e, hit, activate, origin = hit, reorderDraft) => {
+    const beginMove = (e, hit, activate, origin = hit, reorderDraft, snapParent) => {
       c.setPointerCapture(e.pointerId);
       const drag = this.drag = { ...origin, origin, touch: e.pointerType === "touch",
         canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
       if (reorderDraft) drag.reorderDraft = reorderDraft;
+      if (snapParent) {
+        drag.snapParent = snapParent.id;
+        drag.moveOrigin = { x: origin.x - snapParent.x, y: origin.y - snapParent.y };
+      }
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const member = selected.includes(hit.id);
       const page = this.state.panePages?.[index] ?? this.state;
@@ -9159,8 +9176,10 @@ class Workspace {
       if (ids.length > 1) {
         drag.selected = new Set(ids);
         drag.group = new Set(ids);
-        for (const row of page.rows) if (row.locked) drag.group.delete(row.id);
-        drag.toggleOnly = hasChild || page.rows.some(row => row.frame && !row.movableFrame && drag.group.has(row.id));
+        const siblings = snapParent ? snapParent.parts ?? snapParent.contents : page.rows;
+        for (const row of siblings) if (row.locked) drag.group.delete(row.id);
+        drag.toggleOnly = !snapParent &&
+          (hasChild || page.rows.some(row => row.frame && !row.movableFrame && drag.group.has(row.id)));
         // A plain press can still pick up one editable member of a mixed set.
         if (drag.toggleOnly && !shift) {
           drag.group = drag.selected = null;
@@ -9580,6 +9599,8 @@ class Workspace {
       // Focusing the canvas can submit an inspector coordinate. Start
       // the drag from that coordinate even if the worker has yet to reply.
       const position = this.positionEdit(this.draft?.field)?.intent;
+      const page = this.state.panePages?.[index] ?? this.state;
+      const snapParent = e.pointerType === "mouse" ? nestedMoveParent(page.rows, hit, prior) : undefined;
       const value = position?.ids.length === 1 && position.ids[0] === hit?.id
         ? coordinate(hit, position.axis, position.value) : NaN;
       const focused = this.host.shadowRoot.activeElement;
@@ -9590,10 +9611,9 @@ class Workspace {
       if (commitsOnBlur && this.editing) {
         if (position?.ids.length > 1 && e.pointerType === "mouse" && !e.shiftKey &&
             hit?.positionable && prior.includes(hit.id)) {
-          const page = this.state.panePages?.[index] ?? this.state;
-          if (!prior.some(id => parentOf(page.rows, id)) &&
-              !page.rows.some(row => row.frame && !row.locked && !row.movableFrame && prior.includes(row.id))) {
-            beginMove(e, hit, false);
+          if (snapParent || (!prior.some(id => parentOf(page.rows, id)) &&
+              !page.rows.some(row => row.frame && !row.locked && !row.movableFrame && prior.includes(row.id)))) {
+            beginMove(e, hit, false, hit, undefined, snapParent);
             this.drag.position = position;
             return;
           }
@@ -9617,7 +9637,7 @@ class Workspace {
             worker: this.worker, page: this.state.page, visit: this.state.visit, revision: this.state.revision });
         }
       }
-      const nestedMove = hit?.moveOrigin && prior.length === 1 && prior[0] === hit.id;
+      const nestedMove = snapParent || (hit?.moveOrigin && prior.length === 1 && prior[0] === hit.id);
       if (!hit || (hit.nested && !nestedMove) || (e.pointerType === "touch" && hit !== this.selected()) ||
           (hit.frame && !hit.movableFrame)) {
         const ids = pressIds;
@@ -9639,7 +9659,7 @@ class Workspace {
         } else this.apply({ kind: "select", ids });
         return;
       }
-      beginMove(e, hit, false, origin);
+      beginMove(e, hit, false, origin, undefined, snapParent);
     };
     const shapeBounds = ({ offsetX, offsetY, shiftKey }, { shapeDraft, pressView: { left, top, scale } }) => {
       const snap = shapeDraft.snapToPixels ? Math.round : value => value;

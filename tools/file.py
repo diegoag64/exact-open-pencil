@@ -483,7 +483,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
         return capture
     position_only = os.environ.get("PENCIL_MIXED_POSITION") == "1"
     placement_only = any(os.environ.get(scope) == "1" for scope in
-                         ("PENCIL_EQUIVALENT_PLACEMENT", "PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE"))
+                         ("PENCIL_EQUIVALENT_PLACEMENT", "PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE",
+                          "PENCIL_NESTED_PLACEMENT", "PENCIL_NESTED_PLACEMENT_NEGATIVE"))
     if authoring and not (position_only or placement_only):
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
                         str(capture / "library-consumer.fig"), str(capture / "library-v2.fig"),
@@ -564,17 +565,24 @@ await Bun.write(process.env.POSITION_FIXTURE, (await figFormat.writeDocument(gra
         subprocess.run([bun, "-e", """
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { figFormat } from "@open-pencil/core/io";
-const graph = new SceneGraph(), page = graph.getPages()[0].id;
-for (const [name, x, y, width, height, [r, g, b]] of [
+const rects = [
   ["Blue", 120, 150, 66, 67, [0.15, 0.40, 0.89]],
   ["Green", 260, 150, 114, 73, [0.15, 0.70, 0.48]],
   ["Snap Target", 430, 170, 90, 95, [0.86, 0.42, 0.26]],
-]) {
-  graph.createNode("RECTANGLE", page, { name, x, y, width, height,
-    fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+];
+for (const nested of [false, true]) {
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  const ox = nested ? 80 : 0, oy = nested ? 90 : 0;
+  const parent = nested ? graph.createNode("FRAME", page, { name: "Placement Frame", x: ox, y: oy,
+    width: 480, height: 240, fills: [] }).id : page;
+  for (const [name, x, y, width, height, [r, g, b]] of rects) {
+    graph.createNode("RECTANGLE", parent, { name, x: x - ox, y: y - oy, width, height,
+      fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+  }
+  await Bun.write(process.env.PLACEMENT_CAPTURE + (nested ? "/nested-placement.fig" : "/placement.fig"),
+    (await figFormat.writeDocument(graph)).data);
 }
-await Bun.write(process.env.PLACEMENT_FIXTURE, (await figFormat.writeDocument(graph)).data);
-"""], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_FIXTURE": str(capture / "placement.fig")})
+"""], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_CAPTURE": str(capture)})
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
             else "--paint-content-redraw" if content_redraw
             else "--paint-settle-frame" if settle_frame

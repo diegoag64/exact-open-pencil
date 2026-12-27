@@ -62,7 +62,7 @@ import { keepFonts } from "./kept-fonts.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLayer, selectionTranslation } from "./session.mjs";
+import { childOrderParent, movableNestedFrame, movableNestedRectangle, nestedSizingParent, resizableLayer, selectionTranslation } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
@@ -339,13 +339,14 @@ function movableLayer(node, scene = graph) {
 }
 
 function positionableLayer(node, page) {
-  return node?.parentId === page && !node.internalOnly && !node.isMask && movableLayer(node);
+  return node?.parentId === page ? !node.internalOnly && !node.isMask && movableLayer(node)
+    : movableNestedRectangle(graph, node, page);
 }
 
 function canNudge(node, page) {
   return node?.parentId === page
     ? !node.locked && !node.internalOnly && !node.isMask && movableLayer(node)
-    : movableNestedFrame(graph, node, page);
+    : movableNestedFrame(graph, node, page) || movableNestedRectangle(graph, node, page);
 }
 
 function canvasDuplicate(node, page) {
@@ -638,8 +639,11 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       row.p3Blend = n.blendMode;
     const { x, y } = panelPosition(n, graph);
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };
-    if (!n.locked && !row.nested && positionableLayer(n, graph.pageOf(n.id)) &&
-        getNodeEditCapability(graph, n.id).editable) row.positionable = true;
+    if (!coverage && !n.locked && positionableLayer(n, graph.pageOf(n.id)) &&
+        getNodeEditCapability(graph, n.id).editable) {
+      row.positionable = true;
+      if (row.nested) row.positionOrigin = { x: n.x, y: n.y };
+    }
     // A leading frame owns guide navigation. On section pages expose
     // each simple section for read-only navigation.
     if (sectionDepth && !n.visible) row.hidden = true;
