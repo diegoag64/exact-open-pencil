@@ -3189,10 +3189,11 @@ def verify_nested_placement(product, folder, bun, visual_out, *, negative=False)
             if "Passed " + trial not in result:
                 failures.append(trial)
     if not negative:
-        trial = "placement-locked"
-        shutil.copyfile(folder / "locked-placement.fig", folder / "gold-preview.fig")
-        if "Passed " + trial not in launch(product, folder, trial, "wait:9000", "light"):
-            failures.append(trial)
+        for control in ("locked", "rounded"):
+            trial = "placement-" + control
+            shutil.copyfile(folder / (control + "-placement.fig"), folder / "gold-preview.fig")
+            if "Passed " + trial not in launch(product, folder, trial, "wait:9000", "light"):
+                failures.append(trial)
     assert not failures, "Native placement failed: " + ", ".join(failures)
     if visual_out and not negative:
         visual_out.mkdir(parents=True, exist_ok=True)

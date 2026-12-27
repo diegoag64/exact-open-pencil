@@ -851,7 +851,18 @@ extension Board {
       try await settle()
     }
     var revision = 1
-    if lockedTrial {
+    if trial.hasSuffix("-rounded") {
+      try await layer(0)
+      try await layer(1, .shift)
+      guard Double(yField.stringValue) == 60, original[0].worldBox.minY > 150.001,
+            window.makeFirstResponder(yField) else { throw Failure("Rounded position fixture") }
+      key(36, "\r")
+      window.makeFirstResponder(self)
+      try await settle()
+      try check(0, selected, 0, false, false)
+      print("Passed " + trial)
+      return
+    } else if lockedTrial {
       try await layer(2)
       guard original[2].locked == true, !xField.isEnabled, !yField.isEnabled else {
         throw Failure("Locked-only Properties must be disabled")

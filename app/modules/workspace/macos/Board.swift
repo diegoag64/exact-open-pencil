@@ -4550,17 +4550,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       linkField.textColor = draft == nil ? .labelColor : .systemRed
     }
     let positioned = positionRows
-    func common(_ key: KeyPath<Layer.Panel, CGFloat>) -> CGFloat? {
-      guard let value = positioned.first?.panel?[keyPath: key],
-            positioned.allSatisfy({ $0.panel?[keyPath: key] == value }) else { return nil }
-      return value
-    }
-    for (field, value) in [(xField, common(\.x)), (yField, common(\.y))] {
+    for field in [xField, yField] {
       field.isEnabled = (!busy || editingInspector || row?.id == rangeLengthBlurTarget) &&
         positioned.contains { $0.positionable == true }
       if field.currentEditor() != nil && field.isEnabled { continue }
-      field.stringValue = value.map { String(Double($0)) } ?? ""
+      field.stringValue = commonPosition(field, positioned).map { String($0) } ?? ""
     }
+  }
+  private func commonPosition(_ field: NSTextField, _ rows: [Layer]) -> Double? {
+    let key = field === xField ? \Layer.Panel.x : \Layer.Panel.y
+    guard let value = rows.first?.panel?[keyPath: key],
+          rows.allSatisfy({ $0.panel?[keyPath: key] == value }) else { return nil }
+    return Double(value)
   }
   private var positionRows: [Layer] {
     guard let state else { return [] }
@@ -6008,11 +6009,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   @objc private func position(_ field: NSTextField) {
-    guard !closed, start == nil, positionRows.contains(where: { $0.positionable == true }),
+    let rows = positionRows
+    guard !closed, start == nil, rows.contains(where: { $0.positionable == true }),
           let number = Double(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)), number.isFinite else {
       inspect()
       return
     }
+    // Tab through a rounded common coordinate must not quantize the selection.
+    if rows.count > 1, commonPosition(field, rows) == number { return }
     let axis = field === xField ? "x" : "y"
     guard let row = state?.selected, row.id == rangeLengthBlurTarget else {
       if !busy || editingInspector {

@@ -527,6 +527,10 @@ for (const fixture of ["placement", "nested-placement", "overflow-placement"]) {
     graph.updateNode(target.id, { locked: true });
     await Bun.write(process.env.PLACEMENT_CAPTURE + "/locked-placement.fig",
       (await figFormat.writeDocument(graph)).data);
+    for (const child of graph.getChildren(parent).slice(0, 2))
+      graph.updateNode(child.id, { y: 60.003 });
+    await Bun.write(process.env.PLACEMENT_CAPTURE + "/rounded-placement.fig",
+      (await figFormat.writeDocument(graph)).data);
   }
 }
 const graph = new SceneGraph(), page = graph.getPages()[0].id;
