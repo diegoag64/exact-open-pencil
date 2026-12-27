@@ -49,7 +49,7 @@ import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransitio
 import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
-import { FILE_LOAD_ORIGIN, LOCAL_ORIGIN, REMOTE_ORIGIN } from "./rooms.mjs";
+import { FILE_LOAD_ORIGIN, LOCAL_ORIGIN } from "./room-info.mjs";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -2181,16 +2181,6 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     };
   }
 
-  function readRoomDocument() {
-    const nodes = Array.from(graph.getAllNodes(), node => {
-      if (node.id === graph.rootId) return null;
-      const { id, type, parentId, childIds, source, expanded, ...fields } = node;
-      return { id, type, parentId: parentId === graph.rootId ? null : parentId,
-        pageId: graph.pageOf(id), orderKey: graph.getNode(parentId)?.childIds.indexOf(id) ?? 0, fields };
-    }).filter(Boolean);
-    return structuredClone({ nodes, comments: readComments(graph) });
-  }
-
   function assertCanJoinRoom(seed) {
     assertReadable();
     if (closed || roomBinding) throw new Error("document cannot join another room");
@@ -2261,6 +2251,16 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         active();
         for (const page of graph.getPages(true)) loadPage(page.id);
       },
+      loadPage(id) {
+        active();
+        assertReadable();
+        return graph.getNode(id)?.type === "CANVAS" && loadPage(id);
+      },
+      getComments() {
+        active();
+        assertReadable();
+        return readComments(graph);
+      },
       adopt() {
         active();
         adoptRoomChanges();
@@ -2275,76 +2275,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     };
   }
 
-  function bindRoomDocument({ onEdit, onClose, seed }) {
-    assertCanJoinRoom(seed);
-    let reordered = new Set();
-    const unsubscribe = graph.onNodeEvents({
-      reordered(id) {
-        if (!graph.isApplyingPeerChanges && !graph.isApplyingImportedState) reordered.add(id);
-      },
-    });
-    const binding = {
-      onEdit(origin) {
-        const moved = reordered;
-        reordered = new Set();
-        onEdit(origin, moved);
-      },
-      onClose,
-    };
-    roomBinding = binding;
-    const active = () => {
-      if (roomBinding !== binding) throw new Error("room document detached");
-    };
-    return {
-      read() {
-        active();
-        return readRoomDocument();
-      },
-      loadPage(id) {
-        active();
-        assertReadable();
-        return graph.getNode(id)?.type === "CANVAS" && loadPage(id);
-      },
-      apply({ nodes, comments }, origin) {
-        active();
-        if (origin !== REMOTE_ORIGIN && origin !== FILE_LOAD_ORIGIN) throw new TypeError("room apply origin");
-        const incoming = new Set(nodes.map(node => node.id));
-        graph.applyPeerChangesDuring(() => graph.applyImportedStateDuring(() => graph.withBufferedEvents(() => {
-          const indexes = new Map();
-          for (const { id, type, parentId, fields } of nodes) {
-            const parent = parentId ?? graph.rootId;
-            const index = indexes.get(parent) ?? 0;
-            indexes.set(parent, index + 1);
-            const node = graph.getNode(id);
-            if (!node) graph.createNode(type, parent, structuredClone(fields), id);
-            if (graph.getNode(parent).childIds[index] !== id) graph.insertChildAt(id, parent, index);
-            if (node) {
-              const patch = Object.fromEntries(Object.entries(fields).filter(([name, value]) => !isEqual(node[name], value)));
-              if (node.type !== type) patch.type = type;
-              if (Object.keys(patch).length) graph.updateNode(id, structuredClone(patch));
-            }
-          }
-          for (const id of graph.nodes.keys())
-            if (id !== graph.rootId && !incoming.has(id)) graph.deleteNode(id);
-          if (!isEqual(readComments(graph), comments)) writeComments(graph, comments);
-        })));
-        adoptRoomChanges();
-      },
-      setComment(thread) {
-        active();
-        setRoomComment(thread);
-      },
-      close() {
-        if (roomBinding !== binding) return;
-        unsubscribe();
-        roomBinding = undefined;
-      },
-    };
-  }
-
   return {
     attach,
-    bindRoomDocument,
     bindCollabEditor,
     noteShaderFrameAlias(id, image, next) {
       if (!shaderFrameAliases.has(id)) shaderFrameAliases.set(id, new Map());

@@ -13,6 +13,7 @@ export function createCollabRelay() {
   const part = (self, leaving = false) => {
     self.online = false;
     queue = queue.filter(message => message.to !== self && (message.from !== self || (leaving && message.data)));
+    self.connectionChange?.(false);
     for (const peer of others(self)) {
       peer.leave?.(self.id);
       self.leave?.(peer.id);
@@ -27,6 +28,7 @@ export function createCollabRelay() {
       const peer = peers.get(id);
       if (peer && !peer.online) {
         peer.online = true;
+        peer.connectionChange?.(true);
         meet(peer);
       }
     },
@@ -49,6 +51,10 @@ export function createCollabRelay() {
           ],
           onPeerJoin: handler => { self.join = handler; },
           onPeerLeave: handler => { self.leave = handler; },
+          onConnectionChange(handler) {
+            self.connectionChange = handler;
+            return () => { self.connectionChange = undefined; };
+          },
           signalingConnected: () => self.online,
           discoveryMs: 0,
           media: null,

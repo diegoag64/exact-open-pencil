@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/rooms.mjs`, `engine/room-voice.mjs`, `engine/yjs-room.mjs`, `tools/rooms.py`, `tools/rooms/`
+**Governs:** `engine/room-info.mjs`, `engine/room-transport.mjs`, `engine/room-voice.mjs`, `engine/yjs-room.mjs`, `tools/rooms.py`, `tools/rooms/`
 **Source:** `packages/collab/src/graph-sync.ts`, `packages/collab/src/shared-tree`, `src/app/collab/transport/trystero.ts`, `packages/docs/user-guide/collaboration.md`, `src/app/comments`, `packages/collab/tests`, `tests/integration/collab`, `tests/e2e/collab`, `tests/e2e/comments`
 **Related:** LLP 0202, LLP 0301
 
@@ -49,8 +49,12 @@ duplicated delivery. Undo, presence and microphone tracks stayed local, and
 the saved copy ignored later peer edits. The relay runs in process: network
 transports, the app as a peer and any room UI are not measured.
 
-Next open step: move the Step 2 workflows (following, backgrounding, stale
-page loads and document comment actions) onto `engine/yjs-room.mjs` and
-retire the private protocol in `engine/rooms.mjs`, so Exact has one room.
-The plan stays Active until then and until LLP 0202 and LLP 0301 complete.
+[Step 4 evidence](../evidence/0402.md#step-4-unified-room-workflows) covers
+those headless workflows on `engine/yjs-room.mjs`. The private protocol
+and its test relay are retired.
+
+Next open step: wire web workspace Share and Join controls to the Yjs room
+with an account-free transport, then exercise joins, presence and disconnect
+in the browser. Keep the plan Active until workspace and transport coverage
+is in place and LLP 0202 and LLP 0301 complete.
 Cloud and S3 remain deferred to LLP 0403.
