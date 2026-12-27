@@ -30783,7 +30783,7 @@ async function equivalentPlacement(browser, engine, nested = false) {
       await action("welcome-skip");
       const open = tab.waitForEvent("filechooser");
       await action("home-open");
-      await (await open).setFiles(capture + "/" + fixture + ".fig");
+      await (await open).setFiles(capture + "/" + (method === "overflow" ? "overflow-placement" : fixture) + ".fig");
       const board = tab.locator("[data-revision][aria-busy]");
       const selection = (...ids) => ids.join(",");
       const idle = (revision, selected) => board.and(tab.locator(
@@ -30813,6 +30813,33 @@ async function equivalentPlacement(browser, engine, nested = false) {
       }, y);
       await idle(0, "");
       const pageRows = await rows();
+      if (method === "overflow") {
+        const inner = pageRows[0].parts[0];
+        const [blue, green, target] = inner.contents;
+        const order = [pageRows[0].id, inner.id, blue.id, green.id, target.id];
+        const layerOrder = () => buttons.evaluateAll(nodes => nodes.map(node => node.dataset.layer));
+        assert.deepEqual(await layerOrder(), order);
+        await layer(blue.id).click();
+        await idle(0, blue.id);
+        assert.equal(await field.inputValue(), "40");
+        await field.fill("180");
+        await field.press("Enter");
+        await tab.waitForFunction(() => window.placementError ||
+          document.querySelector('[data-revision="1"][aria-busy="false"]'));
+        assert.deepEqual(await layerOrder(), order, engine + " rejected overflow keeps the Layers subtree");
+        await idle(0, blue.id);
+        assert.equal(await board.getAttribute("data-revision"), "0", engine + " rejected overflow does not commit");
+        assert.equal(await field.inputValue(), "40");
+        await field.fill("60");
+        await field.press("Enter");
+        await idle(1, blue.id);
+        assert.deepEqual(await layerOrder(), order, engine + " overflow inside the leading frame stays editable");
+        await action("undo");
+        await idle(2, blue.id);
+        assert.equal(await field.inputValue(), "40");
+        console.log("Passed nested overflow refusal, retained Layers and undo", engine, browser.version());
+        return;
+      }
       const parent = nested ? pageRows[0] : null;
       const children = rows => nested ? rows[0].parts ?? rows[0].contents : rows;
       const ids = children(pageRows).map(row => row.id);
@@ -30934,6 +30961,7 @@ async function equivalentPlacement(browser, engine, nested = false) {
   const canvas = await route("canvas");
   assert.deepEqual(await route("layers"), canvas, engine + " Layers placement equals canvas");
   assert.deepEqual(await route("properties"), canvas, engine + " Properties placement equals canvas");
+  if (nested) await route("overflow");
   console.log("Passed equivalent canvas, Layers and Properties " + (nested ? "nested " : "") +
     "placement, snap line preview, one-step undo/redo and FIG reopen",
     engine, browser.version());

@@ -574,14 +574,14 @@ function drawFrames(page) {
 
 // An unclipped grid can use the same bounded search as a clipped frame
 // when its painted descendants stay inside the enclosing root frame. Keep overflow trees atomic.
-function containedFrame(frame, levels, root = frame, ox = 0, oy = 0) {
+function containedFrame(scene, frame, levels, root, ox, oy) {
   return levels > 0 && simpleFrame(frame) && frame.layoutMode === "NONE" &&
-    frame.fills.some(paintShows) && graph.getChildren(frame.id).every(c => {
+    frame.fills.some(paintShows) && scene.getChildren(frame.id).every(c => {
       const x = ox + c.x, y = oy + c.y;
       return c.visible && !c.internalOnly && !c.isMask && !c.rotation && !c.skew &&
         !c.strokes.some(paintShows) && x >= 0 && y >= 0 &&
         x + c.width <= root.width && y + c.height <= root.height &&
-        (c.type === "RECTANGLE" || containedFrame(c, levels - 1, root, x, y));
+        (c.type === "RECTANGLE" || containedFrame(scene, c, levels - 1, root, x, y));
     });
 }
 
@@ -833,7 +833,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         (sectionDepth && c.type === "TEXT" && !c.skew) ||
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
           c.visible && c.layoutMode === "NONE" &&
-          ((!row.nested && c.clipsContent) || containedFrame(c, 2 - frameDepth, enclosing, ox + c.x, oy + c.y)))));
+          ((!row.nested && c.clipsContent) || containedFrame(graph, c, 2 - frameDepth, enclosing, ox + c.x, oy + c.y)))));
       const supported = children.every(supportedChild);
       const part = c => ({
         id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,
@@ -1787,6 +1787,15 @@ async function checkNestedPlacement(current, intent) {
     const result = draft.apply(draft.request(intent));
     if (result.reason) throw Error(result.reason);
     if (!result.revision) return;
+    const leading = graph.getNode(current.rows[0]?.id);
+    if (leading && roots.has(leading.id)) {
+      const next = preview.getNode(leading.id);
+      for (const child of graph.getChildren(leading.id)) {
+        if (!child.clipsContent && containedFrame(graph, child, 2, leading, child.x, child.y) &&
+            !containedFrame(preview, preview.getNode(child.id), 2, next, child.x, child.y))
+          throw new UnsupportedPage();
+      }
+    }
     await withHeadlessExport(async renderer => {
       await prepareGraphFonts(preview, [...roots], { treatUnknownCoverageAsMissing: true });
       for (const id of roots) {

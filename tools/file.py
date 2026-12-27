@@ -572,16 +572,24 @@ const rects = [
   ["Green", 260, 150, 114, 73, [0.15, 0.70, 0.48]],
   ["Snap Target", 430, 170, 90, 95, [0.86, 0.42, 0.26]],
 ];
-for (const nested of [false, true]) {
+for (const fixture of ["placement", "nested-placement", "overflow-placement"]) {
+  const nested = fixture !== "placement", overflow = fixture === "overflow-placement";
   const graph = new SceneGraph(), page = graph.getPages()[0].id;
-  const ox = nested ? 80 : 0, oy = nested ? 90 : 0;
-  const parent = nested ? graph.createNode("FRAME", page, { name: "Placement Frame", x: ox, y: oy,
+  let ox = nested ? 80 : 0, oy = nested ? 90 : 0;
+  let parent = nested ? graph.createNode("FRAME", page, { name: "Placement Frame", x: ox, y: oy,
     width: 480, height: 240, fills: [] }).id : page;
+  if (overflow) {
+    parent = graph.createNode("FRAME", parent, { name: "Inner Frame", x: 20, y: 20, clipsContent: false,
+      width: 440, height: 100, fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 },
+        opacity: 1, visible: true }] }).id;
+    ox += 20;
+    oy += 20;
+  }
   for (const [name, x, y, width, height, [r, g, b]] of rects) {
     graph.createNode("RECTANGLE", parent, { name, x: x - ox, y: y - oy, width, height,
       fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
   }
-  await Bun.write(process.env.PLACEMENT_CAPTURE + (nested ? "/nested-placement.fig" : "/placement.fig"),
+  await Bun.write(process.env.PLACEMENT_CAPTURE + "/" + fixture + ".fig",
     (await figFormat.writeDocument(graph)).data);
 }
 """], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_CAPTURE": str(capture)})
