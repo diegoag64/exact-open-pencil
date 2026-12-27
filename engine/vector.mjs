@@ -2,7 +2,12 @@
 // Wraps @open-pencil/core editor vector/pen/pencil/line-end actions and ports
 // the stroke endpoint inspection, editing and swapping rules out of Vue.
 import { canMakeBooleanSourceNode } from "@open-pencil/core/canvas";
-import { deleteVectorParts, regenerateFillGeometry } from "@open-pencil/core/vector";
+import {
+  deleteVectorParts,
+  preprocessForVectorize,
+  regenerateFillGeometry,
+  svgToVectorPaths,
+} from "@open-pencil/core/vector";
 import {
   arrowEndpointAngle,
   isArrowCap,
@@ -31,6 +36,14 @@ const VALID_CAPS = new Set([
   "CIRCLE_FILLED",
   "DIAMOND_FILLED",
 ]);
+
+const vectorizing = new WeakSet();
+
+function imageFill(node) {
+  if (node?.type !== "RECTANGLE" || node.childIds.length > 0 || node.fills.length !== 1) return null;
+  const [fill] = node.fills;
+  return fill.type === "IMAGE" && fill.imageHash ? fill : null;
+}
 
 function strokedPath(node) {
   if (!node || !Array.isArray(node.strokes) || node.strokes.length === 0) return null;
@@ -565,6 +578,74 @@ export function createVectorController(editor) {
     return editor.flattenSelected();
   }
 
+  function canVectorizeImage() {
+    if (editor.state.selectedIds.size !== 1 || vectorizing.has(editor)) return false;
+    const [nodeId] = editor.state.selectedIds;
+    return Boolean(imageFill(editor.graph.getNode(nodeId)));
+  }
+
+  // Core exports a vector without fill geometry with no fill-rule, which fills its even-odd holes.
+  function keepWindingRule(node) {
+    const network = node.vectorNetwork;
+    if (!network.regions.some((region) => region.windingRule === "EVENODD")) return;
+    // Fill geometry holds only regions, so SVG export would drop an open stroke beside them.
+    const inRegions = new Set(network.regions.flatMap((region) => region.loops.flat()));
+    if (inRegions.size !== network.segments.length) return;
+    const fillGeometry = regenerateFillGeometry(network, [{ windingRule: "NONZERO" }]);
+    editor.updateNodeWithUndo(node.id, { fillGeometry }, "Vectorize image");
+  }
+
+  // Core places a tightened frame from the unflipped side, which moves a flipped layer's artwork.
+  function keepFlippedPlacement(source, frame) {
+    const changes = {};
+    if (source.flipX) changes.x = 2 * source.x + source.width - frame.width - frame.x;
+    if (source.flipY) changes.y = 2 * source.y + source.height - frame.height - frame.y;
+    if (source.flipX || source.flipY) editor.updateNodeWithUndo(frame.id, changes, "Vectorize image");
+  }
+
+  function replaceImageWithVectorFrame(node, vectorized) {
+    const { x, y, width, height, flipX, flipY } = node;
+    return editor.undo.runBatch("Vectorize image", () => {
+      const frameId = editor.replaceNodeWithVectorFrame(node.id, vectorized);
+      if (!frameId) return null;
+      keepFlippedPlacement({ x, y, width, height, flipX, flipY }, editor.graph.getNode(frameId));
+      for (const child of editor.graph.getChildren(frameId)) keepWindingRule(child);
+      return frameId;
+    });
+  }
+
+  // `vectorize` turns the prepared PNG into SVG; the caller owns the provider and its credentials.
+  async function vectorizeImage(nodeId, vectorize) {
+    if (typeof vectorize !== "function") throw new TypeError("vectorize function required");
+    if (vectorizing.has(editor)) return null;
+    const fill = imageFill(editor.graph.getNode(nodeId));
+    if (!fill) return null;
+
+    vectorizing.add(editor);
+    try {
+      const imageBytes = editor.graph.images.get(fill.imageHash);
+      if (!imageBytes) throw new Error("The image data is missing");
+      const prepared = preprocessForVectorize(imageBytes, () => editor.renderer?.ck ?? null);
+      if (!prepared) throw new Error("Could not prepare this image for vectorization");
+
+      const svg = await vectorize(prepared.pngBytes);
+      const node = editor.graph.getNode(nodeId);
+      if (imageFill(node)?.imageHash !== fill.imageHash) {
+        throw new Error("The image changed before vectorization finished");
+      }
+      const vectorized = svgToVectorPaths(svg, { width: node.width, height: node.height });
+      // A path of bare moves has vertices but draws nothing, so it must not replace the image.
+      const paths = vectorized?.paths.filter((path) => path.vectorNetwork.segments.length > 0);
+      if (!paths?.length) throw new Error("The vectorizer returned no editable paths");
+
+      const frameId = replaceImageWithVectorFrame(node, { ...vectorized, paths });
+      if (!frameId) throw new Error("Could not replace this image with vector layers");
+      return frameId;
+    } finally {
+      vectorizing.delete(editor);
+    }
+  }
+
   return {
     // Pen state transitions
     penState: () => {
@@ -649,5 +730,8 @@ export function createVectorController(editor) {
 
     booleanOperationSelected,
     flattenSelected,
+
+    canVectorizeImage,
+    vectorizeImage,
   };
 }
