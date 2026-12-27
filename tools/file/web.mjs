@@ -23829,13 +23829,36 @@ async function paintWavePages(browser, engine) {
   });
 }
 
-function captureWaveInputs() {
+function captureWaveInputs(answer = false) {
+  if (answer) Object.defineProperty(navigator, "gpu", { value: {} });
   window.waveInputs = [];
+  window.waveReplies = [];
   window.Worker = class extends Worker {
     constructor(...args) {
       super(...args);
-      this.addEventListener("message", ({ data }) => {
-        if (data?.procedural?.input) window.waveInputs.push(structuredClone(data.procedural));
+      this.addEventListener("message", event => {
+        const request = event.data?.procedural;
+        if (!request?.input) return;
+        window.waveInputs.push(structuredClone(request));
+        if (!answer) return;
+        event.stopImmediatePropagation();
+        let bytes = null;
+        if (!window.rejectWaveInput) {
+          const surface = document.createElement("canvas");
+          surface.width = request.width;
+          surface.height = request.height;
+          const ctx = surface.getContext("2d");
+          ctx.fillStyle = "blue";
+          ctx.fillRect(0, 0, surface.width, surface.height);
+          if (window.waveInputs.length > 1) {
+            ctx.fillStyle = "yellow";
+            ctx.fillRect(0, 0, surface.width / 4, surface.height / 2);
+          }
+          bytes = Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0));
+        }
+        window.waveReplies.push(bytes && [...bytes]);
+        event.ports[0].postMessage(bytes);
+        event.ports[0].close();
       });
     }
   };
@@ -23914,6 +23937,79 @@ async function paintCardRedraw(browser, engine) {
         engine + (recolor ? " redraw after child edit" : " reuse on placement"));
     }
   }, { install: captureWaveInputs });
+}
+
+async function paintContentRedraw(browser, engine) {
+  await withPaintFixture(browser, engine, "redraw", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = () => worker.evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [page] = graph.getPages();
+      const [board] = graph.getChildren(page.id);
+      const [card] = graph.getChildren(board.id);
+      const [child] = graph.getChildren(card.id);
+      const key = self.testShaderOfEffect(card, card.effects[0])?.image;
+      const bytes = graph.images.get(key);
+      return {
+        page: page.id, card: card.id, child: child.id, fill: child.fills[0],
+        placement: [card.x, card.rotation, card.opacity],
+        frame: { key, bytes: bytes ? [...bytes] : null },
+      };
+    });
+    const first = await read();
+    const red = [255, 0, 0, 255], green = [0, 255, 0, 255];
+    const blue = [0, 0, 255, 255], yellow = [255, 255, 0, 255];
+    const original = { ...waveRequest, samples: [red, red] };
+    const changed = { ...waveRequest, samples: [green, red] };
+    const samples = () => waveSamples(tab, [[10, 10], [70, 30]]);
+    const reply = index => tab.evaluate(index => window.waveReplies[index], index);
+    const settled = revision => tab.locator(
+      `[data-page="${first.page}"][data-revision="${revision}"][data-dirty="true"][aria-busy="false"]`).waitFor();
+    const edit = (id, changes) => tab.evaluate(({ id, changes }) => window.testEditContent(id, changes), { id, changes });
+    const pixels = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [[60, 15], [90, 25]].map(([x, y]) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+    });
+
+    await tab.locator(`[data-page="${first.page}"][data-revision="0"][aria-busy="false"]`).waitFor();
+    assert(Math.abs(first.placement[0] - 30) < 0.001, engine + " initial card position");
+    assert(Math.abs(first.placement[1] - 30) < 0.001, engine + " initial card rotation");
+    assert.equal(first.placement[2], 0.5, engine + " initial card opacity");
+    assert.deepEqual(await samples(), [original], engine + " initial Wave input");
+    assert(first.frame.key && first.frame.bytes?.length, engine + " initial frame missing");
+    assert.deepEqual(first.frame.bytes, await reply(0), engine + " stored initial frame");
+
+    await edit(first.card, { x: 55, rotation: 0, opacity: 1 });
+    await settled(1);
+    const placed = await read();
+    assert.deepEqual(placed.placement, [55, 0, 1], engine + " committed placement");
+    assert.deepEqual(await samples(), [original], engine + " redraw on placement");
+    assert.deepEqual(placed.frame, first.frame, engine + " frame changed on placement");
+    assert.deepEqual(await pixels(), [blue, blue], engine + " moved canvas");
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-content-moved.png" });
+
+    const color = { r: 0, g: 1, b: 0, a: 1 };
+    await edit(first.child, { fills: [{ ...first.fill, color }] });
+    await settled(2);
+    const recolored = await read();
+    assert.deepEqual(recolored.fill.color, color, engine + " committed child fill");
+    assert.deepEqual(await samples(), [original, changed], engine + " redraw after live child fill edit");
+    assert(recolored.frame.key, engine + " redrawn frame key missing");
+    assert.deepEqual(recolored.frame.bytes, await reply(1), engine + " stored redrawn frame");
+    assert.deepEqual(await pixels(), [yellow, blue], engine + " recolored canvas");
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-content-recolored.png" });
+
+    await tab.evaluate(() => { window.rejectWaveInput = true; });
+    await canvas.press("ControlOrMeta+z");
+    await settled(3);
+    const undone = await read();
+    assert.deepEqual(undone.fill, first.fill, engine + " failed redraw did not commit undo");
+    assert.deepEqual(await samples(), [original, changed, original], engine + " redraw after child fill undo");
+    assert.equal(await reply(2), null, engine + " missing rejected Wave reply");
+    assert.deepEqual(undone.frame, recolored.frame, engine + " null reply replaced the last stored frame");
+    console.log(engine, "live shader child fill: draws 1 → 1 → 2 → 3 (null reply),",
+      recolored.frame.bytes.length, "stored bytes, child input green/red, canvas blue/blue → yellow/blue");
+  }, { install: captureWaveInputs, installArg: true });
 }
 
 async function paintStyledWave(browser, engine) {
@@ -26054,7 +26150,7 @@ async function paintGpuCycles(browser, engine) {
   }
 }
 
-async function paintOverlap(browser, engine, { settleFrame = false } = {}) {
+async function paintOverlap(browser, engine, { paintHooks = false } = {}) {
   await paintAuroraPhoto(browser, engine);
   await paintGpuCycles(browser, engine);
   await paintProcedural(browser, engine);
@@ -26195,10 +26291,11 @@ async function paintOverlap(browser, engine, { settleFrame = false } = {}) {
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintCardInputs(browser, engine);
+  if (paintHooks) await paintContentRedraw(browser, engine);
   await paintCardRedraw(browser, engine);
   await paintPathClip(browser, engine);
   await paintPendingWave(browser, engine);
-  if (settleFrame) await paintSettleFrame(browser, engine);
+  if (paintHooks) await paintSettleFrame(browser, engine);
   await paintShaderCancellation(browser, engine);
   await paintLiveWave(browser, engine);
   await paintLostWave(browser, engine);
@@ -28029,9 +28126,10 @@ const effectUndoOnly = process.argv[6] === "--paint-effect-undo";
 const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
 const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
+const contentRedrawOnly = process.argv[6] === "--paint-content-redraw";
 const viewportOnly = process.argv[6] === "--viewport";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly ||
-    hiddenEffectsOnly || settleFrameOnly || authoringOnly || viewportOnly) {
+    hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || authoringOnly || viewportOnly) {
   try {
     const wk = await webkit.launch();
     try {
@@ -28041,8 +28139,9 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
         else if (settleFrameOnly) await paintSettleFrame(client, engine);
+        else if (contentRedrawOnly) await paintContentRedraw(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
-        else if (paintOnly) await paintOverlap(client, engine, { settleFrame: true });
+        else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
         else if (authoringOnly) {
           await drawRectangle(client, engine);
           await drawEllipse(client, engine);
@@ -28054,6 +28153,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
           splitEffectsOnly ? "Passed paint split-effects" :
           hiddenEffectsOnly ? "Passed paint hidden-effects" :
           settleFrameOnly ? "Passed paint settle-frame" :
+          contentRedrawOnly ? "Passed paint content-redraw" :
           cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
           paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }

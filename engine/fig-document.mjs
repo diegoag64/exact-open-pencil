@@ -1959,9 +1959,9 @@ export async function dispatch(message, rasterizer, onProgress) {
     }
     if (!rasterizer?.effectInput) return;
     const textEffect = node.type === "TEXT" && textRasterFields.some(key => key in changes) && shaderEffectChain(node);
-    const changedEffect = ("effects" in changes || "pluginData" in changes) &&
+    const changedEffectInput = ("fills" in changes || "effects" in changes || "pluginData" in changes) &&
       graph.closest(id, layer => !!shaderEffectChain(layer));
-    if (!textEffect && !changedEffect) return;
+    if (!textEffect && !changedEffectInput) return;
     const page = graph.pageOf(id);
     if (!page) return;
     if (!redraw.has(page)) redraw.set(page, new Set());
