@@ -368,9 +368,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/paints.test.ts::draws again after a resize and after undoing a preset change",
       "owner": "0205",
-      "expected": "draws again after a resize and after undoing a preset change",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "Aurora redraws at twice the resized layer size; switching to Swirl and undoing the switch redraw at that same size under the original image key",
+      "evidence": "evidence/0205.md#redraw-a-shader-fill-after-resize-and-preset-undo",
+      "target": "python3 tools/file.py --paint-preset-redraw",
+      "result": "matched"
     },
     {
       "id": "paint.shader.multi-fill",
