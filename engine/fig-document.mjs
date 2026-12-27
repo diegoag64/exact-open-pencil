@@ -298,6 +298,12 @@ function movableLayer(node) {
   return pageLeaf(node) || movableFrame(node);
 }
 
+function canNudge(node, page) {
+  return node?.parentId === page
+    ? !node.locked && !node.internalOnly && !node.isMask && movableLayer(node)
+    : movableNestedFrame(graph, node, page);
+}
+
 function canvasDuplicate(node, page) {
   return node?.parentId === page && node.visible && !node.locked && !node.internalOnly &&
     !node.isMask && movableLayer(node);
@@ -517,6 +523,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (movableFrame(n) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
     if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
+    if (canNudge(n, graph.pageOf(n.id))) row.nudgable = true;
     if (!row.nested && canvasDuplicate(n, graph.pageOf(n.id))) row.duplicable = true;
     if (!row.nested && !coverage && resizableLayer(n, graph.pageOf(n.id))) {
       row.resizable = true;
@@ -2053,17 +2060,20 @@ export async function dispatch(message, rasterizer, onProgress) {
     throw Error("Unsupported action");
   }
   if (intent.kind === "translateSelection") {
-    const { ids, dx, dy } = intent;
-    const movable = current.selection.filter(id => !graph.getNode(id)?.locked);
+    const { ids, dx, dy, gesture } = intent;
+    const nudge = Object.hasOwn(intent, "gesture");
+    if (nudge && (typeof gesture !== "string" || !gesture.length)) throw Error("Invalid selection move");
+    const movable = current.selection.filter(id => nudge
+      ? canNudge(graph.getNode(id), current.page) : !graph.getNode(id)?.locked);
     if (!Array.isArray(ids) || !ids.length || ids.length !== movable.length ||
         !ids.every((id, i) => id === movable[i]) || !Number.isFinite(dx) || !Number.isFinite(dy))
       throw Error("Invalid selection move");
     const items = ids.map(id => {
       const node = graph.getNode(id);
-      if (!movableLayer(node) || node.locked) throw Error("Unsupported layer");
+      if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
       return { kind: "move", id, x: node.x + dx, y: node.y + dy };
     });
-    intent = { kind: "batch", items };
+    intent = { kind: "batch", items, ...(nudge && { gesture }) };
   }
   if (["layout", "resize"].includes(intent.kind) && graph.getNode(intent.id)?.parentId === current.page) {
     const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [intent.id] });

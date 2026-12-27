@@ -3568,6 +3568,9 @@ class Workspace {
     }
     try {
       await action();
+      // A non-editing action (such as a zoom) can also own the worker.
+      for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.nudge)) >= 0;)
+        await this.applyNudge(this.pendingEdits.splice(i, 1)[0]);
       followUp = this.afterEdit;
     } catch (error) {
       failure = error;
@@ -3671,6 +3674,7 @@ class Workspace {
     }
     return this.run(async () => {
       this.transferring = tab;
+      if (action !== "copy") this.clearNudge();
       await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
         revision: this.state.revision, pane: this.state.activePane });
     }).finally(() => {
@@ -4122,6 +4126,7 @@ class Workspace {
     // A tab can be activated without first moving DOM focus away from the canvas.
     if (this.drag && name === "activate" && args.key !== this.active &&
         (args.key === "" || this.tabs.has(args.key))) this.cancelMove();
+    if (name === "undo" || name === "redo") this.clearNudge();
     if ((this.editing || this.queuedMove) && (name === "undo" || name === "redo")) {
       if (!this.afterEdit) this.pendingEdits.push({ history: name, fromPalette: args.fromPalette });
       return;
@@ -4524,6 +4529,7 @@ class Workspace {
     if (id !== "" && !tab) return;
     const changed = this.active !== id;
     if (changed) {
+      this.clearNudge();
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
@@ -4675,7 +4681,23 @@ class Workspace {
       throw error;
     }
   }
+  clearNudge() {
+    clearTimeout(this.nudgeTimer);
+    this.nudgeGesture = null;
+  }
+  nudgeTargets() {
+    return this.state.selection.filter(id => findLayer(this.state.rows, id)?.nudgable);
+  }
+  async applyNudge({ nudge, move }) {
+    const { tab, pane, page, visit } = nudge;
+    if (!this.state || this.active !== tab || (this.state.activePane ?? 0) !== pane ||
+        this.state.page !== page || this.state.visit !== visit) return;
+    const ids = this.nudgeTargets();
+    if (ids.length === move.ids.length && ids.every((id, i) => id === move.ids[i]))
+      await this.applyOnce(move);
+  }
   apply(intent, request, clearingGuide, draft) {
+    if (intent?.kind !== "translateSelection" || !intent.gesture) this.clearNudge();
     return this.run(async () => {
       const before = this.state;
       try {
@@ -4692,7 +4714,12 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format } = this.pendingEdits.shift();
+        const edit = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, nudge } = edit;
+        if (nudge) {
+          await this.applyNudge(edit);
+          continue;
+        }
         if (format) {
           if (this.state.textTarget === format.id) await this.applyOnce(format);
           continue;
@@ -4951,6 +4978,9 @@ class Workspace {
   }
   update(state) {
     if (this.closed) return;
+    if (this.state?.page !== state.page || this.state?.visit !== state.visit ||
+        this.state?.activePane !== state.activePane || this.state?.selection.length !== state.selection.length ||
+        state.selection.some((id, i) => id !== this.state.selection[i])) this.clearNudge();
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane)) this.cancelMove();
     const resize = this.drag?.resizeDraft;
@@ -7286,6 +7316,7 @@ class Workspace {
       if (e.code === "Space") this.releaseHand();
     };
     c.onblur = e => {
+      this.clearNudge();
       if (e.relatedTarget !== this.textSelection?.input && this.selectingText === c) this.clearTextSelection();
       if (this.zoomKey?.canvas === c) this.releaseZoom();
       if (this.hand === c) this.releaseHand();
@@ -7372,6 +7403,24 @@ class Workspace {
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
+      const direction = { __proto__: null, arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[key];
+      if (direction && !mod && !this.hand && !this.zoomKey && !this.drag && !this.textSelection &&
+          index === (this.state.activePane ?? 0) && this.state.selection.length) {
+        e.preventDefault();
+        const ids = this.nudgeTargets();
+        if (!ids.length) return this.clearNudge();
+        if (this.pendingEdits.length && !this.pendingEdits.at(-1).nudge) this.clearNudge();
+        clearTimeout(this.nudgeTimer);
+        const gesture = this.nudgeGesture ??= crypto.randomUUID();
+        this.nudgeTimer = setTimeout(() => this.clearNudge(), 300);
+        const step = e.shiftKey ? 10 : 1;
+        const move = { kind: "translateSelection", ids, dx: direction[0] * step, dy: direction[1] * step, gesture };
+        if (this.busy) {
+          const { page, visit } = this.state;
+          this.pendingEdits.push({ move, nudge: { tab: this.active, pane: index, page, visit } });
+        } else return this.apply(move);
+        return;
+      }
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
       const shape = e.shiftKey ? (letter === "s" ? "SECTION" : undefined)
         : { r: "RECTANGLE", o: "ELLIPSE", l: "LINE", f: "FRAME" }[letter];
@@ -7550,6 +7599,7 @@ class Workspace {
     this.keptFonts?.close();
     this.cancelMove();
     this.closed = true;
+    this.clearNudge();
     this.panes.forEach(releaseTiles);
     this.panes.forEach(resetMinimap);
     this.stopObservingTabs?.();

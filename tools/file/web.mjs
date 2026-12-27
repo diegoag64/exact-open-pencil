@@ -29051,6 +29051,120 @@ async function altDuplicate(browser, engine) {
   }
 }
 
+async function repeatedNudge(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.addInitScript(() => {
+      window.nudgeRequests = [];
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.nudgeRows = data.result.rows;
+          });
+        }
+        postMessage(message, ...args) {
+          const intent = message.intent;
+          if (intent?.kind === "translateSelection" && intent.gesture) {
+            window.nudgeRequests.push(intent);
+            if (window.nudgeRequests.length === 1) {
+              window.releaseNudge = () => super.postMessage(message, ...args);
+              return;
+            }
+          }
+          return super.postMessage(message, ...args);
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    const action = id => tab.getByTestId(id).click();
+    await action("welcome-skip");
+    const open = tab.waitForEvent("filechooser");
+    await action("home-open");
+    await (await open).setFiles(capture + "/nudge.fig");
+    const canvas = tab.getByLabel("Drawing");
+    const board = tab.locator("[data-revision][aria-busy]");
+    const idle = revision => board.and(tab.locator(`[data-revision="${revision}"][aria-busy="false"]`));
+    await idle(0).waitFor();
+    const rows = () => tab.evaluate(() => window.nudgeRows);
+    const check = async (revision, x, y, selection) => {
+      await idle(revision).waitFor();
+      const projected = await rows();
+      assert.deepEqual(projected.map(row => [row.name, row.x, row.y, row.width, row.height]),
+        [["Nudge", x, y, 90, 70], ["Locked", 380, 150, 90, 70]], engine + " nudge bounds and order");
+      if (selection) assert.equal(await idle(revision).getAttribute("data-selection"), selection);
+    };
+    const [target, locked] = await rows();
+    const select = async row => {
+      await tab.locator(`[data-layer="${row.id}"]`).click();
+      await idle(0).and(tab.locator(`[data-selection="${row.id}"]`)).waitFor();
+      await canvas.focus();
+    };
+    await select(locked);
+    assert.equal(await canvas.evaluate(c => c.dispatchEvent(new KeyboardEvent("keydown",
+      { key: "ArrowRight", code: "ArrowRight", bubbles: true, cancelable: true }))), false,
+      engine + " locked arrow must be consumed");
+    await check(0, 160, 150, locked.id);
+    assert.equal(await idle(0).getAttribute("data-undo"), "");
+    assert.deepEqual(await tab.evaluate(() => window.nudgeRequests), []);
+
+    await select(target);
+    await tab.keyboard.down("ArrowRight");
+    assert.equal(await board.getAttribute("aria-busy"), "true");
+    await tab.keyboard.down("ArrowRight");
+    await tab.keyboard.up("ArrowRight");
+    await tab.keyboard.press("ArrowUp");
+    await tab.keyboard.down("Shift");
+    await tab.keyboard.down("ArrowDown");
+    await tab.keyboard.down("ArrowDown");
+    await tab.keyboard.up("ArrowDown");
+    await tab.keyboard.up("Shift");
+    await tab.evaluate(() => window.releaseNudge());
+    await check(5, 162, 169, target.id);
+    assert.deepEqual(await tab.evaluate(() => window.nudgeRequests.map(({ dx, dy, gesture }, _, requests) =>
+      [dx, dy, gesture === requests[0].gesture])),
+    [[1, 0, true], [1, 0, true], [0, -1, true], [0, 10, true], [0, 10, true]]);
+    assert.equal(await idle(5).getAttribute("data-undo"), "Nudge");
+
+    // Key-up does not end a run, but 300 ms of inactivity does.
+    await tab.waitForTimeout(350);
+    await tab.keyboard.press("ArrowLeft");
+    await check(6, 161, 169, target.id);
+    await action("undo");
+    await check(7, 162, 169, target.id);
+    await action("undo");
+    await check(8, 160, 150, target.id);
+    assert.equal(await idle(8).getAttribute("data-undo"), "");
+    await action("redo");
+    await check(9, 162, 169, target.id);
+    await action("redo");
+    await check(10, 161, 169, target.id);
+    const png = capture + "/" + engine + "-repeated-nudge.png";
+    await tab.screenshot({ path: png });
+
+    await action("save");
+    await idle(10).and(tab.locator('[data-saved="10"]')).waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-repeated-nudge.fig";
+    await (await download).saveAs(copy);
+    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await check(0, 161, 169);
+    if (engine === "chromium" && process.env.PENCIL_REPEATED_NUDGE_PNG)
+      await writeFile(process.env.PENCIL_REPEATED_NUDGE_PNG, await readFile(png));
+    console.log("Passed repeated nudge, busy queue, locked-layer control, two undo runs and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 const paintOnly = process.argv[6] === "--paint";
 const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
@@ -29074,14 +29188,17 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { settleFrame: true });
         else if (authoringOnly) {
-          if (process.env.PENCIL_ALT_DUPLICATE !== "1") {
+          const nudgeOnly = process.env.PENCIL_REPEATED_NUDGE === "1";
+          if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
             if (process.env.PENCIL_SHIFT_RESIZE !== "1") {
               await drawRectangle(client, engine);
               await drawAdditionalShapes(client, engine);
             }
             await shiftResize(client, engine);
           }
-          if (process.env.PENCIL_SHIFT_RESIZE !== "1") await altDuplicate(client, engine);
+          if (!nudgeOnly && process.env.PENCIL_SHIFT_RESIZE !== "1") await altDuplicate(client, engine);
+          if (nudgeOnly || (process.env.PENCIL_SHIFT_RESIZE !== "1" && process.env.PENCIL_ALT_DUPLICATE !== "1"))
+            await repeatedNudge(client, engine);
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
