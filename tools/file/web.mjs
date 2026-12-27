@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 
 import { fontsource, split } from "./fontsource.mjs";
@@ -31033,6 +31033,53 @@ async function sectionCollapse(browser, engine) {
   }
 }
 
+async function captureVectorOutputs(client, engine) {
+  for (const file of (await readdir(capture)).filter(name => name.endsWith(".fig")).sort()) {
+    const folder = capture + "/" + engine + "/" + file.slice(0, -4);
+    await mkdir(folder, { recursive: true });
+    const options = { locale: "en", viewport: { width: 1200, height: 800 } };
+    // WebKit's ephemeral store cannot persist File objects for Save Copy.
+    const profile = engine === "webkit"
+      ? await client.browserType().launchPersistentContext(folder + "/profile", options)
+      : await client.newContext(options);
+    try {
+      const tab = await profile.newPage();
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await tab.getByTestId("welcome-skip").click();
+      const open = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await open).setFiles(capture + "/" + file);
+      const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+      await idle.waitFor();
+      await tab.getByTestId("save").click();
+      await expect(idle).toHaveAttribute("data-saved", "0");
+      const fig = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      await (await fig).saveAs(folder + "/output.fig");
+
+      const layer = tab.locator(".layers button[data-layer]").first();
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+      const panel = tab.locator(".asset-export");
+      await panel.getByRole("button", { name: "Add export" }).click();
+      const format = panel.getByRole("combobox", { name: "Export format" });
+      await format.selectOption("svg");
+      await expect(format).toHaveValue("svg");
+      const svg = tab.waitForEvent("download");
+      await panel.getByRole("button", { name: "Export", exact: true }).click();
+      const download = await svg;
+      assert.match(download.suggestedFilename(), /\.svg$/);
+      await download.saveAs(folder + "/output.svg");
+      console.log(`Captured ${engine} FIG and SVG: ${file}`);
+    } finally {
+      await profile.close();
+    }
+  }
+}
+
+const vectorHostReplay = process.argv[6] === "--vector-host-replay";
 const paintOnly = process.argv[6] === "--paint";
 const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
@@ -31054,12 +31101,13 @@ const helpOnly = process.argv[6] === "--help-menu";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly ||
     multiFillOnly || strokeWeightOnly || previousPaintOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
-    authoringOnly || viewportOnly || helpOnly) {
+    authoringOnly || viewportOnly || helpOnly || vectorHostReplay) {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        if (helpOnly) {
+        if (vectorHostReplay) await captureVectorOutputs(client, engine);
+        else if (helpOnly) {
           await helpMenu(client, engine);
           await menuKeys(client, engine);
           await tourCommand(client, engine);
@@ -31108,7 +31156,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        if (!authoringOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
+        if (!authoringOnly && !vectorHostReplay) console.log(effectUndoOnly ? "Passed paint effect-undo" :
           fillUndoOnly ? "Passed paint fill-undo" :
           presetRedrawOnly ? "Passed paint preset-redraw" :
           multiFillOnly ? "Passed paint multi-fill" :

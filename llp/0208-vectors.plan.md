@@ -39,7 +39,9 @@
 
 15. Done: the macOS Design inspector exports one selected layer to a new SVG file through the shared exporter without changing the document's saved checkpoint. The background native witness checks the exported path and paint, cancellation, and refusal to overwrite an existing file.
 
-    Next: replay the Verification 3 workflow through each host's own FIG and SVG output. Windows and Linux are not run. `0208/vectors` remains `unmeasured`.
+16. Done: replay the five Verification 3 exchange fixtures through Chromium, WebKit and background native macOS with `tools/vector.py --host-replay`. Reopen each host's own FIG copy and reimport its own Design inspector SVG export. All 30 comparisons match the pinned reference.
+
+    Next: verify the remaining host authoring gaps and run Windows and Linux. `0208/vectors` remains `unmeasured`.
 
 ## Proof
 
@@ -58,3 +60,4 @@
 - [Step 13 reference workflow replay](../evidence/0208.md#step-13-reference-workflow-replay): differential comparison, negative control, SVG drift, capture and remaining host gaps.
 - [Step 14 host SVG placement](../evidence/0208.md#step-14-host-svg-placement): failing-before runs, negative control, web and macOS SVG paste/drop checks, captures and remaining host gaps.
 - [Step 15 macOS SVG export](../evidence/0208.md#step-15-macos-svg-export): failing-before, passing-after, negative control and native capture.
+- [Step 16 host FIG and SVG replay](../evidence/0208.md#step-16-host-fig-and-svg-replay): host-written artifacts, SVG drift, negative control and visual proof.
