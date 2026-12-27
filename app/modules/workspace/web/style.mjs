@@ -238,8 +238,10 @@ button:disabled {cursor:default;color:var(--muted)}
 #image-crop label {min-width:0}
 :is([data-layout-field=gridColumnGap],[data-layout-field=gridRowGap]) {min-width:0;overflow-wrap:anywhere}
 .layout-sizing {margin-top:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
-.layout-sizing select {display:block;margin-top:4px;text-overflow:ellipsis}
-.layout-sizing select:enabled {color:var(--surface)}
+.layout-mode {display:block;margin-top:8px}
+.layout-mode select {width:100%}
+:is(.layout-mode,.layout-sizing) select {display:block;margin-top:4px;text-overflow:ellipsis}
+:is(.layout-mode,.layout-sizing) select:enabled {color:var(--surface)}
 .flex-alignment {display:flex;flex-wrap:wrap;margin:12px 0 8px;align-items:start}
 .flex-alignment > :last-child {flex:1 1 7em;min-width:0;overflow-wrap:anywhere}
 .flex-align-grid {display:grid;flex:0 1 76px;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}
@@ -313,4 +315,17 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
   grid-area:4/1;max-height:30vh;max-width:100%;margin:0
 }
 .compact.drawer-full[data-drawer="layer-panel"] output {margin:0}
+.library-panel {margin-top:12px}
+.library-list,.library-changes {display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
+.library-row {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--field)}
+.library-row small {color:var(--muted)}
+.library-preview {margin-top:8px;padding:8px;border:1px solid var(--border);border-radius:6px;background:var(--secondary)}
+.library-preview-status {color:var(--muted);margin-bottom:6px}
+.library-change {display:flex;flex-direction:column;gap:4px;padding:6px;border:1px solid var(--border);border-radius:4px;background:var(--panel)}
+.library-change label {display:flex;align-items:center;gap:6px}
+.library-thumbs {display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.library-thumbs figure {margin:0;display:flex;flex-direction:column;gap:2px}
+.library-thumbs figcaption {font-size:11px;color:var(--muted)}
+.library-thumbs img {width:100%;height:auto;max-height:72px;object-fit:contain;border:1px solid var(--border);border-radius:4px;background:var(--canvas)}
+.library-actions {display:flex;gap:6px;margin-top:8px}
 `;

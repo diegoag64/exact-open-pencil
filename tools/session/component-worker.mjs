@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
 
@@ -150,8 +150,84 @@ try {
         !!definitionBefore && !!definitionAfter && definitionAfter !== definitionBefore,
         !!occurrenceBefore && !!occurrenceAfter && occurrenceAfter !== occurrenceBefore, ...undoMatches, ...redoMatches,
       ];
+      start();
+      const consumerData = await (await fetch("/library-consumer.fig")).arrayBuffer();
+      const v2Data = await (await fetch("/library-v2.fig")).arrayBuffer();
+      const plainData = await (await fetch("/library-plain.fig")).arrayBuffer();
+      await send("open", { name: "Consumer.fig", data: consumerData });
+      const initialLibraries = state.libraries;
+      const buttonRow = state.rows.find(row => row.name === "Primary Button").id;
+      const chipRow = state.rows.find(row => row.name === "Status Chip").id;
+      const buttonBefore = await painted(buttonRow);
+      const chipBefore = await painted(chipRow);
+      const notLibrary = (await ask("inspectLibrary", { data: plainData })).error;
+      const inspected = (await send("inspectLibrary", { data: v2Data })).library;
+      const buttonChange = inspected.changes.find(change => change.key === "button");
+      const chipChange = inspected.changes.find(change => change.key === "chip");
+      const previewCheck = {
+        bound: inspected.bound,
+        enabled: inspected.enabled,
+        stale: inspected.stale,
+        kinds: inspected.changes.map(change => [change.key, change.kind, change.updatable, change.instanceCount]),
+        buttonPreview: Boolean(buttonChange?.currentPng?.length && buttonChange?.updatedPng?.length &&
+          buttonChange.currentPng.join(",") !== buttonChange.updatedPng.join(",")),
+        chipPreview: Boolean(chipChange?.currentPng?.length && chipChange?.updatedPng?.length &&
+          chipChange.currentPng.join(",") !== chipChange.updatedPng.join(",")),
+        currentPng: buttonChange?.currentPng ? Array.from(buttonChange.currentPng) : null,
+        updatedPng: buttonChange?.updatedPng ? Array.from(buttonChange.updatedPng) : null,
+      };
+      await apply("libraryUpdate", {
+        libraryId: inspected.libraryId,
+        revisionId: inspected.revisionId,
+        assetKeys: ["button"],
+        expectedRevisionId: inspected.expectedRevisionId,
+      });
+      const afterSelective = [await painted(buttonRow), !image(chipRow)];
+      const reinspected = (await send("inspectLibrary", { data: v2Data })).library;
+      const reinspectedKinds = reinspected.changes.map(change => [change.key, change.kind, change.updatable]);
+      await apply("undo");
+      const afterUndo = [await painted(buttonRow), !image(chipRow)];
+      await apply("redo");
+      const afterRedo = [await painted(buttonRow), !image(chipRow)];
+      const savedLibrary = await send("save");
+      await send("ack", { written: true });
+      start();
+      await send("open", { name: "Consumer.fig", data: savedLibrary.data });
+      const reopenedLibrary = [
+        await painted(buttonRow),
+        await painted(chipRow),
+        state.libraries.map(({ libraryId, enabled, assets }) => [libraryId, enabled, assets.map(a => a.key)]),
+      ];
+      await apply("libraryDisconnect", { libraryId: inspected.libraryId });
+      const disconnectedState = state.libraries[0].enabled;
+      const inspectedDisconnected = (await send("inspectLibrary", { data: v2Data })).library;
+      const refusedDisconnected = (await ask("apply", {
+        intent: {
+          kind: "libraryUpdate",
+          libraryId: inspected.libraryId,
+          revisionId: inspected.revisionId,
+          assetKeys: ["chip"],
+          expectedRevisionId: state.libraries[0].revisionId,
+        },
+      })).error;
+      await apply("undo");
+      const reconnectedOnUndo = state.libraries[0].enabled;
+      await apply("redo");
+      const savedDisconnected = await send("save");
+      start();
+      await send("open", { name: "Consumer.fig", data: savedDisconnected.data });
+      const reopenedDisconnected = state.libraries[0].enabled;
+      const libraryFlow = {
+        initialLibraries: initialLibraries.map(({ libraryId, name, enabled, assets }) => ({
+          libraryId, name, enabled, assets: assets.map(({ key, instanceCount }) => [key, instanceCount]),
+        })),
+        buttonBefore, chipBefore, notLibrary, previewCheck, afterSelective, reinspectedKinds,
+        afterUndo, afterRedo, reopenedLibrary, disconnectedState,
+        inspectedDisconnected: [inspectedDisconnected.enabled, inspectedDisconnected.changes.every(c => !c.updatable)],
+        refusedDisconnected, reconnectedOnUndo, reopenedDisconnected,
+      };
       return { empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
-        swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes };
+        swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow };
     } finally {
       worker?.terminate();
     }
@@ -181,8 +257,37 @@ try {
   assert.deepEqual(trace.reopened, [broad, "COMPONENT_SET", false]);
   assert.deepEqual(trace.reopenedDetached, [null, true, [96, 48]]);
   assert.deepEqual(trace.panes, [true, true, true, true, true, true], "Refresh both visible pages on edit, undo and redo");
+  const { libraryFlow } = trace;
+  assert.deepEqual(libraryFlow.initialLibraries, [{
+    libraryId: "design-kit", name: "Design Kit", enabled: true, assets: [["button", 1], ["chip", 1]],
+  }]);
+  assert.deepEqual(libraryFlow.buttonBefore, [80, 40]);
+  assert.deepEqual(libraryFlow.chipBefore, [64, 32]);
+  assert.equal(libraryFlow.notLibrary, "not-a-library");
+  assert.equal(libraryFlow.previewCheck.bound, true);
+  assert.equal(libraryFlow.previewCheck.enabled, true);
+  assert.equal(libraryFlow.previewCheck.stale, false);
+  assert.deepEqual(libraryFlow.previewCheck.kinds, [["button", "modified", true, 1], ["chip", "modified", true, 1]]);
+  assert.equal(libraryFlow.previewCheck.buttonPreview, true);
+  assert.equal(libraryFlow.previewCheck.chipPreview, true);
+  assert.deepEqual(libraryFlow.afterSelective, [[120, 48], true]);
+  assert.deepEqual(libraryFlow.reinspectedKinds, [["button", "unchanged", false], ["chip", "modified", true]]);
+  assert.deepEqual(libraryFlow.afterUndo, [[80, 40], true]);
+  assert.deepEqual(libraryFlow.afterRedo, [[120, 48], true]);
+  assert.deepEqual(libraryFlow.reopenedLibrary, [[120, 48], [64, 32], [["design-kit", true, ["button", "chip"]]]]);
+  assert.equal(libraryFlow.disconnectedState, false);
+  assert.deepEqual(libraryFlow.inspectedDisconnected, [false, true]);
+  assert.equal(libraryFlow.refusedDisconnected, "library-disconnected");
+  assert.equal(libraryFlow.reconnectedOnUndo, true);
+  assert.equal(libraryFlow.reopenedDisconnected, false);
+  if (process.env.STEP5_CAPTURE_DIR && libraryFlow.previewCheck.currentPng && libraryFlow.previewCheck.updatedPng) {
+    await mkdir(process.env.STEP5_CAPTURE_DIR, { recursive: true });
+    await writeFile(join(process.env.STEP5_CAPTURE_DIR, "library-before.png"), Uint8Array.from(libraryFlow.previewCheck.currentPng));
+    await writeFile(join(process.env.STEP5_CAPTURE_DIR, "library-after.png"), Uint8Array.from(libraryFlow.previewCheck.updatedPng));
+  }
   console.log("Passed FIG component commands, swap raster, undo/redo, refusals and FIG reopen in Chromium", browser.version());
   console.log("Passed component propagation to a second visible page on edit, undo and redo");
+  console.log("Passed local FIG library discovery, preview PNGs, selective update, disconnect, undo/redo and reopen");
 } finally {
   await browser.close();
   server.close();

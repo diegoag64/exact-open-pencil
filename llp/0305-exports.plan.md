@@ -4,13 +4,13 @@
 **Status:** Active
 **Source:** `packages/core/src/io/targets.ts`, `packages/core/src/io/code.ts`, `packages/design-jsx/src`, `packages/dom-css/src`, `packages/emit/src`, `packages/core/tests/io/export-formats.test.ts`, `tests/e2e/export`, `tests/e2e/code`
 **Related:** LLP 0302, LLP 0303, LLP 0304
-**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`
+**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/pdf.mjs`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`, `evidence/0305-step4.png`
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0305/exports` | Every advertised format and target pair produces a consumable artifact with source-equivalent content. (Step 3) | — | unmeasured |
+| `0305/exports` | Every advertised format and target pair produces a consumable artifact with source-equivalent content. (Step 4) | — | unmeasured |
 
 ## Implementation
 
@@ -35,5 +35,17 @@ undo/redo, FIG reopen, and the downloaded SVG and warnings for a single layer.
 Page SVG also runs through the session boundary. Other formats are settings
 only in this slice.
 
-Next open step in item 1: execute scoped raster exports with their options
-and verify packaging of actual files.
+[Step 3 raster exports and packages](../evidence/0305.md#step-3-raster-exports-and-packaged-files):
+one Export button writes every PNG, JPEG, WebP and SVG row, for the page or for
+each selected layer, and zips several files. Decoded images, ZIP entries and
+browser downloads verify scale, width and height, quality, transparency, names
+and refusals. A list with a row in another format cannot be exported yet.
+
+[Step 4 PDF exports](../evidence/0305.md#step-4-pdf-exports): the same button
+downloads PDF for a page or selected layer and includes PDF in mixed ZIPs.
+The Core adapter's PDF pages, sizes and searchable text are checked from the
+bytes, including slide order and skipping. Non-runnable rows still prevent
+export, and exports leave the open document unchanged.
+
+Next open step in item 2: execute PPTX through the same button and verify slide
+order and media relationships in the downloaded package.
