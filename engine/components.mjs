@@ -500,15 +500,19 @@ function layerPath(graph, layer, ownerId) {
   return path.join(" / ");
 }
 
-function propertyValues(graph, page, kind, id, projected) {
+function propertyValues(graph, page, kind, id, projected, definition = false) {
   const assignments = projected.componentPropertyAssignments;
-  return (projected.componentPropertyDefinitions ?? []).filter(def => propertyTypes.has(def.type))
+  return (projected.componentPropertyDefinitions ?? [])
+    .filter(def => propertyTypes.has(def.type) || (definition && def.type === "INSTANCE_SWAP"))
     .map(({ id: propertyId, name, defaultValue, type }) => {
       const assignment = assignments?.[propertyId];
       const value = assignment ?? defaultValue;
       const candidate = type === "BOOLEAN" ? String(value !== "true") : value;
+      const manageable = definition &&
+        !propertyError(graph, page, { kind: "componentPropertyDelete", id, propertyId });
       return { id: propertyId, name, type, value, overridden: assignment !== undefined,
-        disabled: !!propertyError(graph, page, { kind, id, propertyId, value: candidate }) };
+        disabled: !!propertyError(graph, page, { kind, id, propertyId, value: candidate }),
+        ...(definition && { management: { canRename: manageable, canDelete: manageable } }) };
     });
 }
 
@@ -518,7 +522,7 @@ export function projectPropertyControls(graph, page, node, projected) {
   const instance = type === "INSTANCE";
   const definition = type === "COMPONENT" || type === "COMPONENT_SET";
   const kind = instance ? "instancePropertySet" : "componentPropertyDefault";
-  const properties = propertyValues(graph, page, kind, id, projected);
+  const properties = propertyValues(graph, page, kind, id, projected, definition);
   const nestedInstances = (definition ? exposableInstances(graph, id) : []).map(nested => {
     const exposed = nested.isExposedInstance;
     const disabled = !!propertyError(graph, page, { kind: "instanceExposureSet", id: nested.id, exposed: !exposed });

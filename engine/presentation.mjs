@@ -11,13 +11,36 @@ export function speakerNotes(node) {
   return typeof node.slide?.notes === "string" ? node.slide.notes : typeof node.notes === "string" ? node.notes : "";
 }
 
-export function presentationSlides(graph, page, { timeline, deckOnly = false } = {}) {
-  const children = id => (graph.getNode?.(id)?.childIds?.map(child => graph.getNode(child)) ??
+function children(graph, id) {
+  return (graph.getNode?.(id)?.childIds?.map(child => graph.getNode(child)) ??
     graph.getChildren?.(id) ?? []).filter(Boolean);
-  const layers = children(page);
+}
+
+function gridSlides(graph, grid) {
+  return children(graph, grid.id).filter(row => row.type === "SLIDE_ROW")
+    .flatMap(row => children(graph, row.id).filter(node => node.type === "SLIDE"));
+}
+
+export function deckSlideTarget(graph, page, id) {
+  if (graph.documentKind !== "slides") return null;
+  const node = slideNotesTarget(graph, page, id);
+  const row = node && graph.getNode(node.parentId);
+  const grid = children(graph, page).find(node => node.type === "SLIDE_GRID");
+  return grid && row?.type === "SLIDE_ROW" && row.parentId === grid.id ? node : null;
+}
+
+export function deckSlideEditorRows(graph, page) {
+  if (graph.documentKind !== "slides") return [];
+  const grid = children(graph, page).find(node => node.type === "SLIDE_GRID");
+  return grid ? gridSlides(graph, grid).map(node => ({
+    id: node.id, name: node.name, skipped: node.slide?.skipped === true, notes: speakerNotes(node),
+  })) : [];
+}
+
+export function presentationSlides(graph, page, { timeline, deckOnly = false } = {}) {
+  const layers = children(graph, page);
   const grid = layers.find(node => node.type === "SLIDE_GRID");
-  const slides = grid ? children(grid.id).filter(row => row.type === "SLIDE_ROW")
-    .flatMap(row => children(row.id).filter(node => node.type === "SLIDE" && node.slide?.skipped !== true))
+  const slides = grid ? gridSlides(graph, grid).filter(node => node.slide?.skipped !== true)
     : deckOnly ? [] : layers.filter(node => (node.type === "FRAME" || node.type === "SLIDE") &&
       !node.skipped && !node.slideSkipped && !node.slide?.skipped && node.visible !== false);
   return slides.map((node, index) => {

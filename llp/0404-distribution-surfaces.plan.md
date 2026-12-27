@@ -1,14 +1,16 @@
 # LLP 0404: Preserve standalone embeds, widgets and diagnostics
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
 **Source:** `packages/embed/src/protocol.ts`, `src/app/embed`, `src/views/widget`, `src/service-worker`, `packages/feedback/src`, `src/app/telemetry`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
 **Related:** LLP 0202
+**Governs:** `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `tools/embed.py`, `tools/embed/`
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
+| `0404/embed-protocol` | The standalone host and frame exchange local files and enforce protocol, peer, edit mode and teardown boundaries without Cloud. (Step 1) | `python3 tools/parity/scratch.py run python3 tools/embed.py` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -19,3 +21,14 @@
 ## Verification
 
 3. Connect a compatible frame and exchange a File. Reject wrong origin, wrong window and invalid payload. Test teardown with an outstanding request, offline reload and cache upgrade. Compare the captured payload field list with consent on and off. Fail on private content leakage.
+
+## Proof
+
+[Step 1: standalone embed port](../evidence/0404.md) verifies the host and
+frame protocol with synthetic local files and a document handler double.
+This does not mount the frame in the workspace or claim wire compatibility with
+OpenPencil's public embed API.
+
+Next open step: cover service-worker caches, offline reload and updates, and
+the widget and host page lifecycle (Step 1), then inventory diagnostics and
+consent surfaces (Step 2).

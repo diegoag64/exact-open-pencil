@@ -580,7 +580,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     case link(String)
     case typography(String, TypographyValue)
   }
-  private var inspectorEdits = [InspectorEdit]()
+  private var inspectorEdits = [(String, InspectorEdit)]()
   private var pendingPosition: CGPoint?
   private var pendingLink: String?
   private var invalidLinkDraft: String?
@@ -889,6 +889,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         return ShapeGeometry(box: CGRect(x: x, y: y, width: hypot(dx, dy), height: 0),
                              rotation: constrain && shape == .line ? floor(angle / 45 + 0.5) * 45 : angle)
       }
+      if shape == .sticky {
+        let size = max(abs(dx), abs(dy))
+        return ShapeGeometry(box: CGRect(x: dx < 0 ? x - size : x, y: dy < 0 ? y - size : y,
+                                         width: size, height: size))
+      }
       if constrain {
         let size = max(abs(dx), abs(dy))
         dx = dx == 0 ? 0 : dx < 0 ? -size : size
@@ -1041,18 +1046,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let vectorSwap = NSButton()
   private let vectorRadius = InspectorField()
   private let svgExportButton = NSButton(title: "Export SVG", target: nil, action: nil)
+  private let imageReplaceButton = NSButton(title: "Replace image", target: nil, action: nil)
+  private var imageReplaceFailure = "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."
   private let imageCropButton = NSButton(title: "Crop image", target: nil, action: nil)
   private let imageCropLabels = ["X (%)", "Y (%)", "Width (%)", "Height (%)"].map { NSTextField(labelWithString: $0) }
   private let imageCropFields = (0..<4).map { _ in InspectorField() }
   private let imageCropApply = NSButton(title: "Apply crop", target: nil, action: nil)
   private let imageCropCancel = NSButton(title: "Cancel", target: nil, action: nil)
   private var imageCropFailure = "The image could not be cropped."
-  private struct ImageCropChoice: Equatable {
+  private struct ImageChoice: Equatable {
     let tab, page, layer: String
     let engine: ObjectIdentifier
     let revision, visit, pane: Int
   }
-  private var imageCropDraft: (choice: ImageCropChoice, initial: [Double])?
+  private var imageCropDraft: (choice: ImageChoice, initial: [Double])?
   private var svgEffectWarning = "Unsupported effects"
   private let vectorCaps = ["MIXED", "NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
                             "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]
@@ -1098,6 +1105,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     imageCropApply.title = labels[5]
     imageCropCancel.title = labels[6]
     imageCropFailure = labels[7]
+  }
+
+  func configureImageReplacement(label: String, failure: String) {
+    imageReplaceButton.title = label
+    imageReplaceFailure = failure
   }
 
   private func inspectVector() {
@@ -2932,6 +2944,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     svgExportButton.isHidden = true
     inspectorContent.addSubview(svgExportButton)
     for (button, id, action) in [
+      (imageReplaceButton, "replace-image", #selector(replaceImage)),
       (imageCropButton, "crop-image", #selector(toggleImageCrop)),
       (imageCropApply, "apply-image-crop", #selector(applyImageCrop)),
       (imageCropCancel, "cancel-image-crop", #selector(cancelImageCrop))
@@ -2953,7 +2966,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       inspectorContent.addSubview(field)
       field.nextKeyView = i == 3 ? imageCropApply : imageCropFields[i + 1]
     }
-    svgExportButton.nextKeyView = imageCropButton
+    svgExportButton.nextKeyView = imageReplaceButton
+    imageReplaceButton.nextKeyView = imageCropButton
     imageCropButton.nextKeyView = imageCropFields[0]
     imageCropApply.nextKeyView = imageCropCancel
     let symbols = ["text.alignleft", "text.aligncenter", "text.alignright", "text.justify",
@@ -3781,6 +3795,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         svgExportButton.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
         inspectorBottom = svgExportButton.frame.maxY + 4
       }
+      if !imageReplaceButton.isHidden {
+        imageReplaceButton.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
+        inspectorBottom = imageReplaceButton.frame.maxY + 4
+      }
       if !imageCropButton.isHidden {
         imageCropButton.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
         inspectorBottom = imageCropButton.frame.maxY + 4
@@ -4414,6 +4432,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     inspectVector()
     svgExportButton.isHidden = svgExportContext == nil
     svgExportButton.isEnabled = !busy
+    imageReplaceButton.isHidden = imageChoice == nil
+    imageReplaceButton.isEnabled = !imageReplaceButton.isHidden && canTransferCanvas
     inspectImageCrop()
     linkField.isEnabled = rangeLink != nil || (!busy && state?.textTarget != nil && inspectedLink?.type != "NODE")
     unlink.isEnabled = !busy && inspectedLink != nil
@@ -4966,6 +4986,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func transferCanvas(_ action: String, board: NSPasteboard? = nil, files: [URL] = [],
                               drop: (pane: Int, page: String, point: CGPoint)? = nil,
                               imageCrop: (nodeId: String, crop: [String: Double])? = nil,
+                              imageReplacement: (nodeId: String, file: ScopedFile)? = nil,
                               opening: [URL] = []) {
     guard canTransferCanvas, let state, let engine else { return }
     let id = UUID().uuidString
@@ -4990,6 +5011,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         message["nodeId"] = imageCrop.nodeId
         message["crop"] = imageCrop.crop
       }
+      if let imageReplacement {
+        message["nodeId"] = imageReplacement.nodeId
+        message["resetCrop"] = false
+      }
       var urls = files
       if action == "paste", let board {
         guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
@@ -5000,19 +5025,24 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         }
         guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
       }
-      if !urls.isEmpty {
-        let reading = Task.detached { [urls] in try CanvasPasteboard.read(urls, deferringDesign: action == "drop") }
-        let input = try await reading.value
-        guard !closed, afterTransfer == nil else { return }
-        message["files"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
-      }
       let reply: CanvasTransferReply
       do {
+        if !urls.isEmpty || imageReplacement != nil {
+          let reading = Task.detached { [urls, file = imageReplacement?.file] in
+            if let file { return try file.withAccess { try CanvasPasteboard.read([file.url], deferringDesign: false) } }
+            return try CanvasPasteboard.read(urls, deferringDesign: action == "drop")
+          }
+          let input = try await reading.value
+          guard !closed, afterTransfer == nil else { return }
+          message["files"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
+        }
         reply = try await engine.transfer(message, id: id, writingTo: action == "paste" ? nil : board)
       } catch where afterTransfer != nil || closed {
         return
       } catch where imageCrop != nil {
         throw Failure(imageCropFailure)
+      } catch where imageReplacement != nil {
+        throw Failure(imageReplaceFailure)
       }
       guard !closed, active == owner, self.engine === engine else { return }
       if let next = reply.state { try show(next) }
@@ -5129,12 +5159,35 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  private var imageCropChoice: ImageCropChoice? {
-    guard !closed, let state, !state.tour, let engine, let layer = state.imageTarget,
-          state.imageCropWindow != nil else { return nil }
+  private var imageChoice: ImageChoice? {
+    guard !closed, let state, !state.tour, let engine, let layer = state.imageTarget else { return nil }
     return .init(tab: active, page: state.page, layer: layer, engine: ObjectIdentifier(engine),
                  revision: state.revision, visit: state.visit, pane: state.activePane ?? 0)
   }
+
+  @objc private func replaceImage() {
+    guard canTransferCanvas, let choice = imageChoice, let window else { return }
+    chooseReplacementImage(window) { [weak self, weak window] url in
+      guard let self, let window, self.window === window, let url, self.imageChoice == choice else { return }
+      self.presentFilePanel { board, window in
+        guard board.canTransferCanvas, board.imageChoice == choice else { return }
+        window.makeFirstResponder(board)
+        board.transferCanvas("replaceImage", imageReplacement: (choice.layer, ScopedFile(url, access: .read)))
+      }
+    }
+  }
+
+  private func chooseReplacementImage(_ window: NSWindow, completion: @escaping (URL?) -> Void) {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.png, .jpeg, .webP]
+    panel.allowsOtherFileTypes = false
+    panel.prompt = imageReplaceButton.title
+    panel.beginSheetModal(for: window) { result in
+      completion(result == .OK ? panel.url : nil)
+    }
+  }
+
+  private var imageCropChoice: ImageChoice? { state?.imageCropWindow == nil ? nil : imageChoice }
 
   private func imageCropValue() -> [String: Double]? {
     guard let draft = imageCropDraft, draft.choice == imageCropChoice, canTransferCanvas else { return nil }
@@ -5368,10 +5421,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return update.typingRecorded
   }
 
-  private func apply(_ intent: [String: Any]) {
+  private func apply(_ intent: [String: Any], startTyping: Bool = false) {
     guard state != nil else { return }
     let visibility = guideVisibility
-    run { [self] in
+    let onSuccess: (() -> Void)? = startTyping ? { [weak self] in
+      guard let self, !self.closed, let id = self.state?.labelTarget, let engine = self.engine else { return }
+      self.requestLabelSelection(id, engine: engine)
+    } : nil
+    run(onSuccess: onSuccess) { [self] in
       if let kind = intent["kind"] as? String, ["addPageGuide", "addFrameGuide"].contains(kind),
          state?.selection.isEmpty == false {
         try await submit(["kind": "select", "ids": [String]()])
@@ -5807,12 +5864,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   // A Tab can submit both a position and a link before the first edit
   // returns. Keep their Undo order, then run the command that ended editing.
   private func queueInspector(_ edit: InspectorEdit, id: String) {
-    inspectorEdits.append(edit)
+    inspectorEdits.append((id, edit))
     guard !editingInspector else { return }
     editingInspector = true
     run { [self] in
-      while !closed, state?.selected?.id == id, !inspectorEdits.isEmpty {
-        switch inspectorEdits.removeFirst() {
+      while !closed, !inspectorEdits.isEmpty {
+        let (id, edit) = inspectorEdits.removeFirst()
+        switch edit {
+        case .link, .typography:
+          guard state?.textTarget == id else { continue }
+        case .position, .vectorRadius:
+          guard state?.selected?.id == id else { continue }
+        }
+        switch edit {
         case .vectorRadius(let index, let radius):
           try await submit(["kind": "vector", "op": "setVertexCornerRadius", "id": id,
                             "vertexIndex": index, "radius": radius])
@@ -5883,18 +5947,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
     let letter = typesOther(event, comma: false)
-      ? [1: "s", 2: "d", 3: "f", 7: "x", 15: "r", 17: "t", 31: "o", 35: "p", 37: "l"][Int(event.keyCode)]
+      ? [1: "s", 2: "d", 3: "f", 7: "x", 9: "v", 15: "r", 17: "t", 31: "o", 35: "p", 37: "l"][Int(event.keyCode)]
       : key?.lowercased()
     let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line, "f": .frame]
     let shortcut = letter.map { (flags == [.shift] ? "Shift+" : "") + $0.uppercased() }
-    let modeTool = shortcut.flatMap { state.toolProfile?.toolKeys[$0] }.flatMap(DrawShape.init(rawValue:))
+    let modeKey = shortcut.flatMap { state.toolProfile?.toolKeys[$0] }
+    let modeTool = modeKey.flatMap(DrawShape.init(rawValue:))
     var shape: DrawShape?
     if flags.isEmpty || flags == [.shift] {
       if state.boardMode || modeTool == .spec { shape = modeTool }
       else if flags == [.shift] { shape = letter == "s" ? .section : nil }
       else { shape = letter.flatMap { shapes[$0] } }
     }
-    if !state.boardMode, (flags.isEmpty || flags == [.shift]), letter == "p" {
+    if state.boardMode, flags.isEmpty, modeKey == "SELECT" {
+      if !event.isARepeat && drawTool != nil { cancelOperation(nil) }
+    } else if !state.boardMode, (flags.isEmpty || flags == [.shift]), letter == "p" {
       if !event.isARepeat { armVector(flags == [.shift] ? .pencil : .pen) }
     } else if let shape {
       if !event.isARepeat { armShape(shape) }
@@ -7199,7 +7266,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func placeLabelCaret(_ event: NSEvent, preview: LabelPreview?) -> Bool {
     guard canReplaceText, !hand, zoomKey == nil, panDrag == nil, resizing == nil,
           !sendingWheel || resumeWheelLabel != nil || afterEdit == nil,
-          let state, let id = destinationLabel ?? state.labelTarget, let row = state.rows.layer(id),
+          let state, let id = destinationLabel ?? state.labelTarget,
+          let row = state.rows.layer(id) ?? (state.textTarget == id ? state.selected : nil),
           let engine else { return false }
     let index = state.activePane ?? 0
     let surfaces = panes.isEmpty ? [singlePane] : panes
@@ -7408,18 +7476,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard !busy, start == nil, pane.scale >= minZoom,
             window?.makeFirstResponder(self) == true, let shape = drawTool, !busy else { return }
       selectedGuide = nil
-      if shape == .sticky || shape == .spec {
-        var point = pane.unproject(p)
-        if shape == .sticky {
-          // A click puts the note's corner there; stickyCreate takes its centre.
-          let step = snapToPixels ? state.toolProfile?.snapGrid ?? 1 : nil
-          if let step {
-            point = CGPoint(x: floor(point.x / step + 0.5) * step, y: floor(point.y / step + 0.5) * step)
-          }
-          point = CGPoint(x: point.x + 120, y: point.y + 120)
-        }
+      if shape == .spec {
+        let point = pane.unproject(p)
         cancelOperation(nil)
-        apply(["kind": shape == .sticky ? "stickyCreate" : "specCreate", "x": point.x, "y": point.y])
+        apply(["kind": "specCreate", "x": point.x, "y": point.y])
         return
       }
       if shape == .pen || shape == .pencil {
@@ -7467,7 +7527,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       start = p
       let parent = shape == .rectangle ? DrawFrame.target(in: state.drawFrames ?? [], at: pane.unproject(p)) : nil
       let snapGrid = state.boardMode
-        ? (shape == .shapeWithText ? state.toolProfile?.snapGrid : nil)
+        ? (shape == .shapeWithText || shape == .sticky ? state.toolProfile?.snapGrid : nil)
         : 1
       shapeDraft = ShapeDraft(shape: shape, tab: active, page: state.page, index: index,
                               visit: state.visit, revision: state.revision, pane: pane,
@@ -7903,14 +7963,29 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                                   constrain: event.modifierFlags.contains(.shift))
       let box = geometry.box
       let surfaces = panes.isEmpty ? [singlePane] : panes
+      let keepConnector = draw.connectorStart != nil
       cancelOperation(nil)
+      if keepConnector { drawTool = .connector }
       guard !busy, let state, active == draw.tab, state.page == draw.page, state.visit == draw.visit,
             state.revision == draw.revision, (state.activePane ?? 0) == draw.index,
             surfaces.indices.contains(draw.index), surfaces[draw.index] == draw.pane else { return }
       if let connectorStart = draw.connectorStart {
         guard box.width * draw.pane.scale >= 3 else { return }
-        apply(["kind": "connectorCreate", "start": connectorStart,
+        apply(["kind": "connectorCreate", "start": connectorStart, "clearSelection": true,
                "end": connectorEndpoint(end, pane: draw.pane, index: draw.index, state: state)])
+        return
+      }
+      if draw.shape == .sticky {
+        var origin = draw.pane.unproject(start)
+        if let step = draw.snapGrid {
+          origin = CGPoint(x: floor(origin.x / step + 0.5) * step, y: floor(origin.y / step + 0.5) * step)
+        }
+        var intent: [String: Any] = ["kind": "stickyCreate", "x": origin.x + 120, "y": origin.y + 120]
+        if box.width >= 2 {
+          intent["scale"] = box.width / 240
+          intent["position"] = ["x": box.minX, "y": box.minY]
+        }
+        apply(intent, startTyping: true)
         return
       }
       if draw.shape == .shapeWithText {
@@ -7919,7 +7994,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           intent["width"] = box.width
           intent["height"] = box.height
         }
-        apply(intent)
+        apply(intent, startTyping: true)
         return
       }
       if draw.shape == .text {

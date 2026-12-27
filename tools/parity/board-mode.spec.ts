@@ -162,3 +162,131 @@ test('a connected shape moves, deletes and comes back with its connector', async
   const restored = await record('restored')
   expect({ ...restored, phase: 'moved' }).toEqual(moved)
 })
+
+test('post-draw typing, sticky drag sizing, and connector tool retention', async () => {
+  const { page, canvas } = editor
+  const origin = 100
+  await canvas.clearCanvas()
+  await board.open()
+  await canvas.setView({ zoom: 1, panX: origin, panY: origin })
+  await canvas.click(20, 20)
+  const drag = (x1: number, y1: number, x2: number, y2: number) =>
+    canvas.drag(origin + x1, origin + y1, origin + x2, origin + y2)
+
+  const inspectTyping = () =>
+    page.evaluate(() => {
+      const store = window.openPencil?.getStore?.()
+      if (!store) throw new Error('Missing reference editor')
+      return {
+        editing: store.state.editingTextId !== null,
+        tool: store.state.activeTool
+      }
+    })
+
+  const inspectNode = (expectedType: string) =>
+    page.evaluate((expectedType) => {
+      const store = window.openPencil?.getStore?.()
+      if (!store) throw new Error('Missing reference editor')
+      const [id] = store.state.selectedIds
+      const node = id ? store.graph.getNode(id) : null
+      if (!node || node.type !== expectedType) {
+        throw new Error(`Expected selected ${expectedType}, got ${node?.type ?? 'none'}`)
+      }
+      const label = store.graph.getChildren(node.id).find((child) => child.type === 'TEXT')
+      return {
+        id: node.id,
+        selectionCount: store.state.selectedIds.size,
+        text: label?.text ?? '',
+        box: [node.x, node.y, node.width, node.height],
+        center: [node.x + node.width / 2, node.y + node.height / 2]
+      }
+    }, expectedType)
+
+  await page.keyboard.press('r')
+  await drag(90, 75, 230, 150)
+  const shapeBefore = await inspectTyping()
+  await page.keyboard.type('rs')
+  await page.keyboard.press('Escape')
+  await waitForSettledScene(page)
+  const shapeNode = await inspectNode('SHAPE_WITH_TEXT')
+  console.log(
+    '0302 P ' +
+      JSON.stringify({
+        step: 'shape',
+        editingBeforeEscape: shapeBefore.editing,
+        toolAfterDraw: shapeBefore.tool,
+        selectionCountAfterEscape: shapeNode.selectionCount,
+        text: shapeNode.text,
+        box: shapeNode.box
+      })
+  )
+
+  await page.keyboard.press('s')
+  await canvas.click(origin + 370, origin + 210)
+  const stickyClickBefore = await inspectTyping()
+  await page.keyboard.type('rx')
+  await page.keyboard.press('Escape')
+  await waitForSettledScene(page)
+  const stickyClickNode = await inspectNode('STICKY')
+  console.log(
+    '0302 P ' +
+      JSON.stringify({
+        step: 'stickyClick',
+        editingBeforeEscape: stickyClickBefore.editing,
+        toolAfterDraw: stickyClickBefore.tool,
+        selectionCountAfterEscape: stickyClickNode.selectionCount,
+        text: stickyClickNode.text,
+        box: stickyClickNode.box
+      })
+  )
+
+  await page.keyboard.press('s')
+  await drag(90, 310, 230, 410)
+  const stickyDragBefore = await inspectTyping()
+  await page.keyboard.type('sx')
+  await page.keyboard.press('Escape')
+  await waitForSettledScene(page)
+  const stickyDragNode = await inspectNode('STICKY')
+  console.log(
+    '0302 P ' +
+      JSON.stringify({
+        step: 'stickyDrag',
+        editingBeforeEscape: stickyDragBefore.editing,
+        toolAfterDraw: stickyDragBefore.tool,
+        selectionCountAfterEscape: stickyDragNode.selectionCount,
+        text: stickyDragNode.text,
+        box: stickyDragNode.box
+      })
+  )
+
+  await page.keyboard.press('x')
+  await drag(
+    shapeNode.center[0],
+    shapeNode.center[1],
+    stickyClickNode.center[0],
+    stickyClickNode.center[1]
+  )
+  await waitForSettledScene(page)
+  const connectorAfter = await page.evaluate(() => {
+    const store = window.openPencil?.getStore?.()
+    if (!store) throw new Error('Missing reference editor')
+    return {
+      toolAfterDraw: store.state.activeTool,
+      selectionCountAfterDraw: store.state.selectedIds.size
+    }
+  })
+  await page.keyboard.press('v')
+  const toolAfterV = await page.evaluate(() => window.openPencil?.getStore?.().state.activeTool)
+  await waitForSettledScene(page)
+  const output = process.env.BOARD_MODE_VISUAL_OUT
+  if (output) await page.screenshot({ path: join(output, '0302-openpencil-post-draw.png') })
+  console.log(
+    '0302 P ' +
+      JSON.stringify({
+        step: 'connector',
+        toolAfterDraw: connectorAfter.toolAfterDraw,
+        selectionCountAfterDraw: connectorAfter.selectionCountAfterDraw,
+        toolAfterV
+      })
+  )
+})

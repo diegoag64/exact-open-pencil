@@ -123,8 +123,13 @@ The packaged crop probe passed; it failed on the base and when Apply
 dispatch was omitted. The broader native transfer witness still fails
 at its field-focus assertion after Paste Redo on both the change and base.
 
-Next open implementation step: expose image replacement in the macOS
-Design inspector. Verify search, placement and reporting in the web picker
+[Step 16 macOS image replacement](../evidence/0209.md#step-16): replace
+the selected editable image fill with a PNG, JPEG or WebP from the native
+Design inspector. The shared FIG replacement transaction keeps the layer
+and crop intact in one undo step.
+
+Next open implementation step: expose the icon picker in the macOS Design
+inspector. Verify search, placement and reporting in the web photo picker
 when live service keys are available.
 Selecting and editing vectors inside frames, vector layers in the clipboard
 codec, the native icon picker and verification against live Figma remain open.

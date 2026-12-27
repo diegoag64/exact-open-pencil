@@ -23,6 +23,7 @@ import { isEqual } from "es-toolkit/predicate";
 import { exportAssets, planExportSettingEdit, projectExportSettings } from "./export.mjs";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { generatedFrameText } from "@open-pencil/scene-graph/generated";
 import { readComments, writeComments } from "@open-pencil/scene-graph/comments";
 import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
 import { getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
@@ -48,7 +49,7 @@ import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@op
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
 import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransition } from "./motion.mjs";
-import { presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
+import { deckSlideTarget, presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
 import { FILE_LOAD_ORIGIN, LOCAL_ORIGIN } from "./room-info.mjs";
@@ -296,7 +297,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -670,7 +671,25 @@ export function editableLabel(node, page, graph) {
   return node?.type === "TEXT" && !node.locked && node.visible &&
     !node.internalOnly && !node.isMask && !node.textPathData && (node.textAutoResize === "NONE" ||
       ((node.textAutoResize === "HEIGHT" || node.textAutoResize === "WIDTH_AND_HEIGHT") &&
-        canResizeLabel(node))) && (node.parentId === page || (graph && boundTextTarget(graph, node, page)));
+        canResizeLabel(node))) && (node.parentId === page || (graph && (boundTextTarget(graph, node, page) || boardTextTarget(graph, node, page))));
+}
+
+function boardTextTarget(graph, node, page) {
+  const parent = graph.getNode(node.parentId);
+  if (!parent || parent.parentId !== page || (parent.type !== "STICKY" && parent.type !== "SHAPE_WITH_TEXT")) return false;
+  if (parent.locked || !parent.visible || parent.internalOnly || parent.isMask) return false;
+  return generatedFrameText(graph, parent)?.id === node.id;
+}
+
+export function selectedTextTarget(graph, selection, page) {
+  if (selection.length !== 1) return null;
+  const node = graph.getNode(selection[0]);
+  if (editableLabel(node, page, graph)) return node.id;
+  if (node && (node.type === "STICKY" || node.type === "SHAPE_WITH_TEXT")) {
+    const label = generatedFrameText(graph, node);
+    if (label && editableLabel(label, page, graph)) return label.id;
+  }
+  return null;
 }
 
 function boundTextTarget(graph, node, page) {
@@ -1025,7 +1044,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return finite(x, y, zoom) && zoom > 0 ? null : "invalid";
       case "boardListShorthand": {
         const node = graph.getNode(id);
-        if (!editableLabel(node, page)) return "unknown-layer";
+        if (!editableLabel(node, page, graph)) return "unknown-layer";
         const { reason } = getNodeEditCapability(graph, id);
         return reason ?? (validOffsets(node.text, intent.caret, intent.caret) ? null : "invalid");
       }
@@ -1142,6 +1161,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "slideNotes":
         if (!key(id) || typeof intent.notes !== "string") return "invalid";
         if (!slideNotesTarget(graph, page, id)) return "unknown-layer";
+        return getNodeEditCapability(graph, id).reason ?? null;
+      case "slideSkip":
+        if (!key(id) || typeof intent.skipped !== "boolean") return "invalid";
+        if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
         return getNodeEditCapability(graph, id).reason ?? null;
       case "setShaderPaint": {
         const targets = shaderPaintTargets(intent);
@@ -1799,15 +1822,28 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "replaceText": {
         const replace = ({ start, end, text }) => editor.replaceTextMatches(
           [{ field: "text", nodeId: id, text: graph.getNode(id).text, start, end }], text, { keepCase: false });
-        if (kind === "replaceText" && !style && !typed) replace(intent);
-        else history.runBatch("Edit text", () => {
-          if (typed && !style) return replace(intent);
+        const relayoutBoardOwner = () => {
+          const parent = graph.getNode(graph.getNode(id)?.parentId);
+          if (parent && (parent.type === "STICKY" || parent.type === "SHAPE_WITH_TEXT")) {
+            editor.runLayoutForNode(parent.id);
+          }
+        };
+        if (kind === "replaceText" && !style && !typed) {
+          replace(intent);
+          relayoutBoardOwner();
+        } else history.runBatch("Edit text", () => {
+          if (typed && !style) {
+            replace(intent);
+            relayoutBoardOwner();
+            return;
+          }
           // Let Core follow a changed string (including text bindings) once.
           // Restore the projected runs and paragraphs in the same undo step.
           const node = graph.getNode(id);
           if (content.text !== node.text) replace({ start: 0, end: node.text.length, text: content.text });
           if (node.text === content.text && textChanged(node, content))
             editor.updateNodeWithUndo(id, { styleRuns: content.styleRuns, textParagraphs: content.textParagraphs });
+          relayoutBoardOwner();
         }, typed ? typing.key : undefined);
         break;
       }
@@ -1877,6 +1913,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           editor.updateNodeWithUndo(id, { slide: { ...(node.slide ?? defaultSlideSettings()), notes: intent.notes } }, "Edit speaker notes");
         break;
       }
+      case "slideSkip": {
+        const slide = graph.getNode(id).slide ?? defaultSlideSettings();
+        if ((slide.skipped === true) !== intent.skipped)
+          editor.updateNodeWithUndo(id, { slide: { ...slide, skipped: intent.skipped } },
+            intent.skipped ? "Skip slide" : "Unskip slide");
+        break;
+      }
       case "variableMode":
         setMode(editor, history, intent);
         break;
@@ -1939,11 +1982,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       emptied = removed;
       updateRevision(view, previous, kind === "undo" || kind === "redo" ? null : oldest);
     }
+    const createdChildren = (kind === "stickyCreate" || kind === "shapeWithTextCreate")
+      ? [...graph.getNode(created).childIds] : undefined;
     const creation = kind === "slotCreate" ? created : kind === "variableCollectionAdd"
       ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId }
       : kind === "componentPropertyExpose" || kind === "variantPropertyAdd" ? { propertyId: created } : { created };
     if (kind !== "replaceFindMatches" || cursor() !== before) {
       journal.push({ view: view.token, intent, ...creation,
+        ...(createdChildren && { createdChildren }),
         ...(imported && { imported: importedTokenIds(graph, imported) }) });
     }
     return { ...metadata(view), ...creation, ...imported,

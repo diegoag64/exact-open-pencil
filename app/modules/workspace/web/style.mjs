@@ -464,11 +464,14 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 .compact.drawer-full[data-drawer="layer-panel"] output {margin:0}
 .component-properties,.library-panel {margin-top:12px}
 .property-values:not(:empty),.property-create:not([hidden]) {display:grid;gap:6px;margin-bottom:8px}
-.property-values > label,.property-values > form {padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--field);overflow-wrap:anywhere}
-.property-values > label {display:flex;align-items:center;gap:8px}
-.property-values > label input {flex:none;inline-size:auto}
-.property-values > form {display:grid;gap:6px;min-width:0}
-.property-values > form button {justify-self:start}
+.property-values > label,.property-values > form,.property-definition {padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--field);overflow-wrap:anywhere}
+.property-values > label,.property-definition > label {display:flex;align-items:center;gap:8px}
+.property-values > label input,.property-definition > label input {flex:none;inline-size:auto}
+.property-values > form,.property-definition,.property-definition > form:not(.property-management) {display:grid;gap:6px;min-width:0}
+.property-values > form button,.property-definition > form button {justify-self:start}
+.property-management {display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.property-management input,.property-management button {background:var(--panel);border:1px solid var(--border)}
+.property-management input {inline-size:100%;min-width:0}
 .property-values small {display:block;color:var(--muted)}
 .exposed-instances h4 {margin:8px 0 4px;overflow-wrap:anywhere}
 .property-create label,.property-values form label {display:grid;gap:4px;min-width:0}

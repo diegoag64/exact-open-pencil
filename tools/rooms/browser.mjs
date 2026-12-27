@@ -3,7 +3,8 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { resolve, sep } from "node:path";
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
+import { attachMqttRelay } from "./mqtt-relay.mjs";
 
 const negativeControl = process.argv.includes("--negative-control");
 const html = `<!doctype html><style>html,body,#mount { margin:0; height:100% }</style>
@@ -11,7 +12,7 @@ const html = `<!doctype html><style>html,body,#mount { margin:0; height:100% }</
 <script type="module">
   import { roster } from "/workspace/index.mjs";
   window.workspace = new roster["drawing-view"].view({
-    element: document.querySelector("#mount"), events: { emit() {} },
+    element: document.querySelector("#mount"), events: { emit() {} }, roomTransport: window.roomTransportOptions,
   });
 </script>`;
 const site = resolve("site");
@@ -28,8 +29,166 @@ const server = createServer(async (req, res) => {
     res.writeHead(404).end();
   }
 });
+const relay = attachMqttRelay(server);
 const browser = await chromium.launch();
 let networkRequests = 0;
+
+async function checkTrystero(origin) {
+  const timeout = 20000;
+  const relayUrl = origin.replace(/^http:/, "ws:") + "/mqtt";
+  // The isolated Chromium contexts cannot resolve one another's mDNS host candidates.
+  const peerBrowser = await chromium.launch({ args: ["--disable-features=WebRtcHideLocalIpsWithMdns"] });
+  const contexts = [];
+  const errors = [];
+  const pages = [];
+  try {
+    for (const name of ["Trystero host", "Trystero guest"]) {
+      const context = await peerBrowser.newContext({ viewport: { width: 1100, height: 700 }, serviceWorkers: "block" });
+      contexts.push(context);
+      await context.route("**/*", route => {
+        if (new URL(route.request().url()).origin === origin) return route.continue();
+        networkRequests++;
+        return route.abort();
+      });
+      await context.routeWebSocket(url => url.href !== relayUrl, socket => { networkRequests++; socket.close(); });
+      await context.addInitScript(({ relayUrl, dropUpdate }) => {
+        window.roomTransportOptions = { relayUrls: [relayUrl], rtcConfig: { iceServers: [] } };
+        const links = window.roomLinks = new Map();
+        window.RTCPeerConnection = class extends RTCPeerConnection {
+          constructor(config) {
+            super(config);
+            if (this.getConfiguration().iceServers.length) throw Error("the room must not use STUN or TURN");
+            this.addEventListener("datachannel", event => links.set(this, event.channel));
+          }
+          createDataChannel(...args) {
+            const channel = super.createDataChannel(...args);
+            links.set(this, channel);
+            return channel;
+          }
+        };
+        window.connectedRoomLink = () => [...links].find(([pc, channel]) =>
+          pc.connectionState === "connected" && channel.readyState === "open");
+        if (dropUpdate) {
+          const send = RTCDataChannel.prototype.send;
+          const decoder = new TextDecoder();
+          RTCDataChannel.prototype.send = function (data) {
+            // Trystero 0.26.0 wraps each action in a versioned room-token envelope.
+            const action = data instanceof Uint8Array && data[0] === 1 ?
+              data.subarray(3 + new DataView(data.buffer, data.byteOffset, data.byteLength).getUint16(1)) : null;
+            if (action?.[0] === 2 && (action[1] & 0x0f) === 0 &&
+                decoder.decode(action.subarray(2, 13)) === "yjs-update\0") {
+              window.droppedTrysteroUpdates = (window.droppedTrysteroUpdates ?? 0) + 1;
+              return;
+            }
+            return send.call(this, data);
+          };
+        }
+      }, { relayUrl, dropUpdate: negativeControl && name === "Trystero guest" });
+      const page = await context.newPage();
+      page.on("pageerror", error => errors.push(error.message));
+      page.setDefaultTimeout(timeout);
+      await page.goto(origin);
+      await page.waitForFunction(() => window.workspace?.language);
+      await page.evaluate(() => workspace.open());
+      pages.push(page);
+    }
+    const [host, guest] = pages;
+    const panel = page => page.getByRole("dialog", { name: "Share room" });
+    const button = (parent, name) => parent.getByRole("button", { name, exact: true });
+    const namePeer = async (page, name) => {
+      const input = panel(page).getByRole("textbox", { name: "Guest name" });
+      await input.fill(name);
+      await input.press("Tab");
+    };
+    const create = (page, name, y) => page.evaluate(([name, y]) =>
+      workspace.apply({ kind: "create", name, x: 20, y, width: 80, height: 60 }), [name, y]);
+    const hasLayer = (page, name) => page.evaluate(name => workspace.state.rows.some(row => row.name === name), name);
+    const waitLayer = (page, name) => page.waitForFunction(
+      name => workspace.state.rows.some(row => row.name === name), name, { timeout });
+    await create(host, "Cross-context room witness", 30);
+    const id = await host.evaluate(() => workspace.state.rows.find(row => row.name === "Cross-context room witness").id);
+    const waitX = (page, x, ms = timeout) => page.waitForFunction(
+      ([id, x]) => workspace.state.rows.find(row => row.id === id)?.x === x, [id, x], { timeout: ms });
+    const move = (page, x) => page.evaluate(([id, x]) => workspace.apply({ kind: "move", id, x, y: 30 }), [id, x]);
+    await button(host, "Share").click();
+    const link = await panel(host).getByRole("textbox", { name: "Room link" }).inputValue();
+    await expect.poll(() => relay.stats.connects, { timeout: 5000,
+      message: "Cross-context Share must connect to the configured MQTT relay" }).toBe(1);
+    await namePeer(host, "Trystero host");
+    await button(guest, "Join").click();
+    const join = guest.getByRole("dialog", { name: "Join room" });
+    await join.getByRole("textbox", { name: "Room link or ID" }).fill(link);
+    await button(join, "Join room").click();
+    await waitX(guest, 20);
+    await namePeer(guest, "Trystero guest");
+    const waitPeers = async () => {
+      await Promise.all([
+        panel(host).getByText("Trystero guest", { exact: true }).waitFor(),
+        panel(guest).getByText("Trystero host", { exact: true }).waitFor(),
+        ...pages.map(page => page.waitForFunction(() => !!window.connectedRoomLink(), null, { timeout })),
+      ]);
+    };
+    await waitPeers();
+    assert.equal(relay.stats.connects, 2);
+    assert.ok(relay.stats.deliveries > 0, "the MQTT relay did not deliver cross-context signaling");
+    await move(host, 40);
+    await waitX(guest, 40);
+    await move(guest, 60);
+    await waitX(guest, 60);
+    if (negativeControl) {
+      await guest.waitForFunction(() => window.droppedTrysteroUpdates > 0, null, { timeout });
+      await assert.rejects(waitX(host, 60, 1000), { name: "TimeoutError" });
+      await waitX(host, 40);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(relay.errors, []);
+      console.error("FAIL Trystero room divergence: guest X=60, host missed dropped WebRTC Yjs update");
+      process.exitCode = 1;
+    } else {
+      await waitX(host, 60);
+      relay.paused = true;
+      await Promise.all(pages.map(page => page.evaluate(() => {
+        window.interruptedRoomPeer = window.connectedRoomLink()[0];
+      })));
+      await host.evaluate(() => window.roomLinks.get(window.interruptedRoomPeer).close());
+      await Promise.all(pages.flatMap(page => [
+        page.waitForFunction(() => window.interruptedRoomPeer.connectionState === "closed" &&
+          !window.connectedRoomLink(), null, { timeout }),
+        panel(page).getByText("0 peers", { exact: true }).waitFor(),
+      ]));
+      await create(host, "Host offline layer", 110);
+      await create(guest, "Guest offline layer", 190);
+      await Promise.all([waitLayer(host, "Host offline layer"), waitLayer(guest, "Guest offline layer")]);
+      assert.equal(await hasLayer(host, "Guest offline layer"), false);
+      assert.equal(await hasLayer(guest, "Host offline layer"), false);
+      const deliveries = relay.stats.deliveries;
+      relay.paused = false;
+      await waitPeers();
+      await Promise.all([waitLayer(guest, "Host offline layer"), waitLayer(host, "Guest offline layer")]);
+      for (const page of pages) assert.ok(await page.evaluate(() =>
+        window.connectedRoomLink()[0] !== window.interruptedRoomPeer), "expected a new WebRTC connection");
+      assert.equal(relay.stats.connects, 2, "the MQTT sockets should survive the WebRTC interruption");
+      assert.ok(relay.stats.deliveries > deliveries, "expected fresh MQTT signaling for reconnect");
+      assert.deepEqual(errors, []);
+      assert.deepEqual(relay.errors, []);
+      await host.screenshot({ path: process.env.ROOM_TRYSTERO_SCREENSHOT || "/tmp/0402-step6-rooms.png" });
+      console.log("PASS cross-context Trystero discovery, bidirectional edits and offline convergence after WebRTC reconnect");
+    }
+    console.log(JSON.stringify({ mqtt: relay.stats, networkRequests, negativeControl }));
+  } catch (error) {
+    const links = await Promise.allSettled(pages.map(page => page.evaluate(() =>
+      [...(window.roomLinks ?? [])].reduce((states, [pc, channel]) => {
+        const state = `${pc.connectionState}/${pc.iceConnectionState}/${channel.readyState}`;
+        states[state] = (states[state] ?? 0) + 1;
+        return states;
+      }, {}))));
+    console.error(JSON.stringify({ mqtt: relay.stats, relayErrors: relay.errors, errors, links, networkRequests }));
+    throw error;
+  } finally {
+    await Promise.all(contexts.map(context => context.close()));
+    await peerBrowser.close();
+  }
+}
+
 try {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -163,8 +322,11 @@ try {
   }
   assert.deepEqual(errors, []);
   assert.equal(networkRequests, 0);
+  await checkTrystero(origin);
+  assert.equal(networkRequests, 0);
   console.log(JSON.stringify({ browser: browser.version(), networkRequests, negativeControl }));
 } finally {
   await browser.close();
+  relay.close();
   server.close();
 }
