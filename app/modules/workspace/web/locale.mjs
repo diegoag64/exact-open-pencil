@@ -1,3 +1,18 @@
+export const findLabels = {
+  "en": "Find|Search in|This page|All pages|Match case|Whole word|Previous match|Next match|{current} of {total}|No matches",
+  "ar": "بحث|البحث في|هذه الصفحة|كل الصفحات|مطابقة حالة الأحرف|كلمة كاملة|النتيجة السابقة|النتيجة التالية|{current} من {total}|لا توجد نتائج",
+  "de": "Suchen|Suchen in|Diese Seite|Alle Seiten|Groß-/Kleinschreibung beachten|Ganzes Wort|Vorheriger Treffer|Nächster Treffer|{current} von {total}|Keine Treffer",
+  "es": "Buscar|Buscar en|Esta página|Todas las páginas|Coincidir mayúsculas y minúsculas|Palabra completa|Coincidencia anterior|Coincidencia siguiente|{current} de {total}|Sin coincidencias",
+  "fr": "Rechercher|Rechercher dans|Cette page|Toutes les pages|Respecter la casse|Mot entier|Occurrence précédente|Occurrence suivante|{current} sur {total}|Aucune occurrence",
+  "it": "Trova|Cerca in|Questa pagina|Tutte le pagine|Maiuscole/minuscole|Parola intera|Risultato precedente|Risultato successivo|{current} di {total}|Nessun risultato",
+  "ja": "検索|検索範囲|このページ|すべてのページ|大文字と小文字を区別|単語単位|前の一致|次の一致|{current} / {total}|一致なし",
+  "ko": "찾기|찾을 범위|이 페이지|모든 페이지|대소문자 구분|단어 단위로|이전 결과|다음 결과|{total}개 중 {current}번째|결과 없음",
+  "pl": "Znajdź|Szukaj w|Ta strona|Wszystkie strony|Uwzględnij wielkość liter|Całe wyrazy|Poprzednie trafienie|Następne trafienie|{current} z {total}|Brak trafień",
+  "pt-BR": "Localizar|Buscar em|Esta página|Todas as páginas|Diferenciar maiúsculas de minúsculas|Palavra inteira|Resultado anterior|Próximo resultado|{current} de {total}|Nenhum resultado",
+  "ru": "Найти|Искать в|Эта страница|Все страницы|Учитывать регистр|Слово целиком|Предыдущее совпадение|Следующее совпадение|{current} из {total}|Нет совпадений",
+  "zh-CN": "查找|查找范围|当前页面|所有页面|区分大小写|全字匹配|上一个匹配项|下一个匹配项|第 {current} 项，共 {total} 项|无匹配项",
+};
+
 // OpenPencil files.searchFiles, checked against the pinned catalogs in tools/file/locale.mjs.
 export const searchLabels = {
   "en": "Search files…",

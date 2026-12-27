@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, motionScrubLabels, newBoardLabels, presentationLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -1284,7 +1284,21 @@ class Workspace {
     const root = this.host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${style}</style>
       <div class="shell home">
-        <aside id="layer-panel" aria-labelledby="layers-heading"><header id="page"></header><div class="single-zoom"></div><h3 id="layers-heading"></h3><div class="layers"></div></aside>
+        <aside id="layer-panel" aria-labelledby="layers-heading">
+          <header id="page"></header><div class="single-zoom"></div>
+          <button class="find-toggle" aria-controls="workspace-find" aria-expanded="false"></button>
+          <div id="workspace-find" role="search" hidden>
+            <input type="search" autocomplete="off" />
+            <select><option value="page"></option><option value="document"></option></select>
+            <label><input type="checkbox" class="find-case" /><span></span></label>
+            <label><input type="checkbox" class="find-word" /><span></span></label>
+            <div class="find-navigation">
+              <button class="find-previous">↑</button><span role="status"></span><button class="find-next">↓</button>
+            </div>
+            <div class="find-results"></div>
+          </div>
+          <h3 id="layers-heading"></h3><div class="layers"></div>
+        </aside>
         <div class="restore-panels"><bdi></bdi><button data-testid="editor-show-ui"></button></div>
         <div class="mobile-history">
           <button data-action="undo" aria-disabled="true">
@@ -3057,6 +3071,13 @@ class Workspace {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey === event.ctrlKey) return;
       // An accented Latin letter is its own key. Comma has no letter to compare.
       const latin = typesLatin(event);
+      if (!event.shiftKey && (appleKeys ? event.metaKey : event.ctrlKey) &&
+          (latin ? event.key.toLowerCase() === "f" : event.code === "KeyF") &&
+          this.state && !this.state.tour && !modal()) {
+        event.preventDefault();
+        if (!event.repeat) this.openFind();
+        return;
+      }
       const save = latin ? event.key.toLowerCase() === "s" : event.code === "KeyS";
       // Behind a dialog the browser would still offer to save the web page.
       if (save) event.preventDefault();
@@ -3066,6 +3087,7 @@ class Workspace {
       event.preventDefault();
       if (!event.repeat) this.events.emit("shortcut", command);
     };
+    this.bindFind();
     window.addEventListener("keydown", this.fileKeys);
     window.addEventListener("dragover", this.dragFiles);
     window.addEventListener("drop", this.dropFiles);
@@ -4719,6 +4741,7 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    this.labelFind();
     this.syncModeTools();
     this.syncMotionControl();
     this.syncPresentationControl();
@@ -5501,6 +5524,204 @@ class Workspace {
     port.postMessage(answer);
     port.close();
   }
+  bindFind() {
+    const panel = this.find("#workspace-find");
+    const field = panel.querySelector("input[type=search]");
+    this.findControls = {
+      panel, field, toggle: this.find(".find-toggle"), scope: panel.querySelector("select"),
+      matchCase: panel.querySelector(".find-case"), wholeWord: panel.querySelector(".find-word"),
+      status: panel.querySelector("[role=status]"), results: panel.querySelector(".find-results"),
+      previous: panel.querySelector(".find-previous"), next: panel.querySelector(".find-next"),
+    };
+    const { toggle, previous, next } = this.findControls;
+    toggle.onclick = () => this.documentFind ? this.closeFind(toggle) : this.openFind();
+    field.oninput = event => { if (!event.isComposing) this.searchDocument(); };
+    field.oncompositionend = () => this.searchDocument();
+    panel.onchange = event => { if (event.target !== field) this.searchDocument(); };
+    panel.onkeydown = event => {
+      if (event.isComposing) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeFind(this.compact.matches ? this.find('.drawer [aria-controls="layer-panel"]') : this.activeCanvas());
+      } else if (event.target === field && event.key === "Enter") {
+        event.preventDefault();
+        this.stepFind(event.shiftKey ? -1 : 1);
+      }
+    };
+    previous.onclick = () => this.stepFind(-1);
+    next.onclick = () => this.stepFind(1);
+  }
+  labelFind() {
+    const { panel, toggle, field, scope, matchCase, wholeWord, previous, next } = this.findControls;
+    const [find, searchIn, page, document, match, word, back, forward] = findLabels[this.language].split("|");
+    toggle.textContent = find;
+    panel.setAttribute("aria-label", find);
+    field.setAttribute("aria-label", find);
+    field.placeholder = find;
+    scope.setAttribute("aria-label", searchIn);
+    scope.options[0].textContent = page;
+    scope.options[1].textContent = document;
+    matchCase.nextElementSibling.textContent = match;
+    wholeWord.nextElementSibling.textContent = word;
+    previous.setAttribute("aria-label", back);
+    previous.title = back;
+    next.setAttribute("aria-label", forward);
+    next.title = forward;
+    this.showFindStatus();
+  }
+  openFind() {
+    if (!this.state || this.state.tour || this.presentation) return;
+    const { panel, toggle, field, scope, matchCase, wholeWord } = this.findControls;
+    const tab = this.tabs.get(this.active);
+    if (this.compact.matches) this.setDrawer("layer-panel");
+    else if (tab.collapsed) this.command("toggleUI");
+    if (!this.documentFind) {
+      this.documentFind = { tab, matches: [], index: -1 };
+      const options = tab.findOptions;
+      field.value = options?.query ?? "";
+      scope.value = options?.scope ?? "page";
+      matchCase.checked = options?.matchCase ?? false;
+      wholeWord.checked = options?.wholeWord ?? false;
+      panel.hidden = false;
+      toggle.setAttribute("aria-expanded", "true");
+      this.searchDocument();
+    }
+    field.focus({ preventScroll: true });
+    field.select();
+  }
+  closeFind(focus) {
+    const search = this.documentFind;
+    if (!search) return;
+    clearTimeout(search.timer);
+    this.documentFind = null;
+    const { panel, results, toggle } = this.findControls;
+    results.replaceChildren();
+    panel.hidden = true;
+    toggle.setAttribute("aria-expanded", "false");
+    if (this.compact.matches && focus && focus !== toggle) this.setDrawer("");
+    focus?.focus({ preventScroll: true });
+    if (search.mark) this.paint();
+  }
+  findContext(scope) {
+    const { revision, page } = this.state;
+    return scope === "document" ? String(revision) : `${revision}:${page}`;
+  }
+  searchDocument() {
+    const search = this.documentFind;
+    const { field, scope, matchCase, wholeWord, results } = this.findControls;
+    const options = { query: field.value, scope: scope.value, matchCase: matchCase.checked, wholeWord: wholeWord.checked };
+    clearTimeout(search.timer);
+    search.options = search.tab.findOptions = options;
+    search.context = this.findContext(options.scope);
+    if (search.mark) {
+      search.mark = null;
+      this.paint();
+    }
+    search.matches = [];
+    search.index = -1;
+    search.pending = !!options.query;
+    search.error = false;
+    results.replaceChildren();
+    this.showFindStatus();
+    if (!options.query) return;
+    const current = () => this.documentFind === search && search.options === options;
+    const query = async () => {
+      if (!current()) return;
+      if (this.busy) {
+        search.timer = setTimeout(query, 120);
+        return;
+      }
+      const { revision, visit } = this.state;
+      try {
+        const matches = await this.ask(search.tab.worker, { op: "find", options, revision, visit });
+        if (!current()) return;
+        search.matches = matches;
+        search.pending = false;
+        const items = document.createDocumentFragment();
+        for (const [i, match] of matches.entries()) {
+          const button = document.createElement("button");
+          const snippet = document.createElement("bdi");
+          const mark = document.createElement("mark");
+          snippet.dir = "auto";
+          mark.textContent = match.text.slice(match.start, match.end);
+          const left = Math.max(0, match.start - 32), right = Math.min(match.text.length, match.end + 32);
+          snippet.append((left ? "…" : "") + match.text.slice(left, match.start), mark,
+            match.text.slice(match.end, right) + (right < match.text.length ? "…" : ""));
+          button.append(snippet);
+          if (options.scope === "document") {
+            const page = document.createElement("bdi");
+            page.className = "find-page";
+            page.textContent = match.pageName;
+            button.setAttribute("aria-label", snippet.textContent);
+            button.setAttribute("aria-description", match.pageName);
+            button.append(page);
+          }
+          button.onclick = () => this.revealFind(i);
+          items.append(button);
+        }
+        results.replaceChildren(items);
+        search.index = matches.length ? 0 : -1;
+        if (matches[0]?.pageId === this.state.page) await this.revealFind(0);
+        if (current()) this.showFindStatus();
+      } catch {
+        if (!current()) return;
+        search.pending = false;
+        search.error = true;
+        this.showFindStatus();
+      }
+    };
+    search.timer = setTimeout(query, 120);
+  }
+  showFindStatus() {
+    const { status, previous, next, results } = this.findControls;
+    const search = this.documentFind;
+    const [, , , , , , , , count, empty] = findLabels[this.language].split("|");
+    const total = search?.matches.length ?? 0;
+    previous.disabled = next.disabled = !total;
+    status.textContent = search?.error ? operationLabels[this.language].page
+      : search?.pending ? operationLabels[this.language].working
+      : total ? count.replace("{current}", (search.index + 1).toLocaleString(this.language))
+        .replace("{total}", total.toLocaleString(this.language)) : search?.options.query ? empty : "";
+    for (const [index, button] of Array.from(results.children).entries()) {
+      if (index === search?.index) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    }
+  }
+  stepFind(direction) {
+    const search = this.documentFind;
+    const count = search?.matches.length;
+    if (count) this.revealFind((search.index + direction + count) % count);
+  }
+  revealFind(index) {
+    const search = this.documentFind;
+    if (!search || this.busy) return;
+    const { matches } = search;
+    const match = matches[index];
+    if (!match) return;
+    const canvas = this.activeCanvas();
+    const pane = this.panes[this.state.activePane ?? 0];
+    this.cancelMove();
+    return this.run(async () => {
+      const revision = this.state.revision;
+      const current = () => this.documentFind === search && search.matches === matches;
+      try {
+        const mark = await this.applyOnce(null, { op: "revealFind", revision, match, zoom: pane.scale,
+          size: { width: canvas.clientWidth, height: canvas.clientHeight } });
+        if (!current()) return;
+        search.index = index;
+        search.error = false;
+        search.mark = mark && { ...mark, pane: this.state.activePane ?? 0, page: this.state.page, revision };
+        this.showFindStatus();
+        this.findControls.results.children[index]?.scrollIntoView({ block: "nearest" });
+        this.paint();
+      } catch {
+        if (!current()) return;
+        search.error = true;
+        this.showFindStatus();
+      }
+    }, false, true);
+  }
   ask(worker, message) {
     // Text and underline previews can overlap. Keep one reply handler
     // per worker and let a failed preview release the next request.
@@ -5516,7 +5737,7 @@ class Workspace {
       Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
-    const pageSwitch = message.op === "previousPage" || message.op === "nextPage";
+    const pageSwitch = ["previousPage", "nextPage", "revealFind"].includes(message.op);
     // Closing the tab terminates its worker, which then never replies.
     const { signal } = worker.transferAbort;
     let cancel;
@@ -5617,6 +5838,7 @@ class Workspace {
       this.cancelWheel();
       this.closeFileMenu();
       this.clearLibraryPreview();
+      this.closeFind();
       this.setDrawer("");
     }
     this.active = id;
@@ -6042,12 +6264,13 @@ class Workspace {
     }
     if (tab?.anchors && request) {
       if (request.op === "zoomPane") delete tab.anchors[request.index];
-      if (["zoomSelection", "previousFrame", "nextFrame"].includes(request.op)) delete tab.anchors[state.activePane ?? 0];
+      if (["zoomSelection", "previousFrame", "nextFrame", "revealFind"].includes(request.op))
+        delete tab.anchors[state.activePane ?? 0];
       if (["splitRight", "splitDown", "closePane"].includes(request.op)) delete tab.anchors;
       else if (state.visit !== this.state.visit && ["nextPage", "previousPage"].includes(request.op))
         delete tab.anchors[this.state.activePane ?? 0];
     }
-    if (request?.op === "previousPage" || request?.op === "nextPage") this.cancelWheel();
+    if (["previousPage", "nextPage", "revealFind"].includes(request?.op)) this.cancelWheel();
     this.activeFormat = null;
     if (intent === this.pendingMove?.move) this.pendingMove = null;
     if (intent?.kind === "positionSelection") {
@@ -6076,8 +6299,11 @@ class Workspace {
     }
     if (intent?.kind === "reparent" && state.revision !== this.state.revision)
       tab.collapsedLayers?.delete(intent.parentId);
+    const mark = state.findMark;
+    delete state.findMark;
     this.update(state);
     if (decodeError) throw decodeError;
+    return mark;
   }
   async save(id = this.active, middle = false) {
     const tab = this.tabs.get(id);
@@ -6253,6 +6479,8 @@ class Workspace {
       this.hoverPoint = null;
     this.panes.forEach(releaseTiles);
     this.state = state;
+    const search = this.documentFind;
+    if (search && search.context !== this.findContext(search.options.scope)) this.searchDocument();
     if (this.draft && !this.currentPosition(this.draft)) this.draft = null;
     this.syncModeTools();
     this.events.emit("boardMode", state.documentKind === "board");
@@ -8496,6 +8724,28 @@ class Workspace {
       !this.state.tour && !this.tabs.get(this.active)?.hideRulers, outlines, ctx, guideLabels);
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
       (preview?.top ?? top) * ratio, pageColor);
+    const mark = this.documentFind?.mark;
+    if (mark && mark.pane === index && mark.page === page.page && mark.revision === this.state.revision &&
+        !sample && !this.textSelection && selection.length === 1 && selection[0] === mark.nodeId) {
+      ctx.save();
+      if (mark.clip) {
+        const { x, y, width, height } = mark.clip;
+        ctx.beginPath();
+        ctx.rect(x, y, width, height);
+        ctx.clip();
+      }
+      ctx.transform(...mark.axes);
+      ctx.fillStyle = "#ffad19";
+      ctx.strokeStyle = "#ffad19";
+      ctx.lineWidth = 1.5 / displayScale;
+      for (const rect of mark.rects) {
+        ctx.globalAlpha = 0.28;
+        ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+        ctx.globalAlpha = 1;
+        ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
+      }
+      ctx.restore();
+    }
     if (this.textSelection?.canvas === canvas) {
       const row = this.selected();
       ctx.save();
@@ -10934,6 +11184,7 @@ class Workspace {
     document.removeEventListener("visibilitychange", this.cancelHiddenMove);
     window.removeEventListener("keydown", this.refreshHover);
     window.removeEventListener("keydown", this.fileKeys);
+    this.closeFind();
     window.removeEventListener("keyup", this.refreshHover);
     window.removeEventListener("blur", this.cancelMove);
     window.removeEventListener("blur", this.commitPaintPress);
