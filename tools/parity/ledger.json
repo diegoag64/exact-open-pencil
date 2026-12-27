@@ -483,9 +483,10 @@
       "mode": "browser",
       "selector": "packages/core/tests/editor/shaders/effects.test.ts::settling waits for a frame whose drawing has started",
       "owner": "0205",
-      "expected": "settling waits for a frame whose drawing has started",
-      "target": null,
-      "result": "unmeasured"
+      "expected": "During a live effect edit, settlement waits for the in-flight rasterizer and observes the stored frame when it resolves",
+      "evidence": "evidence/0205.md#settle-a-frame-during-a-shader-effect-edit",
+      "target": "python3 tools/file.py --paint-settle-frame",
+      "result": "matched"
     },
     {
       "id": "paint.shader.upright-input",
