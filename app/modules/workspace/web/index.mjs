@@ -460,6 +460,18 @@ function findLayer(rows, id) {
   }
 }
 
+const paddingPairs = new Map([
+  ["paddingHorizontal", ["paddingLeft", "paddingRight"]],
+  ["paddingVertical", ["paddingTop", "paddingBottom"]],
+]);
+
+function layoutFieldValue(row, field) {
+  const pair = paddingPairs.get(field);
+  if (!pair) return row?.[field];
+  const [first, second] = pair;
+  if (row?.[first] === row?.[second]) return row?.[first];
+}
+
 function layerRows(row) {
   // Selected frames in a closed section have no part of their own.
   const children = [...(row.parts ?? row.contents ?? []), ...(row.picked ?? [])];
@@ -1007,10 +1019,13 @@ class Workspace {
             <label><span></span><input type="number" step="any" min="0" disabled></label>
           </div>
           <div class="fields">
+            <label data-layout-field="paddingHorizontal" hidden><span></span><input type="number" step="any" min="0" disabled></label>
+            <label data-layout-field="paddingVertical" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingTop" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingRight" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingBottom" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingLeft" hidden><span></span><input type="number" step="any" min="0" disabled></label>
+            <button type="button" class="padding-toggle" aria-pressed="false" hidden></button>
           </div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
@@ -2082,6 +2097,12 @@ class Workspace {
     this.layoutFields = [...root.querySelectorAll("[data-layout-field]")].map(group => ({
       group, input: group.querySelector("input"), field: group.dataset.layoutField, draft: null,
     }));
+    this.individualPadding = false;
+    this.paddingToggle = this.find(".padding-toggle");
+    this.paddingToggle.onclick = () => {
+      this.individualPadding = !this.individualPadding;
+      this.inspect();
+    };
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -3415,6 +3436,7 @@ class Workspace {
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
+      this.paddingToggle.disabled = true;
     }
     this.navigating = navigating;
     this.editing = editing;
@@ -4544,7 +4566,9 @@ class Workspace {
         const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout } = this.pendingEdits.shift();
         if (layout) {
           const row = findLayer(this.state.rows, layout.id);
-          if (row?.[layout.field] != null && row[layout.field] !== layout.value) await this.applyOnce(layout);
+          const fields = paddingPairs.get(layout.field) ?? [layout.field];
+          if (fields.every(field => row?.[field] != null) && fields.some(field => row[field] !== layout.value))
+            await this.applyOnce(layout);
           continue;
         }
         if (format) {
@@ -5249,8 +5273,9 @@ class Workspace {
   layoutEdit(entry, row = this.selected()) {
     const draft = entry.draft;
     const value = entry.input.valueAsNumber;
+    const current = layoutFieldValue(row, entry.field);
     if ((this.busy && !this.editing) || draft?.tab !== this.active || draft?.id !== row?.id ||
-        row?.[entry.field] == null || value === row[entry.field] ||
+        current == null || value === current ||
         !Number.isFinite(Math.fround(value)) || value < 0) return;
     return { kind: "layout", id: row.id, field: entry.field, value };
   }
@@ -5260,18 +5285,25 @@ class Workspace {
     for (const { input, field } of this.layoutFields) {
       input.previousElementSibling.textContent = field === "itemSpacing" ? gap[row?.layoutMode] ?? "" : padding[field];
     }
+    this.paddingToggle.textContent = padding.individualPadding;
   }
   inspect() {
     this.inspectLink();
     const row = this.selected();
     this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
     this.updateSelectionName(row);
+    const paired = !this.individualPadding &&
+      layoutFieldValue(row, "paddingHorizontal") != null && layoutFieldValue(row, "paddingVertical") != null;
+    this.paddingToggle.hidden = row?.layoutMode == null;
+    this.paddingToggle.disabled = (this.busy && !this.editing) || this.paddingToggle.hidden;
+    this.paddingToggle.setAttribute("aria-pressed", String(this.individualPadding));
     for (const entry of this.layoutFields) {
-      entry.group.hidden = row?.[entry.field] == null;
+      const current = layoutFieldValue(row, entry.field);
+      entry.group.hidden = current == null || (entry.field !== "itemSpacing" && paddingPairs.has(entry.field) !== paired);
       entry.input.disabled = (this.busy && !this.editing) || entry.group.hidden;
       if (entry.input.disabled || entry.draft?.tab !== this.active || entry.draft?.id !== row?.id) {
         const pending = this.pendingEdits.findLast(edit => edit.layout?.field === entry.field && edit.layout.id === row?.id);
-        entry.input.value = pending ? pending.layout.value : row?.[entry.field] ?? "";
+        entry.input.value = pending ? pending.layout.value : current ?? "";
       }
     }
     this.labelLayout(row);
