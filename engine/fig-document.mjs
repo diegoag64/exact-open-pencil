@@ -31,6 +31,7 @@ import { OPEN_PENCIL_PLUGIN_DATA, readPluginData, withAllPluginData } from "@ope
 import { readShaderPaints, shaderEffectChain, shaderEffectImages, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { layerImageHashes } from "@open-pencil/scene-graph/transfer";
 import { animatesUnder, motionTimeline } from "@open-pencil/scene-graph/motion";
+import { timedBuild } from "@open-pencil/scene-graph/slides";
 import demo from "./demo.fig";
 import { indexedPathGlyphs, openArchive, writeExportSettingsFig } from "./archive.mjs";
 import { createDocumentGraph, getNodeEditCapability, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
@@ -274,7 +275,7 @@ function fitsRaster(width, height) {
 }
 
 function container(node) {
-  return ["FRAME", "SECTION", "COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(node?.type);
+  return ["FRAME", "SECTION", "COMPONENT", "COMPONENT_SET", "INSTANCE", "SLIDE"].includes(node?.type);
 }
 
 // A transformed section can expose ordinary frames and rectangle leaves.
@@ -328,7 +329,7 @@ function pageLeaf(node) {
 
 // Empty frames and placed icons move as one layer on any page.
 function wholePageFrame(node, scene = graph) {
-  return node && container(node) && !node.isMask && !node.internalOnly &&
+  return node && node.type !== "SLIDE" && container(node) && !node.isMask && !node.internalOnly &&
     !node.rotation && !node.skew && !node.flipX && !node.flipY && node.visible &&
     node.layoutMode === "NONE" && scene.getNode(node.parentId)?.type === "CANVAS" &&
     (node.childIds.length === 0 ||
@@ -458,7 +459,7 @@ async function open({ name, data, recovered, documentKind = "design" }) {
   documentName = name.replace(/\.(fig|jam)$/i, "");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, components, component sets, instances and supported section pages");
+    throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, slides, components, component sets, instances and supported section pages");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
@@ -1006,8 +1007,15 @@ async function projection(index = chapter, prepared) {
     state.toolProfile = boardProfile(state.documentKind);
     state.motionTarget = motionTarget(state);
     const presentation = view.presentationSlides();
-    if (!presentation.reason) state.presentationSlides = { ...presentation, slides: presentation.slides.map(slide =>
-      animatesUnder(graph, slide.id) ? slide : { ...slide, duration: 0 }) };
+    if (!presentation.reason) state.presentationSlides = { ...presentation, slides: presentation.slides.map(slide => {
+      const steps = timedBuild(graph, slide.id);
+      const durations = steps.map(({ seconds, layers }) =>
+        layers.at(-1)?.seconds === 0 && Number.isFinite(seconds)
+          ? Math.max(seconds + Number.EPSILON * seconds, Number.MIN_VALUE) : seconds);
+      if (steps[0]?.onClick) durations.unshift(0);
+      return { ...slide, duration: animatesUnder(graph, slide.id) ? slide.duration : 0,
+        ...(durations.length && { buildDurations: durations }) };
+    }) };
     const selected = state.selection.map(id => graph.getNode(id));
     const editable = selected.length && selected.every(node => node?.parentId === state.page &&
       !node.locked && !node.internalOnly && getNodeEditCapability(graph, node.id).editable);
@@ -2400,7 +2408,13 @@ async function renderMotionSample(state, viewport, takeSample, slideId) {
     const bounds = slideId ? getAxisAlignedWorldBounds(scene.getNode(slideId), scene) : null;
     const data = renderToBytes(ck, renderer, {
       graph: scene, pageId: state.page, width, height,
-      overlays: { motion: new Map(sample.layers.map(({ id, ...layer }) => [id, layer])) },
+      overlays: {
+        motion: new Map(sample.layers.map(({ id, ...layer }) => [id, layer])),
+        ...(sample.build && {
+          layerMotion: new Map(sample.build.layers.map(({ id, ...layer }) => [id, layer])),
+          playing: true,
+        }),
+      },
       setup(canvas) {
         if (bounds) {
           const place = placeSlide(bounds.width, bounds.height, width, height);
@@ -2430,7 +2444,7 @@ async function scrubMotion(state, { frameId, time, viewport, activePane }) {
   return { frameId, time: sample.time, revision: sample.revision, visit: state.visit, data };
 }
 
-async function samplePresentation(state, { slideIndex, time, viewport, activePane }) {
+async function samplePresentation(state, { slideIndex, time, buildClock, viewport, activePane }) {
   if (activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
       !Number.isInteger(slideIndex) || !Number.isFinite(time)) throw Error("Invalid presentation target");
   const { slides, reason } = view.presentationSlides();
@@ -2438,9 +2452,10 @@ async function samplePresentation(state, { slideIndex, time, viewport, activePan
   const slide = slides[Math.min(Math.max(slideIndex, 0), slides.length - 1)];
   if (!slide) throw Error("no-slides");
   const { sample, data } = await renderMotionSample(state, viewport,
-    () => view.samplePresentation(slideIndex, time), slide.id);
+    () => view.samplePresentation(slideIndex, time, buildClock), slide.id);
   return { slideIndex: sample.slideIndex, slideNumber: sample.slideNumber, slideCount: sample.slideCount,
-    slideId: sample.frameId, time: sample.time, revision: sample.revision, visit: state.visit, data };
+    slideId: sample.frameId, time: sample.time, revision: sample.revision, visit: state.visit, data,
+    ...(sample.build && { buildClock: { clicks: sample.build.clicks, time: sample.build.time } }) };
 }
 
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
