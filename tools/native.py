@@ -3063,6 +3063,14 @@ def verify_vectors(product, folder, bun, visual_out=None):
     if visual_out is not None:
         shutil.copy(screenshot, visual_out / screenshot.name)
         shutil.copy(export_capture, visual_out / export_capture.name)
+    frame_folder = folder / "frame-boolean"
+    frame_folder.mkdir()
+    (frame_folder / "welcome.done").touch()
+    result = launch(product, frame_folder, "vector-frame-boolean", "wait:6500", "light")
+    screenshot = frame_folder / "nested-frame-boolean.png"
+    assert "Passed background nested frame Boolean authoring and history" in result and screenshot.exists(), result
+    if visual_out is not None:
+        shutil.copy(screenshot, visual_out / screenshot.name)
     print("Passed background macOS vector authoring and commands", flush=True)
 
 

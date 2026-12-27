@@ -56,7 +56,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { boardEdits, boardProfile, supportedShapeWithTextSize } from "./boards.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
-  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, projectVisibilityProperties, switchedVariant, unchangedComponent,
+  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, projectPropertyControls, switchedVariant, unchangedComponent,
 } from "./components.mjs";
 import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -66,7 +66,7 @@ import { presentationSlides } from "./presentation.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLayer, selectionTranslation } from "./session.mjs";
+import { childOrderParent, movableNestedFrame, movableNestedRectangle, nestedSizingParent, resizableLayer, selectionTranslation } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
@@ -342,14 +342,15 @@ function movableLayer(node, scene = graph) {
   return pageLeaf(node) || movableFrame(node, scene);
 }
 
-function positionableLayer(node, page) {
-  return node?.parentId === page && !node.internalOnly && !node.isMask && movableLayer(node);
+function positionableLayer(node, page, scene = graph) {
+  return node?.parentId === page ? !node.internalOnly && !node.isMask && movableLayer(node, scene)
+    : movableNestedRectangle(scene, node, page);
 }
 
 function canNudge(node, page) {
   return node?.parentId === page
     ? !node.locked && !node.internalOnly && !node.isMask && movableLayer(node)
-    : movableNestedFrame(graph, node, page);
+    : movableNestedFrame(graph, node, page) || movableNestedRectangle(graph, node, page);
 }
 
 function canvasDuplicate(node, page) {
@@ -389,7 +390,7 @@ function supported(page, scene = graph) {
     layers.some(
       (n, i) =>
         (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !(n.type === "GROUP" && vectorArtworkChildren(scene, n)) &&
-          !wholePageFrame(n, scene) && !rectangleFrame(n, scene) &&
+          !wholePageFrame(n, scene) && !shapeFrame(n, scene) &&
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
             (n.rotation && !(i === 0 && transformedSection(n, scene))))) ||
@@ -533,13 +534,17 @@ function simpleFrame(c) {
     !c.rotation && !c.skew && !c.flipX && !c.flipY;
 }
 
-function supportedCardChildren(children, auto, nestedFrames = false) {
-  return children.every(c => !c.internalOnly && !c.isMask &&
-    (c.type === "RECTANGLE" || (auto && ((c.type === "TEXT" && !c.skew) ||
-      (nestedFrames && simpleFrame(c))))));
+function frameShape(node) {
+  return !node.internalOnly && !node.isMask && (node.type === "RECTANGLE" || node.type === "BOOLEAN_OPERATION");
 }
 
-function canvasGapFrame(node, page) {
+function supportedCardChildren(children, auto, nestedFrames = false) {
+  return children.every(c => !c.internalOnly && !c.isMask &&
+    (auto ? (c.type === "RECTANGLE" || (c.type === "TEXT" && !c.skew) ||
+      (nestedFrames && simpleFrame(c))) : frameShape(c)));
+}
+
+function canvasSpacingFrame(node, page) {
   return node && node.parentId === page && node.visible && !node.locked && simpleFrame(node) &&
     (node.layoutMode === "HORIZONTAL" || node.layoutMode === "VERTICAL");
 }
@@ -592,15 +597,25 @@ function canvasGapMarks(node, scene) {
   return marks;
 }
 
+function canvasPaddingMarks(node) {
+  const height = Math.min(node.paddingTop, node.height);
+  if (!(height > 0 && node.width > 0)) return [];
+  return [{
+    field: "paddingTop", horizontal: false, direction: 1, index: 0,
+    rect: { x: 0, y: 0, width: node.width, height },
+    tick: { x: node.width / 2, y: height / 2 },
+  }];
+}
+
 function movableFrame(node, scene) {
   return wholePageFrame(node, scene) || (node?.visible && !node.locked &&
     node.layoutMode !== "NONE" && simpleFrame(node) && scene.getNode(node.parentId)?.type === "CANVAS" &&
     supportedCardChildren(scene.getChildren(node.id), true));
 }
 
-function rectangleFrame(node, scene) {
+function shapeFrame(node, scene) {
   return simpleFrame(node) && node.visible && node.layoutMode === "NONE" &&
-    scene.getChildren(node.id).every(child => child.type === "RECTANGLE" && !child.isMask && !child.internalOnly);
+    scene.getChildren(node.id).every(frameShape);
 }
 
 function drawFrames(page) {
@@ -624,14 +639,14 @@ function drawFrames(page) {
 
 // An unclipped grid can use the same bounded search as a clipped frame
 // when its painted descendants stay inside the enclosing root frame. Keep overflow trees atomic.
-function containedFrame(frame, levels, root = frame, ox = 0, oy = 0) {
+function containedFrame(scene, frame, levels, root, ox, oy) {
   return levels > 0 && simpleFrame(frame) && frame.layoutMode === "NONE" &&
-    frame.fills.some(paintShows) && graph.getChildren(frame.id).every(c => {
+    frame.fills.some(paintShows) && scene.getChildren(frame.id).every(c => {
       const x = ox + c.x, y = oy + c.y;
       return c.visible && !c.internalOnly && !c.isMask && !c.rotation && !c.skew &&
         !c.strokes.some(paintShows) && x >= 0 && y >= 0 &&
         x + c.width <= root.width && y + c.height <= root.height &&
-        (c.type === "RECTANGLE" || containedFrame(c, levels - 1, root, x, y));
+        (frameShape(c) || containedFrame(scene, c, levels - 1, root, x, y));
     });
 }
 
@@ -706,8 +721,11 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       row.p3Blend = n.blendMode;
     const { x, y } = panelPosition(n, graph);
     row.panel = { x: panelNumber(x), y: panelNumber(y), dx: n.x - x, dy: n.y - y };
-    if (!n.locked && !row.nested && positionableLayer(n, graph.pageOf(n.id)) &&
-        getNodeEditCapability(graph, n.id).editable) row.positionable = true;
+    if (!coverage && !n.locked && positionableLayer(n, graph.pageOf(n.id)) &&
+        getNodeEditCapability(graph, n.id).editable) {
+      row.positionable = true;
+      if (row.nested) row.positionOrigin = { x: n.x, y: n.y };
+    }
     // A leading frame owns guide navigation. On section pages expose
     // each simple section for read-only navigation.
     if (sectionDepth && !n.visible) row.hidden = true;
@@ -748,8 +766,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         row.counterAxisAlign = n.counterAxisAlign;
         row.layoutWrap = n.layoutWrap;
         if (n.layoutWrap === "WRAP") row.counterAxisSpacing = counterAxisSpacingOf(n);
-        if (canvasGapFrame(n, n.parentId)) {
+        if (canvasSpacingFrame(n, n.parentId)) {
           row.canvasGaps = canvasGapMarks(n, graph);
+          row.canvasPadding = canvasPaddingMarks(n);
           if (n.layoutMode === "HORIZONTAL")
             row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(graph.getNode(n.parentId))) === "RTL";
         }
@@ -810,7 +829,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       row.sizeAnchor = [label.x - row.x, label.y - row.y, label.rotation];
     }
     const artwork = vectorArtworkChildren(graph, n);
-    if (artwork) {
+    if (artwork && (n.type !== "FRAME" || !artwork.every(frameShape))) {
       row.frame = true;
       row.hidden = row.hidden || !n.visible;
       row.clip = clipsChildren(n);
@@ -876,11 +895,11 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       // Up to three frame levels in a section (rows, row, card).
       // Keep deeper or unsupported subtrees atomic.
       const enclosing = root ?? n;
-      const supportedChild = c => !c.isMask && !c.internalOnly && (c.type === "RECTANGLE" ||
+      const supportedChild = c => !c.isMask && !c.internalOnly && (frameShape(c) ||
         (sectionDepth && c.type === "TEXT" && !c.skew) ||
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
           c.visible && c.layoutMode === "NONE" &&
-          ((!row.nested && c.clipsContent) || containedFrame(c, 2 - frameDepth, enclosing, ox + c.x, oy + c.y)))));
+          ((!row.nested && c.clipsContent) || containedFrame(graph, c, 2 - frameDepth, enclosing, ox + c.x, oy + c.y)))));
       const supported = children.every(supportedChild);
       const part = c => ({
         id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,
@@ -1069,8 +1088,8 @@ async function projection(index = chapter, prepared) {
           ? Math.max(seconds + Number.EPSILON * seconds, Number.MIN_VALUE) : seconds);
       if (steps[0]?.onClick) durations.unshift(0);
       return { ...slide, duration: animatesUnder(graph, slide.id) ? slide.duration : 0,
-        ...(transition && { transition: { type: transition.style, duration: transition.seconds } }),
-        ...(durations.length && { buildDurations: durations }) };
+        ...(transition && { transition: { type: transition.style, duration: transition.seconds, delay: transition.delay } }),
+        ...(durations.length && { buildDurations: durations, automaticBuild: !steps[0].onClick }) };
     }) };
     const selected = state.selection.map(id => graph.getNode(id));
     const editable = selected.length && selected.every(node => node?.parentId === state.page &&
@@ -1080,7 +1099,7 @@ async function projection(index = chapter, prepared) {
     if (single?.type === "COMPONENT" || single?.type === "COMPONENT_SET" || single?.type === "INSTANCE") {
       Object.assign(state, projectComponentProperties(single), projectNestedInstances(single));
     }
-    state.componentVisibility = projectVisibilityProperties(graph, state.page, single, state);
+    state.componentPropertyControls = projectPropertyControls(graph, state.page, single, state);
     state.componentCommands = [
       ...(editable && single?.type !== "COMPONENT" ? ["componentCreate"] : []),
       ...(editable && selected.length >= 2 && selected.every(node => node.type === "COMPONENT") ? ["componentSetCreate"] : []),
@@ -1785,13 +1804,19 @@ async function withLayoutTrial(root, page, intent, inspect) {
   }
 }
 
-function draftCanvasGap(current, { id, field, index, value }, rasterizer) {
+function draftCanvasPadding(current, { id, value }, rasterizer) {
+  if (!Number.isFinite(value)) throw Error("Invalid canvas padding draft");
+  return draftCanvasSpacing(current, { id, field: "paddingTop", index: 0, value: Math.max(0, value) }, rasterizer, true);
+}
+
+function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, padding = false) {
   const node = graph.getNode(id);
   if (chapters || current.selection.length !== 1 || current.selection[0] !== id ||
-      !canvasGapFrame(node, current.page) || !getNodeEditCapability(graph, id).editable ||
-      !canvasGapMarks(node, graph).some(gap => gap.field === field && gap.index === index) ||
+      !canvasSpacingFrame(node, current.page) || !getNodeEditCapability(graph, id).editable ||
+      !(padding ? canvasPaddingMarks(node) : canvasGapMarks(node, graph))
+        .some(mark => mark.field === field && mark.index === index) ||
       !Number.isFinite(Math.fround(value)) ||
-      !Number.isFinite(value) || value < 0) throw Error("Invalid canvas gap draft");
+      !Number.isFinite(value) || value < 0) throw Error(padding ? "Invalid canvas padding draft" : "Invalid canvas gap draft");
   const intent = { kind: "layout", id, field, value };
   return withLayoutTrial(node, current.page, intent, async (preview, frame, trial) => {
     const posters = new Map(preview.images);
@@ -1799,11 +1824,17 @@ function draftCanvasGap(current, { id, field, index, value }, rasterizer) {
       await drawEffectFrames(preview, trial, current.page, rasterizer);
       const { images } = await render([{ id, x: frame.x, y: frame.y }], preview);
       const { width, height } = frame;
-      const gaps = canvasGapMarks(frame, preview);
-      const tick = gaps.find(gap => gap.field === field && gap.index === index)?.tick ??
-        (field === "itemSpacing" ? gapTick(frame, preview, index)
+      const marks = [...canvasGapMarks(frame, preview), ...canvasPaddingMarks(frame)];
+      const tick = marks.find(mark => mark.field === field && mark.index === index)?.tick ??
+        (padding ? { x: width / 2, y: 0 } : field === "itemSpacing" ? gapTick(frame, preview, index)
           : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
-      return { images, box: { width, height }, gaps, tick };
+      const previewBoxes = padding ? [
+        { id, x: frame.x, y: frame.y, width, height },
+        ...preview.getChildren(id).map(child => ({
+          id: child.id, x: frame.x + child.x, y: frame.y + child.y, width: child.width, height: child.height,
+        })),
+      ] : undefined;
+      return { images, box: { width, height }, marks, tick, ...(padding && { previewBoxes }) };
     } finally {
       // The headless renderer is shared with the live graph, but the trial's posters are not.
       const changed = [...preview.images].filter(([key, bytes]) => posters.get(key) !== bytes);
@@ -1822,6 +1853,47 @@ function rasterBounds(scene, node) {
 function checkRasterBounds(bounds) {
   if (bounds && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))
     throw new UnsupportedPage();
+}
+
+async function checkNestedPlacement(current, intent) {
+  const ids = intent.kind === "positionSelection" ? current.selection
+    : intent.kind === "batch" ? intent.items.map(item => item.id)
+    : intent.kind === "move" ? [intent.id] : [];
+  const nested = ids.map(id => graph.getNode(id)).filter(node => movableNestedRectangle(graph, node, current.page));
+  if (!nested.length) return;
+  const roots = new Set(nested.map(node => graph.closest(node.id, ancestor => ancestor.parentId === current.page).id));
+  const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [...roots,
+    ...current.selection.map(id => graph.closest(id, node => node.parentId === current.page)?.id).filter(Boolean)] });
+  const trial = bindDocument(crypto.randomUUID(), preview, undefined, false, undefined,
+    (node, page) => positionableLayer(node, page, preview));
+  try {
+    const draft = trial.attach("canvas");
+    visit(draft, current.page);
+    const select = draft.apply(draft.request({ kind: "select", ids: current.selection }));
+    if (select.reason) throw Error(select.reason);
+    const result = draft.apply(draft.request(intent));
+    if (result.reason) throw Error(result.reason);
+    if (!result.revision) return;
+    const leading = graph.getNode(current.rows[0]?.id);
+    if (leading && roots.has(leading.id)) {
+      const next = preview.getNode(leading.id);
+      for (const child of graph.getChildren(leading.id)) {
+        if (!child.clipsContent && containedFrame(graph, child, 2, leading, child.x, child.y) &&
+            !containedFrame(preview, preview.getNode(child.id), 2, next, child.x, child.y))
+          throw new UnsupportedPage();
+      }
+    }
+    await withHeadlessExport(async renderer => {
+      await prepareGraphFonts(preview, [...roots], { treatUnknownCoverageAsMissing: true });
+      for (const id of roots) {
+        const node = preview.getNode(id);
+        await renderer.prepareForExport(preview, node.parentId, [id]);
+        withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
+      }
+    });
+  } finally {
+    trial.close();
+  }
 }
 
 // Frame navigation and the font notice can select layers inside closed
@@ -2653,14 +2725,15 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
-  if (message.op === "draftCanvasGap") return draftCanvasGap(current, message, rasterizer);
+  if (message.op === "draftCanvasGap") return draftCanvasSpacing(current, message, rasterizer);
+  if (message.op === "draftCanvasPadding") return draftCanvasPadding(current, message, rasterizer);
   if (message.op === "browseVariable") {
     if (message.id !== null && !documentVariableCatalog(graph).some(variable => variable.id === message.id))
       throw Error("unknown-variable");
     browsedVariableId = message.id;
     return projection();
   }
-  if (message.op === "export") return view.exportCurrent(message.target, message.format);
+  if (message.op === "export") return view.exportCurrent(message.target, message.format, { signal: message.signal });
   if (message.op === "transfer") return transfer(message, current, nativeTransfer, rasterizer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
     const { x, y, scale, page } = message;
@@ -2856,6 +2929,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   if (intent.kind === "translateSelection") {
     intent = selectionTranslation(graph, current, intent, canNudge, movableLayer);
   }
+  await checkNestedPlacement(current, intent);
   const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
   const layoutRoot = !layoutTarget ? null : intent.kind === "layout" && intent.field === "childOrder"
     ? childOrderParent(graph, layoutTarget, current.page)
