@@ -1715,6 +1715,21 @@ export function speakerNotesLabels(language) {
   return { slideLabel: labels[4], notesLabel: labels[8] };
 }
 
+export const slideSkipLabels = {
+  en: ["Skip slide", "Unskip slide"],
+  ar: ["تخطي الشريحة", "إظهار الشريحة في العرض"],
+  de: ["Folie überspringen", "Folie wieder anzeigen"],
+  es: ["Omitir diapositiva", "Volver a mostrar diapositiva"],
+  fr: ["Ignorer la diapositive", "Réinclure la diapositive"],
+  it: ["Salta diapositiva", "Includi di nuovo la diapositiva"],
+  ja: ["スライドをスキップ", "スライドのスキップを解除"],
+  ko: ["슬라이드 건너뛰기", "슬라이드 건너뛰기 해제"],
+  pl: ["Pomiń slajd", "Pokaż ponownie slajd"],
+  "pt-BR": ["Pular slide", "Voltar a exibir slide"],
+  ru: ["Пропустить слайд", "Снова показывать слайд"],
+  "zh-CN": ["跳过幻灯片", "取消跳过幻灯片"],
+};
+
 export const presentationLabels = {
   en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause", "Speaker notes"],
   ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت", "ملاحظات المتحدث"],

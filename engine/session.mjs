@@ -47,7 +47,7 @@ import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@op
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
 import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransition } from "./motion.mjs";
-import { presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
+import { deckSlideTarget, presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
 import { FILE_LOAD_ORIGIN, LOCAL_ORIGIN } from "./room-info.mjs";
@@ -295,7 +295,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -1138,6 +1138,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!key(id) || typeof intent.notes !== "string") return "invalid";
         if (!slideNotesTarget(graph, page, id)) return "unknown-layer";
         return getNodeEditCapability(graph, id).reason ?? null;
+      case "slideSkip":
+        if (!key(id) || typeof intent.skipped !== "boolean") return "invalid";
+        if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
+        return getNodeEditCapability(graph, id).reason ?? null;
       case "setShaderPaint": {
         const targets = shaderPaintTargets(intent);
         const { list, index, preset } = intent;
@@ -1865,6 +1869,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         const node = graph.getNode(id);
         if (intent.notes !== speakerNotes(node))
           editor.updateNodeWithUndo(id, { slide: { ...(node.slide ?? defaultSlideSettings()), notes: intent.notes } }, "Edit speaker notes");
+        break;
+      }
+      case "slideSkip": {
+        const slide = graph.getNode(id).slide ?? defaultSlideSettings();
+        if ((slide.skipped === true) !== intent.skipped)
+          editor.updateNodeWithUndo(id, { slide: { ...slide, skipped: intent.skipped } },
+            intent.skipped ? "Skip slide" : "Unskip slide");
         break;
       }
       case "variableMode":

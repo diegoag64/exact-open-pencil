@@ -32,7 +32,7 @@ const deckNodes = {
   left: { id: "left", type: "SLIDE", x: 10, y: 200 },
   earlier: { id: "earlier", type: "SLIDE", x: 0, y: 0, visible: false },
 };
-const deck = { getNode: id => deckNodes[id] };
+const deck = { documentKind: "slides", getNode: id => deckNodes[id] };
 const deckBefore = JSON.stringify(deckNodes);
 let projectDeck = presentationSlides;
 if (negative === "--negative-control=deck-order") {
@@ -55,6 +55,35 @@ assert.deepEqual(presentationSlides({ getNode: id => id === "grid" ? { ...deckNo
   "page"), [], "an empty deck does not fall back to loose frames");
 assert.equal(JSON.stringify(deckNodes), deckBefore, "presenting a deck does not mutate its graph");
 console.log("PASS deck order, skipped slides, empty deck and graph non-mutation");
+let { deckSlideEditorRows, deckSlideTarget } = presentation;
+assert.equal(typeof deckSlideEditorRows, "function", "DECK inspector needs an editor projection including skipped slides");
+if (negative === "--negative-control=skip-target") {
+  const source = await readFile(new URL("../../engine/presentation.mjs", import.meta.url), "utf8");
+  const broken = source.replace('if (graph.documentKind !== "slides") return null;',
+    'if (graph.documentKind !== "slides") return graph.getNode(id);');
+  assert.notEqual(broken, source);
+  ({ deckSlideTarget } = await import("data:text/javascript," + encodeURIComponent(broken)));
+}
+assert.deepEqual(deckSlideEditorRows(deck, "page").map(({ id, skipped }) => [id, skipped]),
+  [["right", false], ["skipped", true], ["left", false], ["earlier", false]]);
+assert.deepEqual(deckSlideEditorRows(deck, "missing"), []);
+assert.deepEqual(deckSlideEditorRows({ ...deck, documentKind: "design" }, "page"), []);
+const targetNodes = {
+  ...deckNodes,
+  right: { ...deckNodes.right, parentId: "rowTwo" },
+  rowTwo: { ...deckNodes.rowTwo, parentId: "grid" },
+  grid: { ...deckNodes.grid, parentId: "page" },
+  ignored: { ...deckNodes.ignored, parentId: "ignoredRow" },
+  ignoredRow: { ...deckNodes.ignoredRow, parentId: "otherGrid" },
+  otherGrid: { ...deckNodes.otherGrid, parentId: "page" },
+};
+const targetDeck = { ...deck, getNode: id => targetNodes[id] };
+assert.equal(deckSlideTarget(targetDeck, "page", "right"), targetNodes.right);
+assert.equal(deckSlideTarget(targetDeck, "page", "ignored"), null);
+assert.equal(deckSlideTarget(targetDeck, "missing", "right"), null);
+assert.equal(deckSlideTarget({ ...targetDeck, documentKind: "design" }, "page", "right"), null,
+  "a non-DECK slide cannot be a skip edit target");
+console.log("PASS DECK editor order includes skipped slides and skip targets are limited to the active deck");
 const expected = [
   { id: "intro", name: "Intro", index: 0, slideNumber: 1, duration: 2, autoplay: false, loop: false },
   { id: "last", name: "Last", index: 1, slideNumber: 2, duration: 4, autoplay: true, loop: true },
