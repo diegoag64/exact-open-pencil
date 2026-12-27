@@ -366,3 +366,100 @@ try {
   controller.dispose();
   session.close();
 }
+
+{
+  const graph = new SceneGraph();
+  const [page] = graph.getPages();
+  const original = { type: "IMAGE", imageHash, imageScaleMode: "FILL", color, opacity: 1, visible: true };
+  const solid = { type: "SOLID", color, opacity: 1, visible: true };
+  graph.createNode("RECTANGLE", page.id, { width: 80, height: 60, fills: [solid, original] });
+  graph.images.set(imageHash, png);
+  const initial = await figFormat.writeDocument(graph);
+  const archive = await openArchive(initial.data);
+  const node = archive.graph.getChildren(archive.graph.getPages()[0].id)[0];
+  const session = bindDocument("media", archive.graph);
+  const view = session.attach("canvas");
+  const controller = new WorkspaceTransferController({ maxBytes: 256 });
+  const store = controller.getHandleStore("media");
+  const nodeId = node.id;
+  const doc = hooks => figTransferDocument({
+    graph: archive.graph, view, state: view.snapshot(), handleStore: store, ...hooks,
+  });
+  const replacement = Uint8Array.from(Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64",
+  ));
+  const mimeType = "image/png", crop = { x: 0.25, y: 0.125, width: 0.75, height: 0.5 };
+  const matrix = { m00: 0.75, m01: 0, m02: 0.25, m10: 0, m11: 0.5, m12: 0.125 };
+  const readFills = () => archive.graph.getNode(nodeId).fills;
+  const originalFills = structuredClone(readFills());
+  const fill = () => readFills()[1];
+  const edit = (kind, fields) => assert.equal(view.apply(view.request({ kind, ...fields })).reason, undefined);
+  const replace = (options = {}, hooks) =>
+    controller.replaceImageAsset({ doc: doc(hooks), nodeId, bytes: replacement, mimeType, ...options });
+  try {
+    edit("select", { ids: [nodeId] });
+    const before = view.snapshot();
+    const imagesBefore = [...archive.graph.images];
+    const oversized = replacement.slice();
+    new DataView(oversized.buffer).setUint32(16, 4097);
+    assert.throws(() => controller.applyImageCrop({ doc: doc(), nodeId, crop: { ...crop, width: 1 } }),
+      { code: "MALFORMED_PAYLOAD" });
+    for (const [options, code] of [[{ bytes: new Uint8Array() }, "MALFORMED_PAYLOAD"],
+      [{ bytes: new Uint8Array(257) }, "PAYLOAD_TOO_LARGE"], [{ bytes: oversized }, "UNSUPPORTED_FLAVOR"],
+      [{ mimeType: "image/svg+xml" }, "UNSUPPORTED_FLAVOR"], [{ mimeType: "image/gif" }, "UNSUPPORTED_FLAVOR"],
+      [{ signal: AbortSignal.abort() }, "CANCELLED"]]) {
+      await assert.rejects(replace(options), { code });
+    }
+    const refusal = Error("Cannot render media");
+    await assert.rejects(replace({}, { validateRaster: async () => { throw refusal; } }), refusal);
+    await assert.rejects(replace({}, { validatePage: () => { throw refusal; } }), refusal);
+    const abort = new AbortController();
+    await assert.rejects(replace({ signal: abort.signal }, {
+      decodeImage: async () => abort.abort(),
+    }), { code: "CANCELLED" });
+    assert.deepEqual(view.snapshot(), before);
+    assert.deepEqual(readFills(), originalFills);
+    assert.deepEqual([...archive.graph.images], imagesBefore);
+    assert.equal(store.stats().totalBytes, 0);
+
+    const cropOptions = { doc: doc(), nodeId, crop };
+    assert.ok(await controller.applyImageCrop(cropOptions));
+    assert.equal(view.snapshot().undo, "Crop image");
+    assert.equal(view.snapshot().revision, before.revision + 1);
+    assert.deepEqual(view.snapshot().selection, before.selection);
+    assert.deepEqual(fill(), { ...originalFills[1], imageScaleMode: "CROP", imageTransform: matrix });
+    edit("undo");
+    assert.deepEqual(readFills(), originalFills);
+    edit("redo");
+    assert.deepEqual(fill().imageTransform, matrix);
+
+    const cropped = structuredClone(fill());
+    const { handleId, undoGroupId } = await replace();
+    const nextHash = computeImageHash(replacement);
+    assert.ok(undoGroupId);
+    assert.equal(view.snapshot().undo, "Replace image");
+    assert.deepEqual(readFills(), [originalFills[0], { ...cropped, imageHash: nextHash }]);
+    assert.throws(() => store.read(handleId), { code: "HANDLE_RELEASED" });
+    assert.deepEqual(archive.graph.images.get(nextHash), replacement);
+    edit("undo");
+    assert.deepEqual(fill(), cropped);
+    edit("redo");
+    assert.deepEqual(fill(), { ...cropped, imageHash: nextHash });
+    const saved = await archive.save();
+    const reopened = await openArchive(saved.data);
+    const restored = reopened.graph.getChildren(reopened.graph.getPages()[0].id)[0].fills[1];
+    assert.equal(restored.imageHash, nextHash);
+    assert.equal(restored.imageScaleMode, "CROP");
+    assert.deepEqual(restored.imageTransform, matrix);
+    assert.deepEqual(reopened.graph.images.get(nextHash), replacement);
+    await replace({ resetCrop: true });
+    assert.equal(fill().imageScaleMode, "FILL");
+    assert.equal(fill().imageTransform, undefined);
+    edit("undo");
+    assert.deepEqual(fill(), { ...cropped, imageHash: nextHash });
+    console.log("PASS FIG media: crop and replacement each undo/redo once; crop, hash and bytes reopen; refusals are atomic");
+  } finally {
+    controller.dispose();
+    session.close();
+  }
+}

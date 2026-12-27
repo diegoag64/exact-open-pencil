@@ -270,7 +270,7 @@ def install_content_edit(engine):
         path.write_text(source)
 
 
-def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_content=False):
+def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_content=False, restore_bindings=True):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
     if fixed:
@@ -322,7 +322,8 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
         "--outfile=" + str(engine / output), "--log-level=error"
     ], cwd=work, check=True)
-    restore_fig_bindings(engine / output)
+    if restore_bindings:
+        restore_fig_bindings(engine / output)
     if entry == "mac-host.mjs":
         # Core uses no characters for a whole pack. Its default subset list
         # omits the scripts being requested. Supply script hints only for

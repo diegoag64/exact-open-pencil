@@ -1779,6 +1779,11 @@ async function transfer(message, state, native) {
       if (action === "copy") return {};
     } else if (action === "paste") {
       await controller.paste(options);
+    } else if (action === "cropImage") {
+      await controller.applyImageCrop({ ...options, nodeId: message.nodeId, crop: message.crop });
+    } else if (action === "replaceImage") {
+      await controller.replaceImageAsset({ ...options, nodeId: message.nodeId, bytes: message.bytes,
+        mimeType: message.mimeType, resetCrop: message.resetCrop === true });
     } else if (action === "drop") {
       const { deferredDocuments, inserted } = await controller.drop({
         ...options, dataTransfer: data, files: transferFiles, point,
