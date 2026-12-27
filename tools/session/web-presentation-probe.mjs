@@ -4,7 +4,7 @@ import { registerHooks } from "node:module";
 import { motionScrubLabels, presentationLabels } from "../../app/modules/workspace/web/locale.mjs";
 
 const negative = process.argv[2];
-assert([undefined, "--negative-control=clamp", "--negative-control=mutation"].includes(negative));
+assert([undefined, "--negative-control=clamp", "--negative-control=mutation", "--negative-control=build"].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
 const source = readFileSync(workspaceURL, "utf8");
 const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "transfer"]);
@@ -28,10 +28,13 @@ const hooks = registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    if (url !== workspaceURL.href || negative !== "--negative-control=clamp") return nextLoad(url, context);
-    const broken = source.replace("Math.min(Math.max(index, 0), slides.length - 1)",
-      "(index < 0 ? slides.length - 1 : Math.min(index, slides.length - 1))");
-    assert.notEqual(broken, source, "clamp negative control must change the workspace");
+    if (url !== workspaceURL.href || !["--negative-control=clamp", "--negative-control=build"].includes(negative))
+      return nextLoad(url, context);
+    const broken = negative === "--negative-control=clamp"
+      ? source.replace("Math.min(Math.max(index, 0), slides.length - 1)",
+        "(index < 0 ? slides.length - 1 : Math.min(index, slides.length - 1))")
+      : source.replace("pres.buildTime = Math.min", "pres.buildTime = 0 * Math.min");
+    assert.notEqual(broken, source, "negative control must change the workspace");
     return { format: "module", source: broken, shortCircuit: true };
   },
 });
@@ -64,8 +67,11 @@ function element() {
 }
 const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".restore-panels bdi", ".inspector",
   "#page", ".layers", "toggle", ".presentation-prev", ".presentation-next", ".presentation-slide",
-  ".presentation-play", "label span", "input"].map(key => [key, element()]));
+  ".presentation-play", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form"].map(key => [key, element()]));
 const find = key => els.get(key);
+find(".mode-tools").replaceChildren = noOp;
+find(".spec-source").close = noOp;
+find(".spec-source form").querySelector = element;
 find(".presentation-control").querySelector = () => find("toggle");
 find("#presentation-bar").querySelector = find;
 const slides = [
@@ -115,15 +121,17 @@ for (const language of Object.keys(presentationLabels)) {
 ws.language = "en";
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
-async function reply(index, time, { error, stale, motion = false } = {}) {
+async function reply(index, time, { error, stale, staleBuild, motion = false, buildClock } = {}) {
   assert.equal(requests.length, 1, "at most one fixed-clock request is in flight");
   const { worker: target, message } = requests.shift();
   const { onlineFonts, fontList, ...sample } = message;
   const identity = motion ? { frameId: slides[index].id } : { slideIndex: index };
   assert.deepEqual(sample, { op: motion ? "scrubMotion" : "samplePresentation", ...identity,
-    revision: 7, visit: 2, activePane: 0, time, viewport: { x: -15, y: -10, scale: 2, width: 640, height: 480 } });
+    revision: 7, visit: 2, activePane: 0, time, ...(buildClock && { buildClock }),
+    viewport: { x: -15, y: -10, scale: 2, width: 640, height: 480 } });
   const result = { ...identity, slideId: stale ? "wrong" : slides[index].id, slideNumber: index + 1, slideCount: slides.length,
-    time, revision: 7, visit: 2, data: new Uint8Array([1]) };
+    time, revision: 7, visit: 2, ...(buildClock && { buildClock: staleBuild ? { ...buildClock, time: -1 } : buildClock }),
+    data: new Uint8Array([1]) };
   target.onmessage({ data: error ? { error } : { result } });
   await settle();
 }
@@ -255,3 +263,64 @@ console.log("PASS late replies, revision/page/pane/tab dismissal, mutual exclusi
 if (negative === "--negative-control=mutation") initial.dirty = true;
 assert.deepEqual(initial, before, "the presenter must not mutate the document projection");
 console.log("PASS no mutation of document projection or edit messages");
+
+const buildSlides = [
+  { ...slides[0], buildDurations: [1, 2, 1] },
+  { ...slides[1], buildDurations: [0, 1] },
+  slides[2],
+];
+const builds = projection(buildSlides);
+const beforeBuilds = structuredClone(builds);
+const camera = { left: ws.panes[0].left, top: ws.panes[0].top, scale: ws.panes[0].scale };
+const built = (clicks, time) => ({ buildClock: { clicks, time } });
+ws.update(builds);
+toggle.onclick();
+await reply(0, 0, built(0, 0));
+assert.equal(play.disabled, true, "automatic builds play without a timeline");
+clock.advance(500);
+await reply(0, 0, built(0, 0.5));
+next.onclick();
+await reply(0, 0, built(1, 0));
+clock.advance(500);
+key("ArrowRight");
+await reply(0, 0, built(1, 0.5));
+await reply(0, 0, built(2, 0));
+assert.equal(ws.presentation.slideIndex, 0, "a rapid Next settles one step and starts the next");
+prev.onclick();
+await reply(0, 0, built(1, 2));
+next.onclick();
+await reply(0, 0, built(2, 0));
+next.onclick();
+await reply(1, 0, built(0, 0));
+next.onclick();
+await reply(1, 0, built(1, 0));
+clock.advance(500);
+await reply(1, 0.5, built(1, 0.5));
+range.valueAsNumber = 1.25;
+range.oninput();
+await reply(1, 1.25, built(1, 0.5));
+clock.advance(500);
+await reply(1, 1.25, built(1, 1));
+prev.onclick();
+await reply(1, 1.25, built(0, 0));
+key("PageUp");
+await reply(0, 0, built(2, 1));
+assert.equal(frames.size, 0, "Previous enters the previous slide with its build settled");
+toggle.onclick();
+assert.deepEqual(builds, beforeBuilds, "build playback must not change revision, history or document projection");
+assert.deepEqual({ left: ws.panes[0].left, top: ws.panes[0].top, scale: ws.panes[0].scale }, camera);
+toggle.onclick();
+await reply(0, 0, { ...built(0, 0), staleBuild: true });
+assert.equal(ws.presentation, null);
+assert.equal(frames.size, 0);
+assert.deepEqual(notices.pop(), { message: "Stale presentation sample", error: true });
+assert.equal(requests.length, 0);
+ws.update(projection([{ ...slides[0], buildDurations: [1] }]));
+toggle.onclick();
+await reply(0, 0, built(0, 0));
+assert.equal(next.attrs["aria-disabled"], "false", "Next can settle a running build on the last slide");
+next.onclick();
+await reply(0, 0, built(0, 1));
+assert.equal(next.attrs["aria-disabled"], "true", "Next is disabled after the last build has settled");
+toggle.onclick();
+console.log("PASS automatic and click builds, interrupted Next, Previous, independent clocks and unchanged editing state");

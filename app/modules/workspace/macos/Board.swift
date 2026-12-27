@@ -1021,6 +1021,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let vectorMenus = (0..<4).map { _ in InspectorOptionMenu(frame: .zero, pullsDown: false) }
   private let vectorSwap = NSButton()
   private let vectorRadius = InspectorField()
+  private let svgExportButton = NSButton(title: "Export SVG", target: nil, action: nil)
+  private var svgEffectWarning = "Unsupported effects"
   private let vectorCaps = ["MIXED", "NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
                             "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]
   private var vectorCapTitles = ["Mixed", "None", "Round", "Square", "Open arrow", "Equilateral arrow",
@@ -1049,6 +1051,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for menu in vectorMenus { menu.removeAllItems() }
     inspectVector()
     needsLayout = true
+  }
+
+  func configureSVGExport(label: String, warning: String) {
+    svgExportButton.title = label + " SVG"
+    svgEffectWarning = warning
   }
 
   private func inspectVector() {
@@ -1859,7 +1866,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var changedLength: NSTextField? {
     didSet { if changedLength == nil { workingSize = nil; workingUnit = nil; clearDecorationPreview() } }
   }
-  private var decorationPicture: (id: String, picture: (NSImage, CGPoint)?, box: LabelDraft.Box, selection: LabelSelection?)?
+  private var decorationPicture: (id: String, rasterId: String, picture: (NSImage, CGPoint)?, box: LabelDraft.Box, selection: LabelSelection?)?
   private func previewBox(_ id: String) -> LabelDraft.Box? {
     if decorationPicture?.id == id { return decorationPicture?.box }
     return markedPreview?.id == id ? markedPreview?.box : nil
@@ -1917,7 +1924,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             LabelSelection(caseStyle: $0.caseStyle, textLink: $0.textLink, caret: draft.caret,
               offset: $0.offset, anchor: $0.anchor, text: $0.text, axes: draft.box.axes ?? $0.axes, rects: draft.rects)
           }
-          self.decorationPicture = (id, picture, draft.box, selection)
+          self.decorationPicture = (id, draft.rasterId ?? id, picture, draft.box, selection)
           self.needsDisplay = true
         } catch {
           if generation == self.decorationGeneration, self.nextDecorationPreview == nil, !self.closed { self.showNotice(error.localizedDescription) }
@@ -2877,6 +2884,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     vectorRadius.delegate = self
     vectorRadius.baseWritingDirection = .leftToRight
     inspectorContent.addSubview(vectorRadius)
+    svgExportButton.setAccessibilityIdentifier("export-svg")
+    svgExportButton.target = self
+    svgExportButton.action = #selector(exportSVG(_:))
+    svgExportButton.isHidden = true
+    inspectorContent.addSubview(svgExportButton)
     let symbols = ["text.alignleft", "text.aligncenter", "text.alignright", "text.justify",
                    "arrow.up.to.line", "arrow.up.and.down", "arrow.down.to.line"]
     for (i, button) in alignButtons.enumerated() {
@@ -3166,7 +3178,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     channelMenu.nextKeyView = sampleButton
     sampleButton.nextKeyView = channels[0]
     for (i, field) in channels.enumerated() {
-      field.nextKeyView = i < 3 ? channels[i + 1] : nil
+      field.nextKeyView = i < 3 ? channels[i + 1] : svgExportButton
     }
     setAccessibilityLabel("Drawing")
   }
@@ -3695,7 +3707,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         vectorBottom = vectorRadius.frame.maxY + 4
       }
       let noticeTop: CGFloat = showColor ? colorTop + (channelTarget == nil ? 50 : 118) : (showCase ? 268 : (showLink ? 156 : 98))
-      notice.frame = CGRect(x: left, y: max(noticeTop + shift, vectorBottom), width: 172, height: 160)
+      var inspectorBottom = max(noticeTop + shift, vectorBottom)
+      if !svgExportButton.isHidden {
+        svgExportButton.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
+        inspectorBottom = svgExportButton.frame.maxY + 4
+      }
+      notice.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 160)
       let bottom = notice.stringValue.isEmpty ? notice.frame.minY : notice.frame.maxY
       inspectorContent.setFrameSize(NSSize(width: 180, height: max(bottom, inspectorScroll.contentSize.height)))
       let clip = inspectorScroll.contentView
@@ -4309,6 +4326,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     inspectTypography()
     inspectVector()
+    svgExportButton.isHidden = svgExportContext == nil
+    svgExportButton.isEnabled = !busy
     linkField.isEnabled = rangeLink != nil || (!busy && state?.textTarget != nil && inspectedLink?.type != "NODE")
     unlink.isEnabled = !busy && inspectedLink != nil
     if linkField.currentEditor() == nil {
@@ -5005,6 +5024,71 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         let current = id == owner ? board.state : board.tabs[id]?.state
         guard current?.revision == snapshot.revision else { return }
         board.save(to: url, closeAfter: closeAfter, target: id)
+      }
+    }
+  }
+
+  private struct SVGExportContext: Equatable {
+    let tab, layer, name: String
+    let revision, visit: Int
+  }
+
+  private var svgExportContext: SVGExportContext? {
+    guard let state, !state.tour, state.selection.count == 1, let layer = state.selected else { return nil }
+    return .init(tab: active, layer: layer.id, name: layer.name, revision: state.revision, visit: state.visit)
+  }
+
+  @objc private func exportSVG(_ sender: NSButton) {
+    guard let context = svgExportContext else { return }
+    let stem = context.name.isEmpty ? (filename as NSString).deletingPathExtension : context.name
+    let name = stem.replacingOccurrences(of: "/", with: "-") + ".svg"
+    presentFilePanel { board, window in
+      guard board.svgExportContext == context else { return }
+      board.chooseSVGExportURL(window, name: name) { [weak board] url in
+        guard let board, let url, board.svgExportContext == context else { return }
+        board.exportSVG(to: url)
+      }
+    }
+  }
+
+  private func chooseSVGExportURL(_ window: NSWindow, name: String, completion: @escaping (URL?) -> Void) {
+    let panel = NSSavePanel()
+    panel.allowedContentTypes = [.svg]
+    panel.allowsOtherFileTypes = false
+    panel.nameFieldStringValue = name
+    panel.prompt = svgExportButton.title
+    panel.message = savePanel.message
+    panel.beginSheetModal(for: window) { result in
+      completion(result == .OK ? panel.url : nil)
+    }
+  }
+
+  private struct SVGExportFile: Decodable {
+    struct Warning: Decodable {
+      let fileName: String
+      let layers: [String]
+    }
+    let data: Data
+    let warningSummary: [Warning]
+  }
+
+  func exportSVG(to url: URL) {
+    guard url.isFileURL, url.pathExtension.lowercased() == "svg",
+          let context = svgExportContext, let engine else { return }
+    run { [self] in
+      guard svgExportContext == context, self.engine === engine else { return }
+      let file: SVGExportFile = try await engine.request(["op": "export", "format": "SVG",
+        "revision": context.revision, "visit": context.visit,
+        "target": ["scope": "selection", "nodeIds": [context.layer]]])
+      guard !closed, svgExportContext == context, self.engine === engine else { return }
+      guard !file.data.isEmpty else { throw Failure("SVG export returned no artwork") }
+      try await ScopedFileRecords.shared.replace(ScopedFile(url, access: .create), expected: nil, bytes: file.data)
+      guard !closed, svgExportContext == context, let state else { return }
+      if file.warningSummary.isEmpty { showRevision(state) }
+      else {
+        showNotice(file.warningSummary.map {
+          "\($0.fileName) — \(svgEffectWarning): \($0.layers.joined(separator: ", "))"
+        }.joined(separator: "\n"))
       }
     }
   }
@@ -5716,8 +5800,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var markedPreview: LabelPreview?
   private var markedPicture: (NSImage, CGPoint)?
   private func picture(_ id: String) -> (NSImage, CGPoint)? {
-    if let decorationPicture, decorationPicture.id == id { return decorationPicture.picture }
-    return markedPreview?.id == id ? markedPicture : pictures[id]
+    if let decorationPicture, decorationPicture.rasterId == id { return decorationPicture.picture }
+    return markedPreview?.rasterId == id ? markedPicture : pictures[id]
   }
   private func discardPreview() {
     markedInput = nil
@@ -6827,7 +6911,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func placeLabelCaret(_ event: NSEvent, preview: LabelPreview?) -> Bool {
     guard canReplaceText, !hand, zoomKey == nil, panDrag == nil, resizing == nil,
           !sendingWheel || resumeWheelLabel != nil || afterEdit == nil,
-          let state, let id = destinationLabel ?? state.labelTarget, let row = state.rows.first(where: { $0.id == id }),
+          let state, let id = destinationLabel ?? state.labelTarget, let row = state.rows.layer(id),
           let engine else { return false }
     let index = state.activePane ?? 0
     let surfaces = panes.isEmpty ? [singlePane] : panes
@@ -6845,7 +6929,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let axes = preview?.id == id ? preview?.selection.axes : nil
     if !localBox.contains(world.applying(row.transform(at: row.box.origin, using: axes).inverted())) {
       guard let target = state.layerHit(in: index, at: world, scale: pane.scale),
-            target.id != id, target.editableText == true, target.nested != true,
+            target.id != id, target.editableText == true,
             event.modifierFlags.contains(.shift) || checklistHit(world, target: target, rows: state.rows) == nil else { return false }
       clearHover()
       destinationLabel = target.id
@@ -7137,7 +7221,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     let selected = state.paneSelections?[index] ?? state.selection
     let rows = state.panePages?[index].rows ?? state.rows
-    if doubleClick, let hit, hit.nested != true, state.labelTarget == hit.id,
+    if doubleClick, let hit, (hit.nested != true || hit.editableText == true), state.labelTarget == hit.id,
        index == (state.activePane ?? 0), window?.makeFirstResponder(self) == true {
       openLabel(hit.id, in: index)
       return
@@ -7247,8 +7331,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     } else {
       apply(["kind": "select", "ids": pressIDs])
       if busy, let hit, hit.nested == true {
-        hoverLocation = event.locationInWindow
-        nestedPress = (index, hit.id)
+        if hit.editableText == true, event.clickCount == 1,
+           event.modifierFlags.isDisjoint(with: [.shift, .command, .option, .control]) {
+          labelPress = (index, hit.id)
+        } else {
+          hoverLocation = event.locationInWindow
+          nestedPress = (index, hit.id)
+        }
       }
     }
   }

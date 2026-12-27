@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { defaultLayerAnimation } from "@open-pencil/scene-graph/slides";
 
 const folder = process.env.MOTION_CAPTURE;
 const fig = name => Bun.file(folder + "/" + name + ".fig");
@@ -11,11 +12,13 @@ if (process.argv.includes("compare")) {
     const { graph } = await figFormat.readDocument({ name: name + ".fig", data: await fig(name).arrayBuffer() });
     const [page] = graph.getPages();
     return graph.flattenTree(page.id).map(({ node: { id, parentId, name, x, y, width, height,
-      opacity, text, textAutoResize, keyframeTracks, timeline } }) =>
-      ({ id, parentId, name, x, y, width, height, opacity, text, textAutoResize, keyframeTracks, timeline }));
+      opacity, text, textAutoResize, keyframeTracks, motionPresets, timeline, animation } }) =>
+      ({ id, parentId, name, x, y, width, height, opacity, text, textAutoResize, keyframeTracks, motionPresets, timeline, animation }));
   }
   assert.deepEqual(await savedLayers("after"), await savedLayers("before"));
   assert.deepEqual(await savedLayers("presentation-after"), await savedLayers("presentation-before"));
+  assert.deepEqual(await savedLayers("builds-after"), await savedLayers("builds-before"));
+  assert.deepEqual(await savedLayers("variants-after"), await savedLayers("variants-before"));
   console.log("PASS saved FIG layer geometry, text, opacity and motion are unchanged");
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
@@ -56,4 +59,22 @@ if (process.argv.includes("compare")) {
     name: "Distant slide", x: 6000, width: 160, height: 80, fills: [solid(0, 1, 0)],
   });
   await Bun.write(fig("presentation"), (await figFormat.writeDocument(graph)).data);
+  const builds = new SceneGraph();
+  const [buildPage] = builds.getPages();
+  const slide = builds.createNode("SLIDE", buildPage.id, { width: 260, height: 110, fills: [solid(1, 1, 1)] });
+  for (const [order, x, color, trigger] of [
+    [0, 20, solid(1, 0, 0), "AFTER_PREVIOUS"],
+    [1, 80, solid(0, 0, 1), "ON_CLICK"],
+    [2, 140, solid(0, 0, 0), "ON_CLICK"],
+  ]) builds.createNode("RECTANGLE", slide.id, {
+    x, y: 25, width: 42, height: 60, fills: [color],
+    animation: { ...defaultLayerAnimation(order), trigger, style: "FADE", duration: 1, easing: { easing: "LINEAR" } },
+  });
+  builds.createNode("FRAME", buildPage.id, { x: 6000, width: 160, height: 80, fills: [solid(0, 1, 0)] });
+  await Bun.write(fig("builds"), (await figFormat.writeDocument(builds)).data);
+  const { addMotionVariants } = await import(process.env.MOTION_VARIANTS_FIXTURE);
+  const variants = new SceneGraph();
+  const { frame: variantsFrame } = addMotionVariants(variants);
+  variants.updateNode(variantsFrame.id, { timeline: { ...variantsFrame.timeline, autoplay: false } });
+  await Bun.write(fig("variants"), (await figFormat.writeDocument(variants)).data);
 }

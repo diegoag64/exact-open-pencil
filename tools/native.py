@@ -137,7 +137,11 @@ window.exchange = async message => {
             focused = "BoardSpecWitness.swift" if board_specs else "VectorWitness.swift"
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native" / focused).read_text())
-        board.write_text(board.read_text().replace(call, "testSaveURL {")
+        board_source = board.read_text()
+        if not (scoped_files or automation or board_specs):
+            witness_source += "\n" + (ROOT / "tools/native/SVGPlacementWitness.swift").read_text()
+            board_source = board_source.replace("chooseSVGExportURL(window, name: name) {", "testSVGExportURL(name: name) {")
+        board.write_text(board_source.replace(call, "testSaveURL {")
                          .replace("let grant = ScopedFile(url, access: .create)",
                                   "try await holdDialogSave()\n      let grant = ScopedFile(url, access: .create)")
                          .replace("active = UUID().uuidString",
@@ -790,13 +794,18 @@ def verify_drop(product, folder):
     assert "drops true" in result, result
 
 
-def verify_transfer(product, folder, bun):
+def verify_transfer(product, folder, bun, visual_out=None):
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     shutil.copy(SOURCE / FIXTURE, folder / "opened.fig")
     (folder / "opened.pen").write_text("{}")
     (folder / "welcome.done").touch()
-    result = launch(product, folder, "canvas-transfer", "wait:17000", "light")
+    result = launch(product, folder, "canvas-transfer", "wait:22000", "light")
     assert "native canvas transfer passed" in result, result
+    svg_capture = folder / "svg-placement.png"
+    assert "Passed background SVG paste, file drop, history and vector editing" in result and svg_capture.exists(), result
+    if visual_out is not None:
+        shutil.copy(svg_capture, visual_out / svg_capture.name)
+    print("Passed background SVG paste, file drop, history and vector editing", flush=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { materializeFigFragment } from "@open-pencil/fig";
@@ -3043,6 +3052,17 @@ def verify_vectors(product, folder, bun, visual_out=None):
     assert screenshot.exists(), "Missing mixed vector inspector capture"
     if visual_out is not None:
         shutil.copy(screenshot, visual_out / screenshot.name)
+    svg_folder = folder / "svg-placement"
+    svg_folder.mkdir()
+    (svg_folder / "welcome.done").touch()
+    result = launch(product, svg_folder, "svg-placement", "wait:12000", "light")
+    screenshot = svg_folder / "svg-placement.png"
+    assert "Passed background SVG paste, file drop, history and vector editing" in result and screenshot.exists(), result
+    export_capture = svg_folder / "svg-export.png"
+    assert "Passed background macOS SVG export and cancellation" in result and export_capture.exists(), result
+    if visual_out is not None:
+        shutil.copy(screenshot, visual_out / screenshot.name)
+        shutil.copy(export_capture, visual_out / export_capture.name)
     print("Passed background macOS vector authoring and commands", flush=True)
 
 

@@ -2,7 +2,9 @@ import { figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { createSlidePlayer } from "@open-pencil/core/present";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { defaultLayerAnimation, defaultSlideSettings } from "@open-pencil/scene-graph/slides";
 import { bindDocument } from "../../engine/session.mjs";
+import { addMotionVariants, checkEasings, checkPresets, checkTrims, clocks, motionLayerReader } from "./motion-variants-fixture.mjs";
 
 const linear = (from, to) => ({
   operation: "SET",
@@ -41,10 +43,33 @@ function presentationDocument(ids) {
   graph.createNode("FRAME", frame.id, { name: "Nested" });
   graph.createNode("RECTANGLE", page.id, { name: "Not a slide" });
   graph.createNode("FRAME", page.id, { name: "Hidden", visible: false });
+  graph.createNode("SLIDE", page.id, {
+    name: "Skipped slide", slide: { ...defaultSlideSettings(), skipped: true },
+  });
   const last = graph.createNode("FRAME", page.id, {
     name: "Last", timeline: { duration: 2, autoplay: false, loop: true, muted: false },
   });
   return { graph, page, frame, last };
+}
+
+export function slideBuildDocument(ids) {
+  const graph = new SceneGraph(ids?.());
+  const [page] = graph.getPages();
+  const slide = graph.createNode("SLIDE", page.id, { width: 260, height: 110, fills: [
+    { type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true },
+  ] });
+  const rect = (name, x, color, order, trigger, style, phase = "IN") =>
+    graph.createNode("RECTANGLE", slide.id, {
+      name, x, y: 25, width: 42, height: 60,
+      fills: [{ type: "SOLID", color: { ...color, a: 1 }, opacity: 1, visible: true }],
+      animation: { ...defaultLayerAnimation(order), trigger, style, phase, duration: 1,
+        easing: { easing: "LINEAR" } },
+    });
+  const chained = rect("Chained", 140, { r: 0, g: 0, b: 1 }, 2, "AFTER_PREVIOUS", "FADE");
+  const auto = rect("Automatic", 20, { r: 1, g: 0, b: 0 }, 0, "AFTER_PREVIOUS", "FADE");
+  const click = rect("Click", 80, { r: 0, g: 0.5, b: 0 }, 1, "ON_CLICK", "SLIDE_FROM_TOP");
+  const exit = rect("Exit", 200, { r: 0, g: 0, b: 0 }, 3, "ON_CLICK", "FADE", "OUT");
+  return { graph, page, slide, ids: [auto.id, click.id, chained.id, exit.id] };
 }
 
 export function motionCases(test, equal, ids, send) {
@@ -114,6 +139,30 @@ export function motionCases(test, equal, ids, send) {
     equal(view.sampleMotion(frame.id, 0.5).reason, "unmeasured-text");
   });
 
+  for (const [name, check] of [
+    ["easing variants", checkEasings], ["ordered presets", checkPresets], ["stroke trim", checkTrims],
+  ]) {
+    test("held motion " + name + " match the player without editing", () => {
+      const graph = new SceneGraph(ids());
+      const { frame } = addMotionVariants(graph);
+      const view = bindDocument("motion variants", graph).attach("reader", "read");
+      const snapshot = view.snapshot();
+      const stored = JSON.stringify([...graph.getAllNodes()]);
+      const player = createSlidePlayer(graph, [frame.id]);
+      player.start(10);
+      const samples = new Map();
+      for (const time of [0, 0.25, 0.5, 0.75, 1]) {
+        const sample = view.sampleMotion(frame.id, time);
+        equal(sample.time, time);
+        equal(sample.layers, [...player.sceneAt(10 + time).motion].map(([id, layer]) => ({ id, ...layer })));
+        samples.set(time, sample);
+      }
+      check(motionLayerReader(graph, frame.id, time => samples.get(time)), equal);
+      equal(view.snapshot(), snapshot);
+      equal(JSON.stringify([...graph.getAllNodes()]), stored);
+    });
+  }
+
   test("presentation lists visible, unskipped top-level slides in page order", () => {
     const { graph, frame, last } = presentationDocument(ids);
     const view = bindDocument("presentation", graph).attach("reader", "read");
@@ -159,6 +208,47 @@ export function motionCases(test, equal, ids, send) {
     equal(view.presentationSlides().reason, "detached");
     equal(view.samplePresentation(0, 0).reason, "detached");
   });
+
+  test("held presentation builds match Core without affecting timeline-only samples or edits", () => {
+    const { graph, slide, ids: layers } = slideBuildDocument(ids);
+    graph.updateNode(slide.id, { timeline: { duration: 1, autoplay: true, loop: false, muted: false } });
+    graph.updateNode(layers[0], { keyframeTracks: { opacity: linear(0, 1) } });
+    const view = bindDocument("slide build", graph).attach("reader", "read");
+    const before = view.snapshot();
+    const stored = JSON.stringify([...graph.getAllNodes()]);
+    const timelineOnly = view.samplePresentation(0, 0.25);
+    equal(timelineOnly.layers[0].fields.opacity, 0.25);
+    for (const [clicks, time, opacity] of [
+      [0, 0, [0, 0, 0, 1]], [0, 0.5, [0.5, 0, 0, 1]], [0, 1, [1, 0, 0, 1]],
+      [1, 0, [1, 0, 0, 1]], [1, 0.5, [1, 0.5, 0, 1]], [1, 1, [1, 1, 0, 1]],
+      [1, 1.5, [1, 1, 0.5, 1]], [1, 2, [1, 1, 1, 1]], [2, 0.5, [1, 1, 1, 0.5]],
+      [2, 1, [1, 1, 1, 0]], [0, -1, [0, 0, 0, 1]],
+    ]) {
+      const player = createSlidePlayer(graph, [slide.id]);
+      player.start(10);
+      for (let i = 0; i < clicks; i++) player.next(15 + i);
+      const clock = Math.max(0, time);
+      const expected = player.sceneAt((clicks ? 14 + clicks : 10) + clock);
+      const { build, ...sample } = view.samplePresentation(0, 0.25, { clicks, time });
+      equal(sample, timelineOnly);
+      equal([build.clicks, build.time, build.clickCount], [clicks, clock, 2]);
+      const actual = new Map(build.layers.map(({ id, ...frame }) => [id, frame]));
+      equal(layers.map(id => actual.get(id)), layers.map(id => expected.layers.get(id)));
+      equal(layers.map(id => actual.get(id).opacity), opacity);
+    }
+    for (const build of [null, {}, { clicks: 0.5, time: 0 }, { clicks: 3, time: 0 }, { clicks: 0, time: Infinity }])
+      equal(view.samplePresentation(0, 0, build).reason, "invalid");
+    equal(view.samplePresentation(0, 0.25), timelineOnly);
+    equal(view.snapshot(), before);
+    equal(JSON.stringify([...graph.getAllNodes()]), stored);
+
+    const automatic = graph.getNode(layers[0]);
+    graph.updateNode(automatic.id, { animation: { ...automatic.animation, trigger: "ON_CLICK" } });
+    const waiting = view.samplePresentation(0, 0, { clicks: 0, time: 10 }).build;
+    equal(waiting.clickCount, 3);
+    equal(waiting.layers.map(layer => layer.opacity), [0, 0, 0, 1]);
+    equal(view.samplePresentation(0, 0, { clicks: 1, time: 0.5 }).build.layers[0].opacity, 0.5);
+  });
 }
 
 export async function motionArchiveCase(equal, ids) {
@@ -175,6 +265,41 @@ export async function motionArchiveCase(equal, ids) {
     equal(drawn(sample.layers, named("Grows").id, named("Pushed").id), expected);
     equal(sample.duration, 1);
     equal(view.snapshot().dirty, false);
+  } finally {
+    archive.close();
+  }
+}
+
+export async function motionVariantsArchiveCase(equal, ids) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const graph = new SceneGraph(ids());
+  const { frame } = addMotionVariants(graph);
+  const archive = await openArchive((await figFormat.writeDocument(graph)).data);
+  try {
+    const archived = [...archive.graph.getAllNodes()].find(node => node.name === frame.name);
+    const view = bindDocument("motion variants FIG", archive.graph).attach("reader", "read");
+    const named = motionLayerReader(archive.graph, archived.id, time => view.sampleMotion(archived.id, time));
+    const snapshot = view.snapshot();
+    const stored = JSON.stringify([...archive.graph.getAllNodes()]);
+    const saved = new Map(archive.graph.flattenTree(archived.id).map(({ node }) => [node.name, node]));
+    for (const { node } of graph.flattenTree(frame.id)) {
+      const reopened = saved.get(node.name);
+      equal(reopened.motionPresets.map(preset => preset.kind), node.motionPresets.map(preset => preset.kind));
+      node.motionPresets.forEach((preset, i) => {
+        const actual = reopened.motionPresets[i];
+        equal(actual.offset, preset.offset);
+        for (const [key, value] of Object.entries(preset.settings))
+          equal(key === "easing" ? actual.settings.easing.easing : actual.settings[key],
+            key === "easing" ? value.easing : value);
+      });
+    }
+    checkEasings(named, equal);
+    checkPresets(named, equal);
+    checkTrims(named, equal);
+    for (const time of clocks) equal(view.sampleMotion(archived.id, time).time, time);
+    equal(view.snapshot(), snapshot);
+    equal(view.snapshot().dirty, false);
+    equal(JSON.stringify([...archive.graph.getAllNodes()]), stored);
   } finally {
     archive.close();
   }
