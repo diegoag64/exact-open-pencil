@@ -1290,6 +1290,42 @@ await runCase("precise_svg_exchange_handles_rotated_booleans_strokes_and_clips",
   const holedPixels = await renderNodeRgba(holedGraph, holedFrame.id);
   assertEdgeDrift(holedPixels, await renderNodeRgba(reread.graph, reread.imported.id), 0, 0, "OPEN_HOLE_SVG_PIXELS");
 
+  const twins = makeEditor();
+  const twinGraph = twins.editor.graph;
+  const twinFrame = twinGraph.createNode("FRAME", twins.pageId, { width: 200, height: 100, fills: [] });
+  // Two layers of each kind whose path data differs only past the hundredths.
+  for (const [index, x] of [30.001, 30.004].entries()) {
+    const vertices = [{ x: 0, y: 0 }, { x, y: 0 }, { x: 0, y: 30 }];
+    twinGraph.createNode("VECTOR", twinFrame.id, {
+      x: index * 40, width: 31, height: 30, fills,
+      vectorNetwork: {
+        vertices,
+        segments: [straight(0, 1), straight(1, 2), straight(2, 0)],
+        regions: [{ windingRule: "NONZERO", loops: [[0, 1, 2]] }],
+      },
+    });
+    // Move to (0, 0), line to (x + 10, 0), line to (0, 30), close.
+    const blob = new DataView(new ArrayBuffer(28));
+    [[0, 1, 0, 0], [9, 2, x + 10, 0], [18, 2, 0, 30]].forEach(([at, command, px, py]) => {
+      blob.setUint8(at, command);
+      blob.setFloat32(at + 1, px, true);
+      blob.setFloat32(at + 5, py, true);
+    });
+    blob.setUint8(27, 0);
+    twinGraph.createNode("VECTOR", twinFrame.id, {
+      x: 80 + index * 50, width: 41, height: 30, fills,
+      fillGeometry: [{ windingRule: "NONZERO", commandsBlob: new Uint8Array(blob.buffer) }],
+    });
+  }
+  const twinSVG = await exportVectorSVG(twinGraph, twinFrame.id, renderer);
+  const outlines = [...twinSVG.matchAll(/\sd="([^"]*)"/g)].map((match) => match[1]);
+  assert.deepEqual(
+    outlines.map((d) => Number(d.match(/L([\d.]+)/)[1]).toFixed(3)),
+    ["30.001", "40.001", "30.004", "40.004"],
+    "outlines alike to the hundredth keep their own coordinates",
+  );
+  assert(outlines.every((d) => d.match(/M/g).length === 1), "export adds nothing to an outline");
+
   const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60" viewBox="0 0 40 30">'
     + '<defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>'
     + '<clipPath id="c"><rect x="2" y="2" width="30" height="24"/></clipPath></defs>'

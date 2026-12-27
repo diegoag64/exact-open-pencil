@@ -2,7 +2,7 @@
 // Wraps @open-pencil/core editor vector/pen/pencil/line-end actions and ports
 // the stroke endpoint inspection, editing and swapping rules out of Vue.
 import { canMakeBooleanSourceNode, flattenNodesToVectorProps } from "@open-pencil/core/canvas";
-import { svgFormat } from "@open-pencil/core/io";
+import { extractExportGraph, svgFormat } from "@open-pencil/core/io";
 import {
   createSVGNodesFromImport,
   geometryBlobToSVGPath,
@@ -73,16 +73,60 @@ function exactBooleanOutlines(renderer, graph, node) {
   return regionSVGPaths({ ...network, regions: [{ windingRule, loops }] }, null).map((d) => ({ d, windingRule }));
 }
 
-// Keyed by the hundredth-rounded data Core's exporter writes for the same outline.
-function exactVectorPaths(graph, nodeId) {
+// Wide enough to number every vector outline in an export.
+const OUTLINE_TAG_BITS = 20;
+
+// Numbers an outline with points in its node's corner, so no two share Core's rounded data.
+function tagPoints(number) {
+  return [...number.toString(2).padStart(OUTLINE_TAG_BITS, "0")].map((bit) => ({ x: bit / 100, y: 0 }));
+}
+
+function tagBlob(blob, number) {
+  const points = tagPoints(number);
+  const tagged = new Uint8Array(blob.length + points.length * 9);
+  tagged.set(blob);
+  const view = new DataView(tagged.buffer);
+  points.forEach((point, index) => {
+    const at = blob.length + index * 9;
+    view.setUint8(at, 1);
+    view.setFloat32(at + 1, point.x, true);
+    view.setFloat32(at + 5, point.y, true);
+  });
+  return tagged;
+}
+
+function tagNetwork(network, first) {
+  const { vertices, segments } = network;
+  const flat = { x: 0, y: 0 };
+  return {
+    ...network,
+    vertices: [...vertices, { x: 0, y: 0 }, { x: 0.01, y: 0 }],
+    segments: [
+      ...segments,
+      ...[0, 1].map((bit) => ({ start: vertices.length + bit, end: vertices.length + bit, tangentStart: flat, tangentEnd: flat })),
+    ],
+    regions: network.regions.map((region, index) => ({
+      ...region,
+      loops: [...region.loops, ...tagPoints(first + index).map((point) => [segments.length + (point.x ? 1 : 0)])],
+    })),
+  };
+}
+
+// Tags the vectors of an export copy, returning the full-precision data for each tagged outline.
+function tagVectorPaths(graph, nodeId) {
   const paths = new Map();
+  let count = 0;
   for (const node of [graph.getNode(nodeId), ...graph.flattenTree(nodeId).map((entry) => entry.node)]) {
     if (node.type !== "VECTOR") continue;
-    for (const { commandsBlob } of node.fillGeometry) {
-      paths.set(geometryBlobToSVGPath(commandsBlob), geometryBlobToSVGPath(commandsBlob, null));
-    }
-    if (!node.vectorNetwork) continue;
+    node.fillGeometry = node.fillGeometry.map((geometry) => {
+      const commandsBlob = tagBlob(geometry.commandsBlob, ++count);
+      paths.set(geometryBlobToSVGPath(commandsBlob), geometryBlobToSVGPath(geometry.commandsBlob, null));
+      return { ...geometry, commandsBlob };
+    });
+    if (!node.vectorNetwork?.regions.length) continue;
     const exact = regionSVGPaths(node.vectorNetwork, null);
+    node.vectorNetwork = tagNetwork(node.vectorNetwork, count + 1);
+    count += exact.length;
     regionSVGPaths(node.vectorNetwork).forEach((d, index) => paths.set(d, exact[index]));
   }
   return paths;
@@ -90,12 +134,14 @@ function exactVectorPaths(graph, nodeId) {
 
 // SVG of a node whose Boolean outlines and vector fills keep full path precision.
 export async function exportVectorSVG(graph, nodeId, renderer, options = {}) {
-  const { data } = await svgFormat.exportContent(
-    { graph, target: { scope: "node", nodeId } },
-    { ...options, booleanOutlines: (node) => exactBooleanOutlines(renderer, graph, node) },
+  const copy = extractExportGraph(graph, { scope: "node", nodeId }).graph;
+  const paths = tagVectorPaths(copy, nodeId);
+  let { data } = await svgFormat.exportContent(
+    { graph: copy, target: { scope: "node", nodeId } },
+    { ...options, booleanOutlines: (node) => exactBooleanOutlines(renderer, graph, graph.getNode(node.id)) },
   );
-  const paths = exactVectorPaths(graph, nodeId);
-  return data.replace(/(\sd=")([^"]*)"/g, (_, attribute, d) => `${attribute}${paths.get(d) ?? d}"`);
+  for (const [tagged, exact] of paths) data = data.replaceAll(tagged, exact);
+  return data;
 }
 
 // Core applies the root's transform after scaling to `fit`, so its translation has to scale too.
