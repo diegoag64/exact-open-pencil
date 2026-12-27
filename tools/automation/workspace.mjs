@@ -201,7 +201,8 @@ try {
   await checkRevision(2);
   await canvas.press("Enter");
   await input.press("End");
-  await input.press("Shift+y");
+  await expect(input).toHaveValue(draft);
+  await page.keyboard.insertText("y");
   await expect(input).toHaveValue(draft + "y");
 
   assert.equal(success(await create("B", background.credential)).revision, 1);
