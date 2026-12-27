@@ -1,5 +1,30 @@
 export const style = `
 * { box-sizing:border-box }
+.shell {position:relative}
+.room-controls {
+  position:absolute; inset-block-start:8px; inset-inline-end:8px; z-index:2;
+  display:flex; gap:4px; padding:4px; font-size:13px; background:var(--panel);
+  border:1px solid var(--border); border-radius:8px
+}
+.shell:not(.compact,.home,.tour,.collapsed) .room-controls {grid-area:1/2}
+.compact:not(.home,.tour,.drawer-full,.short) .room-controls {inset-block-start:54px}
+.room-share:not(:disabled) {background:var(--primary); color:var(--panel)}
+.room-panel {
+  position:fixed; inset:var(--room-panel-top,48px) clamp(8px,var(--room-panel-right,8px),max(8px,100vw - 20rem - 8px)) auto auto;
+  margin:0;
+  width:min(20rem,calc(100vw - 16px)); max-height:calc(100dvh - 64px); overflow:auto;
+  padding:12px; font-size:13px; color:var(--surface); background:var(--panel);
+  border:1px solid var(--border); border-radius:10px; box-shadow:0 8px 28px #0003
+}
+.room-panel h2 {font-size:1rem; margin:0 0 8px}
+.room-panel p {margin:6px 0}
+.room-panel p:empty {display:none}
+.room-panel label {display:block; margin:8px 0}
+.room-panel input {display:block; width:100%; margin-block-start:3px}
+.room-panel .room-error {color:var(--error)}
+.room-peers {list-style:none; padding:0; margin:6px 0}
+.room-peers li {display:flex; justify-content:space-between; align-items:center; gap:8px; margin:4px 0}
+.room-peers bdi {overflow-wrap:anywhere; min-width:0}
 .mode-tools {
   position:absolute; inset:auto 50% 16px auto; transform:translateX(50%); z-index:1;
   display:flex; flex-wrap:wrap; justify-content:center; gap:4px; width:max-content; max-width:calc(100% - 16px);

@@ -18,6 +18,7 @@ import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRg
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
+import { createRoomId, createRoomLink, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
 import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, reportStockPhotoUse, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
@@ -1375,6 +1376,32 @@ class Workspace {
             <button role="menuitem" tabindex="-1" data-action="open"></button>
             <button role="menuitem" tabindex="-1" data-action="save-copy"></button>
             <button role="menuitem" tabindex="-1" data-action="zoom-fit"></button>
+          </div>
+        </div>
+        <div class="room-controls" role="group" aria-label="Collaboration">
+          <button type="button" class="room-share" popovertarget="room-share" aria-haspopup="dialog">Share</button>
+          <button type="button" class="room-join" popovertarget="room-join" aria-haspopup="dialog">Join</button>
+          <div id="room-share" class="room-panel" popover="auto" role="dialog" aria-labelledby="room-share-title">
+            <h2 id="room-share-title">Share room</h2>
+            <p class="room-error" role="alert" hidden></p>
+            <div class="room-details" hidden>
+              <label>Room link <input class="room-link" readonly dir="ltr"></label>
+              <p>${ROOM_LINK_DISCLOSURE}</p>
+              <button type="button" class="room-copy">Copy link</button>
+              <label>Guest name <input class="room-name" maxlength="40" dir="auto"></label>
+              <p class="room-status" role="status"></p>
+              <p class="room-count" role="status"></p>
+              <ul class="room-peers" aria-label="Peers"></ul>
+              <button type="button" class="room-leave">Leave</button>
+            </div>
+          </div>
+          <div id="room-join" class="room-panel" popover="auto" role="dialog" aria-labelledby="room-join-title">
+            <form>
+              <h2 id="room-join-title">Join room</h2>
+              <label>Room link or ID <input dir="ltr" autocomplete="off" autofocus></label>
+              <p class="room-error" role="alert" hidden></p>
+              <button type="submit">Join room</button>
+            </form>
           </div>
         </div>
         <main>
@@ -3106,6 +3133,7 @@ class Workspace {
     // show the file itself.
     this.drops = [];
     const hasFiles = event => event.dataTransfer?.types.includes("Files");
+    this.bindRoomControls();
     const modal = () => this.find(".spec-source").open || document.querySelector("dialog[open]");
     this.transferBinding = bindWebWorkspace({
       target: window,
@@ -6030,7 +6058,10 @@ class Workspace {
       Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
-    const pageSwitch = ["previousPage", "nextPage", "revealFind"].includes(message.op);
+    const localPageSwitch = ["previousPage", "nextPage", "revealFind"].includes(message.op);
+    const pageSwitch = localPageSwitch || message.op === "roomViewport";
+    const tab = this.tabs.get(this.active);
+    if (tab?.worker === worker && (localPageSwitch || message.op === "zoomPane")) this.sendRoom(tab, "roomUnfollow");
     // Closing the tab terminates its worker, which then never replies.
     const { signal } = worker.transferAbort;
     let cancel;
@@ -6039,7 +6070,8 @@ class Workspace {
       cancel = () => reject(signal.reason);
       signal.addEventListener("abort", cancel, { once: true });
       worker.onmessage = ({ data, ports }) => {
-        if (data.automationConsent || data.automationConsentCancelled || data.automationChanged || data.automationClosed) return;
+        if (data.automationConsent || data.automationConsentCancelled || data.automationChanged || data.automationClosed ||
+            data.roomState || data.roomChanged || data.roomViewport || data.roomClosed) return;
         if (data.progress) {
           if (pageSwitch && data.progress.phase === "drawing-shaders") this.host.dataset.phase = data.progress.phase;
           return;
@@ -6097,6 +6129,7 @@ class Workspace {
       const id = replace ? this.active : crypto.randomUUID();
       this.tabs.set(id, { worker: next, filename, sourceKey, images, state, edited: file?.lastModified });
       this.activate(id);
+      return id;
     } catch (error) {
       next?.terminate();
       if (tour && !this.closed) {
@@ -6123,6 +6156,7 @@ class Workspace {
       // WebKit can reattach a focused canvas without sending blur.
       if (this.drawTool || this.drag?.canvasSpacing || this.canvasSpacingEditor) this.cancelMove();
       this.find(".spec-source").close();
+      for (const popup of this.host.shadowRoot.querySelectorAll(".room-panel:popover-open")) popup.hidePopover();
       this.endMotionScrub(false);
       this.endPresentation(false);
       this.clearTextSelection(false);
@@ -6168,9 +6202,220 @@ class Workspace {
       this.find(".layers").replaceChildren();
       this.notice("");
     }
+    this.renderRoom();
     this.inspect();
     this.redrawFonts();
     if (focusTab) this.events.emit("tabFocus", id);
+  }
+  bindRoomControls() {
+    const share = this.find(".room-share");
+    const sharePanel = this.find("#room-share");
+    const joinPanel = this.find("#room-join");
+    const name = this.find(".room-name");
+    for (const panel of [sharePanel, joinPanel]) panel.onbeforetoggle = event => {
+      if (event.newState !== "open") return;
+      const bounds = this.find(".room-controls").getBoundingClientRect();
+      panel.style.setProperty("--room-panel-top", `${bounds.bottom + 6}px`);
+      panel.style.setProperty("--room-panel-right", `${window.innerWidth - bounds.right}px`);
+    };
+    share.onclick = () => {
+      const id = this.active, tab = this.tabs.get(id);
+      this.find("#room-share .room-error").hidden = true;
+      if (tab?.worker && !tab.room && !tab.state.tour) {
+        void this.attachRoom(id, createRoomId(), true).catch(() =>
+          this.roomError(sharePanel, "Could not start the room."));
+      }
+    };
+    this.find(".room-copy").onclick = async () => {
+      try { await navigator.clipboard.writeText(this.find(".room-link").value); }
+      catch {
+        this.find(".room-link").select();
+        this.roomError(sharePanel, "Could not copy the link. Copy it from the Room link field.");
+      }
+    };
+    name.onchange = () => {
+      const tab = this.tabs.get(this.active);
+      if (tab?.room) {
+        tab.room.name = name.value.trim() || "Guest";
+        this.sendRoom(tab, "roomSetGuestName", { name: tab.room.name });
+      }
+    };
+    this.find(".room-leave").onclick = async () => {
+      const tab = this.tabs.get(this.active);
+      if (!tab?.room) return;
+      try { await this.ask(tab.worker, { op: "roomLeave" }); }
+      catch { this.roomError(sharePanel, "Could not leave the room."); }
+    };
+    const form = joinPanel.querySelector("form"), input = form.querySelector("input"), submit = form.querySelector("button");
+    input.oninput = () => { joinPanel.querySelector(".room-error").hidden = true; };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const roomId = parseRoomLink(input.value.trim());
+      if (!roomId) return this.roomError(joinPanel, "Enter a valid room link or ID.");
+      submit.disabled = true;
+      try {
+        await this.joinRoom(roomId);
+        input.value = "";
+      } catch {
+        if (!this.closed) {
+          if (!joinPanel.matches(":popover-open")) joinPanel.showPopover();
+          this.roomError(joinPanel, "Could not join the room.");
+        }
+      } finally { submit.disabled = false; }
+    };
+    this.roomPageHide = event => {
+      for (const tab of this.tabs.values()) {
+        if (event.persisted) this.sendRoom(tab, "roomSetBackgrounded", { backgrounded: true });
+        else this.disposeRoom(tab);
+      }
+    };
+    this.roomPageShow = event => {
+      if (!event.persisted) return;
+      for (const tab of this.tabs.values()) {
+        if (tab.room) this.sendRoom(tab, "roomSetBackgrounded", { backgrounded: false, name: tab.room.name });
+      }
+      this.publishRoomViewport(true);
+    };
+    window.addEventListener("pagehide", this.roomPageHide);
+    window.addEventListener("pageshow", this.roomPageShow);
+    const link = parseRoomLink(location.href);
+    if (link) queueMicrotask(() => {
+      if (!this.closed) void this.joinRoom(link).catch(() => this.notice("Could not join the room.", true));
+    });
+    this.renderRoom();
+  }
+  roomError(panel, message) {
+    const error = panel.querySelector(".room-error");
+    error.textContent = message;
+    error.hidden = false;
+  }
+  async joinRoom(roomId) {
+    if (this.busy || this.drag || this.resizing || this.closed) throw Error("Workspace is busy");
+    let failure;
+    await this.run(async () => {
+      try {
+        const existing = [...this.tabs].find(([, tab]) => tab.room?.id === roomId);
+        const id = existing?.[0] ?? await this.open();
+        if (!id || this.closed) return;
+        if (existing) this.activate(id);
+        else await this.attachRoom(id, roomId, false);
+        if (this.active === id && !this.find("#room-share").matches(":popover-open"))
+          this.find("#room-share").showPopover({ source: this.find(".room-share") });
+      } catch (error) { failure = error; }
+    }, false, true, true);
+    if (failure) throw failure;
+  }
+  async attachRoom(id, roomId, seed) {
+    const tab = this.tabs.get(id);
+    if (!tab?.worker || tab.room) return;
+    const room = tab.room = { id: roomId, name: "Guest", peers: [], hasDocument: seed };
+    try {
+      const { attachWindowRoomTransport, createBroadcastRoomTransport, createTrysteroRoomTransport } = await import("./rooms.mjs");
+      if (this.closed || this.tabs.get(id) !== tab || tab.room !== room) return;
+      const { port1, port2 } = new MessageChannel();
+      const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) || location.hostname.endsWith(".localhost");
+      room.dispose = attachWindowRoomTransport(port1, local ? createBroadcastRoomTransport : createTrysteroRoomTransport, roomId);
+      room.listener = ({ data }) => {
+        if (this.closed || tab.room !== room) return;
+        if (data.roomChanged) this.refreshAutomationTab(id, tab);
+        if (data.roomViewport) {
+          room.followViewport = data.roomViewport;
+          this.refreshAutomationTab(id, tab);
+        }
+        const state = data.roomState;
+        if (state?.roomId !== roomId) return;
+        if (state.left) {
+          this.disposeRoom(tab);
+          if (this.active === id && this.find("#room-share").matches(":popover-open")) this.find("#room-share").hidePopover();
+        } else {
+          room.peers = state.peers;
+          room.following = state.following;
+          room.hasDocument = state.hasDocument;
+        }
+        if (this.active === id) this.renderRoom();
+      };
+      tab.worker.addEventListener("message", room.listener);
+      await this.ask(tab.worker, { op: "roomAttach", roomId, seed, guestName: room.name, transferPort: port2 });
+      if (this.active === id) this.publishRoomViewport(true);
+    } catch (error) {
+      if (tab.room === room) this.disposeRoom(tab);
+      throw error;
+    } finally {
+      if (!this.closed && this.active === id) this.renderRoom();
+    }
+  }
+  sendRoom(tab, op, fields) {
+    if (tab?.room?.listener) tab.worker.postMessage({ op, roomId: tab.room.id, ...fields });
+  }
+  disposeRoom(tab) {
+    const room = tab.room;
+    if (!room) return;
+    if (room.listener) tab.worker.removeEventListener("message", room.listener);
+    if (room.cursorFrame) cancelAnimationFrame(room.cursorFrame);
+    room.dispose?.();
+    delete tab.room;
+  }
+  renderRoom() {
+    const tab = this.tabs.get(this.active);
+    const room = tab?.room;
+    this.find(".room-share").disabled = !tab?.worker || tab.state.tour;
+    this.find(".room-details").hidden = !room;
+    if (!room) return;
+    this.find(".room-link").value = createRoomLink(location.href, room.id);
+    const name = this.find(".room-name");
+    if (this.host.shadowRoot.activeElement !== name) name.value = room.name;
+    this.find(".room-status").textContent = room.hasDocument ? "" : "Waiting for the shared document…";
+    const count = this.find(".room-count");
+    const summary = room.peers.length === 1 ? "1 peer" : `${room.peers.length} peers`;
+    if (count.textContent !== summary) count.textContent = summary;
+    const list = this.find(".room-peers");
+    const prior = new Map([...list.children].map(item => [item.dataset.peer, item]));
+    for (const { peerId, presence } of room.peers) {
+      let item = prior.get(peerId);
+      if (!item) {
+        item = document.createElement("li");
+        item.dataset.peer = peerId;
+        const name = document.createElement("bdi"), follow = document.createElement("button");
+        follow.type = "button";
+        item.append(name, follow);
+        list.append(item);
+      }
+      prior.delete(peerId);
+      const [label, follow] = item.children;
+      if (label.textContent !== presence.name) label.textContent = presence.name;
+      const following = room.following === peerId;
+      follow.textContent = following ? "Unfollow" : "Follow";
+      follow.setAttribute("aria-label", `${follow.textContent} ${presence.name}`);
+      follow.onclick = () => this.sendRoom(tab, following ? "roomUnfollow" : "roomFollowPeer", { peerId });
+    }
+    for (const item of prior.values()) item.remove();
+  }
+  publishRoomViewport(force = false) {
+    const tab = this.tabs.get(this.active);
+    if (!tab?.room?.listener || !this.state) return;
+    const pane = this.panes[this.state.activePane ?? 0];
+    const { canvas, left, top, scale: zoom } = pane;
+    if (!(zoom > 0)) return;
+    const viewport = { x: (canvas.clientWidth / 2 - left) / zoom, y: (canvas.clientHeight / 2 - top) / zoom, zoom };
+    const pageId = this.state.page;
+    const key = JSON.stringify([pageId, viewport]);
+    if (force || tab.room.viewportKey !== key) {
+      tab.room.viewportKey = key;
+      this.sendRoom(tab, "roomSetViewport", { viewport, pageId });
+    }
+  }
+  publishRoomCursor(pane, event) {
+    const tab = this.tabs.get(this.active), room = tab?.room;
+    if (!room?.listener || pane.canvas !== this.activeCanvas() || !(pane.scale > 0)) return;
+    room.cursor = { pageId: this.state.page, point: event ? {
+      x: (event.offsetX - pane.left) / pane.scale, y: (event.offsetY - pane.top) / pane.scale,
+    } : null };
+    if (room.cursorFrame) return;
+    room.cursorFrame = requestAnimationFrame(() => {
+      room.cursorFrame = null;
+      if (!this.closed && tab.room === room && this.tabs.get(this.active) === tab &&
+          room.cursor.pageId === this.state.page) this.sendRoom(tab, "roomSetCursor", room.cursor);
+    });
   }
   attachAutomationPort(tabId, port, { origin = window.location.origin, allowedOrigins = [window.location.origin] } = {}) {
     const tab = this.tabs.get(tabId);
@@ -6229,6 +6474,12 @@ class Workspace {
         return;
       }
       await this.run(async () => {
+        const follow = tab.room?.followViewport;
+        if (follow && this.active === id) {
+          delete tab.room.followViewport;
+          await this.applyOnce(null, { op: "roomViewport", ...follow, revision: this.state.revision });
+          return;
+        }
         const state = await this.ask(tab.worker, { op: "automationSnapshot", missingImages: tab.missingImages });
         delete tab.missingImages;
         let images, decodeError;
@@ -6557,7 +6808,7 @@ class Workspace {
     }
     if (tab?.anchors && request) {
       if (request.op === "zoomPane") delete tab.anchors[request.index];
-      if (["zoomSelection", "previousFrame", "nextFrame", "revealFind"].includes(request.op))
+      if (["zoomSelection", "previousFrame", "nextFrame", "revealFind", "roomViewport"].includes(request.op))
         delete tab.anchors[state.activePane ?? 0];
       if (["splitRight", "splitDown", "closePane"].includes(request.op)) delete tab.anchors;
       else if (state.visit !== this.state.visit && ["nextPage", "previousPage"].includes(request.op))
@@ -6816,6 +7067,7 @@ class Workspace {
     if (!this.navigating) this.showRevision();
     this.inspect();
     this.paint();
+    this.publishRoomViewport();
   }
   selectLayerRow(id, { metaKey, ctrlKey, shiftKey }) {
     if (this.suppressLayerClick || (this.busy && !this.editing)) return;
@@ -10032,6 +10284,7 @@ class Workspace {
       return guideHit(pane, this.state.panePages?.[index] ?? this.state, e.offsetX, e.offsetY);
     };
     c.onpointerleave = () => {
+      this.publishRoomCursor(pane, null);
       delete c.dataset.guideAxis;
       if (this.hover?.index === index || this.hoverPoint?.index === index) this.clearHover();
       if (!this.drag && this.penDraft?.index === index && this.penDraft.cursor) {
@@ -10926,6 +11179,7 @@ class Workspace {
       void previewNestedMove(drag, draft);
     };
     c.onpointermove = (e) => {
+      this.publishRoomCursor(pane, e);
       if (this.extendLabelCaret(c, pane, e)) return;
       const pen = this.penDraft;
       const pencil = this.drag?.pencilDraft;
@@ -11537,13 +11791,28 @@ class Workspace {
   }
   release(tab) {
     if (tab.picker) return;
+    const closeRoom = Boolean(tab.room?.listener);
+    if (tab.room) this.disposeRoom(tab);
+    clearTimeout(tab.automationRefresh);
     tab.worker.transferAbort.abort();
-    if (tab.automationListener) {
-      clearTimeout(tab.automationRefresh);
-      if (this.automationConsent?.tab === tab) this.dismissAutomationConsent();
-      tab.automationCloseTimer = setTimeout(() => this.disposeAutomationWorker(tab), 250);
-      tab.worker.postMessage({ automationClose: true });
-    } else tab.worker.terminate();
+    const closeWorker = () => {
+      if (tab.automationListener) {
+        if (this.automationConsent?.tab === tab) this.dismissAutomationConsent();
+        tab.automationCloseTimer = setTimeout(() => this.disposeAutomationWorker(tab), 250);
+        tab.worker.postMessage({ automationClose: true });
+      } else tab.worker.terminate();
+    };
+    if (closeRoom) {
+      const done = ({ data }) => { if (data.roomClosed) finish(); };
+      const timer = setTimeout(finish, 250);
+      function finish() {
+        clearTimeout(timer);
+        tab.worker.removeEventListener("message", done);
+        closeWorker();
+      }
+      tab.worker.addEventListener("message", done);
+      tab.worker.postMessage({ roomClose: true });
+    } else closeWorker();
     for (const { bitmap } of tab.images.values()) bitmap.close();
     tab.images.clear();
   }
@@ -11905,6 +12174,8 @@ class Workspace {
     window.removeEventListener("dragover", this.dragFiles);
     window.removeEventListener("drop", this.dropFiles);
     window.removeEventListener("beforeunload", this.beforeUnload);
+    window.removeEventListener("pagehide", this.roomPageHide);
+    window.removeEventListener("pageshow", this.roomPageShow);
     this.cancelDrawer();
     window.removeEventListener("blur", this.cancelDrawer);
     this.shortWindow.removeEventListener("change", this.syncHistory);
