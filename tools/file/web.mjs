@@ -27689,6 +27689,81 @@ async function updateLibrary(browser, engine) {
   }
 }
 
+async function placeSvgVectors(browser, engine) {
+  const markup = '<svg id="Pasted mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">' +
+    '<g id="Badge"><path id="Triangle" fill="#1279b0" d="M10 65L50 10L90 65Z"/></g></svg>';
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    const canvas = tab.getByLabel("Drawing", { exact: true });
+    const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+    const layers = tab.locator(".layers");
+    const pasted = layers.locator("button").filter({ hasText: /^Pasted mark$/ });
+    const dropped = layers.locator("button").filter({ hasText: /^Dropped mark$/ });
+    const pixels = () => canvas.evaluate(el => el.toDataURL());
+    await ready(0);
+    const blank = await pixels();
+    await canvas.focus();
+    assert.equal(await canvas.evaluate((el, markup) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("image/svg+xml", markup);
+      return el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, composed: true, cancelable: true }));
+    }, markup), false);
+    await ready(1);
+    await expect(pasted).toHaveAttribute("aria-pressed", "true");
+    const afterPaste = await pixels();
+    assert.notEqual(afterPaste, blank);
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await expect(pasted).toHaveCount(0);
+    assert.equal(await pixels(), blank);
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    await expect(pasted).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await pixels(), afterPaste);
+
+    assert.equal(await canvas.evaluate((el, markup) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File([markup.replace("#1279b0", "#e97922")], "Dropped mark.svg"));
+      const { left, top } = el.getBoundingClientRect();
+      return el.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, composed: true, cancelable: true,
+        clientX: left + 190, clientY: top + 160 }));
+    }, markup), false);
+    await ready(4);
+    await expect(dropped).toHaveAttribute("aria-pressed", "true");
+    const afterDrop = await pixels();
+    assert.notEqual(afterDrop, afterPaste);
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    await expect(dropped).toHaveCount(0);
+    assert.equal(await pixels(), afterPaste);
+    await tab.getByTestId("redo").click();
+    await ready(6);
+    await expect(dropped).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await pixels(), afterDrop);
+
+    const paths = layers.locator("button").filter({ hasText: /^Triangle$/ });
+    await expect(paths).toHaveCount(2);
+    await paths.last().click();
+    const vertex = tab.getByLabel("Vertex", { exact: true });
+    const radius = tab.getByLabel("Vertex radius", { exact: true });
+    await vertex.selectOption({ value: "1" });
+    await radius.fill("12");
+    await radius.press("Enter");
+    await ready(7);
+    await expect(radius).toHaveValue("12");
+    assert.notEqual(await pixels(), afterDrop, "SVG vertex radius did not change the rendered artwork");
+    await tab.screenshot({ path: (process.env.SVG_PLACEMENT_CAPTURE ?? capture) + "/" + engine + "-svg-placement.png" });
+    console.log("Passed SVG paste, file drop, history and vector editing", engine, browser.version());
+  } finally {
+    await tab.close();
+  }
+}
+
 async function drawVectors(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
   try {
@@ -30687,6 +30762,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
             await authorComponents(client, engine);
             await updateLibrary(client, engine);
             await drawVectors(client, engine);
+            await placeSvgVectors(client, engine);
             if (process.env.PENCIL_SHIFT_RESIZE !== "1") {
               await drawRectangle(client, engine);
               await drawAdditionalShapes(client, engine);

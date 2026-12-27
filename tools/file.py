@@ -370,7 +370,7 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
                 raise ValueError("Check Core's fallback pack lookup: " + lookup)
             source = source.replace(lookup, replacement)
         script.write_text(source)
-    for asset in ["canvaskit/dist/canvaskit.wasm", "taffy/dist/taffy.wasm",
+    for asset in ["canvaskit/dist/canvaskit.wasm", "taffy/dist/taffy.wasm", "html-engine/wasm/html-engine.wasm",
                   "core/node_modules/harfbuzzjs/dist/harfbuzz.wasm", "core/assets/InterVariable.ttf",
                   "core/assets/InterVariable-Italic.ttf", "core/assets/Inter-SemiBold.ttf", "core/assets/CaveatVariable.woff2",
                   "core/assets/Inter-OFL.txt", "core/assets/Caveat-OFL.txt", "core/assets/OpenPencilEmojiMetrics-OFL.txt",
@@ -643,7 +643,8 @@ if __name__ == "__main__":
             capture = work / "motion"
             capture.mkdir()
             fixture = (ROOT / "tools/file/motion-fixture.mjs").read_text()
-            env = {**os.environ, "MOTION_CAPTURE": str(capture)}
+            env = {**os.environ, "MOTION_CAPTURE": str(capture),
+                   "MOTION_VARIANTS_FIXTURE": str(ROOT / "tools/session/motion-variants-fixture.mjs")}
             subprocess.run([bun, "-e", fixture], cwd=SOURCE, env=env, check=True)
             subprocess.run(["node", ROOT / "tools/file/motion.mjs", SOURCE, dist, capture,
                             *(["--negative-control"] if options.motion_negative_control else [])], check=True)
