@@ -17,9 +17,9 @@ TAFFY = "taffy-15f262bc037c8d91ec6b6cebdb1a736e65d68389"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–17)")
-    parser.add_argument("--step", choices=tuple(map(str, range(1, 18))), default="1",
-                        help="session suite (1–3), FIG worker (4), or web workspace (5–17)")
+    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–18)")
+    parser.add_argument("--step", choices=tuple(map(str, range(1, 19))), default="1",
+                        help="session suite (1–3), FIG worker (4), or web workspace (5–18)")
     parser.add_argument("--suppress-gap-paint", action="store_true", help="steps 5 and 12 negative control")
     parser.add_argument("--stale-save-bytes", action="store_true", help="steps 6 and 13 negative control")
     parser.add_argument("--suppress-padding-paint", action="store_true", help="steps 7–9 negative control")
@@ -29,6 +29,7 @@ def main():
     parser.add_argument("--suppress-wrap-paint", action="store_true", help="step 15 negative control")
     parser.add_argument("--suppress-fill-paint", action="store_true", help="step 16 negative control")
     parser.add_argument("--suppress-grid-track-paint", action="store_true", help="step 17 negative control")
+    parser.add_argument("--suppress-reorder-paint", action="store_true", help="step 18 negative control")
     args = parser.parse_args()
     if args.suppress_gap_paint and args.step not in ("5", "12"):
         parser.error("--suppress-gap-paint requires --step 5 or 12")
@@ -48,6 +49,8 @@ def main():
         parser.error("--suppress-fill-paint requires --step 16")
     if args.suppress_grid_track_paint and args.step != "17":
         parser.error("--suppress-grid-track-paint requires --step 17")
+    if args.suppress_reorder_paint and args.step != "18":
+        parser.error("--suppress-reorder-paint requires --step 18")
     bun = runtime()
     taffy = SOURCE / "packages/taffy"
     release = json.loads((taffy / "release.json").read_text())
@@ -121,6 +124,10 @@ def main():
                 command.append("--suppress-fill-paint")
             if args.suppress_grid_track_paint:
                 command.append("--suppress-grid-track-paint")
+            if args.step == "18":
+                command.append("--reorder")
+            if args.suppress_reorder_paint:
+                command.append("--suppress-reorder-paint")
             subprocess.run(command, check=True)
             return
         for directory in ("engine", "tools/layout"):

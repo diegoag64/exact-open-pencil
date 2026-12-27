@@ -52,7 +52,7 @@ import { keepFonts } from "./kept-fonts.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { movableNestedFrame, nestedSizingParent, resizableLayer } from "./session.mjs";
+import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLayer } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerVariableBindings, layerVariableValues } from "./variables.mjs";
@@ -561,9 +561,14 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
     if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
+    if (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL") row.flexLayout = true;
     if (!row.nested && frameTypes.has(n.type) && n.visible && !n.locked &&
         graph.getNode(n.parentId)?.type === "CANVAS" && getNodeEditCapability(graph, n.id).editable)
       row.layoutMode = n.layoutMode;
+    if (row.nested) {
+      const parent = childOrderParent(graph, n, graph.pageOf(n.id));
+      if (parent) row.childOrderIndex = parent.childIds.indexOf(n.id);
+    }
     projectSizing(row, n);
     if (row.layoutMode != null && row.layoutMode !== "NONE") {
       row.paddingTop = n.paddingTop;
@@ -2377,7 +2382,9 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     intent = { kind: "batch", items };
   }
   const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
-  const layoutRoot = !layoutTarget ? null : layoutTarget.parentId === current.page ? layoutTarget
+  const layoutRoot = !layoutTarget ? null : intent.kind === "layout" && intent.field === "childOrder"
+    ? childOrderParent(graph, layoutTarget, current.page)
+    : layoutTarget.parentId === current.page ? layoutTarget
     : ["widthSizing", "heightSizing"].includes(intent.field) && nestedSizingParent(graph, layoutTarget, current.page);
   if (layoutRoot) {
     const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [layoutRoot.id] });

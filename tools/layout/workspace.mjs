@@ -18,6 +18,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     wrap: { type: "boolean" }, "suppress-wrap-paint": { type: "boolean" },
     "fill-sizing": { type: "boolean" }, "suppress-fill-paint": { type: "boolean" },
     "grid-tracks": { type: "boolean" }, "suppress-grid-track-paint": { type: "boolean" },
+    reorder: { type: "boolean" }, "suppress-reorder-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
@@ -82,7 +83,7 @@ try {
           return add.call(this, file, ...args);
         };
       }
-    }, { staleBytes, gridId, trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"]) });
+    }, { staleBytes, gridId, trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || values.reorder) });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -167,7 +168,7 @@ try {
     });
     assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
     const [frame, blue] = pixels;
-    const scale = values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"]
+    const scale = values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || values.reorder
       ? await drawing.evaluate(canvas => canvas.getContext("2d").getTransform().a)
       : (blue.bottom - blue.top + 1) / boxes[1].height;
     for (const [index, { left, top, right, bottom }] of pixels.entries()) {
@@ -185,7 +186,63 @@ try {
       (values["padding-pairs"] || values.alignment || values.sizing || values["grid-mode"] || values.wrap || seedGrid
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
-  if (values["grid-tracks"]) {
+  if (values.reorder) {
+    const [root, , blue] = expected[0];
+    const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
+    const drag = async (source, target, ratio) => {
+      const from = await layer(source).boundingBox(), to = await layer(target).boundingBox();
+      assert.ok(from && to, "Missing Layers drag source or target");
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height * ratio, { steps: 8 });
+      await page.mouse.up();
+    };
+    const history = [];
+    const check = async stage => {
+      const revision = history.length, boxes = expected[revision];
+      await idle(revision);
+      assert.deepEqual(await page.locator(`.layers button[data-parent="${root.id}"]`).allTextContents(),
+        boxes.slice(1).map(box => box.name), stage + ": Layers order");
+      assert.deepEqual(await page.evaluate(id => {
+        const row = window.workspaceRows.find(row => row.id === id);
+        return [row, ...row.contents].map(({ id, name, x, y, width, height }) => ({ id, name, x, y, width, height }));
+      }, root.id), boxes, stage + ": settled worker boxes and child order");
+      assert.deepEqual(await intents(), history);
+      await checkPixels(stage, revision, [boxes[0], boxes.find(box => box.name === "Blue"), boxes.find(box => box.name === "Orange")]);
+    };
+    await layer("Blue").click();
+    await check("Open flex");
+    if (values["suppress-reorder-paint"]) await canvas.evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => {};
+    });
+    await drag("Blue", "Orange", 0.8);
+    const first = { kind: "layout", id: blue.id, field: "childOrder", value: 3 };
+    assert.deepEqual(await intents(), [first], "Layers after-drop did not send a child-order intent");
+    history.push(first);
+    await check("Drop after Orange");
+    await drag("Blue", "Orange", 0.2);
+    history.push({ ...first, value: 2 });
+    await check("Drop before Orange");
+    await drag("Blue", "Orange", 0.2);
+    await drag("Blue", "Absolute", 0.8);
+    await drag("Blue", "Hidden", 0.8);
+    await drag("Absolute", "Blue", 0.8);
+    await drag("Blue", "Column", 0.5);
+    await check("No-op and ineligible drops");
+    assert.deepEqual(await page.evaluate(() => window.workspaceIntents.filter(intent => intent.kind === "reparent")), []);
+    for (const kind of ["undo", "redo"]) {
+      for (let i = 0; i < 2; i++) {
+        await page.getByTestId(kind).click();
+        history.push({ kind });
+        await check(kind + " " + (i + 1));
+      }
+    }
+    await expect(layer("Blue")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("redo")).toBeDisabled();
+    assert.deepEqual(errors, []);
+    if (visual) await page.screenshot({ path: visual });
+    console.log("Passed workspace flex child reorder, canvas repaint and one-step history · Chromium " + browser.version());
+  } else if (values["grid-tracks"]) {
     const templates = JSON.parse(await readFile(join(work, "grid-tracks.json"), "utf8"));
     const [root] = expected[0], fields = ["gridTemplateColumns", "gridTemplateRows"];
     const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
