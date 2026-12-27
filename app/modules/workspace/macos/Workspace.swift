@@ -131,6 +131,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let labels = module.forProperty("imageCropLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 8 {
       board.configureImageCrop(labels)
     }
+    if let labels = module.forProperty("imageReplacementLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 2 {
+      board.configureImageReplacement(label: labels[0], failure: labels[1])
+    }
     board.operationLabels = operations
     board.documentErrors = module.forProperty("documentErrors")?.forProperty(code)?.toDictionary() as? [String: String] ?? [:]
     if let labels = module.forProperty("minimapLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 2 {
