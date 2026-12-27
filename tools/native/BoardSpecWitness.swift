@@ -55,6 +55,16 @@ extension Board {
     let a, b: [CGFloat]?
     let connector: Route?
   }
+  private struct PostDrawTrace: Encodable {
+    let step: String
+    let editingBeforeEscape: Bool?
+    let toolAfterDraw: String
+    let selectionCountAfterEscape: Int?
+    let text: String?
+    let box: [CGFloat]?
+    let selectionCountAfterDraw: Int?
+    let toolAfterV: String?
+  }
 
   func testOpen() {
     Task { @MainActor in
@@ -245,14 +255,25 @@ extension Board {
     try await draw(CGPoint(x: 90, y: 75), CGPoint(x: 230, y: 150))
     let a = try await selected("SHAPE_WITH_TEXT")
     try await recordMode(boardTool, a)
+    key(53, "\u{1b}")
+    try await settle()
     key(1, "s")
     try expect(drawTool == .sticky, "Board S must arm Sticky")
     try await draw(CGPoint(x: 370, y: 210))
     let b = try await selected("STICKY")
+    key(53, "\u{1b}")
+    try await settle()
     key(7, "x")
     try expect(drawTool == .connector, "Board X must arm Connector")
     try await draw(center(a), center(b))
-    let connector = try await selected("CONNECTOR")
+    try expect(drawTool == .connector && state?.selection.isEmpty == true,
+               "Connector draw must keep the connector tool armed with nothing selected")
+    key(9, "v")
+    try await settle()
+    try expect(drawTool == nil, "V must return to Select after drawing a connector")
+    guard let connector = state?.rows.first(where: { $0.connector != nil }) else {
+      throw Failure("Expected one connector")
+    }
     try expect(connector.connector?.start?.nodeId == a.id && connector.connector?.end?.nodeId == b.id,
                "Connector did not bind both nodes")
     try await recordConnector("connected", a, b, connector)
@@ -318,6 +339,8 @@ extension Board {
     try await draw(CGPoint(x: 250, y: 420), CGPoint(x: 365, y: 422))
     let thin = try await selected("SHAPE_WITH_TEXT")
     try await recordMode(thinTool, thin, thin: true)
+    key(53, "\u{1b}")
+    try await settle()
     let thinNode = try await node(thin)
     try await reopen("jam")
     guard let reopenedThin = state?.rows.layer(thin.id) else { throw Failure("JAM lost the thin shape") }
@@ -334,5 +357,79 @@ extension Board {
     }
     try capture("0302-macos-board.png")
     print("Board R/S/X/Shift+S create board nodes; move and delete/undo restore connector routing; six typed lists and JAM reopen preserve metadata")
+
+    newBoard()
+    try await settle()
+    func typeWord(_ letters: [(UInt16, String)]) async throws {
+      for (code, ch) in letters {
+        key(code, ch)
+        try await settle()
+      }
+    }
+    func recordPostDraw(_ entry: PostDrawTrace) throws {
+      print("0302 P " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+    }
+    func childText(_ row: Layer) async throws -> String {
+      let g = try await node(row)
+      return g.children.first(where: { $0.type == "TEXT" })?.text ?? ""
+    }
+
+    key(15, "r")
+    try await draw(CGPoint(x: 90, y: 75), CGPoint(x: 230, y: 150))
+    let shapeEditing = selectedText != nil
+    let shapeTool = drawTool?.rawValue ?? "SELECT"
+    try await typeWord([(15, "r"), (1, "s")])
+    key(53, "\u{1b}")
+    try await settle()
+    let postShape = try await selected("SHAPE_WITH_TEXT")
+    let postShapeNode = try await node(postShape)
+    try recordPostDraw(PostDrawTrace(
+      step: "shape", editingBeforeEscape: shapeEditing, toolAfterDraw: shapeTool,
+      selectionCountAfterEscape: state?.selection.count ?? 0,
+      text: try await childText(postShape), box: postShapeNode.box,
+      selectionCountAfterDraw: nil, toolAfterV: nil))
+
+    key(1, "s")
+    try await draw(CGPoint(x: 370, y: 210))
+    let stickyClickEditing = selectedText != nil
+    let stickyClickTool = drawTool?.rawValue ?? "SELECT"
+    try await typeWord([(15, "r"), (7, "x")])
+    key(53, "\u{1b}")
+    try await settle()
+    let postStickyClick = try await selected("STICKY")
+    let postStickyClickNode = try await node(postStickyClick)
+    try recordPostDraw(PostDrawTrace(
+      step: "stickyClick", editingBeforeEscape: stickyClickEditing, toolAfterDraw: stickyClickTool,
+      selectionCountAfterEscape: state?.selection.count ?? 0,
+      text: try await childText(postStickyClick), box: postStickyClickNode.box,
+      selectionCountAfterDraw: nil, toolAfterV: nil))
+
+    key(1, "s")
+    try await draw(CGPoint(x: 90, y: 310), CGPoint(x: 230, y: 410))
+    let stickyDragEditing = selectedText != nil
+    let stickyDragTool = drawTool?.rawValue ?? "SELECT"
+    try await typeWord([(1, "s"), (7, "x")])
+    key(53, "\u{1b}")
+    try await settle()
+    let postStickyDrag = try await selected("STICKY")
+    let postStickyDragNode = try await node(postStickyDrag)
+    try recordPostDraw(PostDrawTrace(
+      step: "stickyDrag", editingBeforeEscape: stickyDragEditing, toolAfterDraw: stickyDragTool,
+      selectionCountAfterEscape: state?.selection.count ?? 0,
+      text: try await childText(postStickyDrag), box: postStickyDragNode.box,
+      selectionCountAfterDraw: nil, toolAfterV: nil))
+
+    key(7, "x")
+    try await draw(center(postShape), center(postStickyClick))
+    let connTool = drawTool?.rawValue ?? "SELECT"
+    let connSelCount = state?.selection.count ?? 0
+    key(9, "v")
+    try await settle()
+    let connToolAfterV = drawTool?.rawValue ?? "SELECT"
+    try capture("0302-macos-post-draw.png")
+    try recordPostDraw(PostDrawTrace(
+      step: "connector", editingBeforeEscape: nil, toolAfterDraw: connTool,
+      selectionCountAfterEscape: nil, text: nil, box: nil,
+      selectionCountAfterDraw: connSelCount, toolAfterV: connToolAfterV))
   }
 }

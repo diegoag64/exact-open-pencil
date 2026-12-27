@@ -883,6 +883,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         return ShapeGeometry(box: CGRect(x: x, y: y, width: hypot(dx, dy), height: 0),
                              rotation: constrain && shape == .line ? floor(angle / 45 + 0.5) * 45 : angle)
       }
+      if shape == .sticky {
+        let size = max(abs(dx), abs(dy))
+        let extent = max(size, 1)
+        return ShapeGeometry(box: CGRect(x: end.x < x ? x - extent : x, y: end.y < y ? y - extent : y,
+                                         width: size, height: size))
+      }
       if constrain {
         let size = max(abs(dx), abs(dy))
         dx = dx == 0 ? 0 : dx < 0 ? -size : size
@@ -5213,10 +5219,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return update.typingRecorded
   }
 
-  private func apply(_ intent: [String: Any]) {
+  private func apply(_ intent: [String: Any], startTyping: Bool = false) {
     guard state != nil else { return }
     let visibility = guideVisibility
-    run { [self] in
+    let onSuccess: (() -> Void)? = startTyping ? { [weak self] in
+      guard let self, !self.closed, let id = self.state?.labelTarget, let engine = self.engine else { return }
+      self.requestLabelSelection(id, engine: engine)
+    } : nil
+    run(onSuccess: onSuccess) { [self] in
       if let kind = intent["kind"] as? String, ["addPageGuide", "addFrameGuide"].contains(kind),
          state?.selection.isEmpty == false {
         try await submit(["kind": "select", "ids": [String]()])
@@ -5675,18 +5685,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
     let letter = typesOther(event, comma: false)
-      ? [1: "s", 2: "d", 3: "f", 7: "x", 15: "r", 17: "t", 31: "o", 35: "p", 37: "l"][Int(event.keyCode)]
+      ? [1: "s", 2: "d", 3: "f", 7: "x", 9: "v", 15: "r", 17: "t", 31: "o", 35: "p", 37: "l"][Int(event.keyCode)]
       : key?.lowercased()
     let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line, "f": .frame]
     let shortcut = letter.map { (flags == [.shift] ? "Shift+" : "") + $0.uppercased() }
-    let modeTool = shortcut.flatMap { state.toolProfile?.toolKeys[$0] }.flatMap(DrawShape.init(rawValue:))
+    let modeKey = shortcut.flatMap { state.toolProfile?.toolKeys[$0] }
+    let modeTool = modeKey.flatMap(DrawShape.init(rawValue:))
     var shape: DrawShape?
     if flags.isEmpty || flags == [.shift] {
       if state.boardMode || modeTool == .spec { shape = modeTool }
       else if flags == [.shift] { shape = letter == "s" ? .section : nil }
       else { shape = letter.flatMap { shapes[$0] } }
     }
-    if !state.boardMode, (flags.isEmpty || flags == [.shift]), letter == "p" {
+    if flags.isEmpty, (modeKey == "SELECT" || (!state.boardMode && letter == "v")) {
+      if !event.isARepeat && (drawTool != nil || penDraft != nil || pathEdit != nil) { cancelOperation(nil) }
+    } else if !state.boardMode, (flags.isEmpty || flags == [.shift]), letter == "p" {
       if !event.isARepeat { armVector(flags == [.shift] ? .pencil : .pen) }
     } else if let shape {
       if !event.isARepeat { armShape(shape) }
@@ -7200,18 +7213,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard !busy, start == nil, pane.scale >= minZoom,
             window?.makeFirstResponder(self) == true, let shape = drawTool, !busy else { return }
       selectedGuide = nil
-      if shape == .sticky || shape == .spec {
-        var point = pane.unproject(p)
-        if shape == .sticky {
-          // A click puts the note's corner there; stickyCreate takes its centre.
-          let step = snapToPixels ? state.toolProfile?.snapGrid ?? 1 : nil
-          if let step {
-            point = CGPoint(x: floor(point.x / step + 0.5) * step, y: floor(point.y / step + 0.5) * step)
-          }
-          point = CGPoint(x: point.x + 120, y: point.y + 120)
-        }
+      if shape == .spec {
+        let point = pane.unproject(p)
         cancelOperation(nil)
-        apply(["kind": shape == .sticky ? "stickyCreate" : "specCreate", "x": point.x, "y": point.y])
+        apply(["kind": "specCreate", "x": point.x, "y": point.y])
         return
       }
       if shape == .pen || shape == .pencil {
@@ -7259,7 +7264,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       start = p
       let parent = shape == .rectangle ? DrawFrame.target(in: state.drawFrames ?? [], at: pane.unproject(p)) : nil
       let snapGrid = state.boardMode
-        ? (shape == .shapeWithText ? state.toolProfile?.snapGrid : nil)
+        ? (shape == .shapeWithText || shape == .sticky ? state.toolProfile?.snapGrid : nil)
         : 1
       shapeDraft = ShapeDraft(shape: shape, tab: active, page: state.page, index: index,
                               visit: state.visit, revision: state.revision, pane: pane,
@@ -7669,7 +7674,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                                   constrain: event.modifierFlags.contains(.shift))
       let box = geometry.box
       let surfaces = panes.isEmpty ? [singlePane] : panes
+      let keepConnector = draw.connectorStart != nil
       cancelOperation(nil)
+      if keepConnector { drawTool = .connector }
       guard !busy, let state, active == draw.tab, state.page == draw.page, state.visit == draw.visit,
             state.revision == draw.revision, (state.activePane ?? 0) == draw.index,
             surfaces.indices.contains(draw.index), surfaces[draw.index] == draw.pane else { return }
@@ -7679,13 +7686,26 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                "end": connectorEndpoint(end, pane: draw.pane, index: draw.index, state: state)])
         return
       }
+      if draw.shape == .sticky {
+        var origin = draw.pane.unproject(start)
+        if let step = draw.snapGrid {
+          origin = CGPoint(x: floor(origin.x / step + 0.5) * step, y: floor(origin.y / step + 0.5) * step)
+        }
+        var intent: [String: Any] = ["kind": "stickyCreate", "x": origin.x + 120, "y": origin.y + 120]
+        if box.width >= 2 {
+          intent["scale"] = box.width / 240
+          intent["position"] = ["x": box.minX, "y": box.minY]
+        }
+        apply(intent, startTyping: true)
+        return
+      }
       if draw.shape == .shapeWithText {
         var intent: [String: Any] = ["kind": "shapeWithTextCreate", "x": box.minX, "y": box.minY]
         if box.width >= 2 || box.height >= 2 {
           intent["width"] = box.width
           intent["height"] = box.height
         }
-        apply(intent)
+        apply(intent, startTyping: true)
         return
       }
       if draw.shape == .text {
