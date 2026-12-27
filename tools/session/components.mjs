@@ -1,0 +1,1018 @@
+import { createEditor, getNodeEditCapability } from "@open-pencil/core";
+import { FigmaAPI } from "@open-pencil/core/figma-api";
+import { figFormat } from "@open-pencil/core/io";
+import {
+  materializeLibraryAsset, publishLibraryInDocument, readPublishedLibraryRevision, serializeLibraryRevision,
+} from "@open-pencil/core/library";
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { componentPropertyDefinitions, createComponentPropertyId, exposedInstances } from "@open-pencil/scene-graph/components";
+import { instanceMainComponent, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
+import { receive } from "../../engine/projection.mjs";
+import { bindDocument, replay } from "../../engine/session.mjs";
+
+const make = (name, shape = "RECTANGLE") => ({ kind: "create", name, shape, x: 16, y: 20, width: 80, height: 60 });
+const choose = (...ids) => ({ kind: "select", ids });
+const opacity = (id, value) => ({ kind: "opacity", id, value, gesture: "picker" });
+const undo = { kind: "undo" }, redo = { kind: "redo" };
+
+function state(graph, normalizeIds = false) {
+  const nodes = [];
+  const visit = node => {
+    nodes.push(node);
+    graph.getChildren(node.id).forEach(visit);
+  };
+  graph.getPages().forEach(visit);
+  const ids = new Map(nodes.map((node, i) => [node.id, normalizeIds ? i : node.id]));
+  return nodes.map(node => ({
+    id: ids.get(node.id), parent: ids.get(node.parentId), component: ids.get(node.componentId),
+    type: node.type, name: node.name, opacity: node.opacity,
+    box: [node.x, node.y, node.width, node.height], layout: node.layoutMode,
+    variants: node.componentPropertyDefinitions.map(({ type, name, defaultValue, variantOptions }) =>
+      [type, name, defaultValue, variantOptions]),
+    values: node.componentPropertyValues,
+  }));
+}
+
+function visibilityFixture(ids) {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const component = graph.createNode("COMPONENT", page.id, { name: "Badge component", width: 80, height: 60 });
+  const badge = graph.createNode("RECTANGLE", component.id, { name: "Badge", width: 48, height: 32 });
+  const inherited = graph.createInstance(component.id, page.id);
+  const overridden = graph.createInstance(component.id, page.id);
+  const protectedComponent = graph.createNode("COMPONENT", page.id, { librarySource: {
+    readOnly: true, sourceNodeId: "source",
+    identity: { libraryId: "library", assetKey: "badge", revisionId: "v1" },
+  } });
+  const protectedBadge = graph.createNode("RECTANGLE", protectedComponent.id, {});
+  return { graph, component, badge, inherited, overridden, protectedComponent, protectedBadge };
+}
+
+function visibilityState(graph, { component, badge, inherited, overridden }) {
+  return {
+    definition: graph.getNode(component.id).componentPropertyDefinitions.map(({ name, type, defaultValue }) =>
+      [name, type, defaultValue]),
+    reference: graph.getNode(badge.id).componentPropertyReferences.map(({ field }) => field),
+    layers: [graph.getNode(badge.id).visible, ...[inherited, overridden].map(({ id }) =>
+      graph.getChildren(id)[0].visible)],
+    assignment: Object.values(graph.getNode(overridden.id).componentPropertyAssignments),
+  };
+}
+
+function visibilityCase(equal, ids, send, save) {
+  const port = visibilityFixture(ids), core = visibilityFixture(ids);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("visibility", port.graph);
+  const writer = session.attach("writer");
+  const expose = { kind: "componentPropertyExpose", id: port.badge.id, name: "Show badge" };
+  const change = { kind: "componentPropertyDefault", id: port.component.id, value: "false" };
+  const assign = { kind: "instancePropertySet", id: port.overridden.id, value: "true" };
+  const snapshot = () => visibilityState(port.graph, port);
+  const compare = () => {
+    source.flushComponentSync();
+    equal(snapshot(), visibilityState(core.graph, core));
+  };
+  const step = (intent, direct, visible) => {
+    const before = snapshot(), revision = writer.snapshot().revision;
+    const result = send(writer, intent);
+    direct();
+    compare();
+    const after = snapshot();
+    equal(result.revision, revision + 1);
+    equal(after.layers, visible);
+    send(writer, undo);
+    source.undo.undo();
+    compare();
+    equal(snapshot(), before);
+    send(writer, redo);
+    source.undo.redo();
+    compare();
+    equal(snapshot(), after);
+    return result.propertyId;
+  };
+  try {
+    let coreId;
+    const propertyId = step(expose, () => {
+      coreId = source.exposeComponentProperty(core.badge.id, "VISIBLE", expose.name);
+    }, [true, true, true]);
+    equal(propertyId.startsWith("prop:"), true);
+    const state = writer.snapshot();
+    for (const [intent, reason] of [
+      [{ ...expose, name: "  " }, "invalid"],
+      [{ ...expose, name: " Show badge " }, "invalid"],
+      [{ ...expose, id: port.component.id }, "invalid"],
+      [{ ...expose, id: "missing" }, "unknown-layer"],
+      [{ ...expose, id: port.graph.getChildren(port.inherited.id)[0].id }, "invalid"],
+      [{ ...expose, id: port.protectedBadge.id }, "library-definition"],
+      [{ ...change, id: port.protectedComponent.id, propertyId }, "library-definition"],
+      [{ ...change, propertyId, value: true }, "invalid"],
+      [{ ...assign, propertyId: "missing" }, "invalid"],
+      [{ ...assign, id: port.component.id, propertyId }, "invalid"],
+    ]) equal(writer.apply(writer.request(intent)).reason, reason);
+    equal(writer.snapshot(), state);
+    step({ ...change, propertyId }, () => {
+      source.setComponentPropertyDefault(core.component.id, coreId, change.value);
+    }, [false, false, false]);
+    step({ ...assign, propertyId }, () => {
+      source.setInstanceComponentProperty(core.overridden.id, coreId, assign.value);
+    }, [false, false, true]);
+    const beforeNoOp = writer.snapshot();
+    send(writer, { ...change, propertyId });
+    send(writer, { ...assign, propertyId });
+    equal(writer.snapshot(), beforeNoOp);
+    const copy = visibilityFixture(ids);
+    const playback = replay("visibility replay", session.log(), undefined, copy.graph);
+    try {
+      const [definition] = copy.graph.getNode(copy.component.id).componentPropertyDefinitions;
+      equal(definition.id !== propertyId, true);
+      equal(copy.graph.getNode(copy.badge.id).componentPropertyReferences, [{ propertyId: definition.id, field: "VISIBLE" }]);
+      equal(copy.graph.getNode(copy.overridden.id).componentPropertyAssignments, { [definition.id]: "true" });
+      equal(visibilityState(copy.graph, copy), snapshot());
+    } finally {
+      playback.session.close();
+    }
+    if (save) return save(port, snapshot());
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
+export function visibilityArchiveCase(equal, ids, send) {
+  return visibilityCase(equal, ids, send, async (port, expected) => {
+    const { openArchive } = await import("../../engine/archive.mjs");
+    const reopened = await openArchive((await figFormat.writeDocument(port.graph)).data);
+    try {
+      equal(visibilityState(reopened.graph, port), expected);
+      const [definition] = reopened.graph.getNode(port.component.id).componentPropertyDefinitions;
+      equal(reopened.graph.getNode(port.badge.id).componentPropertyReferences, [{ propertyId: definition.id, field: "VISIBLE" }]);
+      equal(reopened.graph.getNode(port.overridden.id).componentPropertyAssignments, { [definition.id]: "true" });
+    } finally {
+      reopened.close();
+    }
+  });
+}
+
+function textPropertyFixture(ids) {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const component = graph.createNode("COMPONENT", page.id, { name: "Button component", width: 120, height: 40 });
+  const label = graph.createNode("TEXT", component.id, {
+    name: "Label", text: "Button", width: 80, height: 20, textAutoResize: "NONE",
+  });
+  const icon = graph.createNode("RECTANGLE", component.id, { name: "Icon", width: 16, height: 16 });
+  const inherited = graph.createInstance(component.id, page.id);
+  const overridden = graph.createInstance(component.id, page.id);
+  const protectedComponent = graph.createNode("COMPONENT", page.id, { librarySource: {
+    readOnly: true, sourceNodeId: "source",
+    identity: { libraryId: "library", assetKey: "button", revisionId: "v1" },
+  } });
+  const protectedLabel = graph.createNode("TEXT", protectedComponent.id, { text: "Protected", textAutoResize: "NONE" });
+  return { graph, component, label, icon, inherited, overridden, protectedComponent, protectedLabel };
+}
+
+function textPropertyState(graph, { component, label, inherited, overridden }) {
+  return {
+    definition: graph.getNode(component.id).componentPropertyDefinitions.map(({ name, type, defaultValue }) =>
+      [name, type, defaultValue]),
+    reference: graph.getNode(label.id).componentPropertyReferences.map(({ field }) => field),
+    layers: [graph.getNode(label.id).text, ...[inherited, overridden].map(({ id }) =>
+      graph.getChildren(id)[0].text)],
+    assignment: Object.values(graph.getNode(overridden.id).componentPropertyAssignments),
+  };
+}
+
+function textPropertyCase(equal, ids, send, save) {
+  const port = textPropertyFixture(ids), core = textPropertyFixture(ids);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("text property", port.graph);
+  const writer = session.attach("writer");
+  const expose = { kind: "componentPropertyExpose", id: port.label.id, field: "TEXT", name: "Label" };
+  const change = { kind: "componentPropertyDefault", id: port.component.id, value: "Continue" };
+  const followUp = { kind: "componentPropertyDefault", id: port.component.id, value: "Proceed" };
+  const assign = { kind: "instancePropertySet", id: port.overridden.id, value: "Upgrade" };
+  const snapshot = () => textPropertyState(port.graph, port);
+  const compare = () => {
+    source.flushComponentSync();
+    equal(snapshot(), textPropertyState(core.graph, core));
+  };
+  const step = (intent, direct, texts) => {
+    const before = snapshot(), revision = writer.snapshot().revision;
+    const result = send(writer, intent);
+    direct();
+    compare();
+    const after = snapshot();
+    equal(result.revision, revision + 1);
+    equal(after.layers, texts);
+    send(writer, undo);
+    source.undo.undo();
+    compare();
+    equal(snapshot(), before);
+    send(writer, redo);
+    source.undo.redo();
+    compare();
+    equal(snapshot(), after);
+    return result.propertyId;
+  };
+  try {
+    let coreId;
+    const propertyId = step(expose, () => {
+      coreId = source.exposeComponentProperty(core.label.id, "TEXT", expose.name);
+    }, ["Button", "Button", "Button"]);
+    equal(propertyId.startsWith("prop:"), true);
+    const state = writer.snapshot();
+    for (const [intent, reason] of [
+      [{ ...expose, name: "  " }, "invalid"],
+      [{ ...expose, name: " Label " }, "invalid"],
+      [{ ...expose, field: "INSTANCE_SWAP", name: "Other" }, "invalid"],
+      [{ ...expose, field: "", name: "Other" }, "invalid"],
+      [{ ...expose, id: port.icon.id, name: "Icon text" }, "invalid"],
+      [{ ...expose, id: port.component.id, name: "Self" }, "invalid"],
+      [{ ...expose, id: "missing", name: "Missing" }, "unknown-layer"],
+      [{ ...expose, id: port.graph.getChildren(port.inherited.id)[0].id, name: "Instance text" }, "invalid"],
+      [{ ...expose, id: port.protectedLabel.id, name: "Locked" }, "library-definition"],
+      [{ ...change, id: port.protectedComponent.id, propertyId }, "library-definition"],
+      [{ ...change, propertyId, value: 123 }, "invalid"],
+      [{ ...assign, propertyId: "missing" }, "invalid"],
+      [{ ...assign, id: port.component.id, propertyId }, "invalid"],
+      [{ ...assign, propertyId, value: false }, "invalid"],
+    ]) equal(writer.apply(writer.request(intent)).reason, reason);
+    equal(writer.snapshot(), state);
+    step({ ...change, propertyId }, () => {
+      source.setComponentPropertyDefault(core.component.id, coreId, change.value);
+    }, ["Continue", "Continue", "Continue"]);
+    step({ ...assign, propertyId }, () => {
+      source.setInstanceComponentProperty(core.overridden.id, coreId, assign.value);
+    }, ["Continue", "Continue", "Upgrade"]);
+    step({ ...followUp, propertyId }, () => {
+      source.setComponentPropertyDefault(core.component.id, coreId, followUp.value);
+    }, ["Proceed", "Proceed", "Upgrade"]);
+    const beforeNoOp = writer.snapshot();
+    send(writer, { ...followUp, propertyId });
+    send(writer, { ...assign, propertyId });
+    equal(writer.snapshot(), beforeNoOp);
+    const copy = textPropertyFixture(ids);
+    const playback = replay("text property replay", session.log(), undefined, copy.graph);
+    try {
+      const [definition] = copy.graph.getNode(copy.component.id).componentPropertyDefinitions;
+      equal(definition.id !== propertyId, true);
+      equal(copy.graph.getNode(copy.label.id).componentPropertyReferences, [{ propertyId: definition.id, field: "TEXT" }]);
+      equal(copy.graph.getNode(copy.overridden.id).componentPropertyAssignments, { [definition.id]: "Upgrade" });
+      equal(textPropertyState(copy.graph, copy), snapshot());
+    } finally {
+      playback.session.close();
+    }
+    if (save) return save(port, snapshot());
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
+export function textPropertyArchiveCase(equal, ids, send) {
+  return textPropertyCase(equal, ids, send, async (port, expected) => {
+    const { openArchive } = await import("../../engine/archive.mjs");
+    const reopened = await openArchive((await figFormat.writeDocument(port.graph)).data);
+    try {
+      equal(textPropertyState(reopened.graph, port), expected);
+      const [definition] = reopened.graph.getNode(port.component.id).componentPropertyDefinitions;
+      equal(reopened.graph.getNode(port.label.id).componentPropertyReferences, [{ propertyId: definition.id, field: "TEXT" }]);
+      equal(reopened.graph.getNode(port.overridden.id).componentPropertyAssignments, { [definition.id]: "Upgrade" });
+    } finally {
+      reopened.close();
+    }
+  });
+}
+
+function exposureFixture(ids) {
+  const { graph, component, label, inherited, protectedComponent } = textPropertyFixture(ids);
+  const page = graph.pageOf(component.id);
+  const card = graph.createNode("COMPONENT", page, { name: "Card", width: 150, height: 60 });
+  const frame = graph.createNode("FRAME", card.id, { name: "Body", width: 130, height: 50 });
+  const action = graph.createInstance(component.id, frame.id);
+  const locked = graph.createInstance(component.id, card.id);
+  graph.updateNode(locked.id, { locked: true, isExposedInstance: true });
+  const protectedAction = graph.createInstance(component.id, protectedComponent.id);
+  const plain = graph.createNode("COMPONENT", page, { width: 10, height: 10 });
+  const bare = graph.createInstance(plain.id, frame.id);
+  return { graph, component, label, inherited, card, action, locked, protectedAction, bare };
+}
+
+function nestedExposureState(graph, { action, card }, outer) {
+  const read = node => ({
+    text: graph.getChildren(node.id)[0].text,
+    assignments: componentPropertyDefinitions(graph, node).filter(def => def.type === "TEXT")
+      .map(({ id }) => node.componentPropertyAssignments[id] ?? null),
+  });
+  return {
+    exposed: graph.getNode(action.id).isExposedInstance,
+    shown: exposedInstances(graph, graph.getNode(outer)).map(node => node.name),
+    values: [read(graph.getNode(action.id)), read(graph.getChildren(graph.getChildren(outer)[0].id)[0])],
+    outerComponent: graph.getNode(outer).componentId === card.id,
+  };
+}
+
+async function saveNestedExposure(port, outer, expected, equal) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const reopened = await openArchive((await figFormat.writeDocument(port.graph)).data);
+  try {
+    equal(nestedExposureState(reopened.graph, port, outer), expected);
+  } finally {
+    reopened.close();
+  }
+}
+
+export function nestedExposureCase(equal, ids, send, archive = false) {
+  const port = exposureFixture(ids), core = exposureFixture(ids);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("nested exposure", port.graph);
+  const writer = session.attach("writer");
+  const setExposure = (id, exposed) => ({ kind: "instanceExposureSet", id, exposed });
+  try {
+    const { propertyId } = send(writer, { kind: "componentPropertyExpose", id: port.label.id, field: "TEXT", name: "Label" });
+    const coreProperty = source.exposeComponentProperty(core.label.id, "TEXT", "Label");
+    const { created: outer } = send(writer, { kind: "instanceCreate", componentId: port.card.id });
+    const coreOuter = source.createInstanceFromComponent(core.card.id, 0, 0, core.graph.pageOf(core.card.id));
+    const occurrence = (graph, owner) => graph.getChildren(graph.getChildren(owner)[0].id)[0];
+    const nested = occurrence(port.graph, outer);
+    const coreNested = occurrence(core.graph, coreOuter);
+    const assign = { kind: "instancePropertySet", id: nested.id, propertyId, value: "Upgrade" };
+    const snapshot = () => nestedExposureState(port.graph, port, outer);
+    const compare = () => {
+      source.flushComponentSync();
+      equal(snapshot(), nestedExposureState(core.graph, core, coreOuter));
+    };
+    const step = (intent, direct) => {
+      const before = snapshot(), revision = writer.snapshot().revision;
+      equal(send(writer, intent).revision, revision + 1);
+      direct();
+      compare();
+      const after = snapshot();
+      send(writer, undo);
+      source.undo.undo();
+      compare();
+      equal(snapshot(), before);
+      send(writer, redo);
+      source.undo.redo();
+      compare();
+      equal(snapshot(), after);
+    };
+    const before = writer.snapshot();
+    for (const [intent, reason] of [
+      [assign, "invalid"],
+      [setExposure(nested.id, true), "invalid"],
+      [setExposure(port.inherited.id, true), "invalid"],
+      [setExposure(port.bare.id, true), "invalid"],
+      [setExposure(port.locked.id, false), "invalid"],
+      [setExposure(port.action.id, "true"), "invalid"],
+      [setExposure(port.protectedAction.id, true), "library-definition"],
+      [{ ...assign, id: port.protectedAction.id }, "library-definition"],
+      [setExposure("missing", true), "unknown-layer"],
+      [{ ...assign, id: exposedInstances(port.graph, port.graph.getNode(outer))[0].id }, "invalid"],
+    ]) equal(writer.apply(writer.request(intent)).reason, reason);
+    equal(writer.snapshot(), before);
+    const toggle = exposed => step(setExposure(port.action.id, exposed),
+      () => equal(source.setInstanceExposed(core.action.id, exposed), true));
+    toggle(true);
+    equal(snapshot().shown.length, 2);
+    const exposed = writer.snapshot();
+    for (const invalid of [{ ...assign, propertyId: "missing" }, { ...assign, value: true }])
+      equal(writer.apply(writer.request(invalid)).reason, "invalid");
+    equal(writer.snapshot(), exposed);
+    step(assign, () => source.setInstanceComponentProperty(coreNested.id, coreProperty, "Upgrade"));
+    equal(snapshot().values, [
+      { text: "Button", assignments: [null] }, { text: "Upgrade", assignments: ["Upgrade"] },
+    ]);
+    toggle(false);
+    equal(snapshot().shown.length, 1);
+    const hidden = writer.snapshot();
+    equal(writer.apply(writer.request({ ...assign, value: "Hidden" })).reason, "invalid");
+    equal(writer.snapshot(), hidden);
+    toggle(true);
+    const unchanged = writer.snapshot(), entries = session.log().length;
+    send(writer, setExposure(port.action.id, true));
+    send(writer, assign);
+    equal(writer.snapshot(), unchanged);
+    equal(session.log().length, entries);
+
+    const newId = ids(5252);
+    let replaying = false;
+    const copy = exposureFixture(() => {
+      const fixtureId = ids();
+      return () => replaying ? newId() : fixtureId();
+    });
+    replaying = true;
+    const playback = replay("nested exposure replay", session.log(), undefined, copy.graph);
+    try {
+      const replayed = playback.views.get("writer").snapshot().selection[0];
+      const [definition] = copy.graph.getNode(copy.component.id).componentPropertyDefinitions;
+      equal(replayed !== outer, true);
+      equal(definition.id !== propertyId, true);
+      equal(occurrence(copy.graph, replayed).componentPropertyAssignments, { [definition.id]: "Upgrade" });
+      equal(nestedExposureState(copy.graph, copy, replayed), snapshot());
+    } finally {
+      playback.session.close();
+    }
+    if (archive) return saveNestedExposure(port, outer, snapshot(), equal);
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
+export function componentCases(test, equal, ids, send) {
+  test("Boolean visibility authoring matches Core through history and replay", () => visibilityCase(equal, ids, send));
+  test("Text property authoring matches Core through history and replay", () => textPropertyCase(equal, ids, send));
+  test("Exposed nested instances match Core through history and replay", () => nestedExposureCase(equal, ids, send));
+  for (const acrossPages of [false, true]) {
+    test(`component propagation ${acrossPages ? "across pages" : "on one page"}`, () => {
+      const fixture = () => {
+        const graph = new SceneGraph(ids());
+        const [page] = graph.getPages();
+        const other = acrossPages ? graph.addPage("Instances") : page;
+        const component = graph.createNode("COMPONENT", page.id, { width: 80, height: 60 });
+        const local = graph.createInstance(component.id, page.id);
+        const instance = acrossPages ? graph.createInstance(component.id, other.id) : local;
+        return { graph, page, other, component, local, instance };
+      };
+      const port = fixture(), core = fixture();
+      const source = createEditor({ graph: core.graph });
+      const session = bindDocument("components", port.graph);
+      const writer = session.attach("writer"), peer = session.attach("peer");
+      if (acrossPages) send(peer, { kind: "page", id: port.other.id });
+      let local = writer.snapshot(), remote = peer.snapshot();
+      const opacities = (state, id) => state.rows.find(row => row.id === id).opacity;
+      const edit = opacity(port.component.id, 0.5);
+      const update = (view, before, incremental) => {
+        const reply = view.sync(before.revision, before.visit);
+        equal(Boolean(reply.delta), incremental);
+        equal(reply.revision, before.revision + 1);
+        equal(reply.sequence, before.sequence + 1);
+        const after = receive(before, reply);
+        equal(after, view.snapshot());
+        return after;
+      };
+      try {
+        for (const [intent, direct, expected] of [
+          [edit, () => source.updateNodeWithUndo(core.component.id, { opacity: 0.5 }), 0.5],
+          [undo, () => source.undo.undo(), 1],
+          [redo, () => source.undo.redo(), 0.5],
+        ]) {
+          direct();
+          source.flushComponentSync();
+          equal(core.graph.getNode(core.instance.id).opacity, expected);
+          const editsOtherPage = acrossPages && intent.kind === "undo";
+          send(editsOtherPage ? peer : writer, intent);
+          local = update(writer, local, !editsOtherPage);
+          remote = update(peer, remote, !acrossPages || editsOtherPage);
+          equal(opacities(local, port.local.id), core.graph.getNode(core.local.id).opacity);
+          equal(opacities(remote, port.instance.id), core.graph.getNode(core.instance.id).opacity);
+        }
+        const before = local;
+        send(writer, opacity(port.component.id, 0.75));
+        const reply = writer.sync(before.revision, before.visit);
+        const stale = { ...reply, delta: { ...reply.delta,
+          changed: reply.delta.changed.filter(row => row.id !== port.local.id),
+        } };
+        equal(opacities(receive(before, stale), port.local.id), 0.5);
+        equal(opacities(receive(before, reply), port.local.id), 0.75);
+        equal(opacities(writer.snapshot(), port.local.id), 0.75);
+      } finally {
+        session.close();
+        source.dispose();
+        source.releaseGraphResources();
+      }
+    });
+  }
+
+  test("component and instance intents match Core through one-step history and replay", () => {
+    const graph = new SceneGraph(ids()), reference = new SceneGraph(ids());
+    const session = bindDocument("component authoring", graph);
+    const writer = session.attach("writer");
+    const source = createEditor({ graph: reference });
+    const figma = new FigmaAPI(reference, { flushComponentSync: source.flushComponentSync });
+    const page = reference.getPages()[0].id;
+    const step = (intent, action) => {
+      const before = state(graph);
+      const revision = writer.snapshot().revision;
+      const result = send(writer, intent);
+      action();
+      source.flushComponentSync();
+      const after = state(graph);
+      equal(result.revision, revision + 1);
+      equal(after, state(reference));
+      send(writer, undo);
+      source.undo.undo();
+      source.flushComponentSync();
+      equal(state(graph), before);
+      equal(state(graph), state(reference));
+      send(writer, redo);
+      source.undo.redo();
+      source.flushComponentSync();
+      equal(state(graph), after);
+      equal(state(graph), state(reference));
+      return result.created;
+    };
+    const layer = (name, shape) => {
+      const intent = make(name, shape);
+      const id = send(writer, intent).created;
+      equal(id, source.createShape(intent.shape, intent.x, intent.y, intent.width, intent.height, page, name));
+      return id;
+    };
+    try {
+      const frame = layer("Button/Default", "FRAME");
+      send(writer, choose(frame));
+      source.select([frame]);
+      equal(step({ kind: "componentCreate" }, () => source.createComponentFromSelection()), frame);
+      const rectangle = layer("Button/Hover");
+      const second = step({ kind: "componentCreate", ids: [rectangle] }, () => {
+        source.select([rectangle]);
+        source.createComponentFromSelection();
+      });
+      equal(graph.getNode(second).childIds, [rectangle]);
+      const set = step({ kind: "componentSetCreate", ids: [frame, second] }, () => {
+        source.select([frame, second]);
+        source.recordEdit({ label: "Create component set", selection: "restore" }, () => {
+          source.createComponentSetFromComponents();
+        });
+      });
+      equal(graph.getNode(set).childIds, [frame, second]);
+      equal(graph.getNode(set).componentPropertyDefinitions[0].variantOptions, ["Default", "Hover"]);
+      const instance = step({ kind: "instanceCreate", componentId: frame }, () => {
+        source.createInstanceFromComponent(frame);
+      });
+      send(writer, opacity(instance, 0.375));
+      source.updateNodeWithUndo(instance, { opacity: 0.375 });
+      step({ kind: "instanceSwap", id: instance, componentId: second }, () => {
+        source.recordEdit({ label: "swap", selection: "keep" }, () => {
+          figma.getNodeById(instance).swapComponent(figma.getNodeById(second));
+          source.runLayoutForNode(instance);
+        });
+      });
+      equal([graph.getNode(instance).componentId, graph.getNode(instance).opacity], [second, 0.375]);
+      step({ kind: "instanceReset", id: instance }, () => {
+        source.recordEdit({ label: "reset", selection: "keep" }, () => {
+          figma.getNodeById(instance).removeOverrides();
+          source.runLayoutForNode(instance);
+        });
+      });
+      equal(graph.getNode(instance).opacity, 1);
+      step({ kind: "instanceDetach", id: instance }, () => {
+        source.select([instance]);
+        source.detachInstance();
+      });
+      equal(graph.getNode(instance).type, "FRAME");
+      equal(graph.getChildren(instance).length, 1);
+      const copy = new SceneGraph(ids(4243));
+      const playback = replay("component replay", session.log(), undefined, copy);
+      try {
+        const copied = playback.views.get("writer").snapshot();
+        equal(copied.selection[0] === instance, false);
+        equal(copy.getNode(copied.selection[0]).type, "FRAME");
+        equal(state(copy, true), state(graph, true));
+      } finally {
+        playback.session.close();
+      }
+    } finally {
+      session.close();
+      source.dispose();
+      source.releaseGraphResources();
+    }
+  });
+
+  test("component intents refuse empty, invalid, protected and unauthorized targets", () => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const other = graph.addPage("Library");
+    const source = {
+      readOnly: true, sourceNodeId: "source",
+      identity: { libraryId: "library", assetKey: "asset", revisionId: "v1" },
+    };
+    const protectedComponent = graph.createNode("COMPONENT", page.id, { librarySource: source });
+    const local = graph.createNode("COMPONENT", page.id, {});
+    const remote = graph.createNode("COMPONENT", other.id, { librarySource: source });
+    const instance = graph.createInstance(local.id, page.id);
+    graph.updateNode(instance.id, { librarySource: source });
+    const session = bindDocument("protected components", graph);
+    const writer = session.attach("writer"), reader = session.attach("reader", "read");
+    const initial = writer.snapshot();
+    const blocked = { kind: "instanceCreate", componentId: local.id };
+    try {
+      for (const [intent, reason] of [
+        [{ kind: "componentCreate" }, "invalid"],
+        [{ kind: "componentCreate", ids: [local.id, local.id] }, "invalid"],
+        [{ kind: "componentCreate", ids: [remote.id] }, "unknown-layer"],
+        [{ kind: "componentSetCreate", ids: [local.id] }, "invalid"],
+        [{ kind: "componentSetCreate", ids: [local.id, protectedComponent.id] }, "library-definition"],
+        [{ ...blocked, componentId: "missing" }, "unknown-component"],
+        [{ ...blocked, x: 12 }, "invalid"],
+        [{ kind: "instanceReset", id: instance.id }, "library-definition"],
+        [{ kind: "instanceSwap", id: instance.id, componentId: local.id }, "library-definition"],
+        [{ kind: "instanceDetach", id: instance.id }, "library-definition"],
+        [opacity(protectedComponent.id, 0.5), "library-definition"],
+        [{ kind: "delete", id: protectedComponent.id }, "library-definition"],
+      ]) equal(writer.apply(writer.request(intent)).reason, reason);
+      equal(reader.apply(reader.request(blocked)).reason, "forbidden");
+      equal(writer.beginDrag(protectedComponent.id), null);
+      equal(writer.snapshot(), initial);
+      const placed = send(writer, { ...blocked, componentId: remote.id, x: 10, y: 20 }).created;
+      equal(graph.getNode(placed).componentId, remote.id);
+      equal(graph.getNode(remote.id).librarySource, source);
+      const before = writer.snapshot();
+      send(writer, { kind: "instanceSwap", id: placed, componentId: remote.id });
+      equal(writer.snapshot(), before);
+    } finally {
+      session.close();
+    }
+  });
+}
+
+export async function componentArchiveCase(equal, ids, send) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const other = graph.addPage("Instances");
+  const definitions = graph.addPage("Definitions");
+  const a = graph.createNode("COMPONENT", page.id, { name: "Source", width: 48, height: 40 });
+  const b = graph.createNode("COMPONENT", definitions.id, { name: "Target", width: 64, height: 40 });
+  const c = graph.createNode("COMPONENT", definitions.id, { name: "Second target" });
+  const sibling = graph.createNode("RECTANGLE", definitions.id, { name: "Unrelated", opacity: 0.75 });
+  graph.createNode("RECTANGLE", b.id, { name: "Copy" });
+  const i = graph.createInstance(a.id, other.id, { x: 16, y: 20 });
+  const archive = await openArchive((await figFormat.writeDocument(graph)).data);
+  const session = bindDocument("components FIG", archive.graph);
+  const writer = session.attach("writer");
+  try {
+    equal(archive.pending(other.id), true);
+    send(writer, { kind: "page", id: other.id });
+    send(writer, opacity(i.id, 0.375));
+    equal(archive.pending(definitions.id), true);
+    equal(archive.graph.getNode(b.id), undefined);
+    const invalid = { kind: "instanceCreate", componentId: sibling.id };
+    const before = writer.snapshot();
+    equal(writer.apply(writer.request(invalid)).reason, "unknown-component");
+    equal(writer.snapshot(), before);
+    send(writer, { kind: "instanceSwap", id: i.id, componentId: b.id });
+    send(writer, undo);
+    equal(archive.graph.getNode(i.id).componentId, a.id);
+    send(writer, redo);
+    equal(archive.graph.getNode(i.id).componentId, b.id);
+    equal(archive.graph.getNode(c.id), undefined);
+    const created = send(writer, { kind: "instanceCreate", componentId: c.id }).created;
+    send(writer, undo);
+    equal(archive.graph.getNode(created), undefined);
+    send(writer, redo);
+    equal(archive.graph.getNode(created).componentId, c.id);
+    equal(archive.pending(definitions.id), true);
+    equal(archive.graph.getNode(sibling.id), undefined);
+    const reopened = await openArchive((await archive.save()).data);
+    try {
+      equal(archive.pending(definitions.id), true);
+      reopened.load(other.id);
+      const node = reopened.graph.getNode(i.id);
+      equal([node.componentId, node.opacity, node.x, node.y], [b.id, 0.375, 16, 20]);
+      equal(reopened.graph.getChildren(i.id).map(node => node.name), ["Copy"]);
+      equal(reopened.graph.getNode(created).componentId, c.id);
+      equal(reopened.pending(definitions.id), true);
+      reopened.load(definitions.id);
+      equal(reopened.graph.getChildren(definitions.id).map(node => node.id), [b.id, c.id, sibling.id]);
+      equal(reopened.graph.getNode(sibling.id).opacity, 0.75);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    session.close();
+  }
+}
+
+function nestedFixture(ids) {
+  const graph = new SceneGraph(ids());
+  const api = new FigmaAPI(graph);
+  const collection = api.variables.createVariableCollection("Theme");
+  const dark = collection.addMode("Dark");
+  const slot = createComponentPropertyId();
+  const tone = api.variables.createVariable("Tone", collection, "COLOR");
+  tone.setValueForMode(collection.modes[0].modeId, { r: 1, g: 0, b: 0, a: 1 });
+  tone.setValueForMode(dark, { r: 0, g: 0, b: 1, a: 1 });
+  const icon = (name, text) => {
+    const component = api.createComponent();
+    component.name = name;
+    const label = graph.createNode("TEXT", component.id, {
+      name: "Label", autoRename: false, text, width: 72, height: 20, textAutoResize: "NONE",
+    });
+    api.getNodeById(label.id).fills = [api.variables.setBoundVariableForPaint(
+      { type: "SOLID", color: { r: 0, g: 0, b: 0 }, opacity: 1 }, "color", tone)];
+    graph.updateNode(component.id, {
+      componentPropertyDefinitions: [{ id: slot, name: "Body", type: "SLOT", defaultValue: "" }],
+    });
+    graph.createNode("FRAME", component.id, {
+      name: "Body", componentPropertyReferences: [{ propertyId: slot, field: "SLOT_CONTENT" }],
+    });
+    component.children[1].appendChild(Object.assign(api.createRectangle(), { name: "Supplied" }));
+    return component;
+  };
+  const first = icon("Original", "Default"), second = icon("Replacement", "Alternate");
+  const outer = api.createComponent();
+  outer.appendChild(first.createInstance());
+  const occurrence = outer.createInstance();
+  const nested = occurrence.children[0];
+  const label = nested.children[0].id;
+  graph.updateNode(label, { text: "Override" });
+  recordInstanceOverride(graph, label, ["text"]);
+  nested.setExplicitVariableModeForCollection(collection, dark);
+  const supplied = nested.children[1].children[0].id;
+  graph.updateNode(supplied, { opacity: 0.5 });
+  recordInstanceOverride(graph, supplied, ["opacity"]);
+  return { graph, first: first.id, second: second.id, outer: outer.id,
+    occurrence: occurrence.id, collection: collection.id, dark };
+}
+
+function nestedFields(graph, occurrence) {
+  const [nested] = graph.getChildren(occurrence);
+  const [label, slot] = graph.getChildren(nested.id);
+  const { r, g, b } = label.fills[0].color;
+  return {
+    component: instanceMainComponent(graph, nested)?.id,
+    text: label.text,
+    modes: { ...nested.variableModes },
+    color: [r, g, b],
+    content: graph.getChildren(slot.id).map(({ name, type, opacity }) => [name, type, opacity]),
+  };
+}
+
+export async function nestedComponentArchiveCase(equal, ids, send) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const { graph, first, second, outer, occurrence, collection, dark } = nestedFixture(ids);
+  const initial = (await figFormat.writeDocument(graph)).data;
+  const archive = await openArchive(initial);
+  const reference = await openArchive(initial);
+  const session = bindDocument("nested components", archive.graph);
+  const writer = session.attach("writer");
+  const source = createEditor({ graph: reference.graph });
+  const api = new FigmaAPI(reference.graph, { flushComponentSync: source.flushComponentSync });
+  const current = () => nestedFields(archive.graph, occurrence);
+  const compare = (actual = current()) => equal(actual, nestedFields(reference.graph, occurrence));
+  const checkArchive = async () => {
+    const reopened = await openArchive((await archive.save()).data);
+    try {
+      equal(nestedFields(reopened.graph, occurrence), current());
+    } finally {
+      reopened.close();
+    }
+  };
+  const checkReplay = async () => {
+    const copy = await openArchive(initial);
+    try {
+      const playback = replay("nested components replay", session.log(), undefined, copy.graph);
+      try {
+        equal(nestedFields(copy.graph, occurrence), current());
+      } finally {
+        playback.session.close();
+      }
+    } finally {
+      copy.close();
+    }
+  };
+  const step = (intent, edit) => {
+    const id = archive.graph.getChildren(occurrence)[0].id;
+    const before = writer.snapshot().revision;
+    const result = send(writer, { ...intent, id });
+    source.recordEdit({ label: intent.kind, selection: "keep" }, () => {
+      edit(api.getNodeById(id));
+      source.runLayoutForNode(id);
+    });
+    source.flushComponentSync();
+    equal(result.revision, before + 1);
+    compare();
+    send(writer, undo);
+    source.undo.undo();
+    source.flushComponentSync();
+    compare();
+    send(writer, redo);
+    source.undo.redo();
+    source.flushComponentSync();
+    compare();
+  };
+  try {
+    compare();
+    const before = current();
+    equal([before.component, before.text, before.modes[collection], before.color, before.content],
+      [first, "Override", dark, [0, 0, 1], [["Supplied", "RECTANGLE", 0.5]]]);
+    step({ kind: "instanceSwap", componentId: second }, nested => nested.swapComponent(api.getNodeById(second)));
+    equal(current().component, second);
+    equal(current().content.map(n => n[0]), ["Supplied"]);
+    let detected = false;
+    try {
+      compare({ ...current(), content: [] });
+    } catch {
+      detected = true;
+    }
+    equal(detected, true);
+    await checkArchive();
+    await checkReplay();
+    step({ kind: "instanceReset" }, nested => nested.removeOverrides());
+    const reset = current();
+    equal([reset.component, reset.text, reset.modes, reset.color, reset.content],
+      [first, "Default", {}, [1, 0, 0], [["Supplied", "RECTANGLE", 1]]]);
+    await checkArchive();
+    await checkReplay();
+    const created = send(writer, { kind: "instanceCreate", componentId: outer }).created;
+    send(writer, { kind: "instanceSwap", id: archive.graph.getChildren(created)[0].id, componentId: second });
+    const copy = await openArchive(initial);
+    try {
+      const playback = replay("created nested instance replay", session.log(), undefined, copy.graph);
+      try {
+        const [replayed] = playback.views.get("writer").snapshot().selection;
+        equal(replayed === created, false);
+        equal(nestedFields(copy.graph, replayed), nestedFields(archive.graph, created));
+      } finally {
+        playback.session.close();
+      }
+    } finally {
+      copy.close();
+    }
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+    archive.close();
+    reference.close();
+  }
+}
+
+export async function libraryComponentArchiveCase(equal, ids, send) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const { graph: library, first, second } = nestedFixture(ids);
+  const libraryId = "components";
+  const primary = "primary", secondary = "secondary";
+  const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
+  library.updateNode(first, { componentKey: primary, width: 96, height: 48, fills: fill(0.8, 0.9, 1) });
+  library.updateNode(second, { componentKey: secondary, width: 96, height: 48 });
+  const spare = library.createCollection("Unrelated");
+  const spareValue = library.createVariable("Width", "FLOAT", spare.id, 20);
+  library.bindVariable(second, "width", spareValue.id);
+  const publish = async () => {
+    await publishLibraryInDocument(library, { libraryId, name: "Components", assetIds: [first, second, spare.id] });
+    const file = await openArchive((await figFormat.writeDocument(library)).data);
+    try {
+      return await readPublishedLibraryRevision(file.graph);
+    } finally {
+      file.close();
+    }
+  };
+  const v1 = await publish();
+  const insertGraph = new SceneGraph(ids(4242));
+  const insertSession = bindDocument("insert local library", insertGraph);
+  const insertView = insertSession.attach("writer");
+  try {
+    const insert = { type: "libraryInsert", libraryId, revision: v1, assetKey: primary, x: 22, y: 31 };
+    equal(insertView.apply(insertView.request({ ...insert, assetKey: "missing" })).reason, "unknown-library-asset");
+    equal(insertView.snapshot().revision, 0);
+    const { created } = send(insertView, insert);
+    const read = (graph, id) => {
+      const node = graph.getNode(id);
+      return [node.type, node.x, node.y, graph.getNode(node.componentId).librarySource.identity];
+    };
+    const expected = ["INSTANCE", 22, 31, { libraryId, assetKey: primary, revisionId: v1.manifest.revisionId }];
+    equal(read(insertGraph, created), expected);
+    equal(insertView.snapshot().selection, [created]);
+    send(insertView, undo);
+    equal([insertGraph.getNode(created), insertGraph.enabledLibraries.size], [undefined, 0]);
+    send(insertView, redo);
+    equal(read(insertGraph, created), expected);
+    const rebuiltGraph = new SceneGraph(ids(4244));
+    const rebuilt = replay("replayed library insert", insertSession.log(), undefined, rebuiltGraph);
+    try {
+      const [id] = rebuilt.views.get("writer").snapshot().selection;
+      equal(read(rebuiltGraph, id), expected);
+    } finally {
+      rebuilt.session.close();
+    }
+  } finally {
+    insertSession.close();
+  }
+  const consumer = new SceneGraph(ids(4243));
+  const [page] = consumer.getPages();
+  const a = materializeLibraryAsset(consumer, v1, primary).componentId;
+  const b = materializeLibraryAsset(consumer, v1, secondary).componentId;
+  const api = new FigmaAPI(consumer);
+  const outer = api.createComponent();
+  outer.resize(160, 80);
+  outer.appendChild(api.getNodeById(a).createInstance());
+  const occurrence = outer.createInstance();
+  const other = consumer.createInstance(b, page.id, { x: 190, y: 0 });
+  const [nested] = occurrence.children;
+  const [label, body] = nested.children;
+  consumer.updateNode(label.id, { text: "Override" });
+  recordInstanceOverride(consumer, label.id, ["text"]);
+  const theme = api.variables.getVariableCollectionById(
+    [...consumer.variableCollections.values()].find(item => item.name === "Theme").id);
+  const dark = theme.modes.find(mode => mode.name === "Dark").modeId;
+  nested.setExplicitVariableModeForCollection(theme, dark);
+  const [supplied] = body.children;
+  consumer.updateNode(supplied.id, { opacity: 0.5 });
+  recordInstanceOverride(consumer, supplied.id, ["opacity"]);
+
+  library.updateNode(first, { fills: fill(0.5, 1, 0.75) });
+  const [sourceLabel] = library.getChildren(first);
+  library.updateNode(sourceLabel.id, { x: 12, text: "Changed default" });
+  library.updateNode(second, { opacity: 0.25 });
+  new FigmaAPI(library).variables.getVariableById(spareValue.id).setValueForMode(spare.defaultModeId, 80);
+  const v2 = await publish();
+  const update = { type: "libraryUpdate", libraryId, revision: v2,
+    assetKeys: [primary], expectedRevisionId: v1.manifest.revisionId };
+  const disconnect = { type: "libraryDisconnect", libraryId };
+  const fields = graph => {
+    const [nested] = graph.getChildren(occurrence.id);
+    const [label] = graph.getChildren(nested.id);
+    const variable = [...graph.variables.values()].find(item => item.name === "Width");
+    const collection = graph.variableCollections.get(variable.collectionId);
+    return {
+      nested: nestedFields(graph, occurrence.id),
+      labelX: label.x,
+      fill: nested.fills[0].color,
+      other: [graph.getNode(other.id).opacity, graph.getNode(other.id).width],
+      resource: [variable.id, variable.key, variable.valuesByMode, collection.id, collection.key],
+      sources: [a, b].map(id => graph.getNode(id)?.librarySource),
+    };
+  };
+  const initial = fields(consumer);
+  const session = bindDocument("local library", consumer);
+  const writer = session.attach("writer");
+  const reject = (view, intent, reason, graph = consumer) => {
+    const before = view.snapshot(), state = fields(graph);
+    equal(view.apply(view.request(intent)).reason, reason);
+    equal(view.snapshot(), before);
+    equal(fields(graph), state);
+  };
+  try {
+    reject(writer, { ...update, libraryId: "missing" }, "unknown-library");
+    reject(writer, { ...disconnect, libraryId: "missing" }, "unknown-library");
+    reject(writer, { ...update, revision: null }, "invalid-library-revision");
+    reject(writer, { ...update, revision: { ...serializeLibraryRevision(v2), manifest: { ...v2.manifest, libraryId: "other" } } },
+      "invalid-library-revision");
+    reject(writer, { ...update, expectedRevisionId: "old" }, "stale-library-update");
+    reject(writer, { ...update, revision: serializeLibraryRevision(v1) }, "stale-library-update");
+    reject(writer, { ...update, assetKeys: [] }, "unknown-library-asset");
+    reject(writer, { ...update, assetKeys: [primary, "absent"] }, "unknown-library-asset");
+    equal(initial.nested, {
+      component: a, text: "Override", modes: { [theme.id]: dark }, color: [0, 0, 1],
+      content: [["Supplied", "RECTANGLE", 0.5]],
+    });
+    equal(initial.sources, [primary, secondary].map(key => {
+      const { sourceId, contentHash } = v1.manifest.assets.find(asset => asset.key === key);
+      return { identity: { libraryId, assetKey: key, revisionId: v1.manifest.revisionId },
+        sourceNodeId: sourceId, readOnly: true, contentHash };
+    }));
+    const before = writer.snapshot().revision;
+    equal(send(writer, update).revision, before + 1);
+    const changed = fields(consumer);
+    const updated = v2.manifest.assets.find(asset => asset.key === primary);
+    equal(changed, { ...initial, labelX: 12, fill: { r: 0.5, g: 1, b: 0.75, a: 1 },
+      sources: [{ ...initial.sources[0], identity: { libraryId, assetKey: primary, revisionId: v2.manifest.revisionId },
+        sourceNodeId: updated.sourceId, contentHash: updated.contentHash }, initial.sources[1]] });
+    equal(consumer.enabledLibraries.get(libraryId).revisionId, v1.manifest.revisionId);
+    send(writer, undo);
+    equal(fields(consumer), initial);
+    send(writer, redo);
+    equal(fields(consumer), changed);
+    reject(writer, update, "stale-library-update");
+
+    const reopened = await openArchive((await figFormat.writeDocument(consumer)).data);
+    const reopenedSession = bindDocument("reopened local library", reopened.graph);
+    const reader = reopenedSession.attach("writer");
+    try {
+      equal(fields(reopened.graph), changed);
+      for (const [id, assetKey] of [[a, primary], [b, secondary]]) {
+        equal(getNodeEditCapability(reopened.graph, id),
+          { editable: false, reason: "library-definition", libraryId, assetKey });
+        reject(reader, opacity(id, 0.5), "unknown-layer", reopened.graph);
+      }
+      const pending = { ...update, assetKeys: [secondary] };
+      const before = reader.snapshot().revision;
+      equal(send(reader, disconnect).revision, before + 1);
+      equal(reopened.graph.enabledLibraries.get(libraryId).enabled, false);
+      reject(reader, pending, "library-disconnected", reopened.graph);
+      send(reader, undo);
+      equal(reopened.graph.enabledLibraries.get(libraryId).enabled, true);
+      send(reader, redo);
+      equal(reopened.graph.enabledLibraries.get(libraryId).enabled, false);
+      equal(fields(reopened.graph), changed);
+      if (process.env.LIBRARY_UPDATE_PNG) {
+        const { headlessRenderNodes } = await import("@open-pencil/core/io/formats/raster");
+        const png = await headlessRenderNodes(reopened.graph, page.id, [occurrence.id], { scale: 2 });
+        equal(Boolean(png?.length), true);
+        await Bun.write(process.env.LIBRARY_UPDATE_PNG, png);
+        console.log("Reopened library occurrence PNG:", png.byteLength, "bytes");
+      }
+    } finally {
+      reopenedSession.close();
+      reopened.close();
+    }
+  } finally {
+    session.close();
+  }
+}

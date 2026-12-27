@@ -1,3 +1,8 @@
+import { basename, dirname, isAbsolute, parse, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const fs = typeof process !== "undefined" && process.versions?.node ? await import("node:fs") : null;
+
 const accessRank = Object.freeze({ read: 0, move: 1, edit: 2 });
 const adapters = ["sdk", "cli", "mcp-stdio", "mcp-http", "browser-bridge"];
 const originRequired = new Set(["mcp-http", "browser-bridge"]);
@@ -50,6 +55,90 @@ const ok = result => ({ ok: true, result });
 const refuse = code => ({ ok: false, error: { code } });
 const invalid = () => refuse("invalid_usage");
 const sameTab = (a, b) => (a ?? null) === (b ?? null);
+const cancelled = () => refuse("cancelled");
+
+function normalizeRoots(roots) {
+  if (!Array.isArray(roots) || Array.from(roots).some(root => !key(root) || root.includes("\0") || !isAbsolute(root)))
+    throw new TypeError("invalid automation roots");
+  return [...new Set(roots.map(root => resolve(root)))];
+}
+
+function within(root, path) {
+  const rest = relative(root, path);
+  return rest !== ".." && !rest.startsWith(".." + sep) && !isAbsolute(rest);
+}
+
+function realAncestor(path) {
+  try {
+    fs.lstatSync(path);
+  } catch (error) {
+    if (error.code !== "ENOENT" || dirname(path) === path) throw error;
+    return resolve(realAncestor(dirname(path)), basename(path));
+  }
+  return fs.realpathSync(path);
+}
+
+function resolveWithinRoots(roots, candidate, anchors) {
+  if (typeof candidate !== "string") return invalid();
+  if (!roots.length || !candidate || candidate.includes("\0")) return refuse("outside_root");
+  const segments = path => path.slice(parse(path).root.length).split(sep === "\\" ? /[\\/]/ : "/")
+    .filter(part => part && part !== ".");
+  const absolute = isAbsolute(candidate);
+  if (!absolute && parse(candidate).root) return refuse("outside_root");
+  const parts = segments(candidate);
+  const candidateVolume = parse(candidate).root;
+  for (const root of roots) {
+    try {
+      const realRoot = realAncestor(root);
+      if (anchors && realRoot !== anchors.get(root)) continue;
+      let remaining = parts;
+      if (absolute) {
+        const prefix = [root, realRoot].filter(path => parse(path).root === candidateVolume)
+          .map(segments).find(prefix => prefix.every((part, index) => parts[index] === part));
+        if (!prefix) continue;
+        remaining = parts.slice(prefix.length);
+      }
+      let path = realRoot;
+      for (const part of remaining) {
+        if (part === ".." && path === realRoot) {
+          path = null;
+          break;
+        }
+        path = realAncestor(resolve(path, part));
+        if (!within(realRoot, path)) {
+          path = null;
+          break;
+        }
+      }
+      if (path !== null) return ok({ path });
+    } catch {
+      // Inaccessible paths and dangling symlinks cannot be verified.
+    }
+  }
+  return refuse("outside_root");
+}
+
+export function resolveRootPath(roots, candidate) {
+  return resolveWithinRoots(normalizeRoots(roots), candidate);
+}
+
+async function untilAbort(signal, execute) {
+  if (!signal) return execute();
+  if (signal.aborted) throw signal.reason;
+  let abort;
+  const interrupted = new Promise((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    return await Promise.race([interrupted, Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return execute();
+    })]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
 
 function mintCredential() {
   const bytes = new Uint8Array(24);
@@ -97,8 +186,12 @@ function intentFor(name, input) {
 
 // validateCredential resolves to a pre-registered client ID. Only the trusted
 // owner can bind a client to a session and grant its attachment access.
-export function createAutomationHost({ allowedOrigins = [], validateCredential, requestConsent, allowEval = false, evaluateIsolated } = {}) {
+export function createAutomationHost({
+  allowedOrigins = [], allowedRoots = [], validateCredential, requestConsent, allowEval = false, evaluateIsolated,
+} = {}) {
   const origins = new Set(allowedOrigins);
+  const hostRoots = normalizeRoots(allowedRoots);
+  const rootAnchors = new Map(hostRoots.map(root => [root, realAncestor(root)]));
   const sessions = new Map();
   const clients = new Map();
   const grants = new Map();
@@ -117,14 +210,14 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
     };
   }
 
-  function bindClient(id, target, access, { origin = null, credential = null } = {}) {
+  function bindClient(id, target, access, { origin = null, credential = null, roots = hostRoots } = {}) {
     if (!key(id) || clients.has(id) || !validTarget(target) || !validAccess(access))
       throw new Error("invalid automation client");
     const { docId, incarnation, tabId = null } = target;
     const entry = sessions.get(docId);
     if (entry?.incarnation !== incarnation) throw new Error("unknown automation session");
     const view = entry.session.attach("automation:" + crypto.randomUUID(), access);
-    const client = { view, docId, incarnation, tabId, access, origin, registered: ++registration, revoke() {
+    const client = { view, docId, incarnation, tabId, access, origin, roots, registered: ++registration, revoke() {
       if (clients.get(id) !== client) return;
       clients.delete(id);
       if (credential !== null) grants.delete(credential);
@@ -137,8 +230,10 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
     return client.revoke;
   }
 
-  function registerClient(id, target, access) {
-    return bindClient(id, target, access);
+  function registerClient(id, target, access, { roots = hostRoots } = {}) {
+    const scoped = normalizeRoots(roots);
+    if (scoped.some(root => !hostRoots.includes(root))) throw new TypeError("invalid automation roots");
+    return bindClient(id, target, access, { roots: scoped });
   }
 
   function listSessions() {
@@ -179,9 +274,11 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
     return ok({ client, active: () => clients.get(id) === client });
   }
 
-  async function resolveTarget(adapter, context = {}) {
+  async function resolveTarget(adapter, context = {}, { signal = null } = {}) {
     if (!adapters.includes(adapter)) return invalid();
-    const resolved = await resolveClient(adapter, context);
+    const resolved = await untilAbort(signal, () => resolveClient(adapter, context))
+      .catch(() => signal?.aborted ? cancelled() : refuse("automation_error"));
+    if (signal?.aborted) return cancelled();
     if (!resolved.ok) return resolved;
     const { client } = resolved.result;
     const contextTab = context?.tabId;
@@ -202,9 +299,16 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
     } catch {
       return invalid();
     }
-    if (!record(copy) || !Object.keys(copy).every(name => ["clientName", "target", "access"].includes(name)) ||
+    if (!record(copy) || !Object.keys(copy).every(name => ["clientName", "target", "access", "roots"].includes(name)) ||
         !validClientName(copy.clientName) || !validTarget(copy.target) || !validAccess(copy.access))
       return invalid();
+    let requestedRoots;
+    try {
+      requestedRoots = Object.hasOwn(copy, "roots") ? normalizeRoots(copy.roots) : hostRoots;
+    } catch {
+      return invalid();
+    }
+    if (requestedRoots.some(root => !hostRoots.includes(root))) return refuse("consent_denied");
     const { clientName, access } = copy;
     const target = { docId: copy.target.docId, incarnation: copy.target.incarnation,
       ...(copy.target.tabId != null && { tabId: copy.target.tabId }) };
@@ -219,9 +323,11 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
     if (typeof requestConsent !== "function" || signal?.aborted) return refuse("consent_denied");
     let decision;
     try {
-      decision = await requestConsent(structuredClone({
+      const prompt = structuredClone({
         adapter, origin: origin ?? null, clientName, target, access,
-      }), { signal });
+        ...((Object.hasOwn(copy, "roots") || hostRoots.length) && { roots: requestedRoots }),
+      });
+      decision = await untilAbort(signal, () => requestConsent(prompt, { signal }));
     } catch {
       return refuse("consent_denied");
     }
@@ -232,6 +338,13 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
     else return refuse("consent_denied");
     if (!validAccess(grantedAccess) || accessRank[grantedAccess] > accessRank[access])
       return refuse("consent_denied");
+    let grantedRoots;
+    try {
+      grantedRoots = record(decision) && Object.hasOwn(decision, "roots") ? normalizeRoots(decision.roots) : requestedRoots;
+    } catch {
+      return refuse("consent_denied");
+    }
+    if (grantedRoots.some(root => !requestedRoots.includes(root))) return refuse("consent_denied");
     if (sessions.get(target.docId) !== entry || entry.incarnation !== target.incarnation || entry.session.ready().reason)
       return refuse("wrong_session");
     const credential = mintCredential();
@@ -240,11 +353,13 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
       bindClient(clientId, target, grantedAccess, {
         origin: originRequired.has(adapter) ? origin : null,
         credential,
+        roots: grantedRoots,
       });
     } catch {
       return refuse("automation_error");
     }
-    return ok({ credential, target, access: grantedAccess });
+    return ok({ credential, target, access: grantedAccess,
+      ...((Object.hasOwn(copy, "roots") || hostRoots.length) && { roots: grantedRoots }) });
   }
 
   async function authorize(adapter, context, { docId, incarnation, tabId }) {
@@ -262,7 +377,31 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
     return ok({ client, active });
   }
 
-  async function route(adapter, context, target, name, input, discovery = false) {
+  async function scopedRoots(adapter, context, target, signal, project) {
+    if (signal?.aborted) return cancelled();
+    if (!adapters.includes(adapter) || !validTarget(target)) return invalid();
+    const requested = { docId: target.docId, incarnation: target.incarnation, tabId: target.tabId };
+    const authorized = await untilAbort(signal, () => authorize(adapter, context, requested))
+      .catch(() => signal?.aborted ? cancelled() : refuse("automation_error"));
+    if (signal?.aborted) return cancelled();
+    if (!authorized.ok) return authorized;
+    const { client, active } = authorized.result;
+    if (!active()) return refuse("invalid_credential");
+    const { reason } = client.view.sync(-1);
+    return reason ? refuse(reason) : project(client.roots);
+  }
+
+  function listRoots(adapter, context, target, { signal = null } = {}) {
+    return scopedRoots(adapter, context, target, signal, roots =>
+      ok({ roots: roots.map(root => ({ uri: pathToFileURL(root).href, name: basename(root) })) }));
+  }
+
+  function resolvePath(adapter, context, target, candidate, { signal = null } = {}) {
+    return scopedRoots(adapter, context, target, signal, roots => resolveWithinRoots(roots, candidate, rootAnchors));
+  }
+
+  async function route(adapter, context, target, name, input, discovery = false, { signal = null } = {}) {
+    if (signal?.aborted) return cancelled();
     if (!adapters.includes(adapter)) return invalid();
     if (!discovery && deferred.includes(name)) return refuse("deferred_to_0403");
     const spec = byName.get(name);
@@ -274,7 +413,13 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
       return invalid();
     }
     if (!validTarget(requested) || (!discovery && (!spec || !valid(spec.inputSchema, args)))) return invalid();
-    const authorized = await authorize(adapter, context, requested);
+    let authorized;
+    try {
+      authorized = await untilAbort(signal, () => authorize(adapter, context, requested));
+    } catch {
+      return signal?.aborted ? cancelled() : refuse("automation_error");
+    }
+    if (signal?.aborted) return cancelled();
     if (!authorized.ok) return authorized;
     const { client: { view, access }, active } = authorized.result;
     if (!active()) return refuse("invalid_credential");
@@ -288,25 +433,28 @@ export function createAutomationHost({ allowedOrigins = [], validateCredential, 
       if (name === "inspect") return ok(projection(before));
       if (name === "export") return ok({ format: args.format, data: JSON.stringify(projection(before)) });
       if (name === "eval") {
-        const value = await evaluateIsolated({ code: args.code, document: structuredClone(projection(before)) });
+        const value = await untilAbort(signal, () =>
+          evaluateIsolated({ code: args.code, document: structuredClone(projection(before)) }, { signal }));
+        if (signal?.aborted) return cancelled();
         if (!active() || view.sync(-1).reason) return refuse("detached");
         return ok(JSON.parse(JSON.stringify(value)));
       }
       const request = view.request(intentFor(name, args), undefined, before.revision, before.visit);
+      if (signal?.aborted) return cancelled();
       const result = view.apply(request);
       if (result.reason) return refuse(result.reason);
       return ok(projection({ ...view.sync(-1), created: result.created }));
     } catch {
-      return refuse("automation_error");
+      return signal?.aborted ? cancelled() : refuse("automation_error");
     }
   }
 
-  return { registerSession, registerClient, listSessions, discover, requestGrant, resolveTarget, route };
+  return { registerSession, registerClient, listSessions, discover, requestGrant, resolveTarget, route, listRoots, resolvePath };
 }
 
 function adapter(host, type, context) {
   const bound = { ...context };
-  return (target, name, input = {}) => host.route(type, bound, target, name, input);
+  return (target, name, input = {}, options) => host.route(type, bound, target, name, input, false, options);
 }
 
 export function createSdkAdapter(host, context) {
@@ -319,7 +467,7 @@ export function createCliAdapter(host, context) {
   const reply = json => ({ exitCode: json.ok ? 0 : json.error.code === "invalid_usage" ? 2 : 1, json });
   return {
     async call(...args) { return reply(await call(...args)); },
-    async list(target) { return reply(await host.route("cli", bound, target, null, null, true)); },
+    async list(target, options) { return reply(await host.route("cli", bound, target, null, null, true, options)); },
   };
 }
 
@@ -327,11 +475,12 @@ export function createMcpAdapter(host, transport, context) {
   if (transport !== "stdio" && transport !== "http") throw new Error("invalid MCP transport");
   const type = "mcp-" + transport;
   const bound = { ...context };
-  return { async request(target, method, params = {}) {
-    if (method === "tools/list" && valid(object(), params)) return host.route(type, bound, target, null, null, true);
+  return { async request(target, method, params = {}, options) {
+    if (method === "tools/list" && valid(object(), params)) return host.route(type, bound, target, null, null, true, options);
+    if (method === "roots/list" && valid(object(), params)) return host.listRoots(type, bound, target, options);
     if (method === "tools/call" && record(params) && key(params.name) &&
         Object.keys(params).every(name => name === "name" || name === "arguments"))
-      return host.route(type, bound, target, params.name, params.arguments === undefined ? {} : params.arguments);
+      return host.route(type, bound, target, params.name, params.arguments === undefined ? {} : params.arguments, false, options);
     return invalid();
   } };
 }

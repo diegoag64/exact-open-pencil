@@ -108,7 +108,15 @@ try {
     try {
       const data = await (await fetch("/layout.fig")).arrayBuffer();
       await capture(labels[0], await ask(labels[0], "open", { name: "Layout.fig", data }));
+      for (const name of ["Hidden vector", "Hidden Boolean"]) {
+        if (!state.rows.find(row => row.name === name)?.hidden) throw Error(name + " is a canvas hit target");
+      }
       const [{ id }] = state.rows;
+      const refused = await ask("Flatten leading frame", "apply", {
+        intent: { kind: "vector", op: "flatten", ids: [id] },
+      }).then(() => null, error => error.message);
+      if (refused !== "Flatten leading frame: Unsupported page contents")
+        throw Error(refused ?? "Flatten left populated frames on an unsupported page");
       const intents = [
         { kind: "layout", id, field: "itemSpacing", value: 18 },
         { kind: "layout", id, field: "heightSizing", value: "HUG" },
@@ -156,6 +164,14 @@ try {
         bitmap.close();
         const red = top => ctx.getImageData(4, top - image.dy, 1, 1).data[0];
         if (red(y) !== 255 || red(y - 1) === 255) throw Error("Shader " + intent.kind + ": stale gap pixels");
+      }
+      for (const [axis, end] of [["height", { x: 80, y: 180 }], ["width", { x: 24, y: 236 }]]) {
+        state = await ask("Straight vector", "apply", {
+          intent: { kind: "vector", op: "penCommit", points: [{ x: 24, y: 180 }, end] },
+        });
+        const row = state.rows.find(row => row.id === state.selection[0]);
+        if (row?.[axis] !== 0 || !row.boxHit || !state.images.some(image => image.id === row.id))
+          throw Error("Painted zero-" + axis + " vector needs a padded canvas hit box");
       }
       return { trace, png: visual && strip.toDataURL("image/png").split(",")[1] };
     } finally {

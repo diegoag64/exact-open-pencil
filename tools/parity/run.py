@@ -71,7 +71,7 @@ def prepare():
     prepare_source()
     env = dict(os.environ, PATH=str(bun.parent) + os.pathsep + os.environ["PATH"])
     for args in (["install", "--ignore-scripts", "--frozen-lockfile"],
-                 ["run", "build:packages", "@open-pencil/core"]):
+                 ["run", "build:packages", "@open-pencil/core", "@open-pencil/comark"]):
         subprocess.run([bun, *args], cwd=SOURCE, env=env, check=True)
     runtime()
 

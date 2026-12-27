@@ -1,15 +1,16 @@
 # LLP 0305: Export assets, documents, slides and code
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
 **Source:** `packages/core/src/io/targets.ts`, `packages/core/src/io/code.ts`, `packages/design-jsx/src`, `packages/dom-css/src`, `packages/emit/src`, `packages/core/tests/io/export-formats.test.ts`, `tests/e2e/export`, `tests/e2e/code`
 **Related:** LLP 0302, LLP 0303, LLP 0304
+**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/jsx.mjs`, `tools/export/lottie.mjs`, `tools/export/pdf.mjs`, `tools/export/pptx.mjs`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`, `evidence/0305-step4.png`, `evidence/0305-step5.png`, `evidence/0305-step6.png`, `evidence/0305-step7.png`, `evidence/0305-step8.png`
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0305/exports` | Every advertised format and target pair produces a consumable artifact with source-equivalent content. (Step 3) | — | unmeasured |
+| `0305/exports` | Every advertised format and target pair produces a consumable artifact with source-equivalent content. (Step 8) | — | unmeasured |
 
 ## Implementation
 
@@ -19,3 +20,58 @@
 ## Verification
 
 3. Decode images, parse vector and PDF output, inspect slide order and media relationships and compile generated projects. Compare renders and text. Reject empty and cross-page selections as the source does. Cancel mid-export and verify cleanup. Fail when a new adapter lacks a case.
+
+## Proof
+
+[Step 1 export boundary](../evidence/0305.md): project settings from the pinned
+adapter matrix and export SVG for document, page, selection and node without a
+workspace or host file picker. Verify structured warnings, saved text, bounds,
+clipping and masks, and collision-safe package entry names. The full property
+remains unmeasured.
+
+[Step 2 workspace export](../evidence/0305.md#step-2-workspace-export-settings-and-warnings):
+the web inspector edits settings for the active page or selection. Verify
+undo/redo, FIG reopen, and the downloaded SVG and warnings for a single layer.
+Page SVG also runs through the session boundary. Other formats are settings
+only in this slice.
+
+[Step 3 raster exports and packages](../evidence/0305.md#step-3-raster-exports-and-packaged-files):
+one Export button writes every PNG, JPEG, WebP and SVG row, for the page or for
+each selected layer, and zips several files. Decoded images, ZIP entries and
+browser downloads verify scale, width and height, quality, transparency, names
+and refusals. A list with a row in another format cannot be exported yet.
+
+[Step 4 PDF exports](../evidence/0305.md#step-4-pdf-exports): the same button
+downloads PDF for a page or selected layer and includes PDF in mixed ZIPs.
+The Core adapter's PDF pages, sizes and searchable text are checked from the
+bytes, including slide order and skipping. Non-runnable rows still prevent
+export, and exports leave the open document unchanged.
+
+[Step 5 PPTX exports](../evidence/0305.md#step-5-pptx-exports): the same button
+downloads a PPTX or includes it in a mixed ZIP. The downloaded files preserve
+slide order and editable text, and link each slide to its own raster fallback.
+The engine matches Core's deck order across pages and keeps skipped slides
+hidden. Export leaves the open document unchanged.
+
+[Step 6 HTML deck export](../evidence/0305.md#step-6-html-deck-export): the
+engine's `exportHTML` writes the page that presents a deck, with its pictures
+inline or in a ZIP with their stylesheet. Headless Chromium verifies slide
+order, skipped and hidden slides, inert design text and that the deck loads
+nothing from the network. The source's Export panel offers no HTML row, so the
+workspace has no control for it. The source reaches it with `openpencil export
+-f html --html standalone`, which the port does not have yet. Bundled font
+files (`fonts: "assets"`) are untested.
+
+[Step 7 Lottie and dotLottie export](../evidence/0305.md#step-7-lottie-and-dotlottie-export):
+the same button downloads Lottie JSON and dotLottie archives for one layer,
+including in mixed ZIPs. The probe checks motion keyframes, image assets and
+warnings against Core, and verifies target refusals and unchanged document state.
+
+[Step 8 JSX and Tailwind JSX export](../evidence/0305.md#step-8-jsx-and-tailwind-jsx-export):
+the engine's `exportJSX` writes Design JSX for a node or selection and Tailwind
+JSX for a node, selection, page or the document's first page. Neither is a
+saved Export panel row. The probe round-trips Design JSX and compiles and
+renders Tailwind JSX, checking selection order, inert strings and motion.
+
+Next open step in item 2: HTML layer/code and Vue/React exports with motion.
+The full property remains unmeasured.

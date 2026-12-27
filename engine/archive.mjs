@@ -16,10 +16,19 @@ import { recordOwner } from "../node_modules/@open-pencil/core/dist/io/formats/f
 import { guidToString } from "@open-pencil/kiwi/fig/guid";
 import { figArchive, registerFigArchive } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/access.js";
 import { archiveBaseline, archiveChanges } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/changes.js";
-import { readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
-import { parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
+import { loadReaderVariant } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
+import { parseFigBuffer, patchFigArchive, readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
+import { loadFigDataCompressor, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
+import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, withPluginData } from "@open-pencil/scene-graph/plugin-data";
+import { isEqual } from "es-toolkit/predicate";
+import { restoreFigGrids, saveFigGrids } from "./fig-grid.mjs";
 
 const MiB = 1024 * 1024;
+const componentReaders = new WeakMap();
+
+export function resolveFigComponent(graph, id) {
+  return graph.getNode(id) ?? componentReaders.get(graph)?.(id);
+}
 
 async function inflatedSize(bytes, limit, signal) {
   const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
@@ -65,7 +74,7 @@ function frameSize(chunk) {
 }
 
 // Bound declared ZIP and Kiwi expansion separately from graph/materialization costs.
-async function preflight(bytes, budget, signal) {
+export async function preflight(bytes, budget, signal) {
   const spend = (size) => {
     budget -= size;
     if (budget < 0) throw Error("FIG expansion budget exceeded");
@@ -149,6 +158,7 @@ async function restoreBaselines(graph, original, written = []) {
   for (const id of written) if (late.has(id)) owners.add(id);
   if (owners.size) {
     const source = await parseFigFile(original, { populate: "first-page" });
+    const stopGrids = restoreFigGrids(source, original);
     try {
       const snapshots = new Map();
       for (const id of owners) {
@@ -183,6 +193,7 @@ async function restoreBaselines(graph, original, written = []) {
       for (const [id, node] of snapshots) baseline.before.set(id, node);
       for (const id of owners) late.delete(id);
     } finally {
+      stopGrids();
       stopFigReaderWorker(source);
     }
   }
@@ -192,6 +203,55 @@ async function restoreBaselines(graph, original, written = []) {
 function previewBackground(graph) {
   const id = documentThumbnailSubject(graph)?.pageId;
   return getPageColor(id ? graph.getNode(id) : undefined);
+}
+
+export async function writeExportSettingsFig(graph, write = () => figFormat.writeDocument(graph)) {
+  const result = await write();
+  const pages = graph.getPages();
+  const edited = page => page.source.editedFields.includes("exportSettings");
+  if (!pages.some(page => page.exportSettings.length || edited(page))) return result;
+  const bytes = result.data;
+  const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes.buffer : bytes.slice().buffer;
+  let manifest = [];
+  const { nodeChanges, thumbnailPNG, metaJSON } = parseFigBuffer(buffer, value => { manifest = value; },
+    { NodeChange: ["guid", "type", "exportSettings", "pluginData"], Message: ["nodeChanges"] });
+  const saved = manifest.filter(page => !page.internalOnly);
+  const records = new Map(nodeChanges.filter(record => record.type === "CANVAS" && record.guid)
+    .map(record => [guidToString(record.guid), record]));
+  const fields = pages.flatMap((page, index) => {
+    if (!page.exportSettings.length && !edited(page)) return [];
+    const entry = page.source.id ? saved.find(value => value.sourceId === page.source.id) : saved[index];
+    const record = records.get(entry?.sourceId);
+    if (!record || (!page.source.id && (saved.length !== pages.length || entry.name !== page.name)))
+      throw Error("Could not locate the page's FIG export settings");
+    // The pinned writer omits export settings on CANVAS records. Patch only
+    // these fields, keeping the rest of the record and unrelated plugin keys.
+    const imported = !edited(page) && page.source.fig.rawNodeFields.exportSettings;
+    const prior = record.pluginData ?? [];
+    const pluginData = withPluginData(prior.map(({ pluginID, key, value }) => ({ pluginId: pluginID, key, value })),
+      OPEN_PENCIL_PLUGIN_DATA.exportSettings, !imported && page.exportSettings.length ? page.exportSettings : undefined)
+      .map(({ pluginId, key, value }) => ({ pluginID: pluginId, key, value }));
+    const patch = { guid: record.guid, set: {}, unset: [] };
+    if (!isEqual(prior, pluginData)) {
+      if (pluginData.length) patch.set.pluginData = pluginData;
+      else patch.unset.push("pluginData");
+    }
+    if (imported && !isEqual(imported, record.exportSettings)) patch.set.exportSettings = imported;
+    if (!imported && record.exportSettings) patch.unset.push("exportSettings");
+    return Object.keys(patch.set).length || patch.unset.length ? [patch] : [];
+  });
+  if (!fields.length) return result;
+  const patched = await readStreamBytes(patchFigArchive(buffer,
+    { fields, records: [], blobs: [], removed: [], replaceVariables: false },
+    { thumbnailPNG, metaJSON, images: [] }, await loadFigDataCompressor()));
+  const canvas = readZipDirectory(patched).find(entry => entry.name === "canvas.fig");
+  const files = readZipDirectory(bytes).map(entry => ({
+    name: entry.name,
+    data: entry.name === "canvas.fig" ? zipEntryContents(patched, canvas) : zipEntryContents(bytes, entry),
+    deflate: entry.method === 8,
+  }));
+  return { ...result, data: await readStreamBytes(zipStream(files)) };
 }
 
 // Core regenerates the preview and supplies default document metadata on edits.
@@ -205,6 +265,7 @@ async function saveDocument(graph, original, metadata, background, written) {
     written.clear();
     result = await figFormat.writeDocument(graph);
   } while (await restoreBaselines(graph, original, written));
+  result = await saveFigGrids(graph, result, original);
   const bytes = result.data;
   if (!metadata || (bytes.length === original.length && bytes.every((b, i) => b === original[i])))
     return result;
@@ -227,9 +288,40 @@ async function saveDocument(graph, original, metadata, background, written) {
   return { ...result, data: await readStreamBytes(zipStream(files)) };
 }
 
-// Core imports a layer hyperlink onto every character but exports links
-// only in textData. When rewriting those runs, retire the old fallback
-// or a removed link will cover the gaps again on the next import.
+function preserveTranslatedPathText(field, original, node) {
+  if (original?.type !== "TEXT" || node?.type !== "TEXT" || !field.set.transform ||
+      !original.textPathData || !original.derivedTextGlyphs?.length ||
+      !original.strokes.length || original.strokeGeometry.length ||
+      !(original.textPathBox?.x || original.textPathBox?.y)) return;
+  const { rawTransform, rawSize, rawNodeFields } = original.source?.fig ?? {};
+  if (!rawTransform || !rawSize || !rawNodeFields?.derivedTextData) return;
+  const dx = node.x - original.x, dy = node.y - original.y;
+  if ((!dx && !dy) || ["parentId", "width", "height", "rotation", "skew", "flipX", "flipY", "text",
+    "textPathData", "textPathBox", "derivedTextGlyphs", "fillGeometry", "strokeGeometry", "strokes"]
+    .some(key => !isEqual(original[key], node[key]))) return;
+  if (["derivedTextData", "strokeGeometry", "fillGeometry", "vectorData", "textPathStart", "textData", "fontSize"]
+    .some(key => key in field.set || field.unset.includes(key))) return;
+
+  // The narrowed patch omitted glyph data equal to Core's regenerated baseline,
+  // but the archive still has the glyphs in its original, unexpanded box.
+  field.set.transform = { ...rawTransform, m02: rawTransform.m02 + dx, m12: rawTransform.m12 + dy };
+  delete field.set.size;
+  const isPathBox = (plugin, key) =>
+    plugin === OPEN_PENCIL_PLUGIN_ID && key === OPEN_PENCIL_PLUGIN_DATA.textPathBox.key;
+  if (field.set.pluginData || field.unset.includes("pluginData")) {
+    const entries = (field.set.pluginData ?? []).filter(entry => !isPathBox(entry.pluginID, entry.key));
+    const originalEntries = original.pluginData ?? [];
+    const saved = originalEntries.find(entry => isPathBox(entry.pluginId, entry.key));
+    if (saved) entries.push({ pluginID: saved.pluginId, key: saved.key, value: saved.value });
+    field.unset = field.unset.filter(key => key !== "pluginData");
+    if (entries.length) field.set.pluginData = entries;
+    else {
+      delete field.set.pluginData;
+      if (originalEntries.length) field.unset.push("pluginData");
+    }
+  }
+}
+
 // Report the whole records of each draft through `written`.
 function interceptPatches(graph, written) {
   const archive = figArchive(graph);
@@ -240,9 +332,11 @@ function interceptPatches(graph, written) {
       for (const record of patch.records) if (record.guid) written.add(guidToString(record.guid));
       const before = archiveBaseline(graph)?.before;
       for (const field of patch.fields ?? []) {
-        if (!field.set.textData) continue;
-        const original = before?.get(guidToString(field.guid));
-        if (original?.type === "TEXT") field.unset.push("hyperlink");
+        const id = guidToString(field.guid);
+        const original = before?.get(id);
+        // A rewritten run must not fall back to the old layer hyperlink.
+        if (field.set.textData && original?.type === "TEXT") field.unset.push("hyperlink");
+        preserveTranslatedPathText(field, original, graph.getNode(id));
       }
       return archive.patch(patch, input);
     },
@@ -271,6 +365,16 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   let manifest;
   const graph = await parseFigFile(bytes, {
     populate: "first-page", signal, onPages: pages => { manifest = pages; },
+  });
+  const stopGrids = restoreFigGrids(graph, bytes);
+  let definitions;
+  componentReaders.set(graph, id => {
+    if (typeof id !== "string" || !graph.getPages(true).some(page => isFigPagePending(graph, page.id))) return;
+    definitions ??= new Set(parseFigBuffer(bytes.buffer, undefined, {
+      NodeChange: ["type", "guid", "phase"],
+    }).nodeChanges.flatMap(record =>
+      record.type === "SYMBOL" && record.phase !== "REMOVED" && record.guid ? [guidToString(record.guid)] : []));
+    if (definitions.has(id)) return graph.getNode(loadReaderVariant(graph, id));
   });
   const written = new Set();
   interceptPatches(graph, written);
@@ -317,6 +421,10 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
       return populateFigPage(graph, id);
     },
     save: () => saveDocument(graph, bytes, metadata, background, written),
-    close: () => stopFigReaderWorker(graph),
+    close() {
+      stopGrids();
+      componentReaders.delete(graph);
+      stopFigReaderWorker(graph);
+    },
   };
 }

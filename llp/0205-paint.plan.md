@@ -16,6 +16,15 @@
 | `0205/shader-split-effects` | Setting several shader presets creates one effect per preset in a single web edit; Undo and Redo restore the effect list and repaint it. (Step 3) | `python3 tools/file.py --paint-split-effects` | holds |
 | `0205/shader-hidden-effects` | Splitting a hidden shader keeps both effects hidden and the ordinary fill and shadow visible through Undo and Redo, without requesting shader frames. (Step 3) | `python3 tools/file.py --paint-hidden-effects` | holds |
 | `0205/shader-settle-frame` | During a web effect edit, settlement waits for the active rasterizer and the returned frame is already stored when settlement resolves. (Step 3) | `python3 tools/file.py --paint-settle-frame` | holds |
+| `0205/shader-content-redraw` | On the same web page, card placement reuses its shader frame, and changing a child's fill draws, stores and paints one new frame. (Step 3) | `python3 tools/file.py --paint-content-redraw` | holds |
+| `0205/shader-copy-image` | On the same web page, a layer copy shares its original's shader frame until its fill changes, then draws under its own image key without changing the original. (Step 3) | `python3 tools/file.py --paint-copy-image` | holds |
+| `0205/shader-copy-stale` | A web layer copied after its original's fill changes but before redraw starts with the stale frame; both layers redraw from the current fill and paint individually stored frames. (Step 3) | `python3 tools/file.py --paint-copy-stale` | holds |
+| `0205/shader-fill-undo` | Setting a shader on a solid web fill takes one undo step. Undo restores and repaints the exact original fill without a shader association. (Step 3) | `python3 tools/file.py --paint-fill-undo` | holds |
+| `0205/shader-preset-image` | Changing a web fill from Aurora to Swirl keeps its image key and redraws its frame. Undo redraws Aurora under the same key. (Step 3) | `python3 tools/file.py --paint-fill-undo` | holds |
+| `0205/shader-preset-redraw` | Resizing a web shader fill draws a frame at twice the new layer size. Switching presets and undoing that switch redraw at the new size under the same image key. (Step 3) | `python3 tools/file.py --paint-preset-redraw` | holds |
+| `0205/shader-multi-fill` | One web shader fill edit across several layers draws a distinct frame for each layer. One Undo restores all the original fills. (Step 3) | `python3 tools/file.py --paint-multi-fill` | holds |
+| `0205/shader-stroke-weight` | Converting a solid web stroke to a shader preserves its centered weight of 3 and clips the stored frame to the stroke. One Undo restores the original solid stroke. (Step 3) | `python3 tools/file.py --paint-stroke-weight` | holds |
+| `0205/shader-previous-paint` | Converting solid and gradient web fills to shader images retains the original colour, gradient stops and transform. One Undo restores both fills and their pixels. (Step 3) | `python3 tools/file.py --paint-previous-paint` | holds |
 
 ## Implementation
 
@@ -26,13 +35,31 @@
 
 3. Compare the visual suites at 1× and 2×, zoom boundaries, sRGB and Display P3. Force a late tile after page switch and a font or image arriving mid-pan. Check pixels, no handles in export, no missing tiles at settlement and no leaking GPU resources.
 
-The next shader check is `paint.shader.content-redraw`: without switching pages, verify that moving a layer reuses its shader frame and changing a child's fill draws a new one. The page-return check covers a separate path.
+Next on web: isolate the `selectLabelText` failure below so the full paint probe can reach the shader checks.
 
-The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe on macOS most recently stopped in Chromium at `styledLabelKeys`, before `labelPaintArea` and the settle-frame probe. To diagnose it, inspect focus after `startRange` presses Enter on the canvas. An earlier run reached `labelPaintArea` and timed out waiting for revision 13 with the original production files.
+The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe on macOS stopped in Chromium at `selectLabelText` before reaching the shader checks. A scratch run of the same test on the base revision reproduced the failure. Earlier runs stopped at `styledLabelKeys` and `labelPaintArea`.
+
+The multi-fill run of the full background probe stopped earlier at `styledLabelKeys` waiting for the focused label textarea. The focused multi-fill probe passed in both browsers. To distinguish a host timing issue from a regression, run the same `styledLabelKeys` interaction in isolation on the base and the multi-fill revision.
 
 The background `python3 tools/parity/scratch.py run python3 tools/native.py --paint` probe passed the Exact checks and tests, but `exact build macos` stopped before launch when the `LocalWorkspace` Swift compilation was killed by signal 9. Reproduce packaging without concurrent browser activity and record the compiler process's resource use before attributing the kill to a cause.
 
 ## Proof
+
+[Keep the paint a shader replaces](../evidence/0205.md#keep-the-paint-a-shader-replaces) checks original paint fields on stored shader images and restores both fills with one Undo.
+
+[Keep stroke weight when applying a shader](../evidence/0205.md#keep-stroke-weight-when-applying-a-shader) checks weight, alignment, a stored frame, and settled stroke, interior and exterior pixels through one edit and Undo.
+
+[Apply a shader fill to several layers in one edit](../evidence/0205.md#apply-a-shader-fill-to-several-layers-in-one-edit) checks distinct stored frames and canvas pixels after one edit and after one Undo.
+
+[Redraw a shader fill after resize and preset Undo](../evidence/0205.md#redraw-a-shader-fill-after-resize-and-preset-undo) checks four rasterizer requests, the stable image key, and settled canvas pixels in the newly occupied area.
+
+[Change and undo a standalone shader fill](../evidence/0205.md#change-and-undo-a-standalone-shader-fill) checks the fill and shader metadata, stable image key and canvas pixels through both edits and Undo.
+
+[Redraw a copy made from a stale shader frame](../evidence/0205.md#redraw-a-copy-made-from-a-stale-shader-frame) checks both layers' inputs, stored frames and canvas pixels after copying during a fill edit.
+
+[Draw a shader frame owned by the copy](../evidence/0205.md#draw-a-shader-frame-owned-by-the-copy) checks the shared frame before editing and both stored frames and canvas pixels after the copy's fill changes.
+
+[Redraw a Wave after a live child fill edit](../evidence/0205.md#redraw-a-wave-after-a-live-child-fill-edit) checks same-page placement and redraw independently of page return.
 
 [Select a layer under another rectangle](../evidence/0205.md#select-a-layer-under-another-rectangle) checks web scene order and the selected edge against Core at 1× and 2×.
 
