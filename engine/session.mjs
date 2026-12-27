@@ -2,7 +2,7 @@
 // acknowledges a save. Views receive closures scoped to a single attachment.
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
-import { createEditor, getNodeEditCapability } from "@open-pencil/core";
+import { createEditor, findOnPage, getNodeEditCapability, textSearchPattern } from "@open-pencil/core";
 import { componentAuthoringContext } from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
 import { PEN_CLOSE_MIN_POINTS } from "@open-pencil/core/constants";
 import { panelNumber, panelPosition, panelPositionChange } from "@open-pencil/core/geometry";
@@ -1991,6 +1991,25 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (specWork) return refuse("spec-busy");
         const result = resolveOnPage(graph, view.page, nodeId, variableId);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
+      },
+      find(options) {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        if (!options || typeof options !== "object" || Array.isArray(options)) return refuse("invalid");
+        const { query, scope = "page", matchCase = false, wholeWord = false, names = true } = options;
+        if (typeof query !== "string" || !["page", "document"].includes(scope) ||
+            typeof matchCase !== "boolean" || typeof wholeWord !== "boolean" || typeof names !== "boolean") {
+          return refuse("invalid");
+        }
+        const pattern = textSearchPattern(query, { matchCase, wholeWord });
+        if (!pattern) return { ...header(), matches: [] };
+        const pages = scope === "document" ? graph.getPages().map(page => page.id) : [view.page];
+        try {
+          for (const page of pages) populateFigPage(graph, page);
+        } catch {
+          return refuse("page-load");
+        }
+        return { ...header(), matches: pages.flatMap(page => findOnPage(graph, page, pattern, { names })) };
       },
       sampleMotion(frameId, time) {
         if (!active()) return refuse("detached");
