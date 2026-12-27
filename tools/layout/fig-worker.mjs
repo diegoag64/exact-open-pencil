@@ -109,6 +109,11 @@ try {
       const data = await (await fetch("/layout.fig")).arrayBuffer();
       await capture(labels[0], await ask(labels[0], "open", { name: "Layout.fig", data }));
       const [{ id }] = state.rows;
+      const refused = await ask("Flatten leading frame", "apply", {
+        intent: { kind: "vector", op: "flatten", ids: [id] },
+      }).then(() => null, error => error.message);
+      if (refused !== "Flatten leading frame: Unsupported page contents")
+        throw Error(refused ?? "Flatten left populated frames on an unsupported page");
       const intents = [
         { kind: "layout", id, field: "itemSpacing", value: 18 },
         { kind: "layout", id, field: "heightSizing", value: "HUG" },
