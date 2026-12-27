@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
+import { figFormat } from "@open-pencil/core/io";
 import { materializeFigFragment } from "@open-pencil/fig";
 import { encodeFigmaClipboard, parseFigmaClipboard } from "@open-pencil/fig/clipboard";
 import { forEachImageReference } from "@open-pencil/fig/node-change";
@@ -8,9 +9,11 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { convertColor } from "@open-pencil/scene-graph/color";
 import { computeImageHash } from "@open-pencil/scene-graph/images";
 import { createInstance, getLayerOverride, instanceLayerSource, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
+import { OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
 import { buildFigKiwi, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
 import { deflateSync } from "fflate";
 import { bindDocument } from "../../engine/session.mjs";
+import { openArchive } from "../../engine/archive.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { decodeFigmaHtmlPayload, wrapFigmaClipboardHtml } from "../../engine/transfer-format.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
@@ -281,6 +284,25 @@ try {
     assert.equal(controller.getHandleStore("destination").stats().liveCount, 0);
   }
   console.log("PASS missing, dangling and unsupported instance payloads leave graph, assets and undo unchanged");
+
+  const { data } = await figFormat.writeDocument(fixture);
+  const { graph: reopened } = await openArchive(data);
+  const [reopenedPage] = reopened.getPages();
+  const reopenedComponent = reopened.getChildren(reopenedPage.id).find(node => node.type === "COMPONENT");
+  const reopenedHolder = reopened.getChildren(reopenedPage.id).find(node => node.name === holder.name);
+  assert.ok(reopenedComponent.pluginData.some(entry => entry.pluginId === OPEN_PENCIL_PLUGIN_ID &&
+    entry.key === "layoutDirection" && entry.value === "AUTO"));
+  const reopenedOptions = {
+    doc: document(reopened, { doc: "reopened", page: reopenedPage.id }), pageId: reopenedPage.id,
+  };
+  for (const selectionIds of [[reopenedComponent.id, reopenedHolder.id], [reopenedHolder.id]]) {
+    await controller.copy({ ...reopenedOptions, selectionIds });
+    const { graph, rootIds, dependencyPageIds } = await readFragment(written.figmaHtml);
+    const [definitionId, holderId] = dependencyPageIds.length
+      ? [graph.getChildren(dependencyPageIds[0])[0].id, rootIds[0]] : rootIds;
+    checkCard(graph, definitionId, holderId);
+  }
+  console.log("PASS reopened FIG components and hidden definitions copy with saved default metadata");
 } finally {
   controller.dispose();
   session.close();

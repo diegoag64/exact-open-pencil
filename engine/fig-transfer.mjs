@@ -100,7 +100,12 @@ function capture(node, graph) {
       [...overrides.layers.keys()].some(key => !graph.getNode(instanceLayerId(node.id, parseOverridePathKey(key)))))
     throw unsupported();
   const mirroredCorners = !node.independentCorners && cornerKeys.every(key => node[key] === node.cornerRadius);
-  if (Object.entries(node).some(([key, value]) => !notCopied.has(key) && !Object.hasOwn(props, key) &&
+  const pluginData = node.pluginData.filter(entry => entry.pluginId !== OPEN_PENCIL_PLUGIN_ID ||
+    !((entry.key === "textDirection" && entry.value === node.textDirection) ||
+      (entry.key === "layoutDirection" && entry.value === "AUTO")));
+  const fontFeatures = node.fontFeatures.filter(({ tag, enabled }) => clipboardFontDefaults.get(tag) !== enabled);
+  if (Object.entries({ ...node, pluginData, fontFeatures }).some(([key, value]) =>
+      !notCopied.has(key) && !Object.hasOwn(props, key) &&
       !(mirroredCorners && cornerKeys.includes(key)) &&
       key !== "instanceOverrides" && !isEqual(value, defaults[key]))) throw unsupported();
   if (node.fills.some((fill, index) => Object.entries(fill).some(([key, value]) =>
@@ -193,11 +198,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
     const node = graph.getNode(id);
     if (!node) throw bad();
     const { x, y, childIds, name, text } = node;
-    const pluginData = node.pluginData.filter(entry => entry.pluginId !== OPEN_PENCIL_PLUGIN_ID ||
-      !((entry.key === "textDirection" && entry.value === node.textDirection) ||
-        (entry.key === "layoutDirection" && entry.value === "AUTO")));
-    const fontFeatures = node.fontFeatures.filter(({ tag, enabled }) => clipboardFontDefaults.get(tag) !== enabled);
-    const captured = capture({ ...node, pluginData, fontFeatures }, graph);
+    const captured = capture(node, graph);
     for (const fill of captured.props.fills) {
       if (fill.type === "SOLID")
         fill.color = convertColor(fill.color, graph.documentColorSpace, targetColorSpace, "map");
