@@ -3,7 +3,8 @@ import { setFigCanvasCompressor } from "@open-pencil/core/io/formats/fig";
 import { buildFigCanvas } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/compress.js";
 import { estimateTextSize } from "@open-pencil/core/layout";
 import { traceSmoothRect } from "@open-pencil/scene-graph/paths";
-import { dispatch, nativeDocumentStorage, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
+import { automationSession, canRunAutomation, dispatch, nativeDocumentStorage, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
+import { createAutomationHost } from "./automation.mjs";
 import { fontFallbackEntry, fontManager } from "@open-pencil/core/text";
 import { allowOnlineFonts, downloadThroughHost } from "./online-fonts.mjs";
 import { forgetInstalledFonts, loadInstalledFont } from "./installed-fonts.mjs";
@@ -105,6 +106,57 @@ const storage = nativeStorage(
   enqueue, nativeDocumentStorage,
 );
 
+const automationHosts = new Map();
+const automationAdapter = "browser-bridge";
+let automationClosed = false;
+let automationTab;
+const automationRefusal = code => ({ ok: false, error: { code } });
+window.automationExchange = async message => {
+  const { op, origin, tabId, allowedOrigins, credential, request, tool, input, candidate } = message;
+  if (op === "automationClose") {
+    automationClosed = true;
+    for (const { unregister } of automationHosts.values()) unregister?.();
+    automationHosts.clear();
+    return { ok: true };
+  }
+  if (automationClosed) return automationRefusal("transport_error");
+  const session = automationSession();
+  if (!session || typeof tabId !== "string" || !tabId || (automationTab && automationTab !== tabId))
+    return automationRefusal("wrong_session");
+  if (typeof origin !== "string" || !Array.isArray(allowedOrigins)) return automationRefusal("wrong_origin");
+  automationTab = tabId;
+  const allowed = allowedOrigins.includes(origin) ? origin : null;
+  if (!automationHosts.has(allowed)) {
+    const host = createAutomationHost({
+      allowedOrigins: allowed === null ? [] : [allowed],
+      requestConsent: ({ clientName, origin, target, access }) =>
+        window.webkit.messageHandlers.automationConsent.postMessage({
+          id: crypto.randomUUID(), clientName, origin, ...target, access,
+        }),
+    });
+    automationHosts.set(allowed, { host, unregister: allowed === null ? null : host.registerSession(session) });
+  }
+  const { host } = automationHosts.get(allowed);
+  const { doc: docId, incarnation } = session.ready();
+  const boundTarget = { docId, incarnation, tabId };
+  const context = { origin, tabId, credential };
+  switch (op) {
+    case "automationDiscover": return host.discover(automationAdapter, context);
+    case "automationConsent": return host.requestGrant(automationAdapter, context, request, { boundTarget });
+    case "automationListRoots": return host.listRoots(automationAdapter, context, boundTarget);
+    case "automationResolvePath": return host.resolvePath(automationAdapter, context, boundTarget, candidate);
+    case "automationCall": return enqueue(async () => {
+      if (automationClosed) return automationRefusal("transport_error");
+      if (!canRunAutomation()) return automationRefusal("busy");
+      const revision = session.ready().revision;
+      const result = await host.route(automationAdapter, context, boundTarget, tool, input ?? {});
+      if (session.ready().revision !== revision) window.webkit.messageHandlers.automationChanged.postMessage({});
+      return result.error?.code === "forbidden" ? automationRefusal("insufficient_access") : result;
+    });
+    default: return automationRefusal("invalid_usage");
+  }
+};
+
 function bindPasteboard(message, signal) {
   const { transferId: id, entries = {}, files = [] } = message;
   const decodedFiles = files.map(({ data, ...file }) => ({
@@ -148,6 +200,8 @@ async function exchange(message, signal) {
     else {
       const nativeTransfer = signal && bindPasteboard(message, signal);
       result = await dispatch(message, undefined, undefined, nativeTransfer);
+      if (message.op === "open" || message.op === "new")
+        storage.opened(message.name, message.recovered ? message.draftId : undefined);
     }
   } catch (error) {
     if (error instanceof UnsupportedPage) return { unsupportedPage: true };

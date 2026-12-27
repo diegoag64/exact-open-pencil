@@ -2,14 +2,14 @@ import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
-import { hitsShape, nodeCornerRadii, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
+import { hitsShape, nodeCornerRadii, polygonVertices, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
 import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_FONT_SIZE, SIZE_PILL_PADDING_X, SIZE_PILL_PADDING_Y,
   SIZE_PILL_HEIGHT, SIZE_PILL_RADIUS, SIZE_PILL_TEXT_OFFSET_Y } from "./zoom.mjs";
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { flexAlignmentLabels, gapLabels, paddingLabels, sizingLabels } from "./locale.mjs";
+import { flexAlignmentLabels, gapLabels, imageReplacementLabels, paddingLabels, sizingLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -17,7 +17,9 @@ import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRg
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { bindWebWorkspace, captureWebTransfer, writeWebSelection } from "./transfer.mjs";
+import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, writeWebSelection } from "./transfer.mjs";
+
+const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -646,11 +648,69 @@ function drawLetterPath(ctx, { box, points, closed, start }, scale) {
   ctx.strokeRect(start.x - arm / 2, start.y - arm / 2, arm, arm);
 }
 
+function polygonPath(x, y, node) {
+  const path = new Path2D();
+  polygonVertices(node).forEach((point, index) => {
+    if (index === 0) path.moveTo(x + point.x, y + point.y);
+    else path.lineTo(x + point.x, y + point.y);
+  });
+  path.closePath();
+  return path;
+}
+
 function strokeLine(ctx, x, y, endX, endY) {
   ctx.beginPath();
   ctx.moveTo(x, y);
   ctx.lineTo(endX, endY);
   ctx.stroke();
+}
+
+const booleanOperations = new Map([
+  ["booleanUnion", "UNION"], ["booleanSubtract", "SUBTRACT"],
+  ["booleanIntersect", "INTERSECT"], ["booleanExclude", "EXCLUDE"],
+]);
+
+function drawVectorDraft(ctx, draft, ratio) {
+  const { points, cursor, straight, pressView: { left, top, scale } } = draft;
+  const first = points[0], last = points.at(-1);
+  ctx.save();
+  ctx.setTransform(scale * ratio, 0, 0, scale * ratio, left * ratio, top * ratio);
+  ctx.strokeStyle = ctx.fillStyle = selectionColor;
+  ctx.lineWidth = 1 / scale;
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  if (straight) {
+    if (Math.abs(last.x - first.x) >= Math.abs(last.y - first.y)) ctx.lineTo(last.x, first.y);
+    else ctx.lineTo(first.x, last.y);
+  } else {
+    for (let i = 1; i < points.length; i++) {
+      const previous = points[i - 1], point = points[i];
+      const a = previous.tangent, b = point.tangent;
+      if (a || b) {
+        ctx.bezierCurveTo(previous.x + (a?.dx ?? 0), previous.y + (a?.dy ?? 0),
+          point.x - (b?.dx ?? 0), point.y - (b?.dy ?? 0), point.x, point.y);
+      } else ctx.lineTo(point.x, point.y);
+    }
+  }
+  ctx.stroke();
+  if (draft.tool === "PEN") {
+    if (cursor) strokeLine(ctx, last.x, last.y, cursor.x, cursor.y);
+    const dot = (x, y, radius) => {
+      ctx.beginPath();
+      ctx.arc(x, y, radius / scale, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    for (const { x, y, tangent } of points) {
+      if (tangent) {
+        const { dx, dy } = tangent;
+        strokeLine(ctx, x - dx, y - dy, x + dx, y + dy);
+        dot(x - dx, y - dy, 2);
+        dot(x + dx, y + dy, 2);
+      }
+      dot(x, y, 3);
+    }
+  }
+  ctx.restore();
 }
 
 function drawSelectionOutlines(ctx, outlines, scale, single) {
@@ -1037,6 +1097,8 @@ class Workspace {
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
+          <button type="button" id="replace-image" hidden disabled></button>
+          <input type="file" id="replacement-image" accept="${replacementImageTypes.join(",")}" hidden>
           <div class="fields layout-sizing" hidden>
             ${["widthSizing", "heightSizing"].map(field => `<label><span></span>
               <select data-sizing-field="${field}" disabled>
@@ -1334,7 +1396,47 @@ class Workspace {
         selection.canvas.focus({ preventScroll: true });
       }
     };
-    this.file = this.find('[type="file"]');
+    this.file = this.find('[accept=".fig"]');
+    this.replaceImageButton = this.find("#replace-image");
+    const replacement = this.find("#replacement-image");
+    let imageChoice;
+    this.replaceImageButton.onclick = () => {
+      const tab = this.tabs.get(this.active);
+      if (!this.state?.imageTarget || !tab?.worker || this.busy) return;
+      const { imageTarget, page, activePane, visit, revision } = this.state;
+      imageChoice = { tab, worker: tab.worker, nodeId: imageTarget, page, activePane, visit, revision };
+      replacement.click();
+    };
+    replacement.oncancel = () => { imageChoice = undefined; };
+    replacement.onchange = async () => {
+      const file = replacement.files[0];
+      replacement.value = "";
+      const choice = imageChoice;
+      if (!file || !choice) {
+        imageChoice = undefined;
+        return;
+      }
+      const { tab, worker, nodeId, page, activePane, visit, revision } = choice;
+      const isCurrent = () => !this.closed && !this.busy && this.tabs.get(this.active) === tab &&
+        this.worker === worker && this.state?.imageTarget === nodeId && this.state.page === page &&
+        this.state.activePane === activePane && this.state.visit === visit && this.state.revision === revision;
+      if (!isCurrent()) {
+        imageChoice = undefined;
+        return;
+      }
+      const mimeType = file.type;
+      let bytes;
+      try {
+        if (replacementImageTypes.includes(mimeType) && file.size && file.size <= DEFAULT_MAX_PAYLOAD_BYTES)
+          bytes = new Uint8Array(await file.arrayBuffer());
+      } catch { /* An unreadable file is handled like an invalid image. */ }
+      if (imageChoice !== choice) return;
+      imageChoice = undefined;
+      if (!isCurrent()) return;
+      if (!bytes) return this.notice(imageReplacementLabels[this.language][1], true);
+      this.activeCanvas().focus({ preventScroll: true });
+      await this.canvasTransfer("replaceImage", { doc: tab, nodeId, bytes, mimeType, resetCrop: false });
+    };
     this.boxOptions = this.find(".text-box-options");
     this.axisGroup = this.find(".font-axes");
     this.textLengths = this.find(".text-lengths");
@@ -2355,11 +2457,16 @@ class Workspace {
     };
     this.cancelMove = () => {
       this.drawTool = null;
+      const pen = this.penDraft;
+      this.penDraft = null;
       this.clearHover();
       this.releaseZoom();
       this.cancelWheel();
       this.releaseHand();
-      if (!this.drag) return;
+      if (!this.drag) {
+        if (pen) this.paint();
+        return;
+      }
       const { canvas, pointer, mapPane } = this.drag;
       const capture = mapPane?.map ?? canvas;
       if (mapPane?.overview) delete mapPane.overview.grab;
@@ -3501,6 +3608,7 @@ class Workspace {
     this.retainingLabel = !!retained;
     let followUp, failure;
     this.busy = true;
+    this.replaceImageButton.disabled = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
@@ -3598,7 +3706,7 @@ class Workspace {
       throw failure;
     });
   }
-  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point }) {
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
     const contents = channel && Promise.withResolvers();
@@ -3623,8 +3731,14 @@ class Workspace {
     }
     return this.run(async () => {
       this.transferring = tab;
-      await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
-        revision: this.state.revision, pane: this.state.activePane });
+      try {
+        await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
+          nodeId, crop, bytes, mimeType, resetCrop,
+          revision: this.state.revision, pane: this.state.activePane });
+      } catch (error) {
+        if (action !== "replaceImage") throw error;
+        throw Error(imageReplacementLabels[this.language][1]);
+      }
     }).finally(() => {
       this.transferring = null;
       if (!channel) return;
@@ -3664,6 +3778,7 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    this.replaceImageButton.textContent = imageReplacementLabels[code][0];
     const [warning, support, dismiss] = gamutLabels[code];
     this.gamut.querySelector("span").textContent = warning;
     this.gamut.querySelector("a").textContent = support;
@@ -3803,6 +3918,9 @@ class Workspace {
     this.events.emit("canvasAidLabels", canvasAidLabels[code]);
     this.events.emit("minimapShown", !this.hideMinimap);
     this.events.emit("rectangleLabel", editLabels[code].rectangle);
+    this.events.emit("polygonLabel", editLabels[code].polygon);
+    this.events.emit("starLabel", editLabels[code].star);
+    this.events.emit("vectorLabels", vectorLabels[code]);
     for (const button of this.mobileHistory) {
       button.title = editLabels[code][button.dataset.action];
       button.setAttribute("aria-label", button.title);
@@ -3914,6 +4032,7 @@ class Workspace {
   }
   command(name, args = {}) {
     if (this.early) return void this.early.push([name, args]);
+    if (name === "resolveAutomationConsent") return this.resolveAutomationConsent(args.choice);
     if (name === "scrollTabs") return this.pageTabs();
     if (name === "setInterfaceScale") {
       if (!sizes.includes(args.value)) return;
@@ -4124,7 +4243,10 @@ class Workspace {
       if (existing) this.activate(existing[0]);
       else {
         const file = await getCopy(key).catch(error => { throw new DocumentFailure("read", error); });
-        if (!file) throw new DocumentFailure("read");
+        if (!file) {
+          await this.changeRecent(key, "forget").catch(() => {});
+          throw new DocumentFailure("read");
+        }
         if (this.closed) return;
         await this.open(file, key);
       }
@@ -4139,6 +4261,36 @@ class Workspace {
     if (this.state.tour) {
       if (name === "nextChapter" || name === "previousChapter")
         return this.apply(null, { op: "chapter", forward: name === "nextChapter" });
+      return;
+    }
+    if (name === "polygon" || name === "star" || name === "pen" || name === "pencil") {
+      if (this.busy || this.drag || this.hand || this.zoomKey || this.textSelection) return;
+      if ((name === "pen" || name === "pencil") && (this.closed || !this.tabs.has(this.active) || !this.worker ||
+          !this.state.page || !Number.isInteger(this.state.revision))) return;
+      this.activeCanvas().focus();
+      if (this.penDraft) this.cancelMove();
+      else this.clearHover();
+      this.drawTool = name.toUpperCase();
+      return;
+    }
+    const operation = booleanOperations.get(name);
+    if (operation || ["flatten", "swapStrokeEndpoints", "setStrokeEndpoint", "reverseOpenPath",
+      "setVertexCornerRadius"].includes(name)) {
+      const { selection: ids, page, revision } = this.state;
+      if (this.closed || this.busy || !this.tabs.has(this.active) || !this.worker || !page ||
+          !Number.isInteger(revision) || !ids.length) return;
+      const [id] = ids;
+      if (operation) {
+        if (ids.length >= 2) return this.apply({ kind: "vector", op: "boolean", operation, ids });
+      } else if (name === "setVertexCornerRadius") {
+        const { vertexIndex, radius } = args;
+        if (ids.length === 1) return this.apply({ kind: "vector", op: name, id, vertexIndex, radius });
+      } else if (name === "reverseOpenPath") {
+        if (ids.length === 1) return this.apply({ kind: "vector", op: name, id });
+      } else if (name === "setStrokeEndpoint") {
+        const { end, cap } = args;
+        return this.apply({ kind: "vector", op: name, ids, end, cap });
+      } else return this.apply({ kind: "vector", op: name, ids });
       return;
     }
     if (name === "toggleMinimap") {
@@ -4395,6 +4547,7 @@ class Workspace {
       cancel = () => reject(signal.reason);
       signal?.addEventListener("abort", cancel, { once: true });
       worker.onmessage = ({ data, ports }) => {
+        if (data.automationConsent || data.automationConsentCancelled || data.automationChanged || data.automationClosed) return;
         if (data.progress) {
           if (pageSwitch && data.progress.phase === "drawing-shaders") this.host.dataset.phase = data.progress.phase;
           return;
@@ -4413,7 +4566,8 @@ class Workspace {
       };
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || message.op === "open" ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "transfer" && message.action === "replaceImage") ||
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -4512,6 +4666,108 @@ class Workspace {
     this.redrawFonts();
     if (focusTab) this.events.emit("tabFocus", id);
   }
+  attachAutomationPort(tabId, port, { origin = window.location.origin, allowedOrigins = [window.location.origin] } = {}) {
+    const tab = this.tabs.get(tabId);
+    if (this.closed || !tab?.worker || tab.state.tour) {
+      port.close();
+      return false;
+    }
+    if (!tab.automationListener) {
+      tab.automationListener = ({ data }) => {
+        if (data.automationClosed) return this.disposeAutomationWorker(tab);
+        if (this.closed || this.tabs.get(tabId) !== tab) return;
+        if (data.automationConsent) {
+          const prompt = data.automationConsent;
+          if (prompt.tabId !== tabId || prompt.docId !== tab.state.doc ||
+              prompt.incarnation !== tab.state.incarnation || this.automationConsent ||
+              document.querySelector("dialog[open]")) {
+            tab.worker.postMessage({ automationConsentReply: { id: prompt.id, decision: { approved: false } } });
+            return;
+          }
+          this.automationConsent = { tab, id: prompt.id };
+          const label = value => "\u2068" + value.replace(/[\r\n\u0085\u2028\u2029]/g, " ")
+            .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "") + "\u2069";
+          this.events.emit("automationConsent", [
+            "Client: " + label(prompt.clientName), "Origin: " + label(prompt.origin),
+            "Tab: " + label(tab.filename) + " · " + label(tabId),
+            "Document: " + label(prompt.docId), "Requested access: " + label(prompt.access),
+          ].join("\n"));
+        }
+        if (data.automationConsentCancelled && this.automationConsent?.tab === tab &&
+            this.automationConsent.id === data.automationConsentCancelled) this.dismissAutomationConsent();
+        if (data.automationChanged) this.refreshAutomationTab(tabId, tab);
+      };
+      tab.worker.addEventListener("message", tab.automationListener);
+    }
+    tab.worker.postMessage({ automationAttach: { origin, tabId, allowedOrigins } }, [port]);
+    return true;
+  }
+  dismissAutomationConsent() {
+    this.automationConsent = null;
+    this.events.emit("automationConsent", "");
+  }
+  resolveAutomationConsent(choice) {
+    const pending = this.automationConsent;
+    if (!pending) return;
+    this.automationConsent = null;
+    const decision = choice === "read" ? { approved: true, access: "read" } : { approved: choice === "edit" };
+    pending.tab.worker.postMessage({ automationConsentReply: { id: pending.id, decision } });
+  }
+  refreshAutomationTab(id, tab) {
+    if (tab.automationRefresh) return;
+    const refresh = async () => {
+      tab.automationRefresh = null;
+      if (this.closed || this.tabs.get(id) !== tab) return;
+      if (this.busy || this.drag || this.resizing) {
+        tab.automationRefresh = setTimeout(refresh, 50);
+        return;
+      }
+      await this.run(async () => {
+        const state = await this.ask(tab.worker, { op: "automationSnapshot", missingImages: tab.missingImages });
+        delete tab.missingImages;
+        let images, decodeError;
+        try {
+          images = await this.decode(state, true);
+        } catch (error) {
+          tab.missingImages = state.images.map(image => image.id);
+          state.clearedImages.push(...tab.missingImages);
+          images = new Map();
+          decodeError = error;
+        }
+        if (this.closed || this.tabs.get(id) !== tab) {
+          for (const { bitmap } of images.values()) bitmap.close();
+          return;
+        }
+        for (const key of state.clearedImages) {
+          tab.images.get(key)?.bitmap.close();
+          tab.images.delete(key);
+        }
+        for (const [key, image] of images) {
+          tab.images.get(key)?.bitmap.close();
+          tab.images.set(key, image);
+        }
+        if (this.active === id) this.update(state);
+        else {
+          if (tab.state.revision !== state.revision) tab.edited = Date.now();
+          tab.state = state;
+          this.trackDraft(id);
+          this.previews.updated(id);
+        }
+        if (tab.closeAfterAutomationRefresh) {
+          const { owner, fromMenu, middle } = tab.closeAfterAutomationRefresh;
+          delete tab.closeAfterAutomationRefresh;
+          if (owner === this.active) this.closeTab(id, fromMenu, middle);
+        }
+        if (decodeError) throw decodeError;
+      }, false, true, true);
+    };
+    tab.automationRefresh = setTimeout(refresh, 0);
+  }
+  disposeAutomationWorker(tab) {
+    clearTimeout(tab.automationCloseTimer);
+    tab.worker.removeEventListener("message", tab.automationListener);
+    tab.worker.terminate();
+  }
   async recoverDrafts() {
     for (const { id, name, bytes } of await this.drafts.recover()) {
       if (this.closed) return;
@@ -4552,6 +4808,10 @@ class Workspace {
   closeTab(id, fromMenu = false, middle = false) {
     const tab = this.tabs.get(id);
     if (!tab) return;
+    if (tab.automationRefresh) {
+      tab.closeAfterAutomationRefresh = { owner: this.active, fromMenu, middle };
+      return;
+    }
     if (tab.state?.dirty) {
       this.pendingClose = { id, middle, owner: this.active, revision: tab.state.revision };
       // Chromium can restore focus but leave the selection in the closed dialog.
@@ -4792,6 +5052,10 @@ class Workspace {
     });
     let key;
     try {
+      if (tab.state.dirty) {
+        const draft = await tab.draft.flush();
+        if (!draft.ok) throw draft.error ?? Error("Draft was not written");
+      }
       key = await storeCopy(new File([data], name, { type: "application/octet-stream" }));
     } catch (error) {
       throw new DocumentFailure("write", error);
@@ -4857,16 +5121,19 @@ class Workspace {
     select.replaceChildren(...list.map((k) => new Option(this.copyOption(k), k)));
     select.hidden = !list.length;
     if (available.has(preferred)) select.value = preferred;
-    if (list.length) await this.link();
+    if (list.length) await this.link(false);
   }
-  async link() {
+  async link(refresh = true) {
     const select = this.find(".copies"),
       link = this.find(".download-copy");
     link.hidden = true;
     const key = select.value;
     const file = await getCopy(Number(key));
     if (this.closed || key !== select.value) return;
-    if (!file) throw new DocumentFailure("read");
+    if (!file) {
+      if (refresh) await this.shelf().catch(() => {});
+      throw new DocumentFailure("read");
+    }
     if (this.url) URL.revokeObjectURL(this.url);
     link.href = this.url = URL.createObjectURL(file);
     link.download = file.name;
@@ -4908,7 +5175,8 @@ class Workspace {
   update(state) {
     if (this.closed) return;
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
-        this.state?.activePane !== state.activePane)) this.cancelMove();
+        this.state?.activePane !== state.activePane ||
+        ((this.penDraft || this.drag?.pencilDraft) && this.state?.revision !== state.revision))) this.cancelMove();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -5427,6 +5695,8 @@ class Workspace {
   }
   inspect() {
     this.inspectLink();
+    this.replaceImageButton.hidden = !this.state?.imageTarget;
+    this.replaceImageButton.disabled = this.replaceImageButton.hidden || this.busy;
     const row = this.selected();
     this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
     this.updateSelectionName(row);
@@ -5828,6 +6098,8 @@ class Workspace {
         ctx.stroke();
       } else if (outline?.type === "LINE") {
         strokeLine(ctx, 0, 0, width, 0);
+      } else if (outline?.type === "POLYGON" || outline?.type === "STAR") {
+        ctx.stroke(polygonPath(0, 0, outline));
       } else if (radii?.some(Boolean)) {
         if (outline.cornerSmoothing > 0) ctx.stroke(smoothOutline(outline));
         else {
@@ -5850,6 +6122,8 @@ class Workspace {
       }
       ctx.restore();
     }
+    const vector = this.penDraft ?? this.drag?.pencilDraft;
+    if (vector?.index === index) drawVectorDraft(ctx, vector, ratio);
     const shapeDraft = this.drag?.shapeDraft;
     const marquee = this.drag?.canvas === canvas && (shapeDraft?.box ?? this.drag.marquee);
     if (marquee && marquee.width > 0 && (shapeDraft?.shape === "LINE" || marquee.height > 0)) {
@@ -5859,7 +6133,7 @@ class Workspace {
       const view = this.drag.pressView;
       ctx.save();
       ctx.setTransform(view.scale * ratio, 0, 0, view.scale * ratio, view.left * ratio, view.top * ratio);
-      ctx.fillStyle = shapeDraft?.shape === "FRAME" ? "white" : selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
+      ctx.fillStyle = shapeDraft?.shape === "FRAME" || shapeDraft?.shape === "SECTION" ? "white" : selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
       ctx.strokeStyle = selectionColor;
       ctx.lineWidth = 1 / view.scale;
       if (shapeDraft?.shape === "LINE") {
@@ -5870,6 +6144,13 @@ class Workspace {
         ctx.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
         ctx.fill();
         ctx.stroke();
+      } else if (shapeDraft?.shape === "POLYGON" || shapeDraft?.shape === "STAR") {
+        const type = shapeDraft.shape;
+        const path = polygonPath(x, y, { width, height, type, pointCount: type === "STAR" ? 5 : 3,
+          starInnerRadius: (3 - Math.sqrt(5)) / 2 });
+        ctx.fillStyle = "#d9d9d9";
+        ctx.fill(path);
+        ctx.stroke(path);
       } else {
         ctx.fillRect(x, y, width, height);
         ctx.strokeRect(x, y, width, height);
@@ -6460,6 +6741,28 @@ class Workspace {
   bindInput(c, index) {
     this.bindPinch(c, index);
     const pane = this.panes[index];
+    const vectorCurrent = ({ tab, worker, page, visit, revision, index: owner, pressView }) =>
+      !this.closed && this.active === tab && this.worker === worker && this.state?.page === page &&
+      this.state.visit === visit && this.state.revision === revision && owner === index &&
+      owner === (this.state.activePane ?? 0) && pane.left === pressView.left &&
+      pane.top === pressView.top && pane.scale === pressView.scale;
+    const vectorPoint = (event, { pressView: { left, top, scale } }) => {
+      const box = c.getBoundingClientRect();
+      return { x: (event.clientX - box.left - left) / scale, y: (event.clientY - box.top - top) / scale };
+    };
+    const finishPen = closed => {
+      const draft = this.penDraft;
+      const valid = !this.busy && vectorCurrent(draft);
+      this.cancelMove();
+      if (valid && draft.points.length >= (closed ? 3 : 2))
+        return this.apply({ kind: "vector", op: "penCommit", points: draft.points, closed });
+    };
+    const extendPencil = (event, draft) => {
+      const point = vectorPoint(event, draft);
+      const last = draft.points.at(-1);
+      if (point.x !== last.x || point.y !== last.y) draft.points.push(point);
+      draft.straight = Boolean(event.shiftKey);
+    };
     this.bindMinimap(pane, index);
     const wheelStep = createWheelSteps(undefined, () => Number(this.zoomSpeed ?? 1));
     const canNavigate = () => !this.closed && this.state && !this.state.tour &&
@@ -6516,6 +6819,10 @@ class Workspace {
     c.onpointerleave = () => {
       delete c.dataset.guideAxis;
       if (this.hover?.index === index || this.hoverPoint?.index === index) this.clearHover();
+      if (!this.drag && this.penDraft?.index === index && this.penDraft.cursor) {
+        this.penDraft.cursor = null;
+        this.paintPane(pane, index);
+      }
     };
     const selectLabel = async (id = this.labelTarget(), point, detached = false) => {
       const opening = () => !detached && !point?.pane && this.selectingText === c &&
@@ -6848,6 +7155,28 @@ class Workspace {
         if (!this.drawTool || this.busy) return;
         const { left, top, scale } = pane;
         const { page, visit, revision } = this.state;
+        const tool = this.drawTool;
+        if (tool === "PEN" || tool === "PENCIL") {
+          const draft = this.penDraft ?? { tool, tab: this.active, worker: this.worker, page, visit, revision,
+            index, pressView: { left, top, scale }, points: [] };
+          if (!vectorCurrent(draft)) return this.cancelMove();
+          const point = vectorPoint(e, draft);
+          const first = draft.points[0];
+          if (tool === "PEN" && draft.points.length >= 3 &&
+              Math.hypot(first.x - point.x, first.y - point.y) * scale <= 8) return finishPen(true);
+          draft.points.push(point);
+          draft.cursor = null;
+          c.setPointerCapture(e.pointerId);
+          this.drag = { canvas: c, pointer: e.pointerId, touch: e.pointerType === "touch", pressView: draft.pressView };
+          if (tool === "PEN") {
+            this.penDraft = draft;
+            this.drag.penAnchor = true;
+          } else {
+            draft.straight = e.shiftKey;
+            this.drag.pencilDraft = draft;
+          }
+          return this.paintPane(pane, index);
+        }
         c.setPointerCapture(e.pointerId);
         this.drag = { canvas: c, pointer: e.pointerId, touch: e.pointerType === "touch",
           pressView: { left, top, scale },
@@ -7010,14 +7339,38 @@ class Workspace {
       }
       return { x: x + Math.min(0, dx), y: y + Math.min(0, dy), width: Math.abs(dx), height: Math.abs(dy) };
     };
-    const updateShapeConstraint = shiftKey => {
+    const updateDrawConstraint = shiftKey => {
       const drag = this.drag;
+      if (drag?.canvas === c && drag.pencilDraft) {
+        drag.pencilDraft.straight = shiftKey;
+        return this.paintPane(pane, index);
+      }
       if (drag?.canvas !== c || !drag.shapeDraft?.point) return;
       drag.shapeDraft.box = shapeBounds({ ...drag.shapeDraft.point, shiftKey }, drag);
       this.paintPane(pane, index);
     };
     c.onpointermove = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
+      const pen = this.penDraft;
+      const pencil = this.drag?.pencilDraft;
+      if (pen?.index === index || pencil?.index === index) {
+        if (this.drag && (this.drag.canvas !== c || this.drag.pointer !== e.pointerId)) return;
+        if (!this.drag || pencil || this.drag.penAnchor) {
+          const draft = pen ?? pencil;
+          if (!vectorCurrent(draft)) return this.cancelMove();
+          if (pencil) extendPencil(e, pencil);
+          else {
+            const point = vectorPoint(e, pen);
+            if (this.drag) {
+              const anchor = pen.points.at(-1);
+              const dx = point.x - anchor.x, dy = point.y - anchor.y;
+              if (dx || dy) anchor.tangent = { dx, dy };
+              else delete anchor.tangent;
+            } else pen.cursor = point;
+          }
+          return this.paintPane(pane, index);
+        }
+      }
       if (!this.drag) {
         // A nested press has no drag preview. Keep the current point
         // for a later modifier change even if the click drifts slightly.
@@ -7128,6 +7481,21 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.penAnchor) {
+        this.drag = null;
+        return;
+      }
+      if (this.drag.pencilDraft) {
+        const { pencilDraft } = this.drag;
+        const valid = !this.busy && vectorCurrent(pencilDraft);
+        extendPencil(e, pencilDraft);
+        this.drag = null;
+        this.paintPane(pane, index);
+        if (valid && pencilDraft.points.length >= 2)
+          return this.apply({ kind: "vector", op: "pencilCommit", points: pencilDraft.points,
+            straight: pencilDraft.straight });
+        return;
+      }
       if (this.drag.shapeDraft) {
         const { shapeDraft, pressView } = this.drag;
         const { shape } = shapeDraft;
@@ -7138,7 +7506,8 @@ class Workspace {
             this.state.visit !== shapeDraft.visit || this.state.revision !== shapeDraft.revision ||
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
             !(shape === "LINE" ? box.width > 0 : box.width >= 1 && box.height >= 1)) return;
-        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", RECTANGLE: "Rectangle" }[shape],
+        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", POLYGON: "Polygon",
+          RECTANGLE: "Rectangle", SECTION: "Section", STAR: "Star" }[shape],
           ...box });
       }
       if (this.drag.tick) {
@@ -7226,7 +7595,7 @@ class Workspace {
     };
     c.onkeyup = e => {
       if (e.key === "Alt") zoomAlt(false);
-      if (e.key === "Shift") updateShapeConstraint(e.shiftKey);
+      if (e.key === "Shift") updateDrawConstraint(e.shiftKey);
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
@@ -7302,22 +7671,37 @@ class Workspace {
         return this.clearTextSelection();
       }
       if (e.key === "Alt") zoomAlt(true);
-      if (e.key === "Shift") updateShapeConstraint(e.shiftKey);
-      if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
+      if (e.key === "Shift") updateDrawConstraint(e.shiftKey);
+      if (e.key === "Escape" && !e.isComposing && this.drag) {
+        if (this.drag.penAnchor || this.drag.pencilDraft) e.preventDefault();
+        return cancelPreview();
+      }
       if (e.key === "Escape" && !e.isComposing && this.drawTool) {
         e.preventDefault();
         return this.cancelMove();
       }
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
+      if (!mod && !e.shiftKey && e.key === "Enter" && this.penDraft?.index === index) {
+        e.preventDefault();
+        if (!e.repeat && !this.drag) return finishPen(false);
+        return;
+      }
       const key = e.key.toLowerCase();
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
-      const shape = { r: "RECTANGLE", o: "ELLIPSE", l: "LINE", f: "FRAME" }[letter];
-      if (!mod && !e.shiftKey && shape && !this.textSelection &&
+      if (!mod && letter === "p" && !this.textSelection && index === (this.state.activePane ?? 0)) {
+        e.preventDefault();
+        if (!e.repeat) return this.command(e.shiftKey ? "pencil" : "pen");
+        return;
+      }
+      const shape = e.shiftKey ? (letter === "s" ? "SECTION" : undefined)
+        : { r: "RECTANGLE", o: "ELLIPSE", l: "LINE", f: "FRAME" }[letter];
+      if (!mod && shape && !this.textSelection &&
           index === (this.state.activePane ?? 0)) {
         e.preventDefault();
         if (!e.repeat && !this.drag && !this.busy) {
-          this.clearHover();
+          if (this.penDraft) this.cancelMove();
+          else this.clearHover();
           this.drawTool = shape;
         }
         return;
@@ -7458,7 +7842,12 @@ class Workspace {
   release(tab) {
     if (tab.picker) return;
     tab.worker.transferAbort.abort();
-    tab.worker.terminate();
+    if (tab.automationListener) {
+      clearTimeout(tab.automationRefresh);
+      if (this.automationConsent?.tab === tab) this.dismissAutomationConsent();
+      tab.automationCloseTimer = setTimeout(() => this.disposeAutomationWorker(tab), 250);
+      tab.worker.postMessage({ automationClose: true });
+    } else tab.worker.terminate();
     for (const { bitmap } of tab.images.values()) bitmap.close();
     tab.images.clear();
   }
