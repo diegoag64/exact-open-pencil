@@ -687,6 +687,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   // A move-only attachment can reverse its own moves, never a step that
   // predates its grant or contains another writer's unrestricted changes.
   const moveOwners = new WeakMap();
+  const trackedUndoSteps = new WeakMap();
+  const stopTrackingUndo = editor.onEditorEvent("history:changed", (change, step) => {
+    const tracked = trackedUndoSteps.get(step);
+    if (!tracked) return;
+    if (change === "undo") tracked.state = "undone";
+    if (change === "redo") tracked.state = "applied";
+  });
   const views = new Map();
   const replies = new Map();
   const journal = [];
@@ -1987,6 +1994,27 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return {
       request,
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
+      canMove: id => active() && !specWork && allowed(view, "move") && !moveError(view.page, id, view.selection),
+      undoStep: () => active() ? history.peekUndo()?.id : undefined,
+      trackUndoStep(id) {
+        const step = active() && history.peekUndo();
+        if (!step || step.id !== id) return null;
+        const tracked = trackedUndoSteps.get(step) ?? { state: "applied" };
+        trackedUndoSteps.set(step, tracked);
+        return () => tracked.state;
+      },
+      undoSteps(ids) {
+        if (!active() || specWork || saving || !ids.length ||
+            !ids.every((id, index) => {
+              const step = history.peekUndo(ids.length - 1 - index);
+              return step && step.id === id && (access === "edit" || moveOwners.get(step) === view.token);
+            })) return false;
+        for (const id of ids.toReversed()) {
+          if (history.peekUndo()?.id !== id || apply(view, request({ kind: "undo" })).reason)
+            return false;
+        }
+        return true;
+      },
       applySpec: message => applySpec(view, message),
       laysVariables,
       recordTransfer({ revision: expected, page, visit }, label, edit) {
@@ -2342,6 +2370,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       replies.clear();
       shaderFrameAliases.clear();
       journal.length = 0;
+      stopTrackingUndo();
       editor.dispose();
       editor.releaseGraphResources();
       graph = editor = flushConnectors = vector = history = delta = saving = null;
