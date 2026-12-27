@@ -23,6 +23,6 @@
 
 ## Proof
 
-[Evidence](../evidence/0400.md) records the pinned source inventory, the Step 1 session adapter checks and the Step 2 loopback HTTP, headless CLI and stdio MCP probes. The full `0400/automation` claim remains unmeasured.
+[Evidence](../evidence/0400.md) records the pinned source inventory, the Step 1 session adapter checks and the Step 2 loopback HTTP, headless CLI, stdio MCP, and live session discovery and consent probes. The full `0400/automation` claim remains unmeasured.
 
-Next in Step 2: add live session discovery and consent, so a client can list the sessions an owner offers and gain a scoped grant only after the owner approves it, using loopback doubles. Browser transport, cancellation (including MCP `notifications/cancelled`) and root restrictions remain open. Keep the 0204 prerequisite for broader layer editing and leave Cloud pairing, hosted MCP and Cloud OAuth to 0403.
+Next in Step 2: add browser transport, cancellation (including MCP `notifications/cancelled`) and root restrictions, using sandboxed profiles and loopback doubles. Keep the 0204 prerequisite for broader layer editing and leave Cloud pairing, hosted MCP and Cloud OAuth to 0403.

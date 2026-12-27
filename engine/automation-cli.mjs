@@ -3,15 +3,16 @@ import { pathToFileURL } from "node:url";
 import { createAutomationHost, createCliAdapter } from "./automation.mjs";
 
 const refuse = code => ({ ok: false, error: { code } });
+const token = value => typeof value === "string" && /^[\x21-\x7e]+$/.test(value);
 
-export function parseConnection(argv, env) {
+export function parseConnection(argv, env, { requireCredential = true } = {}) {
   const flags = new Map();
   let index = 0;
   while (argv[index]?.startsWith("--")) {
     const flag = argv[index++];
     if (flags.has(flag)) return;
     if (flag === "--local") flags.set(flag, true);
-    else if (["--url", "--origin"].includes(flag) &&
+    else if (["--url", "--origin", "--doc", "--incarnation"].includes(flag) &&
         argv[index]?.trim() && !argv[index].startsWith("--")) flags.set(flag, argv[index++]);
     else return;
   }
@@ -24,21 +25,35 @@ export function parseConnection(argv, env) {
         url.pathname !== "/mcp" || url.username || url.password || url.search || url.hash ||
         !flags.has("--origin")) return;
   }
+  const doc = flags.get("--doc"), incarnation = flags.get("--incarnation");
+  if ((doc !== undefined) !== (incarnation !== undefined)) return;
+  if (doc !== undefined && (!url || !token(doc) || !token(incarnation))) return;
   const origin = flags.get("--origin"), credential = env.OPENPENCIL_AUTOMATION_CREDENTIAL?.trim() ?? "";
-  if (origin && (!/^[\x21-\x7e]+$/.test(origin) || !/^[\x21-\x7e]+$/.test(credential))) return;
-  return { url, origin, credential, rest: argv.slice(index) };
+  if (origin && (!token(origin) || (requireCredential && !token(credential)))) return;
+  return { url, origin, credential, doc, incarnation, rest: argv.slice(index) };
 }
 
 function parse(argv, env) {
-  const connection = parseConnection(argv, env);
+  const connection = parseConnection(argv, env, { requireCredential: false });
   if (!connection) return;
   const { rest, ...options } = connection;
   const [command, name, input, ...extra] = rest;
-  if (command === "tools" && name === undefined) return options;
+  if (command === "sessions") {
+    if (!options.url || options.doc !== undefined || name !== undefined) return;
+    return { ...options, command };
+  }
+  if (command === "consent") {
+    if (!options.url || options.doc !== undefined || !name || input !== undefined) return;
+    const body = JSON.parse(name);
+    if (body === null || typeof body !== "object" || Array.isArray(body)) return;
+    return { ...options, command, body };
+  }
+  if (options.url && !token(options.credential)) return;
+  if (command === "tools" && name === undefined) return { ...options, command };
   if (command !== "call" || !name || name.startsWith("-") || extra.length) return;
   const args = input === undefined ? {} : JSON.parse(input);
   if (args === null || typeof args !== "object" || Array.isArray(args)) return;
-  return { ...options, name, args };
+  return { ...options, command, name, args };
 }
 
 export async function openLocalDocument() {
@@ -70,10 +85,13 @@ async function local({ name, args }) {
   }
 }
 
-export async function requestMcpHttp({ url, origin, credential }, method, params) {
+export async function requestMcpHttp({ url, origin, credential, doc, incarnation }, method, params) {
   const response = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Origin: origin, Authorization: "Bearer " + credential },
+    headers: {
+      "Content-Type": "application/json", Origin: origin, Authorization: "Bearer " + credential,
+      ...(doc && incarnation && { "X-OpenPencil-Doc": doc, "X-OpenPencil-Incarnation": incarnation }),
+    },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     redirect: "error",
     signal: AbortSignal.timeout(10000),
@@ -86,8 +104,30 @@ export async function requestMcpHttp({ url, origin, credential }, method, params
   return refuse("transport_error");
 }
 
+async function requestJson(url, options) {
+  const response = await fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(10000) });
+  const reply = await response.json();
+  if (reply?.ok === true && response.ok && Object.hasOwn(reply, "result")) return reply;
+  if (reply?.ok === false && typeof reply.error?.code === "string") return reply;
+  return refuse("transport_error");
+}
+
+export function discoverSessions({ url, origin }) {
+  return requestJson(new URL("/sessions", url), { method: "GET", headers: { Origin: origin } });
+}
+
+export function requestConsentHttp({ url, origin }, body) {
+  return requestJson(new URL("/consent", url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: origin },
+    body: JSON.stringify(body),
+  });
+}
+
 function remote(options) {
-  const { name, args } = options;
+  const { command, name, args, body } = options;
+  if (command === "sessions") return discoverSessions(options);
+  if (command === "consent") return requestConsentHttp(options, body);
   return name ? requestMcpHttp(options, "tools/call", { name, arguments: args })
     : requestMcpHttp(options, "tools/list", {});
 }
