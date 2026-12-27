@@ -515,8 +515,9 @@ function counterGapMarks(node, scene) {
   if (alongEnd <= alongStart) return [];
   const lines = [];
   for (const child of flowChildren(scene, node)) {
-    const start = row ? child.y : child.x;
-    const end = start + (row ? child.height : child.width);
+    const bounds = child.rotation || child.skew ? getNodeWorldBounds(child) : child;
+    const start = row ? bounds.y : bounds.x;
+    const end = start + (row ? bounds.height : bounds.width);
     const line = lines.at(-1);
     if (line && start < line.end && end > line.start) {
       line.start = Math.min(start, line.start);

@@ -4,6 +4,7 @@ import { headlessRenderNodes } from "@open-pencil/core/io/formats/raster";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { flowGaps } from "./packages/core/src/layout/spacing-marks.ts";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { getNodeWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { stillContentKey } from "@open-pencil/scene-graph/paints";
 import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
@@ -86,6 +87,14 @@ if (crossGap) {
     });
     for (let child = 0; child < 2; child++)
       graph.createNode("RECTANGLE", other.id, { width: 32, height: 16, fills: fill(0.5, 0.5, 0.5) });
+  }
+  if (canvasMode === "wrapped-row") {
+    const rotated = graph.createNode("FRAME", page.id, {
+      name: "Rotated child", x: 224, y: 192, width: 170, height: 72, layoutMode: "HORIZONTAL",
+      layoutWrap: "WRAP", paddingLeft: 12, itemSpacing: 4, counterAxisSpacing: 8, fills: fill(0.25, 0.3, 0.35),
+    });
+    graph.createNode("RECTANGLE", rotated.id, { width: 52, height: 20, fills: fill(0, 0.5, 1) });
+    graph.createNode("RECTANGLE", rotated.id, { width: 20, height: 116, rotation: 90, fills: fill(1, 0.5, 0) });
   }
 }
 if (flexWrap) {
@@ -226,7 +235,14 @@ if (gridReopen) {
     editor.undo[action]();
     trace.push(boxes());
   }
-  await Bun.write(join(work, "canvas-gap.json"), JSON.stringify({ start, value, marks, preview }));
+  const rotated = reference.getChildren(initial.parentId).find(node => node.name === "Rotated child");
+  let rotatedTick;
+  if (rotated) {
+    const [first, second] = reference.getChildren(rotated.id).map(getNodeWorldBounds);
+    rotatedTick = { x: rotated.x + (rotated.paddingLeft + rotated.width) / 2,
+      y: rotated.y + (first.y + first.height + second.y) / 2 };
+  }
+  await Bun.write(join(work, "canvas-gap.json"), JSON.stringify({ start, value, marks, preview, rotatedTick }));
 } else if (reorder) {
   const [, , blue] = trace[0];
   if (canvasMode) {

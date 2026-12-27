@@ -209,7 +209,7 @@ try {
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
   if (canvasGap) {
-    const { start, value, marks, preview } = JSON.parse(await readFile(join(work, "canvas-gap.json"), "utf8"));
+    const { start, value, marks, preview, rotatedTick } = JSON.parse(await readFile(join(work, "canvas-gap.json"), "utf8"));
     const [root] = expected[0];
     const horizontal = crossGap ? crossGap === "wrapped-column"
       : canvasGap === "rtl-row" || canvasGap === "wrapped-row" || canvasGap === "mixed-row";
@@ -248,6 +248,20 @@ try {
     const original = await point(marks[0]);
     await page.mouse.move(original.x, original.y);
     assert.equal(await tick(marks[0]), false, canvasGap + ": unselected frame exposed a gap handle");
+    if (rotatedTick) {
+      await page.locator(".layers button").filter({ hasText: /^Rotated child$/ }).click();
+      const at = await point(rotatedTick);
+      await page.mouse.move(at.x, at.y);
+      assert.equal(await tick(rotatedTick), true, "Rotated child: missing counter-axis gap handle");
+      await expect(canvas).toHaveCSS("cursor", "ns-resize");
+      await page.mouse.down();
+      await move(at, 12);
+      await expect.poll(() => tick({ x: rotatedTick.x, y: rotatedTick.y + 6 })).toBe(true);
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await idle(0);
+      assert.deepEqual(await edits(), [], "Rotated child: Escape committed a gap edit");
+    }
     if (crossGap) {
       for (const name of ["Unwrapped", "Single line", "Sibling"]) {
         await page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") }).click();
