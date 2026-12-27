@@ -282,8 +282,81 @@ try {
         deduplicated, insertedSet, reopenedPng, blockedInsert,
         disabledAsset: disabled.assets.find(asset => asset.assetKey === "unopened"),
       };
+      start();
+      await send("new");
+      const rasters = new Map();
+      const applyVisibility = async (kind, fields) => {
+        await apply(kind, fields);
+        for (const id of state.clearedImages) rasters.delete(id);
+        for (const { id, data } of state.images) rasters.set(id, data);
+      };
+      await rectangle("Badge", 10, 48);
+      const badge = state.selection[0];
+      await applyVisibility("componentCreate");
+      const badgeComponent = state.selection[0];
+      await applyVisibility("instanceCreate", { componentId: badgeComponent, x: 80, y: 20 });
+      const inherited = state.selection[0];
+      await applyVisibility("instanceCreate", { componentId: badgeComponent, x: 150, y: 20 });
+      const overridden = state.selection[0];
+      await applyVisibility("select", { ids: [badgeComponent] });
+      const sample = () => Promise.all([badgeComponent, inherited, overridden].map(async id => {
+        const data = rasters.get(id);
+        if (!data) return null;
+        const bitmap = await createImageBitmap(new Blob([data], { type: "image/png" }));
+        try {
+          const canvas = new OffscreenCanvas(1, 1);
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(bitmap, bitmap.width >> 1, bitmap.height >> 1, 1, 1, 0, 0, 1, 1);
+          return [...ctx.getImageData(0, 0, 1, 1).data];
+        } finally { bitmap.close(); }
+      }));
+      const visible = await sample();
+      const expose = { id: badge, name: "Show badge" };
+      await applyVisibility("componentPropertyExpose", expose);
+      const [definitionProperty] = state.componentPropertyDefinitions;
+      const { id: propertyId } = definitionProperty;
+      await applyVisibility("undo");
+      const undoneExpose = state.componentPropertyDefinitions;
+      await applyVisibility("redo");
+      const redoneExpose = state.componentPropertyDefinitions;
+      const beforeRefusals = state.revision;
+      const refusals = [];
+      for (const intent of [
+        { kind: "componentPropertyExpose", ...expose, name: " " },
+        { kind: "componentPropertyExpose", ...expose },
+        { kind: "componentPropertyExpose", ...expose, id: badgeComponent },
+        { kind: "instancePropertySet", id: overridden, propertyId: "missing", value: "true" },
+      ]) refusals.push((await ask("apply", { intent })).error);
+      const unchangedRevision = (await send("refreshImages")).revision === beforeRefusals;
+      await applyVisibility("componentPropertyDefault", { id: badgeComponent, propertyId, value: "false" });
+      const hidden = await sample(), defaultValue = state.componentPropertyDefinitions[0].defaultValue;
+      await applyVisibility("select", { ids: [overridden] });
+      await applyVisibility("instancePropertySet", { id: overridden, propertyId, value: "true" });
+      const assigned = await sample(), assignments = state.componentPropertyAssignments;
+      await applyVisibility("undo");
+      const unassigned = await sample(), undoAssignments = state.componentPropertyAssignments;
+      await applyVisibility("undo");
+      const restoredDefault = await sample();
+      await applyVisibility("redo");
+      const redoneDefault = await sample();
+      await applyVisibility("redo");
+      const redoneAssignment = await sample();
+      const savedVisibility = await send("save");
+      start();
+      rasters.clear();
+      await send("open", { name: "Badge.fig", data: savedVisibility.data });
+      for (const { id, data } of state.images) rasters.set(id, data);
+      const reopenedVisibility = await sample();
+      const visibilityPng = [...rasters.get(overridden)];
+      await select(overridden);
+      const reopenedDefinition = state.componentPropertyDefinitions[0];
+      const reopenedAssignments = state.componentPropertyAssignments;
+      const visibility = { definitionProperty, undoneExpose, redoneExpose, refusals, unchangedRevision,
+        visible, hidden, defaultValue, assigned, assignments, unassigned, undoAssignments, restoredDefault,
+        redoneDefault, redoneAssignment, reopenedVisibility, reopenedDefinition, reopenedAssignments, visibilityPng };
       return { empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
-        swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing };
+        swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing,
+        visibility };
     } finally {
       worker?.terminate();
     }
@@ -360,6 +433,33 @@ try {
   assert.deepEqual(publication.staleAsset, { ...unopened, insertable: false, blocked: "stale-library-update" });
   assert.equal(publication.blockedInsert, "library-disconnected");
   assert.deepEqual(publication.disabledAsset, { ...unopened, insertable: false, blocked: "library-disconnected" });
+  const visibility = trace.visibility;
+  const { id: propertyId } = visibility.definitionProperty;
+  assert.match(propertyId, /^prop:/);
+  assert.deepEqual(visibility.definitionProperty, { id: propertyId, name: "Show badge", type: "BOOLEAN", defaultValue: "true" });
+  assert.deepEqual(visibility.undoneExpose, []);
+  assert.deepEqual(visibility.redoneExpose, [visibility.definitionProperty]);
+  assert.deepEqual(visibility.refusals, ["invalid", "invalid", "invalid", "invalid"]);
+  assert.equal(visibility.unchangedRevision, true);
+  assert.equal(visibility.defaultValue, "false");
+  assert.deepEqual(visibility.assignments, { [propertyId]: "true" });
+  assert.deepEqual(visibility.undoAssignments, {});
+  assert.deepEqual(visibility.visible, Array(3).fill([64, 128, 191, 255]));
+  assert.deepEqual(visibility.hidden, Array(3).fill([255, 255, 255, 255]));
+  assert.deepEqual(visibility.assigned, [...visibility.hidden.slice(0, 2), visibility.visible[2]]);
+  assert.deepEqual(visibility.unassigned, visibility.hidden);
+  assert.deepEqual(visibility.restoredDefault, visibility.visible);
+  assert.deepEqual(visibility.redoneDefault, visibility.hidden);
+  assert.deepEqual(visibility.redoneAssignment, visibility.assigned);
+  assert.deepEqual(visibility.reopenedVisibility, visibility.assigned);
+  const reopenedPropertyId = visibility.reopenedDefinition.id;
+  assert.deepEqual(visibility.reopenedDefinition, { ...visibility.definitionProperty, id: reopenedPropertyId, defaultValue: "false" });
+  assert.deepEqual(visibility.reopenedAssignments, { [reopenedPropertyId]: "true" });
+  if (process.env.STEP8_CAPTURE_DIR) {
+    const file = join(process.env.STEP8_CAPTURE_DIR, "0301-property-visibility.png");
+    await writeFile(file, Uint8Array.from(visibility.visibilityPng));
+    console.log("Reopened Boolean visibility instance raster:", file);
+  }
   if (process.env.STEP5_CAPTURE_DIR && libraryFlow.previewCheck.currentPng && libraryFlow.previewCheck.updatedPng) {
     await mkdir(process.env.STEP5_CAPTURE_DIR, { recursive: true });
     await writeFile(join(process.env.STEP5_CAPTURE_DIR, "library-before.png"), Uint8Array.from(libraryFlow.previewCheck.currentPng));
@@ -375,6 +475,7 @@ try {
   console.log("Passed component propagation to a second visible page on edit, undo and redo");
   console.log("Passed local FIG library discovery, preview PNGs, selective update, disconnect, undo/redo and reopen");
   console.log("Passed local FIG library publishing, republishing, hidden-page asset discovery, insertion, refusals, undo/redo and reopen");
+  console.log("Passed Boolean visibility defaults, instance assignments, raster pixels, refusals, undo/redo and FIG reopen");
 } finally {
   await browser.close();
   server.close();

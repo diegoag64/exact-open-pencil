@@ -13,7 +13,7 @@ import { receive } from "../../engine/projection.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
-import { componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase } from "./components.mjs";
+import { componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase, visibilityArchiveCase } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
 import { motionArchiveCase, motionCases } from "./motion.mjs";
 
@@ -4232,7 +4232,7 @@ if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
 motionCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 135 : 129;
+const expected = typeof WorkerGlobalScope === "undefined" ? 137 : 130;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
@@ -4244,6 +4244,8 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("board JAM save and reopen preserves document kind, board nodes, and connector bindings");
   await motionArchiveCase(equal, ids);
   passed.push("motion samples survive FIG save and reopen");
+  await visibilityArchiveCase(equal, ids, send);
+  passed.push("Boolean visibility definitions, bindings and overrides survive FIG reopen");
 }
 if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });

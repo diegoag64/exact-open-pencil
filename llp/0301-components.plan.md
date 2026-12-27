@@ -41,4 +41,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 7 evidence](../evidence/0301.md#step-7-publish-browse-and-insert-local-fig-libraries) verifies the FIG worker publication and insertion flow, including unopened pages, republishing, revision and disconnect refusals, one-step undo and redo, and definition reuse after reopen.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next: run the Step 7 workspace authoring probe with the pinned Exact SDK to verify publishing, browsing and insertion in Chromium and WebKit. Native workspace parity remains unverified.
+[Step 8 evidence](../evidence/0301.md#step-8-author-boolean-visibility-properties) shows that the session and FIG worker can create and link a Boolean visibility property, edit its default and override it on an instance. History, replay, refusal and FIG reopen checks pass; a Chromium worker raster distinguishes inheriting and overriding instances.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: add text definition-property authoring and use it to exercise exposed nested instances in a separate step. Variant editing and slot authoring remain open. Run the Step 7 workspace authoring probe with the pinned Exact SDK to verify publishing, browsing and insertion in Chromium and WebKit. The Step 8 property controls are not wired into the workspace, and native workspace parity remains unverified.
