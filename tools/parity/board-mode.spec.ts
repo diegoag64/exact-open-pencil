@@ -13,10 +13,11 @@ test('R draws the mode-specific node from a host drag', async () => {
   const { page, canvas } = editor
   const origin = 100
   for (const fixture of [
-    { mode: 'design', tool: 'RECTANGLE', drag: [80, 70, 210, 145], box: [80, 70, 130, 75] },
-    { mode: 'board', tool: 'SHAPE_WITH_TEXT', drag: [90, 75, 230, 150], box: [96, 80, 128, 64] }
+    { mode: 'design', tool: 'RECTANGLE', drag: [80, 70, 210, 145], box: [80, 70, 130, 75], thin: false },
+    { mode: 'board', tool: 'SHAPE_WITH_TEXT', drag: [90, 75, 230, 150], box: [96, 80, 128, 64], thin: false },
+    { mode: 'board', tool: 'SHAPE_WITH_TEXT', drag: [250, 420, 365, 422], box: [256, 416, 112, 0], thin: true }
   ]) {
-    if (fixture.mode === 'board') {
+    if (fixture.mode === 'board' && !fixture.thin) {
       await canvas.clearCanvas()
       await board.open()
     }
@@ -45,8 +46,10 @@ test('R draws the mode-specific node from a host drag', async () => {
     expect(entry.shapeKind).toBe(fixture.mode === 'board' ? 'SQUARE' : '')
     await waitForSettledScene(page)
     const output = process.env.BOARD_MODE_VISUAL_OUT
-    if (output) await page.screenshot({ path: join(output, `0302-openpencil-${fixture.mode}-r.png`) })
-    console.log('0302 R ' + JSON.stringify({ ...entry, tool }))
+    if (output && !fixture.thin) {
+      await page.screenshot({ path: join(output, `0302-openpencil-${fixture.mode}-r.png`) })
+    }
+    console.log('0302 R ' + JSON.stringify({ ...entry, tool, thin: fixture.thin }))
     await page.keyboard.press('Escape')
   }
 })

@@ -28,6 +28,7 @@ extension Board {
   private struct SpecSource: Decodable { let markdown: String }
   private struct ModeTrace: Encodable {
     let mode, tool, type: String
+    let thin: Bool
     let box: [CGFloat]
     let shapeKind: String
   }
@@ -115,14 +116,14 @@ extension Board {
       guard let png = bitmap.representation(using: .png, properties: [:]) else { throw Failure("Missing PNG") }
       try png.write(to: folder.appendingPathComponent(name))
     }
-    func recordMode(_ tool: DrawShape, _ row: Layer) async throws {
+    func recordMode(_ tool: DrawShape, _ row: Layer, thin: Bool = false) async throws {
       guard let mode = state?.documentKind, state?.selection == [row.id] else {
         throw Failure("Expected the drawn node selected in its document mode")
       }
       let node = try await node(row)
-      let entry = ModeTrace(mode: mode, tool: tool.rawValue, type: node.type, box: node.box,
+      let entry = ModeTrace(mode: mode, tool: tool.rawValue, type: node.type, thin: thin, box: node.box,
                             shapeKind: mode == "board" ? (node.shapeKind ?? "") : "")
-      try capture("0302-macos-" + mode + "-r.png")
+      if !thin { try capture("0302-macos-" + mode + "-r.png") }
       print("0302 R " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
     }
     func reopen(_ ext: String) async throws {
@@ -273,5 +274,11 @@ extension Board {
     }
     try capture("0302-macos-board.png")
     print("Board R/S/X/Shift+S create board nodes; move and delete/undo restore connector routing; six typed lists and JAM reopen preserve metadata")
+    key(15, "r")
+    guard let thinTool = drawTool, thinTool == .shapeWithText else {
+      throw Failure("Board R must arm Shape for a thin drag")
+    }
+    try await draw(CGPoint(x: 250, y: 420), CGPoint(x: 365, y: 422))
+    try await recordMode(thinTool, selected("SHAPE_WITH_TEXT"), thin: true)
   }
 }

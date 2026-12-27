@@ -12,7 +12,7 @@ import tempfile
 from run import ROOT, SOURCE, WORK, runtime
 
 PREFIX = "0302 R "
-MODES = ("design", "board")
+GESTURES = [("design", False), ("board", False), ("board", True)]
 
 
 def reference(visual_out):
@@ -41,8 +41,8 @@ def read_trace(path):
     lines = (line.lstrip() for line in path.read_text().splitlines())
     entries = [json.loads(line[len(PREFIX):]) for line in lines
                if line.startswith(PREFIX)]
-    if [entry["mode"] for entry in entries] != list(MODES):
-        raise ValueError(f"{path.name}: expected one design and one board host observation")
+    if [(entry["mode"], entry.get("thin")) for entry in entries] != GESTURES:
+        raise ValueError(f"{path.name}: expected design, board, and thin board host observations")
     return entries
 
 
@@ -53,7 +53,8 @@ def compare(source, native):
             matches = (len(a) == len(b) == 4 and all(math.isclose(x, y, rel_tol=0, abs_tol=0.01)
                        for x, y in zip(a, b))) if field == "box" else a == b
             if not matches:
-                raise ValueError(f"{expected['mode']} {field}: OpenPencil {a!r}, AppKit {b!r}")
+                gesture = "thin board" if expected["thin"] else expected["mode"]
+                raise ValueError(f"{gesture} {field}: OpenPencil {a!r}, AppKit {b!r}")
 
 
 if __name__ == "__main__":

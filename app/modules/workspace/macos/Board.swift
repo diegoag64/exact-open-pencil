@@ -7537,7 +7537,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       if draw.shape == .shapeWithText {
         var intent: [String: Any] = ["kind": "shapeWithTextCreate", "x": box.minX, "y": box.minY]
-        if !box.isEmpty { intent["width"] = box.width; intent["height"] = box.height }
+        if box.width >= 2 || box.height >= 2 {
+          intent["width"] = box.width
+          intent["height"] = box.height
+        }
         apply(intent)
         return
       }
