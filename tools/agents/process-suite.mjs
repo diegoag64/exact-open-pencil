@@ -405,7 +405,7 @@ await check("forgets tool attribution on completion, idle/unknown, and turn end"
 });
 
 function sessionDouble(...options) {
-  const children = options.map(({ opener = "root", resume = true, error, holdPrompt = false } = {}) => {
+  const children = options.map(({ opener = "root", resume = true, error, holdOpen = false, holdPrompt = false } = {}) => {
     const child = double({ onWrite(message) {
       const { id, method } = message;
       if (id === undefined) return;
@@ -413,6 +413,7 @@ function sessionDouble(...options) {
         case "initialize":
           return child.reply(id, { agentCapabilities: { sessionCapabilities: resume ? { resume: {} } : {} } });
         case "session/new":
+          if (holdOpen) return;
           return child.reply(id, { sessionId: opener });
         case "session/resume":
           if (error) return child.stdout(JSON.stringify({ id, error }) + "\n");
@@ -524,6 +525,29 @@ await check("records a quiet completed prompt, clears nested state on cancellati
   child.reply("cancel", {});
   await next;
   assert.equal(turns.length, 2);
+  assert.equal(starts.length, 1);
+  await owner.close();
+});
+
+await check("stops startup-waiting ACP prompts without cancelling a later prompt", async () => {
+  const { launcher, starts, children: [child] } = sessionDouble({ holdOpen: true, holdPrompt: true });
+  const owner = createAgentSession(acp, { launcher });
+  const stopped = owner.send(prompt("stopped")).catch(error => error);
+  await tick();
+  assert.deepEqual(child.writes.map(w => w.method), ["initialize", "session/new"]);
+  await owner.cancelTurn();
+  await owner.cancelTurn();
+  const next = owner.send(prompt("next"));
+  void next.catch(() => {});
+  child.reply(child.writes[1].id, { sessionId: "root" });
+  await tick();
+  assert.deepEqual(child.writes.slice(2).map(({ id, method }) => ({ id, method })),
+    [{ id: "next", method: "session/prompt" }]);
+  assert.equal((await stopped).code, "turn_cancelled");
+  assert.equal(owner.resumeSessionId, null);
+  child.reply("next", { stopReason: "end_turn" });
+  assert.equal((await next).result.stopReason, "end_turn");
+  assert.equal(owner.resumeSessionId, "root");
   assert.equal(starts.length, 1);
   await owner.close();
 });

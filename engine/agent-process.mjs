@@ -468,6 +468,7 @@ export function createAgentSession(session, {
   let resumeSessionId = isAcp ? resume : null;
   let readOnly = false;
   let closed = false;
+  let stopGeneration = 0;
   let current;
   let workspace;
   const closedError = () => failure("process_closed", "Agent session is closed.");
@@ -569,10 +570,12 @@ export function createAgentSession(session, {
         (isAcp ? method === "initialize" || sessionOpeners.has(method) : method === "session.create")) {
       throw failure("invalid_request", "Expected a request on the agent's open session.");
     }
+    const isTurn = method === turnMethod;
+    const generation = stopGeneration;
     const attempt = await connect();
     if (closed) throw closedError();
+    if (isTurn && generation !== stopGeneration) throw failure("turn_cancelled", "Agent turn was stopped.");
     if (attempt.process.state !== "running") throw failure("unexpected_exit", "Agent process exited unexpectedly.");
-    const isTurn = method === turnMethod;
     const request = method.startsWith(isAcp ? "session/" : "session.")
       ? { ...message, params: { ...message.params, sessionId: attempt.sessionId } }
       : message;
@@ -599,6 +602,7 @@ export function createAgentSession(session, {
       return current?.turn?.subagentFor(chat, callId);
     },
     async cancelTurn() {
+      stopGeneration++;
       const attempt = current;
       if (!attempt?.busy || attempt.cancelSent || attempt.process.state !== "running") return;
       attempt.cancelSent = true;
