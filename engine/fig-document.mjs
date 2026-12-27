@@ -186,6 +186,7 @@ const rasterFields = new Set([
   "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius",
   "pluginData", "isMask", "maskType", "blendMode", "effects", "opacity", "fills", "strokes", "independentStrokeWeights",
   "borderTopWeight", "borderRightWeight", "borderBottomWeight", "borderLeftWeight",
+  "vectorNetwork", "fillGeometry", "strokeGeometry", "strokeCap", "strokeJoin",
 ]);
 
 // Headless rendering can allocate its own graph. Give only user insertions
@@ -263,12 +264,17 @@ function simpleLine(node) {
       (stroke.weight ?? node.strokeWeight) === 1));
 }
 
+function vectorLayer(node) {
+  return (node?.type === "VECTOR" || node?.type === "BOOLEAN_OPERATION") &&
+    !node.internalOnly && !node.isMask;
+}
+
 // Page leaves move by their saved origin. A sticky owns its generated
 // text and author as part of one raster, with no child editing.
 // Path lettering needs the saved glyphs. Core places them relative to
 // the path box, which can differ from the enclosing selection box.
 function pageLeaf(node) {
-  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) ||
+  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || vectorLayer(node) ||
     (node?.type === "STICKY" && !node.isMask && !node.internalOnly && !node.skew) ||
     (node?.type === "TEXT" && !node.isMask && !node.internalOnly &&
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
@@ -290,6 +296,8 @@ function framedPage(page) {
 
 function supportedBox(n) {
   if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
+  if (vectorLayer(n)) return n.width >= 0 && n.height >= 0 &&
+    fitsRaster(Math.max(1, n.width), Math.max(1, n.height));
   return n.width > 0 && n.height > 0 && ((n.width <= 4096 && n.height <= 4096) ||
     (container(n) && fitsRaster(n.width, n.height)));
 }
@@ -313,7 +321,7 @@ async function open({ name, data, recovered }) {
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles, simple ellipses and lines, text, sticky notes, empty frames and pages starting with a frame or section");
+    throw Error("This version supports top-level rectangles, simple ellipses and lines, vectors, Boolean layers, text, sticky notes, empty frames and pages starting with a frame or section");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
@@ -1990,7 +1998,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   let { intent } = message;
   if (
-    !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector"].includes(intent.kind) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
@@ -2027,6 +2035,30 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     }
   }
   const request = view.request(intent, message.requestId, message.revision);
+  function applyVector(renderContext) {
+    // A vector can grow beyond the workspace raster budget. Check a copy
+    // before publishing an edit that the host would be unable to display.
+    const { graph: preview } = extractExportGraph(graph, { scope: "page", pageId: current.page });
+    const trial = bindDocument(crypto.randomUUID(), preview);
+    try {
+      const draft = trial.attach("canvas");
+      visit(draft, current.page);
+      const result = draft.apply(draft.request(intent), renderContext);
+      if (result.reason) return result;
+      const ids = result.created ? [result.created]
+        : ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
+      for (const id of ids) {
+        const node = preview.getNode(id);
+        if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))
+          throw new UnsupportedPage();
+        checkRasterBounds(rasterBounds(preview, node));
+      }
+    } finally {
+      trial.close();
+      renderContext?.renderer.nodePaths.clear();
+    }
+    return view.apply(request, renderContext);
+  }
   // History can change text or effects without naming their layer.
   // Watch the committed graph only, never a draft or a placement edit.
   const redraw = new Map();
@@ -2058,7 +2090,11 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       ? await withHeadlessExport(async renderer => view.applyText(request,
         async (edit, style) => !!(await prepareReplacement(renderer, edit, style)),
         (node, width) => renderer.measureTextNode(node, width)))
-      : view.apply(request);
+      : intent.kind === "vector"
+        ? intent.op === "flatten"
+          ? await withHeadlessExport(async (renderer, ck) => applyVector({ renderer, ck }))
+          : applyVector()
+        : view.apply(request);
     if (result.reason) throw Error(result.reason);
   } finally {
     if (release) release();
