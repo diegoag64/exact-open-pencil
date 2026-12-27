@@ -44,8 +44,12 @@ const byFormat = new Map(EXPORT_ADAPTER_MATRIX.map((entry) => [entry.format, ent
 
 const fixedDrawingFormats = new Set(["pdf", "pptx"]);
 const specFormats = new Set(["md", "design-md", "spec"]);
-const isRunnable = (format) => format === "svg" || fixedDrawingFormats.has(format) ||
-  specFormats.has(format) || adapters.get(format)?.category === "raster";
+function isRunnable(format, scope, nodes) {
+  if (specFormats.has(format))
+    return (scope === "selection" || scope === "node") && nodes.length === 1 &&
+      !!nodes[0] && adapters.get(format).exportsNode(nodes[0]);
+  return format === "svg" || fixedDrawingFormats.has(format) || adapters.get(format)?.category === "raster";
+}
 
 function exportAdapter(format) {
   const adapter = byFormat.get(format);
@@ -117,7 +121,7 @@ export function projectExportSettings(graph, pageId, selectedIds = []) {
     target,
     formats,
     settings: firstRows.map(normalizeExportSetting),
-    exportable: firstRows.length > 0 && firstRows.every(({ format }) => isRunnable(format)),
+    exportable: firstRows.length > 0 && firstRows.every(({ format }) => isRunnable(format, target.scope, nodes)),
     mixed: otherRows.some((rows) => !isEqual(firstRows, rows)),
   };
 }
@@ -270,8 +274,9 @@ async function exportRaster(graph, target, setting) {
 
 // As the source Export button does: every row for each selected layer, zipped when there are several files.
 export async function exportAssets(graph, target, settings) {
-  const { pageId } = resolveExportTarget(graph, target);
-  if (!settings.length || !settings.every(({ format }) => isRunnable(format)))
+  const { pageId, nodeIds } = resolveExportTarget(graph, target);
+  const nodes = nodeIds.map(id => graph.getNode(id));
+  if (!settings.length || !settings.every(({ format }) => isRunnable(format, target.scope, nodes)))
     throw new Error("No supported export setting");
   const targets = target.scope === "selection"
     ? target.nodeIds.map((nodeId) => ({ scope: "node", nodeId })) : [target];
