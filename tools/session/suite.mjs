@@ -1656,6 +1656,37 @@ test("create and move an ellipse with undo and redo", () => {
   doc.close();
 });
 
+test("create a directed line in one edit and reject invalid geometry", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("line", graph);
+  const view = doc.attach("canvas");
+  const before = view.snapshot();
+  const line = { ...create, shape: "LINE", name: "Line", x: 290, y: 240, width: Math.hypot(80, 50),
+    height: 0, rotation: -135 };
+  const id = send(view, line).created;
+  const after = view.snapshot();
+  const check = () => {
+    const { type, x, y, width, height, rotation, fills, strokes } = graph.getNode(id);
+    equal([type, x, y, width, height, rotation], ["LINE", 290, 240, line.width, 0, -135]);
+    equal(fills, []);
+    equal(strokes.map(({ color, weight }) => [color, weight]), [[{ r: 0, g: 0, b: 0, a: 1 }, 1]]);
+  };
+  check();
+  equal([after.selection, after.revision, after.undo], [[id], before.revision + 1, "Create line"]);
+  const journal = doc.log();
+  for (const geometry of [{ width: 0 }, { height: 1 }, { rotation: undefined }, { rotation: Infinity }, { width: 4097 }]) {
+    reject(view, { ...line, ...geometry }, "invalid");
+    equal(view.snapshot(), after);
+  }
+  equal(doc.log(), journal);
+  send(view, undo);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  equal(view.snapshot().rows, after.rows);
+  check();
+  doc.close();
+});
+
 test("selection restoration, nested batches, redo branch and replay", () => {
   const doc = openDocument("A", ids());
   const a = doc.attach("a"),
@@ -2503,6 +2534,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 70) throw Error("incomplete session suite");
+if (passed.length !== 71) throw Error(`incomplete session suite: ${passed.length} of 71`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

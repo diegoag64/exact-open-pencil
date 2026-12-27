@@ -40,7 +40,7 @@ import { figTransferDocument } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -190,13 +190,15 @@ const rasterFields = new Set([
 // Headless rendering can allocate its own graph. Give only user insertions
 // deterministic IDs in the test bundle, independent of renderer startup.
 let nextId = 1;
-function insertShape(editor, page, { shape = "RECTANGLE", name, x, y, width, height }) {
+function insertShape(editor, page, intent) {
+  const { shape = "RECTANGLE", name, x, y, width, height } = intent;
   let id;
   if (FIXED_TEST_IDS) {
     do {
       id = "4242:" + nextId++;
     } while (graph.isEntityIdTaken(id));
   }
+  if (shape === "LINE") return insertLine(editor, page, intent, id);
   return editor.recordEdit(
     { label: "Create " + shape.toLowerCase(), selection: "keep" },
     () =>
@@ -252,18 +254,26 @@ function simpleEllipse(node) {
     isWholeEllipse(node) && !node.fillGeometry.length && !node.strokes.some(paintShows);
 }
 
+function simpleLine(node) {
+  return node?.type === "LINE" && node.height === 0 && !node.isMask && !node.internalOnly &&
+    !node.skew && node.strokeCap === "NONE" &&
+    node.strokes.every(stroke => !paintShows(stroke) || ((stroke.cap ?? node.strokeCap) === "NONE" &&
+      (stroke.weight ?? node.strokeWeight) === 1));
+}
+
 // Page leaves move by their saved origin. A sticky owns its generated
 // text and author as part of one raster, with no child editing.
 // Path lettering needs the saved glyphs. Core places them relative to
 // the path box, which can differ from the enclosing selection box.
 function pageLeaf(node) {
-  return node?.type === "RECTANGLE" || simpleEllipse(node) ||
+  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) ||
     (node?.type === "STICKY" && !node.isMask && !node.internalOnly && !node.skew) ||
     (node?.type === "TEXT" && !node.isMask && !node.internalOnly &&
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
 }
 
 function supportedBox(n) {
+  if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
   return n.width > 0 && n.height > 0 && ((n.width <= 4096 && n.height <= 4096) ||
     (container(n) && fitsRaster(n.width, n.height)));
 }
@@ -287,7 +297,7 @@ async function open({ name, data, recovered }) {
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles, simple ellipses, text, sticky notes and pages starting with a frame or section");
+    throw Error("This version supports top-level rectangles, simple ellipses and lines, text, sticky notes and pages starting with a frame or section");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
@@ -533,8 +543,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     }
     const circle = coverage && n.type === "ELLIPSE";
     const ellipse = simpleEllipse(n) && graph.getNode(n.parentId)?.type === "CANVAS";
-    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse) continue;
-    if (!world && (n.rotation || n.skew || ((circle || ellipse || n.type === "TEXT") && (n.flipX || n.flipY)))) {
+    const line = simpleLine(n) && graph.getNode(n.parentId)?.type === "CANVAS";
+    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse && !line) continue;
+    if (!world && (line || n.rotation || n.skew || ((circle || ellipse || n.type === "TEXT") && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
       Object.assign(row, projectedBox(n, graph, row));
@@ -564,6 +575,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       fills: n.fills.some(paintShows) ? [visible] : [],
       strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
     };
+    if (line) row.outline.strokeCap = n.strokeCap;
     if (world) row.worldOutline = true;
     if (circle || ellipse) {
       row.outline.arcData = n.arcData;

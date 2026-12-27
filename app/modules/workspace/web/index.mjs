@@ -611,6 +611,13 @@ function drawLetterPath(ctx, { box, points, closed, start }, scale) {
   ctx.strokeRect(start.x - arm / 2, start.y - arm / 2, arm, arm);
 }
 
+function strokeLine(ctx, x, y, endX, endY) {
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(endX, endY);
+  ctx.stroke();
+}
+
 function drawSelectionOutlines(ctx, outlines, scale, single) {
   if (!outlines.length) return;
   ctx.save();
@@ -622,6 +629,7 @@ function drawSelectionOutlines(ctx, outlines, scale, single) {
     ctx.translate(x, y);
     if (row.axes) ctx.transform(...row.axes);
     if (single && row.letterPath) drawLetterPath(ctx, row.letterPath, scale);
+    else if (row.outline?.type === "LINE") strokeLine(ctx, 0, 0, row.width, 0);
     else ctx.strokeRect(0, 0, row.width, row.height);
     ctx.restore();
   }
@@ -5572,6 +5580,8 @@ class Workspace {
         ctx.beginPath();
         ctx.ellipse(width / 2, height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
         ctx.stroke();
+      } else if (outline?.type === "LINE") {
+        strokeLine(ctx, 0, 0, width, 0);
       } else if (radii?.some(Boolean)) {
         if (outline.cornerSmoothing > 0) ctx.stroke(smoothOutline(outline));
         else {
@@ -5596,7 +5606,7 @@ class Workspace {
     }
     const shapeDraft = this.drag?.shapeDraft;
     const marquee = this.drag?.canvas === canvas && (shapeDraft?.box ?? this.drag.marquee);
-    if (marquee && marquee.width > 0 && marquee.height > 0) {
+    if (marquee && marquee.width > 0 && (shapeDraft?.shape === "LINE" || marquee.height > 0)) {
       const { x, y, width, height } = marquee;
       // A pending zoom can put the marquee in a newer camera than the
       // artwork. Draw it in the press transform until the reply catches up.
@@ -5606,7 +5616,10 @@ class Workspace {
       ctx.fillStyle = selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
       ctx.strokeStyle = selectionColor;
       ctx.lineWidth = 1 / view.scale;
-      if (shapeDraft?.shape === "ELLIPSE") {
+      if (shapeDraft?.shape === "LINE") {
+        const angle = marquee.rotation * Math.PI / 180;
+        strokeLine(ctx, x, y, x + width * Math.cos(angle), y + width * Math.sin(angle));
+      } else if (shapeDraft?.shape === "ELLIPSE") {
         ctx.beginPath();
         ctx.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
         ctx.fill();
@@ -6739,6 +6752,11 @@ class Workspace {
       const snap = shapeDraft.snapToPixels ? Math.round : value => value;
       const x = snap(shapeDraft.x), y = snap(shapeDraft.y);
       let dx = snap((offsetX - left) / scale) - x, dy = snap((offsetY - top) / scale) - y;
+      if (shapeDraft.shape === "LINE") {
+        const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+        return { x, y, width: Math.hypot(dx, dy), height: 0,
+          rotation: shiftKey ? Math.round(angle / 45) * 45 : angle };
+      }
       if (shiftKey) {
         const size = Math.max(Math.abs(dx), Math.abs(dy));
         dx = Math.sign(dx) * size;
@@ -6866,15 +6884,16 @@ class Workspace {
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
       if (this.drag.shapeDraft) {
         const { shapeDraft, pressView } = this.drag;
+        const { shape } = shapeDraft;
         const box = shapeBounds(e, this.drag);
         this.cancelMove();
         if (this.busy || this.active !== shapeDraft.tab || this.worker !== shapeDraft.worker ||
             index !== (this.state.activePane ?? 0) || this.state.page !== shapeDraft.page ||
             this.state.visit !== shapeDraft.visit || this.state.revision !== shapeDraft.revision ||
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
-            !(box.width >= 1 && box.height >= 1)) return;
-        const { shape } = shapeDraft;
-        return this.apply({ kind: "create", shape, name: shape === "ELLIPSE" ? "Ellipse" : "Rectangle", ...box });
+            !(shape === "LINE" ? box.width > 0 : box.width >= 1 && box.height >= 1)) return;
+        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", LINE: "Line", RECTANGLE: "Rectangle" }[shape],
+          ...box });
       }
       if (this.drag.tick) {
         c.onpointermove(e);
@@ -7047,12 +7066,13 @@ class Workspace {
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
-      if (!mod && !e.shiftKey && (letter === "r" || letter === "o") && !this.textSelection &&
+      const shape = { r: "RECTANGLE", o: "ELLIPSE", l: "LINE" }[letter];
+      if (!mod && !e.shiftKey && shape && !this.textSelection &&
           index === (this.state.activePane ?? 0)) {
         e.preventDefault();
         if (!e.repeat && !this.drag && !this.busy) {
           this.clearHover();
-          this.drawTool = letter === "o" ? "ELLIPSE" : "RECTANGLE";
+          this.drawTool = shape;
         }
         return;
       }
