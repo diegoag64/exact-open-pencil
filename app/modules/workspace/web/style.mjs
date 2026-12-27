@@ -141,6 +141,13 @@ canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3
 .home aside {display:flex;height:100%;align-items:center;gap:16px;padding:0 6%;justify-content:flex-end}
 .home.mirrored .inspector {flex-direction:row-reverse}
 .home.arabic .inspector :is(output,select,a) {direction:rtl}
+.asset-export {border:0;padding:0;margin:8px 0;min-width:0}
+.asset-export:not([hidden]) {display:grid;gap:4px}
+.export-rows,.export-row {display:flex;flex-wrap:wrap;gap:4px}
+.export-row {width:100%}
+.export-row :is(select,input) {width:auto;min-width:0;max-width:100%}
+.export-row input {width:4em}
+.arabic .asset-export {direction:rtl}
 .home.arabic:not(.mirrored) output {text-align:left}
 .home output {flex:1;color:var(--muted)}
 .home aside:has(output.error) {flex-wrap:wrap;align-content:center;gap:6px 12px}
@@ -227,10 +234,14 @@ button:disabled {cursor:default;color:var(--muted)}
 .text-link input[aria-invalid] {outline:2px solid var(--error)}
 .text-link button {display:grid;place-items:center}
 .fields {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#image-crop {margin-block:8px 12px}
+#image-crop label {min-width:0}
 :is([data-layout-field=gridColumnGap],[data-layout-field=gridRowGap]) {min-width:0;overflow-wrap:anywhere}
 .layout-sizing {margin-top:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
-.layout-sizing select {display:block;margin-top:4px;text-overflow:ellipsis}
-.layout-sizing select:enabled {color:var(--surface)}
+.layout-mode {display:block;margin-top:8px}
+.layout-mode select {width:100%}
+:is(.layout-mode,.layout-sizing) select {display:block;margin-top:4px;text-overflow:ellipsis}
+:is(.layout-mode,.layout-sizing) select:enabled {color:var(--surface)}
 .flex-alignment {display:flex;flex-wrap:wrap;margin:12px 0 8px;align-items:start}
 .flex-alignment > :last-child {flex:1 1 7em;min-width:0;overflow-wrap:anywhere}
 .flex-align-grid {display:grid;flex:0 1 76px;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}

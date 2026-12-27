@@ -18,8 +18,10 @@ import {
   numberStyleChanges, numberStyleOf, withFeatures,
 } from "../node_modules/@open-pencil/vue/src/controls/typography/features.ts";
 import { isEqual } from "es-toolkit/predicate";
+import { exportAssets, planExportSettingEdit, projectExportSettings } from "./export.mjs";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
@@ -42,6 +44,13 @@ const finite = (...values) => values.every(Number.isFinite);
 const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
+
+export function movableNestedFrame(graph, node, page) {
+  const plain = frame => frame.type === "FRAME" && frame.visible && !frame.locked &&
+    !frame.isMask && !frame.internalOnly && frame.layoutMode === "NONE" && !isTransformed(frame);
+  if (!node || !plain(node) || graph.getNode(node.parentId)?.type !== "FRAME") return false;
+  return graph.closest(node.id, frame => !plain(frame))?.id === page;
+}
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
 const boxTitles = new Map([
@@ -164,7 +173,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -590,9 +599,26 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     delta = null;
   const cursor = () => history.peekUndo()?.id ?? floor;
   const rows = (page) => graph.getChildren(page).map(row);
+  function rectangleParent(page, id) {
+    if (!key(id)) return false;
+    let node = graph.getNode(id);
+    if (node?.type !== "FRAME") return false;
+    const seen = new Set();
+    while (node && !seen.has(node.id) && node.visible && !node.locked && !node.internalOnly) {
+      if (node.parentId === page) return true;
+      if (node.type === "CANVAS") break;
+      seen.add(node.id);
+      node = graph.getNode(node.parentId);
+    }
+    return false;
+  }
   function liveError(page, id) {
     if (graph.getNode(id)?.parentId !== page) return "unknown-layer";
     return getNodeEditCapability(graph, id).reason ?? null;
+  }
+  function moveError(page, id) {
+    return movableNestedFrame(graph, graph.getNode(id), page)
+      ? getNodeEditCapability(graph, id).reason ?? null : liveError(page, id);
   }
   function shaderLayer(page, id) {
     const node = graph.getNode(id);
@@ -605,6 +631,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
+    if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
       const sections = new Set();
@@ -639,6 +666,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
   const header = () => ({ doc, incarnation, revision, sequence });
   const refuse = (reason) => ({ ...header(), reason });
+  function exportSettings(view) {
+    const projection = projectExportSettings(graph, view.page, view.selection);
+    const result = view.exportResult;
+    const warnings = result?.revision === revision && result.visit === view.visit &&
+      isEqual(result.target, projection.target) ? structuredClone(result.warnings) : [];
+    return { ...projection, warnings };
+  }
 
   function metadata(view) {
     return {
@@ -650,6 +684,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       attachment: view.token,
       access: view.access,
       selection: [...view.selection],
+      exportSettings: exportSettings(view),
       camera: { ...view.camera },
       dirty: cursor() !== saved,
       undo: allowed(view, "undo") ? history.undoLabel : null,
@@ -731,6 +766,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "addPageGuide":
         return (intent.axis === "x" || intent.axis === "y") && finite(intent.position) ? null : "invalid";
       case "create":
+        if (Object.hasOwn(intent, "parentId") &&
+            ((intent.shape !== undefined && intent.shape !== "RECTANGLE") ||
+              !rectangleParent(page, intent.parentId))) return "invalid";
         if (intent.shape === "LINE") {
           return key(name) && finite(x, y, width, intent.rotation) && width > 0 && width <= 4096 &&
             height === 0 && Math.abs(intent.rotation) <= 180 ? null : "invalid";
@@ -792,7 +830,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return null;
       }
       case "move":
-        return liveError(page, id) ?? (finite(x, y) ? null : "invalid");
+        return moveError(page, id) ?? (finite(x, y) ? null : "invalid");
       case "batch":
         if (!Array.isArray(items) || !items.length) return "invalid";
         for (const item of items) {
@@ -1114,9 +1152,17 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       return metadata(view);
     }
     const library = libraryEdits.has(kind) ? planLibraryEdit(graph, intent) : null;
-    const error = library ? library.reason : validate(page, intent, view.selection);
+    const settingEdit = kind === "exportSetting" && planExportSettingEdit(graph, exportSettings(view), intent);
+    const error = library ? library.reason : settingEdit ? settingEdit.reason : validate(page, intent, view.selection);
     if (error) return refuse(error);
     if (library?.unchanged) return metadata(view);
+    if (settingEdit) {
+      for (const [id] of settingEdit.changes) {
+        const { reason } = getNodeEditCapability(graph, id);
+        if (reason) return refuse(reason);
+      }
+      if (!settingEdit.changes.length) return metadata(view);
+    }
     if (kind === "vector") return editVector(view, intent, renderContext);
     // Core's low-level updater records edited fields even for an unchanged value.
     if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
@@ -1226,7 +1272,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           ? insertShape(editor, page, intent)
           : intent.shape === "LINE"
             ? insertLine(editor, page, intent)
-            : editor.createShape(intent.shape ?? "RECTANGLE", x, y, intent.width, intent.height, page, intent.name);
+            : editor.createShape(intent.shape ?? "RECTANGLE", x, y, intent.width, intent.height,
+              intent.parentId ?? page, intent.name);
         editor.select([created]);
         break;
       case "delete":
@@ -1347,6 +1394,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       case "setShaderEffects":
         editor.setShaderEffects([id], intent.presets);
+        break;
+      case "exportSetting":
+        history.runBatch(settingEdit.label, () => {
+          for (const [id, changes] of settingEdit.changes)
+            editor.updateNodeWithUndo(id, changes, settingEdit.label);
+        });
         break;
       case "undo":
       case "redo":
@@ -1496,6 +1549,18 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
       },
       snapshot: () => (active() ? snapshot(view) : refuse("detached")),
+      async exportCurrent(expectedTarget) {
+        if (!active()) throw Error("detached");
+        const { target, settings } = exportSettings(view);
+        if (expectedTarget !== undefined && !isEqual(target, expectedTarget)) throw Error("stale");
+        const at = { revision, visit: view.visit };
+        const file = await exportAssets(graph, target, settings);
+        if (active() && at.revision === revision && at.visit === view.visit &&
+            isEqual(target, exportSettings(view).target)) {
+          view.exportResult = { ...at, target, warnings: structuredClone(file.warnings) };
+        }
+        return file;
+      },
       resolveVariable(nodeId, variableId) {
         if (!active()) return refuse("detached");
         const result = resolveOnPage(graph, view.page, nodeId, variableId);
@@ -1528,7 +1593,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       },
       beginDrag(layer, baseRevision = revision, visit = view.visit) {
         if (baseRevision !== revision || visit !== view.visit || !active() ||
-            access === "read" || liveError(view.page, layer))
+            access === "read" || moveError(view.page, layer))
           return null;
         const draft = { intent: null };
         view.draft = draft;
@@ -1636,14 +1701,22 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
   const handles = new Map(),
     ids = new Map(),
     views = new Map();
-  function remap(intent) {
+  function remap(intent, handle) {
     if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
     if (intent.kind === "select" || (intent.kind === "setShaderPaint" && intent.ids !== undefined))
       return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
+    if (intent.kind === "exportSetting") {
+      const { target } = intent;
+      return { ...intent, target: target.scope === "page"
+        ? { ...target, pageId: handle.snapshot().page }
+        : { ...target, nodeIds: target.nodeIds.map(id => ids.get(id) ?? id) } };
+    }
     // A batch can reference the same object more than once.
     if (["delete", "opacity", "move", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
+    if (intent.kind === "create" && Object.hasOwn(intent, "parentId"))
+      return { ...intent, parentId: ids.get(intent.parentId) };
     if (intent.kind === "vector" && ["boolean", "flatten", "setStrokeEndpoint", "swapStrokeEndpoints"].includes(intent.op))
       return { ...intent, ids: intent.ids.map(id => ids.get(id) ?? id) };
     if (intent.kind === "vector" && ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op))
@@ -1676,7 +1749,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
         }
       } else {
         const handle = handles.get(entry.view);
-        const result = handle.apply(handle.request(remap(entry.intent)), renderContext);
+        const result = handle.apply(handle.request(remap(entry.intent, handle)), renderContext);
         if (result.reason) throw new Error(result.reason);
         if (entry.created) ids.set(entry.created, result.created);
         if (entry.defaultModeId) ids.set(entry.defaultModeId, result.defaultModeId);
