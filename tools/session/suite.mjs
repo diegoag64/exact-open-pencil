@@ -5,7 +5,7 @@ import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layo
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { sharedStyleDetachPatch, sharedStylePatch } from "@open-pencil/scene-graph/shared-styles";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
-import { createShaderPaint, shaderOfEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { createShaderPaint, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
@@ -1491,6 +1491,58 @@ test("source parity, two views, independent file, cancel and one commit", () => 
   other.close();
 });
 
+function shaderFillTest(run) {
+  const graph = new SceneGraph();
+  const fill = { type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true };
+  const { id } = graph.createNode("RECTANGLE", graph.getPages()[0].id, { fills: [fill] });
+  const doc = bindDocument("shader-fill", graph);
+  try {
+    const view = doc.attach("canvas");
+    const read = () => graph.getNode(id);
+    const aurora = { components: [{ type: "Aurora" }] };
+    const intent = { kind: "setShaderPaint", id, list: "fills", index: 0, preset: aurora };
+    run({ view, read, intent, aurora });
+  } finally {
+    doc.close();
+  }
+}
+
+test("paint.shader.fill-undo", () => shaderFillTest(({ view, read, intent, aurora }) => {
+  const before = read().fills;
+  const initial = view.snapshot();
+  const step = send(view, intent);
+  const [paint] = read().fills;
+  equal([step.revision, step.undo, paint.type, shaderOfPaint(read(), paint)?.preset],
+    [1, "Set shader", "IMAGE", aurora]);
+  const restored = send(view, undo);
+  equal([read().fills, shaderOfPaint(read(), paint), restored.revision, restored.dirty, restored.undo],
+    [before, null, 2, false, initial.undo]);
+  reject(view, undo, "empty-history");
+  const undone = view.snapshot();
+  for (const invalid of [{ list: "strokes" }, { index: 1 }, { index: -1 },
+    { preset: { components: [] } }, { preset: { components: [null] } },
+    { preset: { components: [{ type: "WaveDistortion" }] } }]) {
+    reject(view, { ...intent, ...invalid }, "invalid");
+    equal(view.snapshot(), undone);
+    equal(read().fills, before);
+  }
+}));
+
+test("paint.shader.preset-image", () => shaderFillTest(({ view, read, intent, aurora }) => {
+  send(view, intent);
+  const image = read().fills[0].imageHash;
+  if (!image) throw Error("missing Aurora image key");
+  const swirl = { components: [{ type: "Swirl" }] };
+  const check = preset => {
+    const [paint] = read().fills;
+    equal([paint.type, paint.imageHash, shaderOfPaint(read(), paint)?.preset], ["IMAGE", image, preset]);
+  };
+  send(view, { ...intent, preset: swirl });
+  check(swirl);
+  send(view, undo);
+  check(aurora);
+}));
+
 test("paint.shader.effect-undo", () => {
   const graph = new SceneGraph();
   const shadow = { type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 1 },
@@ -1728,6 +1780,88 @@ test("create and move a top-level frame in separate undo steps", () => {
   equal(view.snapshot().rows, created.rows);
   send(view, redo);
   equal(view.snapshot().rows.at(-1).x, 324);
+  doc.close();
+});
+
+test("create and move a top-level section in separate undo steps", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("section", graph);
+  const view = doc.attach("canvas");
+  send(view, create);
+  const before = view.snapshot();
+  const section = { ...create, shape: "SECTION", name: "Section", x: 296, y: 276, width: 64, height: 48 };
+  const id = send(view, section).created;
+  const created = view.snapshot();
+  const check = () => {
+    const { type, parentId, clipsContent, layoutMode, cornerRadius, fills, strokes, childIds } = graph.getNode(id);
+    equal([type, parentId, clipsContent, layoutMode, cornerRadius], ["SECTION", before.page, false, "NONE", 2]);
+    equal([fills, strokes, childIds], [[
+      { type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true },
+    ], [
+      { type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, weight: 1, opacity: 0.1, visible: true, align: "INSIDE", cap: "NONE", join: "MITER" },
+    ], []]);
+  };
+  check();
+  const { kind, shape, ...bounds } = section;
+  equal(created.rows, [...before.rows, { id, parentId: before.page, ...bounds, opacity: 1, emptyFrame: true }]);
+  equal([created.selection, created.revision, created.undo], [[id], before.revision + 1, "Create section"]);
+  const journal = doc.log();
+  for (const geometry of [{ width: 0 }, { height: 0 }, { height: -1 }, { width: Infinity }, { height: 4097 }]) {
+    reject(view, { ...section, ...geometry }, "invalid");
+    equal(view.snapshot(), created);
+  }
+  equal(doc.log(), journal);
+  send(view, move(id, 320, 276));
+  equal([view.snapshot().rows.at(-1).x, view.snapshot().undo], [320, "Move"]);
+  send(view, undo);
+  equal(view.snapshot().rows, created.rows);
+  send(view, undo);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  equal(view.snapshot().rows, created.rows);
+  send(view, redo);
+  equal(view.snapshot().rows.at(-1).x, 320);
+  doc.close();
+});
+
+test("create and move a top-level polygon in separate undo steps", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("polygon", graph);
+  const view = doc.attach("canvas");
+  send(view, create);
+  const before = view.snapshot();
+  const polygon = { ...create, shape: "POLYGON", name: "Polygon", x: 380, y: 220, width: 80, height: 60 };
+  const id = send(view, polygon).created;
+  const created = view.snapshot();
+  const check = () => {
+    const node = graph.getNode(id);
+    equal([node.type, node.pointCount, node.parentId, node.name, node.strokes, node.childIds],
+      ["POLYGON", 3, before.page, "Polygon", [], []]);
+    equal(node.fills, [{ type: "SOLID", color: { r: 217 / 255, g: 217 / 255, b: 217 / 255, a: 1 },
+      opacity: 1, visible: true }]);
+  };
+  check();
+  const { kind, shape, ...bounds } = polygon;
+  equal(created.rows, [...before.rows, { id, parentId: before.page, ...bounds, opacity: 1 }]);
+  equal([created.selection, created.revision, created.undo], [[id], before.revision + 1, "Create polygon"]);
+  const journal = doc.log();
+  for (const geometry of [{ width: 0 }, { height: 0 }, { width: Infinity }, { height: 4097 }]) {
+    reject(view, { ...polygon, ...geometry }, "invalid");
+    equal(view.snapshot(), created);
+  }
+  equal(doc.log(), journal);
+  send(view, move(id, 404, 220));
+  equal([view.snapshot().rows.at(-1).x, view.snapshot().undo], [404, "Move"]);
+  send(view, undo);
+  equal(view.snapshot().rows, created.rows);
+  send(view, undo);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  equal(view.snapshot().rows, created.rows);
+  send(view, redo);
+  equal(view.snapshot().rows.at(-1).x, 404);
   doc.close();
 });
 
@@ -2919,6 +3053,26 @@ styleTest("selected characters bind independently, including paragraphs, faces a
   doc.close();
 });
 
+test("range fill unbinding keeps the fill style of unbound characters", () => {
+  const { graph, label, blue } = bindable();
+  const figma = new FigmaAPI(graph);
+  const style = figma.createPaintStyle();
+  style.paints = [paint];
+  const text = figma.getNodeById(label);
+  text.setRangeFillStyleId(0, 1, style.id);
+  const doc = bindDocument("mixed fill unbinding", graph);
+  const view = doc.attach("writer");
+  send(view, bindRange(label, 1, 2, "fills/0/color", "accent"));
+  equal(text.getRangeFillStyleId(0, 1), style.id);
+  equal(text.getRangeFills(1, 2)[0].boundVariables.color.id, "accent");
+  send(view, bindRange(label, 0, 2, "fills/0/color", null));
+  equal(text.getRangeFills(1, 2)[0].boundVariables?.color ?? null, null);
+  equal(text.getRangeFillStyleId(0, 1), style.id);
+  style.paints = [{ ...paint, color: blue }];
+  equal(text.getRangeFills(0, 1)[0].color, { r: 0, g: 0, b: 1 });
+  doc.close();
+});
+
 test("range binding refuses bad targets and removes stale bindings without recording no-ops", () => {
   const { graph, page, leaf, label } = bindable();
   const path = { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true };
@@ -2942,6 +3096,7 @@ test("range binding refuses bad targets and removes stale bindings without recor
     [bindRange(label, 0, 1, "fontSize", "accent"), "type"],
     [bindRange(label, 0, 1, "paragraphSpacing", "size"), "unloaded-font"],
     [bindRange(arc.id, 0, 1, "fontStyle", "label"), "invalid"],
+    [bindRange(arc.id, 0, 1, "fills/0/color", "accent"), "invalid"],
   ]) measured(() => reject(view, intent, reason));
   const size = bindRange(label, 0, 1, "fontSize", "size");
   reject(view, size, "unmeasured-text");
@@ -3307,6 +3462,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 93) throw Error(`incomplete session suite: ${passed.length} of 93`);
+if (passed.length !== 98) throw Error(`incomplete session suite: ${passed.length} of 98`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

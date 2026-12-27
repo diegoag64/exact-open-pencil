@@ -16,11 +16,12 @@ const frame = graph.createNode("FRAME", page.id, {
   name: "Column", x: 24, y: 16, width: 100, height: 104,
   layoutMode: "VERTICAL", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
   paddingLeft: 12, paddingTop: 8, paddingBottom: 8, itemSpacing: 4,
+  ...(step === "8" ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
   fills: fill(0.2, 0.25, 0.3),
 });
 graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
 graph.createNode("RECTANGLE", frame.id, { name: "Orange", width: 68, height: 16, fills: fill(1, 0.5, 0) });
-if (step === "5") {
+if (["5", "7", "8"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
@@ -73,16 +74,38 @@ const boxes = () => {
 };
 computeAllLayouts(reference);
 const trace = [boxes()];
-editor.updateNodeWithUndo(id, { itemSpacing: 18 });
-trace.push(boxes());
-editor.updateNodeWithUndo(id, { primaryAxisSizing: "HUG" });
-trace.push(boxes());
-editor.undo.undo();
-trace.push(boxes());
-editor.undo.undo();
-trace.push(boxes());
-editor.undo.redo();
-trace.push(boxes());
-editor.undo.redo();
-trace.push(boxes());
+if (step === "8") {
+  for (const update of [{ paddingRight: 19 }, { paddingBottom: 21 }, { paddingLeft: 27 }]) {
+    editor.updateNodeWithUndo(id, update);
+    trace.push(boxes());
+  }
+  for (let i = 0; i < 3; i++) {
+    editor.undo.undo();
+    trace.push(boxes());
+  }
+  for (let i = 0; i < 3; i++) {
+    editor.undo.redo();
+    trace.push(boxes());
+  }
+} else if (step === "7") {
+  editor.updateNodeWithUndo(id, { paddingTop: 24 });
+  trace.push(boxes());
+  editor.undo.undo();
+  trace.push(boxes());
+  editor.undo.redo();
+  trace.push(boxes());
+} else {
+  editor.updateNodeWithUndo(id, { itemSpacing: 18 });
+  trace.push(boxes());
+  editor.updateNodeWithUndo(id, { primaryAxisSizing: "HUG" });
+  trace.push(boxes());
+  editor.undo.undo();
+  trace.push(boxes());
+  editor.undo.undo();
+  trace.push(boxes());
+  editor.undo.redo();
+  trace.push(boxes());
+  editor.undo.redo();
+  trace.push(boxes());
+}
 await Bun.write(join(work, "expected.json"), JSON.stringify(trace));
