@@ -29242,6 +29242,58 @@ async function drawAdditionalShapes(browser, engine) {
     ["Star", layerStar.parentId, "STAR", 5, movedStar.x, movedStar.y, 80, 80]);
     assert.ok(Math.abs(reopenedStar.outline.starInnerRadius - ratio) < 1e-7, "FIG preserves the star ratio");
     console.log("Passed star authoring and FIG reopen", engine, browser.version());
+
+    const beforeParent = await snapshot(0);
+    await canvas.press("f");
+    await press([390, 90], [510, 190]);
+    await tab.mouse.up();
+    const parent = await snapshot(1);
+    assert.equal(parent.children, beforeParent.children + "," + parent.selection);
+    const parentRow = await row(parent.selection);
+    assert.deepEqual([parentRow.x, parentRow.y, parentRow.width, parentRow.height], [390, 90, 120, 100]);
+    const inside = [420, 120], outside = [540, 160];
+    await canvas.press("r");
+    await press(inside, outside);
+    assert.deepEqual(await snapshot(1), parent, "The nested draft leaves the graph alone");
+    await tab.mouse.up();
+    const nested = await snapshot(2);
+    const checkNested = async () => {
+      const frame = await row(parent.selection);
+      const child = frame.contents?.find(candidate => candidate.id === nested.selection);
+      assert.ok(child, "An inside press keeps the rectangle under the frame even after releasing outside");
+      assert.deepEqual([child.parentId, child.x, child.y, child.width, child.height],
+        [frame.id, 420, 120, 120, 40]);
+      assert.deepEqual([child.panel.x + child.panel.dx, child.panel.y + child.panel.dy], [30, 30]);
+    };
+    assert.equal(nested.undo, "Create rectangle");
+    await checkNested();
+    assert.equal(nested.children, parent.children);
+    await canvas.press("r");
+    await press(outside, inside);
+    await tab.mouse.up();
+    const outsideDraw = await snapshot(3);
+    const topLevel = await row(outsideDraw.selection);
+    assert.equal(outsideDraw.children, parent.children + "," + outsideDraw.selection);
+    assert.deepEqual([topLevel.parentId, topLevel.x, topLevel.y, topLevel.width, topLevel.height],
+      [parentRow.parentId, 420, 120, 120, 40]);
+    console.log("Nested rectangle negative control stayed on the page when the drag started outside", engine);
+    await action("undo");
+    assert.equal((await snapshot(4)).children, parent.children);
+    await action("save");
+    await board.and(tab.locator('[data-saved="4"][aria-busy="false"]')).waitFor();
+    const nestedDownload = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const nestedCopy = capture + "/" + engine + "-authoring-nested-rectangle.fig";
+    await (await nestedDownload).saveAs(nestedCopy);
+    await tab.locator('input[type="file"]').setInputFiles(nestedCopy);
+    assert.equal((await snapshot(0)).children, parent.children);
+    await checkNested();
+    await point(450, 140);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator(`[data-selection="${nested.selection}"][aria-busy="false"]`)).waitFor();
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-nested-rectangle.png" });
+    console.log("Passed nested rectangle authoring and FIG reopen", engine, browser.version());
   } finally {
     await profile.close();
   }

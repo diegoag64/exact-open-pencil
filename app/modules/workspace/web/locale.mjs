@@ -1690,6 +1690,22 @@ export function zoomSpeedLabels(code) {
   return [speedText[code], ...zoomSpeeds.map(value => format.format(Number(value)) + "×")].join("|");
 }
 
+// OpenPencil panels export controls.
+export const assetExportLabels = {
+  "en": ["Export", "Add export", "Remove export", "Export format", "Export scale", "Mixed", "Unsupported effects"],
+  "ar": ["تصدير", "إضافة تصدير", "إزالة التصدير", "تنسيق التصدير", "مقياس التصدير", "مختلط", "تأثيرات غير مدعومة"],
+  "de": ["Export", "Export hinzufügen", "Export entfernen", "Exportformat", "Exportmaßstab", "Gemischt", "Nicht unterstützte Effekte"],
+  "es": ["Exportar", "Añadir exportación", "Eliminar exportación", "Formato de exportación", "Escala de exportación", "Mixto", "Efectos no compatibles"],
+  "fr": ["Export", "Ajouter un export", "Supprimer l’export", "Format d’export", "Échelle d’export", "Mixte", "Effets non pris en charge"],
+  "it": ["Esporta", "Aggiungi esportazione", "Rimuovi esportazione", "Formato esportazione", "Scala esportazione", "Misto", "Effetti non supportati"],
+  "ja": ["エクスポート", "エクスポートを追加", "エクスポートを削除", "エクスポート形式", "エクスポート倍率", "複数選択", "未対応のエフェクト"],
+  "ko": ["내보내기", "내보내기 추가", "내보내기 제거", "내보내기 형식", "내보내기 배율", "혼합", "지원되지 않는 효과"],
+  "pl": ["Eksport", "Dodaj eksport", "Usuń eksport", "Format eksportu", "Skala eksportu", "Mieszane", "Nieobsługiwane efekty"],
+  "pt-BR": ["Exportar", "Adicionar exportação", "Remover exportação", "Formato de exportação", "Escala de exportação", "Misto", "Efeitos não compatíveis"],
+  "ru": ["Экспорт", "Добавить экспорт", "Удалить экспорт", "Формат экспорта", "Масштаб экспорта", "Смешанное", "Неподдерживаемые эффекты"],
+  "zh-CN": ["导出", "添加导出", "移除导出", "导出格式", "导出缩放", "混合", "不支持的效果"],
+};
+
 export const gamutLabels = {
   "en": ["The canvas previews Display-P3 colors in sRGB. The document keeps its color space.", "Check browser support", "Dismiss"],
   "ar": ["تعرض اللوحة ألوان Display-P3 بمعاينة sRGB. يحتفظ المستند بمساحة ألوانه.", "التحقق من دعم المتصفح", "تجاهل"],

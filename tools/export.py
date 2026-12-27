@@ -7,13 +7,18 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
 from run import LEDGER, ROOT, SOURCE, WORK, runtime
+from file import bundle, bundle_web_helpers
 
 args = sys.argv[1:]
+workspace_out = []
 if len(args) == 2 and args[0] == "--visual-out":
     output = Path(args[1]).resolve()
     args = ["--visual-out", str(output)]
+elif len(args) == 2 and args[0] == "--workspace-out":
+    workspace_out = [str(Path(args[1]).resolve())]
+    args = []
 elif args not in ([], ["--negative-control"]):
-    sys.exit("usage: tools/export.py [--negative-control | --visual-out PROOF.png]")
+    sys.exit("usage: tools/export.py [--negative-control | --visual-out PROOF.png | --workspace-out PROOF.png]")
 
 bun = runtime()
 print("OpenPencil", LEDGER["source"], "Bun", LEDGER["bun"], flush=True)
@@ -24,4 +29,12 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     shutil.copytree(ROOT / "tools/export", work / "tools/export")
     (work / "node_modules").symlink_to(SOURCE / "node_modules", target_is_directory=True)
     result = subprocess.run([bun, "tools/export/suite.mjs", *args], cwd=work)
+    if not result.returncode:
+        web = work / "web"
+        shutil.copytree(ROOT / "app/modules/workspace/web", web)
+        bundle_web_helpers(web)
+        worker = work / "worker"
+        worker.mkdir()
+        bundle(worker, work / "assets", False, "fig-worker.mjs", "worker.js")
+        result = subprocess.run(["node", "tools/export/workspace.mjs", str(work), *workspace_out], cwd=work)
 sys.exit(result.returncode)
