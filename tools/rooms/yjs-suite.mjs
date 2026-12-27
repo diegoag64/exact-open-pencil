@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { openCollabRoom } from "@open-pencil/collab";
 import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
+import { populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { readComments, writeComments } from "@open-pencil/scene-graph/comments";
 import * as Y from "yjs";
@@ -269,6 +270,24 @@ test("sharing an opened file sends the pages it had not loaded", () => converge(
   await f.relay.settle();
   assert.equal(opened.pending(later), false);
   assert.ok(named(peer.graph, "Unloaded layer"), "a pending page did not reach the peer");
+}));
+
+test("sharing an opened file sends its unloaded internal canvas", () => converge(async f => {
+  const source = new SceneGraph();
+  const internal = source.addPage("Internal Only Canvas");
+  source.updateNode(internal.id, { internalOnly: true });
+  source.createNode("COMPONENT", internal.id, { name: "Library part", width: 10, height: 10 });
+  const opened = await openArchive((await figFormat.writeDocument(source)).data);
+  const hidden = opened.graph.getPages(true).find(page => page.internalOnly);
+  assert.equal(opened.pending(hidden.id), true);
+  f.exact("exact", opened.graph).join({ seed: true });
+  const guest = f.exact("guest");
+  guest.join();
+  await f.relay.settle();
+  const copy = await openArchive((await figFormat.writeDocument(guest.graph)).data);
+  for (const page of copy.graph.getPages(true)) populateFigPage(copy.graph, page.id);
+  assert.ok([...copy.graph.getAllNodes()].some(node => node.name === "Library part"),
+    "the guest's saved copy lost an internal layer");
 }));
 
 test("a granted microphone stays out of the document and stops on leave", () => converge(async f => {

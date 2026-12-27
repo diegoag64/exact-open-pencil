@@ -2207,7 +2207,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       // A shared file must hold every page before peers can see it.
       loadPages() {
         active();
-        for (const page of graph.getPages()) loadPage(page.id);
+        for (const page of graph.getPages(true)) loadPage(page.id);
       },
       adopt() {
         active();
