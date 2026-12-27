@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, paddingLabels, sizingLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, paddingLabels, sizingLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -683,6 +683,7 @@ const booleanOperations = new Map([
   ["booleanUnion", "UNION"], ["booleanSubtract", "SUBTRACT"],
   ["booleanIntersect", "INTERSECT"], ["booleanExclude", "EXCLUDE"],
 ]);
+const componentCommands = new Set(["componentCreate", "componentSetCreate", "instanceCreate", "instanceReset", "instanceDetach"]);
 
 function drawVectorDraft(ctx, draft, ratio) {
   const { points, cursor, straight, pressView: { left, top, scale } } = draft;
@@ -1118,6 +1119,9 @@ class Workspace {
             ${imageCropFields.map(key => `<label><span></span><input name="${key}" type="number" min="0" max="100" step="any" required></label>`).join("")}
             <button type="submit" disabled></button><button type="button"></button>
           </form>
+          <div class="fields" id="instance-swap" hidden>
+            <label><span></span><select disabled></select></label>
+          </div>
           <div class="fields layout-sizing" hidden>
             ${["widthSizing", "heightSizing"].map(field => `<label><span></span>
               <select data-sizing-field="${field}" disabled>
@@ -1423,6 +1427,13 @@ class Workspace {
     this.file = this.find('[accept=".fig"]');
     this.replaceImageButton = this.find("#replace-image");
     this.bindImageCrop();
+    this.instanceSwap = this.find("#instance-swap select");
+    this.instanceSwap.onchange = () => {
+      const componentId = this.instanceSwap.value;
+      const { selection, instanceSwapTargets } = this.state ?? {};
+      if (!this.busy && selection?.length === 1 && instanceSwapTargets?.some(target => target.id === componentId))
+        this.apply({ kind: "instanceSwap", id: selection[0], componentId });
+    };
     const replacement = this.find("#replacement-image");
     let imageChoice;
     this.replaceImageButton.onclick = () => {
@@ -4019,6 +4030,8 @@ class Workspace {
     this.events.emit("polygonLabel", editLabels[code].polygon);
     this.events.emit("starLabel", editLabels[code].star);
     this.events.emit("vectorLabels", vectorLabels[code]);
+    this.events.emit("componentLabels", componentLabels[code]);
+    this.find("#instance-swap span").textContent = componentLabels[code].split("|")[5];
     for (const button of this.mobileHistory) {
       button.title = editLabels[code][button.dataset.action];
       button.setAttribute("aria-label", button.title);
@@ -4370,6 +4383,13 @@ class Workspace {
       else this.clearHover();
       this.drawTool = name.toUpperCase();
       return;
+    }
+    if (componentCommands.has(name)) {
+      if (this.closed || this.busy || !this.worker || !this.state.componentCommands?.includes(name)) return;
+      const ids = this.state.selection;
+      if (name === "componentCreate" || name === "componentSetCreate") return this.apply({ kind: name, ids });
+      if (name === "instanceCreate") return this.apply({ kind: name, componentId: ids[0] });
+      return this.apply({ kind: name, id: ids[0] });
     }
     const operation = booleanOperations.get(name);
     if (operation || ["flatten", "swapStrokeEndpoints", "setStrokeEndpoint", "reverseOpenPath",
@@ -5356,6 +5376,7 @@ class Workspace {
     this.events.emit("webHistory", value);
     this.events.emit("hasSelection", this.state.selection.length > 0);
     this.events.emit("hasLayers", this.state.rows.length > 0);
+    this.events.emit("componentCommands", this.state.componentCommands?.join("|") ?? "");
   }
   updateSelectionName(row = this.selected()) {
     this.find("#name").textContent = this.state?.selection.length > 1
@@ -5801,6 +5822,14 @@ class Workspace {
     if (this.imageCropChoice && (this.cropImageButton.hidden || !this.currentImageChoice(this.imageCropChoice)))
       this.closeImageCrop();
     const row = this.selected();
+    const targets = this.state?.instanceSwapTargets ?? [];
+    this.instanceSwap.closest(".fields").hidden = !targets.length;
+    this.instanceSwap.disabled = this.busy || !targets.length;
+    if (targets.length) {
+      const options = [new Option("", "", true, true), ...targets.map(({ id, name }) => new Option(name, id))];
+      options[0].disabled = true;
+      this.instanceSwap.replaceChildren(...options);
+    }
     this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
     this.updateSelectionName(row);
     this.inspectLayoutSizing(row);

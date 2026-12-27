@@ -27172,6 +27172,60 @@ async function paintOverlap(browser, engine, { paintHooks = false } = {}) {
   }
 }
 
+async function authorComponents(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.componentProjection = data.result;
+          });
+        }
+      };
+    });
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const edit = () => tab.getByTestId("edit-menu").click();
+    const command = async name => {
+      await edit();
+      await tab.getByTestId("edit-" + name).click();
+    };
+    const selected = () => tab.evaluate(() => {
+      const { selection, rows } = window.componentProjection;
+      return rows.find(row => row.id === selection[0]);
+    });
+    await ready(0);
+    await edit();
+    assert(await tab.getByTestId("edit-componentCreate").isDisabled(), "No selection cannot become a component");
+    await tab.keyboard.press("Escape");
+    await tab.getByTestId("insert").click();
+    await ready(1);
+    await command("componentCreate");
+    await ready(2);
+    const definition = await selected();
+    assert.equal(definition.type, "COMPONENT");
+    await command("instanceCreate");
+    await ready(3);
+    const instance = await selected();
+    assert.deepEqual([instance.type, instance.componentId], ["INSTANCE", definition.id]);
+    assert(instance.x > definition.x + definition.width, "Instance should not overlap its component");
+    await tab.screenshot({ path: capture + "/" + engine + "-components.png" });
+    await command("instanceDetach");
+    await ready(4);
+    const frame = await selected();
+    assert.deepEqual([frame.id, frame.frame, frame.componentId], [instance.id, true, undefined]);
+    console.log("Passed FIG workspace component authoring", engine, browser.version());
+  } finally {
+    await tab.close();
+  }
+}
+
 async function drawVectors(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
   try {
@@ -29216,7 +29270,7 @@ async function drawAdditionalShapes(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-authoring-polygon.fig";
     await (await download).saveAs(copy);
-    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await tab.locator('input[accept=".fig"]').setInputFiles(copy);
     await snapshot(0);
     const reopenedPolygon = await row(polygon.selection);
     assert.deepEqual([reopenedPolygon.name, reopenedPolygon.outline.type, reopenedPolygon.outline.pointCount,
@@ -29296,7 +29350,7 @@ async function drawAdditionalShapes(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const starCopy = capture + "/" + engine + "-authoring-star.fig";
     await (await starDownload).saveAs(starCopy);
-    await tab.locator('input[type="file"]').setInputFiles(starCopy);
+    await tab.locator('input[accept=".fig"]').setInputFiles(starCopy);
     await snapshot(0);
     const reopenedStar = await row(star.selection);
     assert.deepEqual([reopenedStar.name, reopenedStar.parentId, reopenedStar.outline.type, reopenedStar.outline.pointCount,
@@ -29407,6 +29461,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
         else if (authoringOnly) {
+          await authorComponents(client, engine);
           await drawVectors(client, engine);
           await drawRectangle(client, engine);
           await drawAdditionalShapes(client, engine);
