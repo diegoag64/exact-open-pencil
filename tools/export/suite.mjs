@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { BUILTIN_IO_FORMATS, IORegistry, figFormat, svgFormat } from "@open-pencil/core/io";
 import { SceneGraph, setIdSession } from "@open-pencil/scene-graph";
 import { DOMParser } from "@xmldom/xmldom";
+import { bindDocument } from "../../engine/session.mjs";
+import { writeExportSettingsFig } from "../../engine/archive.mjs";
 import {
   EXPORT_ADAPTER_MATRIX,
   createExportEntryNamer,
@@ -185,12 +187,63 @@ const p3 = await exportSVG(graph, nodeTarget, normalizeExportSetting({ format: "
 assert.match(p3.data, /color\(display-p3\b/);
 console.log("PASS SVG text, 320×180 bounds, clip path, and alpha mask after FIG reopen; Display P3 conversion");
 
+const session = bindDocument("exports", graph);
+const view = session.attach("canvas");
+const reader = session.attach("reader", "read");
+const apply = intent => view.apply(view.request(intent));
+const edit = (op, options) => apply({
+  kind: "exportSetting", target: view.snapshot().exportSettings.target, op, ...options,
+});
+assert.deepEqual(view.snapshot().exportSettings, { ...projectExportSettings(graph, first.id), warnings: [] },
+  "initial workspace session must project the active page's settings");
+assert.equal(edit("add").dirty, true);
+assert.equal(edit("format", { index: 0, format: "svg" }).exportSettings.settings[0].format, "svg");
+assert.equal((await view.exportCurrentSVG(0)).fileName, exportFileName(first.name, { format: "svg" }));
+assert.equal(apply({ kind: "select", ids: [card.id] }).exportSettings.target.nodeIds[0], card.id);
+const cardTarget = view.snapshot().exportSettings.target;
+const add = { kind: "exportSetting", target: cardTarget, op: "add" };
+assert.equal(reader.apply(reader.request(add)).reason, "forbidden");
+assert.equal(edit("format", { index: 99, format: "svg" }).reason, "invalid");
+assert.equal(edit("format", { index: 0, format: "html" }).reason, "invalid");
+assert.equal(edit("add").exportSettings.settings.at(-1).format, graph.getNode(card.id).exportSettings.at(-2).format);
+const index = view.snapshot().exportSettings.settings.length - 1;
+assert.equal(edit("format", { index, format: "png" }).exportSettings.settings[index].format, "png");
+assert.equal(edit("scale", { index, scale: 2 }).exportSettings.settings[index].scale, 2);
+assert.equal(edit("format", { index, format: "svg" }).exportSettings.settings[index].format, "svg");
+graph.updateNode(card.id, { effects: [glass] });
+const workspaceSVG = await view.exportCurrentSVG(index);
+assertCardStructure(workspaceSVG);
+assert.deepEqual(workspaceSVG.warnings, result.warnings);
+assert.deepEqual(workspaceSVG.warningSummary, summarizeExportWarnings([workspaceSVG]));
+assert.deepEqual(view.snapshot().exportSettings.warnings, workspaceSVG.warnings);
+assert.equal(edit("remove", { index }).exportSettings.settings.length, index);
+assert.deepEqual(view.snapshot().exportSettings.warnings, []);
+assert.equal(apply({ kind: "undo" }).exportSettings.settings[index].format, "svg");
+assert.equal(apply({ kind: "redo" }).exportSettings.settings.length, index);
+assert.equal(apply({ kind: "undo" }).exportSettings.settings[index].format, "svg");
+const reopenedExport = (await figFormat.readDocument({ data: (await writeExportSettingsFig(graph)).data })).graph;
+const reopenedPage = reopenedExport.getPages()[0];
+const reopenedCard = reopenedExport.getChildren(reopenedPage.id).find(node => node.name === card.name);
+assert.equal(projectExportSettings(reopenedExport, reopenedPage.id).settings[0].format, "svg");
+assert.equal(projectExportSettings(reopenedExport, reopenedPage.id, [reopenedCard.id]).settings[index].format, "svg");
+assert.equal(apply({ kind: "select", ids: [] }).exportSettings.target.scope, "page");
+assert.equal(apply(add).reason, "stale");
+assert.equal(apply({ kind: "page", id: second.id }).exportSettings.settings.length, 0);
+await assert.rejects(view.exportCurrentSVG(0), /No SVG export setting/);
+session.close();
+console.log("PASS session page/selection settings, access, undo/redo, FIG reopen, and SVG warnings");
+
+const fixture = new SceneGraph();
+fixture.createNode("RECTANGLE", fixture.getPages()[0].id, { name: "Export card",
+  x: 24, y: 24, width: 160, height: 96, fills: [paint(0.2, 0.82, 0.7)], effects: [glass] });
+await Bun.write("workspace.fig", (await figFormat.writeDocument(fixture)).data);
+
 if (visualOut) {
   const { chromium } = await import("@playwright/test");
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 180 }, deviceScaleFactor: 2 });
-    const url = "data:image/svg+xml;base64," + Buffer.from(result.data).toString("base64");
+    const url = "data:image/svg+xml;base64," + Buffer.from(workspaceSVG.data).toString("base64");
     await page.setContent(`<body style="margin:0"><img src="${url}" style="display:block"></body>`);
     const pixels = await page.evaluate(async () => {
       const image = document.querySelector("img");
@@ -210,4 +263,4 @@ if (visualOut) {
     await browser.close();
   }
 }
-console.log("5 export checks passed");
+console.log("6 export checks passed");
