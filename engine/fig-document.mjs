@@ -1069,8 +1069,8 @@ async function projection(index = chapter, prepared) {
           ? Math.max(seconds + Number.EPSILON * seconds, Number.MIN_VALUE) : seconds);
       if (steps[0]?.onClick) durations.unshift(0);
       return { ...slide, duration: animatesUnder(graph, slide.id) ? slide.duration : 0,
-        ...(transition && { transition: { type: transition.style, duration: transition.seconds } }),
-        ...(durations.length && { buildDurations: durations }) };
+        ...(transition && { transition: { type: transition.style, duration: transition.seconds, delay: transition.delay } }),
+        ...(durations.length && { buildDurations: durations, automaticBuild: !steps[0].onClick }) };
     }) };
     const selected = state.selection.map(id => graph.getNode(id));
     const editable = selected.length && selected.every(node => node?.parentId === state.page &&
