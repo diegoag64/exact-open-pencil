@@ -208,9 +208,13 @@ export function cropRectToImageTransform(crop) {
   return { m00: width, m01: 0, m02: x, m10: 0, m11: height, m12: y };
 }
 
+export function visibleImageFillIndex(fills) {
+  return Array.isArray(fills) ? fills.findIndex(fill => fill?.type === "IMAGE" && fill.visible !== false) : -1;
+}
+
 function imageTarget(doc, nodeId) {
   const fills = doc.nodes.find(node => node.id === nodeId)?.fills;
-  const index = Array.isArray(fills) ? fills.findIndex(fill => fill?.type === "IMAGE") : -1;
+  const index = visibleImageFillIndex(fills);
   if (index < 0 || typeof doc.updateNode !== "function") throw malformed();
   return { fills, index };
 }

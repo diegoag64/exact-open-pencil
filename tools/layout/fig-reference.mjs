@@ -33,6 +33,10 @@ if (step === "10") {
     layoutMode: "HORIZONTAL", layoutWrap: "WRAP", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED" });
   graph.createNode("RECTANGLE", row.id, { width: 24, height: 20, fills: fill(0, 0, 1) });
 }
+if (step === "4") {
+  graph.createNode("VECTOR", page.id, { name: "Hidden vector", width: 30, height: 30, visible: false });
+  graph.createNode("BOOLEAN_OPERATION", page.id, { name: "Hidden Boolean", width: 30, height: 30, visible: false });
+}
 computeAllLayouts(graph);
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "layout.fig"), data);

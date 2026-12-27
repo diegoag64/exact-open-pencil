@@ -46,6 +46,16 @@ fillUndo.createNode("RECTANGLE", fillUndo.getPages()[0].id, {
 });
 await Bun.write(path + "-fill-undo.fig", (await figFormat.writeDocument(fillUndo)).data);
 
+const presetRedraw = new SceneGraph();
+const redrawCard = presetRedraw.createNode("FRAME", presetRedraw.getPages()[0].id, {
+  name: "Redraw card", x: 80, y: 80, width: 120, height: 80,
+  layoutMode: "VERTICAL", primaryAxisSizing: "HUG", counterAxisSizing: "FIXED",
+  paddingTop: 20, paddingBottom: 20,
+  fills: [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }],
+});
+presetRedraw.createNode("RECTANGLE", redrawCard.id, { width: 40, height: 40, fills: [] });
+await Bun.write(path + "-preset-redraw.fig", (await figFormat.writeDocument(presetRedraw)).data);
+
 // Sample the red layer, overlap, selected right edge and blue layer.
 // Stay clear of selection handles and text.
 const points = [[60, 60], [100, 75], [120, 75], [140, 75], [121, 75], [118, 75], [90, 108]];

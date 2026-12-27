@@ -1102,6 +1102,51 @@ sessionTest("an invalid or out-of-space draft snapshot leaves no orphan name and
   checkBytes(found.bytes, fig(1));
 });
 
+sessionTest("an explicit browser draft flush saves an initially dirty revision", async () => {
+  const connect = await browserRecords(), locks = lockManager();
+  const drafts = documentDrafts({ provider: connect(), locks, delayMs: 60_000 });
+  const state = { name: "Repaired.fig", revision: 0, dirty: true };
+  const tab = drafts.track("tab", { state: () => state, snapshot: async () => fig(7) });
+  tab.changed();
+  assert.equal(await connect().get(record("draft", "tab")), null);
+  assert.deepEqual(await tab.flush(), { ok: true });
+  drafts.dispose();
+  await wait(0);
+  const [found] = await documentDrafts({ provider: connect(), locks }).recover();
+  assert.equal(found?.name, "Repaired.fig");
+  checkBytes(found.bytes, fig(7));
+  assert.equal(state.dirty, true);
+});
+
+sessionTest("an explicit browser draft flush reports failure and retries the same revision", async () => {
+  const connect = await browserRecords(), base = connect();
+  let writes = 0;
+  const provider = {
+    ...base,
+    put(id, value) {
+      if (id === record("draft", "tab") && ++writes === 1)
+        throw Object.assign(new Error("Quota exceeded"), { name: "QuotaExceededError" });
+      return base.put(id, value);
+    },
+  };
+  const drafts = documentDrafts({ provider, locks: lockManager(), delayMs: 60_000 });
+  const state = { name: "Drawing.fig", revision: 0, dirty: false };
+  const tab = drafts.track("tab", { state: () => state, snapshot: async () => fig(state.revision) });
+  tab.changed();
+  assert.deepEqual(await tab.flush(), { ok: true });
+  assert.equal(writes, 0);
+  Object.assign(state, { revision: 1, dirty: true });
+  tab.changed();
+  assert.equal((await tab.flush()).status, "out-of-space");
+  assert.equal(await base.get(record("draft", "tab")), null);
+  assert.deepEqual(await tab.flush(), { ok: true });
+  checkBytes(await base.get(record("draft", "tab")), fig(1));
+  assert.deepEqual(await tab.flush(), { ok: true });
+  assert.equal(writes, 2);
+  assert.equal(state.dirty, true);
+  await tab.discard();
+});
+
 sessionTest("recover ignores malformed keys and prunes unowned orphan names", async () => {
   const connect = await browserRecords(), locks = lockManager();
   const provider = connect();
