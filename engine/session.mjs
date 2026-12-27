@@ -34,7 +34,7 @@ import {
   componentEdits, componentError, editComponent, editLibrary, libraryEdits, libraryIntent, planLibraryEdit,
   remapComponent, unchangedComponent,
 } from "./components.mjs";
-import { boardEdits, boardError, editBoard, remapBoard, routePageConnectors } from "./boards.mjs";
+import { boardEdits, boardError, editBoard, remapBoard, trackConnectorRouting } from "./boards.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController } from "./vector.mjs";
@@ -576,6 +576,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
+  let flushConnectors = trackConnectorRouting(editor);
   let vector = createVectorController(editor);
   const firstPage = editor.state.currentPageId;
   let history = editor.undo;
@@ -1036,7 +1037,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
 
   function updateRevision(view, previous, oldest) {
     editor.flushComponentSync();
-    for (const page of graph.getPages()) routePageConnectors(graph, page.id);
+    flushConnectors();
     if (oldest && history.stacks.undo.length > 1 && !history.stacks.undo.includes(oldest))
       floor = oldest.id;
     revision++;
@@ -1693,7 +1694,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       journal.length = 0;
       editor.dispose();
       editor.releaseGraphResources();
-      graph = editor = vector = history = delta = saving = null;
+      graph = editor = flushConnectors = vector = history = delta = saving = null;
     },
   };
 }

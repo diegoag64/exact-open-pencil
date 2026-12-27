@@ -329,6 +329,14 @@ export function boardCases(test, equal, ids, send, reject) {
       const peerCrossRow = peerAfterCrossUndo.rows.find(r => r.id === conn);
       equal([round(peerCrossRow.x), round(peerCrossRow.y), round(peerCrossRow.width), round(peerCrossRow.height)],
         [round(preDeleteConn.x), round(preDeleteConn.y), round(preDeleteConn.width), round(preDeleteConn.height)]);
+
+      // Unrelated edit on page 2 must NOT overwrite a saved/custom connector route on page 1.
+      const savedConnNode = portGraph.getNode(conn);
+      Object.assign(savedConnNode, { x: 123, y: 45, width: 77, height: 33 });
+      const customBox = [123, 45, 77, 33];
+      send(view, { kind: "stickyCreate", x: 10, y: 10 });
+      const untouched = portGraph.getNode(conn);
+      equal([untouched.x, untouched.y, untouched.width, untouched.height], customBox);
     } finally {
       session.close();
       source.dispose();

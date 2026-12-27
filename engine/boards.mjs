@@ -5,7 +5,8 @@ import {
   getNodeEditCapability,
   resolveEditorProfile,
 } from "@open-pencil/core";
-import { boundEndpoint, createConnector, freeEndpoint, layoutConnector } from "@open-pencil/scene-graph/connectors";
+import { boundEndpoint, connectorsAffectedBy, createConnector, freeEndpoint, layoutConnector } from "@open-pencil/scene-graph/connectors";
+import { generatedFrameOwner } from "@open-pencil/scene-graph/generated";
 import { FIGJAM_COLOR_NAMES, FIGJAM_TEXT_SIZES, figJamColor } from "@open-pencil/scene-graph/figjam";
 import { SHAPE_WITH_TEXT_SIZE } from "@open-pencil/scene-graph/generated";
 import { isShapeWithTextType } from "@open-pencil/scene-graph/shape-with-text";
@@ -71,19 +72,56 @@ export function selectionBoardToolbar(graph, ids) {
   return figJamToolbarKind(layers);
 }
 
-export function routePageConnectors(graph, pageId) {
-  const connectors = [];
-  const visit = id => {
-    for (const child of graph.getChildren(id)) {
-      if (child.type === "CONNECTOR") connectors.push(child);
-      else visit(child.id);
+export function trackConnectorRouting(editor) {
+  const ids = new Set();
+  const parents = new Set();
+  let routing = false;
+
+  const record = (id, parentIds = []) => {
+    if (routing || editor.graph.isApplyingImportedState) return;
+    if (id) ids.add(id);
+    for (const parent of parentIds) if (parent) parents.add(parent);
+  };
+
+  editor.onEditorEvent("node:updated", (id) => {
+    if (routing || editor.graph.isApplyingImportedState) return;
+    const node = editor.graph.getNode(id);
+    if (!node) return;
+    if (node.type === "CONNECTOR") {
+      ids.add(id);
+      return;
+    }
+    const owner = generatedFrameOwner(editor.graph, node);
+    if (owner?.type === "CONNECTOR") {
+      ids.add(owner.id);
+      return;
+    }
+    if (!editor.graph.isApplyingDerivedLayout) ids.add(id);
+  });
+  editor.onEditorEvent("node:reparented", (id, oldParentId) => record(id, [oldParentId]));
+  editor.onEditorEvent("node:reordered", (id, parentId, _index, previousParentId) => {
+    if (parentId !== previousParentId) record(id, [previousParentId]);
+  });
+  editor.onEditorEvent("node:created", (node) => record(null, [node.parentId]));
+  editor.onEditorEvent("node:deleted", (_id, parentId) => record(null, [parentId]));
+
+  return function flushConnectors() {
+    if (!ids.size && !parents.size) return;
+    const batchIds = new Set(ids);
+    const batchParents = new Set(parents);
+    ids.clear();
+    parents.clear();
+    const affected = connectorsAffectedBy(editor.graph, batchIds, batchParents);
+    if (!affected.length) return;
+    routing = true;
+    try {
+      editor.graph.withLayoutMutations(() => {
+        for (const connector of affected) layoutConnector(editor.graph, connector);
+      });
+    } finally {
+      routing = false;
     }
   };
-  visit(pageId);
-  if (!connectors.length) return;
-  graph.withLayoutMutations(() => {
-    for (const connector of connectors) layoutConnector(graph, connector);
-  });
 }
 
 function targetIds(intent, selection) {
