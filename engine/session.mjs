@@ -49,6 +49,14 @@ export function movableNestedFrame(graph, node, page) {
   if (!node || !plainFrame(node) || graph.getNode(node.parentId)?.type !== "FRAME") return false;
   return graph.closest(node.id, frame => !plainFrame(frame))?.id === page;
 }
+
+const resizeShapes = new Set(["RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "FRAME", "SECTION"]);
+export function resizableLayer(node, page) {
+  return node && node.parentId === page && node.visible && !node.locked && !node.internalOnly && !node.isMask &&
+    resizeShapes.has(node.type) && node.layoutMode === "NONE" && !node.childIds.length && !isTransformed(node) &&
+    !node.vectorNetwork && !node.fillGeometry.length && !node.strokeGeometry.length &&
+    node.width > 0 && node.height > 0;
+}
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
 const boxTitles = new Map([
@@ -165,7 +173,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "reparent", "batch", "delete", "opacity", "variableMode", "variableValue", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
+const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "resize", "reparent", "batch", "delete", "opacity", "variableMode", "variableValue", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -754,6 +762,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "move":
         if (!canMove(page, id)) return "unknown-layer";
         return finite(x, y) ? null : "invalid";
+      case "resize": {
+        const node = graph.getNode(id), { width, height } = intent;
+        if (node?.parentId === page && node.locked) return "locked";
+        if (!resizableLayer(node, page)) return "unknown-layer";
+        return finite(x, y, width, height) && width > 0 && height > 0 ? null : "invalid";
+      }
       case "reparent": {
         if (!key(id) || !key(intent.parentId)) return "invalid";
         if (intent.index !== undefined && (!Number.isInteger(intent.index) || intent.index < 0)) return "invalid";
@@ -984,6 +998,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
+    if (kind === "resize") {
+      const node = graph.getNode(id);
+      if (node.x === x && node.y === y && node.width === intent.width && node.height === intent.height)
+        return metadata(view);
+    }
     if (kind === "reparent") {
       const node = graph.getNode(id);
       const siblings = graph.getNode(intent.parentId).childIds;
@@ -1141,6 +1160,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "move":
       case "batch":
         move(intent);
+        break;
+      case "resize":
+        editor.updateNodeWithUndo(id, { x, y, width: intent.width, height: intent.height }, "Resize");
         break;
       case "reparent": {
         const siblings = graph.getNode(intent.parentId).childIds;
@@ -1445,7 +1467,7 @@ export function replay(doc, log, generateId) {
     views = new Map();
   function remap(intent) {
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move", "layout", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
+    if (["delete", "opacity", "move", "resize", "layout", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };

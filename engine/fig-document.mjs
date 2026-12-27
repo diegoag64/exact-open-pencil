@@ -40,7 +40,7 @@ import { keepFonts } from "./kept-fonts.mjs";
 import { figTransferDocument } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { movableNestedFrame } from "./session.mjs";
+import { movableNestedFrame, resizableLayer } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine } from "./session.mjs";
 
@@ -512,6 +512,14 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (movableFrame(n) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
     if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
+    if (!row.nested && !coverage && resizableLayer(n, graph.pageOf(n.id))) {
+      row.resizable = true;
+      const lockedRatio = n.targetAspectRatio;
+      if (lockedRatio?.x > 0 && lockedRatio.y > 0) {
+        const aspect = lockedRatio.x / lockedRatio.y;
+        if (Number.isFinite(aspect) && aspect > 0) row.resizeAspect = aspect;
+      }
+    }
     // Frame padding uses rectangular hits even outside a painted corner.
     // Keep the drawing path separate from rectangle hit geometry.
     if (n.type === "FRAME" && (n.cornerRadius > 0 || n.independentCorners))
@@ -2031,7 +2039,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   }
   let { intent } = message;
   if (
-    !["formatText", "editText", "replaceText", "create", "move", "reparent", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["formatText", "editText", "replaceText", "create", "move", "resize", "reparent", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
   ) {
@@ -2050,7 +2058,7 @@ export async function dispatch(message, rasterizer, onProgress) {
     });
     intent = { kind: "batch", items };
   }
-  if (intent.kind === "layout" && graph.getNode(intent.id)?.parentId === current.page) {
+  if (["layout", "resize"].includes(intent.kind) && graph.getNode(intent.id)?.parentId === current.page) {
     const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [intent.id] });
     const trial = bindDocument(crypto.randomUUID(), preview);
     try {
@@ -2058,6 +2066,7 @@ export async function dispatch(message, rasterizer, onProgress) {
       visit(draft, current.page);
       const result = draft.apply(draft.request(intent));
       if (result.reason) throw Error(result.reason);
+      if (intent.kind === "resize" && !supportedBox(preview.getNode(intent.id))) throw new UnsupportedPage();
       await withHeadlessExport(async renderer => {
         const node = preview.getNode(intent.id);
         await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
@@ -2072,7 +2081,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   // History can change text or effects without naming their layer.
   // Watch the committed graph only, never a draft or a placement edit.
   const redraw = new Map();
-  const layoutOrHistory = ["layout", "undo", "redo"].includes(intent.kind);
+  const geometryEdit = ["layout", "resize", "undo", "redo"].includes(intent.kind);
   const effectEdit = intent.kind === "setShaderEffect" || intent.kind === "setShaderEffects";
   const previousFrames = effectEdit && new Set(shaderEffectImages(graph.getNode(intent.id)?.effects ?? []));
   const release = (rasterizer?.effectInput || effectEdit) && graph.emitter.on("node:updated", (id, changes) => {
@@ -2085,7 +2094,7 @@ export async function dispatch(message, rasterizer, onProgress) {
     }
     if (!rasterizer?.effectInput) return;
     const textEffect = node.type === "TEXT" && textRasterFields.some(key => key in changes) && shaderEffectChain(node);
-    const changedGeometry = layoutOrHistory &&
+    const changedGeometry = geometryEdit &&
       ("width" in changes || "height" in changes || "x" in changes || "y" in changes);
     const changedEffect = ("effects" in changes || "pluginData" in changes || changedGeometry) &&
       graph.closest(id, layer => !!shaderEffectChain(layer));

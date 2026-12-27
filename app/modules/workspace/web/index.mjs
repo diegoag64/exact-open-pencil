@@ -675,6 +675,65 @@ function drawSelectionOutlines(ctx, outlines, scale, single) {
   ctx.restore();
 }
 
+const resizeHandles = [
+  ["nw", 0, 0], ["n", 0.5, 0], ["ne", 1, 0], ["e", 1, 0.5],
+  ["se", 1, 1], ["s", 0.5, 1], ["sw", 0, 1], ["w", 0, 0.5],
+];
+const resizeReach = 7.5;
+
+function drawResizeHandles(ctx, box, scale) {
+  if (!hasTransformHandles(box.width * scale, box.height * scale)) return;
+  const unit = 1 / scale;
+  for (const [, fx, fy] of resizeHandles) {
+    const x = box.x + fx * box.width, y = box.y + fy * box.height;
+    ctx.fillStyle = selectionColor;
+    ctx.fillRect(x - 4 * unit, y - 4 * unit, 8 * unit, 8 * unit);
+    ctx.fillStyle = "white";
+    ctx.fillRect(x - 3 * unit, y - 3 * unit, 6 * unit, 6 * unit);
+  }
+}
+
+function hitResizeHandle(row, pane, offsetX, offsetY) {
+  const { width, height } = row;
+  const { left, top, scale } = pane;
+  if (!hasTransformHandles(width * scale, height * scale)) return;
+  let closest, distance = resizeReach;
+  for (const [handle, fx, fy] of resizeHandles) {
+    const next = Math.hypot(offsetX - left - (row.x + fx * width) * scale,
+      offsetY - top - (row.y + fy * height) * scale);
+    if (next <= distance) {
+      closest = handle;
+      distance = next;
+    }
+  }
+  return closest;
+}
+
+function resizeBounds({ row, handle }, dx, dy, shift) {
+  const west = handle.includes("w"), north = handle.includes("n");
+  const across = west || handle.includes("e"), down = north || handle.includes("s");
+  let width = row.width + (across ? (west ? -dx : dx) : 0);
+  let height = row.height + (down ? (north ? -dy : dy) : 0);
+  const aspect = row.resizeAspect ?? (shift ? row.width / row.height : null);
+  if (aspect) {
+    const sign = value => Math.sign(value || 1);
+    if (!down || (across && Math.abs(width) >= Math.abs(height) * aspect)) {
+      width = sign(width) * Math.max(Math.abs(width), 1, aspect);
+      height = (down ? sign(height) : 1) * Math.abs(width) / aspect;
+    } else {
+      height = sign(height) * Math.max(Math.abs(height), 1, 1 / aspect);
+      width = (across ? sign(width) : 1) * Math.abs(height) * aspect;
+    }
+  }
+  const x = west ? row.x + row.width - width : across ? row.x : row.x + (row.width - width) / 2;
+  const y = north ? row.y + row.height - height : down ? row.y : row.y + (row.height - height) / 2;
+  return { x: x + Math.min(0, width), y: y + Math.min(0, height),
+    width: Math.max(1, Math.abs(width)), height: Math.max(1, Math.abs(height)) };
+}
+
+const resizeCursor = handle => ({ n: "ns", s: "ns", e: "ew", w: "ew",
+  nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw" })[handle] + "-resize";
+
 // The size label follows the selected layer but keeps its screen dimensions.
 function drawSelectionSize(ctx, outlines, zoom, ratio) {
   if (!outlines.length) return;
@@ -2358,7 +2417,7 @@ class Workspace {
       const { canvas, pointer, mapPane } = this.drag;
       const capture = mapPane?.map ?? canvas;
       if (mapPane?.overview) delete mapPane.overview.grab;
-      if (this.drag.pan || this.drag.guideAxis) canvas.style.cursor = "";
+      if (this.drag.pan || this.drag.guideAxis || this.drag.resizeDraft) canvas.style.cursor = "";
       this.drag.zoomTool?.cancel();
       this.drag = null;
       if (pointer !== undefined && capture.hasPointerCapture(pointer)) capture.releasePointerCapture(pointer);
@@ -4887,6 +4946,10 @@ class Workspace {
     if (this.closed) return;
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane)) this.cancelMove();
+    const resize = this.drag?.resizeDraft;
+    if (resize && (resize.page !== state.page || resize.visit !== state.visit ||
+        resize.revision !== state.revision || this.state.activePane !== state.activePane ||
+        state.selection.length !== 1 || state.selection[0] !== resize.row.id)) this.cancelMove();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -5681,7 +5744,14 @@ class Workspace {
       for (const r of range.rects) ctx.fillRect(r.x, r.y, r.width, r.height);
       ctx.restore();
     }
+    const resize = this.drag?.canvas === canvas && this.drag.resizeDraft?.box;
+    if (resize && outlines.length === 1) {
+      outlines = [{ x: resize.x, y: resize.y, row: { ...outlines[0].row, ...resize } }];
+    }
     drawSelectionOutlines(ctx, outlines, displayScale, selection.length === 1);
+    if (!this.state.tour && !this.textSelection && (!this.drag || resize) &&
+        index === (this.state.activePane ?? 0) && selection.length === 1 &&
+        outlines[0]?.row.resizable) drawResizeHandles(ctx, outlines[0].row, displayScale);
     if (!this.state.tour && selection.length && !(this.drag?.canvas === canvas && this.drag.boxIds)) {
       // A hidden member affects dimensions, never the painted outlines.
       let members = outlines;
@@ -6765,6 +6835,24 @@ class Workspace {
             snapToPixels: !this.pixelSnapOff, parent, x, y } };
         return;
       }
+      if (!e.button && e.pointerType === "mouse" && !e.metaKey && !e.ctrlKey && !e.altKey &&
+          !this.busy && !this.textSelection && index === (this.state.activePane ?? 0) && pane.scale >= minZoom) {
+        const row = this.state.selection.length === 1 && this.selected();
+        const handle = row?.resizable && hitResizeHandle(row, pane, e.offsetX, e.offsetY);
+        if (handle) {
+          e.preventDefault();
+          c.focus();
+          if (this.busy) return;
+          c.setPointerCapture(e.pointerId);
+          c.style.cursor = resizeCursor(handle);
+          const { page, visit, revision } = this.state;
+          const { left, top, scale } = pane;
+          this.drag = { canvas: c, pointer: e.pointerId, pressView: { left, top, scale },
+            startX: e.clientX, startY: e.clientY,
+            resizeDraft: { row, handle, tab: this.active, worker: this.worker, page, visit, revision } };
+          return;
+        }
+      }
       if (this.tabs.get(this.active)?.selectedGuide) {
         delete this.tabs.get(this.active).selectedGuide;
         this.paint();
@@ -6928,6 +7016,14 @@ class Workspace {
       drag.shapeDraft.box = shapeBounds({ ...drag.shapeDraft.point, shiftKey }, drag);
       this.paintPane(pane, index);
     };
+    const resizeDraftBounds = (drag, x, y, shift) => resizeBounds(drag.resizeDraft,
+      (x - drag.startX) / drag.pressView.scale, (y - drag.startY) / drag.pressView.scale, shift);
+    const updateResizeConstraint = shift => {
+      const drag = this.drag;
+      if (drag?.canvas !== c || !drag.resizeDraft?.point) return;
+      drag.resizeDraft.box = resizeDraftBounds(drag, ...drag.resizeDraft.point, shift);
+      this.paintPane(pane, index);
+    };
     c.onpointermove = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (!this.drag) {
@@ -6953,6 +7049,12 @@ class Workspace {
         return this.hoverLayer(index, e);
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.resizeDraft) {
+        const { resizeDraft } = this.drag;
+        resizeDraft.point = [e.clientX, e.clientY];
+        resizeDraft.box = resizeDraftBounds(this.drag, ...resizeDraft.point, e.shiftKey);
+        return this.paintPane(pane, index);
+      }
       if (this.drag.shapeDraft) {
         this.drag.shapeDraft.point = { offsetX: e.offsetX, offsetY: e.offsetY };
         this.drag.shapeDraft.box = shapeBounds(e, this.drag);
@@ -7040,6 +7142,19 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.resizeDraft) {
+        const drag = this.drag, { pressView, resizeDraft } = drag;
+        const box = resizeDraftBounds(drag, e.clientX, e.clientY, e.shiftKey);
+        this.cancelMove();
+        if (e.clientX === drag.startX && e.clientY === drag.startY ||
+            this.busy || this.active !== resizeDraft.tab || this.worker !== resizeDraft.worker ||
+            index !== (this.state.activePane ?? 0) || this.state.page !== resizeDraft.page ||
+            this.state.visit !== resizeDraft.visit || this.state.revision !== resizeDraft.revision ||
+            this.state.selection.length !== 1 || this.state.selection[0] !== resizeDraft.row.id ||
+            pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
+            Object.entries(box).every(([key, value]) => resizeDraft.row[key] === value)) return;
+        return this.apply({ kind: "resize", id: resizeDraft.row.id, ...box });
+      }
       if (this.drag.shapeDraft) {
         const { shapeDraft, pressView } = this.drag;
         const { shape } = shapeDraft;
@@ -7142,7 +7257,10 @@ class Workspace {
     };
     c.onkeyup = e => {
       if (e.key === "Alt") zoomAlt(false);
-      if (e.key === "Shift") updateShapeConstraint(e.shiftKey);
+      if (e.key === "Shift") {
+        updateShapeConstraint(e.shiftKey);
+        updateResizeConstraint(e.shiftKey);
+      }
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
@@ -7218,7 +7336,10 @@ class Workspace {
         return this.clearTextSelection();
       }
       if (e.key === "Alt") zoomAlt(true);
-      if (e.key === "Shift") updateShapeConstraint(e.shiftKey);
+      if (e.key === "Shift") {
+        updateShapeConstraint(e.shiftKey);
+        updateResizeConstraint(e.shiftKey);
+      }
       if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
       if (e.key === "Escape" && !e.isComposing && this.drawTool) {
         e.preventDefault();
