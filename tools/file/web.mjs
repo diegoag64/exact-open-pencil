@@ -335,7 +335,7 @@ async function inspectorCommands(tab, engine) {
   const focused = async el => assert(await el.evaluate(node => node.matches(":focus")), String(el));
   const x = tab.getByRole("spinbutton", { name: "X", exact: true });
   const y = tab.getByRole("spinbutton", { name: "Y", exact: true });
-  await tab.locator(".layers button").first().click();
+  await tab.locator(".layers button[data-layer]").first().click();
   await revision(5);
   await x.fill("77");
   await tab.keyboard.press("Control+k");
@@ -577,7 +577,7 @@ async function paletteSave(tab, engine) {
   for (const [key, expected] of [[2, "107"], [1, "92"]]) {
     await byId("recent-" + key).click();
     await ready(0);
-    await tab.locator(".layers button").first().click();
+    await tab.locator(".layers button[data-layer]").first().click();
     await tab.locator('[data-selection="4242:1"][aria-busy="false"]').waitFor();
     assert.equal(await x.inputValue(), expected);
     await byId("close").click();
@@ -766,7 +766,7 @@ async function paletteClose(browserType, engine) {
     await reloadApp(tab);
     await byId("recent-1").click();
     await ready(0);
-    await tab.locator(".layers button").first().click();
+    await tab.locator(".layers button[data-layer]").first().click();
     await tab.locator('[data-selection="4242:1"][aria-busy="false"]').waitFor();
     assert.equal(await x.inputValue(), "92");
     assert.equal(await tab.locator("[data-page]").getAttribute("data-dirty"), "false");
@@ -1117,7 +1117,7 @@ async function localizedPanes(browser, engine) {
 }
 
 async function checkLayerIcon(tab, mirrored, framed) {
-  const layer = tab.locator(".layers button").first();
+  const layer = tab.locator(".layers button[data-layer]").first();
   const icon = await layer.evaluate((el, mirrored) => {
     const style = getComputedStyle(el, "::before");
     const box = el.getBoundingClientRect();
@@ -1173,7 +1173,7 @@ async function mirrorEditor(browser, engine) {
         assert.equal(await style(selector, "textAlign"), mirrored ? "right" : "left", selector);
       }
       await checkLayerIcon(tab, mirrored, true);
-      for (const selector of ["#page", "#name", ".layers button"])
+      for (const selector of ["#page", "#name", ".layers button[data-layer]"])
         assert.equal(await style(selector, "textAlign"), mirrored ? "right" : "left", selector);
       assert.equal(await tab.locator("#page").textContent(), page);
       assert.equal(await status.textContent(), count);
@@ -1233,7 +1233,7 @@ async function localizedPanels(browser, engine) {
     await byId("app-settings-done").click();
     const layers = tab.getByRole("complementary", { name: "Capas" });
     const inspector = tab.getByRole("complementary", { name: "Diseño" });
-    assert.equal(await layers.locator(".layers button").innerText(), "Port witness");
+    assert.equal(await layers.locator(".layers button[data-layer]").innerText(), "Port witness");
     assert.equal(await inspector.locator("#name").textContent(), "Port witness");
     assert.equal(await x.inputValue(), "92");
     assert.equal(await tab.locator("#page").textContent(), pageName);
@@ -1344,7 +1344,7 @@ async function workerStartupFailure(browser, engine) {
     await tab.screenshot({ path: capture + "/" + engine + "-worker-failure.png" });
     await byId("undo").click();
     await ready(2);
-    assert.equal(await tab.locator(".layers button").count(), 0);
+    assert.equal(await tab.locator(".layers button[data-layer]").count(), 0);
     await open();
     await ready(0);
     assert.equal(await byId(/^tab-/).count(), 2);
@@ -1744,7 +1744,7 @@ async function editorTheme(browser, engine) {
       await check(tab.locator(".shell main"), "backgroundColor", "canvas");
       assert.equal(await tab.locator("canvas[tabindex]").evaluate(c => getComputedStyle(c).backgroundColor), "rgb(245, 245, 245)");
       await check(tab.locator("#layers-heading"), "color", "muted");
-      await check(tab.locator('.layers button[aria-pressed="true"]'), "backgroundColor", "panel-selected-muted");
+      await check(tab.locator('.layers button[data-layer][aria-pressed="true"]'), "backgroundColor", "panel-selected-muted");
       await check(tab.locator('input[type="number"]').first(), "backgroundColor", "panel-field");
       await check(tab.locator('input[type="number"]').first(), "color", "surface");
       assert(await tab.locator("canvas[tabindex]").evaluate((el, previous) => el.toDataURL() === previous, pixels));
@@ -3898,7 +3898,7 @@ async function layerScroll(browser, engine) {
   };
   const visible = () => panel.evaluate(el => {
     const top = el.getBoundingClientRect().top;
-    for (const button of el.querySelectorAll(".layers button")) {
+    for (const button of el.querySelectorAll(".layers button[data-layer]")) {
       const box = button.getBoundingClientRect();
       if (box.top <= top && box.bottom > top)
         return { id: button.dataset.layer, fraction: (top - box.top) / box.height };
@@ -3919,7 +3919,7 @@ async function layerScroll(browser, engine) {
     const selected = tab.locator('.layers [aria-pressed="true"]');
     const id = await selected.getAttribute("data-layer");
     await panel.evaluate(el => {
-      const row = el.querySelectorAll(".layers button")[9].getBoundingClientRect();
+      const row = el.querySelectorAll(".layers button[data-layer]")[9].getBoundingClientRect();
       el.scrollTop += row.top - el.getBoundingClientRect().top + 0.4 * row.height;
     });
     const before = await visible();
@@ -5865,8 +5865,8 @@ async function mobileHistory(browser, engine) {
       await press(redo);
       await idle(3, true, false);
       await press(tab.locator(".drawer button").first());
-      await press(tab.locator(".layers button").first());
-      await tab.locator('.layers button[aria-pressed="true"]').waitFor();
+      await press(tab.locator(".layers button[data-layer]").first());
+      await tab.locator('.layers button[data-layer][aria-pressed="true"]').waitFor();
       await press(tab.locator(".drawer button").last());
       const field = tab.getByRole("spinbutton").first();
       await field.fill("79");
@@ -6003,14 +6003,14 @@ async function compactDrawer(browser, engine) {
       await press(byId("insert"));
       await tab.locator('[data-revision="2"][aria-busy="false"]').waitFor();
       await press(layers);
-      await tab.locator(".layers button").first().waitFor();
+      await tab.locator(".layers button[data-layer]").first().waitFor();
       if (!touch) {
         await tab.locator("#layer-panel:focus").waitFor();
         await tab.keyboard.press("Tab");
         await tab.locator("#layer-panel select:focus").waitFor();
-        const first = tab.locator(".layers button").first();
+        const first = tab.locator(".layers button[data-layer]").first();
         await first.press("Enter");
-        await tab.locator('.layers button:first-child[aria-pressed="true"]').waitFor();
+        await tab.locator('.layers > :first-child button[data-layer][aria-pressed="true"]').waitFor();
         assert(await first.evaluate(el => el.matches(":focus")), engine + " layer focus");
         await tab.keyboard.press("Escape");
         await tab.locator('.drawer button:focus').waitFor();
@@ -7146,7 +7146,7 @@ async function frameCards(browser, engine) {
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), ids[1], engine + " second frame " + count);
       assert(await tab.getByRole("spinbutton").first().isDisabled());
-      await tab.locator(".layers button").last().click();
+      await tab.locator(".layers button[data-layer]").last().click();
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), ids.at(-1));
       assert(await tab.getByRole("spinbutton").last().isDisabled());
@@ -8059,7 +8059,7 @@ async function largeCover(browser, engine, heavy = false, fixture = "tall") {
       assert(pixel[3] === 255 && pixel[section ? 1 : 2] > 140 && pixel[0] < 85,
         engine + " " + (section ? "section" : "frame") + " ink offset " + pixel);
     }
-    await tab.locator(".layers button").last().click();
+    await tab.locator(".layers button[data-layer]").last().click();
     await board.waitFor();
     assert.equal(await board.getAttribute("data-selection"), ids.at(-1));
     assert(await tab.getByRole("spinbutton").first().isDisabled());
@@ -8192,7 +8192,7 @@ async function navigationReversals(browser, engine, leaves = 0, nested = false) 
         await board.waitFor();
         assert.equal(await tab.locator(".inspector #name").innerText(), "Caption");
       } else if (leaves) {
-        await tab.locator(".layers button").last().click();
+        await tab.locator(".layers button[data-layer]").last().click();
         await board.waitFor();
       }
       const selected = await board.getAttribute("data-selection");
@@ -8484,7 +8484,7 @@ async function gridWheel(browser, engine) {
       return [m.a, m.e, m.f];
     });
     const before = await camera();
-    const rows = tab.locator(".layers button");
+    const rows = tab.locator(".layers button[data-layer]");
     assert.equal(await rows.count(), 200);
     // The rectangle at (480,480) crosses both 512px world tile
     // boundaries at unit device scale. Check all four sides of the join.
@@ -8565,7 +8565,7 @@ async function gridWheel(browser, engine) {
     await board.waitFor();
     const selection = await board.getAttribute("data-selection");
     assert.equal(selection, await readFile(capture + "/geometry.fig.viewport-first.txt", "utf8"));
-    assert.equal(await tab.locator('.layers button[aria-pressed="true"]').getAttribute("data-layer"), selection);
+    assert.equal(await tab.locator('.layers button[data-layer][aria-pressed="true"]').getAttribute("data-layer"), selection);
     assert(await canvas.evaluate(c => c.toDataURL()) !== clean);
     await tab.screenshot({ path: capture + "/" + engine + "-viewport-grid.png" });
     await canvas.press("Escape");
@@ -9167,7 +9167,7 @@ async function splitHover(browser, engine) {
     await byId("insert").click();
     const board = tab.locator("[data-revision]");
     await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
-    const row = tab.locator(".layers button").first();
+    const row = tab.locator(".layers button[data-layer]").first();
     const color = () => row.evaluate(el => getComputedStyle(el).backgroundColor);
     const selected = await color();
     await row.hover();
@@ -9375,7 +9375,7 @@ async function frameGuide(browser, engine) {
     const box = await canvas.boundingBox();
     const left = Math.round((box.width - 300) / 2), top = Math.round((box.height - 200) / 2);
     const selectLayer = async () => {
-      await tab.locator(".layers button").first().click();
+      await tab.locator(".layers button[data-layer]").first().click();
       await tab.locator('[data-selection]:not([data-selection=""])[aria-busy="false"]').waitFor();
     };
     const selectedLayers = () => tab.locator("[data-selection]").getAttribute("data-selection");
@@ -10870,7 +10870,7 @@ async function selectLayers(browser, engine) {
   const byId = id => tab.getByTestId(id);
   const idle = () => tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"]').waitFor();
   const canvas = tab.locator("canvas:focus");
-  const layer = name => tab.locator(".layers button").getByText(name, { exact: true });
+  const layer = name => tab.locator(".layers button[data-layer]").getByText(name, { exact: true });
   const picked = async (names, label) => {
     await idle();
     const wanted = names.join();
@@ -11133,7 +11133,7 @@ async function clearHit(browser, engine) {
     }
     const edge = () => canvas.evaluate(c => c.getContext("2d").getImageData(182, 90, 1, 1).data[3]);
     assert.equal(await edge(), 0);
-    await tab.locator(".layers button").last().click();
+    await tab.locator(".layers button[data-layer]").last().click();
     await board.waitFor();
     assert.equal(await board.getAttribute("data-selection"), front);
     assert.equal(await edge(), 128, engine + " selection outline without raster");
@@ -11511,7 +11511,7 @@ async function enterChild(browser, engine) {
     const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 200) / 2);
     const selection = () => board.getAttribute("data-selection");
     const [frame, sibling] = (await board.getAttribute("data-children")).split(",");
-    await tab.locator(".layers button").first().click();
+    await tab.locator(".layers button[data-layer]").first().click();
     assert.equal(await selection(), frame);
     await canvas.focus();
     await tab.keyboard.press("Enter");
@@ -11601,7 +11601,7 @@ async function childShift(browser, engine) {
     assert.equal(await press(125, 130, true), [first, sibling].join(","), engine + " add sibling");
     assert.equal(await press(55, 55, true), sibling, engine + " remove across levels");
     assert.equal(await press(55, 55, true), [sibling, first].join(","), engine + " add across levels");
-    await tab.locator(".layers button").first().click();
+    await tab.locator(".layers button[data-layer]").first().click();
     assert.equal(await selection(), frame);
     assert.equal(await press(55, 55, true), first, engine + " replace ancestor");
   } finally {
@@ -11685,7 +11685,7 @@ async function hiddenHit(browser, engine, turned = false) {
     await board.waitFor();
     const [back, front, distant] = (await board.getAttribute("data-children")).split(",");
     assert(back && front && distant);
-    assert.equal(await tab.locator(".layers button").count(), 3);
+    assert.equal(await tab.locator(".layers button[data-layer]").count(), 3);
     const [scale, red, green] = await canvas.evaluate(c => {
       const ctx = c.getContext("2d");
       return [ctx.getTransform().a, ...ctx.getImageData(82, 90, 1, 1).data];
@@ -11704,7 +11704,7 @@ async function hiddenHit(browser, engine, turned = false) {
     await tab.mouse.up();
     await board.waitFor();
     assert.equal(await board.getAttribute("data-selection"), back, engine + " marquee");
-    await tab.locator(".layers button").nth(1).click();
+    await tab.locator(".layers button[data-layer]").nth(1).click();
     await board.waitFor();
     assert.equal(await board.getAttribute("data-selection"), front, engine + " layer row");
     // A hidden unlocked member still moves and contributes to the
@@ -11715,7 +11715,7 @@ async function hiddenHit(browser, engine, turned = false) {
     await tab.mouse.move(x + 132, y + 210);
     await tab.mouse.up();
     await idle.waitFor();
-    await tab.locator(".layers button").last().click();
+    await tab.locator(".layers button[data-layer]").last().click();
     await idle.waitFor();
     await canvas.evaluate(c => {
       const ctx = c.getContext("2d"), draw = ctx.fillText;
@@ -11740,7 +11740,7 @@ async function hiddenHit(browser, engine, turned = false) {
     await tab.mouse.up();
     await idle.waitFor();
     for (const [index, value] of [[0, "47"], [2, "8047"]]) {
-      await tab.locator(".layers button").nth(index).click();
+      await tab.locator(".layers button[data-layer]").nth(index).click();
       await idle.waitFor();
       assert.equal(await tab.getByRole("spinbutton").first().inputValue(), value, engine + " hidden member");
     }
@@ -11811,7 +11811,7 @@ async function lockedPair(browser, engine) {
     const [back, middle, front] = (await board.getAttribute("data-children")).split(",");
     assert(back && middle && front);
     const idle = tab.locator('[data-page][aria-busy="false"]');
-    await tab.locator(".layers button").last().click();
+    await tab.locator(".layers button[data-layer]").last().click();
     await idle.waitFor();
     for (const offset of [20, 60]) {
       await canvas.click({ position: { x: 32 + offset, y: 90 }, modifiers: ["Shift"] });
@@ -11843,7 +11843,7 @@ async function lockedPair(browser, engine) {
     await idle.waitFor();
     assert.equal(await idle.getAttribute("data-selection"), back, engine + " second press");
     for (const [index, value] of [[0, "37"], [1, "77"], [2, "80"]]) {
-      await tab.locator(".layers button").nth(index).click();
+      await tab.locator(".layers button[data-layer]").nth(index).click();
       await idle.waitFor();
       assert.equal(await tab.getByRole("spinbutton").first().inputValue(), value);
     }
@@ -11922,7 +11922,7 @@ async function lockedHit(browser, engine) {
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), "");
       assert(await pixels() === before, engine + " locked position");
-      await tab.locator(".layers button").last().click();
+      await tab.locator(".layers button[data-layer]").last().click();
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), locked);
       await tab.mouse.click(point.x, point.y);
@@ -11959,7 +11959,7 @@ async function mixedPress(browser, engine) {
       const idle = tab.locator('[data-page][aria-busy="false"]');
       await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
       const rect = await idle.getAttribute("data-selection");
-      await tab.locator(".layers button").first().click();
+      await tab.locator(".layers button[data-layer]").first().click();
       await idle.waitFor();
       await tab.keyboard.down("Shift");
       await tab.mouse.click(left + 56, top + 50);
@@ -12488,15 +12488,15 @@ async function reverseParent(browser, engine) {
       });
       return read(window.nestedRows[0]);
     });
-    const layers = () => tab.locator(".layers button").evaluateAll(buttons =>
+    const layers = () => tab.locator(".layers button[data-layer]").evaluateAll(buttons =>
       buttons.map(b => [b.textContent, Number(b.dataset.depth)]));
     const pixel = (x, y) => canvas.evaluate((c, [x, y]) => {
       const ctx = c.getContext("2d"), m = ctx.getTransform();
       return ctx.getImageData(m.e + x * m.a, m.f + y * m.d, 1, 1).data[0];
     }, [x, y]);
     const dragLayer = async (from, to, ratio = 0.5, cancel = false) => {
-      const src = await tab.locator(".layers button", { hasText: from }).boundingBox();
-      const dst = await tab.locator(".layers button", { hasText: to }).boundingBox();
+      const src = await tab.locator(".layers button[data-layer]", { hasText: from }).boundingBox();
+      const dst = await tab.locator(".layers button[data-layer]", { hasText: to }).boundingBox();
       await tab.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
       await tab.mouse.down();
       await tab.mouse.move(dst.x + dst.width / 2, dst.y + dst.height * ratio, { steps: 4 });
@@ -12522,7 +12522,7 @@ async function reverseParent(browser, engine) {
     await idle(0).waitFor();
     assert.deepEqual(await scene(), initial, "Board -> Cell cycle rejected");
     // Select Cell and promote it from Grid to Board at index 0.
-    await tab.locator(".layers button", { hasText: "Cell" }).click();
+    await tab.locator(".layers button[data-layer]", { hasText: "Cell" }).click();
     await idle(0).and(tab.locator(`[data-selection="${cell.id}"]`)).waitFor();
     await dragLayer("Cell", "Board", 0.5);
     await idle(1).and(tab.locator(`[data-selection="${cell.id}"]`)).waitFor();
@@ -12571,7 +12571,7 @@ async function reverseParent(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-parent-reversal.fig";
     await (await download).saveAs(copy);
-    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await tab.locator('#open-fig-file').setInputFiles(copy);
     await idle(0).waitFor();
     assert.deepEqual(await scene(), reversed);
     assert.deepEqual(await layers(), [["Board", 0], ["Cell", 1], ["Grid", 2], ["Label", 2]]);
@@ -13001,7 +13001,7 @@ async function draftBox(browser, engine) {
       await idle();
       assert.equal(await board.getAttribute("data-selection"), mode === "cancel" ? second : id, engine + " " + mode);
       if (mode !== "cancel") {
-        await tab.locator(".layers button").last().click();
+        await tab.locator(".layers button[data-layer]").last().click();
         await idle();
       }
       assert.equal(await field.inputValue(), value);
@@ -13092,7 +13092,7 @@ async function groupDrag(browser, engine) {
     await idle();
     assert(await pixels() === moved, engine + " redo both");
     for (const [i, value] of [[0, "76"], [1, "240"]]) {
-      await tab.locator(".layers button").nth(i).click();
+      await tab.locator(".layers button[data-layer]").nth(i).click();
       await idle();
       assert.equal(await field.inputValue(), value);
       assert.equal(await tab.getByRole("spinbutton").nth(1).inputValue(), "60");
@@ -13117,7 +13117,7 @@ async function groupDrag(browser, engine) {
     assert.equal(await board.getAttribute("data-selection"), selected);
     assert.equal(await board.getAttribute("data-revision"), "7");
     for (const [i, value] of [[0, "96"], [1, "260"]]) {
-      await tab.locator(".layers button").nth(i).click();
+      await tab.locator(".layers button[data-layer]").nth(i).click();
       await idle();
       assert.equal(await field.inputValue(), value);
       assert.equal(await tab.getByRole("spinbutton").nth(1).inputValue(), "60");
@@ -14049,7 +14049,7 @@ async function pageCanvas(browser, engine) {
     await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
     await active.press("PageDown");
     await details.waitFor();
-    assert.equal(await tab.locator(".layers button").count(), 2);
+    assert.equal(await tab.locator(".layers button[data-layer]").count(), 2);
     assert.equal(await idle.getAttribute("data-dirty"), "false");
     await byId("view-menu").click();
     await byId("previous-page").click();
@@ -14404,7 +14404,7 @@ async function paintRoots(browser, engine) {
     // Keep the requested grid under the 12-tile cache limit.
     await tab.setViewportSize({ width: 1600, height: 1080 });
     const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
-    await tab.locator(".layers button").first().click();
+    await tab.locator(".layers button[data-layer]").first().click();
     await idle.waitFor();
     await canvas.evaluate(c => {
       const ctx = c.getContext("2d"), draw = ctx.drawImage;
@@ -14516,7 +14516,7 @@ async function paintRoots(browser, engine) {
     for (const mode of ["MULTIPLY", "SCREEN"]) {
       if (mode === "SCREEN") {
         const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
-        await tab.locator(".layers button").first().click();
+        await tab.locator(".layers button[data-layer]").first().click();
         await idle.waitFor();
         await canvas.evaluate(c => {
           const ctx = c.getContext("2d"), draw = ctx.drawImage;
@@ -14651,7 +14651,7 @@ async function paintMix(browser, engine) {
   for (const name of ["apart", "mix", saved]) {
     await withPaintFixture(browser, engine, name, async (canvas, tab) => {
       gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
-      assert.equal(await tab.locator(".layers button").count(), 7, engine + " " + name + " layers");
+      assert.equal(await tab.locator(".layers button[data-layer]").count(), 7, engine + " " + name + " layers");
       const read = () => canvas.evaluate(c => {
         const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
         // Stay a pixel inside each 40 by 20 layer.
@@ -14696,7 +14696,7 @@ async function paintTwins(browser, engine) {
   let name = "twins", first, stored;
   for (let round = 0; round < 4; round++) {
     await withPaintFixture(browser, engine, name, async (canvas, tab) => {
-      const layers = async () => [await tab.locator(".layers button").allInnerTexts(),
+      const layers = async () => [await tab.locator(".layers button[data-layer]").allInnerTexts(),
         // Nested leftovers only show in the node count.
         (await tab.locator(".inspector").innerText()).match(/(\d+) nodes/)[1],
         // Sample the middle of each twin.
@@ -14752,7 +14752,7 @@ async function paintLayered(browser, engine) {
   for (let round = 0; round < 2; round++) {
     await withPaintFixture(browser, engine, name, async (canvas, tab) => {
       const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
-      assert.equal(await tab.locator(".layers button").count(), 3, engine + " layered count");
+      assert.equal(await tab.locator(".layers button[data-layer]").count(), 3, engine + " layered count");
       const seen = await canvas.evaluate(c => {
         const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
         return [0, 1, 2].map(i => [...ctx.getImageData(
@@ -14799,7 +14799,7 @@ async function paintStacked(browser, engine) {
   for (let round = 0; round < 3; round++) {
     await withPaintFixture(browser, engine, name, async (canvas, tab) => {
       const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
-      const layers = async count => [await tab.locator(".layers button").allInnerTexts(),
+      const layers = async count => [await tab.locator(".layers button[data-layer]").allInnerTexts(),
         ...await canvas.evaluate((c, count) => {
           const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
           return Array.from({ length: count }, (_, i) => String(ctx.getImageData(
@@ -14853,7 +14853,7 @@ async function paintAround(browser, engine) {
   for (let round = 0; round < 2; round++) {
     await withPaintFixture(browser, engine, name, async (canvas, tab) => {
       const gpu = await tab.evaluate(async () => !!(await navigator.gpu?.requestAdapter()));
-      const names = (await tab.locator(".layers button").allInnerTexts()).map(text => text.trim());
+      const names = (await tab.locator(".layers button[data-layer]").allInnerTexts()).map(text => text.trim());
       const [inside, below] = await canvas.evaluate(c => {
         const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
         const read = (y, height) => [0, 1, 2, 3].map(i => [0, 50].map(top => String(ctx.getImageData(
@@ -17158,7 +17158,7 @@ async function labelLinkField(browser, engine) {
     await tab.waitForFunction(el => el.value === "https://blur.invalid", await field.elementHandle());
     await check(6, "https://blur.invalid");
     await field.fill("layer.invalid");
-    const keycap = tab.locator(".layers button").filter({ hasText: "Keycap" });
+    const keycap = tab.locator(".layers button[data-layer]").filter({ hasText: "Keycap" });
     await keycap.click({ delay: 200 });
     await tab.locator('[data-revision="7"][aria-busy="false"]').waitFor();
     assert.equal(await keycap.getAttribute("aria-pressed"), "true");
@@ -23802,7 +23802,7 @@ async function paintSystemFonts(browser, engine) {
     // The selected family uses the authorized list before the first weight edit.
     tab = await start("granted", [], ["mono"]);
     await openFile(tab, capture + "/overlap-font-menu.fig");
-    await tab.locator(".layers button").getByText("Quick Mono", { exact: true }).click();
+    await tab.locator(".layers button[data-layer]").getByText("Quick Mono", { exact: true }).click();
     const menu = tab.getByRole("combobox", { name: "Font weight", exact: true });
     await menu.waitFor();
     assert.deepEqual(await menu.locator("option").allTextContents(), ["Regular"]);
@@ -23865,7 +23865,7 @@ async function onlineFaceMenu(browser, engine, retry = false) {
     const tab = await fontWindow(profile, asked, () => answer);
     await tab.getByTestId("welcome-skip").click();
     await openFile(tab, capture + "/overlap-font-menu.fig");
-    await tab.locator(".layers button").getByText("Quick Mono", { exact: true }).click();
+    await tab.locator(".layers button[data-layer]").getByText("Quick Mono", { exact: true }).click();
     const menu = tab.getByRole("combobox", { name: "Font weight", exact: true });
     const options = () => menu.locator("option").allTextContents();
     assert.equal(await tab.getByRole("combobox", { name: "Font family", exact: true }).inputValue(), "Roboto Mono");
@@ -25175,7 +25175,7 @@ async function paintPresetRedraw(browser, engine) {
     await set("Aurora");
     const image = await check(1, "Aurora", 80, null, "initial", 120, [0, 0, 255, 255]);
     assert.deepEqual(await pixel(180), beforeResize, engine + " initial Aurora stays inside the frame");
-    await tab.locator(".layers button").filter({ hasText: /^Redraw card$/ }).click();
+    await tab.locator(".layers button[data-layer]").filter({ hasText: /^Redraw card$/ }).click();
     const top = tab.getByRole("spinbutton", { name: "Top padding", exact: true });
     await top.fill("60");
     await top.press("Enter");
@@ -26142,7 +26142,7 @@ async function paintShaderUpdates(browser, engine) {
   await withPaintFixture(browser, engine, "shader", async (canvas, tab) => {
     const red = [255, 0, 0, 255];
     const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
-    await tab.locator(".layers button").first().click();
+    await tab.locator(".layers button[data-layer]").first().click();
     await idle.waitFor();
     await tab.workers()[0].evaluate(bytes => {
       const graph = self.viewportTestGraph();
@@ -26270,7 +26270,7 @@ async function paintTexture(browser, engine) {
       assert.equal(await tab.workers()[0].evaluate(() => self.viewportTestGraph().documentColorSpace), profile);
       for (const clipped of [false, true]) {
         if (clipped) {
-          await tab.locator(".layers button").first().click();
+          await tab.locator(".layers button[data-layer]").first().click();
           await idle.waitFor();
           await tab.workers()[0].evaluate(() => {
             const graph = self.viewportTestGraph();
@@ -26358,7 +26358,7 @@ async function paintNoise(browser, engine) {
       assert.equal(await tab.workers()[0].evaluate(() => self.viewportTestGraph().documentColorSpace), profile);
       for (const density of [0.5, 1, 0]) {
         if (density !== 0.5) {
-          await tab.locator(".layers button").first().click();
+          await tab.locator(".layers button[data-layer]").first().click();
           await idle.waitFor();
           await tab.workers()[0].evaluate(density => {
             const graph = self.viewportTestGraph();
@@ -26398,7 +26398,7 @@ async function paintPattern(browser, engine) {
     const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
     for (const step of ["open", "blue", "restore"]) {
       if (step !== "open") {
-        await tab.locator(".layers button").first().click();
+        await tab.locator(".layers button[data-layer]").first().click();
         await idle.waitFor();
         await tab.workers()[0].evaluate(blue => {
           const graph = self.viewportTestGraph();
@@ -26429,7 +26429,7 @@ async function paintMesh(browser, engine) {
     const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
     for (const [index, pluginData] of [null, ...edits].entries()) {
       if (pluginData) {
-        await tab.locator(".layers button").first().click();
+        await tab.locator(".layers button[data-layer]").first().click();
         await idle.waitFor();
         await tab.workers()[0].evaluate(pluginData => {
           const graph = self.viewportTestGraph();
@@ -26466,7 +26466,7 @@ async function paintStack(browser, engine) {
       [{ layoutMode: "NONE" }, false], [{ layoutMode: "HORIZONTAL" }, true],
       [{ itemReverseZIndex: false }, false],
     ]) {
-      await tab.locator(".layers button").first().click();
+      await tab.locator(".layers button[data-layer]").first().click();
       await idle.waitFor();
       await tab.workers()[0].evaluate(patch => {
         const graph = self.viewportTestGraph();
@@ -26491,7 +26491,7 @@ async function paintGradients(browser, engine) {
     const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
     for (const [index, { patch, raster, pixels }] of steps.entries()) {
       if (index) {
-        await tab.locator(".layers button").first().click();
+        await tab.locator(".layers button[data-layer]").first().click();
         await idle.waitFor();
         await tab.workers()[0].evaluate(patch => {
           const graph = self.viewportTestGraph();
@@ -26524,7 +26524,7 @@ async function paintMask(browser, engine) {
   await withPaintFixture(browser, engine, "mask", async (canvas, tab) => {
     const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
     for (const { changes, pixels } of stages) {
-      await tab.locator(".layers button").first().click();
+      await tab.locator(".layers button[data-layer]").first().click();
       await idle.waitFor();
       await tab.workers()[0].evaluate(changes => {
         const graph = self.viewportTestGraph();
@@ -26549,7 +26549,7 @@ async function paintBlend(browser, engine) {
   await withPaintFixture(browser, engine, "blend", async (canvas, tab) => {
     const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
     for (const mode of ["NORMAL", "MULTIPLY", "SCREEN", "NORMAL"]) {
-      await tab.locator(".layers button").first().click();
+      await tab.locator(".layers button[data-layer]").first().click();
       await idle.waitFor();
       await tab.workers()[0].evaluate(blendMode => {
         const graph = self.viewportTestGraph();
@@ -26614,7 +26614,7 @@ async function paintDashes(browser, engine) {
       [0, "strokeCap", 1, "SQUARE"], [0, "strokeCap", 0, "ROUND"],
       [3, "strokeJoin", 4, "BEVEL"], [3, "strokeJoin", 3, "ROUND"],
     ]) {
-      await tab.locator(".layers button").first().click();
+      await tab.locator(".layers button[data-layer]").first().click();
       await idle.waitFor();
       await tab.workers()[0].evaluate(({ index, field, value }) => {
         const graph = self.viewportTestGraph();
@@ -26682,13 +26682,13 @@ async function paintHistory(browser, engine) {
     await tab.locator('[data-saved="7"][aria-busy="false"]').waitFor();
     assert.equal(await tab.evaluate(() => window.liveBitmaps()), 0);
     await tab.evaluate(() => window.restoreDecoder());
-    await tab.locator(".layers button").first().click();
+    await tab.locator(".layers button[data-layer]").first().click();
     await tab.locator('[data-revision="7"]:not([data-selection=""])[aria-busy="false"]').waitFor();
     assert.equal(await tab.evaluate(() => window.liveBitmaps()), 1);
     await tab.getByTestId("home").click();
     await tab.getByTestId("recent-1").click();
     await tab.locator('[data-revision="0"][aria-busy="false"]').waitFor();
-    assert.equal(await tab.locator(".layers button").count(), 1);
+    assert.equal(await tab.locator(".layers button[data-layer]").count(), 1);
     assert.deepEqual(await canvas.evaluate(c => {
       const ctx = c.getContext("2d"), point = ctx.getTransform().transformPoint({ x: 56, y: 48 });
       return [...ctx.getImageData(point.x, point.y, 1, 1).data];
@@ -26871,7 +26871,7 @@ async function paintAurora(browser, engine) {
       return;
     }
     const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
-    await tab.locator(".layers button").first().click();
+    await tab.locator(".layers button[data-layer]").first().click();
     await idle.waitFor();
     await tab.workers()[0].evaluate(bytes => {
       const graph = self.viewportTestGraph();
@@ -27853,8 +27853,8 @@ async function drawVectors(browser, engine) {
 
     await tab.locator("#open-fig-file").setInputFiles(capture + "/vector-inspector.fig");
     await ready(0);
-    const branch = tab.locator(".layers button").filter({ hasText: /^Branched path$/ });
-    const line = tab.locator(".layers button").filter({ hasText: /^Simple line$/ });
+    const branch = tab.locator(".layers button[data-layer]").filter({ hasText: /^Branched path$/ });
+    const line = tab.locator(".layers button[data-layer]").filter({ hasText: /^Simple line$/ });
     const sharedCap = tab.getByLabel("Endpoint cap", { exact: true });
     const mixed = sharedCap.locator('option[value="MIXED"]');
     const endpoint = async value => {
@@ -28498,7 +28498,7 @@ async function paletteShortcut(chord, opener) {
 
 async function paletteAfterClicks() {
   await paletteShortcut("Meta+k");
-  await page.locator(".layers button").first().click();
+  await page.locator(".layers button[data-layer]").first().click();
   await idle(1);
   await paletteShortcut("Control+k");
   await page.locator("aside").last().locator("header").click();
@@ -28580,7 +28580,7 @@ async function paletteHistory() {
   await search.press("Enter");
   assert.equal((await idle(3)).dirty, "true");
   assert(await canvas().evaluate(el => el.matches(":focus")));
-  await page.locator(".layers button").first().click();
+  await page.locator(".layers button[data-layer]").first().click();
   await idle(3);
   const x = page.getByRole("spinbutton").first();
   await x.fill("77");
@@ -29061,7 +29061,7 @@ async function splitViews(revision) {
   const left = page.getByLabel("Left view", { exact: true });
   const right = page.getByLabel("Right view", { exact: true });
   const x = page.getByRole("spinbutton").first();
-  const layers = page.locator(".layers button");
+  const layers = page.locator(".layers button[data-layer]");
   await layers.first().click();
   const original = await idle(revision);
   assert(await x.isDisabled());
@@ -29375,7 +29375,7 @@ async function distantFit(revision) {
   const zoom = page.getByRole("combobox", { name: "Zoom right view" });
   await zoom.selectOption("1");
   await idle(revision);
-  await page.locator(".layers button").last().click();
+  await page.locator(".layers button[data-layer]").last().click();
   await idle(revision);
   const x = page.getByRole("spinbutton").first();
   await x.fill("1000");
@@ -30183,7 +30183,7 @@ async function altDuplicate(browser, engine) {
     await tab.mouse.up();
     await idle(2).waitFor();
     const [id] = await checkRows(before);
-    await tab.locator(`[data-layer="${id}"]`).click();
+    await tab.locator(`button[data-layer="${id}"]`).click();
     await idle(2).and(tab.locator(`[data-selection="${id}"]`)).waitFor();
     const ink = await pixel(205, 190), background = await pixel(360, 190);
     assert.notDeepEqual(ink, background);
@@ -30196,7 +30196,7 @@ async function altDuplicate(browser, engine) {
     await action("undo");
     await idle(4).waitFor();
     await checkRows(before);
-    await tab.locator(`[data-layer="${id}"]`).click();
+    await tab.locator(`button[data-layer="${id}"]`).click();
     await idle(4).and(tab.locator(`[data-selection="${id}"]`)).waitFor();
 
     await tab.keyboard.down("Alt");
@@ -30379,11 +30379,150 @@ async function repeatedNudge(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-repeated-nudge.fig";
     await (await download).saveAs(copy);
-    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await tab.locator('#open-fig-file').setInputFiles(copy);
     await check(0, 161, 169);
     if (engine === "chromium" && process.env.PENCIL_REPEATED_NUDGE_PNG)
       await writeFile(process.env.PENCIL_REPEATED_NUDGE_PNG, await readFile(png));
     console.log("Passed repeated nudge, busy queue, locked-layer control, two undo runs and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
+async function sectionCollapse(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.addInitScript(() => {
+      window.sectionApplies = 0;
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.sectionRows = data.result.rows;
+          });
+        }
+        postMessage(message, ...args) {
+          if (message.op === "apply") window.sectionApplies++;
+          return super.postMessage(message, ...args);
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    const action = id => tab.getByTestId(id).click();
+    await action("welcome-skip");
+    const open = tab.waitForEvent("filechooser");
+    await action("home-open");
+    await (await open).setFiles(capture + "/section.fig");
+    const canvas = tab.getByLabel("Drawing");
+    const board = tab.locator("[data-revision][aria-busy]");
+    const idle = revision => board.and(tab.locator(`[data-revision="${revision}"][aria-busy="false"]`));
+    const layerButtons = tab.locator(".layers button[data-layer]");
+    const layer = name => layerButtons.filter({ hasText: new RegExp("^" + name + "$") });
+    const disclosure = name => tab.locator(".layers").getByRole("button", { name, exact: true })
+      .and(tab.locator("button[aria-expanded]"));
+    const scene = () => tab.evaluate(() => {
+      const read = row => [row.id, row.name, row.x, row.y, row.width, row.height,
+        (row.parts ?? row.contents ?? []).map(read)];
+      return window.sectionRows.map(read);
+    });
+    const layers = () => layerButtons.evaluateAll(buttons => buttons.map(b =>
+      [b.textContent, b.dataset.parent, Number(b.dataset.index), Number(b.dataset.depth)]));
+    const historyAndSelection = () => board.evaluate(host => {
+      const { revision, undo, redo, selection, dirty } = host.dataset;
+      return [revision, undo, redo, selection, dirty, window.sectionApplies];
+    });
+    const canvasPoint = () => canvas.evaluate(c => {
+      const x = 145, y = 145, ctx = c.getContext("2d"), m = ctx.getTransform(), r = c.getBoundingClientRect();
+      const p = m.transformPoint({ x, y });
+      return {
+        pixel: [...ctx.getImageData(p.x, p.y, 1, 1).data],
+        x: r.left + p.x * r.width / c.width, y: r.top + p.y * r.height / c.height,
+      };
+    });
+    await idle(0).waitFor();
+    const toggle = disclosure("Populated Section");
+    assert.equal(await toggle.count(), 1, engine + " populated Section has a disclosure button");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(await disclosure("Empty Section").count(), 0, engine + " empty Section has no disclosure");
+    assert.equal(await disclosure("Blue Frame").count(), 0, engine + " leaf has no disclosure");
+    const initialScene = await scene();
+    const [[sectionId, , , , , , [[blueId]]]] = initialScene;
+    const initialLayers = await layers();
+    assert.deepEqual(initialLayers.map(([name, , index, depth]) => [name, index, depth]), [
+      ["Populated Section", 0, 0], ["Blue Frame", 0, 1], ["Green Frame", 1, 1], ["Inset", 0, 2],
+      ["Empty Section", 1, 0], ["Drop Target", 2, 0], ["Existing Child", 0, 1], ["Drop Candidate", 3, 0],
+    ]);
+    await layer("Populated Section").dblclick();
+    await idle(0).and(tab.locator(`[data-selection="${sectionId}"]`)).waitFor();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true", "Row double-click is not disclosure");
+    assert.deepEqual(await layers(), initialLayers);
+    const before = await historyAndSelection();
+    const { pixel } = await canvasPoint();
+    assert.ok(pixel[2] > 160 && pixel[0] < 64 && pixel[3] === 255, "The blue child is painted");
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(await layers(), [initialLayers[0], ...initialLayers.slice(4)]);
+    assert.deepEqual(await historyAndSelection(), before);
+    assert.deepEqual(await canvasPoint().then(point => point.pixel), pixel);
+    await expect(toggle).toBeFocused();
+    if (engine === "chromium" && process.env.PENCIL_SECTION_COLLAPSE_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_SECTION_COLLAPSE_PNG });
+    await toggle.press("Enter");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    assert.deepEqual(await layers(), initialLayers);
+    assert.deepEqual(await historyAndSelection(), before);
+
+    await toggle.click();
+    const { x, y } = await canvasPoint();
+    await tab.mouse.click(x, y);
+    await idle(0).and(tab.locator(`[data-selection="${blueId}"]`)).waitFor();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    await expect(layer("Blue Frame")).toHaveAttribute("aria-pressed", "true");
+    assert.deepEqual(await layers(), initialLayers);
+    assert.deepEqual(await scene(), initialScene);
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const sourceTab = tab.getByTestId(/^tab-/).first();
+    await action("tabbar-new");
+    await action("home-new-design");
+    await idle(0).and(tab.locator('[data-selection=""]')).waitFor();
+    await sourceTab.click();
+    await idle(0).and(tab.locator(`[data-selection="${blueId}"]`)).waitFor();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false", "Section stays collapsed on tab return");
+    assert.equal(await layer("Blue Frame").count(), 0);
+    await toggle.click();
+    await expect(layer("Blue Frame")).toHaveAttribute("aria-pressed", "true");
+
+    await action("save");
+    await idle(0).and(tab.locator('[data-saved="0"]')).waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-section-collapse.fig";
+    await (await download).saveAs(copy);
+    await tab.locator("#open-fig-file").setInputFiles(copy);
+    await idle(0).and(tab.locator('[data-selection=""]')).waitFor();
+    assert.deepEqual(await scene(), initialScene, engine + " reopened Section bounds and order");
+    assert.deepEqual(await layers(), initialLayers);
+
+    const dropToggle = disclosure("Drop Target");
+    await dropToggle.click();
+    assert.equal(await dropToggle.getAttribute("aria-expanded"), "false");
+    await layer("Drop Candidate").dragTo(layer("Drop Target"));
+    await idle(1).waitFor();
+    assert.equal(await dropToggle.getAttribute("aria-expanded"), "true");
+    const targetId = await layer("Drop Target").getAttribute("data-layer");
+    assert.deepEqual((await layers()).slice(-2), [
+      ["Drop Candidate", targetId, 0, 1], ["Existing Child", targetId, 1, 1],
+    ]);
+    console.log("Passed section disclosure, empty-section control, unchanged canvas and history, selection reveal, FIG reopen and drop expansion",
       engine, browser.version());
   } finally {
     await profile.close();
@@ -30435,6 +30574,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (copyStaleOnly) await paintCopyStale(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
+        else if (authoringOnly && process.env.PENCIL_SECTION_COLLAPSE === "1") await sectionCollapse(client, engine);
         else if (authoringOnly) {
           const nudgeOnly = process.env.PENCIL_REPEATED_NUDGE === "1";
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
@@ -30450,6 +30590,8 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
           if (!nudgeOnly && process.env.PENCIL_SHIFT_RESIZE !== "1") await altDuplicate(client, engine);
           if (nudgeOnly || (process.env.PENCIL_SHIFT_RESIZE !== "1" && process.env.PENCIL_ALT_DUPLICATE !== "1"))
             await repeatedNudge(client, engine);
+          if (!nudgeOnly && process.env.PENCIL_SHIFT_RESIZE !== "1" && process.env.PENCIL_ALT_DUPLICATE !== "1")
+            await sectionCollapse(client, engine);
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
@@ -30883,7 +31025,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
   });
   assert.deepEqual(fills, [[0, 0, 400, 300], [100, 20, 400, 40], [200, 100, 100, 100]]);
   log.push({ stage: "overflow-and-stroke", fills });
-  await page.locator(".layers button").last().click();
+  await page.locator(".layers button[data-layer]").last().click();
   await idle(0);
   const x = fields.first();
   await x.waitFor();

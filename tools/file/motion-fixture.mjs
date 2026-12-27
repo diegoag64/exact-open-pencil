@@ -11,10 +11,12 @@ if (process.argv.includes("compare")) {
     const { graph } = await figFormat.readDocument({ name: name + ".fig", data: await fig(name).arrayBuffer() });
     const [page] = graph.getPages();
     return graph.flattenTree(page.id).map(({ node: { id, parentId, name, x, y, width, height,
-      opacity, text, textAutoResize, keyframeTracks, timeline } }) =>
-      ({ id, parentId, name, x, y, width, height, opacity, text, textAutoResize, keyframeTracks, timeline }));
+      opacity, text, textAutoResize, keyframeTracks, motionPresets, timeline } }) =>
+      ({ id, parentId, name, x, y, width, height, opacity, text, textAutoResize, keyframeTracks, motionPresets, timeline }));
   }
   assert.deepEqual(await savedLayers("after"), await savedLayers("before"));
+  assert.deepEqual(await savedLayers("presentation-after"), await savedLayers("presentation-before"));
+  assert.deepEqual(await savedLayers("variants-after"), await savedLayers("variants-before"));
   console.log("PASS saved FIG layer geometry, text, opacity and motion are unchanged");
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
@@ -48,4 +50,16 @@ if (process.argv.includes("compare")) {
     name: "Loop stage", timeline: { ...frame.timeline, autoplay: true, loop: true },
   });
   await Bun.write(fig("motion-loop"), (await figFormat.writeDocument(graph)).data);
+  graph.updateNode(frame.id, {
+    name: "Motion stage", timeline: { ...frame.timeline, autoplay: false, loop: false },
+  });
+  graph.createNode("FRAME", page.id, {
+    name: "Distant slide", x: 6000, width: 160, height: 80, fills: [solid(0, 1, 0)],
+  });
+  await Bun.write(fig("presentation"), (await figFormat.writeDocument(graph)).data);
+  const { addMotionVariants } = await import(process.env.MOTION_VARIANTS_FIXTURE);
+  const variants = new SceneGraph();
+  const { frame: variantsFrame } = addMotionVariants(variants);
+  variants.updateNode(variantsFrame.id, { timeline: { ...variantsFrame.timeline, autoplay: false } });
+  await Bun.write(fig("variants"), (await figFormat.writeDocument(variants)).data);
 }

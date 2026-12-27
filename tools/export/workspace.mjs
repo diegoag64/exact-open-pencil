@@ -7,6 +7,7 @@ import { unzipSync } from "fflate";
 import { chromium, expect } from "@playwright/test";
 import { readPDF } from "./pdf.mjs";
 import { readPPTX, withoutPPTXMedia } from "./pptx.mjs";
+import { readDotLottie, readLottie, withoutDotLottieImage } from "./lottie.mjs";
 
 const [work, mode, visual] = process.argv.slice(2);
 const deck = JSON.parse(await readFile(join(work, "deck.json"), "utf8"));
@@ -31,7 +32,7 @@ const server = createServer(async ({ url }, res) => {
   if (url === "/") return res.setHeader("content-type", "text/html").end(html);
   const asset = url.startsWith("/deck/") && deckSite[url.slice("/deck/".length)];
   if (asset) return res.setHeader("content-type", mime[extname(url)] ?? "application/octet-stream").end(asset);
-  const path = ["/workspace.fig", "/presentation.fig"].includes(url) ? join(work, url)
+  const path = ["/workspace.fig", "/presentation.fig", "/motion.fig"].includes(url) ? join(work, url)
     : /^\/web\/[\w.-]+$/.test(url) ? join(work, url)
       : /^\/engine\/[\w.-]+$/.test(url) ? join(work, "assets", url.slice("/engine/".length)) : null;
   try {
@@ -251,6 +252,55 @@ try {
   await checkPPTX(deckEntries["Presentation.pptx"]);
   assert.deepEqual(await documentState(), beforeDeckZIP, "mixed PPTX export must not edit the document");
   console.log("PASS workspace direct PPTX and mixed PPTX/PNG/JPEG/WebP/SVG/PDF ZIP, editable slide order and referenced fallback images");
+
+  await page.evaluate(async () => {
+    const data = await (await fetch("/motion.fig")).arrayBuffer();
+    await workspace.open(new File([data], "Motion.fig"));
+  });
+  await add.click();
+  await expect(format.locator('option[value="lottie"], option[value="dotlottie"]')).toHaveCount(0);
+  await page.locator(".layers button").filter({ hasText: "Motion card" }).click();
+  await expect(format).toHaveCount(0);
+  await add.click();
+  const picture = await readFile(join(work, "motion.png"));
+  await format.selectOption("lottie");
+  await expect(format).toHaveValue("lottie");
+  await expect(scale).toHaveCount(0);
+  await expect(download).toBeEnabled();
+  const beforeLottie = await documentState();
+  const [lottieName, lottie] = await save();
+  assert.equal(lottieName, "Motion card.json");
+  assert.deepEqual(readLottie(lottie).picture, picture);
+  assert.deepEqual(await documentState(), beforeLottie);
+  await expect(page.locator(".inspector output")).toContainText("Motion card.json — Unsupported effects: Moving square");
+  await format.selectOption("dotlottie");
+  await expect(format).toHaveValue("dotlottie");
+  await expect(scale).toHaveCount(0);
+  const beforeDot = await documentState();
+  const [dotName, dot] = await save();
+  assert.equal(dotName, "Motion card.lottie");
+  assert.deepEqual(readDotLottie(mode === "--lottie-negative-control" ? withoutDotLottieImage(dot) : dot).picture, picture);
+  assert.deepEqual(await documentState(), beforeDot);
+  await expect(page.locator(".inspector output")).toContainText("Motion card.lottie — Unsupported effects: Moving square");
+  for (const [index, type] of ["lottie", "svg"].entries()) {
+    await add.click();
+    await format.nth(index + 1).selectOption(type);
+    await expect(format.nth(index + 1)).toHaveValue(type);
+  }
+  const beforeMotionZIP = await documentState();
+  const [motionZIPName, motionZIP] = await save();
+  assert.equal(motionZIPName, "Motion card.zip");
+  const motionEntries = unzipSync(motionZIP);
+  assert.deepEqual(Object.keys(motionEntries), [dotName, lottieName, "Motion card.svg"]);
+  assert.deepEqual(unzipSync(motionEntries[dotName]), unzipSync(dot));
+  assert.deepEqual(Buffer.from(motionEntries[lottieName]), lottie);
+  assert.match(Buffer.from(motionEntries["Motion card.svg"]).toString(), /<svg\b/);
+  assert.deepEqual(await documentState(), beforeMotionZIP);
+  if (mode === "--lottie-workspace-out") {
+    await page.screenshot({ path: visual });
+    console.log("PASS captured the verified Lottie and dotLottie workspace rows in headless Chromium");
+  }
+  console.log("PASS workspace direct Lottie and dotLottie downloads, keyframes and picture, mixed ZIP, and unchanged history");
 
   for (const entry of ["Single.html", "Deck.html"]) {
     const show = await browser.newPage({ viewport: { width: 320, height: 180 }, reducedMotion: "reduce" });

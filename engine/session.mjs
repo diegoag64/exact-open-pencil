@@ -26,8 +26,10 @@ import { componentPropertyDefinitions } from "@open-pencil/scene-graph/component
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
 import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
+import { motionTimeline } from "@open-pencil/scene-graph/motion";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { slotScope } from "@open-pencil/scene-graph/slots";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
@@ -42,6 +44,7 @@ import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@op
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController } from "./vector.mjs";
 import { sampleMotion } from "./motion.mjs";
+import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
 
@@ -206,6 +209,13 @@ export function nestedSizingParent(graph, node, page) {
   const parent = graph.getNode(node.parentId);
   return parent && parent.parentId === page && frameTypes.has(parent.type) && autoModes.includes(parent.layoutMode) &&
     parent.visible && !parent.locked && !parent.internalOnly && !parent.isMask ? parent : null;
+}
+
+export function childOrderParent(graph, node, page) {
+  const parent = nestedSizingParent(graph, node, page);
+  return parent && flexModes.includes(parent.layoutMode) && parent.childIds.includes(node.id) &&
+    getNodeEditCapability(graph, parent.id).editable &&
+    slotScope(graph, parent.id).kind !== "locked" ? parent : null;
 }
 
 export function decorationColor(fills) {
@@ -879,7 +889,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
         return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" ||
           intent.shape === "FRAME" || intent.shape === "SECTION" || intent.shape === "POLYGON" ||
-          intent.shape === "STAR") &&
+          intent.shape === "STAR" || intent.shape === "TEXT") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
           ((intent.shape === undefined || intent.shape === "RECTANGLE") ||
             (width <= 4096 && height <= 4096)) &&
@@ -1052,6 +1062,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "layout": {
         const node = graph.getNode(id);
         const { field } = intent;
+        if (field === "childOrder") {
+          const parent = childOrderParent(graph, node, page);
+          return parent && intent.parentId === undefined &&
+            Number.isInteger(value) && value >= 0 && value < parent.childIds.length ? null : "invalid";
+        }
         if (sizingAxes.has(field) && nestedSizingParent(graph, node, page))
           return value === "FIXED" || value === "FILL" || (value === "HUG" && autoModes.includes(node.layoutMode))
             ? null : "invalid";
@@ -1392,17 +1407,21 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (kind === "layout") {
       const node = graph.getNode(id);
       const { field, value } = intent;
-      const axis = sizingAxes.get(field);
-      const sides = paddingPairs.get(field);
-      layoutChange = field === "alignment" ? { primaryAxisAlign: value.primary, counterAxisAlign: value.counter }
-        : field === "layoutWrap" ? {
-            layoutWrap: value,
-            ...(value === "WRAP" && node.primaryAxisAlign === "SPACE_BETWEEN" ? { primaryAxisAlign: "MIN" } : {}),
-          }
-        : axis ? axisSizingUpdates(graph, node, axis, value)
-        : gridTrackFields.has(field) ? { [field]: gridTrackChange(node[field], value) }
-        : sides ? Object.fromEntries(sides.map(side => [side, value])) : { [field]: value };
-      if (Object.entries(layoutChange).every(([prop, next]) => node[prop] === next)) return metadata(view);
+      if (field === "childOrder") {
+        if (graph.getNode(node.parentId).childIds.indexOf(id) === value) return metadata(view);
+      } else {
+        const axis = sizingAxes.get(field);
+        const sides = paddingPairs.get(field);
+        layoutChange = field === "alignment" ? { primaryAxisAlign: value.primary, counterAxisAlign: value.counter }
+          : field === "layoutWrap" ? {
+              layoutWrap: value,
+              ...(value === "WRAP" && node.primaryAxisAlign === "SPACE_BETWEEN" ? { primaryAxisAlign: "MIN" } : {}),
+            }
+          : axis ? axisSizingUpdates(graph, node, axis, value)
+          : gridTrackFields.has(field) ? { [field]: gridTrackChange(node[field], value) }
+          : sides ? Object.fromEntries(sides.map(side => [side, value])) : { [field]: value };
+        if (Object.entries(layoutChange).every(([prop, next]) => node[prop] === next)) return metadata(view);
+      }
       // Core would estimate the size of any auto-resizing text it lays out again.
       const root = nestedSizingParent(graph, node, page)?.id ?? id;
       if (!getTextMeasurer() && resizesText(root)) return refuse("unmeasured-text");
@@ -1480,6 +1499,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       case "layout": {
         const { field, value } = intent;
+        if (field === "childOrder") {
+          editor.reorderChildWithUndo(id, graph.getNode(id).parentId, value);
+          break;
+        }
         if (field === "layoutMode") {
           editor.setLayoutMode(id, value);
           break;
@@ -1872,6 +1895,23 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (specWork) return refuse("spec-busy");
         const result = sampleMotion(graph, view.page, frameId, time, resizesText);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
+      },
+      presentationSlides() {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        return { ...header(), slides: presentationSlides(graph, view.page, { timeline: motionTimeline }) };
+      },
+      samplePresentation(slideIndex, time) {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        if (!Number.isFinite(slideIndex)) return refuse("invalid");
+        const slides = presentationSlides(graph, view.page, { timeline: motionTimeline });
+        if (!slides.length) return refuse("no-slides");
+        const index = Math.min(Math.max(0, Math.trunc(slideIndex)), slides.length - 1);
+        const result = sampleMotion(graph, view.page, slides[index].id, time, resizesText);
+        return result.reason ? refuse(result.reason) : {
+          ...header(), slideIndex: index, slideNumber: index + 1, slideCount: slides.length, ...result,
+        };
       },
       exportDesignTokens() {
         return !active() ? refuse("detached") : specWork ? refuse("spec-busy") : exportDesignTokens(graph);

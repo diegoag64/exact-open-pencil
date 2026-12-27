@@ -775,6 +775,104 @@ for (const mode of ["VERTICAL", "GRID"]) {
   console.log("Wrapped alignment accepted without auto gap; fixing relative width cleared and restored the relative value");
 }
 
+function reorderFixture(mode, wrap, properties = {}, text = false) {
+  return (frame, add, page) => {
+    const root = frame("Reorder", page, { layoutMode: mode, layoutWrap: wrap, width: 95, itemSpacing: 8 });
+    add("First", root, { width: 45, height: 20, ...properties });
+    add("Absolute", root, { layoutPositioning: "ABSOLUTE", x: 80, y: 3, width: 10, height: 10 });
+    add("Second", root, { width: 50, height: 30 });
+    add("Hidden", root, { visible: false, width: 10, height: 10 });
+    const third = frame("Third", root, { width: 30, height: 15 });
+    add("Deeper", third, { width: 8, height: 8 });
+    if (text) add("Text", root, { text: "Measure me", textAutoResize: "WIDTH_AND_HEIGHT" }, "TEXT");
+    return root;
+  };
+}
+
+for (const [mode, wrap] of [["VERTICAL", "NO_WRAP"], ["HORIZONTAL", "NO_WRAP"], ["HORIZONTAL", "WRAP"]]) {
+  const { target, reference, core, view, send, edit, settled, session } = transaction(reorderFixture(mode, wrap));
+  const order = ({ graph, root }) => graph.getChildren(root.id).map(node => node.name);
+  const compare = stage => {
+    settled(stage);
+    assert.deepEqual(order(target), order(reference), stage + ": child order");
+  };
+  const before = state(target);
+  const initial = order(target);
+  const noop = edit("childOrder", 0, "First");
+  assert.equal(noop.reason, undefined, "Existing child index");
+  assert.equal(noop.revision, 0);
+  assert.equal(view.snapshot().undo, null);
+  assert.equal(send({ kind: "layout", id: target.nodes.First.id, field: "childOrder", value: 2,
+    parentId: target.page.id }).reason, "invalid", "Cross-parent reorder");
+  for (const index of [4, 2]) {
+    const revision = view.snapshot().revision;
+    const result = edit("childOrder", index, "First");
+    assert.equal(result.reason, undefined, mode + " " + wrap + ": reorder");
+    assert.equal(result.revision, revision + 1);
+    core.reorderChildWithUndo(reference.nodes.First.id, reference.root.id, index);
+    compare("Reorder " + index);
+  }
+  for (const kind of ["undo", "redo"]) {
+    for (let i = 0; i < 2; i++) {
+      send({ kind });
+      core.undo[kind]();
+      compare(kind + " " + i);
+    }
+    if (kind === "undo") {
+      assert.deepEqual(order(target), initial);
+      assert.deepEqual(state(target), before);
+      assert.equal(view.snapshot().undo, null);
+    }
+  }
+  core.dispose();
+  session.close();
+}
+
+for (const [mode, properties, text, name, index, reason] of [
+  ["GRID", {}, false, "First", 2, "invalid"],
+  ["NONE", {}, false, "First", 2, "invalid"],
+  ["VERTICAL", {}, false, "Absolute", 2, "invalid"],
+  ["VERTICAL", {}, false, "Deeper", 0, "invalid"],
+  ["VERTICAL", { locked: true }, false, "First", 2, "invalid"],
+  ["VERTICAL", { visible: false }, false, "First", 2, "invalid"],
+  ["VERTICAL", {}, false, "First", 5, "invalid"],
+  ["VERTICAL", {}, false, "First", -1, "invalid"],
+  ["VERTICAL", {}, false, "First", 0.5, "invalid"],
+  ["VERTICAL", {}, true, "First", 2, "unmeasured-text"],
+]) {
+  const { target, core, view, edit, settled, session } = transaction(reorderFixture(mode, "NO_WRAP", properties, text));
+  const order = [...target.root.childIds];
+  assert.equal(edit("childOrder", index, name).reason, reason, name + " at " + index);
+  assert.equal(view.snapshot().revision, 0);
+  assert.equal(view.snapshot().undo, null);
+  assert.deepEqual(target.root.childIds, order);
+  settled("Refused reorder");
+  core.dispose();
+  session.close();
+}
+
+{
+  const { graph, page, root } = fixture(reorderFixture("VERTICAL", "NO_WRAP"));
+  const component = graph.createNode("COMPONENT", page.id, { layoutMode: "VERTICAL" });
+  graph.createNode("RECTANGLE", component.id, { width: 20, height: 10 });
+  graph.createNode("RECTANGLE", component.id, { width: 20, height: 10 });
+  const instance = graph.createInstance(component.id, page.id);
+  const session = bindDocument("structural-reorder", graph);
+  const view = session.attach("main");
+  const reorder = id => view.apply(view.request({ kind: "layout", id, field: "childOrder", value: 1 }));
+  assert.equal(reorder(instance.childIds[0]).reason, "invalid", "Inherited instance content");
+  for (const [field, value] of [["locked", true], ["visible", false], ["internalOnly", true], ["isMask", true]]) {
+    const previous = root[field];
+    graph.updateNode(root.id, { [field]: value });
+    assert.equal(reorder(root.childIds[0]).reason, "invalid", "Ineligible parent: " + field);
+    graph.updateNode(root.id, { [field]: previous });
+  }
+  assert.equal(view.snapshot().revision, 0);
+  assert.equal(view.snapshot().undo, null);
+  session.close();
+}
+console.log("Flex child reorder: vertical, horizontal and wrapped order and boxes matched Core through undo and redo; no-op and refusals kept history unchanged");
+
 function visual(panels, heading = "OpenPencil layout parity", step = 1) {
   const palette = ["#a5d6ff", "#89e6cb", "#c9bcff", "#ffda9d", "#fbb8cf"];
   const elements = panels.map(([title, { root, nodes }, boxes], index) => {

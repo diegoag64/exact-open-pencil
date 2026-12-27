@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve } from "node:path";
+import { clocks, motionPixelChecks, motionPixelColor, stageSize } from "../session/motion-variants-fixture.mjs";
 
 const [source, dist, capture, negative] = process.argv.slice(2);
 const { chromium, expect } = await import(source + "/node_modules/@playwright/test/index.mjs");
@@ -180,6 +181,80 @@ try {
   await page.clock.fastForward(1000);
   await expect(clock).not.toHaveAttribute("data-time", /.+/);
   console.log("PASS autoplay loops to the wrapped pixels and stops on selection change");
+  await page.clock.resume();
+  await open("presentation");
+  const present = page.getByRole("button", { name: "Present", exact: true });
+  await expect(present).toBeVisible();
+  const presentationBefore = await state();
+  await save("presentation-before");
+  const editCanvas = await canvas.evaluate(c => c.toDataURL());
+  const bar = page.locator("#presentation-bar");
+  await present.click();
+  await expect(bar).toHaveAttribute("data-slide", "1");
+  await expect(bar).toHaveAttribute("data-time", "0");
+  await expect(bar.getByRole("status")).toHaveText("Slide 1 / 2");
+  async function slidePixel(width, height, x, y) {
+    return canvas.evaluate((c, { width, height, x, y }) => {
+      const scale = Math.min(c.width / width, c.height / height);
+      const sx = Math.round((c.width - width * scale) / 2 + x * scale);
+      const sy = Math.round((c.height - height * scale) / 2 + y * scale);
+      return [...c.getContext("2d").getImageData(sx, sy, 1, 1).data];
+    }, { width, height, x, y });
+  }
+  assert.deepEqual(await slidePixel(480, 120, 20, 30), [255, 255, 255, 255]);
+  const playhead = bar.getByRole("slider", { name: "Time (s)" });
+  await playhead.evaluate(input => {
+    input.value = "0.5";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await expect(bar).toHaveAttribute("data-time", "0.5");
+  const midpoint = await slidePixel(480, 120, 20, 30);
+  assert.ok(midpoint.every((value, i) => Math.abs(value - [127, 127, 255, 255][i]) <= 2));
+  await page.screenshot({ path: capture + "/presentation.png" });
+  await page.keyboard.press("ArrowRight");
+  await expect(bar).toHaveAttribute("data-slide", "2");
+  await expect(bar).toHaveAttribute("data-time", "0");
+  await expect(bar.getByRole("status")).toHaveText("Slide 2 / 2");
+  await expect(playhead).toBeDisabled();
+  assert.deepEqual(await slidePixel(160, 80, 80, 40), [0, 255, 0, 255], "the distant static slide fills the presenter");
+  await page.keyboard.press("Escape");
+  await expect(present).toBeFocused();
+  assert.equal(await canvas.evaluate(c => c.toDataURL()), editCanvas, "closing presentation restores the editing canvas");
+  assert.deepEqual(await state(), presentationBefore);
+  await save("presentation-after");
+  console.log("PASS presentation seeks measured pixels, centers a distant static slide and restores the editing canvas");
+
+  await open("variants");
+  const variants = layer("Motion variants");
+  await variants.click();
+  await expect(variants).toHaveAttribute("aria-pressed", "true");
+  const variantsBefore = await state();
+  await save("variants-before");
+  const variantsResting = await canvas.evaluate(c => c.toDataURL());
+  await button.click();
+  for (const time of clocks) {
+    if (time === 1) await range.press("End");
+    else if (time !== 0) await range.evaluate((input, value) => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, String(time));
+    await expect(clock).toHaveAttribute("data-time", String(time));
+    const checks = motionPixelChecks(time);
+    const pixels = await canvas.evaluate((c, { checks, width, height }) => {
+      const ctx = c.getContext("2d");
+      const left = Math.round((c.width - width) / 2), top = Math.round((c.height - height) / 2);
+      return checks.map(([x, y]) => [...ctx.getImageData(left + x, top + y, 1, 1).data]);
+    }, { checks, ...stageSize });
+    for (const [i, [, , expectedColor, label]] of checks.entries())
+      assert.equal(motionPixelColor(pixels[i]), expectedColor, label + " at " + time + " s");
+    assert.deepEqual(await state(), variantsBefore);
+  }
+  await range.press("Escape");
+  await expect(button).toBeVisible();
+  assert.equal(await canvas.evaluate(c => c.toDataURL()), variantsResting);
+  await save("variants-after");
+  console.log("PASS held easing, preset and stroke trim pixels without editing");
+
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
 } catch (error) {
