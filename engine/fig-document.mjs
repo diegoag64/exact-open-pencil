@@ -2145,15 +2145,17 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const redraw = new Map();
   const laysVariables = view.laysVariables(intent.kind);
   const layoutOrHistory = laysVariables || ["layout", "undo", "redo"].includes(intent.kind);
-  const fillEdit = intent.kind === "setShaderPaint";
+  const paintList = intent.kind === "setShaderPaint" ? intent.list : null;
+  const paintEdit = paintList === "fills" || paintList === "strokes";
+  const redrawLists = paintEdit ? [paintList] : ["fills", "strokes"];
   const effectEdit = intent.kind === "setShaderEffect" || intent.kind === "setShaderEffects";
-  const previousFillImages = fillEdit && new Map(shaderPaintTargets(intent).map(id => {
+  const previousPaintImages = paintEdit && new Map(shaderPaintTargets(intent).map(id => {
     const node = graph.getNode(id);
-    const paint = node?.fills[intent.index];
+    const paint = node?.[paintList][intent.index];
     return [id, paint && shaderOfPaint(node, paint)?.image];
   }));
   const previousFrames = effectEdit && new Set(shaderEffectImages(graph.getNode(intent.id)?.effects ?? []));
-  const release = (rasterizer || fillEdit || effectEdit) && graph.emitter.on("node:updated", (id, changes) => {
+  const release = (rasterizer || paintEdit || effectEdit) && graph.emitter.on("node:updated", (id, changes) => {
     const node = graph.getNode(id);
     if (!node) return;
     if (previousFrames && id === intent.id && "effects" in changes) {
@@ -2161,10 +2163,10 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         if (!previousFrames.has(frame) && !graph.images.has(frame)) privateFrames.add(frame);
       }
     }
-    if (previousFillImages && previousFillImages.has(id) && "pluginData" in changes) {
-      const paint = node.fills[intent.index];
+    if (previousPaintImages && previousPaintImages.has(id) && "pluginData" in changes) {
+      const paint = node[paintList][intent.index];
       const image = paint && shaderOfPaint(node, paint)?.image;
-      if (image && image !== previousFillImages.get(id) && !graph.images.has(image)) privateFrames.add(image);
+      if (image && image !== previousPaintImages.get(id) && !graph.images.has(image)) privateFrames.add(image);
     }
     if (!rasterizer) return;
     const textChanged = node.type === "TEXT" && textRasterFields.some(key => key in changes);
@@ -2172,12 +2174,12 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     const changedGeometry = layoutOrHistory &&
       ("width" in changes || "height" in changes || "x" in changes || "y" in changes);
     const changedEffectInput = rasterizer.effectInput &&
-      ("fills" in changes || "effects" in changes || "pluginData" in changes || changedGeometry || textChanged) &&
+      ("fills" in changes || "strokes" in changes || "effects" in changes || "pluginData" in changes || changedGeometry || textChanged) &&
       graph.closest(id, layer => !!shaderEffectChain(layer));
-    const changedFill = (fillEdit || layoutOrHistory) &&
-      ("fills" in changes || "pluginData" in changes || "width" in changes || "height" in changes) &&
-      node.fills.some(paint => paint.visible && shaderOfPaint(node, paint));
-    if (!textEffect && !changedEffectInput && !changedFill) return;
+    const changedPaint = (paintEdit || layoutOrHistory) && redrawLists.some(list =>
+      (list in changes || "pluginData" in changes || "width" in changes || "height" in changes) &&
+      node[list].some(paint => paint.visible && shaderOfPaint(node, paint)));
+    if (!textEffect && !changedEffectInput && !changedPaint) return;
     const page = graph.pageOf(id);
     if (!page) return;
     if (!redraw.has(page)) redraw.set(page, new Set());
