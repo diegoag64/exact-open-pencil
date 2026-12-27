@@ -2057,6 +2057,201 @@ test("replay resolves guides from their creation order", () => {
   doc.close();
 });
 
+// Two collections: a theme with two modes aliasing single-mode primitives.
+function variables() {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const collection = (id, ...modes) => graph.addCollection({
+    id, name: id, variableIds: [], defaultModeId: modes[0],
+    modes: modes.map((modeId) => ({ modeId, name: modeId })),
+  });
+  const variable = (id, type, collectionId, valuesByMode, more) => graph.addVariable({
+    id, name: id, type, collectionId, valuesByMode, description: "", hiddenFromPublishing: false, ...more,
+  });
+  const red = { r: 1, g: 0, b: 0, a: 1 }, blue = { r: 0, g: 0, b: 1, a: 1 };
+  collection("primitives", "base");
+  collection("theme", "light", "dark");
+  variable("red", "COLOR", "primitives", { base: red });
+  variable("blue", "COLOR", "primitives", { base: blue });
+  variable("space", "FLOAT", "primitives", { base: 8 });
+  variable("label", "STRING", "primitives", { base: "Go" });
+  variable("flag", "BOOLEAN", "primitives", { base: true });
+  variable("curve", "EASING", "primitives", { base: { easing: "LINEAR" } });
+  variable("accent", "COLOR", "theme", { light: { aliasId: "red" }, dark: { aliasId: "blue" } });
+  variable("size", "FLOAT", "theme", { light: 40, dark: 60 });
+  const outer = graph.createNode("FRAME", page.id, { name: "outer", width: 200, height: 200 });
+  const inner = graph.createNode("FRAME", outer.id, { name: "inner", width: 100, height: 100 });
+  const leaf = graph.createNode("RECTANGLE", inner.id, { name: "leaf" });
+  return { graph, page: page.id, outer: outer.id, inner: inner.id, leaf: leaf.id, red, blue, variable };
+}
+const setMode = (id, modeId, collectionId = "theme") => ({ kind: "variableMode", id, collectionId, modeId });
+const setValue = (id, modeId, value) => ({ kind: "variableValue", id, modeId, value });
+
+test("nested modes and aliases resolve as pinned Core does through undo and redo", () => {
+  const port = variables(), reference = variables();
+  const source = createEditor({ graph: reference.graph });
+  const doc = bindDocument("variables", port.graph);
+  const view = doc.attach("writer");
+  const nodes = ["page", "outer", "inner", "leaf"];
+  const shown = () => nodes.map((n) => [view.resolveVariable(port[n], "accent").value, view.resolveVariable(port[n], "size").value]);
+  const expected = () => nodes.map((n) => ["accent", "size"].map((id) =>
+    reference.graph.resolveVariableForNode(reference[n], id)));
+  const check = () => {
+    equal(shown(), expected());
+    equal([view.snapshot().undo, view.snapshot().redo], [source.undo.undoLabel, source.undo.redoLabel]);
+  };
+  const mode = (n, modeId) => {
+    send(view, setMode(port[n], modeId));
+    const node = reference.graph.getNode(reference[n]);
+    const { theme, ...others } = node.variableModes;
+    const label = modeId ? "Apply variable mode" : "Remove variable mode";
+    source.updateNodeWithUndo(node.id, { variableModes: modeId ? { ...others, theme: modeId } : others }, label);
+    check();
+  };
+  const value = (id, modeId, next) => {
+    send(view, setValue(id, modeId, next));
+    source.updateVariableValue(id, modeId, next);
+    check();
+  };
+  const { red, blue } = port;
+  check();
+  mode("page", "dark");
+  equal(shown()[3], [blue, 60]);
+  mode("inner", "light");
+  equal(shown(), [[blue, 60], [blue, 60], [red, 40], [red, 40]]);
+  value("accent", "light", { aliasId: "blue" });
+  value("accent", "light", { expression: "COMPOSE_COLOR", color: { aliasId: "red" }, opacity: 50 });
+  equal(shown()[3], [{ ...red, a: 0.5 }, 40]);
+  value("size", "light", { expression: "FORMULA", type: "FLOAT",
+    value: { operator: "multiply", operands: [{ aliasId: "space" }, 3] } });
+  equal(shown()[3], [{ ...red, a: 0.5 }, 24]);
+  value("space", "base", 10);
+  equal(shown()[3], [{ ...red, a: 0.5 }, 30]);
+  mode("inner", null);
+  const edited = shown();
+  for (let i = 0; i < 7; i++) {
+    send(view, undo);
+    source.undo.undo();
+    check();
+  }
+  equal(shown(), nodes.map(() => [red, 40]));
+  const accent = port.graph.variables.get("accent").valuesByMode;
+  equal([accent.light, accent.dark], [{ aliasId: "red" }, { aliasId: "blue" }]);
+  equal(view.snapshot().dirty, false);
+  for (let i = 0; i < 7; i++) {
+    send(view, redo);
+    source.undo.redo();
+    check();
+  }
+  equal(shown(), edited);
+  doc.close();
+});
+
+test("typed variable values are stored and malformed ones refused", () => {
+  const { graph, variable } = variables();
+  const doc = bindDocument("typed", graph);
+  const view = doc.attach("writer");
+  const stored = (id, value) => {
+    send(view, setValue(id, "base", value));
+    equal(graph.variables.get(id).valuesByMode.base, value);
+  };
+  stored("flag", false);
+  stored("label", "Stop");
+  stored("space", -2.5);
+  stored("curve", { easing: "CUSTOM_CUBIC", bezier: { x1: 0, y1: 0, x2: 1, y2: 1 } });
+  stored("label", { expression: "FORMULA", type: "STRING", value: { operator: "text", operands: [{ aliasId: "space" }] } });
+  variable("delay", "TIMING", "primitives", { base: 0 });
+  stored("delay", 0.25);
+  const before = view.snapshot();
+  for (const [id, value] of [
+    ["delay", "250ms"], ["delay", NaN],
+    ["delay", { expression: "FORMULA", type: "FLOAT", value: { operator: "add", operands: [1, 2] } }],
+    ["flag", "yes"], ["label", 1], ["label", "a\0b"], ["label", "\ud800"], ["space", NaN], ["space", 1e39],
+    ["red", { r: 1, g: 0, b: 0 }], ["curve", { easing: "BOUNCY" }],
+    ["space", { expression: "FORMULA", type: "FLOAT", value: { operator: "add", operands: [1] } }],
+    ["space", { expression: "COMPOSE_COLOR", color: { aliasId: "red" }, opacity: 1 }],
+    ["space", undefined],
+    ...["a\0b", "\ud800"].map((text) => ["label", { expression: "FORMULA", type: "STRING",
+      value: { operator: "add", operands: ["x", { operator: "text", operands: [text] }] } }]),
+  ]) reject(view, setValue(id, "base", value),
+    id === "delay" && value?.expression ? "type" : "invalid");
+  variable("locked", "FLOAT", "primitives", { base: 1 }, { key: "library-variable" });
+  graph.variableCollections.get("primitives").key = "library";
+  reject(view, setValue("locked", "base", 2), "read-only");
+  delete graph.variableCollections.get("primitives").key;
+  variable("gone", "FLOAT", "primitives", { base: 1 }, { deleted: true });
+  reject(view, setValue("gone", "base", 2), "unknown-variable");
+  reject(view, setValue("nothing", "base", 2), "unknown-variable");
+  reject(view, setValue("space", "light", 2), "unknown-mode");
+  equal(view.snapshot(), before);
+  doc.close();
+});
+
+test("cycles and missing targets are refused and imported ones diagnosed", () => {
+  const { graph, outer, variable, red } = variables();
+  const doc = bindDocument("diagnostics", graph);
+  const view = doc.attach("writer");
+  const add = (operands) => ({ expression: "FORMULA", type: "FLOAT", value: { operator: "add", operands } });
+  send(view, setValue("size", "light", { aliasId: "space" }));
+  const before = view.snapshot();
+  reject(view, setValue("space", "base", { aliasId: "space" }), "cycle");
+  // Only the light mode points back, and it still refuses the edit.
+  reject(view, setValue("space", "base", { aliasId: "size" }), "cycle");
+  reject(view, setValue("space", "base", add([{ aliasId: "size" }, 1])), "cycle");
+  reject(view, setValue("accent", "dark", { aliasId: "gone" }), "missing-variable");
+  reject(view, setValue("accent", "dark", { aliasId: "space" }), "type");
+  reject(view, setValue("accent", "dark", { expression: "COMPOSE_COLOR", color: { aliasId: "red" }, opacity: { aliasId: "label" } }), "type");
+  reject(view, setValue("space", "base", add([{ aliasId: "label" }, 1])), "formula");
+  reject(view, setValue("space", "base",
+    { expression: "FORMULA", type: "FLOAT", value: { operator: "divide", operands: [1, 0] } }), "formula");
+  equal(view.snapshot(), before);
+  const unresolved = (id) => view.resolveVariable(outer, id).unresolved;
+  variable("a", "FLOAT", "primitives", { base: { aliasId: "b" } });
+  variable("b", "FLOAT", "primitives", { base: { aliasId: "a" } });
+  variable("dangling", "COLOR", "primitives", { base: { aliasId: "gone" } });
+  variable("empty", "FLOAT", "primitives", {});
+  equal(unresolved("a"), { code: "cycle", variableId: "a" });
+  equal(unresolved("dangling"), { code: "missing-variable", variableId: "gone" });
+  equal(unresolved("empty"), { code: "missing-value", variableId: "empty" });
+  equal(view.resolveVariable(outer, "accent").value, red);
+  // A diagnosed definition keeps its reference until someone replaces it.
+  equal(graph.variables.get("dangling").valuesByMode.base, { aliasId: "gone" });
+  send(view, setValue("dangling", "base", red));
+  equal(view.resolveVariable(outer, "dangling").value, red);
+  doc.close();
+});
+
+test("mode edits are scoped to the page, access and attachment", () => {
+  const { graph, page, leaf } = variables();
+  const other = graph.addPage("Other").id;
+  const foreign = graph.createNode("FRAME", other, {}).id;
+  const doc = bindDocument("scope", graph);
+  const view = doc.attach("writer"), mover = doc.attach("mover", "move"), reader = doc.attach("reader", "read");
+  reject(mover, setMode(leaf, "dark"), "forbidden");
+  reject(reader, setValue("space", "base", 1), "forbidden");
+  reject(view, setMode(foreign, "dark"), "unknown-layer");
+  reject(view, setMode("nothing", "dark"), "unknown-layer");
+  reject(view, setMode(leaf, "dim"), "unknown-mode");
+  reject(view, setMode(leaf, "dark", "nothing"), "unknown-collection");
+  reject(view, setMode(leaf, undefined), "unknown-mode");
+  equal(view.resolveVariable(foreign, "size").reason, "unknown-layer");
+  const before = view.snapshot();
+  send(view, setMode(leaf, null));
+  send(view, setValue("size", "dark", 60));
+  equal(view.snapshot(), before);
+  const stale = view.request(setMode(page, "dark"));
+  send(view, setMode(leaf, "dark"));
+  equal(view.apply(stale).reason, "stale");
+  equal(view.snapshot().dirty, true);
+  // A removed mode stays on the layer, resolves as unset, and can still be cleared.
+  graph.getNode(leaf).variableModes = { theme: "removed" };
+  equal(view.resolveVariable(leaf, "size").value, 40);
+  send(view, setMode(leaf, null));
+  equal(graph.getNode(leaf).variableModes, {});
+  doc.close();
+  equal(view.resolveVariable(leaf, "size").reason, "detached");
+});
+
 test("FIG guide identities stay distinct after transfer", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -2196,6 +2391,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("resizing modes measure the whole layer and undo dimensions");
 }
 
-if (passed.length !== 64) throw Error("incomplete session suite");
+if (passed.length !== 69) throw Error("incomplete session suite");
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
