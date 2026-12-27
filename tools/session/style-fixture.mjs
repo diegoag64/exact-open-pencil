@@ -29,6 +29,9 @@ swatch("Stale", 20, red, "910:99", 106, 26);
 graph.createNode("TEXT", page.id, { name: "Label", autoRename: false, x: 104, y: 160, text: "Swatches",
   width: 64, height: 16, fontFamily: "Inter", fontSize: 12, textAutoResize: "WIDTH_AND_HEIGHT",
   fills: solid(color(0, 0, 0)) });
+graph.createNode("TEXT", page.id, { name: "Range label", autoRename: false, x: 12, y: 240, text: "Selected Untouched",
+  width: 320, height: 70, fontFamily: "Inter", fontSize: 18, textAutoResize: "NONE",
+  fills: solid(color(0, 0, 0)) });
 graph.addCollection({ id: "910:1", name: "Palette", defaultModeId: "910:2",
   modes: [{ modeId: "910:2", name: "Default" }], variableIds: [] });
 graph.addVariable({ id: "910:3", collectionId: "910:1", name: "Coral", type: "COLOR", description: "",

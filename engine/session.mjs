@@ -1071,6 +1071,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
+      case "styleApplyRange":
       case "styleBinding":
       case "styleRemove":
         return styleError(graph, intent, target => onPage(graph, page, target));
@@ -1701,6 +1702,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
+      case "styleApplyRange":
       case "styleBinding":
       case "styleRemove":
         created = editStyle(editor, history, page, intent);

@@ -3488,6 +3488,8 @@ test("variable bindings and their history require a text measurer", () => {
 
 const createStyle = (id, styleType, name) => ({ kind: "styleCreate", id, styleType, name });
 const applyStyle = (id, styleKind, styleId) => ({ kind: "styleApply", id, styleKind, styleId });
+const applyRangeStyle = (id, styleKind, styleId, start, end) =>
+  ({ kind: "styleApplyRange", id, styleKind, styleId, start, end });
 const updateStyle = (styleId, changes) => ({ kind: "styleUpdate", styleId, ...changes });
 const removeStyle = styleId => ({ kind: "styleRemove", styleId });
 const bindStyle = (styleId, field, variableId) => ({ kind: "styleBinding", styleId, field, variableId });
@@ -3831,6 +3833,107 @@ styleTest("shared style journal replays with fresh style and layer IDs", () => {
   const [page] = copy.getPages();
   equal(copy.getChildren(page.id).find(node => node.name === create.name).strokeStyleId, copied);
   playback.session.close();
+  doc.close();
+});
+
+styleTest("shared text and fill styles affect only selected UTF-16 characters", () => {
+  const { graph, label, heading, leaf, inner, page, blue } = styled();
+  const text = "a😀bc";
+  graph.reparentNode(label, inner);
+  graph.updateNode(label, { text, fontSize: 16, fills: [paint], paragraphSpacing: 5,
+    variableModes: { theme: "dark" } });
+  graph.updateNode(heading, { paragraphSpacing: 14 });
+  graph.updateNode(leaf, { fills: [{ ...paint, color: blue }], boundVariables: {} });
+  const copy = structuredClone(graph.getNode(label));
+  const doc = bindDocument("range styles", graph), view = doc.attach("writer");
+  const colorsAndSizes = () => {
+    const node = graph.getNode(label);
+    return [0, 1, 2, 3, 4].map(i => {
+      const style = getStyleAt(node.styleRuns, i);
+      return [(style.fills ?? node.fills)[0].color, style.fontSize ?? node.fontSize];
+    });
+  };
+  measured(() => {
+    const type = send(view, createStyle(heading, "TEXT", "Range type")).created;
+    const ink = send(view, createStyle(leaf, "FILL", "Range ink")).created;
+    send(view, bindStyle(type, "fontSize", "size"));
+    send(view, select(label));
+    send(view, applyRangeStyle(label, "text", type, 1, 3));
+    send(view, applyRangeStyle(label, "fill", ink, 1, 4));
+    const expected = [[paint.color, 16], [blue, 60], [blue, 60], [blue, 16], [paint.color, 16]];
+    const actual = colorsAndSizes();
+    if (!isEqual([actual[0], actual[4]], [expected[0], expected[4]]))
+      throw Error("untouched characters keep their original styles: " + JSON.stringify(actual));
+    equal(actual, expected);
+    const node = graph.getNode(label);
+    equal([node.text, node.fontSize, node.paragraphSpacing, node.textStyleId, node.fillStyleId],
+      [text, 16, 5, null, null]);
+    equal([getStyleAt(node.styleRuns, 1).textStyleId, getStyleAt(node.styleRuns, 3).fillStyleId], [type, ink]);
+    equal(view.snapshot().selection, [label]);
+    send(view, undo);
+    equal(colorsAndSizes()[3], [paint.color, 16]);
+    send(view, undo);
+    equal(graph.getNode(label).styleRuns, copy.styleRuns);
+    send(view, redo);
+    send(view, redo);
+    equal(colorsAndSizes(), expected);
+
+    const component = graph.createNode("COMPONENT", page, { librarySource: {
+      readOnly: true, sourceNodeId: "source",
+      identity: { libraryId: "library", assetKey: "range", revisionId: "v1" },
+    } });
+    const protectedLabel = graph.createNode("TEXT", component.id, { text: "Protected", textAutoResize: "NONE" });
+    const before = view.snapshot();
+    for (const [intent, reason] of [
+      [applyRangeStyle(label, "text", type, 1, 1), "invalid"],
+      [applyRangeStyle(label, "text", type, -1, 3), "invalid"],
+      [applyRangeStyle(label, "text", type, 1.5, 3), "invalid"],
+      [applyRangeStyle(label, "text", type, 1, text.length + 1), "invalid"],
+      [applyRangeStyle(leaf, "fill", ink, 1, 3), "invalid"],
+      [applyRangeStyle(label, "stroke", ink, 1, 3), "invalid"],
+      [applyRangeStyle(label, "fill", type, 1, 3), "type"],
+      [applyRangeStyle("missing", "text", type, 1, 3), "unknown-layer"],
+      [applyRangeStyle(label, "text", "missing", 1, 3), "unknown-style"],
+      [applyRangeStyle(protectedLabel.id, "text", type, 1, 3), "library-definition"],
+    ]) reject(view, intent, reason);
+    for (const access of ["read", "move"]) {
+      const reader = doc.attach(access, access);
+      reject(reader, applyRangeStyle(label, "text", type, 1, 3), "forbidden");
+    }
+    equal(view.snapshot(), before);
+    equal(colorsAndSizes(), expected);
+
+    const path = graph.createNode("TEXT", page, { text: "Arc", textAutoResize: "NONE",
+      textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+      derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 14 }] });
+    const lettering = structuredClone(path);
+    for (const [kind, id] of [["text", type], ["fill", ink]])
+      reject(view, applyRangeStyle(path.id, kind, id, 0, 2), "invalid");
+    equal(graph.getNode(path.id), lettering);
+    send(view, applyRangeStyle(label, "text", null, 1, 3));
+    send(view, applyRangeStyle(label, "fill", null, 1, 4));
+    const detached = graph.getNode(label).styleRuns;
+    equal([getStyleAt(detached, 1).textStyleId, getStyleAt(detached, 3).fillStyleId].map(id => id ?? null), [null, null]);
+    equal(colorsAndSizes(), expected);
+  });
+  doc.close();
+});
+
+styleTest("shared range styles replay with a fresh style ID", () => {
+  const { graph, label, leaf } = styled();
+  const doc = bindDocument("range style journal", graph), view = doc.attach("writer");
+  measured(() => {
+    const { created } = send(view, createStyle(leaf, "FILL", "Range replay"));
+    send(view, applyRangeStyle(label, "fill", created, 1, 3));
+    const copy = styled();
+    const playback = replay("range style journal copy", doc.log(), undefined, copy.graph);
+    const copied = styleId(copy.graph, "Range replay");
+    equal(copied === created, false);
+    const runs = copy.graph.getNode(copy.label).styleRuns;
+    equal([getStyleAt(runs, 0).fillStyleId, getStyleAt(runs, 1).fillStyleId,
+      getStyleAt(runs, 3).fillStyleId], [undefined, copied, undefined]);
+    playback.session.close();
+  });
   doc.close();
 });
 
@@ -4449,7 +4552,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 122 : 121;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 124 : 123;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -4460,7 +4563,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 165 : 151;
+const expected = typeof WorkerGlobalScope === "undefined" ? 167 : 153;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
