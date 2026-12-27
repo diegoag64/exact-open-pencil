@@ -10,8 +10,8 @@ from run import ROOT, SOURCE, WORK, check_revision, pinned_bun
 
 args = sys.argv[1:]
 media_web = len(args) == 2 and args[0] == "--media-web"
-if args not in ([], ["--negative-control"]) and not media_web:
-    sys.exit("usage: tools/transfer.py [--negative-control | --media-web PROOF.png]")
+if args not in ([], ["--negative-control"], ["--kiwi-negative-control"]) and not media_web:
+    sys.exit("usage: tools/transfer.py [--negative-control | --kiwi-negative-control | --media-web PROOF.png]")
 
 WORK.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir=WORK) as tmp:
@@ -24,12 +24,16 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         sys.exit(subprocess.run(["node", "tools/transfer/media-web.mjs", dist, args[1]], cwd=ROOT).returncode)
     for folder in ("engine", "tools/transfer"):
         shutil.copytree(ROOT / folder, work / folder)
-    result = subprocess.run(["node", "tools/transfer/suite.mjs", *args], cwd=work)
-    if result.returncode == 0 and not args:
+    result = subprocess.run(["node", "tools/transfer/suite.mjs",
+                             *[arg for arg in args if arg == "--negative-control"]], cwd=work)
+    if result.returncode == 0 and args != ["--negative-control"]:
         if (SOURCE / "packages/core/dist/clipboard.js").is_file():
             check_revision()
             (work / "node_modules").symlink_to(SOURCE / "node_modules")
-            result = subprocess.run([pinned_bun(), "tools/transfer/kiwi.mjs"], cwd=work)
+            result = subprocess.run([pinned_bun(), "tools/transfer/kiwi.mjs",
+                                     *(["--negative-control"] if args else [])], cwd=work)
+        elif args:
+            sys.exit("Kiwi negative control requires the pinned OpenPencil build")
         else:
             print("SKIP pinned OpenPencil Kiwi exchange (run tools/parity/run.py prepare)", flush=True)
 sys.exit(result.returncode)

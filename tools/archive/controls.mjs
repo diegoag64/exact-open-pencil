@@ -510,6 +510,48 @@ for (const late of [true, false]) {
   const data = (await figFormat.writeDocument(imported.graph)).data;
   imported.close();
 
+  {
+    const opened = await openArchive(data);
+    const doc = bindDocument("path text move", opened.graph);
+    const view = doc.attach("writer");
+    const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+    const saved = async () => {
+      const copy = await openArchive((await opened.save()).data);
+      try {
+        const { x, y, source } = copy.graph.getNode(id);
+        return [x, y, source.fig.rawNodeFields.derivedTextData?.decorations];
+      } finally {
+        copy.close();
+      }
+    };
+    try {
+      const { x, y } = opened.graph.getNode(id);
+      send({ kind: "move", id, x: x + 30, y: y + 20 });
+      for (const round of [1, 2]) {
+        send({ kind: "undo" });
+        assert.deepEqual(await saved(), [x, y, decorations], `undone path text move, round ${round}`);
+        send({ kind: "redo" });
+        assert.deepEqual((await saved()).slice(0, 2), [x + 30, y + 20], `redone path text move, round ${round}`);
+      }
+      send({ kind: "move", id, x: x + 60, y: y + 40 });
+      send({ kind: "undo" });
+      assert.deepEqual((await saved()).slice(0, 2), [x + 30, y + 20], "undone second path text move");
+      send({ kind: "undo" });
+      send({ kind: "batch", items: [
+        { kind: "move", id, x: x + 9, y },
+        { kind: "batch", items: [{ kind: "move", id, x: x + 9, y: y + 5 }] },
+      ] });
+      assert.equal(view.apply(view.request({ kind: "redo" })).reason, "empty-history");
+      assert.deepEqual((await saved()).slice(0, 2), [x + 9, y + 5], "new move after redo history was cleared");
+      send({ kind: "undo" });
+      assert.deepEqual(await saved(), [x, y, decorations], "undone nested path text move batch");
+    } finally {
+      doc.close();
+      opened.close();
+    }
+    console.log("Passed path text decorations and position through move Undo and Redo");
+  }
+
   const opened = await openArchive(data);
   const doc = bindDocument("path text", opened.graph);
   const view = doc.attach("writer");

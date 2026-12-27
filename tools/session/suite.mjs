@@ -13,6 +13,7 @@ import { receive } from "../../engine/projection.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
+import { componentArchiveCase, componentCases, nestedComponentArchiveCase } from "./components.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -83,6 +84,32 @@ test("page discovery preserves document order and skips internal canvases", () =
   equal(view.snapshot(), before);
   session.close();
   equal(session.ready().reason, "closed");
+});
+
+test("export settings follow the active target and replay as one undoable edit", () => {
+  const session = openDocument("exports", ids());
+  const view = session.attach("canvas");
+  const reader = session.attach("reader", "read");
+  const edit = (op, options) => ({
+    kind: "exportSetting", target: view.snapshot().exportSettings.target, op, ...options,
+  });
+  equal(view.snapshot().exportSettings.settings, []);
+  const addPage = edit("add");
+  reject(reader, addPage, "forbidden");
+  equal(send(view, addPage).exportSettings.settings, [{ format: "png", scale: 1 }]);
+  const { created } = send(view, create);
+  send(view, select(created));
+  reject(view, addPage, "stale");
+  send(view, edit("add"));
+  reject(view, edit("scale", { index: 1, scale: 2 }), "invalid");
+  const updated = send(view, edit("format", { index: 0, format: "svg" }));
+  equal(updated.exportSettings.settings, [{ format: "svg" }]);
+  equal(send(view, undo).exportSettings.settings, [{ format: "png", scale: 1 }]);
+  equal(send(view, redo).exportSettings.settings, [{ format: "svg" }]);
+  const restored = replay("exports-replay", session.log(), ids(4243));
+  equal(restored.views.get("canvas").snapshot().exportSettings.settings, updated.exportSettings.settings);
+  restored.session.close();
+  session.close();
 });
 
 test("selection can reach a frame child without granting nested edits", () => {
@@ -1863,6 +1890,51 @@ test("create a directed line in one edit and reject invalid geometry", () => {
   doc.close();
 });
 
+test("create a rectangle in a frame and replay its parent through history", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("nested", graph);
+  const view = doc.attach("canvas");
+  const leaf = send(view, create).created;
+  const frame = send(view, { ...create, shape: "FRAME", x: 300, y: 120 }).created;
+  const before = view.snapshot();
+  const rectangle = { ...create, shape: "RECTANGLE", parentId: frame, x: -6, y: 12 };
+  const result = send(view, rectangle);
+  const child = result.created;
+  const check = () => {
+    const { parentId, x, y, width, height } = graph.getNode(child);
+    equal([parentId, x, y, width, height], [frame, -6, 12, 80, 60]);
+    equal(graph.getNode(frame).childIds, [child]);
+    equal(view.snapshot().rows.map(row => row.id), [leaf, frame]);
+  };
+  check();
+  equal([result.selection, result.revision, result.undo],
+    [[child], before.revision + 1, "Create rectangle"]);
+  send(view, undo);
+  equal(graph.getNode(frame).childIds, []);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  const played = replay("nested-copy", doc.log(), ids(6363));
+  equal(played.views.get("canvas").snapshot().rows.map(row => row.emptyFrame), [undefined, undefined]);
+  played.session.close();
+
+  const hidden = graph.createNode("FRAME", before.page, { visible: false });
+  const locked = graph.createNode("FRAME", before.page, { locked: true });
+  const hiddenChild = graph.createNode("FRAME", hidden.id, {});
+  const other = graph.createNode("FRAME", graph.addPage("Other").id, {});
+  const stable = view.snapshot(), journal = doc.log(), count = graph.nodes.size;
+  for (const parentId of [undefined, null, "", 1, "missing", leaf, before.page,
+    hidden.id, locked.id, hiddenChild.id, other.id]) {
+    reject(view, { ...rectangle, parentId }, "invalid");
+    equal(view.snapshot(), stable);
+  }
+  reject(view, { ...rectangle, shape: "ELLIPSE" }, "invalid");
+  reject(view, move(child, 1, 2), "unknown-layer");
+  equal(graph.nodes.size, count);
+  equal(doc.log(), journal);
+  doc.close();
+});
+
 test("create and move a top-level frame in separate undo steps", () => {
   const graph = new SceneGraph(ids());
   const doc = bindDocument("frame", graph);
@@ -1968,6 +2040,46 @@ test("create and move a top-level polygon in separate undo steps", () => {
   const journal = doc.log();
   for (const geometry of [{ width: 0 }, { height: 0 }, { width: Infinity }, { height: 4097 }]) {
     reject(view, { ...polygon, ...geometry }, "invalid");
+    equal(view.snapshot(), created);
+  }
+  equal(doc.log(), journal);
+  send(view, move(id, 404, 220));
+  equal([view.snapshot().rows.at(-1).x, view.snapshot().undo], [404, "Move"]);
+  send(view, undo);
+  equal(view.snapshot().rows, created.rows);
+  send(view, undo);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  equal(view.snapshot().rows, created.rows);
+  send(view, redo);
+  equal(view.snapshot().rows.at(-1).x, 404);
+  doc.close();
+});
+
+test("create a top-level star with independent move and creation history", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("star", graph);
+  const view = doc.attach("canvas");
+  send(view, create);
+  const before = view.snapshot();
+  const star = { ...create, shape: "STAR", name: "Star", x: 380, y: 220, width: 80, height: 60 };
+  const id = send(view, star).created;
+  const created = view.snapshot();
+  const check = () => {
+    const node = graph.getNode(id);
+    equal([node.type, node.pointCount, node.starInnerRadius, node.parentId, node.name, node.strokes, node.childIds],
+      ["STAR", 5, (3 - Math.sqrt(5)) / 2, before.page, "Star", [], []]);
+    equal(node.fills, [{ type: "SOLID", color: { r: 217 / 255, g: 217 / 255, b: 217 / 255, a: 1 },
+      opacity: 1, visible: true }]);
+  };
+  check();
+  const { kind, shape, ...bounds } = star;
+  equal(created.rows, [...before.rows, { id, parentId: before.page, ...bounds, opacity: 1 }]);
+  equal([created.selection, created.revision, created.undo], [[id], before.revision + 1, "Create star"]);
+  const journal = doc.log();
+  for (const geometry of [{ width: 0 }, { height: 0 }, { width: Infinity }, { height: 4097 }]) {
+    reject(view, { ...star, ...geometry }, "invalid");
     equal(view.snapshot(), created);
   }
   equal(doc.log(), journal);
@@ -2850,6 +2962,73 @@ test("variable bindings refuse to reshape path lettering", () => {
   doc.close();
 });
 
+test("variable values and modes cannot erase pre-bound path lettering", () => {
+  const results = [];
+  for (const kind of ["variableValue", "variableMode"]) {
+    const { graph, outer, inner, variable } = variables();
+    variable("path-size", "FLOAT", "primitives", { base: { aliasId: "size" } });
+    const id = graph.createNode("TEXT", inner, {
+      text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "path-size" },
+    }).id;
+    graph.updateNode(id, {
+      textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+      derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+    });
+    const doc = bindDocument("path variable", graph);
+    const view = doc.attach("writer");
+    send(view, create);
+    send(view, undo);
+    const state = () => {
+      const { revision, undo, redo, dirty } = view.snapshot();
+      const { fontSize, textPathData, derivedTextGlyphs } = graph.getNode(id);
+      return structuredClone({ revision, undo, redo, dirty, fontSize,
+        path: !!textPathData, glyphs: derivedTextGlyphs?.length ?? 0,
+        value: graph.variables.get("size").valuesByMode.light, modes: graph.getNode(outer).variableModes,
+        textPathData, derivedTextGlyphs });
+    };
+    const before = state();
+    const intent = kind === "variableValue" ? setValue("size", "light", 52) : setMode(outer, "dark");
+    const reason = measured(() => view.apply(view.request(intent))).reason ?? null;
+    results.push({ kind, reason, actual: state(), expected: before });
+    doc.close();
+  }
+  equal(results.map(({ kind, reason, actual }) => ({ kind, reason, ...actual })),
+    results.map(({ kind, expected }) => ({ kind, reason: "invalid", ...expected })));
+});
+
+test("unaffected variable values and modes still apply with path lettering present", () => {
+  const { graph, page, outer, leaf } = variables();
+  const ordinary = graph.createNode("TEXT", outer, {
+    text: "Go", textAutoResize: "NONE", boundVariables: { text: "label" },
+  }).id;
+  const path = graph.createNode("TEXT", page, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "size" },
+  }).id;
+  graph.updateNode(path, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const { textPathData, derivedTextGlyphs } = graph.getNode(path);
+  graph.updateNode(leaf, { boundVariables: { width: "size" } });
+  const doc = bindDocument("unaffected path variable", graph);
+  const view = doc.attach("writer");
+  const initial = view.snapshot();
+  measured(() => {
+    send(view, setValue("size", "light", 40));
+    send(view, setMode(outer, null));
+  });
+  equal(view.snapshot(), initial);
+  measured(() => {
+    send(view, setValue("size", "dark", 64));
+    send(view, setValue("label", "base", "Stop"));
+    send(view, setMode(outer, "dark"));
+  });
+  equal([view.snapshot().revision, graph.getNode(ordinary).text, graph.getNode(leaf).width,
+    graph.getNode(path).textPathData, graph.getNode(path).derivedTextGlyphs],
+  [3, "Stop", 64, textPathData, derivedTextGlyphs]);
+  doc.close();
+});
+
 test("variable bindings and their history require a text measurer", () => {
   const { graph, leaf, label } = bindable();
   graph.updateNode(label, { textAutoResize: "HEIGHT" });
@@ -3582,6 +3761,146 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 101) throw Error(`incomplete session suite: ${passed.length} of 101`);
+{
+  const { graph, page } = variables();
+  const component = graph.createNode("COMPONENT", page);
+  const source = graph.createNode("TEXT", component.id, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "size" },
+  });
+  const instance = graph.createInstance(component.id, page);
+  const copy = graph.getNode(instance.childIds[0]);
+  graph.updateNode(copy.id, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const doc = bindDocument("instance path variable", graph);
+  const view = doc.attach("writer");
+  const state = () => structuredClone({
+    snapshot: view.snapshot(), modes: source.variableModes, size: source.fontSize,
+    copySize: copy.fontSize, path: copy.textPathData, glyphs: copy.derivedTextGlyphs,
+  });
+  const before = state();
+  const { reason } = measured(() => view.apply(view.request(setMode(source.id, "dark"))));
+  await Promise.resolve();
+  test("a variable mode cannot erase path lettering during component sync", () =>
+    equal([reason, state()], ["invalid", before]));
+  doc.close();
+}
+
+const tokenFiles = (...documents) => documents.map((content, index) => ({
+  path: `Theme/${["Light", "Dark"][index]}.tokens.json`, text: JSON.stringify(content),
+}));
+const tokenColor = (r, g, b) => ({ $type: "color", $value: { colorSpace: "srgb", components: [r, g, b] } });
+const aliasToken = { $type: "color", $value: "{brand.primary}" };
+const tokenImport = { kind: "designTokensImport", files: tokenFiles(
+  { brand: { primary: tokenColor(1, 0, 0) }, semantic: { accent: aliasToken } },
+  { brand: { primary: tokenColor(0, 0, 1) }, semantic: { accent: aliasToken } },
+) };
+
+test("design tokens preserve two modes and aliases through one import step, export and replay", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("tokens", graph);
+  const view = doc.attach("writer"), reader = doc.attach("reader", "read");
+  const result = send(view, tokenImport);
+  const { collectionIds: [collection], variableIds: [primary, accent], counts, skipped, issues } = result;
+  const [light, dark] = graph.variableCollections.get(collection).modes;
+  equal([light.name, dark.name, counts, skipped, issues], ["Light", "Dark", { added: 2, updated: 0, skipped: 0 }, [], []]);
+  equal(graph.variables.get(accent).valuesByMode, { [light.modeId]: { aliasId: primary }, [dark.modeId]: { aliasId: primary } });
+  equal([reader.snapshot().revision, reader.snapshot().undo], [1, null]);
+  equal(view.snapshot().undo, "Import design tokens");
+  const output = reader.exportDesignTokens();
+  equal(output.files.length, 3);
+  equal(output.issues, []);
+  equal([...output.variables.values()], [primary, accent, primary, accent]);
+  const exported = { kind: "designTokensImport", files: output.files.map(({ path, content }) => ({ path, text: JSON.stringify(content) })) };
+  const other = bindDocument("round trip", new SceneGraph(ids(94)));
+  const copy = other.attach("writer");
+  send(copy, exported);
+  equal(copy.exportDesignTokens().files, output.files);
+  other.close();
+  send(view, undo);
+  equal([view.snapshot().undo, view.snapshot().redo, reader.exportDesignTokens().files],
+    [null, "Import design tokens", []]);
+  send(view, redo);
+  equal(reader.exportDesignTokens().files, output.files);
+  const before = view.snapshot();
+  send(view, tokenImport);
+  equal(view.snapshot().revision, before.revision);
+  send(view, { kind: "variableValue", id: primary, modeId: dark.modeId, value: { r: 0, g: 1, b: 0, a: 1 } });
+  const replayed = replay("tokens", doc.log(), ids(95));
+  equal(replayed.views.get("writer").exportDesignTokens().files, reader.exportDesignTokens().files);
+  replayed.session.close();
+  reader.detach();
+  equal(reader.exportDesignTokens().reason, "detached");
+  doc.close();
+});
+
+test("token import reports missing targets and rejects restricted or malformed requests", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("token refusals", graph);
+  const view = doc.attach("writer");
+  const broken = { kind: "designTokensImport", files: tokenFiles({ ghost: { ...aliasToken, $value: "{missing}" } }) };
+  const { skipped } = send(view, broken);
+  equal(skipped, [{ name: "ghost", collection: "Theme", reason: "missing-alias" }]);
+  const before = view.snapshot();
+  const bad = send(view, { kind: "designTokensImport", files: [{ path: "invalid.json", text: "{" }] });
+  equal([bad.counts, bad.issues, view.snapshot().revision], [
+    { added: 0, updated: 0, skipped: 0 }, [{ kind: "invalid-file", file: "invalid.json" }], before.revision,
+  ]);
+  for (const files of [undefined, {}, [], [null], [undefined], new Array(1), [{ path: 4, text: "" }], [{ path: "x", text: false }]])
+    reject(view, { kind: "designTokensImport", files }, "invalid");
+  for (const access of ["read", "move"]) reject(doc.attach(access, access), tokenImport, "forbidden");
+  const page = graph.getPages()[0];
+  graph.createNode("TEXT", page.id, { text: "No measurer", textAutoResize: "HEIGHT" });
+  reject(view, tokenImport, "unmeasured-text");
+  reject(view, undo, "unmeasured-text");
+  doc.close();
+});
+
+test("token import cannot erase baked path lettering", () => {
+  const graph = new SceneGraph(ids());
+  const collection = graph.createCollection("Theme");
+  graph.renameMode(collection.id, collection.defaultModeId, "Light");
+  const size = graph.createVariable("size", "FLOAT", collection.id, 40);
+  const path = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: size.id },
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const doc = bindDocument("token path", graph), view = doc.attach("writer");
+  const before = structuredClone([path.textPathData, path.derivedTextGlyphs, view.snapshot()]);
+  reject(view, { kind: "designTokensImport", files: tokenFiles({ size: { $type: "number", $value: 80 } }) }, "invalid");
+  equal([path.textPathData, path.derivedTextGlyphs, view.snapshot()], before);
+  equal(graph.variables.get(size.id).valuesByMode[collection.defaultModeId], 40);
+  doc.close();
+});
+
+{
+  const doc = bindDocument("token stylesheet", new SceneGraph(ids()));
+  const view = doc.attach("writer"), reader = doc.attach("reader", "read");
+  equal(await reader.exportTokenStylesheet(), { css: "", issues: [] });
+  send(view, tokenImport);
+  const { css, issues } = await reader.exportTokenStylesheet();
+  equal(issues, []);
+  equal(css.startsWith(":root {"), true);
+  equal(css.split("--color-semantic-accent: var(--color-brand-primary);").length, 3);
+  equal(css.includes('[data-theme="dark"]'), true);
+  equal((await reader.exportTokenStylesheet({ format: "tailwind" })).css.startsWith("@theme {"), true);
+  reader.detach();
+  equal((await reader.exportTokenStylesheet()).reason, "detached");
+  doc.close();
+  passed.push("read-only token stylesheet exports CSS and Tailwind without changing history");
+}
+
+if (passed.length !== 111) throw Error(`incomplete session suite: ${passed.length} of 111`);
+componentCases(test, equal, ids, send);
+const expected = typeof WorkerGlobalScope === "undefined" ? 117 : 115;
+if (typeof WorkerGlobalScope === "undefined") {
+  await componentArchiveCase(equal, ids, send);
+  passed.push("component swaps and overrides survive FIG save and reopen");
+  await nestedComponentArchiveCase(equal, ids, send);
+  passed.push("nested swaps and resets match Core with text, variable and slot overrides");
+}
+if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

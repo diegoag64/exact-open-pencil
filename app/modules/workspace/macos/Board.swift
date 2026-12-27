@@ -414,17 +414,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   var selected: ((String, Bool) -> Void)?
   var unsaved: ((String) -> Void)?
   private var pendingClose: (id: String, revision: Int, owner: String)?
+  var onAutomationConsent: ((String) -> Void)?
+  private var pendingAutomationConsent: (tabId: String, reply: ([String: Any]) -> Void)?
+  private var automationCalls = Set<String>()
+  private var automationRefreshes = Set<String>()
   var removed: ((String) -> Void)?
   var canSplit: ((Bool) -> Void)?
   var historyState: ((String) -> Void)?
   private struct Document {
     let engine: Engine
     let filename: String
-    let state: Snapshot
+    var state: Snapshot
     let anchors: [Int: PanelAnchor]
     let ratios: [String: CGFloat]
-    let pictures: [String: (NSImage, CGPoint)]
-    let checks: [String: Checklist]
+    var pictures: [String: (NSImage, CGPoint)]
+    var checks: [String: Checklist]
   }
   private var tabs = [String: Document]()
   private var order = [String]()
@@ -651,6 +655,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var marquee: Marquee?
   private enum DrawShape: String {
     case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME", section = "SECTION", polygon = "POLYGON"
+    case star = "STAR"
 
     var name: String { rawValue.capitalized }
   }
@@ -665,17 +670,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let index, visit, revision: Int
     let pane: Pane
     let snapToPixels: Bool
+    let parent: (id: String, transform: CGAffineTransform)?
     var point: CGPoint?
     var geometry = ShapeGeometry(box: .zero)
     var box: CGRect { geometry.box }
 
     func geometry(from start: CGPoint, to point: CGPoint, constrain: Bool) -> ShapeGeometry {
-      func coordinate(_ position: CGFloat, _ origin: CGFloat) -> CGFloat {
-        let value = (position - origin) / pane.scale
-        return snapToPixels ? floor(value + 0.5) : value
+      func local(_ point: CGPoint) -> CGPoint {
+        let world = pane.unproject(point)
+        let local = parent.map { world.applying($0.transform.inverted()) } ?? world
+        return snapToPixels ? CGPoint(x: floor(local.x + 0.5), y: floor(local.y + 0.5)) : local
       }
-      let x = coordinate(start.x, pane.origin.x), y = coordinate(start.y, pane.origin.y)
-      var dx = coordinate(point.x, pane.origin.x) - x, dy = coordinate(point.y, pane.origin.y) - y
+      let origin = local(start), end = local(point)
+      let x = origin.x, y = origin.y
+      var dx = end.x - x, dy = end.y - y
       if shape == .line {
         let angle = atan2(dy, dx) * 180 / .pi
         return ShapeGeometry(box: CGRect(x: x, y: y, width: hypot(dx, dy), height: 0),
@@ -2248,6 +2256,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
              width: box.width * scale, height: box.height * scale)
     }
 
+    func unproject(_ point: CGPoint) -> CGPoint {
+      CGPoint(x: (point.x - origin.x) / scale, y: (point.y - origin.y) / scale)
+    }
+
     // The graphics context already includes the live pan translation.
     func visibleRaster(_ raster: CGRect, delta: CGPoint) -> CGRect? {
       let target = project(raster)
@@ -3793,12 +3805,23 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         Self.selectionColor.setStroke()
         line.lineWidth = 1
         line.stroke()
+      } else if let draft, let parent = draft.parent, !draft.box.isEmpty {
+        var transform = parent.transform.concatenating(CGAffineTransform(scaleX: draft.pane.scale, y: draft.pane.scale))
+          .concatenating(CGAffineTransform(translationX: draft.pane.origin.x, y: draft.pane.origin.y))
+        let border = NSBezierPath(cgPath: CGPath(rect: draft.box, transform: &transform))
+        Self.selectionColor.withAlphaComponent(0.08).setFill()
+        border.fill()
+        Self.selectionColor.setStroke()
+        border.lineWidth = 1
+        border.stroke()
       } else if let rect = draft.map({ $0.pane.project($0.box) }) ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
         let border: NSBezierPath
         switch draft?.shape {
-        case .polygon:
+        case .polygon, .star:
+          let star = draft?.shape == .star
           NSColor(srgbRed: 217.0 / 255, green: 217.0 / 255, blue: 217.0 / 255, alpha: 1).setFill()
-          border = NSBezierPath(cgPath: trianglePath(in: rect))
+          border = NSBezierPath(cgPath: polygonalPath(in: rect, pointCount: star ? 5 : 3,
+                                                    innerRadius: star ? (3 - sqrt(CGFloat(5))) / 2 : nil))
         case .ellipse:
           Self.selectionColor.withAlphaComponent(0.08).setFill()
           border = NSBezierPath(ovalIn: rect)
@@ -3907,15 +3930,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                     keepingPaintSample: Bool = false) throws {
     var cache = replacing ? [:] : pictures
     var markers = replacing ? [:] : checks
-    for id in next.clearedImages {
-      cache.removeValue(forKey: id)
-      markers.removeValue(forKey: id)
-    }
-    for raster in next.images {
-      guard let image = NSImage(data: raster.data) else { throw Failure("Invalid raster") }
-      markers[raster.id] = raster.checks
-      cache[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))
-    }
+    try cacheRasters(next, pictures: &cache, checks: &markers)
     if replacing {
       anchors.removeAll()
       if !consumePicker || pickers.remove(active) == nil {
@@ -3948,6 +3963,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     state = next
     preservingPaintSample = false
     present(next)
+  }
+
+  private func cacheRasters(_ next: Snapshot, pictures: inout [String: (NSImage, CGPoint)],
+                            checks: inout [String: Checklist]) throws {
+    for id in next.clearedImages {
+      pictures.removeValue(forKey: id)
+      checks.removeValue(forKey: id)
+    }
+    for raster in next.images {
+      guard let image = NSImage(data: raster.data) else { throw Failure("Invalid raster") }
+      checks[raster.id] = raster.checks
+      pictures[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))
+    }
   }
 
   func controlTextDidChange(_ notification: Notification) {
@@ -4166,7 +4194,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       afterTransfer = { [weak self] in self?.closeTab(prompt: prompt) }
       return
     }
-    guard !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
+    guard !busy, !closed, start == nil, !awaitingAutomation(active),
+          let index = order.firstIndex(of: active) else { return }
     if let state, state.dirty {
       pendingClose = (active, state.revision, active)
       (prompt ?? unsaved)?(filename)
@@ -4214,6 +4243,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   func closeInactive(_ id: String) {
     guard !busy, !closed, start == nil, resizing == nil, id != active,
+          !awaitingAutomation(id),
           pickers.contains(id) || tabs[id] != nil,
           let index = order.firstIndex(of: id) else { return }
     if let tab = tabs[id], tab.state.dirty {
@@ -4226,6 +4256,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func removeTab(at index: Int) {
     let id = order.remove(at: index)
+    dismissAutomationConsent(for: id)
     hiddenGuides.remove(id)
     hiddenRulers.remove(id)
     hiddenGrids.remove(id)
@@ -4298,11 +4329,111 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     do { try show(snapshot, replacing: true, consumePicker: path == nil && draftId == nil && !tour) }
     catch { tabs.removeValue(forKey: active); filename = previous; throw error }
     engine = next
+    bindAutomation(next, tabId: active)
     if let path {
       paths[active] = path.standardizedFileURL
       if rememberFile { await remember(path) }
     }
     if path != nil { window?.makeFirstResponder(self) }
+  }
+
+  func automationRequest(_ message: [String: Any], in tabId: String) async throws -> [String: Any] {
+    guard !closed, order.contains(tabId), let target = tabId == active ? engine : tabs[tabId]?.engine else {
+      return ["ok": false, "error": ["code": "transport_error"]]
+    }
+    guard message["tabId"] as? String == tabId else {
+      return ["ok": false, "error": ["code": "wrong_session"]]
+    }
+    guard message["op"] as? String == "automationCall" else {
+      return try await target.automationRequest(message)
+    }
+    guard pendingClose?.id != tabId, automationCalls.insert(tabId).inserted else {
+      return ["ok": false, "error": ["code": "busy"]]
+    }
+    defer { automationCalls.remove(tabId) }
+    let reply = try await target.automationRequest(message)
+    let displayed = active == tabId ? state : tabs[tabId]?.state
+    if let result = reply["result"] as? [String: Any], let revision = result["revision"] as? Int,
+       let displayed, revision > displayed.revision {
+      refreshAutomation(tabId, target: target)
+    }
+    return reply
+  }
+
+  private func awaitingAutomation(_ id: String) -> Bool {
+    automationCalls.contains(id) || automationRefreshes.contains(id)
+  }
+
+  private func bindAutomation(_ target: Engine, tabId: String) {
+    target.onAutomationConsent = { [weak self, weak target] prompt, reply in
+      guard let self, let target, !closed, order.contains(tabId), pendingAutomationConsent == nil,
+            pendingClose == nil, window?.attachedSheet == nil, let onAutomationConsent,
+            let snapshot = active == tabId ? state : tabs[tabId]?.state,
+            target === (active == tabId ? engine : tabs[tabId]?.engine),
+            prompt["tabId"] as? String == tabId, prompt["docId"] as? String == snapshot.doc,
+            prompt["incarnation"] as? String == snapshot.incarnation,
+            let client = prompt["clientName"] as? String, let origin = prompt["origin"] as? String,
+            let access = prompt["access"] as? String else {
+        reply(["approved": false])
+        return
+      }
+      func label(_ value: String) -> String {
+        let clean = value.unicodeScalars.compactMap { scalar -> Unicode.Scalar? in
+          switch scalar.value {
+          case 0x0A, 0x0D, 0x85, 0x2028, 0x2029: return " "
+          case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: return nil
+          default: return scalar
+          }
+        }
+        return "\u{2068}" + String(String.UnicodeScalarView(clean)) + "\u{2069}"
+      }
+      let name = active == tabId ? filename : tabs[tabId]?.filename ?? ""
+      pendingAutomationConsent = (tabId, reply)
+      onAutomationConsent([
+        "Client: " + label(client), "Origin: " + label(origin),
+        "Tab: " + label(name) + " · " + label(tabId),
+        "Document: " + label(snapshot.doc), "Requested access: " + label(access)
+      ].joined(separator: "\n"))
+    }
+    target.onAutomationChanged = { [weak self, weak target] in
+      if let target { self?.refreshAutomation(tabId, target: target) }
+    }
+  }
+
+  func resolveAutomationConsent(_ choice: String) {
+    let pending = pendingAutomationConsent
+    pendingAutomationConsent = nil
+    pending?.reply(choice == "read" ? ["approved": true, "access": "read"] : ["approved": choice == "edit"])
+  }
+
+  private func dismissAutomationConsent(for id: String) {
+    guard pendingAutomationConsent?.tabId == id else { return }
+    resolveAutomationConsent("deny")
+    onAutomationConsent?("")
+  }
+
+  private func refreshAutomation(_ id: String, target: Engine) {
+    guard automationRefreshes.insert(id).inserted else { return }
+    Task { @MainActor [weak self, weak target] in
+      guard let self else { return }
+      while !closed, order.contains(id),
+            busy || start != nil || resizing != nil || hasMarkedText() || styleRange != nil || rangeLink != nil {
+        try? await Task.sleep(for: .milliseconds(50))
+      }
+      automationRefreshes.remove(id)
+      guard let target, !closed, order.contains(id) else { return }
+      run(keepingLabel: true) { [self] in
+        let next: Snapshot = try await target.request(["op": "automationSnapshot"])
+        guard !closed else { return }
+        if active == id, engine === target {
+          try show(next)
+        } else if var tab = tabs[id], tab.engine === target {
+          try cacheRasters(next, pictures: &tab.pictures, checks: &tab.checks)
+          tab.state = next
+          tabs[id] = tab
+        }
+      }
+    }
   }
 
   // Exact's own drop host takes only text fields, so files land on the canvas.
@@ -4585,11 +4716,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard state?.tour != true else { return }
     apply(["kind": "create", "name": "Port witness", "x": 16, "y": 20, "width": 80, "height": 60])
   }
-  func armPolygon() {
+  func armPolygon() { armPolygonalShape(.polygon) }
+  func armStar() { armPolygonalShape(.star) }
+  private func armPolygonalShape(_ shape: DrawShape) {
     guard state?.tour == false, !busy, start == nil, !hand, zoomKey == nil, resizing == nil, !canReplaceText,
           window?.makeFirstResponder(self) == true, !busy else { return }
     clearHover()
-    drawTool = .polygon
+    drawTool = shape
   }
   func queueLabelHistory(_ kind: String) -> Bool {
     finishMarkedInput()
@@ -6320,8 +6453,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             window?.makeFirstResponder(self) == true, let shape = drawTool, !busy else { return }
       selectedGuide = nil
       start = p
+      let parent = shape == .rectangle ? DrawFrame.target(in: state.drawFrames ?? [], at: pane.unproject(p)) : nil
       shapeDraft = ShapeDraft(shape: shape, tab: active, page: state.page, index: index,
-                                    visit: state.visit, revision: state.revision, pane: pane, snapToPixels: snapToPixels)
+                              visit: state.visit, revision: state.revision, pane: pane,
+                              snapToPixels: snapToPixels, parent: parent)
       return
     }
     selectedGuide = nil
@@ -6659,6 +6794,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       var intent: [String: Any] = ["kind": "create", "shape": draw.shape.rawValue, "name": draw.shape.name,
                                    "x": box.minX, "y": box.minY, "width": box.width, "height": box.height]
       if let rotation = geometry.rotation { intent["rotation"] = rotation }
+      if let parent = draw.parent { intent["parentId"] = parent.id }
       apply(intent)
       return
     }
@@ -6817,6 +6953,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
     cancelOperation(nil)
     closed = true
+    if let id = pendingAutomationConsent?.tabId { dismissAutomationConsent(for: id) }
     restoreAppearance()
     afterEdit = nil
     drops = []
