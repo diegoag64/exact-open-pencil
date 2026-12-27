@@ -1767,22 +1767,42 @@ class Workspace {
       const clearDrop = () => {
         for (const el of this.find(".layers").querySelectorAll("[data-drop]")) delete el.dataset.drop;
       };
+      const dropIntent = (target, mode) => {
+        const tree = layerTree(this.state.rows, this.state.page);
+        const sourceItem = tree.find(item => item.row.id === drag.id);
+        const targetItem = tree.find(item => item.row.id === target);
+        if (!sourceItem || !targetItem) return;
+        const isFlex = id => tree.some(({ row }) => row.id === id && row.flexLayout);
+        const parentId = mode === "into" ? target : targetItem.parentId;
+        if (isFlex(sourceItem.parentId) || isFlex(parentId)) {
+          const from = sourceItem.row.childOrderIndex, to = targetItem.row.childOrderIndex;
+          if (mode === "into" || sourceItem.parentId !== parentId || from == null || to == null) return;
+          const value = to + Number(mode === "after") - Number(from < to);
+          if (value !== from) return { kind: "layout", id: drag.id, field: "childOrder", value };
+          return;
+        }
+        const index = mode === "into" ? 0 : targetItem.index + Number(mode === "after") -
+          Number(sourceItem.parentId === parentId && sourceItem.index < targetItem.index);
+        return { kind: "reparent", id: drag.id, parentId, index };
+      };
       const onMove = moveEvent => {
         if (moveEvent.pointerId !== drag.pointer || this.layerDrag !== drag) return;
         if (!drag.moved && Math.hypot(moveEvent.clientX - drag.startX, moveEvent.clientY - drag.startY) < 4) return;
         drag.moved = true;
         clearDrop();
         const hit = this.host.shadowRoot.elementFromPoint(moveEvent.clientX, moveEvent.clientY)?.closest?.(".layers button[data-layer]");
+        drag.target = null;
+        drag.mode = null;
         if (hit && hit.dataset.layer !== drag.id) {
           const rect = hit.getBoundingClientRect();
           const ratio = rect.height ? (moveEvent.clientY - rect.top) / rect.height : 0.5;
-          drag.target = hit.dataset.layer;
-          drag.mode = hit.classList.contains("frame") && ratio >= 0.25 && ratio <= 0.75
+          const mode = hit.classList.contains("frame") && ratio >= 0.25 && ratio <= 0.75
             ? "into" : (ratio < 0.5 ? "before" : "after");
-          hit.dataset.drop = drag.mode;
-        } else {
-          drag.target = null;
-          drag.mode = null;
+          if (dropIntent(hit.dataset.layer, mode)) {
+            drag.target = hit.dataset.layer;
+            drag.mode = mode;
+            hit.dataset.drop = mode;
+          }
         }
       };
       const onKey = keyEvent => {
@@ -1794,26 +1814,14 @@ class Workspace {
       const finish = endEvent => {
         if (endEvent && endEvent.pointerId !== drag.pointer) return;
         if (this.layerDrag !== drag) return;
-        const commit = endEvent?.type === "pointerup" && drag.moved && drag.target && this.state;
-        const { id, target, mode } = drag;
+        const commit = endEvent?.type === "pointerup" && drag.moved && this.state;
+        const { target, mode } = drag;
         this.cancelLayerDrag();
         if (!commit) return;
         this.suppressLayerClick = true;
         setTimeout(() => { this.suppressLayerClick = false; }, 0);
-        const tree = layerTree(this.state.rows, this.state.page);
-        const sourceItem = tree.find(item => item.row.id === id);
-        const targetItem = tree.find(item => item.row.id === target);
-        if (!targetItem) return;
-        let parentId, index;
-        if (mode === "into") {
-          parentId = targetItem.row.id;
-          index = 0;
-        } else {
-          parentId = targetItem.parentId;
-          const same = sourceItem && sourceItem.parentId === parentId && sourceItem.index < targetItem.index;
-          index = mode === "before" ? (same ? targetItem.index - 1 : targetItem.index) : (same ? targetItem.index : targetItem.index + 1);
-        }
-        this.apply({ kind: "reparent", id, parentId, index });
+        const intent = target && dropIntent(target, mode);
+        if (intent) this.apply(intent);
       };
       drag.cleanup = () => {
         clearDrop();
