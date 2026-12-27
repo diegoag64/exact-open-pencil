@@ -28,6 +28,7 @@ import { indexedPathGlyphs, openArchive } from "./archive.mjs";
 import { createDocumentGraph, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
+import { layOutPreparedText } from "@open-pencil/core/layout";
 import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
@@ -37,10 +38,11 @@ import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentF
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
-import { figTransferDocument } from "./fig-transfer.mjs";
+import { editableImageFillIndex, figTransferDocument } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
+import { variableEdits } from "./session.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
@@ -221,7 +223,7 @@ function insertShape(editor, page, intent) {
           }),
           fills: shape === "FRAME" ? [structuredClone(DEFAULT_FRAME_FILL)]
             : shape === "SECTION" ? [structuredClone(SECTION_DEFAULT_FILLS.light)]
-            : shape === "POLYGON" ? [structuredClone(DEFAULT_SHAPE_FILL)]
+            : shape === "POLYGON" || shape === "STAR" ? [structuredClone(DEFAULT_SHAPE_FILL)]
             : [{ type: "SOLID", color: { r: 0.25, g: 0.5, b: 0.75, a: 1 }, opacity: 1, visible: true }],
         },
         id,
@@ -275,8 +277,10 @@ function vectorLayer(node) {
     !node.internalOnly && !node.isMask;
 }
 
-function simplePolygon(node) {
-  return node?.type === "POLYGON" && node.pointCount === 3 && !node.cornerRadius &&
+function simplePolygonalShape(node) {
+  return ((node?.type === "POLYGON" && node.pointCount === 3) ||
+    (node?.type === "STAR" && node.pointCount === 5 && node.starInnerRadius > 0 && node.starInnerRadius < 1)) &&
+    !node.cornerRadius &&
     !node.isMask && !node.internalOnly && !node.fillGeometry.length && !node.strokes.some(paintShows);
 }
 
@@ -285,7 +289,7 @@ function simplePolygon(node) {
 // Path lettering needs the saved glyphs. Core places them relative to
 // the path box, which can differ from the enclosing selection box.
 function pageLeaf(node) {
-  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || simplePolygon(node) || vectorLayer(node) ||
+  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || simplePolygonalShape(node) || vectorLayer(node) ||
     (node?.type === "STICKY" && !node.isMask && !node.internalOnly && !node.skew) ||
     (node?.type === "TEXT" && !node.isMask && !node.internalOnly &&
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
@@ -485,7 +489,12 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       row.paddingRight = n.paddingRight;
       row.paddingBottom = n.paddingBottom;
       row.paddingLeft = n.paddingLeft;
-      if (n.layoutMode !== "GRID") row.itemSpacing = n.itemSpacing;
+      if (n.layoutMode !== "GRID") {
+        row.itemSpacing = n.itemSpacing;
+        row.primaryAxisAlign = n.primaryAxisAlign;
+        row.counterAxisAlign = n.counterAxisAlign;
+        row.layoutWrap = n.layoutWrap;
+      }
     }
     // Frame padding uses rectangular hits even outside a painted corner.
     // Keep the drawing path separate from rectangle hit geometry.
@@ -599,9 +608,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       }
       continue;
     }
-    const polygon = simplePolygon(n) && graph.getNode(n.parentId)?.type === "CANVAS";
-    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse && !line && !polygon) continue;
-    if (!world && (line || n.rotation || n.skew || ((circle || ellipse || polygon || n.type === "TEXT") && (n.flipX || n.flipY)))) {
+    const polygonal = simplePolygonalShape(n) && graph.getNode(n.parentId)?.type === "CANVAS";
+    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse && !line && !polygonal) continue;
+    if (!world && (line || n.rotation || n.skew || ((circle || ellipse || polygonal || n.type === "TEXT") && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
       Object.assign(row, projectedBox(n, graph, row));
@@ -632,7 +641,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
     };
     if (line) row.outline.strokeCap = n.strokeCap;
-    if (polygon) row.outline.pointCount = n.pointCount;
+    if (polygonal) row.outline.pointCount = n.pointCount;
+    if (polygonal && n.type === "STAR") row.outline.starInnerRadius = n.starInnerRadius;
     if (world) row.worldOutline = true;
     if (circle || ellipse) {
       row.outline.arcData = n.arcData;
@@ -714,6 +724,9 @@ async function projection(index = chapter, prepared) {
     clearedImages.push(...extra.clearedImages);
   }
   if (!chapters) {
+    if (state.selection.length === 1 &&
+        editableImageFillIndex(graph, graph.getNode(state.selection[0]), state.page) >= 0)
+      state.imageTarget = state.selection[0];
     if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page)) {
       state.textTarget = state.selection[0];
       const node = graph.getNode(state.textTarget);
@@ -1828,6 +1841,31 @@ async function transfer(message, state, native, rasterizer) {
   }
 }
 
+async function applyVariables(request) {
+  return withHeadlessExport(async renderer => {
+    const textIds = [...graph.getAllNodes()].filter(node => node.type === "TEXT").map(node => node.id);
+    const options = { treatUnknownCoverageAsMissing: true };
+    await prepareGraphFonts(graph, textIds, options);
+    renderer.syncFontGeneration();
+    const pending = new Set();
+    const measure = (node, width) => {
+      const size = renderer.measureTextNode(node, width);
+      if (!size && node.type === "TEXT" && node.text) pending.add(node.id);
+      return size;
+    };
+    const result = withTextMeasurer(measure, () => view.apply(request));
+    if (!result.reason && pending.size) {
+      // The edit itself can introduce a new face or script, like a text style
+      // or a string token. Retry only the text measured before its fonts were ready.
+      await prepareGraphFonts(graph, [...pending], options);
+      renderer.syncFontGeneration();
+      withTextMeasurer((node, width) => renderer.measureTextNode(node, width), () =>
+        graph.applyDerivedLayoutDuring(() => layOutPreparedText(graph, pending)));
+    }
+    return result;
+  });
+}
+
 export const automationSession = () => chapters ? null : session;
 export const canRunAutomation = () => !ticket;
 
@@ -2036,7 +2074,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   let { intent } = message;
   if (
-    !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector"].includes(intent.kind) ||
+    (!variableEdits.has(intent.kind) &&
+      !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector"].includes(intent.kind)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
@@ -2101,7 +2140,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   // History can change text or shaders without naming their layer.
   // Watch the committed graph only, never a draft or a placement edit.
   const redraw = new Map();
-  const layoutOrHistory = ["layout", "undo", "redo"].includes(intent.kind);
+  const laysVariables = view.laysVariables(intent.kind);
+  const layoutOrHistory = laysVariables || ["layout", "undo", "redo"].includes(intent.kind);
   const fillEdit = intent.kind === "setShaderPaint";
   const effectEdit = intent.kind === "setShaderEffect" || intent.kind === "setShaderEffects";
   const previousFill = fillEdit && graph.getNode(intent.id);
@@ -2122,12 +2162,12 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       if (image && image !== previousFillImage && !graph.images.has(image)) privateFrames.add(image);
     }
     if (!rasterizer) return;
-    const textEffect = rasterizer.effectInput && node.type === "TEXT" &&
-      textRasterFields.some(key => key in changes) && shaderEffectChain(node);
+    const textChanged = node.type === "TEXT" && textRasterFields.some(key => key in changes);
+    const textEffect = rasterizer.effectInput && textChanged && shaderEffectChain(node);
     const changedGeometry = layoutOrHistory &&
       ("width" in changes || "height" in changes || "x" in changes || "y" in changes);
     const changedEffectInput = rasterizer.effectInput &&
-      ("fills" in changes || "effects" in changes || "pluginData" in changes || changedGeometry) &&
+      ("fills" in changes || "effects" in changes || "pluginData" in changes || changedGeometry || textChanged) &&
       graph.closest(id, layer => !!shaderEffectChain(layer));
     const changedFill = (fillEdit || layoutOrHistory) &&
       ("fills" in changes || "pluginData" in changes || "width" in changes || "height" in changes) &&
@@ -2147,7 +2187,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         ? intent.op === "flatten"
           ? await withHeadlessExport(async (renderer, ck) => applyVector({ renderer, ck }))
           : applyVector()
-        : view.apply(request);
+        : laysVariables ? await applyVariables(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);
   } finally {
     if (release) release();

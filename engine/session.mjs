@@ -23,7 +23,7 @@ import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-g
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
-import { bindingError, collectionEdits, collectionError, editCollection, modeError, needsTextMeasurer,
+import { bindingError, collectionEdits, collectionError, editCollection, losesPathLettering, modeError, needsTextMeasurer,
   onPage, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
@@ -157,7 +157,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", ...collectionEdits, ...styleEdits]);
+export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", ...collectionEdits, ...styleEdits]);
 const edits = new Set([...textEdits, ...variableEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
@@ -714,7 +714,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             height === 0 && Math.abs(intent.rotation) <= 180 ? null : "invalid";
         }
         return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" ||
-          intent.shape === "FRAME" || intent.shape === "SECTION" || intent.shape === "POLYGON") &&
+          intent.shape === "FRAME" || intent.shape === "SECTION" || intent.shape === "POLYGON" ||
+          intent.shape === "STAR") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
           ((intent.shape === undefined || intent.shape === "RECTANGLE") ||
             (width <= 4096 && height <= 4096)) &&
@@ -1082,7 +1083,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
-    if (kind === "styleBinding") {
+    const mayReshapePath = kind === "variableValue" || kind === "variableMode";
+    if (kind === "styleBinding" || mayReshapePath) {
       try {
         if (populateAllFigPages(graph)) {
           const error = validate(page, intent);
@@ -1092,10 +1094,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return refuse("page-load");
       }
     }
-    const lays = variableEdits.has(kind) ||
-      (kind === "undo" && variableEntries.has(history.peekUndo())) ||
-      (kind === "redo" && variableEntries.has(history.peekRedo()));
-    if (lays && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
+    if (laysVariables(kind) && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
+    if (mayReshapePath && losesPathLettering(graph, intent)) return refuse("invalid");
     let layoutChange;
     if (kind === "layout") {
       const node = graph.getNode(id);
@@ -1335,6 +1335,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return structuredClone(result);
   }
 
+  function laysVariables(kind) {
+    return variableEdits.has(kind) ||
+      (kind === "undo" && variableEntries.has(history.peekUndo())) ||
+      (kind === "redo" && variableEntries.has(history.peekRedo()));
+  }
+
   function attach(id, access = "edit") {
     if (closed || !key(id) || views.has(id) || !["edit", "move", "read"].includes(access)) {
       throw new Error("invalid attachment");
@@ -1365,6 +1371,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return {
       request,
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
+      laysVariables,
       recordTransfer({ revision: expected, page, visit }, label, edit) {
         if (!active() || access !== "edit" || saving || expected !== revision ||
             page !== view.page || visit !== view.visit) throw Error("Transfer target changed");
