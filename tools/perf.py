@@ -16,6 +16,9 @@ parser.add_argument("--out", type=Path, help="write summary.json and perf-summar
 args = parser.parse_args()
 out = args.out.resolve() if args.out is not None else None
 bun = runtime()
+resolved_bun = shutil.which(bun)
+if resolved_bun is not None:
+    bun = str(Path(resolved_bun).resolve())
 fixture = "tests/fixtures/gold-preview.fig"
 digest = json.loads((ROOT / "tools/archive/fixtures.json").read_text())[fixture]
 check_asset(SOURCE / fixture, digest)
