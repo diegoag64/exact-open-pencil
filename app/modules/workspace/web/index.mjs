@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { gapLabels, imageReplacementLabels, paddingLabels } from "./locale.mjs";
+import { gapLabels, imageCropLabels, imageReplacementLabels, paddingLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -20,6 +20,7 @@ import { documentDrafts } from "./drafts.mjs";
 import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
+const imageCropFields = ["x", "y", "width", "height"];
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -1029,6 +1030,11 @@ class Workspace {
             <label>Y<input type="number" step="any" disabled></label></div>
           <button type="button" id="replace-image" hidden disabled></button>
           <input type="file" id="replacement-image" accept="${replacementImageTypes.join(",")}" hidden>
+          <button type="button" id="crop-image" aria-controls="image-crop" aria-expanded="false" hidden disabled></button>
+          <form id="image-crop" class="fields" aria-labelledby="crop-image" hidden>
+            ${imageCropFields.map(key => `<label><span></span><input name="${key}" type="number" min="0" max="100" step="any" required></label>`).join("")}
+            <button type="submit" disabled></button><button type="button"></button>
+          </form>
           <div class="fields flex-gap" data-layout-field="itemSpacing" hidden>
             <label><span></span><input type="number" step="any" min="0" disabled></label>
           </div>
@@ -1311,14 +1317,12 @@ class Workspace {
     };
     this.file = this.find('[accept=".fig"]');
     this.replaceImageButton = this.find("#replace-image");
+    this.bindImageCrop();
     const replacement = this.find("#replacement-image");
     let imageChoice;
     this.replaceImageButton.onclick = () => {
-      const tab = this.tabs.get(this.active);
-      if (!this.state?.imageTarget || !tab?.worker || this.busy) return;
-      const { imageTarget, page, activePane, visit, revision } = this.state;
-      imageChoice = { tab, worker: tab.worker, nodeId: imageTarget, page, activePane, visit, revision };
-      replacement.click();
+      imageChoice = this.imageChoice();
+      if (imageChoice) replacement.click();
     };
     replacement.oncancel = () => { imageChoice = undefined; };
     replacement.onchange = async () => {
@@ -1329,11 +1333,7 @@ class Workspace {
         imageChoice = undefined;
         return;
       }
-      const { tab, worker, nodeId, page, activePane, visit, revision } = choice;
-      const isCurrent = () => !this.closed && !this.busy && this.tabs.get(this.active) === tab &&
-        this.worker === worker && this.state?.imageTarget === nodeId && this.state.page === page &&
-        this.state.activePane === activePane && this.state.visit === visit && this.state.revision === revision;
-      if (!isCurrent()) {
+      if (!this.currentImageChoice(choice)) {
         imageChoice = undefined;
         return;
       }
@@ -1345,9 +1345,10 @@ class Workspace {
       } catch { /* An unreadable file is handled like an invalid image. */ }
       if (imageChoice !== choice) return;
       imageChoice = undefined;
-      if (!isCurrent()) return;
+      if (!this.currentImageChoice(choice)) return;
       if (!bytes) return this.notice(imageReplacementLabels[this.language][1], true);
       this.activeCanvas().focus({ preventScroll: true });
+      const { tab, nodeId } = choice;
       await this.canvasTransfer("replaceImage", { doc: tab, nodeId, bytes, mimeType, resetCrop: false });
     };
     this.boxOptions = this.find(".text-box-options");
@@ -3486,6 +3487,7 @@ class Workspace {
     let followUp, failure;
     this.busy = true;
     this.replaceImageButton.disabled = true;
+    this.cropImageButton.disabled = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
@@ -3580,6 +3582,73 @@ class Workspace {
       throw failure;
     });
   }
+  imageChoice() {
+    const tab = this.tabs.get(this.active);
+    if (this.closed || this.busy || !this.state?.imageTarget || !tab?.worker) return;
+    const { imageTarget: nodeId, page, activePane, visit, revision } = this.state;
+    return { tab, worker: tab.worker, nodeId, page, activePane, visit, revision };
+  }
+  currentImageChoice({ tab, worker, nodeId, page, activePane, visit, revision }) {
+    const current = this.imageChoice();
+    return current?.tab === tab && this.worker === worker && current.nodeId === nodeId && current.page === page &&
+      current.activePane === activePane && current.visit === visit && current.revision === revision;
+  }
+  bindImageCrop() {
+    const button = this.cropImageButton = this.find("#crop-image");
+    const form = this.imageCropForm = this.find("#image-crop");
+    const fields = [...form.querySelectorAll("input")];
+    const [apply, cancel] = form.querySelectorAll("button");
+    const cropValue = () => {
+      if (!this.imageCropChoice || fields.some(field => !field.validity.valid) ||
+          fields.every(field => field.valueAsNumber === Number(field.defaultValue))) return;
+      const [left, top, wide, high] = fields.map(field => field.valueAsNumber);
+      if (left + wide > 100 || top + high > 100) return;
+      const x = left / 100, y = top / 100;
+      const width = Math.min(wide / 100, 1 - x), height = Math.min(high / 100, 1 - y);
+      if (Math.fround(width) > 0 && Math.fround(height) > 0) return { x, y, width, height };
+    };
+    const dismiss = () => {
+      this.closeImageCrop();
+      button.focus({ preventScroll: true });
+    };
+    button.onclick = () => {
+      if (!form.hidden) return dismiss();
+      const choice = this.imageChoice();
+      if (!choice || !this.state.imageCropWindow) return;
+      this.imageCropChoice = choice;
+      for (const field of fields) {
+        field.defaultValue = String(Number((100 * this.state.imageCropWindow[field.name]).toPrecision(8)));
+        field.value = field.defaultValue;
+      }
+      apply.disabled = true;
+      button.setAttribute("aria-expanded", "true");
+      form.hidden = false;
+      fields[0].focus({ preventScroll: true });
+    };
+    cancel.onclick = dismiss;
+    form.onkeydown = event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismiss();
+    };
+    form.oninput = () => { apply.disabled = !cropValue(); };
+    form.onsubmit = event => {
+      event.preventDefault();
+      const choice = this.imageCropChoice;
+      const crop = cropValue();
+      if (!crop || !this.currentImageChoice(choice)) return;
+      const { tab, nodeId } = choice;
+      this.closeImageCrop();
+      this.activeCanvas().focus({ preventScroll: true });
+      this.canvasTransfer("cropImage", { doc: tab, nodeId, crop });
+    };
+  }
+  closeImageCrop() {
+    this.imageCropChoice = undefined;
+    this.imageCropForm.hidden = true;
+    this.cropImageButton.setAttribute("aria-expanded", "false");
+  }
   canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
@@ -3610,6 +3679,7 @@ class Workspace {
           nodeId, crop, bytes, mimeType, resetCrop,
           revision: this.state.revision, pane: this.state.activePane });
       } catch (error) {
+        if (action === "cropImage") throw Error(imageCropLabels[this.language][7]);
         if (action !== "replaceImage") throw error;
         throw Error(imageReplacementLabels[this.language][1]);
       }
@@ -3653,6 +3723,11 @@ class Workspace {
   publishLanguage(code) {
     this.language = code;
     this.replaceImageButton.textContent = imageReplacementLabels[code][0];
+    const [crop, ...cropLabels] = imageCropLabels[code];
+    this.cropImageButton.textContent = crop;
+    this.imageCropForm.querySelectorAll("label span, button").forEach((element, index) => {
+      element.textContent = cropLabels[index];
+    });
     const [warning, support, dismiss] = gamutLabels[code];
     this.gamut.querySelector("span").textContent = warning;
     this.gamut.querySelector("a").textContent = support;
@@ -4415,7 +4490,7 @@ class Workspace {
       };
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || message.op === "open" ||
-          (message.op === "transfer" && message.action === "replaceImage") ||
+          (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
@@ -5476,6 +5551,10 @@ class Workspace {
     this.inspectLink();
     this.replaceImageButton.hidden = !this.state?.imageTarget;
     this.replaceImageButton.disabled = this.replaceImageButton.hidden || this.busy;
+    this.cropImageButton.hidden = !this.state?.imageCropWindow;
+    this.cropImageButton.disabled = this.cropImageButton.hidden || this.busy;
+    if (this.imageCropChoice && (this.cropImageButton.hidden || !this.currentImageChoice(this.imageCropChoice)))
+      this.closeImageCrop();
     const row = this.selected();
     this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
     this.updateSelectionName(row);

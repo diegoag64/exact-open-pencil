@@ -8,7 +8,7 @@ import { figFileKind, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/c
 import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { convertColor } from "@open-pencil/scene-graph/color";
-import { computeImageHash, imageHeader } from "@open-pencil/scene-graph/images";
+import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
 import { createDefaultNode } from "@open-pencil/scene-graph/node-defaults";
@@ -224,6 +224,19 @@ export function editableImageFillIndex(graph, node, page) {
   if (!node || graph.pageOf(node.id) !== page || overrideTarget(graph, node) ||
       graph.closest(node.id, ancestor => ancestor.locked || ancestor.internalOnly || ancestor.isMask)) return;
   return node.fills.findIndex(fill => fill.type === "IMAGE");
+}
+
+export function imageCropWindow(graph, node, index) {
+  const fill = node.fills[index];
+  const bytes = graph.images.get(fill.imageHash);
+  const image = bytes && imageHeader(bytes);
+  if (!image || node.width <= 0 || node.height <= 0) return;
+  const transform = (fill.imageScaleMode === "CROP" && fill.imageTransform) ||
+    coverImageTransform(node.width, node.height, image.width, image.height);
+  const { m00: width, m01, m02: x, m10, m11: height, m12: y } = transform;
+  if (m01 !== 0 || m10 !== 0 || width <= 0 || height <= 0 ||
+      ![x, y, width, height].every(Number.isFinite)) return;
+  return { x, y, width, height };
 }
 
 export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage }) {

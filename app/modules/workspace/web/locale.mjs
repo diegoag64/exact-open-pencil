@@ -381,6 +381,21 @@ export const panelLabels = {
   "zh-CN": {"navigation": "移动面板导航", "layers": "图层", "pages": "页面", "design": "设计", "position": "位置", "noSelection": "未选择任何内容"},
 };
 
+export const imageCropLabels = {
+  "en": ["Crop image", "X (%)", "Y (%)", "Width (%)", "Height (%)", "Apply crop", "Cancel", "The image could not be cropped."],
+  "ar": ["اقتصاص الصورة", "X (%)", "Y (%)", "العرض (%)", "الارتفاع (%)", "تطبيق الاقتصاص", "إلغاء", "تعذّر اقتصاص الصورة."],
+  "de": ["Bild zuschneiden", "X (%)", "Y (%)", "Breite (%)", "Höhe (%)", "Zuschnitt anwenden", "Abbrechen", "Das Bild konnte nicht zugeschnitten werden."],
+  "es": ["Recortar imagen", "X (%)", "Y (%)", "Ancho (%)", "Alto (%)", "Aplicar recorte", "Cancelar", "No se pudo recortar la imagen."],
+  "fr": ["Recadrer l’image", "X (%)", "Y (%)", "Largeur (%)", "Hauteur (%)", "Appliquer le recadrage", "Annuler", "Impossible de recadrer l’image."],
+  "it": ["Ritaglia immagine", "X (%)", "Y (%)", "Larghezza (%)", "Altezza (%)", "Applica ritaglio", "Annulla", "Impossibile ritagliare l’immagine."],
+  "ja": ["画像を切り抜く", "X (%)", "Y (%)", "幅 (%)", "高さ (%)", "切り抜きを適用", "キャンセル", "画像を切り抜けませんでした。"],
+  "ko": ["이미지 자르기", "X (%)", "Y (%)", "너비 (%)", "높이 (%)", "자르기 적용", "취소", "이미지를 자를 수 없습니다."],
+  "pl": ["Przytnij obraz", "X (%)", "Y (%)", "Szerokość (%)", "Wysokość (%)", "Zastosuj przycięcie", "Anuluj", "Nie udało się przyciąć obrazu."],
+  "pt-BR": ["Cortar imagem", "X (%)", "Y (%)", "Largura (%)", "Altura (%)", "Aplicar corte", "Cancelar", "Não foi possível cortar a imagem."],
+  "ru": ["Обрезать изображение", "X (%)", "Y (%)", "Ширина (%)", "Высота (%)", "Применить обрезку", "Отмена", "Не удалось обрезать изображение."],
+  "zh-CN": ["裁剪图片", "X (%)", "Y (%)", "宽度 (%)", "高度 (%)", "应用裁剪", "取消", "无法裁剪图片。"],
+};
+
 export const imageReplacementLabels = {
   "en": ["Replace image", "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."],
   "ar": ["استبدال الصورة", "تعذّر استبدال الصورة. اختر صورة PNG أو JPEG أو WebP صالحة."],

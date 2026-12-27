@@ -13,7 +13,7 @@ const paste = (target, representations) => target.evaluate((element, data) => {
 }, representations);
 
 const [dist, proof] = process.argv.slice(2).map(path => resolve(path));
-const replaceImage = process.argv[4] === "--replace-image";
+const mode = process.argv[4];
 const source = resolve(".parity/source");
 const { chromium, expect } = await import(pathToFileURL(source + "/node_modules/@playwright/test/index.mjs"));
 const mime = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm" };
@@ -67,15 +67,17 @@ try {
   };
   await snapshot(0);
   const mod = process.platform === "darwin" ? "Meta" : "Control";
-  const png = color => page.evaluate(color => {
+  const png = (color, right = color) => page.evaluate(([color, right]) => {
     const image = document.createElement("canvas");
     image.width = 120;
     image.height = 80;
     const ctx = image.getContext("2d");
     ctx.fillStyle = color;
-    ctx.fillRect(0, 0, image.width, image.height);
+    ctx.fillRect(0, 0, image.width / 2, image.height);
+    ctx.fillStyle = right;
+    ctx.fillRect(image.width / 2, 0, image.width / 2, image.height);
     return image.toDataURL().split(",")[1];
-  }, color);
+  }, [color, right]);
   const drop = (files) => canvas.evaluate((element, files) => {
     const dataTransfer = new DataTransfer();
     for (const { name, bytes, type } of files)
@@ -92,7 +94,8 @@ try {
     return { accepted, expected: [expected.x, expected.y] };
   }, files);
   const image = { name: "Probe.png", bytes: await png("#7b53db"), type: "image/png" };
-  if (replaceImage) await verifyReplacement();
+  if (mode === "--replace-image") await verifyReplacement();
+  else if (mode === "--crop-image") await verifyCrop();
   else await verifyTransfer();
 
   async function verifyTransfer() {
@@ -180,6 +183,83 @@ try {
     assert.equal(await page.locator("#workspace-tabs").getByRole("button", { name: /^Transfer fixture\.fig/ }).count(), 0);
     assert.deepEqual(errors, []);
     console.log("PASS shipped Chromium canvas: tab close cancels a pending worker transfer");
+  }
+
+  async function verifyCrop() {
+    const crop = page.getByRole("button", { name: "Crop image", exact: true });
+    const apply = page.getByRole("button", { name: "Apply crop", exact: true });
+    const left = page.getByRole("spinbutton", { name: "X (%)", exact: true });
+    const width = page.getByRole("spinbutton", { name: "Width (%)", exact: true });
+    assert.equal(await crop.isVisible(), false);
+    await page.getByTestId("insert").click();
+    const solid = await snapshot(1);
+    assert.equal(await crop.isVisible(), false);
+    const striped = { ...image, bytes: await png("#7b53db", "#18be65") };
+    assert.equal((await drop([striped])).accepted, true);
+    const dropped = await snapshot(2);
+    const layerId = dropped.children.split(",").find(id => id !== solid.children);
+    const select = async id => {
+      await page.locator(`[data-layer="${id}"]`).click();
+      await board.and(page.locator(`[data-selection="${id}"][aria-busy="false"]`)).waitFor();
+    };
+    await select(layerId);
+    assert.equal(await crop.isVisible(), true, "Selected image must expose the crop editor");
+    const pixelCounts = () => canvas.evaluate(element => {
+      const { data } = element.getContext("2d").getImageData(0, 0, element.width, element.height);
+      let purple = 0, green = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] !== 255) continue;
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        if (r > 100 && r < 150 && g > 60 && g < 105 && b > 200) purple++;
+        if (r < 50 && g > 165 && g < 215 && b > 75 && b < 130) green++;
+      }
+      return { purple, green };
+    });
+    const original = await pixelCounts();
+    assert.ok(original.purple > 100 && original.green > 100);
+    await crop.click();
+    assert.equal(await left.inputValue(), "0");
+    assert.equal(await width.inputValue(), "100");
+    await left.fill("50");
+    assert.equal(await apply.isDisabled(), true, "Crop must stay inside the source image");
+    await width.fill("50");
+    await width.press("Escape");
+    assert.equal(await apply.isVisible(), false);
+    await snapshot(2);
+    assert.deepEqual(await pixelCounts(), original);
+    await crop.click();
+    await left.fill("50");
+    await width.fill("50");
+    await select(solid.children);
+    assert.equal(await apply.isVisible(), false);
+    assert.equal(await crop.isVisible(), false);
+    await select(layerId);
+    await crop.click();
+    assert.equal(await left.inputValue(), "0", "Selection changes must discard the previous crop draft");
+    assert.equal(await apply.isDisabled(), true, "An unchanged crop should not create history");
+    await left.fill("50");
+    await width.fill("50");
+    await apply.click();
+    const cropped = await snapshot(3);
+    assert.equal(cropped.children, dropped.children);
+    assert.equal(cropped.undo, "Crop image");
+    const rightOnly = await pixelCounts();
+    assert.equal(rightOnly.purple, 0);
+    assert.ok(rightOnly.green > 1.8 * original.green);
+    await crop.click();
+    assert.equal(await left.inputValue(), "50");
+    assert.equal(await width.inputValue(), "50");
+    await page.screenshot({ path: proof, animations: "disabled" });
+    await width.press("Escape");
+    await canvas.focus();
+    await page.keyboard.press(mod + "+z");
+    assert.equal((await snapshot(4)).redo, "Crop image");
+    assert.deepEqual(await pixelCounts(), original);
+    await page.keyboard.press(mod + "+Shift+z");
+    assert.equal((await snapshot(5)).undo, "Crop image");
+    assert.deepEqual(await pixelCounts(), rightOnly);
+    assert.deepEqual(errors, []);
+    console.log("PASS shipped Chromium canvas: crop pixels, invalid bounds, cancel, selection change and one-step undo/redo");
   }
 
   async function verifyReplacement() {
