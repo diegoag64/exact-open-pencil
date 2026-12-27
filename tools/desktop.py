@@ -119,6 +119,31 @@ def drawing_members(contract):
     return members
 
 
+def validate_swift_registration(swift):
+    token = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*')
+    uncommented = []
+    start = 0
+    while match := token.search(swift, start):
+        uncommented.append(swift[start:match.start()])
+        start = match.end()
+        if match.group() == "/*":
+            depth = 1
+            for marker in re.compile(r"/\*|\*/").finditer(swift, start):
+                depth += 1 if marker.group() == "/*" else -1
+                if not depth:
+                    start = marker.end()
+                    break
+            require(not depth, "macos: unterminated Swift block comment")
+        uncommented.append(" ")
+    uncommented.append(swift[start:])
+    source = "".join(uncommented)
+    for pattern in (r"\bclass WorkspaceModule:\s*ExactModule\b",
+                    r"override class var views:\s*\[String:\s*ExactNativeFactory\]",
+                    r"\bDrawing\.tag:\s*Drawing\.factory\b",
+                    r"\bclass Drawing:\s*LocalWorkspace_DrawingView\b"):
+        require(re.search(pattern, source), "macos: drawing-view Swift registration does not match")
+
+
 def validate_admission(root, manifest):
     packages = manifest.get("packages") if isinstance(manifest, dict) else None
     require(isinstance(packages, list) and "local/workspace" in packages,
@@ -130,12 +155,7 @@ def validate_admission(root, manifest):
             "app.contract: drawing-view is not mounted")
     members = drawing_members((root / MODULE / "module.contract").read_text())
     require((root / MAC_PROVIDER).is_file(), "macos: drawing-view Swift provider is missing")
-    swift = (root / MAC_PROVIDER).read_text()
-    for pattern in (r"\bclass WorkspaceModule:\s*ExactModule\b",
-                    r"override class var views:\s*\[String:\s*ExactNativeFactory\]",
-                    r"\bDrawing\.tag:\s*Drawing\.factory\b",
-                    r"\bclass Drawing:\s*LocalWorkspace_DrawingView\b"):
-        require(re.search(pattern, swift), "macos: drawing-view Swift registration does not match")
+    validate_swift_registration((root / MAC_PROVIDER).read_text())
     for host in ("linux", "windows"):
         require(not (root / MODULE / host).exists(), f"{host}: provider found on a blocked host")
     return members
@@ -192,6 +212,13 @@ def negative_controls(root, table):
         rejected[name] = expect_rejection(lambda: validate_table(root, data), expected)
     rejected["missing workspace registration"] = expect_rejection(
         lambda: validate_admission(root, {"packages": []}), "local/workspace is not registered")
+    swift = (root / MAC_PROVIDER).read_text()
+    factory = r"^([ \t]*)(\[Drawing\.tag:\s*Drawing\.factory[^\n]*)"
+    for name, replacement in (("line", r"\1// \2"), ("block", r"\1/* /* nested */ \2 */")):
+        commented, count = re.subn(factory, replacement, swift, flags=re.MULTILINE)
+        require(count == 1, "negative control: expected one Swift factory to comment out")
+        rejected[f"Swift factory in {name} comment"] = expect_rejection(
+            lambda: validate_swift_registration(commented), "Swift registration does not match")
     return rejected
 
 
