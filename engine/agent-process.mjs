@@ -7,6 +7,19 @@ const redacted = "[redacted]";
 const failure = (code, message) => Object.assign(new Error(message), { code });
 const sessionOpeners = new Set(["session/new", "session/load", "session/resume", "session/fork"]);
 const ownServer = "open-pencil";
+const agentStartupTimeoutMs = 60_000;
+const finishedSubagentStates = new Set(["idle", "unknown"]);
+const subagentStates = new Set(["running", "idle", "requires_action", "unknown"]);
+const turnUpdates = new Set(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk",
+  "tool_call", "tool_call_update", "plan"]);
+const resumeFailureCode = Symbol();
+
+function acpResumeFailure(error, agentID) {
+  const missingRollout = value => typeof value === "string" && value.includes("no rollout found for thread id");
+  if (error.code === -32002 || (agentID === "codex" && error.code === -32603 &&
+      (missingRollout(error.message) || missingRollout(error.data?.details)))) return "resume_unavailable";
+  return error.code === -32000 ? "auth_required" : "resume_retryable";
+}
 
 export function redactText(text, secrets = []) {
   const known = [...new Set(secrets.filter(secret => typeof secret === "string" && secret))]
@@ -161,7 +174,7 @@ async function terminate(handle) {
  */
 export function createAgentProcess(session, {
   launcher, onMessage = () => {}, onDiagnostic = () => {},
-  maxLineBytes = 256 * 1024 * 1024, maxRequestBytes = 1024 * 1024, startupTimeoutMs = 60_000,
+  maxLineBytes = 256 * 1024 * 1024, maxRequestBytes = 1024 * 1024, startupTimeoutMs = agentStartupTimeoutMs,
   redactSecrets = [],
 } = {}) {
   const spec = launchSpec(session);
@@ -196,8 +209,20 @@ export function createAgentProcess(session, {
       const call = reply && pending.get(message.id);
       if (call) {
         pending.delete(message.id);
-        if (message.error != null) call.reject(failure("request_failed", "Agent returned a request error."));
-        else call.resolve(message);
+        if (message.error != null) {
+          const error = failure("request_failed", "Agent returned a request error.");
+          if (kind === "acp" && call.method === "session/resume") {
+            error[resumeFailureCode] = acpResumeFailure(message.error, spec.agentID);
+          }
+          call.reject(error);
+        } else {
+          try {
+            call.onResult?.();
+            call.resolve(message);
+          } catch (error) {
+            call.reject(error);
+          }
+        }
       }
       onMessage(message);
     }
@@ -307,7 +332,7 @@ export function createAgentProcess(session, {
     }
   }
 
-  async function request(message) {
+  async function request(message, onResult) {
     if (state !== "running") throw notRunning();
     const id = message?.id;
     if (typeof id !== "string" && !Number.isFinite(id)) {
@@ -315,7 +340,7 @@ export function createAgentProcess(session, {
     }
     if (pending.has(id)) throw failure("duplicate_request", "An agent request already uses this id.");
     return new Promise((resolve, reject) => {
-      const call = { resolve, reject };
+      const call = { resolve, reject, method: message.method, onResult };
       pending.set(id, call);
       void send(message).catch(error => {
         if (pending.get(id) !== call) return;
@@ -354,5 +379,236 @@ export function createAgentProcess(session, {
     cancelTurn: params => send(kind === "acp"
       ? { jsonrpc: "2.0", method: "session/cancel", params }
       : { ...params, type: "session.cancel" }),
+  };
+}
+
+/** Tracks one ACP turn's output and tool attribution. It grants no tool permissions. */
+export function createAcpSubagentTracker(chatId, rootSessionId) {
+  const root = [];
+  const subagents = new Map();
+  const calls = new Map();
+  let ended = false;
+
+  function subagent(sessionId) {
+    if (!subagents.has(sessionId)) subagents.set(sessionId, { sessionId, updates: [] });
+    return subagents.get(sessionId);
+  }
+
+  function forgetCalls(sessionId) {
+    for (const [id, owner] of calls) {
+      if (owner === sessionId) calls.delete(id);
+    }
+  }
+
+  function note(params) {
+    const { sessionId, update } = params ?? {};
+    if (ended || typeof sessionId !== "string" || typeof update?.sessionUpdate !== "string") return;
+    if (update.sessionUpdate === "subagent_update") {
+      if (typeof update.sessionId !== "string" || update.sessionId === rootSessionId) return;
+      const child = subagent(update.sessionId);
+      child.parentSessionId = sessionId;
+      if (update.title !== undefined) child.title = update.title ?? undefined;
+      if (update.description !== undefined) child.description = update.description ?? undefined;
+      if (update.state !== undefined) {
+        const state = update.state?.state;
+        child.state = !update.state ? undefined : subagentStates.has(state) ? state : "unknown";
+        if (finishedSubagentStates.has(state)) forgetCalls(child.sessionId);
+      }
+      return;
+    }
+    const isRoot = sessionId === rootSessionId;
+    (isRoot ? root : subagent(sessionId).updates).push(structuredClone(update));
+    if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
+        typeof update.toolCallId === "string") {
+      if (isRoot || update.status === "completed" || update.status === "failed") calls.delete(update.toolCallId);
+      else calls.set(update.toolCallId, sessionId);
+    }
+  }
+
+  const snapshot = () => structuredClone({ root, subagents: [...subagents.values()] });
+  return {
+    note, snapshot,
+    subagentFor: (chat, callId) => chat === chatId ? calls.get(callId) : undefined,
+    end() {
+      ended = true;
+      calls.clear();
+      for (const child of subagents.values()) {
+        if (child.state !== "idle") child.state = "unknown";
+      }
+      return snapshot();
+    },
+  };
+}
+
+async function openRequest(process, message, timeoutMs) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(failure("startup_timeout", "Agent session startup timed out.")), timeoutMs);
+  });
+  try {
+    return await Promise.race([process.request(message), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const resumeUnavailable = () => failure("resume_unavailable", "The saved agent session cannot be continued.");
+
+/** Owns a chat's successive local processes. Only a new caller send can start a replacement. */
+export function createAgentSession(session, {
+  launcher, chatId, resume = null, mcpServers = [], sessionId, configuration,
+  onMessage = () => {}, onTurnEnd = () => {}, startupTimeoutMs = agentStartupTimeoutMs, ...processOptions
+} = {}) {
+  const spec = launchSpec(session);
+  const isAcp = session.kind === "acp";
+  const canResume = isAcp && acpAgentFor(`acp:${spec.agentID}`).resumesSessions === true;
+  const tools = isAcp ? structuredClone(mcpServers) : undefined;
+  const harnessConfig = isAcp ? undefined : structuredClone(configuration);
+  const turnMethod = isAcp ? "session/prompt" : "session.turn";
+  let resumeSessionId = isAcp ? resume : null;
+  let readOnly = false;
+  let closed = false;
+  let current;
+  let workspace;
+  const closedError = () => failure("process_closed", "Agent session is closed.");
+  const sessionLauncher = isAcp && typeof launcher?.start === "function" ? {
+    get workspace() {
+      const path = launcher.workspace;
+      if (!isHostWorkspace(path) || (workspace !== undefined && workspace !== path)) return undefined;
+      workspace = path;
+      return workspace;
+    },
+    get mcpPort() { return launcher.mcpPort; },
+    start: (spec, handlers) => launcher.start(spec, handlers),
+  } : launcher;
+
+  function recordSession(attempt) {
+    if (canResume && !closed && current === attempt) resumeSessionId = attempt.sessionId;
+  }
+
+  function finishTurn(attempt) {
+    const turn = attempt?.turn;
+    if (!turn) return;
+    attempt.turn = undefined;
+    onTurnEnd(turn.end());
+  }
+
+  async function open(attempt) {
+    const { process } = attempt;
+    let id = 0;
+    const request = (method, params) => openRequest(process, isAcp
+      ? { jsonrpc: "2.0", id: `session:${++id}`, method, params }
+      : { id: `session:${++id}`, method, params }, startupTimeoutMs);
+    try {
+      await process.start();
+      if (isAcp) {
+        const initialized = (await request("initialize", { protocolVersion: 1, clientCapabilities: { subagents: {} } })).result;
+        if (resumeSessionId !== null) {
+          if (!canResume || !initialized?.agentCapabilities?.sessionCapabilities?.resume) throw resumeUnavailable();
+          try {
+            await request("session/resume", { sessionId: resumeSessionId, mcpServers: tools });
+          } catch (error) {
+            switch (error[resumeFailureCode]) {
+              case "resume_unavailable": throw resumeUnavailable();
+              case "auth_required": throw failure("auth_required", "The agent requires sign-in.");
+              case "resume_retryable": throw failure("resume_retryable", "The agent did not continue the saved session. Try again.");
+              default: throw error;
+            }
+          }
+          attempt.sessionId = resumeSessionId;
+        } else {
+          attempt.sessionId = (await request("session/new", { mcpServers: tools })).result?.sessionId;
+          if (typeof attempt.sessionId !== "string" || !attempt.sessionId) {
+            throw failure("invalid_session_response", "The agent did not return a session ID.");
+          }
+        }
+      } else {
+        await request("session.create", { sessionId, configuration: harnessConfig });
+        attempt.sessionId = sessionId;
+      }
+      attempt.opened = true;
+      return attempt;
+    } catch (error) {
+      if (error.code === "resume_unavailable") {
+        readOnly = true;
+        resumeSessionId = null;
+      }
+      await process.close().catch(() => {});
+      if (current === attempt) current = undefined;
+      throw error;
+    }
+  }
+
+  function connect() {
+    if (current && (!current.opened || current.process.state !== "failed")) return current.ready;
+    const attempt = { opened: false };
+    attempt.process = createAgentProcess(session, {
+      ...processOptions, launcher: sessionLauncher, startupTimeoutMs,
+      onMessage(message) {
+        if (closed || current !== attempt) return;
+        if (attempt.turn && message?.method === "session/update") {
+          const { params } = message;
+          if (params?.sessionId === attempt.sessionId && turnUpdates.has(params.update?.sessionUpdate)) {
+            recordSession(attempt);
+          }
+          attempt.turn.note(params);
+        }
+        onMessage(message);
+      },
+    });
+    current = attempt;
+    attempt.ready = open(attempt);
+    return attempt.ready;
+  }
+
+  async function send(message) {
+    if (closed) throw closedError();
+    if (readOnly) throw resumeUnavailable();
+    const { method, id } = message ?? {};
+    if (typeof method !== "string" || (typeof id !== "string" && !(isAcp && Number.isFinite(id))) ||
+        (isAcp ? method === "initialize" || sessionOpeners.has(method) : method === "session.create")) {
+      throw failure("invalid_request", "Expected a request on the agent's open session.");
+    }
+    const attempt = await connect();
+    if (closed) throw closedError();
+    if (attempt.process.state !== "running") throw failure("unexpected_exit", "Agent process exited unexpectedly.");
+    const isTurn = method === turnMethod;
+    const request = method.startsWith(isAcp ? "session/" : "session.")
+      ? { ...message, params: { ...message.params, sessionId: attempt.sessionId } }
+      : message;
+    if (!isTurn) return attempt.process.request(request);
+    if (attempt.busy) throw failure("turn_in_progress", "The agent session already has an active turn.");
+    attempt.busy = true;
+    if (isAcp) attempt.turn = createAcpSubagentTracker(chatId, attempt.sessionId);
+    try {
+      return await attempt.process.request(request, isAcp ? () => recordSession(attempt) : undefined);
+    } finally {
+      attempt.busy = false;
+      finishTurn(attempt);
+    }
+  }
+
+  return {
+    get resumeSessionId() { return resumeSessionId; },
+    get readOnly() { return readOnly; },
+    send,
+    async reconnectToStream() { return null; },
+    subagentFor(chat, callId) {
+      if (closed || current?.process.state === "failed") return undefined;
+      return current?.turn?.subagentFor(chat, callId);
+    },
+    async cancelTurn() {
+      const attempt = current;
+      if (!attempt?.turn || attempt.process.state !== "running") return;
+      const cancellation = attempt.process.cancelTurn({ sessionId: attempt.sessionId });
+      finishTurn(attempt);
+      await cancellation;
+    },
+    async close() {
+      closed = true;
+      const stopping = current?.process.close();
+      finishTurn(current);
+      await stopping;
+    },
   };
 }
