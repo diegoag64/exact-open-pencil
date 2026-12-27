@@ -15,12 +15,13 @@ import xml.etree.ElementTree as ET
 from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, check_asset, bundle
 
 
-def package(work, out, test, scoped_files=False, automation=False, vectors=False, board_specs=False, negative_control=False):
+def package(work, out, test, scoped_files=False, automation=False, vectors=False, board_specs=False,
+            negative_control=False, automation_projection_control=False, automation_reopen_control=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
     assets = module / "Resources/Engine.bundle"
-    bundle(work, assets, test, "mac-host.mjs", "engine.js")
+    bundle(work, assets, test, "mac-host.mjs", "engine.js", constant_credential=automation_reopen_control)
     web.bundle_web_helpers(app / "modules/workspace/web")
     for cursor in ("hand", "hand-grab", "zoom-in", "zoom-out"):
         shutil.copy(SOURCE / "packages/vue/src/shared/assets/cursors" / (cursor + ".svg"), assets)
@@ -140,6 +141,10 @@ window.exchange = async message => {
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native" / focused).read_text())
         board_source = board.read_text()
+        if automation_projection_control:
+            anchor = 'let next: Snapshot = try await target.request(["op": "automationSnapshot"])'
+            assert board_source.count(anchor) == 1
+            board_source = board_source.replace(anchor, anchor + "\n        if next.revision == 6 { return }")
         if not (scoped_files or automation or board_specs):
             witness_source += "\n" + (ROOT / "tools/native/SVGPlacementWitness.swift").read_text()
             board_source = board_source.replace("chooseSVGExportURL(window, name: name) {", "testSVGExportURL(name: name) {")
@@ -353,10 +358,14 @@ def verify_scoped_file_races(product, capture):
         assert (folder / "scoped-files-restored.png").stat().st_size > 0
 
 
-def verify_automation(product, folder, negative_control):
+def verify_automation(product, folder, negative_control, projection_control, reopen_control):
     (folder / "welcome.done").touch()
-    trial = "automation-negative-control" if negative_control else "automation"
-    script = "wait:10000" if negative_control else "wait:6500;press:close-discard;wait:4500"
+    subprocess.run([runtime(), "-e", (ROOT / "tools/automation/fixture.mjs").read_text()], cwd=SOURCE, check=True,
+                   env={**os.environ, "AUTOMATION_FIXTURE": str(folder / "draft.fig")})
+    trial = ("automation-reopen-control" if reopen_control else
+             "automation-projection-control" if projection_control else
+             "automation-negative-control" if negative_control else "automation")
+    script = "wait:10000" if negative_control or projection_control else "wait:12000;press:close-discard;wait:10000"
     output = launch(product, folder, trial, script, "light")
     assert "automation workspace passed" in output, next(
         (line for line in output.splitlines() if line.startswith("automation workspace failed")), output)
@@ -403,7 +412,7 @@ def verify_command_key(product, folder):
 
 def verify_file_shortcuts(product, folder):
     original = (folder / "gold-preview.fig").read_bytes()
-    output = launch(product, folder, "shortcuts", "wait:22000", "light")
+    output = launch(product, folder, "shortcuts", "wait-for:view-menu:5000;wait:22000", "light")
     assert "shortcuts true" in output, output
     assert (folder / "gold-preview.fig").read_bytes() == original
     assert (folder / "shortcut-copy-2.fig").is_file()
@@ -935,19 +944,50 @@ def verify_recent_theme(product, folder):
 
 
 def verify_menu_keys(product, folder):
+    help_item = "wait-for:help-menu:5000;press:help-menu;wait:500;key:\uf701:125;wait:450;"
+    enter = "key:\r:36;wait:500;"
+    for name, script, expected in [
+        ("letter", "key:a:0;wait:500", ("help-shortcuts", 1, 1)),
+        ("return", enter, ("shortcuts-done", 1, 2)),
+        ("dismiss", enter + "key:\x1b:53;wait:500", ("help-menu", 0, 2)),
+    ]:
+        trial = "menu-keys-help-" + name
+        launch(product, folder, trial, help_item + script, "light")
+        report = json.loads((folder / (trial + ".json")).read_text())
+        observed = (report["focused_test_id"], report["dialogs_open"], report["dialogs_presented"])
+        assert observed == expected, (trial, observed, expected)
+        print(trial, "focus/open/presented", observed, flush=True)
+
     forward = "key:\uf703:124;wait:450;"
     back = "key:\uf702:123;wait:450;"
-    start = "wait:2600;press:file-menu;wait:500;"
+    start = "wait-for:file-menu:5000;press:file-menu;wait:500;"
     for name, script, focus in [
         ("empty", start + forward, "edit-select-all"),
         ("view", start + forward * 2, "zoom-100"),
         ("help", start + forward * 4, "help-docs"),
-        ("edit", "wait:2600;press:insert;wait:800;press:view-menu;wait:500;" + back, "edit-undo"),
+        ("edit", "wait-for:view-menu:5000;press:insert;wait:800;press:view-menu;wait:500;" + back, "edit-undo"),
     ]:
         trial = "menu-keys-" + name
         launch(product, folder, trial, script + "wait:100", "light")
         report = json.loads((folder / (trial + ".json")).read_text())
-        assert report["dialogs_open"] == 1 and report["focused_test_id"] == focus, trial
+        observed = (report["focused_test_id"], report["dialogs_open"])
+        assert observed == (focus, 1), (trial, observed, (focus, 1))
+
+
+def verify_workspace_keys(product, folder, visual_out):
+    menus = folder / "menus"
+    shortcuts = folder / "shortcuts"
+    for work in (menus, shortcuts):
+        work.mkdir()
+        (work / "welcome.done").touch()
+        shutil.copyfile(SOURCE / FIXTURE, work / "gold-preview.fig")
+    verify_menu_keys(product, menus)
+    verify_file_shortcuts(product, shortcuts)
+    if visual_out is not None:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(menus / "menu-keys-help-return-host.png",
+                        visual_out / "menu-keys-help-return-host.png")
+    print("Passed background macOS workspace menu and file keys", flush=True)
 
 
 def verify_tour_command(product, folder):
@@ -3017,10 +3057,12 @@ def verify_vectors(product, folder, bun, visual_out=None):
     assert "Passed background vector gestures" in result, result
     assert (folder / "vector-pen-preview.png").exists(), "Missing pen preview capture"
     assert (folder / "vector-drawing.png").exists(), "Missing vector drawing capture"
+    assert (folder / "vector-resumed-close.png").exists(), "Missing resumed closure capture"
     if visual_out is not None:
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(folder / "vector-pen-preview.png", visual_out / "vector-pen-preview.png")
         shutil.copy(folder / "vector-drawing.png", visual_out / "vector-drawing.png")
+        shutil.copy(folder / "vector-resumed-close.png", visual_out / "vector-resumed-close.png")
     cmd_folder = folder / "commands"
     cmd_folder.mkdir()
     (cmd_folder / "welcome.done").touch()
@@ -3065,6 +3107,14 @@ def verify_vectors(product, folder, bun, visual_out=None):
     if visual_out is not None:
         shutil.copy(screenshot, visual_out / screenshot.name)
         shutil.copy(export_capture, visual_out / export_capture.name)
+    frame_folder = folder / "frame-boolean"
+    frame_folder.mkdir()
+    (frame_folder / "welcome.done").touch()
+    result = launch(product, frame_folder, "vector-frame-boolean", "wait:6500", "light")
+    screenshot = frame_folder / "nested-frame-boolean.png"
+    assert "Passed background nested frame Boolean authoring and history" in result and screenshot.exists(), result
+    if visual_out is not None:
+        shutil.copy(screenshot, visual_out / screenshot.name)
     print("Passed background macOS vector authoring and commands", flush=True)
 
 
@@ -3335,10 +3385,13 @@ if __name__ == "__main__":
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
     mode.add_argument("--vectors", action="store_true", help="run only the background vector drawing and command tests")
+    mode.add_argument("--workspace-keys", action="store_true", help="run the background workspace menu and file keys")
     mode.add_argument("--board-specs", action="store_true", help="run the background board and Markdown spec workflows")
     mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
     mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
+    mode.add_argument("--automation-projection-control", action="store_true", help="drop the reparent workspace refresh")
+    mode.add_argument("--automation-reopen-control", action="store_true", help="mint the same credential after reopen")
     mode.add_argument("--transfer", action="store_true", help="run background canvas and File Open drop tests")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
@@ -3348,7 +3401,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     FOREGROUND = args.foreground or args.check_panel
     out = args.build
-    automation = args.automation or args.automation_negative_control
+    automation = (args.automation or args.automation_negative_control or args.automation_projection_control
+                  or args.automation_reopen_control)
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -3358,23 +3412,28 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring or args.vectors or args.board_specs or args.scoped_files or args.transfer or automation:
+        if args.viewport or args.paint or args.authoring or args.vectors or args.workspace_keys or args.board_specs or args.scoped_files or args.transfer or automation:
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
-                          vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control)
+                          vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
+                          automation_projection_control=args.automation_projection_control,
+                          automation_reopen_control=args.automation_reopen_control)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
             if args.scoped_files:
                 verify_scoped_files(product, folder)
             elif automation:
-                verify_automation(product, folder, args.automation_negative_control)
+                verify_automation(product, folder, args.automation_negative_control, args.automation_projection_control,
+                                  args.automation_reopen_control)
             elif args.paint:
                 verify_paint(product, folder)
             elif args.authoring:
                 verify_authoring(product, folder)
             elif args.vectors:
                 verify_vectors(product, folder, bun, visual_out=args.visual_out.resolve() if args.visual_out else None)
+            elif args.workspace_keys:
+                verify_workspace_keys(product, folder, args.visual_out.resolve() if args.visual_out else None)
             elif args.board_specs:
                 verify_board_specs(product, folder, args.visual_out.resolve() if args.visual_out else None)
             elif args.transfer:

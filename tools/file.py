@@ -34,7 +34,7 @@ def bundle_web_helpers(folder):
                    input=(b'export { bindWebWorkspace } from "./transfer-workspace.mjs";'
                           b'export { DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";'
                           b'export { captureWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'
-                          b'export { iconPreviewUrl, searchIcons } from "./transfer-media.mjs";'))
+                          b'export { fetchStockPhotoBytes, iconPreviewUrl, reportStockPhotoUse, searchIcons, searchStockPhotos } from "./transfer-media.mjs";'))
     # This browser-only module has no Vue dependency. Load it on demand.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
                     "packages/vue/src/canvas/surface/shader/rasterizer.ts",
@@ -114,7 +114,8 @@ def palette_notices(folder):
     shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
 
 
-def build(work, dist, fixed, *, effect_undo=False, fill_undo=False, settle_frame=False, edit_content=False, automation=False):
+def build(work, dist, fixed, *, effect_undo=False, fill_undo=False, settle_frame=False, edit_content=False,
+          automation=False, automation_projection_control=False, automation_reopen_control=False):
     app = shutil.copytree(ROOT / "app", work / "app")
     if effect_undo or fill_undo or settle_frame or edit_content:
         workspace = app / "modules/workspace/web/index.mjs"
@@ -138,12 +139,24 @@ def build(work, dist, fixed, *, effect_undo=False, fill_undo=False, settle_frame
                          '};\n')
     bundle_web_helpers(app / "modules/workspace/web")
     if automation:
-        with (app / "modules/workspace/web/index.mjs").open("a") as module:
+        workspace = app / "modules/workspace/web/index.mjs"
+        if automation_projection_control:
+            source = workspace.read_text()
+            anchor = 'const state = await this.ask(tab.worker, { op: "automationSnapshot", missingImages: tab.missingImages });'
+            assert source.count(anchor) == 1
+            workspace.write_text(source.replace(anchor, anchor + "\n        if (state.revision === 6) return;"))
+        with workspace.open("a") as module:
             module.write("""
 roster["drawing-view"].view = class extends Workspace {
   constructor(...args) {
     super(...args);
     window.testAttachAutomation = (id, port, options) => this.attachAutomationPort(id, port, options);
+    window.testAutomationProjection = id => {
+      const { doc, incarnation, page, revision, dirty, undo, redo, selection, rows } = this.tabs.get(id).state;
+      const layer = ({ id, parentId, type, name, x, y, width, height, parts, contents }) =>
+        ({ id, parentId, type, name, x, y, width, height, children: (parts ?? contents ?? []).map(layer) });
+      return { doc, incarnation, page, revision, dirty, undo, redo, selection, rows: rows.map(layer) };
+    };
   }
 };
 """)
@@ -154,7 +167,7 @@ roster["drawing-view"].view = class extends Workspace {
         subprocess.run([CLI, *command], cwd=app, check=True)
     engine = dist / "engine"
     bundle(work, engine, fixed, "fig-worker.mjs", "worker.js", settle_frame=settle_frame,
-           edit_content=edit_content)
+           edit_content=edit_content, constant_credential=automation_reopen_control)
     scene = SOURCE / "packages/scene-graph/node_modules"
     shutil.copyfile(scene / "image-size/LICENSE", engine / "image-size-LICENSE.txt")
     shutil.copyfile(scene / "valibot/LICENSE.md", engine / "valibot-LICENSE.md")
@@ -282,9 +295,17 @@ def install_content_edit(engine):
         path.write_text(source)
 
 
-def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_content=False, restore_bindings=True):
+def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_content=False, restore_bindings=True,
+           constant_credential=False):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
+    if constant_credential:
+        automation = work / "engine/automation.mjs"
+        source = automation.read_text()
+        anchor = "  crypto.getRandomValues(bytes);\n"
+        if source.count(anchor) != 1:
+            raise ValueError("Missing credential entropy for the reopen control")
+        automation.write_text(source.replace(anchor, ""))
     if fixed:
         # Both test hosts mirror the upstream graph mutation.
         # Keep the production module and the message protocol unchanged.
@@ -483,8 +504,12 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
         return capture
     position_only = os.environ.get("PENCIL_MIXED_POSITION") == "1"
     placement_only = any(os.environ.get(scope) == "1" for scope in
-                         ("PENCIL_EQUIVALENT_PLACEMENT", "PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE"))
+                         ("PENCIL_EQUIVALENT_PLACEMENT", "PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE",
+                          "PENCIL_NESTED_PLACEMENT", "PENCIL_NESTED_PLACEMENT_NEGATIVE",
+                          "PENCIL_TRANSFORMED_PLACEMENT", "PENCIL_TRANSFORMED_PLACEMENT_NEGATIVE"))
     if authoring and not (position_only or placement_only):
+        subprocess.run([bun, "-e", (ROOT / "tools/file/component-visibility.mjs").read_text(),
+                        str(capture / "component-visibility.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
                         str(capture / "library-consumer.fig"), str(capture / "library-v2.fig"),
                         str(capture / "library-plain.fig")], cwd=SOURCE, check=True)
@@ -566,17 +591,62 @@ await Bun.write(process.env.POSITION_FIXTURE, (await figFormat.writeDocument(gra
         subprocess.run([bun, "-e", """
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { figFormat } from "@open-pencil/core/io";
-const graph = new SceneGraph(), page = graph.getPages()[0].id;
-for (const [name, x, y, width, height, [r, g, b]] of [
+const rects = [
   ["Blue", 120, 150, 66, 67, [0.15, 0.40, 0.89]],
   ["Green", 260, 150, 114, 73, [0.15, 0.70, 0.48]],
   ["Snap Target", 430, 170, 90, 95, [0.86, 0.42, 0.26]],
+];
+for (const fixture of ["placement", "nested-placement", "overflow-placement"]) {
+  const nested = fixture !== "placement", overflow = fixture === "overflow-placement";
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  let ox = nested ? 80 : 0, oy = nested ? 90 : 0;
+  let parent = nested ? graph.createNode("FRAME", page, { name: "Placement Frame", x: ox, y: oy,
+    width: 480, height: 240, fills: [] }).id : page;
+  if (overflow) {
+    parent = graph.createNode("FRAME", parent, { name: "Inner Frame", x: 20, y: 20, clipsContent: false,
+      width: 440, height: 100, fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 },
+        opacity: 1, visible: true }] }).id;
+    ox += 20;
+    oy += 20;
+  }
+  for (const [name, x, y, width, height, [r, g, b]] of rects) {
+    graph.createNode("RECTANGLE", parent, { name, x: x - ox, y: y - oy, width, height,
+      fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+  }
+  await Bun.write(process.env.PLACEMENT_CAPTURE + "/" + fixture + ".fig",
+    (await figFormat.writeDocument(graph)).data);
+}
+const graph = new SceneGraph(), page = graph.getPages()[0].id;
+const section = graph.createNode("SECTION", page, { name: "Placement Section", x: 40, y: 50,
+  width: 600, height: 420 }).id;
+const turned = graph.createNode("FRAME", section, { name: "Turned Frame", x: 200, y: 120, width: 240,
+  height: 200, rotation: 90, fills: [] }).id;
+for (const [name, x, y, width, height, [r, g, b]] of [
+  ["Blue", 40, 30, 50, 40, rects[0][5]],
+  ["Green", 40, 110, 50, 40, rects[1][5]],
+  ["Snap Target", 60, 170, 50, 30, rects[2][5]],
 ]) {
-  graph.createNode("RECTANGLE", page, { name, x, y, width, height,
+  graph.createNode("RECTANGLE", turned, { name, x, y, width, height,
     fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
 }
-await Bun.write(process.env.PLACEMENT_FIXTURE, (await figFormat.writeDocument(graph)).data);
-"""], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_FIXTURE": str(capture / "placement.fig")})
+await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-placement.fig",
+  (await figFormat.writeDocument(graph)).data);
+const edge = new SceneGraph(), edgePage = edge.getPages()[0].id;
+const edgeSection = edge.createNode("SECTION", edgePage, { name: "Edge Section", x: 40, y: 50,
+  width: 600, height: 420 }).id;
+for (const [name, child, props] of [
+  ["Level Frame", "Blue", { x: 20, y: 20, width: 440, height: 100, clipsContent: false,
+    fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true }] }],
+  ["Turned Frame", "Green", { x: 200, y: 220, width: 140, height: 100, rotation: 90, fills: [] }],
+]) {
+  const frame = edge.createNode("FRAME", edgeSection, { name, ...props }).id;
+  const [r, g, b] = rects[child === "Blue" ? 0 : 1][5];
+  edge.createNode("RECTANGLE", frame, { name: child, x: 40, y: 30, width: 50, height: 40,
+    fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+}
+await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-edge.fig",
+  (await figFormat.writeDocument(edge)).data);
+"""], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_CAPTURE": str(capture)})
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
             else "--paint-content-redraw" if content_redraw
             else "--paint-settle-frame" if settle_frame
@@ -621,6 +691,7 @@ if __name__ == "__main__":
     mode.add_argument("--motion", action="store_true", help="check web workspace motion scrubbing")
     mode.add_argument("--motion-negative-control", action="store_true", help="run the frozen-clock motion control")
     mode.add_argument("--help-menu", action="store_true", help="run only Help and menu keyboard tests on Chromium and WebKit")
+    mode.add_argument("--find", action="store_true", help="check workspace Find on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
@@ -641,6 +712,8 @@ if __name__ == "__main__":
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
     mode.add_argument("--automation", action="store_true", help="verify browser automation in live workspace tabs")
     mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
+    mode.add_argument("--automation-projection-control", action="store_true", help="drop the reparent workspace refresh")
+    mode.add_argument("--automation-reopen-control", action="store_true", help="mint the same credential after reopen")
     options = args.parse_args()
     out = options.build
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
@@ -651,16 +724,29 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         work = Path(tmp)
         dist = out.resolve() if out else work / "dist"
-        automation = options.automation or options.automation_negative_control
+        automation = (options.automation or options.automation_negative_control or options.automation_projection_control
+                      or options.automation_reopen_control)
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
               or options.paint_hidden_effects, fill_undo=options.paint_fill_undo or options.paint_preset_redraw
               or options.paint_multi_fill or options.paint_stroke_weight or options.paint_previous_paint,
               settle_frame=options.paint or options.paint_settle_frame,
               edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image
               or options.paint_copy_stale,
-              automation=automation)
+              automation=automation, automation_projection_control=options.automation_projection_control,
+              automation_reopen_control=options.automation_reopen_control)
         if out:
             print(dist)
+        elif options.find:
+            capture = work / "find"
+            capture.mkdir()
+            subprocess.run([bun, "-e", (ROOT / "tools/file/find-fixture.mjs").read_text(),
+                            str(capture / "find.fig")], cwd=SOURCE, check=True)
+            subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture, "--find"],
+                           check=True)
+            if "PENCIL_FIND_PNG" in os.environ:
+                shutil.copyfile(capture / "chromium-find.png", os.environ["PENCIL_FIND_PNG"])
+            if "PENCIL_FIND_REPLACE_PNG" in os.environ:
+                shutil.copyfile(capture / "chromium-find-replace.png", os.environ["PENCIL_FIND_REPLACE_PNG"])
         elif options.motion or options.motion_negative_control:
             capture = work / "motion"
             capture.mkdir()
@@ -681,6 +767,8 @@ if __name__ == "__main__":
                 shutil.copyfile(capture / "presentation-build.png", os.environ["PRESENTATION_BUILD_SCREENSHOT"])
             if "PRESENTATION_DECK_SCREENSHOT" in os.environ:
                 shutil.copyfile(capture / "presentation-deck.png", os.environ["PRESENTATION_DECK_SCREENSHOT"])
+            if "PRESENTATION_TRANSITION_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "presentation-deck-transition.png", os.environ["PRESENTATION_TRANSITION_SCREENSHOT"])
         elif automation:
             capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
             print("Capture", capture, flush=True)
@@ -690,9 +778,12 @@ if __name__ == "__main__":
                                env={**os.environ, "AUTOMATION_FIXTURE": str(capture / "draft.fig")})
             result = subprocess.run(["node", ROOT / "tools/automation/workspace.mjs", SOURCE, dist, capture,
                                      *(["--negative-control"] if options.automation_negative_control else [])])
-            screenshot = capture / "automation-consent.png"
-            if not options.automation_negative_control and screenshot.exists() and "AUTOMATION_SCREENSHOT" in os.environ:
-                shutil.copyfile(screenshot, os.environ["AUTOMATION_SCREENSHOT"])
+            if result.returncode == 0:
+                for name, key in (("automation-consent.png", "AUTOMATION_SCREENSHOT"),
+                                  ("automation-layers.png", "AUTOMATION_LAYERS_SCREENSHOT"),
+                                  ("automation-reopen.png", "AUTOMATION_REOPEN_SCREENSHOT")):
+                    if key in os.environ:
+                        shutil.copyfile(capture / name, os.environ[key])
             sys.exit(result.returncode)
         else:
             verify(dist, bun, viewport=options.viewport, paint=options.paint,

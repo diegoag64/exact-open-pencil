@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 
 import { fontsource, split } from "./fontsource.mjs";
@@ -403,7 +403,8 @@ async function paletteFiles(tab, engine) {
   assert.equal(await x.inputValue(), "83");
   await byId("commands").click();
   await search.fill("new");
-  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(), ["New designCmd + N", "New tabCmd + T"]);
+  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(),
+    ["New designCmd + N", "New tabCmd + T", "What’s new"]);
   await byId("palette-new-tab").click();
   await byId("file-search").waitFor();
   assert(await byId("file-search").evaluate(el => el.matches(":focus")));
@@ -15203,7 +15204,7 @@ async function paintRetryOutlined(browser, engine) {
     const pending = tab.waitForEvent("download");
     await tab.getByRole("link", { name: "Download FIG" }).click();
     await (await pending).saveAs(capture + "/overlap-" + saved + ".fig");
-  }, { install: () => {
+  }, { persistent: true, install: () => {
     Object.defineProperty(navigator, "gpu", { value: {} });
     window.Worker = class extends Worker {
       constructor(...args) {
@@ -19261,12 +19262,16 @@ function labelTransfer(canvas, type, value = "") {
 
 
 async function labelClipboard(browser, engine) {
-  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+  const pasted = "A\u0301 😀\nNext";
+  const selectLabel = async canvas => {
     const position = await canvas.evaluate(c => {
       const { e, f } = c.getContext("2d").getTransform();
       return { x: e + 100, y: f + 170 };
     });
     await canvas.click({ position });
+  };
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    await selectLabel(canvas);
     const wait = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"][data-selection]:not([data-selection=""])`).waitFor();
     await wait(0);
     const clipboard = (type, value) => labelTransfer(canvas, type, value);
@@ -19279,8 +19284,6 @@ async function labelClipboard(browser, engine) {
       return ctx.getImageData(e + 63, f + 94, 54, 150).data.reduce((hash, byte) => Math.imul(hash ^ byte, 16777619), 0);
     });
     const originalImage = await pixels();
-    const pasted = "A\u0301 😀\nNext";
-    assert.equal(await clipboard("paste", pasted), null);
     await canvas.press("Enter");
     await wait(0);
     assert.equal(await clipboard("paste"), null);
@@ -19290,7 +19293,6 @@ async function labelClipboard(browser, engine) {
     const pastedImage = await pixels();
     assert.notEqual(pastedImage, originalImage);
     await canvas.screenshot({ path: capture + "/" + engine + "-pasted.png" });
-    assert.equal(await clipboard("cut"), null);
     await canvas.press("Enter");
     await wait(1);
     assert.equal(await clipboard("cut"), pasted);
@@ -19307,6 +19309,28 @@ async function labelClipboard(browser, engine) {
       await tab.locator(`[data-dirty="${revision !== 4}"]`).waitFor();
     }
     console.log(engine, "plain text paste, cut and history");
+  });
+  await withPaintFixture(browser, engine, "turned", async (canvas, tab) => {
+    await selectLabel(canvas);
+    const settled = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"][data-selection]:not([data-selection=""])`);
+    const layers = () => tab.workers()[0].evaluate(() => {
+      const g = self.viewportTestGraph();
+      return g.getChildren(g.getPages()[0].id).map(({ id, type, text }) => ({ id, type, text }));
+    });
+    await settled(0).waitFor();
+    assert(await canvas.evaluate(c => c.getRootNode().activeElement === c));
+    const before = await layers();
+    const labelId = await settled(0).getAttribute("data-selection");
+    assert.equal(before.find(layer => layer.id === labelId)?.text, "Turn 0");
+
+    assert.equal(await labelTransfer(canvas, "paste", pasted), pasted);
+    await settled(1).waitFor();
+    const after = await layers();
+    assert.equal(after.find(layer => layer.id === labelId)?.text, "Turn 0");
+    const inserted = after.filter(layer => !before.some(original => original.id === layer.id));
+    assert.equal(after.length, before.length + 1);
+    assert.deepEqual(inserted, [{ id: await settled(1).getAttribute("data-selection"), type: "TEXT", text: pasted }]);
+    console.log(engine, "canvas paste adds a text layer without editing the label");
   });
 }
 
@@ -21924,7 +21948,7 @@ async function labelPaintArea(browser, engine) {
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
     await tab.keyboard.press("Escape");
     await input.waitFor({ state: "detached" });
-    await hex.fill("00FFFF");
+    await hex.fill("008080");
     await hex.press("Enter");
     await ready(13);
     await trigger.click();
@@ -21994,7 +22018,8 @@ async function labelPaintHue(browser, engine) {
     });
     assert.deepEqual(range, [64, 128, 128]);
     await trigger.click();
-    for (const [i, [key, expected]] of [["Shift+ArrowRight", "10"], ["Shift+ArrowLeft", "0"], ["PageUp", "10"], ["PageDown", "0"]].entries()) {
+    assert.equal(await hue.inputValue(), "360");
+    for (const [i, [key, expected]] of [["Shift+ArrowLeft", "350"], ["Shift+ArrowRight", "360"], ["PageDown", "350"], ["PageUp", "360"]].entries()) {
       await hue.press(key);
       await ready(8 + i);
       assert.equal(await hue.inputValue(), expected);
@@ -22182,7 +22207,9 @@ async function labelPaintPicker(browser, engine) {
     if (await design.getAttribute("aria-expanded") !== "true") await design.click();
     await trigger.click();
     await dialog.waitFor();
-    await tab.getByTestId("color-format-select").focus();
+    const format = dialog.getByRole("combobox", { name: "RGB / HSL / HSB", exact: true });
+    await format.focus();
+    await expect(format).toBeFocused();
     await tab.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await design.getAttribute("aria-expanded"), "true");
@@ -27711,6 +27738,269 @@ async function updateLibrary(browser, engine) {
   }
 }
 
+async function editVisibilityProperty(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const open = async file => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const select = async name => {
+      const layer = tab.locator(".layers button[data-layer]").filter({ hasText: new RegExp("^" + name + "$") });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+    };
+    const panel = tab.getByRole("region", { name: "Visibility properties" });
+    const create = panel.getByRole("button", { name: "Create visibility property" });
+    const layer = panel.getByRole("combobox", { name: "Layer" });
+    const propertyName = panel.getByRole("textbox", { name: "Property name" });
+    const toggle = panel.getByRole("checkbox", { name: /^Show badge/ });
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getChildren(graph.getPages()[0].id);
+      const byName = name => roots.find(node => node.name === name);
+      const set = byName("Badge variants");
+      const [variant] = graph.getChildren(set.id);
+      const instances = ["Inheriting instance", "Overridden instance"].map(byName);
+      const badge = node => graph.getChildren(node.id).find(child => child.name === "Badge");
+      const property = set.componentPropertyDefinitions.find(def => def.name === "Show badge");
+      return {
+        definitions: set.componentPropertyDefinitions.filter(def => def.type === "BOOLEAN")
+          .map(({ name, defaultValue }) => [name, defaultValue]),
+        linked: !!property && badge(variant).componentPropertyReferences.some(ref =>
+          ref.field === "VISIBLE" && ref.propertyId === property.id),
+        assignments: instances.map(instance => instance.componentPropertyAssignments[property?.id] ?? null),
+        visible: [variant, ...instances].map(node => badge(node).visible),
+      };
+    });
+    const check = async (value, override, visible, phase) => assert.deepEqual(await snapshot(), {
+      definitions: value === null ? [] : [["Show badge", value]], linked: value !== null,
+      assignments: [null, override], visible,
+    }, engine + " " + phase);
+    await open("component-visibility.fig");
+    await select("Unrelated layer");
+    await expect(panel).toBeHidden();
+    await check(null, null, [true, true, true], "no bindings before creation");
+    await select("Badge variants");
+    await expect(panel).toBeVisible();
+    await expect(layer.locator("option").filter({ hasText: "Accent" })).toHaveCount(0);
+    await expect(create).toBeDisabled();
+    await layer.selectOption({ label: "Default / Badge" });
+    await propertyName.fill("  ");
+    await expect(create).toBeDisabled();
+    await propertyName.fill("Show badge");
+    await propertyName.press("Enter");
+    await ready(1);
+    await check("true", null, [true, true, true], "created and linked Boolean");
+    await expect(toggle).toBeChecked();
+    await expect(layer.locator("option").filter({ hasText: "Badge" })).toHaveCount(0);
+    await propertyName.fill("Show badge");
+    await create.click();
+    await tab.locator("output.error").waitFor();
+    await ready(1);
+    await check("true", null, [true, true, true], "duplicate refused");
+
+    await select("Overridden instance");
+    await expect(toggle).toBeChecked();
+    await toggle.press("Space");
+    await ready(2);
+    await expect(toggle).toBeFocused();
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    await check("true", "false", [true, true, false], "instance override");
+    await select("Badge variants");
+    await toggle.click();
+    await ready(3);
+    await check("false", "false", [false, false, false], "default off");
+    await select("Inheriting instance");
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Inherited", { exact: true })).toBeVisible();
+    for (const [command, revision, value, override, visible] of [
+      ["undo", 4, "true", "false", [true, true, false]], ["undo", 5, "true", null, [true, true, true]],
+      ["redo", 6, "true", "false", [true, true, false]], ["redo", 7, "false", "false", [false, false, false]],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(value, override, visible, command + " at revision " + revision);
+    }
+    await select("Badge variants");
+    await toggle.click();
+    await ready(8);
+    await check("true", "false", [true, true, false], "default on preserves override");
+    await select("Overridden instance");
+    await expect(toggle).not.toBeChecked();
+    if (engine === "chromium" && process.env.PENCIL_VISIBILITY_PROPERTIES_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_VISIBILITY_PROPERTIES_PNG });
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="8"][aria-busy="false"]').waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-visibility-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await open(copy);
+    await check("true", "false", [true, true, false], "FIG reopen");
+    await select("Overridden instance");
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    await tab.getByTestId("edit-menu").click();
+    await tab.getByTestId("edit-instanceReset").click();
+    await ready(1);
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    await check("true", "false", [true, true, false], "instance reset preserves the explicit property assignment");
+    console.log("Passed workspace Boolean visibility creation, default, override, undo/redo, FIG reopen and reset semantics",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
+async function editTextProperty(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const open = async file => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const select = async name => {
+      const layer = tab.locator(".layers button[data-layer]").filter({ hasText: new RegExp("^" + name + "$") });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+    };
+    const panel = tab.getByRole("region", { name: "Text properties" });
+    const layer = panel.getByRole("combobox", { name: "Layer" });
+    const name = panel.getByRole("textbox", { name: "Property name" });
+    const create = panel.getByRole("button", { name: "Create text property" });
+    const subtitle = panel.getByRole("textbox", { name: /^Subtitle/ });
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getChildren(graph.getPages()[0].id);
+      const byName = name => roots.find(node => node.name === name);
+      const main = byName("Bound component");
+      const instances = ["Inheriting instance", "Overridden instance"].map(byName);
+      const subtitleLayer = node => graph.getChildren(node.id)[2];
+      const property = main.componentPropertyDefinitions.find(def => def.name === "Subtitle");
+      return {
+        definition: property ? [property.type, property.defaultValue] : null,
+        linked: !!property && subtitleLayer(main).componentPropertyReferences.some(ref =>
+          ref.field === "TEXT" && ref.propertyId === property.id),
+        assignments: instances.map(node => node.componentPropertyAssignments[property?.id] ?? null),
+        texts: [main, ...instances].map(node => subtitleLayer(node).text),
+      };
+    });
+    const check = async (value, override, phase) => assert.deepEqual(await snapshot(), {
+      definition: value === null ? null : ["TEXT", value], linked: value !== null,
+      assignments: [null, override], texts: [value ?? "Unbound", value ?? "Unbound", override ?? value ?? "Unbound"],
+    }, engine + " " + phase);
+
+    await open("bound-text.fig");
+    await select("Button bg");
+    await expect(panel).toBeHidden();
+    await check(null, null, "no definition before creation");
+    await select("Bound component");
+    await expect(panel).toBeVisible();
+    await expect(layer.locator("option:not([disabled])")).toHaveText(["Unbound"]);
+    await name.fill(" ");
+    await expect(create).toBeDisabled();
+    await name.fill("Caption");
+    await create.click();
+    await tab.locator("output.error").waitFor();
+    await ready(0);
+    await check(null, null, "duplicate refused");
+    await name.fill("Subtitle");
+    await name.press("Enter");
+    await ready(1);
+    await check("Unbound", null, "created and linked text");
+    await expect(create).toBeHidden();
+    await expect(subtitle).toHaveAccessibleName("Subtitle Default");
+    await expect(subtitle).toHaveValue("Unbound");
+    await subtitle.fill("Continue");
+    await subtitle.press("Enter");
+    await ready(2);
+    await expect(subtitle).toBeFocused();
+    await check("Continue", null, "default propagated");
+
+    await select("Overridden instance");
+    await expect(subtitle).toHaveAccessibleName("Subtitle Inherited");
+    await subtitle.fill("Discard me");
+    await subtitle.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+    await ready(2);
+    await check("Continue", null, "composing Enter did not commit");
+    await subtitle.press("Escape");
+    await expect(subtitle).toHaveValue("Continue");
+    await ready(2);
+    await check("Continue", null, "discarded draft did not edit document");
+    await subtitle.fill("");
+    await subtitle.press("Enter");
+    await ready(3);
+    await check("Continue", "", "explicit empty override");
+    await expect(subtitle).toHaveAccessibleName("Subtitle Override");
+    await select("Bound component");
+    await subtitle.fill("Proceed");
+    await subtitle.press("Shift+Enter");
+    await subtitle.pressSequentially("now");
+    await subtitle.press("Enter");
+    await ready(4);
+    await check("Proceed\nnow", "", "multiline default preserves override");
+    for (const [command, revision, value, override] of [
+      ["undo", 5, "Continue", ""], ["undo", 6, "Continue", null],
+      ["redo", 7, "Continue", ""], ["redo", 8, "Proceed\nnow", ""],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(value, override, command + " at revision " + revision);
+    }
+    await select("Overridden instance");
+    await subtitle.fill("Upgrade");
+    await panel.locator("form").filter({ has: tab.getByRole("textbox", { name: /^Subtitle/ }) })
+      .getByRole("button", { name: "Apply" }).click();
+    await ready(9);
+    await check("Proceed\nnow", "Upgrade", "explicit override");
+    await expect(subtitle).toHaveValue("Upgrade");
+    if (engine === "chromium" && process.env.PENCIL_TEXT_PROPERTIES_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_TEXT_PROPERTIES_PNG });
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="9"][aria-busy="false"]').waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-text-property-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await open(copy);
+    await check("Proceed\nnow", "Upgrade", "FIG reopen");
+    await select("Inheriting instance");
+    await expect(subtitle).toHaveValue("Proceed\nnow");
+    await expect(subtitle).toHaveAccessibleName("Subtitle Inherited");
+    console.log("Passed workspace text property creation, default, override, undo/redo and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function editBoundText(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "en", viewport: { width: 1200, height: 800 },
@@ -28048,6 +28338,54 @@ async function drawVectors(browser, engine) {
     assert.equal(await radius.inputValue(), "12");
     assert.equal(await pixels(), rounded);
     await tab.screenshot({ path: capture + "/" + engine + "-vector-inspector.png" });
+
+    const openId = (await vectors()).at(-1).id;
+    const beforeClose = (await vectors()).length;
+    await canvas.press("p");
+    await click(350, 275);
+    await tab.mouse.dblclick(x + 380, y + 230);
+    const ordinaryDraft = await pixels();
+    await move(450, 262);
+    assert.notEqual(await pixels(), ordinaryDraft, "Double-click replaced an ordinary Pen draft");
+    await canvas.press("Escape");
+    assert.equal(await pixels(), rounded, "Escape left an ordinary Pen draft");
+    assert.equal((await vectors()).length, beforeClose);
+
+    await canvas.press("Enter");
+    await canvas.press("p");
+    await click(380, 230);
+    await move(450, 262);
+    assert.notEqual(await pixels(), rounded, "Resumed path did not paint a preview");
+    assert.equal((await vectors()).length, beforeClose);
+    await canvas.press("Escape");
+    assert.equal(await pixels(), rounded, "Escape left a resumed path preview");
+    await tab.mouse.dblclick(x + 380, y + 230);
+    await canvas.press("p");
+    await click(380, 230);
+    await move(520, 230);
+    await tab.mouse.down();
+    await move(530, 230);
+    await tab.mouse.up();
+    assert.equal((await vectors()).length, beforeClose, "Release outside the close target dispatched");
+    await move(520, 230);
+    await tab.mouse.down();
+    assert.equal((await vectors()).length, beforeClose, "Close dispatched before release");
+    await move(523, 234);
+    await tab.mouse.up();
+    await ready(15);
+    const closure = (await vectors()).at(-1);
+    assert.equal(closure.op, "closeOpenPath");
+    assert.equal(closure.id, openId);
+    assert.ok(closure.tangent?.dx > 0 && closure.tangent?.dy > 0);
+    const closed = await pixels();
+    assert.notEqual(closed, rounded, "In-place close did not change the canvas");
+    await tab.screenshot({ path: capture + "/" + engine + "-vector-resumed-close.png" });
+    await tab.getByTestId("undo").click();
+    await ready(16);
+    assert.equal(await pixels(), rounded);
+    await tab.getByTestId("redo").click();
+    await ready(17);
+    assert.equal(await pixels(), closed);
     console.log("Passed canvas vector authoring", engine, browser.version());
 
     await tab.locator("#open-fig-file").setInputFiles(capture + "/vector-inspector.fig");
@@ -28977,6 +29315,8 @@ const commandHints = [
   ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["OpenPencil documentation"],
   ["Keyboard shortcuts"], ["What’s new"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"], ["Report a problem…"],
   ["Support OpenPencil…"],
+  ["Union selection", ""], ["Subtract selection", ""], ["Intersect selection", ""], ["Exclude selection", ""],
+  ["Polygon", ""],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -29036,8 +29376,8 @@ async function checkRanking(tab, engine) {
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
     ["new", [0, 1, 30]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
-    ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 15]],
-    ["o", [2, 3, 5, 9, 10, 35, 33, 29, 30, 32, 28, 34]], ["donate", [35]], ["save as", [4]],
+    ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 36, 37, 38, 39, 15]],
+    ["o", [2, 3, 9, 10, 40, 35, 33, 29, 30, 32, 28, 34]], ["donate", [35]], ["save as", [4]],
     ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
@@ -29808,7 +30148,7 @@ async function drawAdditionalShapes(browser, engine) {
     await action("redo");
     assert.equal((await snapshot(8)).children, line.children);
     const selectLayer = async id => {
-      await tab.locator(`[data-layer="${id}"]`).click();
+      await tab.locator(`button[data-layer="${id}"]`).click();
       await board.and(tab.locator(`[data-selection="${id}"]`)).waitFor();
     };
     await selectLayer(line.selection);
@@ -30182,6 +30522,48 @@ async function drawAdditionalShapes(browser, engine) {
     await board.and(tab.locator(`[data-selection="${nested.selection}"][aria-busy="false"]`)).waitFor();
     await tab.screenshot({ path: capture + "/" + engine + "-authoring-nested-rectangle.png" });
     console.log("Passed nested rectangle authoring and FIG reopen", engine, browser.version());
+
+    await canvas.press("r");
+    await press([448, 130], [488, 151]);
+    await tab.mouse.up();
+    const cutter = (await snapshot(1)).selection;
+    assert.ok((await row(parent.selection)).contents.some(child => child.id === cutter));
+    await tab.locator(`button[data-layer="${nested.selection}"]`).click({ modifiers: ["Meta"] });
+    await board.and(tab.locator(`[data-selection="${cutter},${nested.selection}"]`)).waitFor();
+    await action("edit-menu");
+    await action("edit-booleanSubtract");
+    const result = await snapshot(2);
+    assert.equal(result.children, parent.children);
+    assert.equal(result.undo, "Subtract");
+    const checkBoolean = async () => {
+      const frame = await row(parent.selection);
+      assert.deepEqual(frame.contents.map(child => child.id), [result.selection]);
+      const [child] = frame.contents;
+      assert.deepEqual([child.parentId, child.x, child.y, child.width, child.height],
+        [frame.id, 420, 120, 120, 40]);
+    };
+    const sample = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      return [[460, 141], [430, 145]].map(([x, y]) => {
+        const p = ctx.getTransform().transformPoint({ x, y });
+        return [...ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data];
+      });
+    });
+    await checkBoolean();
+    const [hole, solid] = await sample();
+    assert.deepEqual(hole, [255, 255, 255, 255], "Subtract reveals the frame through the cutter");
+    assert.notDeepEqual(solid, hole, "Subtract keeps the base outside the cutter");
+    await action("undo");
+    assert.equal((await snapshot(3)).selection, cutter + "," + nested.selection);
+    assert.deepEqual((await row(parent.selection)).contents.map(child => child.id), [nested.selection, cutter]);
+    assert.deepEqual(await sample(), [solid, solid]);
+    await action("redo");
+    assert.equal((await snapshot(4)).selection, result.selection);
+    await checkBoolean();
+    await selectLayer(parent.selection);
+    await selectLayer(result.selection);
+    await tab.screenshot({ path: capture + "/" + engine + "-nested-frame-boolean.png" });
+    console.log("Passed nested frame Boolean authoring and history", engine, browser.version());
   } finally {
     await profile.close();
   }
@@ -30753,8 +31135,11 @@ async function mixedPosition(browser, engine) {
   }
 }
 
-async function equivalentPlacement(browser, engine) {
-  const negative = process.env.PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE === "1";
+async function equivalentPlacement(browser, engine, nested = false) {
+  const scope = nested ? "PENCIL_NESTED_PLACEMENT" : "PENCIL_EQUIVALENT_PLACEMENT";
+  const negative = process.env[scope + "_NEGATIVE"] === "1";
+  const fixture = nested ? "nested-placement" : "placement";
+  const parentY = nested ? 90 : 0;
   const route = async method => {
     const profile = await browser.browserType().launchPersistentContext("", {
       locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
@@ -30766,6 +31151,7 @@ async function equivalentPlacement(browser, engine) {
             super(...args);
             this.addEventListener("message", ({ data }) => {
               if (data.result?.rows) window.placementRows = data.result.rows;
+              if (data.error) window.placementError = data.error;
             });
           }
         };
@@ -30779,7 +31165,7 @@ async function equivalentPlacement(browser, engine) {
       await action("welcome-skip");
       const open = tab.waitForEvent("filechooser");
       await action("home-open");
-      await (await open).setFiles(capture + "/placement.fig");
+      await (await open).setFiles(capture + "/" + (method === "overflow" ? "overflow-placement" : fixture) + ".fig");
       const board = tab.locator("[data-revision][aria-busy]");
       const selection = (...ids) => ids.join(",");
       const idle = (revision, selected) => board.and(tab.locator(
@@ -30802,22 +31188,72 @@ async function equivalentPlacement(browser, engine) {
               pixels[i + 3] > 40) return true;
         return false;
       });
+      const bluePixel = y => canvas.evaluate((c, y) => {
+        const ctx = c.getContext("2d"), point = ctx.getTransform().transformPoint({ x: 148, y });
+        const [r, g, b, a] = ctx.getImageData(Math.floor(point.x), Math.floor(point.y), 1, 1).data;
+        return b > 180 && g > 65 && g < 145 && r < 80 && a === 255;
+      }, y);
       await idle(0, "");
-      const ids = (await rows()).map(row => row.id);
+      const pageRows = await rows();
+      if (method === "overflow") {
+        const inner = pageRows[0].parts[0];
+        const [blue, green, target] = inner.contents;
+        const order = [pageRows[0].id, inner.id, blue.id, green.id, target.id];
+        const layerOrder = () => buttons.evaluateAll(nodes => nodes.map(node => node.dataset.layer));
+        assert.deepEqual(await layerOrder(), order);
+        await layer(blue.id).click();
+        await idle(0, blue.id);
+        assert.equal(await field.inputValue(), "40");
+        await field.fill("180");
+        await field.press("Enter");
+        await tab.waitForFunction(() => window.placementError ||
+          document.querySelector('[data-revision="1"][aria-busy="false"]'));
+        assert.deepEqual(await layerOrder(), order, engine + " rejected overflow keeps the Layers subtree");
+        await idle(0, blue.id);
+        assert.equal(await board.getAttribute("data-revision"), "0", engine + " rejected overflow does not commit");
+        assert.equal(await field.inputValue(), "40");
+        await field.fill("60");
+        await field.press("Enter");
+        await idle(1, blue.id);
+        assert.deepEqual(await layerOrder(), order, engine + " overflow inside the leading frame stays editable");
+        await action("undo");
+        await idle(2, blue.id);
+        assert.equal(await field.inputValue(), "40");
+        console.log("Passed nested overflow refusal, retained Layers and undo", engine, browser.version());
+        return;
+      }
+      const parent = nested ? pageRows[0] : null;
+      const children = rows => nested ? rows[0].parts ?? rows[0].contents : rows;
+      const ids = children(pageRows).map(row => row.id);
       const [blue, green, target] = ids, selected = selection(blue, green);
       const check = async (revision, chosen, y, history) => {
         await idle(revision, chosen);
-        const boxes = (await rows()).map(({ id, name, x, y, width, height }) => [id, name, x, y, width, height]);
+        const current = await rows();
+        const boxes = children(current).map(({ id, name, parentId, x, y, width, height, panel }) =>
+          [id, name, parentId, x, y, width, height, panel.y]);
         const order = await buttons.evaluateAll(nodes => nodes.map(node => [node.dataset.layer, node.dataset.depth]));
         const pressed = await buttons.evaluateAll(nodes => nodes.filter(node => node.getAttribute("aria-pressed") === "true")
           .map(node => node.dataset.layer));
         const steps = await board.evaluate(node => [!!node.dataset.undo, !!node.dataset.redo]);
-        assert.deepEqual(boxes, [[blue, "Blue", 120, y, 66, 67], [green, "Green", 260, y, 114, 73],
-          [target, "Snap Target", 430, 170, 90, 95]], engine + " " + method + " exact bounds and sibling order");
-        assert.deepEqual(order, ids.map(id => [id, "0"]), engine + " Layers order");
+        const parentId = parent?.id ?? pageRows[0].parentId;
+        assert.deepEqual(boxes, [[blue, "Blue", parentId, 120, y, 66, 67, y - parentY],
+          [green, "Green", parentId, 260, y, 114, 73, y - parentY],
+          [target, "Snap Target", parentId, 430, 170, 90, 95, 170 - parentY]],
+          engine + " " + method + " exact bounds and sibling order");
+        const roots = nested ? [parentId] : ids;
+        if (nested) {
+          const { name, x, y, width, height } = current[0];
+          assert.deepEqual([name, x, y, width, height], ["Placement Frame", 80, 90, 480, 240]);
+        }
+        assert.deepEqual(order, nested ? [[parentId, "0"], ...ids.map(id => [id, "1"])]
+          : ids.map(id => [id, "0"]), engine + " Layers order");
         assert.deepEqual(pressed, ids.filter(id => chosen.split(",").includes(id)), engine + " Layers selection");
-        assert.equal(await board.getAttribute("data-children"), ids.join(","));
+        assert.equal(await board.getAttribute("data-children"), roots.join(","));
         assert.deepEqual(steps, history, engine + " " + method + " history boundary");
+        if (nested) {
+          assert.equal(await bluePixel(190), true, engine + " Blue remains painted");
+          assert.equal(await bluePixel(160), y === 150, engine + " Blue pixels follow the committed bounds");
+        }
         return { boxes, order, selection: await board.getAttribute("data-selection"), steps };
       };
       const empty = [false, false], done = [true, false];
@@ -30852,33 +31288,50 @@ async function equivalentPlacement(browser, engine) {
         await check(0, selected, 150, empty);
         if (method === "canvas") {
           assert.equal(await guide(), false, engine + " no snap line before dragging");
-          await tab.mouse.move(...await point(148, 180));
-          await tab.mouse.down();
-          await tab.mouse.move(...await point(148, 198));
-          assert.equal(await guide(), true, engine + " live magenta snap line at Y 170");
-          await check(0, selected, 150, empty);
+          const drag = async () => {
+            await tab.mouse.move(...await point(148, 180));
+            await tab.mouse.down();
+            await tab.mouse.move(...await point(148, 198));
+            assert.equal(await guide(), true, engine + " live magenta snap line at Y 170");
+            await check(0, selected, 150, empty);
+          };
+          await drag();
+          if (nested) {
+            await tab.keyboard.press("Escape");
+            await tab.mouse.up();
+            await check(0, selected, 150, empty);
+            assert.equal(await guide(), false, engine + " no snap line after Escape");
+            await drag();
+          }
           await tab.mouse.up();
           await idle(1, selected);
           assert.equal(await guide(), false, engine + " no snap line after release");
         } else {
-          assert.equal(await field.inputValue(), "150", engine + " shared Properties Y");
-          await field.fill("170");
+          assert.equal(await field.inputValue(), String(150 - parentY), engine + " shared Properties Y");
+          await field.fill(String(170 - parentY));
           await field.press("Enter");
         }
       }
       const settled = await check(revision, selected, negative ? 171 : 170, done);
+      if (nested) assert.equal(await field.inputValue(), "80", engine + " settled frame-local Y");
+      if (nested && method === "properties") {
+        await field.fill("10000");
+        await field.press("Enter");
+        await tab.waitForFunction(() => window.placementError === "Unsupported page contents");
+        await check(revision, selected, 170, done);
+      }
       await action("undo");
       const undone = await check(revision + 1, selected, 150, [false, true]);
       await action("redo");
       const redone = await check(revision + 2, selected, 170, done);
       assert.deepEqual(redone, settled, engine + " " + method + " redo restores the exact result");
-      if (method === "layers" && engine === "chromium" && process.env.PENCIL_EQUIVALENT_PLACEMENT_PNG)
-        await tab.screenshot({ path: process.env.PENCIL_EQUIVALENT_PLACEMENT_PNG });
+      if (method === "layers" && engine === "chromium" && process.env[scope + "_PNG"])
+        await tab.screenshot({ path: process.env[scope + "_PNG"] });
       await action("save");
       await board.and(tab.locator(`[data-saved="${revision + 2}"]`)).waitFor();
       const download = tab.waitForEvent("download");
       await tab.getByRole("link", { name: "Download FIG" }).click();
-      const copy = `${capture}/${engine}-placement-${method}.fig`;
+      const copy = `${capture}/${engine}-${fixture}-${method}.fig`;
       await (await download).saveAs(copy);
       await tab.locator("#open-fig-file").setInputFiles(copy);
       const reopened = await check(0, "", 170, empty);
@@ -30890,8 +31343,206 @@ async function equivalentPlacement(browser, engine) {
   const canvas = await route("canvas");
   assert.deepEqual(await route("layers"), canvas, engine + " Layers placement equals canvas");
   assert.deepEqual(await route("properties"), canvas, engine + " Properties placement equals canvas");
-  console.log("Passed equivalent canvas, Layers and Properties placement, snap line preview, one-step undo/redo and FIG reopen",
+  if (nested) await route("overflow");
+  console.log("Passed equivalent canvas, Layers and Properties " + (nested ? "nested " : "") +
+    "placement, snap line preview, one-step undo/redo and FIG reopen",
     engine, browser.version());
+}
+
+// The frame is turned 90 degrees, so down the page is right along its X axis.
+async function transformedPlacement(browser, engine) {
+  const negative = process.env.PENCIL_TRANSFORMED_PLACEMENT_NEGATIVE === "1";
+  const route = async method => {
+    const profile = await browser.browserType().launchPersistentContext("", {
+      locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+    });
+    try {
+      await profile.addInitScript(() => {
+        window.Worker = class extends Worker {
+          constructor(...args) {
+            super(...args);
+            this.addEventListener("message", ({ data }) => {
+              if (data.result?.rows) window.placementRows = data.result.rows;
+            });
+          }
+        };
+      });
+      await profile.route("**/*", localOnly);
+      const tab = profile.pages()[0] ?? await profile.newPage();
+      tab.setDefaultTimeout(8000);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      const action = id => tab.getByTestId(id).click();
+      await action("welcome-skip");
+      const open = tab.waitForEvent("filechooser");
+      await action("home-open");
+      await (await open).setFiles(capture + (method === "edge" ? "/transformed-edge.fig" : "/transformed-placement.fig"));
+      const board = tab.locator("[data-revision][aria-busy]");
+      const idle = (revision, selected) => board.and(tab.locator(
+        `[data-revision="${revision}"][aria-busy="false"][data-selection="${selected}"]`)).waitFor();
+      const canvas = tab.getByLabel("Drawing");
+      const field = tab.locator(".coordinates input").nth(1);
+      const layer = id => tab.locator(`button[data-layer="${id}"]`);
+      const point = (x, y) => canvas.evaluate((c, [x, y]) => {
+        const p = c.getContext("2d").getTransform().transformPoint({ x, y });
+        const rect = c.getBoundingClientRect();
+        return [rect.left + p.x / devicePixelRatio, rect.top + p.y / devicePixelRatio];
+      }, [x, y]);
+      // Only the snap line crosses the gap between Snap Target and Green.
+      const guide = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { x, y } = ctx.getTransform().transformPoint({ x: 293, y: 210 });
+        const pixels = ctx.getImageData(Math.floor(x), Math.floor(y) - 2, 14, 5).data;
+        for (let i = 0; i < pixels.length; i += 4)
+          if (pixels[i] > 230 && pixels[i + 1] < 30 && pixels[i + 2] > 120 && pixels[i + 2] < 165 &&
+              pixels[i + 3] > 40) return true;
+        return false;
+      });
+      // Below Blue, only its previewed selection outline reaches page Y 248.
+      const outline = () => canvas.evaluate(c => {
+        const ctx = c.getContext("2d"), { x, y } = ctx.getTransform().transformPoint({ x: 430, y: 248 });
+        const pixels = ctx.getImageData(Math.floor(x) - 2, Math.floor(y), 5, 5).data;
+        for (let i = 0; i < pixels.length; i += 4)
+          if (pixels[i + 2] - pixels[i] > 60 && pixels[i + 3] > 40) return true;
+        return false;
+      });
+      const bluePixel = y => canvas.evaluate((c, y) => {
+        const ctx = c.getContext("2d"), point = ctx.getTransform().transformPoint({ x: 410, y });
+        const [r, g, b, a] = ctx.getImageData(Math.floor(point.x), Math.floor(point.y), 1, 1).data;
+        return b > 180 && g > 65 && g < 145 && r < 80 && a === 255;
+      }, y);
+      await idle(0, "");
+      if (method === "edge") {
+        // A section does not need its frames' contents inside it to hit them.
+        const rows = () => tab.evaluate(() => window.placementRows[0].parts.map(frame =>
+          [frame.name, frame.contents.map(row => [row.name, row.panel.x, row.panel.y])]));
+        const start = await rows();
+        const blue = await tab.evaluate(() => window.placementRows[0].parts[0].contents[0].id);
+        await layer(blue).click();
+        await idle(0, blue);
+        const x = tab.locator(".coordinates input").first();
+        await x.fill("590");
+        await x.press("Enter");
+        await idle(1, blue);
+        const moved = [["Level Frame", [["Blue", 590, 30]]], start[1]];
+        assert.deepEqual(await rows(), moved, engine + " move past the section edge keeps the subtree");
+        await tab.mouse.click(...await point(400, 400));
+        await idle(1, "");
+        await tab.mouse.click(...await point(665, 120));
+        await idle(1, blue);
+        await action("undo");
+        await idle(2, blue);
+        assert.deepEqual(await rows(), start, engine + " undo restores the layer inside the section");
+        return;
+      }
+      const tree = () => tab.evaluate(() => window.placementRows[0].parts[0]);
+      const frame = await tree();
+      const ids = frame.contents.map(row => row.id);
+      const [blue, green] = ids, selected = blue + "," + green;
+      const layers = () => tab.locator("button[data-layer]").evaluateAll(nodes =>
+        nodes.map(node => [node.dataset.layer, node.dataset.depth]));
+      const order = await layers();
+      assert.deepEqual(order.slice(1), [[frame.id, "1"], ...ids.map(id => [id, "2"])], engine + " Layers order");
+      const check = async (revision, chosen, y, history) => {
+        await idle(revision, chosen);
+        const round = value => Math.round(value * 1e6) / 1e6;
+        const boxes = (await tree()).contents.map(({ id, parentId, panel, bounds }) =>
+          [id, parentId, panel.x, panel.y, ...["x", "y", "width", "height"].map(key => round(bounds[key]))]);
+        assert.deepEqual(boxes, [
+          [blue, frame.id, 130, y - 150, 390, y, 40, 50],
+          [green, frame.id, 50, y - 150, 310, y, 40, 50],
+          [ids[2], frame.id, 0, 60, 260, 210, 30, 50],
+        ], engine + " " + method + " exact page bounds and panel positions");
+        assert.deepEqual(await layers(), order, engine + " Layers order");
+        const steps = await board.evaluate(node => [!!node.dataset.undo, !!node.dataset.redo]);
+        assert.deepEqual(steps, history, engine + " " + method + " history boundary");
+        assert.equal(await bluePixel(195), y === 190, engine + " Blue leaves its old pixels");
+        assert.equal(await bluePixel(255), y !== 190, engine + " Blue paints its committed bounds");
+        return { boxes, selection: await board.getAttribute("data-selection"), steps };
+      };
+      const empty = [false, false], done = [true, false];
+      await check(0, "", 190, empty);
+      if (method === "single") {
+        // One dragged layer takes its own release path, not the group's.
+        await layer(blue).click();
+        await idle(0, blue);
+        await tab.mouse.move(...await point(410, 215));
+        await tab.mouse.down();
+        await tab.mouse.move(...await point(410, 233));
+        await tab.mouse.up();
+        await idle(1, blue);
+        assert.deepEqual((await tree()).contents.map(row => [row.panel.x, row.panel.y]),
+          [[130, 60], [50, 40], [0, 60]], engine + " single drag follows the page delta");
+        await action("undo");
+        await check(2, blue, 190, [false, true]);
+        return;
+      }
+      await layer(blue).click();
+      await layer(green).click({ modifiers: ["Meta"] });
+      await check(0, selected, 190, empty);
+      let revision = 1;
+      if (method === "layers") {
+        // A press on a selected layer focuses the canvas and keeps the selection.
+        await tab.mouse.click(...await point(410, 215));
+        await check(0, selected, 190, empty);
+        await tab.keyboard.press("Shift+ArrowRight");
+        await tab.keyboard.press("Shift+ArrowRight");
+        revision = 2;
+      } else if (method === "canvas") {
+        assert.equal(await guide(), false, engine + " no snap line before dragging");
+        assert.equal(await outline(), false, engine + " no outline below Blue before dragging");
+        const drag = async () => {
+          await tab.mouse.move(...await point(410, 215));
+          await tab.mouse.down();
+          await tab.mouse.move(...await point(410, 233));
+          assert.equal(await guide(), true, engine + " live magenta snap line at page Y 210");
+          await idle(0, selected);
+          assert.equal(await outline(), true, engine + " live outline follows the page delta");
+        };
+        await drag();
+        await tab.keyboard.press("Escape");
+        await tab.mouse.up();
+        await check(0, selected, 190, empty);
+        await drag();
+        await tab.mouse.up();
+        await idle(1, selected);
+        assert.equal(await guide(), false, engine + " no snap line after release");
+      } else {
+        assert.equal(await field.inputValue(), "40", engine + " shared Properties Y");
+        await field.fill("60");
+        await field.press("Enter");
+      }
+      const settled = await check(revision, selected, negative ? 211 : 210, done);
+      assert.equal(await field.inputValue(), "60", engine + " settled Properties Y");
+      if (method === "canvas" && engine === "chromium" && process.env.PENCIL_TRANSFORMED_PLACEMENT_PNG)
+        await tab.screenshot({ path: process.env.PENCIL_TRANSFORMED_PLACEMENT_PNG });
+      await action("undo");
+      const undone = await check(revision + 1, selected, 190, [false, true]);
+      await action("redo");
+      const redone = await check(revision + 2, selected, 210, done);
+      assert.deepEqual(redone, settled, engine + " " + method + " redo restores the exact result");
+      await action("save");
+      await board.and(tab.locator(`[data-saved="${revision + 2}"]`)).waitFor();
+      const download = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      const copy = `${capture}/${engine}-transformed-placement-${method}.fig`;
+      await (await download).saveAs(copy);
+      await tab.locator("#open-fig-file").setInputFiles(copy);
+      // Reopened layers get new IDs. Compare their geometry.
+      await idle(0, "");
+      const reopened = (await tree()).contents.map(row => [row.panel.x, row.panel.y]);
+      assert.deepEqual(reopened, [[130, 60], [50, 60], [0, 60]], engine + " " + method + " FIG reopen");
+      return { settled: settled.boxes.map(box => box.slice(2)), undone: undone.boxes.map(box => box.slice(2)) };
+    } finally {
+      await profile.close();
+    }
+  };
+  await route("edge");
+  await route("single");
+  const canvas = await route("canvas");
+  assert.deepEqual(await route("layers"), canvas, engine + " Layers placement equals canvas");
+  assert.deepEqual(await route("properties"), canvas, engine + " Properties placement equals canvas");
+  console.log("Passed equivalent canvas, Layers and Properties placement in a turned frame, snap line preview, " +
+    "one-step undo/redo and FIG reopen", engine, browser.version());
 }
 
 async function sectionCollapse(browser, engine) {
@@ -31033,6 +31684,53 @@ async function sectionCollapse(browser, engine) {
   }
 }
 
+async function captureVectorOutputs(client, engine) {
+  for (const file of (await readdir(capture)).filter(name => name.endsWith(".fig")).sort()) {
+    const folder = capture + "/" + engine + "/" + file.slice(0, -4);
+    await mkdir(folder, { recursive: true });
+    const options = { locale: "en", viewport: { width: 1200, height: 800 } };
+    // WebKit's ephemeral store cannot persist File objects for Save Copy.
+    const profile = engine === "webkit"
+      ? await client.browserType().launchPersistentContext(folder + "/profile", options)
+      : await client.newContext(options);
+    try {
+      const tab = await profile.newPage();
+      await tab.route("**/*", localOnly);
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(origin);
+      await tab.getByTestId("welcome-skip").click();
+      const open = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await open).setFiles(capture + "/" + file);
+      const idle = tab.locator('[data-revision="0"][aria-busy="false"]');
+      await idle.waitFor();
+      await tab.getByTestId("save").click();
+      await expect(idle).toHaveAttribute("data-saved", "0");
+      const fig = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      await (await fig).saveAs(folder + "/output.fig");
+
+      const layer = tab.locator(".layers button[data-layer]").first();
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+      const panel = tab.locator(".asset-export");
+      await panel.getByRole("button", { name: "Add export" }).click();
+      const format = panel.getByRole("combobox", { name: "Export format" });
+      await format.selectOption("svg");
+      await expect(format).toHaveValue("svg");
+      const svg = tab.waitForEvent("download");
+      await panel.getByRole("button", { name: "Export", exact: true }).click();
+      const download = await svg;
+      assert.match(download.suggestedFilename(), /\.svg$/);
+      await download.saveAs(folder + "/output.svg");
+      console.log(`Captured ${engine} FIG and SVG: ${file}`);
+    } finally {
+      await profile.close();
+    }
+  }
+}
+
+const vectorHostReplay = process.argv[6] === "--vector-host-replay";
 const paintOnly = process.argv[6] === "--paint";
 const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
@@ -31051,15 +31749,18 @@ const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const copyStaleOnly = process.argv[6] === "--paint-copy-stale";
 const viewportOnly = process.argv[6] === "--viewport";
 const helpOnly = process.argv[6] === "--help-menu";
+const findOnly = process.argv[6] === "--find";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly ||
     multiFillOnly || strokeWeightOnly || previousPaintOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
-    authoringOnly || viewportOnly || helpOnly) {
+    authoringOnly || viewportOnly || helpOnly || findOnly || vectorHostReplay) {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        if (helpOnly) {
+        if (findOnly) await (await import("./find.mjs")).checkFind(client, origin, capture, engine, expect);
+        else if (vectorHostReplay) await captureVectorOutputs(client, engine);
+        else if (helpOnly) {
           await helpMenu(client, engine);
           await menuKeys(client, engine);
           await tourCommand(client, engine);
@@ -31078,13 +31779,19 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (copyStaleOnly) await paintCopyStale(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
+        else if (authoringOnly && (process.env.PENCIL_NESTED_PLACEMENT === "1" ||
+            process.env.PENCIL_NESTED_PLACEMENT_NEGATIVE === "1")) await equivalentPlacement(client, engine, true);
         else if (authoringOnly && (process.env.PENCIL_EQUIVALENT_PLACEMENT === "1" ||
             process.env.PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE === "1")) await equivalentPlacement(client, engine);
+        else if (authoringOnly && (process.env.PENCIL_TRANSFORMED_PLACEMENT === "1" ||
+            process.env.PENCIL_TRANSFORMED_PLACEMENT_NEGATIVE === "1")) await transformedPlacement(client, engine);
         else if (authoringOnly && process.env.PENCIL_MIXED_POSITION === "1") await mixedPosition(client, engine);
         else if (authoringOnly && process.env.PENCIL_SECTION_COLLAPSE === "1") await sectionCollapse(client, engine);
         else if (authoringOnly) {
           const nudgeOnly = process.env.PENCIL_REPEATED_NUDGE === "1";
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
+            await editTextProperty(client, engine);
+            await editVisibilityProperty(client, engine);
             await authorComponents(client, engine);
             await updateLibrary(client, engine);
             await editBoundText(client, engine);
@@ -31103,12 +31810,14 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
             await sectionCollapse(client, engine);
             await mixedPosition(client, engine);
             await equivalentPlacement(client, engine);
+            await equivalentPlacement(client, engine, true);
+            await transformedPlacement(client, engine);
           }
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        if (!authoringOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
+        if (!authoringOnly && !vectorHostReplay && !findOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
           fillUndoOnly ? "Passed paint fill-undo" :
           presetRedrawOnly ? "Passed paint preset-redraw" :
           multiFillOnly ? "Passed paint multi-fill" :

@@ -9,8 +9,9 @@ export function presentationSlides(graph, page, { timeline, deckOnly = false } =
       !node.skipped && !node.slideSkipped && !node.slide?.skipped && node.visible !== false);
   return slides.map((node, index) => {
     const { duration, autoplay = true, loop = true } = (timeline ? timeline(node) : node.timeline) ?? {};
+    const notes = typeof node.slide?.notes === "string" ? node.slide.notes : typeof node.notes === "string" ? node.notes : "";
     return { id: node.id, name: node.name, index, slideNumber: index + 1,
-      duration: Number.isFinite(duration) ? Math.max(0, duration) : 0, autoplay, loop };
+      duration: Number.isFinite(duration) ? Math.max(0, duration) : 0, autoplay, loop, ...(notes && { notes }) };
   });
 }
 

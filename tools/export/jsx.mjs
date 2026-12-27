@@ -12,7 +12,7 @@ import { exportJSX, projectExportSettings } from "../../engine/export.mjs";
 
 const paint = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
 
-async function renderTailwind(code, { names, text, motionName, visualOut }) {
+async function renderTailwind(code, { names, text, textRoot, motionName, visualOut }) {
   const { outputFiles: [script] } = await build({
     bundle: true, write: false, jsx: "automatic",
     stdin: {
@@ -45,7 +45,8 @@ async function renderTailwind(code, { names, text, motionName, visualOut }) {
     const roots = page.locator("main > [data-name]");
     assert.deepEqual(await roots.evaluateAll(nodes => nodes.map(node => node.dataset.name)), names,
       "rendered Tailwind JSX must preserve every selected root in selection order");
-    assert.equal(await roots.nth(1).locator("p").nth(1).textContent(), text);
+    if (names.includes(textRoot))
+      assert.equal(await roots.nth(names.indexOf(textRoot)).locator("p").nth(1).textContent(), text);
     assert.equal(await page.locator("main [onerror], main script").count(), 0);
     assert.deepEqual(errors, []);
     const classes = await page.locator("main [class]").evaluateAll(nodes => nodes.flatMap(node => [...node.classList]));
@@ -67,7 +68,7 @@ async function renderTailwind(code, { names, text, motionName, visualOut }) {
   }
 }
 
-export async function verifyJSX(io, { negativeControl, visualOut }) {
+export async function verifyJSX(io, { negativeControl, visualOut, covered }) {
   const graph = new SceneGraph();
   const [first] = graph.getPages();
   graph.updateNode(first.id, { name: "Code proof" });
@@ -141,19 +142,31 @@ export async function verifyJSX(io, { negativeControl, visualOut }) {
   assert.equal((await exportJSX(graph, node)).data, design.get(node));
   assert.match(design.get(selection), /timeline=\{/);
   assert.match(design.get(selection), /keyframes=\{/);
-  const roundTrip = new SceneGraph();
-  const restored = await renderJSX(roundTrip, design.get(selection));
-  assert.deepEqual(restored.map(root => root.name), [motion.name, card.name]);
-  assert.equal(roundTrip.getChildren(restored[1].id)[1].text, text);
-  assert.deepEqual(roundTrip.getNode(restored[0].id).timeline, motion.timeline);
-  assert.deepEqual(roundTrip.getChildren(restored[0].id)[1].keyframeTracks, mover.keyframeTracks);
+  for (const [target, code] of design) {
+    const roundTrip = new SceneGraph();
+    const restored = await renderJSX(roundTrip, code);
+    const multi = target === selection;
+    assert.deepEqual(restored.map(root => root.name), multi ? [motion.name, card.name] : [motion.name]);
+    if (multi) assert.equal(roundTrip.getChildren(restored[1].id)[1].text, text);
+    assert.deepEqual(roundTrip.getNode(restored[0].id).timeline, motion.timeline);
+    assert.deepEqual(roundTrip.getChildren(restored[0].id)[1].keyframeTracks, mover.keyframeTracks);
+    covered("jsx", target);
+  }
 
   const tailwind = artifacts.get("tailwind-jsx");
   assert.equal(tailwind.get(document), tailwind.get(page));
   assert(!tailwind.get(document).includes(other.name));
   assert.match(tailwind.get(selection), /animate-\[/);
-  await renderTailwind(tailwind.get(negativeControl ? node : selection), {
-    names: [motion.name, card.name], text, motionName: mover.name, visualOut,
-  });
+  for (const [target, names] of [
+    [selection, [motion.name, card.name]],
+    [node, [motion.name]],
+    [page, [card.name, motion.name]],
+    [document, [card.name, motion.name]],
+  ]) {
+    await renderTailwind(tailwind.get(negativeControl && target === selection ? node : target), {
+      names, text, textRoot: card.name, motionName: mover.name, visualOut: target === selection ? visualOut : null,
+    });
+    covered("tailwind-jsx", target);
+  }
   console.log("PASS JSX and Tailwind JSX match Core; ordered roots, inert strings, motion and target refusals");
 }

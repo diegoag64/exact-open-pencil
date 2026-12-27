@@ -834,8 +834,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     var points = [VectorPoint]()
     var cursor: CGPoint?
     var straight = false
+    var path: OpenVectorPath?
+    var endpoint: Int?
+    var tangent: CGVector?
+  }
+  private struct PenClose {
+    let target, press: CGPoint
+
+    func tangent(at point: CGPoint) -> CGVector? {
+      guard point != press, point != target else { return nil }
+      return CGVector(dx: point.x - target.x, dy: point.y - target.y)
+    }
   }
   private var penDraft: VectorDraft?
+  private var pathEdit: String?
+  private var penClose: PenClose?
   private var penAnchor = false
   private var pencilDraft: VectorDraft?
   private struct ShapeGeometry {
@@ -3395,7 +3408,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if sampleToken != nil { moveLoupe(to: convert(event.locationInWindow, from: nil)); return }
     if start == nil, var draft = penDraft {
       guard vectorCurrent(draft) else { cancelOperation(nil); return }
-      draft.cursor = vectorPoint(convert(event.locationInWindow, from: nil), in: draft)
+      let point = vectorPoint(convert(event.locationInWindow, from: nil), in: draft)
+      let target = draft.path?.endpoints.first { $0.index != draft.endpoint }?.position
+      draft.cursor = target.flatMap { endpointDistance($0, point, scale: draft.pane.scale) <= 8 ? $0 : nil } ?? point
       penDraft = draft
       needsDisplay = true
       return
@@ -4198,8 +4213,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         }
       }
       let zoomRect = toolZoom?.index == index ? toolZoom?.box : nil
-      if let vector = (penDraft ?? pencilDraft), vector.index == index, !vector.points.isEmpty {
+      if let vector = (penDraft ?? pencilDraft), vector.index == index {
         drawVectorDraft(vector)
+      } else if index == (state.activePane ?? 0), let path = state.openVectorPath, path.id == pathEdit {
+        drawOpenVectorPath(path, pane: pane)
       }
       let draft = shapeDraft.flatMap { $0.index == index ? $0 : nil }
       if let draft, let rotation = draft.geometry.rotation, draft.box.width > 0 {
@@ -4375,7 +4392,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     if (drawTool != nil && (replacing || state?.page != next.page || state?.visit != next.visit ||
                             state?.activePane != next.activePane)) ||
-       ((penDraft != nil || pencilDraft != nil) && state?.revision != next.revision) { cancelOperation(nil) }
+       ((penDraft != nil || pencilDraft != nil) && state?.revision != next.revision) ||
+       (pathEdit != nil && (replacing || state?.page != next.page || state?.visit != next.visit ||
+        state?.activePane != next.activePane || state?.selection != next.selection ||
+        state?.revision != next.revision || next.openVectorPath?.id != pathEdit)) { cancelOperation(nil) }
     preservingPaintSample = keepingPaintSample
     state = next
     preservingPaintSample = false
@@ -5214,7 +5234,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard state?.tour == false, state?.toolProfile?.allows(shape.rawValue) != false,
           !busy, start == nil, !hand, zoomKey == nil, resizing == nil, !canReplaceText,
           window?.makeFirstResponder(self) == true, !busy else { return }
-    if penDraft != nil { cancelOperation(nil) }
+    if penDraft != nil || pathEdit != nil { cancelOperation(nil) }
     else { clearHover() }
     drawTool = shape
   }
@@ -5224,6 +5244,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           !canReplaceText, !state.page.isEmpty, window?.makeFirstResponder(self) == true, !busy else { return }
     if penDraft != nil { cancelOperation(nil) }
     else { clearHover() }
+    if tool != .pen { pathEdit = nil; needsDisplay = true }
     drawTool = tool == .pen ? .pen : .pencil
   }
   func vectorBoolean(_ operation: String) {
@@ -5244,7 +5265,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func vectorCurrent(_ draft: VectorDraft) -> Bool {
     guard !closed, let state, active == draft.tab, state.page == draft.page,
           state.visit == draft.visit, state.revision == draft.revision,
-          (state.activePane ?? 0) == draft.index else { return false }
+          (state.activePane ?? 0) == draft.index,
+          draft.path == nil || state.openVectorPath?.id == draft.path?.id else { return false }
     let surfaces = panes.isEmpty ? [singlePane] : panes
     return surfaces.indices.contains(draft.index) && surfaces[draft.index] == draft.pane
   }
@@ -5263,11 +5285,65 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard let draft = penDraft else { return }
     let valid = !busy && vectorCurrent(draft)
     cancelOperation(nil)
-    if valid && draft.points.count >= (closed ? 3 : 2) {
+    if valid && draft.path == nil && draft.points.count >= (closed ? 3 : 2) {
       apply(["kind": "vector", "op": "penCommit", "points": draft.points.map(\.payload), "closed": closed])
     }
   }
+  private func enterPathEdit(in index: Int) -> Bool {
+    guard !closed, !busy, start == nil, !hand, zoomKey == nil, resizing == nil,
+          let state, !state.tour, let path = state.openVectorPath, index == (state.activePane ?? 0),
+          window?.makeFirstResponder(self) == true, !busy else { return false }
+    let pen = drawTool == .pen
+    cancelOperation(nil)
+    pathEdit = path.id
+    if pen { drawTool = .pen }
+    needsDisplay = true
+    return true
+  }
+  private func endpointDistance(_ a: CGPoint, _ b: CGPoint, scale: CGFloat) -> CGFloat {
+    hypot(a.x - b.x, a.y - b.y) * scale
+  }
+  private func pathEditHit(_ path: OpenVectorPath, at point: CGPoint, pane: Pane, index: Int, state: Snapshot) -> Bool {
+    if let hit = state.layerHit(in: index, at: point, scale: pane.scale) { return hit.id == path.id }
+    return path.hits(point, scale: pane.scale)
+  }
+  private func drawOpenVectorPath(_ network: OpenVectorPath, pane: Pane, endpoint: Int? = nil,
+                                  cursor: CGPoint? = nil, tangent: CGVector? = nil) {
+    func project(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+      CGPoint(x: pane.origin.x + x * pane.scale, y: pane.origin.y + y * pane.scale)
+    }
+    Self.selectionColor.setStroke()
+    Self.selectionColor.setFill()
+    let path = NSBezierPath()
+    path.lineWidth = 1
+    let context = NSGraphicsContext.current?.cgContext
+    context?.saveGState()
+    context?.translateBy(x: pane.origin.x, y: pane.origin.y)
+    context?.scaleBy(x: pane.scale, y: pane.scale)
+    context?.setLineWidth(1 / pane.scale)
+    context?.addPath(network.outline())
+    context?.strokePath()
+    context?.restoreGState()
+    if let endpoint, let cursor {
+      let from = network.vertices[endpoint]
+      path.move(to: project(from.x, from.y))
+      let to = project(cursor.x, cursor.y)
+      if let tangent {
+        path.curve(to: to, controlPoint1: project(from.x, from.y),
+                   controlPoint2: project(cursor.x - tangent.dx, cursor.y - tangent.dy))
+      } else { path.line(to: to) }
+    }
+    path.stroke()
+    for end in network.endpoints {
+      let center = project(end.x, end.y)
+      NSBezierPath(ovalIn: CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6)).fill()
+    }
+  }
   private func drawVectorDraft(_ draft: VectorDraft) {
+    if let path = draft.path {
+      drawOpenVectorPath(path, pane: draft.pane, endpoint: draft.endpoint, cursor: draft.cursor, tangent: draft.tangent)
+      return
+    }
     func project(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
       CGPoint(x: draft.pane.origin.x + x * draft.pane.scale, y: draft.pane.origin.y + y * draft.pane.scale)
     }
@@ -6014,12 +6090,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return
     }
     if event.keyCode == 48 && handleTab(event) { return }
-    if event.keyCode == 53 && (start != nil || drawTool != nil) {
+    if event.keyCode == 53 && (start != nil || drawTool != nil || pathEdit != nil) {
       cancelOperation(nil)
     } else if (event.keyCode == 36 || event.keyCode == 76),
               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
               let draft = penDraft, draft.index == (state?.activePane ?? 0) {
       if !event.isARepeat && start == nil { finishPen(closed: false) }
+      return
+    } else if (event.keyCode == 36 || event.keyCode == 76), !event.isARepeat,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              drawTool == nil || drawTool == .pen, enterPathEdit(in: state?.activePane ?? 0) {
       return
     } else if let source = selectedGuide, window?.firstResponder === self, state?.tour == false,
               !hiddenGuides.contains(active), start == nil, resizing == nil,
@@ -7110,6 +7190,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                             source: event.modifierFlags.contains(.option) ? nil : source)
       return
     }
+    if doubleClick, (drawTool == nil || drawTool == .pen), penDraft == nil,
+       let path = state.openVectorPath,
+       index == (state.activePane ?? 0),
+       pathEditHit(path, at: pane.unproject(p), pane: pane, index: index, state: state),
+       enterPathEdit(in: index) { return }
     if drawTool != nil && !secondary {
       guard index == (state.activePane ?? 0) else { cancelOperation(nil); return }
       guard !busy, start == nil, pane.scale >= minZoom,
@@ -7134,6 +7219,25 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                                             index: index, visit: state.visit, revision: state.revision, pane: pane)
         guard vectorCurrent(draft) else { cancelOperation(nil); return }
         let point = vectorPoint(p, in: draft)
+        if shape == .pen, let path = state.openVectorPath, path.id == pathEdit {
+          if let endpoint = draft.endpoint {
+            guard let target = path.endpoints.first(where: { $0.index != endpoint })?.position,
+                  endpointDistance(target, point, scale: pane.scale) <= 8 else { return }
+            penClose = PenClose(target: target, press: point)
+            draft.cursor = target
+            start = p
+          } else {
+            guard let end = path.endpoints.min(by: {
+              endpointDistance($0.position, point, scale: pane.scale) < endpointDistance($1.position, point, scale: pane.scale)
+            }), endpointDistance(end.position, point, scale: pane.scale) <= 8 else { return }
+            draft.path = path
+            draft.endpoint = end.index
+            draft.cursor = end.position
+          }
+          penDraft = draft
+          needsDisplay = true
+          return
+        }
         if shape == .pen, draft.points.count >= 3, let first = draft.points.first,
            hypot(first.x - point.x, first.y - point.y) * draft.pane.scale <= 8 {
           finishPen(closed: true)
@@ -7172,6 +7276,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       nestedPress?.index == index ? nestedPress.map { [$0.id] } : nil
     let hit = state.layerHit(in: index, at: world, scale: pane.scale, secondary: secondary,
                              deep: !secondary && event.modifierFlags.contains(.command), pendingSelection: pending)
+    if hit == nil, !secondary, !busy, index == (state.activePane ?? 0),
+       event.modifierFlags.isDisjoint(with: [.command, .control, .shift, .option]),
+       state.openVectorPath?.hits(world, scale: pane.scale) == true {
+      window?.makeFirstResponder(self)
+      return
+    }
     if !secondary && !sendingWheel && inspectorFocused {
       guard window?.makeFirstResponder(self) == true else { return }
     }
@@ -7373,6 +7483,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       needsDisplay = true
       return
     }
+    if let close = penClose, var draft = penDraft {
+      guard vectorCurrent(draft) else { cancelOperation(nil); return }
+      draft.tangent = close.tangent(at: vectorPoint(p, in: draft))
+      penDraft = draft
+      needsDisplay = true
+      return
+    }
     if penAnchor, var draft = penDraft {
       guard vectorCurrent(draft) else { cancelOperation(nil); return }
       let point = vectorPoint(p, in: draft)
@@ -7509,6 +7626,24 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if labelDrag != nil {
       extendLabelDrag(event)
       labelDrag = nil
+      return
+    }
+    if let close = penClose, var draft = penDraft, let path = draft.path, let endpoint = draft.endpoint {
+      penClose = nil
+      start = nil
+      guard !busy, vectorCurrent(draft) else { cancelOperation(nil); return }
+      let point = vectorPoint(convert(event.locationInWindow, from: nil), in: draft)
+      guard endpointDistance(close.target, point, scale: draft.pane.scale) <= 8 else {
+        draft.cursor = point
+        draft.tangent = nil
+        penDraft = draft
+        needsDisplay = true
+        return
+      }
+      var intent: [String: Any] = ["kind": "vector", "op": "closeOpenPath", "id": path.id, "endpoint": endpoint]
+      if let tangent = close.tangent(at: point) { intent["tangent"] = ["dx": tangent.dx, "dy": tangent.dy] }
+      cancelOperation(nil)
+      apply(intent)
       return
     }
     if penAnchor {
@@ -7691,6 +7826,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     drawTool = nil
     shapeDraft = nil
     penDraft = nil
+    pathEdit = nil
+    penClose = nil
     penAnchor = false
     pencilDraft = nil
     labelDrag = nil

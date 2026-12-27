@@ -62,6 +62,7 @@ try {
     const attach = { ...ready, op: "attach" };
     const a = await ask({ ...attach, view: "a" });
     const b = await ask({ ...attach, view: "b" });
+    const r = await ask({ ...attach, view: "r", access: "read" });
     const create = {
       ...ready,
       attachment: a.attachment,
@@ -71,6 +72,19 @@ try {
       intent: { kind: "create", name: "Witness", x: 16, y: 20, width: 80, height: 60 },
     };
     const created = await ask(create);
+    const query = { ...ready, attachment: b.attachment, op: "find", options: { query: "itn" } };
+    const found = await ask(query);
+    const foundMatch = found.matches?.[0];
+    if (found.doc !== ready.doc || found.incarnation !== ready.incarnation || found.revision !== 1 ||
+        found.matches?.length !== 1 || foundMatch.nodeId !== created.created || foundMatch.pageId !== a.page ||
+        foundMatch.field !== "name" || foundMatch.start !== 1 || foundMatch.end !== 4) {
+      throw Error("Worker Find: " + JSON.stringify(found));
+    }
+    const readReplace = await ask({
+      ...ready, attachment: r.attachment, op: "apply", baseRevision: 1, requestId: "read-replace",
+      intent: { kind: "replaceFindMatches", matches: found.matches, replacement: "X", keepCase: false },
+    });
+    if (readReplace.reason !== "forbidden") throw Error("Worker read-only replace: " + JSON.stringify(readReplace));
     const move = {
       ...create,
       requestId: "2",
@@ -84,6 +98,7 @@ try {
     const late = await ask({ ...move, requestId: "3", baseRevision: b.revision });
     await ask({ ...sync, op: "detach" });
     const detached = await ask(sync);
+    const detachedFind = await ask(query);
     const place = {
       ...create, op: "applySpec", requestId: "spec-place", baseRevision: commit.revision,
       intent: { kind: "specPlaceMarkdown", x: 30, y: 40, markdown: "# Browser spec\n" },
@@ -109,11 +124,12 @@ try {
       spec.revision,
       edited.revision,
       edited.undo,
+      detachedFind.reason,
     ];
   });
   if (
     JSON.stringify(transport) !==
-    JSON.stringify([2, 2, 1, 48, "stale", "detached", "wrong-session", 3, 4, "Edit spec"])
+    JSON.stringify([2, 2, 1, 48, "stale", "detached", "wrong-session", 3, 4, "Edit spec", "detached"])
   ) {
     throw Error(JSON.stringify(transport));
   }

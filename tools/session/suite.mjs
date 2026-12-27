@@ -1,13 +1,16 @@
 import { exportCanvasGuides, importCanvasGuides } from "@open-pencil/fig/node-change";
 import { fontManager, getStyleAt } from "@open-pencil/core/text";
-import { createEditor } from "@open-pencil/core";
+import { createEditor, findOnPage, textSearchPattern } from "@open-pencil/core";
+import { figFormat } from "@open-pencil/core/io";
+import { parseFigFile } from "@open-pencil/core/io/formats/fig";
+import { panelPosition } from "@open-pencil/core/geometry";
 import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { sharedStyleDetachPatch, sharedStylePatch } from "@open-pencil/scene-graph/shared-styles";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { createShaderPaint, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
-import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay, selectionTranslation } from "../../engine/session.mjs";
+import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, movableNestedRectangle, openDocument, replay, selectionTranslation } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
 import { receive } from "../../engine/projection.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
@@ -90,6 +93,226 @@ test("page discovery preserves document order and skips internal canvases", () =
   equal(view.snapshot(), before);
   session.close();
   equal(session.ready().reason, "closed");
+});
+
+test("Find returns ordered Core matches without editing or moving the view", () => {
+  const graph = new SceneGraph(ids());
+  const [first] = graph.getPages();
+  graph.updateNode(first.id, { name: "pencil page" });
+  const second = graph.addPage("Other");
+  const internal = graph.addPage("Resources");
+  graph.updateNode(internal.id, { internalOnly: true });
+  const title = graph.createNode("TEXT", first.id, {
+    name: "pencil title", text: "😀 Pencil pencil", locked: true,
+  });
+  const named = graph.createNode("FRAME", first.id, { name: "pencil pencil" });
+  const other = graph.createNode("TEXT", second.id, { text: "pencil_box pencil a.c abc" });
+  for (const fields of [{ visible: false }, { internalOnly: true }]) {
+    const frame = graph.createNode("FRAME", first.id, { name: "pencil", ...fields });
+    graph.createNode("TEXT", frame.id, { text: "pencil" });
+  }
+  graph.createNode("TEXT", internal.id, { text: "pencil" });
+  const session = bindDocument("find", graph);
+  const editor = session.attach("editor");
+  const reader = session.attach("reader", "read");
+  send(editor, create);
+  send(editor, select(title.id));
+  send(reader, { kind: "page", id: second.id });
+  send(reader, select(other.id));
+  const before = [editor.snapshot(), reader.snapshot(), session.log()];
+  const snapshot = reader.snapshot();
+  const query = { query: "pencil", scope: "document" };
+  const found = reader.find(query);
+  equal(found, {
+    doc: snapshot.doc, incarnation: snapshot.incarnation, revision: snapshot.revision,
+    sequence: snapshot.sequence,
+    matches: [first, second].flatMap(page => findOnPage(graph, page.id,
+      textSearchPattern(query.query, { matchCase: false, wholeWord: false }), { names: true })),
+  });
+  const places = result => result.matches.map(({ pageId, nodeId, field, start, end }) =>
+    [pageId, nodeId, field, start, end]);
+  const expected = [
+    [first.id, title.id, "text", 3, 9],
+    [first.id, title.id, "text", 10, 16],
+    [first.id, named.id, "name", 0, 6],
+    [second.id, other.id, "text", 0, 6],
+    [second.id, other.id, "text", 11, 17],
+  ];
+  equal(places(found), expected);
+  equal(places(editor.find({ query: "pencil" })), expected.slice(0, 3));
+  equal(places(reader.find({ query: "pencil", scope: "page" })), expected.slice(3));
+  equal(places(reader.find({ ...query, matchCase: true, wholeWord: true, names: false })),
+    [expected[1], expected[4]]);
+  equal(places(reader.find({ query: "a.c" })), [[second.id, other.id, "text", 18, 21]]);
+  equal(reader.find({ query: "no match", scope: "document" }).matches, []);
+  equal(reader.find({ query: "" }).matches, []);
+  for (const invalid of [null, { query: 12 }, { ...query, scope: "other" }, { ...query, names: 1 }]) {
+    equal(reader.find(invalid).reason, "invalid");
+  }
+  equal([editor.snapshot(), reader.snapshot(), session.log()], before);
+  const { pageId, nodeId } = found.matches[0];
+  equal(reader.selectable(nodeId) ?? null, null);
+  equal(reader.selectable(nodeId, pageId), nodeId);
+  send(reader, { kind: "page", id: pageId });
+  send(reader, select(nodeId));
+  const camera = { x: 100, y: 50, zoom: 1.25 };
+  send(reader, { kind: "camera", ...camera });
+  const navigated = reader.snapshot();
+  equal([navigated.page, navigated.selection, navigated.camera], [pageId, [nodeId], camera]);
+  equal([navigated.revision, navigated.dirty, navigated.undo, navigated.redo],
+    [snapshot.revision, snapshot.dirty, snapshot.undo, snapshot.redo]);
+  equal(editor.snapshot().selection, before[0].selection);
+  reject(reader, create, "forbidden");
+  reader.detach();
+  equal(reader.find(query).reason, "detached");
+  session.close();
+  equal(editor.find(query).reason, "detached");
+});
+
+test("Find text replacement shares history, matches Core and refuses read-only edits", () => {
+  const build = () => {
+    const graph = new SceneGraph(ids());
+    const [first] = graph.getPages();
+    const second = graph.addPage("Other");
+    const bold = { fontWeight: 700 };
+    const link = { hyperlink: { type: "URL", value: "https://example.com" } };
+    const styled = graph.createNode("TEXT", first.id, {
+      text: "a pencil b link", textAutoResize: "NONE", width: 200, height: 40,
+      styleRuns: [{ start: 2, length: 3, style: bold }, { start: 11, length: 4, style: link }],
+    });
+    const locked = graph.createNode("TEXT", second.id, {
+      text: "Pencil and PENCIL and pEnCil", locked: true, textAutoResize: "NONE", width: 260, height: 40,
+    });
+    const named = graph.createNode("RECTANGLE", first.id, { name: "pencil card" });
+    const component = graph.createNode("COMPONENT", first.id, { name: "Badge" });
+    const compLabel = graph.createNode("TEXT", component.id, {
+      text: "pencil", textAutoResize: "NONE", width: 120, height: 32,
+    });
+    const follows = graph.createInstance(component.id, second.id);
+    const differs = graph.createInstance(component.id, second.id);
+    const [followsLabel] = graph.getChildren(follows.id);
+    const [differsLabel] = graph.getChildren(differs.id);
+    const collection = graph.createCollection("Copy");
+    const variable = graph.createVariable("label", "STRING", collection.id, "pencil");
+    const bound = graph.createNode("TEXT", first.id, {
+      text: "pencil", textAutoResize: "NONE", width: 120, height: 32,
+      boundVariables: { text: { type: "VARIABLE_ALIAS", id: variable.id } },
+    });
+    const missingPath = graph.createNode("TEXT", first.id, {
+      text: "pencil", textAutoResize: "NONE", width: 120, height: 32, fontFamily: "No Such Font",
+      textPathData: { network: { vertices: [], segments: [], regions: [] }, normalizedSize: { x: 1, y: 1 }, tValue: 0, forward: true },
+    });
+    return { graph, first, second, styled, locked, named, compLabel, follows, followsLabel, differsLabel, bound, missingPath };
+  };
+  const port = build();
+  const ref = build();
+  const core = createEditor({ graph: ref.graph });
+  // Give the second instance its own overridden text before searching.
+  core.updateNodeWithUndo(ref.differsLabel.id, { text: "my pencil" });
+  const seed = createEditor({ graph: port.graph });
+  seed.updateNodeWithUndo(port.differsLabel.id, { text: "my pencil" });
+  seed.dispose();
+  const session = bindDocument("find-replace", port.graph);
+  const writer = session.attach("writer");
+  const reader = session.attach("reader", "read");
+  const mover = session.attach("mover", "move");
+  const sendAs = (view, intent) => send(view, intent);
+
+  const allMatches = writer.find({ query: "pencil", scope: "document" }).matches;
+  const replaceAll = { kind: "replaceFindMatches", matches: allMatches, replacement: "pen", keepCase: true };
+  reject(reader, replaceAll, "forbidden");
+  reject(mover, replaceAll, "forbidden");
+  for (const invalid of [
+    { kind: "replaceFindMatches", matches: "bad", replacement: "pen", keepCase: true },
+    { kind: "replaceFindMatches", matches: allMatches, replacement: "bad\0text", keepCase: true },
+    { kind: "replaceFindMatches", matches: allMatches, replacement: "pen", keepCase: "yes" },
+    { kind: "replaceFindMatches", matches: [{ pageId: port.first.id, nodeId: port.styled.id, field: "text", start: 4, end: 2, text: port.styled.text }], replacement: "pen", keepCase: true },
+    { kind: "replaceFindMatches", matches: [
+      { pageId: port.first.id, nodeId: port.styled.id, field: "text", start: 2, end: 6, text: port.styled.text },
+      { pageId: port.first.id, nodeId: port.styled.id, field: "text", start: 5, end: 8, text: port.styled.text },
+    ], replacement: "pen", keepCase: true },
+  ]) reject(writer, invalid, "invalid");
+
+  const refMatches = [ref.first, ref.second].flatMap(page =>
+    findOnPage(ref.graph, page.id, textSearchPattern("pencil", { matchCase: false, wholeWord: false }), { names: true }));
+  const refReplaced = core.replaceTextMatches(refMatches, "pen", { keepCase: true });
+  const applied = sendAs(writer, replaceAll);
+  equal(applied.replaced, refReplaced);
+  equal(applied.undo, "Replace text");
+  equal(applied.dirty, true);
+  equal(port.graph.getNode(port.named.id).name, "pencil card");
+  const snapshotTexts = (g, s) => [
+    g.getNode(s.styled.id).text,
+    g.getNode(s.styled.id).styleRuns,
+    g.getNode(s.locked.id).text,
+    g.getNode(s.compLabel.id).text,
+    g.getNode(s.followsLabel.id).text,
+    g.getNode(s.follows.id).instanceOverrides.layers.size,
+    g.getNode(s.differsLabel.id).text,
+    g.getNode(s.bound.id).text,
+    g.getNode(s.bound.id).boundVariables,
+    g.getNode(s.missingPath.id).text,
+  ];
+  equal(snapshotTexts(port.graph, port), snapshotTexts(ref.graph, ref));
+  equal(port.graph.getNode(port.locked.id).text, "Pen and PEN and pen");
+  equal(port.graph.getNode(port.bound.id).boundVariables, {});
+  equal(port.graph.getNode(port.missingPath.id).text, "pencil");
+
+  // Stale match text is left alone without advancing revision or history.
+  const revBeforeStale = writer.snapshot().revision;
+  const staleResult = sendAs(writer, {
+    kind: "replaceFindMatches",
+    matches: [{ pageId: port.first.id, nodeId: port.styled.id, field: "text", start: 2, end: 8, text: "a pencil b link" }],
+    replacement: "chalk", keepCase: true,
+  });
+  equal(staleResult.replaced, 0);
+  equal(staleResult.revision, revBeforeStale);
+
+  // One undo restores every replaced layer across pages and the variable binding.
+  sendAs(writer, { kind: "undo" });
+  core.undo.undo();
+  core.flushComponentSync();
+  equal(snapshotTexts(port.graph, port), snapshotTexts(ref.graph, ref));
+  equal(writer.snapshot().dirty, false);
+  equal(writer.snapshot().undo, null);
+  equal(writer.snapshot().redo, "Replace text");
+
+  // keepCase: false inserts replacement literally even on uppercase match.
+  const upperMatch = writer.find({ query: "PENCIL", scope: "document", matchCase: true, names: false }).matches;
+  const literal = sendAs(writer, { kind: "replaceFindMatches", matches: upperMatch, replacement: "pen", keepCase: false });
+  equal(literal.replaced, 1);
+  equal(port.graph.getNode(port.locked.id).text, "Pencil and pen and pEnCil");
+
+  // Auto-resizing text refuses unmeasured-text without a measurer, succeeds with one.
+  const auto = port.graph.createNode("TEXT", port.first.id, { text: "pencil", textAutoResize: "WIDTH_AND_HEIGHT" });
+  const autoMatch = writer.find({ query: "pencil", scope: "page", matchCase: true, names: false }).matches
+    .filter(m => m.nodeId === auto.id);
+  const autoReplace = { kind: "replaceFindMatches", matches: autoMatch, replacement: "pen", keepCase: false };
+  reject(writer, autoReplace, "unmeasured-text");
+  const measured = (run) => withTextMeasurer(node => ({ width: node.width, height: node.height }), run);
+  equal(measured(() => sendAs(writer, autoReplace)).replaced, 1);
+  equal(port.graph.getNode(auto.id).text, "pen");
+  reject(writer, { kind: "undo" }, "unmeasured-text");
+  measured(() => sendAs(writer, { kind: "undo" }));
+  equal(port.graph.getNode(auto.id).text, "pencil");
+
+  core.dispose();
+  session.close();
+
+  // Journal replay remaps node and page IDs and reproduces the same replacement and undo.
+  const r1 = openDocument("replace-replay", ids(7100));
+  const v1 = r1.attach("v");
+  const t1 = send(v1, { kind: "create", shape: "TEXT", name: "T", x: 0, y: 0, width: 120, height: 32 }).created;
+  measured(() => send(v1, { kind: "replaceText", id: t1, start: 0, end: 0, text: "Pencil" }));
+  const m1 = v1.find({ query: "pencil", names: false }).matches;
+  measured(() => send(v1, { kind: "replaceFindMatches", matches: m1, replacement: "pen", keepCase: true }));
+  measured(() => send(v1, { kind: "undo" }));
+  measured(() => send(v1, { kind: "redo" }));
+  const replayed = measured(() => replay("replace-replay-copy", r1.log(), ids(8100)));
+  const v2 = replayed.session.attach("check", "read");
+  equal(v2.find({ query: "Pen", matchCase: true, names: false }).matches.length, 1);
+  r1.close();
+  replayed.session.close();
 });
 
 test("export settings follow the active target and replay as one undoable edit", () => {
@@ -389,17 +612,20 @@ test("absolute selection position is one step and skips locked layers", () => {
 });
 
 test("canvas translation, keyboard placement and Properties position have equivalent history", () => {
-  const placement = route => {
+  const placement = (route, nested) => {
     const graph = new SceneGraph(ids());
     const [page] = graph.getPages();
-    const add = (x, y) => graph.createNode("RECTANGLE", page.id, { x, y, width: 50, height: 40 }).id;
+    const ox = nested ? 80 : 0, oy = nested ? 90 : 0;
+    const parent = nested ? graph.createNode("FRAME", page.id, { x: ox, y: oy, width: 480, height: 240 }) : page;
+    const add = (x, y) => graph.createNode("RECTANGLE", parent.id, { x: x - ox, y: y - oy, width: 50, height: 40 }).id;
     const a = add(120, 150), b = add(260, 150), target = add(430, 170);
     const selected = [a, b];
     const doc = bindDocument("placement", graph);
     const view = doc.attach("canvas");
     const project = () => {
       const { rows, selection, undo, redo } = view.snapshot();
-      return { boxes: rows.map(({ id, parentId, x, y, width, height }) => [id, parentId, x, y, width, height]),
+      return { boxes: (nested ? graph.getChildren(parent.id) : rows).map(({ id, parentId, x, y, width, height }) =>
+        [id, parentId, x, y, width, height]),
         selection, history: [!!undo, !!redo] };
     };
     const movable = node => node?.type === "RECTANGLE";
@@ -407,14 +633,14 @@ test("canvas translation, keyboard placement and Properties position have equiva
       { kind: "translateSelection", ids: selected, dx: 0, dy, ...(gesture && { gesture }) },
       node => movable(node) && !node.locked, movable));
     send(view, select(...selected));
-    const boxes = y => [[a, page.id, 120, y, 50, 40], [b, page.id, 260, y, 50, 40],
-      [target, page.id, 430, 170, 50, 40]];
+    const boxes = y => [[a, parent.id, 120 - ox, y - oy, 50, 40], [b, parent.id, 260 - ox, y - oy, 50, 40],
+      [target, parent.id, 430 - ox, 170 - oy, 50, 40]];
     equal(project(), { boxes: boxes(150), selection: selected, history: [false, false] });
     if (route === "canvas") translate(20);
     else if (route === "layers") {
       translate(10, "placement");
       translate(10, "placement");
-    } else send(view, { kind: "positionSelection", ids: selected, axis: "y", value: 170 });
+    } else send(view, { kind: "positionSelection", ids: selected, axis: "y", value: 170 - oy });
     const settled = project();
     equal(settled, { boxes: boxes(170), selection: selected, history: [true, false] });
     send(view, undo);
@@ -426,9 +652,87 @@ test("canvas translation, keyboard placement and Properties position have equiva
     doc.close();
     return [settled, undone, redone];
   };
-  const canvas = placement("canvas");
-  equal(placement("layers"), canvas);
-  equal(placement("properties"), canvas);
+  for (const nested of [false, true]) {
+    const canvas = placement("canvas", nested);
+    equal(placement("layers", nested), canvas);
+    equal(placement("properties", nested), canvas);
+  }
+});
+
+test("placement under a transformed parent converts page deltas into parent axes", () => {
+  const round = value => Math.round(value * 1e6) / 1e6 + 0;
+  const movable = node => node?.type === "RECTANGLE" && !node.locked;
+  // Each case lists the parent-axis step that moves 20 units down the page.
+  const cases = [
+    { frame: { rotation: 90 }, spots: [[40, 30], [40, 110]], step: [20, 0] },
+    { frame: { rotation: -90 }, spots: [[40, 30], [40, 110]], step: [-20, 0] },
+    { frame: { flipX: true }, spots: [[30, 40], [110, 40]], step: [0, 20] },
+    { frame: { flipY: true }, spots: [[30, 40], [110, 40]], step: [0, -20] },
+    { section: { rotation: 90 }, spots: [[40, 30], [40, 110]], step: [20, 0] },
+    { section: { rotation: 15 }, frame: { rotation: 30 }, spots: [[60, 50]] },
+  ];
+  for (const { section, frame, spots, step } of cases) {
+    const placement = route => {
+      const graph = new SceneGraph(ids());
+      const [page] = graph.getPages();
+      const outer = graph.createNode("SECTION", page.id, { x: 40, y: 50, width: 600, height: 500, ...section });
+      const parent = graph.createNode("FRAME", outer.id, { x: 200, y: 120, width: 240, height: 200, ...frame });
+      const rects = spots.map(([x, y]) => graph.createNode("RECTANGLE", parent.id, { x, y, width: 50, height: 40 }));
+      const selected = rects.map(node => node.id);
+      equal(rects.map(node => movableNestedRectangle(graph, node, page.id)), rects.map(() => true));
+      const doc = bindDocument("transformed-placement", graph);
+      const view = doc.attach("canvas");
+      send(view, select(...selected));
+      const boxes = () => rects.map(node => [round(node.x), round(node.y)]);
+      const pageSpots = () => rects.map(node => {
+        const { x, y } = panelPosition(node, graph);
+        return [round(x), round(y)];
+      });
+      const start = boxes(), shown = pageSpots();
+      const translate = (dx, dy, gesture) => send(view, selectionTranslation(graph, view.snapshot(),
+        { kind: "translateSelection", ids: selected, dx, dy, ...(gesture && { gesture }) }, movable, movable));
+      if (route === "canvas") translate(0, 20);
+      else if (route === "layers") {
+        translate(step[0] / 2, step[1] / 2, "placement");
+        translate(step[0] / 2, step[1] / 2, "placement");
+      } else send(view, { kind: "positionSelection", ids: selected, axis: "y",
+        value: panelPosition(rects[0], graph).y + 20 });
+      const settled = boxes(), history = () => [!!view.snapshot().undo, !!view.snapshot().redo];
+      equal(pageSpots(), shown.map(([x, y]) => [x, round(y + 20)]));
+      equal(rects.map(node => node.parentId), rects.map(() => parent.id));
+      equal(history(), [true, false]);
+      equal(view.snapshot().selection, selected);
+      send(view, undo);
+      equal([boxes(), history()], [start, [false, true]]);
+      send(view, redo);
+      equal([boxes(), history()], [settled, [true, false]]);
+      doc.close();
+      return settled;
+    };
+    const canvas = placement("canvas");
+    equal(placement("properties"), canvas);
+    if (step) {
+      equal(placement("layers"), canvas);
+      equal(canvas, spots.map(([x, y]) => [x + step[0], y + step[1]]));
+    }
+  }
+});
+
+test("rectangles stay fixed under transformed parents outside a supported section", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const rect = (parentProps, sectionProps) => {
+    const outer = sectionProps ? graph.createNode("SECTION", page.id, sectionProps).id : page.id;
+    const frame = graph.createNode("FRAME", outer, parentProps);
+    return graph.createNode("RECTANGLE", frame.id, {});
+  };
+  equal([
+    rect({ rotation: 30 }),
+    rect({ rotation: 30, locked: true }, {}),
+    rect({ rotation: 30 }, { locked: true }),
+    rect({ rotation: 30, visible: false }, {}),
+    rect({ rotation: 30, layoutMode: "HORIZONTAL" }, {}),
+  ].map(node => movableNestedRectangle(graph, node, page.id)), [false, false, false, false, false]);
 });
 
 test("locked nudge batches do not change the graph and an opposite nudge drops the history step", () => {
@@ -4595,7 +4899,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 125 : 124;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 129 : 128;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -4606,8 +4910,45 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 170 : 155;
+const expected = typeof WorkerGlobalScope === "undefined" ? 179 : 162;
 if (typeof WorkerGlobalScope === "undefined") {
+  const graph = new SceneGraph(ids());
+  const second = graph.addPage("Unopened");
+  graph.createNode("TEXT", second.id, { text: "Find me on the unopened page" });
+  const { data } = await figFormat.writeDocument(graph);
+  const reopened = await parseFigFile(data, { populate: "first-page" });
+  const [, unopened] = reopened.getPages();
+  equal(reopened.getChildren(unopened.id).length, 0);
+  const session = bindDocument("find-unopened-page", reopened);
+  const view = session.attach("reader", "read");
+  const before = view.snapshot();
+  equal(view.find({ query: "Find me", scope: "page" }).matches, []);
+  equal(reopened.getChildren(unopened.id).length, 0);
+  const found = view.find({ query: "Find me", scope: "document" }).matches;
+  equal(found.map(({ pageId, field, start, end }) => [pageId, field, start, end]),
+    [[unopened.id, "text", 0, 7]]);
+  equal(view.snapshot(), before);
+  session.close();
+  passed.push("Document Find includes an unopened FIG page without visiting it");
+
+  const reopenedEdit = await parseFigFile(data, { populate: "first-page" });
+  const [, unopenedEdit] = reopenedEdit.getPages();
+  equal(reopenedEdit.getChildren(unopenedEdit.id).length, 0);
+  const editSession = bindDocument("find-replace-unopened-page", reopenedEdit);
+  const editView = editSession.attach("editor");
+  const readView = editSession.attach("reader", "read");
+  const unopenedFound = editView.find({ query: "Find me", scope: "document", names: false }).matches;
+  equal(unopenedFound.length, 1);
+  const replaceUnopened = { kind: "replaceFindMatches", matches: unopenedFound, replacement: "Found you", keepCase: false };
+  reject(readView, replaceUnopened, "forbidden");
+  const replacedUnopened = withTextMeasurer(node => ({ width: node.width, height: node.height }),
+    () => send(editView, replaceUnopened));
+  equal(replacedUnopened.replaced, 1);
+  equal(editView.find({ query: "Found you", scope: "document", names: false }).matches.length, 1);
+  withTextMeasurer(node => ({ width: node.width, height: node.height }), () => send(editView, { kind: "undo" }));
+  equal(editView.find({ query: "Find me", scope: "document", names: false }).matches.length, 1);
+  editSession.close();
+  passed.push("Document Find replacement edits an unopened FIG page in one undo step");
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
   await nestedComponentArchiveCase(equal, ids, send);

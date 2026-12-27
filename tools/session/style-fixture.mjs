@@ -36,4 +36,6 @@ graph.addCollection({ id: "910:1", name: "Palette", defaultModeId: "910:2",
   modes: [{ modeId: "910:2", name: "Default" }], variableIds: [] });
 graph.addVariable({ id: "910:3", collectionId: "910:1", name: "Coral", type: "COLOR", description: "",
   hiddenFromPublishing: false, valuesByMode: { "910:2": color(1, 0, 0) } });
+graph.addVariable({ id: "910:4", collectionId: "910:1", name: "Display size", type: "FLOAT", description: "",
+  hiddenFromPublishing: false, valuesByMode: { "910:2": 32 } });
 await Bun.write(join(work, "styles.fig"), (await figFormat.writeDocument(graph)).data);

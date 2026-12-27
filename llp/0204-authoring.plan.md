@@ -58,7 +58,11 @@
 
 **Step 18:** [Equivalent multi-layer placement](../evidence/0204.md#compare-equivalent-multi-layer-placement) passed in the session suite and scoped Chromium and WebKit replays. A canvas drag with an object snap, a Layers selection followed by coalesced keyboard nudges, and a shared Properties Y edit settle at the same exact bounds and preserve selection and order. Each route takes one undo step; FIG Save Copy and reopen retain the settled bounds and order.
 
-Next, compare equivalent placement of nested siblings, where the canvas uses world coordinates and Properties uses parent-local coordinates. The full authoring property remains unmeasured.
+**Step 19:** [Equivalent nested sibling placement](../evidence/0204.md#compare-equivalent-placement-of-nested-siblings) passed in the session suite and Chromium and WebKit replays for rectangles in a plain frame. World-space canvas snapping, Layers selection and nudging, and parent-local Properties edits reach the same bounds, preserve sibling order and selection, and take one undo step. FIG reopen retains the settled bounds and order.
+
+**Step 20:** [Placement under a rotated parent](../evidence/0204.md#compare-placement-under-a-transformed-parent) passed in the session suite and Chromium and WebKit replays for rectangles in the frames of a transformed section. A canvas drag maps its page delta into the parent's axes; Layers nudges along those axes and a Properties edit reach the same bounds, order, selection and one-step history. The session suite also covers flipped frames and a rotated section.
+
+Next, preview the dragged pixels of nested layers. During a drag only the selection outlines and snap line follow the pointer; the rectangles repaint on release, in plain frames as well as transformed ones. Page-level rotated frames and rotated rectangle leaves remain read-only, and native AppKit placement is unchecked. The full authoring property remains unmeasured.
 
 On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
 

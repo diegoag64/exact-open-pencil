@@ -160,6 +160,75 @@ try {
   await checkRevision(1);
   assert.deepEqual(success(await request("A", "call", writer.credential, "inspect")).rows, created.rows);
 
+  const projection = id => page.evaluate(id => window.testAutomationProjection(id), id);
+  const untouched = await projection(b);
+  assert.equal(untouched.revision, 0);
+  assert.deepEqual(untouched.rows, []);
+  const initial = await projection(a);
+  assert.equal(initial.doc, targetA.docId);
+  assert.equal(initial.incarnation, targetA.incarnation);
+  const layerButtons = page.locator(".layers button[data-layer]");
+  const call = (tool, input = {}) => request("A", "call", writer.credential, tool, input);
+  let revision = 1;
+  const commit = async (tool, input) => {
+    const reply = success(await call(tool, input));
+    assert.equal(reply.revision, ++revision, tool);
+    assert.equal(reply.docId, initial.doc, tool);
+    assert.equal(reply.incarnation, initial.incarnation, tool);
+    await expect(board, "workspace did not refresh after " + tool).toHaveAttribute("data-revision", String(revision));
+    assert.equal(await activeId(), a);
+    assert.deepEqual(await projection(b), untouched, tool + " changed parked Tab B");
+    return reply;
+  };
+  const checkTree = async (snapshot, tree, parent = initial.page) => {
+    const expected = [];
+    const walk = (rows, parentId, depth) => rows.map(({ children = [], ...row }, index) => {
+      expected.push([row.id, parentId, String(index), String(depth), row.name]);
+      return { ...row, parentId, children: walk(children, row.id, depth + 1) };
+    });
+    assert.deepEqual(snapshot.rows, walk(tree, parent, 0));
+    assert.deepEqual(await layerButtons.evaluateAll(buttons => buttons.map(button => [
+      button.dataset.layer, button.dataset.parent, button.dataset.index, button.dataset.depth, button.textContent,
+    ])), expected);
+  };
+  const rectangle = { ...shape, id: created.created, type: "RECTANGLE" };
+  const frameInput = { name: "Automation frame", x: 8, y: 12, width: 300, height: 240 };
+  const frame = { ...frameInput, type: "FRAME", id: (await commit("create", { ...frameInput, shape: "FRAME" })).created };
+  await checkTree(await projection(a), [rectangle, frame]);
+  const geometry = { x: 29, y: 37, width: 102, height: 70 };
+  await commit("resize", { id: rectangle.id, ...geometry });
+  const resized = { ...rectangle, ...geometry };
+  await checkTree(await projection(a), [resized, frame]);
+  const position = { x: 360, y: 85 };
+  const copy = { ...resized, ...position, id: (await commit("duplicate", { id: rectangle.id, ...position })).created };
+  await checkTree(await projection(a), [resized, frame, copy]);
+  const childInput = { name: "Automation child", x: 124, y: 102, width: 80, height: 40 };
+  const child = { ...childInput, type: "RECTANGLE", id: (await commit("create", { ...childInput, parentId: frame.id })).created,
+    x: frame.x + childInput.x, y: frame.y + childInput.y };
+  const beforeReparent = await projection(a);
+  const originalTree = [resized, { ...frame, children: [child] }, copy];
+  await checkTree(beforeReparent, originalTree);
+
+  await commit("reparent", { id: rectangle.id, parentId: frame.id, index: 0 });
+  const reparented = await projection(a);
+  const nestedTree = [{ ...frame, children: [resized, child] }, copy];
+  await checkTree(reparented, nestedTree);
+  denied(await call("reparent", { id: frame.id, parentId: rectangle.id }), "cycle");
+  await checkRevision(6);
+  assert.deepEqual(await projection(a), reparented, "Cycle refusal changed Tab A");
+  assert.deepEqual(await projection(b), untouched, "Cycle refusal changed parked Tab B");
+  await commit("undo", {});
+  const undone = await projection(a);
+  await checkTree(undone, originalTree);
+  assert.equal(undone.undo, beforeReparent.undo);
+  assert.equal(undone.redo, reparented.undo);
+  await commit("redo", {});
+  await checkTree(await projection(a), nestedTree);
+  await expect(board).toHaveAttribute("data-dirty", "true");
+  await expect(page.getByRole("status").filter({ hasText: "Revision 8" })).toBeVisible();
+  await page.screenshot({ path: join(capture, "automation-layers.png") });
+  console.log("Step 10 live layer projection passed: reparent 6, undo 7, redo 8; cycle refused; parked Tab B unchanged");
+
   await byId("close").click();
   await byId("close-discard").click();
   await expect(byId("tab-" + a)).toHaveCount(0);
@@ -176,7 +245,8 @@ try {
   await (await chooser).setFiles(join(capture, "draft.fig"));
   await expect(selected).toContainText("draft.fig");
   await checkRevision(0);
-  await attach("draft", await activeId());
+  const draftTab = await activeId();
+  await attach("draft", draftTab);
   pending = consent("draft", "Active edit witness");
   await byId("automation-allow-edit").click();
   const editor = success(await pending);
@@ -189,11 +259,10 @@ try {
   await expect(board).toHaveAttribute("data-selection", textRows[0].id);
   await canvas.press("Enter");
   await expect(input).toBeFocused();
-  const original = await input.inputValue();
   await input.press("End");
   await input.press("Shift+x");
-  const draft = await input.inputValue();
-  assert.notEqual(draft, original);
+  const draft = "Beforex";
+  await expect(input).toHaveValue(draft);
   assert.equal(success(await create("draft", editor.credential)).revision, 1);
   await checkRevision(1);
   await expect(input).toHaveValue(draft);
@@ -211,6 +280,52 @@ try {
   await byId("close-cancel").click();
   await expect(byId("tab-" + b)).toBeVisible();
   console.log("Draft typing survives active automation; closing an edited background tab asks before discarding");
+
+  const [oldTarget] = success(await request("draft", "discover")).sessions;
+  await byId("tab-" + draftTab).click();
+  await byId("close").click();
+  await byId("close-discard").click();
+  await expect(byId("tab-" + draftTab)).toHaveCount(0);
+  await byId("tabbar-new").click();
+  const reopening = page.waitForEvent("filechooser");
+  await byId("home-open").click();
+  await (await reopening).setFiles(join(capture, "draft.fig"));
+  await expect(selected).toContainText("draft.fig");
+  await checkRevision(0);
+  const reopenedTab = await activeId();
+  assert.notEqual(reopenedTab, draftTab);
+  await attach("reopened", reopenedTab);
+  const [newTarget] = success(await request("reopened", "discover")).sessions;
+  assert.notEqual(newTarget.docId, oldTarget.docId);
+  assert.notEqual(newTarget.incarnation, oldTarget.incarnation);
+  const reopened = await projection(reopenedTab);
+  assert.deepEqual(reopened.rows.map(row => row.name), ["Draft witness"]);
+  denied(await request("draft", "call", editor.credential, "inspect"), "transport_error");
+  for (const target of [oldTarget, { ...oldTarget, tabId: reopenedTab }]) {
+    denied(await request("reopened", "consent", { clientName: "Stale target", access: "edit", target }), "wrong_session");
+    await expect(dialog).toBeHidden();
+  }
+  denied(await create("reopened", editor.credential), "invalid_credential");
+  assert.deepEqual(await projection(reopenedTab), reopened);
+
+  pending = consent("reopened", "Reopened edit witness");
+  await byId("automation-allow-edit").click();
+  const fresh = success(await pending);
+  const inspect = () => request("reopened", "call", fresh.credential, "inspect").then(success);
+  const unedited = await inspect();
+  assert.equal(unedited.revision, 0);
+  assert.deepEqual(unedited.rows.map(row => row.name), ["Draft witness"]);
+  const stale = await create("reopened", editor.credential);
+  assert.equal(stale.error?.code, "invalid_credential", "stale credential edited the reopened document");
+  assert.deepEqual(await inspect(), unedited);
+  assert.deepEqual(await projection(reopenedTab), reopened);
+  await checkRevision(0);
+  const accepted = success(await create("reopened", fresh.credential));
+  assert.equal(accepted.revision, 1);
+  await checkRevision(1);
+  await expect(page.locator(`button[data-layer="${accepted.created}"]`)).toHaveText(shape.name);
+  await page.screenshot({ path: join(capture, "automation-reopen.png") });
+  console.log("Step 12 reopen passed: old target wrong_session; stale credential invalid_credential; fresh grant revision 1");
 
   assert.deepEqual(errors, []);
   console.log("Wrong origin: wrong_origin; close: transport_error; Tab B still at revision 0");
