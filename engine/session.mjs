@@ -1417,6 +1417,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return execute(view, ids.length === 1 ? items[0] : { kind: "batch", items }, textBudget, renderContext);
   }
 
+  function loadPage(id) {
+    if (!populateFigPage(graph, id)) return false;
+    roomBinding?.onEdit(FILE_LOAD_ORIGIN);
+    return true;
+  }
+
   function execute(view, intent, textBudget, renderContext) {
     const { kind, id, x, y } = intent ?? {};
     if (kind === "positionSelection") {
@@ -1431,7 +1437,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (!graph.getPages().some(candidate => candidate.id === id)) return refuse("unknown-page");
       // Commit the visit only once the reader has populated the requested page.
       try {
-        if (populateFigPage(graph, id)) roomBinding?.onEdit(FILE_LOAD_ORIGIN);
+        loadPage(id);
       } catch {
         return refuse("page-load");
       }
@@ -2162,6 +2168,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       read() {
         active();
         return readRoomDocument();
+      },
+      loadPage(id) {
+        active();
+        assertReadable();
+        return graph.getNode(id)?.type === "CANVAS" && loadPage(id);
       },
       apply({ nodes, comments }, origin) {
         active();
