@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/io/targets.ts`, `packages/core/src/io/code.ts`, `packages/design-jsx/src`, `packages/dom-css/src`, `packages/emit/src`, `packages/core/tests/io/export-formats.test.ts`, `tests/e2e/export`, `tests/e2e/code`
 **Related:** LLP 0302, LLP 0303, LLP 0304
-**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/jsx.mjs`, `tools/export/lottie.mjs`, `tools/export/pdf.mjs`, `tools/export/pptx.mjs`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`, `evidence/0305-step4.png`, `evidence/0305-step5.png`, `evidence/0305-step6.png`, `evidence/0305-step7.png`, `evidence/0305-step8.png`
+**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/code.mjs`, `tools/export/jsx.mjs`, `tools/export/lottie.mjs`, `tools/export/pdf.mjs`, `tools/export/pptx.mjs`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`, `evidence/0305-step4.png`, `evidence/0305-step5.png`, `evidence/0305-step6.png`, `evidence/0305-step7.png`, `evidence/0305-step8.png`, `evidence/0305-step9.png`
 
 ## Properties
 
@@ -73,5 +73,14 @@ JSX for a node, selection, page or the document's first page. Neither is a
 saved Export panel row. The probe round-trips Design JSX and compiles and
 renders Tailwind JSX, checking selection order, inert strings and motion.
 
-Next open step in item 2: HTML layer/code and Vue/React exports with motion.
-The full property remains unmeasured.
+[Step 9 HTML, Vue and React layer code](../evidence/0305.md#step-9-html-vue-and-react-layer-code):
+the engine's `exportCode` returns the files the source's Code panel generates,
+one file alone or a ZIP of them, for a node, selection, page or the document's
+first page. The probe compares them with Core and, for Vue and React, with the
+pinned export command, compiles the projects and renders their motion. The
+source's HTML layer code is static; HTML with motion is the `html` adapter's
+page from step 6. The workspace has no Code panel or control for any of these.
+
+Next open step in item 2: test the native and interchange adapters from
+earlier plans; LLP 0302 Step 3 added spec and Markdown export checks. Item 3's mid-export cancellation is also open. The full property
+remains unmeasured.
