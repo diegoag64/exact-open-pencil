@@ -522,6 +522,21 @@ export const variableAliasLabels = {
   "zh-CN": ["更改别名目标", "解除别名"],
 };
 
+export const variableBrowserLabels = {
+  "en": ["Find document variables", "Document variable", "Selected layer variables", "No matching variables"],
+  "ar": ["البحث عن متغيرات المستند", "متغير المستند", "متغيرات الطبقة المحددة", "لا توجد متغيرات مطابقة"],
+  "de": ["Dokumentvariablen suchen", "Dokumentvariable", "Variablen der ausgewählten Ebene", "Keine passenden Variablen"],
+  "es": ["Buscar variables del documento", "Variable del documento", "Variables de la capa seleccionada", "No hay variables coincidentes"],
+  "fr": ["Rechercher des variables du document", "Variable du document", "Variables du calque sélectionné", "Aucune variable correspondante"],
+  "it": ["Cerca variabili del documento", "Variabile del documento", "Variabili del livello selezionato", "Nessuna variabile corrispondente"],
+  "ja": ["ドキュメントの変数を検索", "ドキュメントの変数", "選択したレイヤーの変数", "一致する変数がありません"],
+  "ko": ["문서 변수 찾기", "문서 변수", "선택한 레이어의 변수", "일치하는 변수가 없습니다"],
+  "pl": ["Znajdź zmienne dokumentu", "Zmienna dokumentu", "Zmienne wybranej warstwy", "Brak pasujących zmiennych"],
+  "pt-BR": ["Buscar variáveis do documento", "Variável do documento", "Variáveis da camada selecionada", "Nenhuma variável correspondente"],
+  "ru": ["Поиск переменных документа", "Переменная документа", "Переменные выбранного слоя", "Нет подходящих переменных"],
+  "zh-CN": ["查找文档变量", "文档变量", "所选图层的变量", "没有匹配的变量"],
+};
+
 export const variableFormulaLabels = {
   "en": ["Formula", "Edit formula", "The formula could not be applied."],
   "ar": ["الصيغة", "تحرير الصيغة", "تعذر تطبيق الصيغة."],
@@ -1748,6 +1763,27 @@ export const editLabels = {
   "pt-BR": { rectangle: "Retângulo", polygon: "Polígono", star: "Estrela", undo: "Desfazer", redo: "Refazer", selectAll: "Selecionar tudo", selectInverse: "Inverter seleção" },
   "ru": { rectangle: "Прямоугольник", polygon: "Многоугольник", star: "Звезда", undo: "Отменить", redo: "Повторить", selectAll: "Выделить всё", selectInverse: "Инвертировать выделение" },
   "zh-CN": { rectangle: "矩形", polygon: "多边形", star: "星形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
+};
+
+export const newBoardLabels = {
+  en: "New board", ar: "لوحة جديدة", de: "Neues Board", es: "Nuevo tablero",
+  fr: "Nouveau tableau", it: "Nuova lavagna", ja: "新規ボード", ko: "새 보드",
+  pl: "Nowa tablica", "pt-BR": "Novo quadro", ru: "Новая доска", "zh-CN": "新建白板",
+};
+
+export const boardWorkspaceLabels = {
+  "en": ["Canvas tools", "Shape", "Sticky note", "Connector", "Section", "Text", "Spec", "Edit Markdown", "Cancel", "Apply"],
+  "ar": ["أدوات اللوحة", "شكل", "ملاحظة لاصقة", "موصّل", "قسم", "نص", "مواصفات", "تحرير Markdown", "إلغاء", "تطبيق"],
+  "de": ["Zeichenwerkzeuge", "Form", "Haftnotiz", "Verbinder", "Abschnitt", "Text", "Spezifikation", "Markdown bearbeiten", "Abbrechen", "Anwenden"],
+  "es": ["Herramientas del lienzo", "Forma", "Nota adhesiva", "Conector", "Sección", "Texto", "Especificación", "Editar Markdown", "Cancelar", "Aplicar"],
+  "fr": ["Outils du canevas", "Forme", "Note adhésive", "Connecteur", "Section", "Texte", "Spécification", "Modifier le Markdown", "Annuler", "Appliquer"],
+  "it": ["Strumenti dell’area di disegno", "Forma", "Nota adesiva", "Connettore", "Sezione", "Testo", "Specifica", "Modifica Markdown", "Annulla", "Applica"],
+  "ja": ["キャンバスツール", "図形", "付箋", "コネクター", "セクション", "テキスト", "仕様", "Markdown を編集", "キャンセル", "適用"],
+  "ko": ["캔버스 도구", "도형", "스티커 메모", "커넥터", "섹션", "텍스트", "명세", "Markdown 편집", "취소", "적용"],
+  "pl": ["Narzędzia obszaru roboczego", "Kształt", "Notatka", "Łącznik", "Sekcja", "Tekst", "Specyfikacja", "Edytuj Markdown", "Anuluj", "Zastosuj"],
+  "pt-BR": ["Ferramentas da tela", "Forma", "Nota adesiva", "Conector", "Seção", "Texto", "Especificação", "Editar Markdown", "Cancelar", "Aplicar"],
+  "ru": ["Инструменты холста", "Фигура", "Стикер", "Соединитель", "Раздел", "Текст", "Спецификация", "Редактировать Markdown", "Отмена", "Применить"],
+  "zh-CN": ["画布工具", "形状", "便签", "连接线", "分区", "文本", "规格", "编辑 Markdown", "取消", "应用"],
 };
 
 export const vectorLabels = {

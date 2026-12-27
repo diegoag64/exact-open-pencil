@@ -259,6 +259,12 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if persist { board.saveLanguage(code) }
     try? emitLanguage(code)
     try? emitHomeNewLabel(newDesign)
+    if let label = module.forProperty("newBoardLabels")?.forProperty(code), label.isString {
+      try? emitHomeBoardLabel(label.toString())
+    }
+    if let labels = module.forProperty("boardWorkspaceLabels")?.forProperty(code)?.toArray() as? [String] {
+      board.configureBoardTools(labels)
+    }
     try? emitTabLabels(documents.toString())
     try? emitTourLabels(chapters.toString())
     try? emitWelcomeLabels(onboarding.toString())
@@ -335,6 +341,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       self?.localize(languages, saved, persist: false)
     }
     board.hasLayers = { [weak self] value in try? self?.emitHasLayers(value) }
+    board.boardModeChanged = { [weak self] value in try? self?.emitBoardMode(value) }
     board.hasSelection = { [weak self] value in try? self?.emitHasSelection(value) }
     board.canvasAids = { [weak self] value in try? self?.emitCanvasAids(value) }
     board.runShortcut = { [weak self] id in try? self?.emitShortcut(id) }
@@ -452,6 +459,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .previousChapter: board.chapter(forward: false)
       case .newTab: board.newTab()
       case .newDesign: board.newDesign()
+      case .newBoard: board.newBoard()
       case .reopen(let token): board.reopen(token)
       case .forget(let token): board.forget(token)
       case .choose: board.choose()

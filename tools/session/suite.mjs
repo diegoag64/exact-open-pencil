@@ -14,12 +14,12 @@ import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 import {
-  componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase,
-  nestedExposureCase, propertyRenameDeleteArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
+  boundTextCase, componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase, variantArchiveCase,
+  nestedExposureCase, propertyRenameDeleteArchiveCase, slotArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
 } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
 import { specArchiveCase, specExchangeCase, specParityCase, specRefusalCase } from "./specs.mjs";
-import { motionArchiveCase, motionCases } from "./motion.mjs";
+import { motionArchiveCase, motionCases, motionVariantsArchiveCase } from "./motion.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -328,6 +328,63 @@ test("nudge gestures group adjacent moves of the same layers and replay with the
     reject(candidate, undo, "forbidden");
   }
   copy.session.close();
+  doc.close();
+});
+
+test("absolute selection position is one step and skips locked layers", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const a = graph.createNode("RECTANGLE", page.id, { x: 0.004, y: 20 });
+  const b = graph.createNode("RECTANGLE", page.id, { x: 31, y: 20 });
+  const locked = graph.createNode("RECTANGLE", page.id, { x: 48, y: 20, locked: true });
+  const doc = bindDocument("absolute-position", graph);
+  const view = doc.attach("inspector", "move");
+  const position = (axis, value, ...ids) => ({ kind: "positionSelection", ids, axis, value });
+  const check = (origin, delta, points) => {
+    const { rows, revision, selection } = view.snapshot();
+    equal([revision, selection, rows.map(row => row.id), rows.map(row => [row.x, row.y])],
+      [origin.revision + delta, origin.selection, [a.id, b.id, locked.id], points]);
+  };
+  send(view, select(a.id, b.id));
+  const original = view.snapshot();
+  const sparse = position("x", 0, a.id, b.id);
+  delete sparse.ids[0];
+  reject(view, sparse, "invalid");
+  equal(view.snapshot(), original);
+  send(view, position("x", 0, a.id, b.id));
+  check(original, 1, [[0, 20], [0, 20], [48, 20]]);
+  let negative;
+  try {
+    check(original, 1, [[1, 20], [0, 20], [48, 20]]);
+  } catch (error) {
+    negative = JSON.parse(error.message);
+  }
+  equal(negative?.actual[3][0][0], 0);
+  equal(negative?.expected[3][0][0], 1);
+  send(view, undo);
+  check(original, 2, [[0.004, 20], [31, 20], [48, 20]]);
+  equal(view.snapshot().undo, null);
+  send(view, redo);
+  check(original, 3, [[0, 20], [0, 20], [48, 20]]);
+
+  send(view, select(locked.id));
+  const lockedBefore = view.snapshot(), log = doc.log();
+  reject(view, position("x", 8, locked.id), "locked");
+  equal(view.snapshot(), lockedBefore);
+  equal(doc.log(), log);
+
+  send(view, select(a.id, b.id, locked.id));
+  const mixed = view.snapshot();
+  reject(view, position("y", 14, a.id), "invalid");
+  reject(view, position("y", NaN, ...mixed.selection), "invalid");
+  send(view, position("y", 20, ...mixed.selection));
+  equal(view.snapshot(), mixed);
+  send(view, position("y", 14, ...mixed.selection));
+  check(mixed, 1, [[0, 14], [0, 14], [48, 20]]);
+  send(view, undo);
+  check(mixed, 2, [[0, 20], [0, 20], [48, 20]]);
+  send(view, redo);
+  check(mixed, 3, [[0, 14], [0, 14], [48, 20]]);
   doc.close();
 });
 
@@ -3431,7 +3488,10 @@ test("variable bindings and their history require a text measurer", () => {
 
 const createStyle = (id, styleType, name) => ({ kind: "styleCreate", id, styleType, name });
 const applyStyle = (id, styleKind, styleId) => ({ kind: "styleApply", id, styleKind, styleId });
+const applyRangeStyle = (id, styleKind, styleId, start, end) =>
+  ({ kind: "styleApplyRange", id, styleKind, styleId, start, end });
 const updateStyle = (styleId, changes) => ({ kind: "styleUpdate", styleId, ...changes });
+const removeStyle = styleId => ({ kind: "styleRemove", styleId });
 const bindStyle = (styleId, field, variableId) => ({ kind: "styleBinding", styleId, field, variableId });
 const styleNames = { FILL: "createPaintStyle", TEXT: "createTextStyle", EFFECT: "createEffectStyle", GRID: "createGridStyle" };
 function styled() {
@@ -3458,7 +3518,7 @@ const styleId = (graph, name) => [...graph.getAllNodes()].find(node => node.shar
 // Everything a style command may touch, with random style IDs replaced by names.
 function styleState(graph, fixture) {
   const nodes = [...graph.getAllNodes()];
-  const styles = nodes.filter(node => node.sharedStyleType);
+  const styles = nodes.filter(node => node.sharedStyleType).sort((a, b) => a.name.localeCompare(b.name));
   const state = [...["outer", "leaf", "other", "label", "heading"].map(key => graph.getNode(fixture[key])), ...styles]
     .map(node => Object.fromEntries(["name", "fills", "strokes", "effects", "layoutGrids", "fontSize", "fontFamily",
       "styleRuns", "boundVariables", "fillStyleId", "strokeStyleId", "textStyleId", "effectStyleId", "gridStyleId",
@@ -3532,6 +3592,80 @@ styleTest("shared styles are created, applied, updated and detached as pinned Co
     equal(styleState(port.graph, port), final);
   });
   doc.close();
+});
+
+styleTest("removing shared styles keeps their users' values and is one undo step per style", () => {
+  const setup = () => {
+    const fixture = styled();
+    const { graph, other, label, outer } = fixture;
+    const figma = new FigmaAPI(graph);
+    const styles = Object.fromEntries(layerStyles.map(([, , type, name]) => {
+      const style = figma[styleNames[type]]();
+      style.name = name;
+      return [type, style];
+    }));
+    const unused = figma.createPaintStyle();
+    unused.name = "Unused";
+    graph.updateNode(other, { fillStyleId: styles.FILL.id, strokeStyleId: styles.FILL.id,
+      effectStyleId: styles.EFFECT.id, boundVariables: { "fills/0/color": "accent" } });
+    graph.updateNode(label, { textStyleId: styles.TEXT.id, styleRuns: [
+      { start: 0, length: 1, style: { fontSize: 30, textStyleId: styles.TEXT.id } },
+      { start: 1, length: 1, style: { fills: [paint], fillStyleId: styles.FILL.id } },
+    ] });
+    graph.updateNode(outer, { gridStyleId: styles.GRID.id });
+    return { ...fixture, figma, styles: { ...styles, unused } };
+  };
+  const port = setup(), core = setup();
+  const doc = bindDocument("remove styles", port.graph);
+  const view = doc.attach("writer");
+  const reader = doc.attach("reader", "read"), mover = doc.attach("mover", "move");
+  for (const [i, type] of ["FILL", "TEXT", "EFFECT", "GRID", "unused"].entries()) {
+    const id = port.styles[type].id, intent = removeStyle(id);
+    if (i === 1) send(view, select(port.other));
+    const before = styleState(port.graph, port), initial = view.snapshot();
+    reject(reader, intent, "forbidden");
+    reject(mover, intent, "forbidden");
+    reject(view, removeStyle("S:missing,"), "unknown-style");
+    equal(view.snapshot(), initial);
+    equal(styleState(port.graph, port), before);
+
+    measured(() => send(view, intent));
+    measured(() => core.styles[type].remove());
+    const after = view.snapshot();
+    equal([after.revision, after.undo, after.selection], [initial.revision + 1, "Remove style", initial.selection]);
+    equal(port.figma.getStyleById(id), null);
+    equal(styleState(port.graph, port), styleState(core.graph, core));
+    equal(port.graph.getNode(port.other).boundVariables, { "fills/0/color": "accent" });
+    reject(view, intent, "unknown-style");
+    equal(view.snapshot(), after);
+    measured(() => send(view, undo));
+    equal(styleState(port.graph, port), before);
+    equal(view.snapshot().selection, initial.selection);
+    measured(() => send(view, redo));
+    equal(styleState(port.graph, port), styleState(core.graph, core));
+  }
+  doc.close();
+});
+
+styleTest("removing a range style cannot erase baked path lettering", () => {
+  for (const [kind, make] of [["text", "createTextStyle"], ["fill", "createPaintStyle"]]) {
+    const { graph, label } = styled();
+    const style = new FigmaAPI(graph)[make]();
+    graph.updateNode(label, { styleRuns: [{ start: 0, length: 1, style: { [kind + "StyleId"]: style.id } }] });
+    graph.updateNode(label, {
+      textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+      derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 14 }],
+    });
+    const doc = bindDocument("path style", graph);
+    const view = doc.attach("writer");
+    const initial = view.snapshot(), before = structuredClone(graph.getNode(label));
+    measured(() => reject(view, removeStyle(style.id), "invalid"));
+    equal(view.snapshot(), initial);
+    equal(graph.getNode(label), before);
+    style.remove();
+    equal([graph.getNode(label).textPathData, graph.getNode(label).derivedTextGlyphs], [null, null]);
+    doc.close();
+  }
 });
 
 styleTest("shared style commands refuse what they cannot apply and record no no-op", () => {
@@ -3685,17 +3819,121 @@ styleTest("shared style journal replays with fresh style and layer IDs", () => {
   const view = doc.attach("writer");
   const { created: layer } = send(view, create);
   const { created } = measured(() => send(view, createStyle(layer, "FILL", "Brand")));
+  const removed = measured(() => send(view, createStyle(layer, "FILL", "Removed"))).created;
   measured(() => {
     send(view, applyStyle(layer, "stroke", created));
     send(view, updateStyle(created, { name: "Ink" }));
+    send(view, removeStyle(removed));
   });
   const copy = styled().graph;
   const playback = measured(() => replay("style journal copy", doc.log(), undefined, copy));
   const copied = styleId(copy, "Ink");
+  equal([...copy.getAllNodes()].some(node => node.sharedStyleType && node.name === "Removed"), false);
   equal(copied === created, false);
   const [page] = copy.getPages();
   equal(copy.getChildren(page.id).find(node => node.name === create.name).strokeStyleId, copied);
   playback.session.close();
+  doc.close();
+});
+
+styleTest("shared text and fill styles affect only selected UTF-16 characters", () => {
+  const { graph, label, heading, leaf, inner, page, blue } = styled();
+  const text = "a😀bc";
+  graph.reparentNode(label, inner);
+  graph.updateNode(label, { text, fontSize: 16, fills: [paint], paragraphSpacing: 5,
+    variableModes: { theme: "dark" } });
+  graph.updateNode(heading, { paragraphSpacing: 14 });
+  graph.updateNode(leaf, { fills: [{ ...paint, color: blue }], boundVariables: {} });
+  const copy = structuredClone(graph.getNode(label));
+  const doc = bindDocument("range styles", graph), view = doc.attach("writer");
+  const colorsAndSizes = () => {
+    const node = graph.getNode(label);
+    return [0, 1, 2, 3, 4].map(i => {
+      const style = getStyleAt(node.styleRuns, i);
+      return [(style.fills ?? node.fills)[0].color, style.fontSize ?? node.fontSize];
+    });
+  };
+  measured(() => {
+    const type = send(view, createStyle(heading, "TEXT", "Range type")).created;
+    const ink = send(view, createStyle(leaf, "FILL", "Range ink")).created;
+    send(view, bindStyle(type, "fontSize", "size"));
+    send(view, select(label));
+    send(view, applyRangeStyle(label, "text", type, 1, 3));
+    send(view, applyRangeStyle(label, "fill", ink, 1, 4));
+    const expected = [[paint.color, 16], [blue, 60], [blue, 60], [blue, 16], [paint.color, 16]];
+    const actual = colorsAndSizes();
+    if (!isEqual([actual[0], actual[4]], [expected[0], expected[4]]))
+      throw Error("untouched characters keep their original styles: " + JSON.stringify(actual));
+    equal(actual, expected);
+    const node = graph.getNode(label);
+    equal([node.text, node.fontSize, node.paragraphSpacing, node.textStyleId, node.fillStyleId],
+      [text, 16, 5, null, null]);
+    equal([getStyleAt(node.styleRuns, 1).textStyleId, getStyleAt(node.styleRuns, 3).fillStyleId], [type, ink]);
+    equal(view.snapshot().selection, [label]);
+    send(view, undo);
+    equal(colorsAndSizes()[3], [paint.color, 16]);
+    send(view, undo);
+    equal(graph.getNode(label).styleRuns, copy.styleRuns);
+    send(view, redo);
+    send(view, redo);
+    equal(colorsAndSizes(), expected);
+
+    const component = graph.createNode("COMPONENT", page, { librarySource: {
+      readOnly: true, sourceNodeId: "source",
+      identity: { libraryId: "library", assetKey: "range", revisionId: "v1" },
+    } });
+    const protectedLabel = graph.createNode("TEXT", component.id, { text: "Protected", textAutoResize: "NONE" });
+    const before = view.snapshot();
+    for (const [intent, reason] of [
+      [applyRangeStyle(label, "text", type, 1, 1), "invalid"],
+      [applyRangeStyle(label, "text", type, -1, 3), "invalid"],
+      [applyRangeStyle(label, "text", type, 1.5, 3), "invalid"],
+      [applyRangeStyle(label, "text", type, 1, text.length + 1), "invalid"],
+      [applyRangeStyle(leaf, "fill", ink, 1, 3), "invalid"],
+      [applyRangeStyle(label, "stroke", ink, 1, 3), "invalid"],
+      [applyRangeStyle(label, "fill", type, 1, 3), "type"],
+      [applyRangeStyle("missing", "text", type, 1, 3), "unknown-layer"],
+      [applyRangeStyle(label, "text", "missing", 1, 3), "unknown-style"],
+      [applyRangeStyle(protectedLabel.id, "text", type, 1, 3), "library-definition"],
+    ]) reject(view, intent, reason);
+    for (const access of ["read", "move"]) {
+      const reader = doc.attach(access, access);
+      reject(reader, applyRangeStyle(label, "text", type, 1, 3), "forbidden");
+    }
+    equal(view.snapshot(), before);
+    equal(colorsAndSizes(), expected);
+
+    const path = graph.createNode("TEXT", page, { text: "Arc", textAutoResize: "NONE",
+      textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+      derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 14 }] });
+    const lettering = structuredClone(path);
+    for (const [kind, id] of [["text", type], ["fill", ink]])
+      reject(view, applyRangeStyle(path.id, kind, id, 0, 2), "invalid");
+    equal(graph.getNode(path.id), lettering);
+    send(view, applyRangeStyle(label, "text", null, 1, 3));
+    send(view, applyRangeStyle(label, "fill", null, 1, 4));
+    const detached = graph.getNode(label).styleRuns;
+    equal([getStyleAt(detached, 1).textStyleId, getStyleAt(detached, 3).fillStyleId].map(id => id ?? null), [null, null]);
+    equal(colorsAndSizes(), expected);
+  });
+  doc.close();
+});
+
+styleTest("shared range styles replay with a fresh style ID", () => {
+  const { graph, label, leaf } = styled();
+  const doc = bindDocument("range style journal", graph), view = doc.attach("writer");
+  measured(() => {
+    const { created } = send(view, createStyle(leaf, "FILL", "Range replay"));
+    send(view, applyRangeStyle(label, "fill", created, 1, 3));
+    const copy = styled();
+    const playback = replay("range style journal copy", doc.log(), undefined, copy.graph);
+    const copied = styleId(copy.graph, "Range replay");
+    equal(copied === created, false);
+    const runs = copy.graph.getNode(copy.label).styleRuns;
+    equal([getStyleAt(runs, 0).fillStyleId, getStyleAt(runs, 1).fillStyleId,
+      getStyleAt(runs, 3).fillStyleId], [undefined, copied, undefined]);
+    playback.session.close();
+  });
   doc.close();
 });
 
@@ -4314,7 +4552,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 119 : 118;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 124 : 123;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -4325,7 +4563,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 153 : 142;
+const expected = typeof WorkerGlobalScope === "undefined" ? 169 : 154;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
@@ -4339,10 +4577,18 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("spec rebuild preserves imported FIG provenance and exports Markdown, DESIGN.md, and bundles");
   await motionArchiveCase(equal, ids);
   passed.push("motion samples survive FIG save and reopen");
+  await motionVariantsArchiveCase(equal, ids);
+  passed.push("held presets and stroke trims survive FIG save and reopen");
   await visibilityArchiveCase(equal, ids, send);
   passed.push("Boolean visibility definitions, bindings and overrides survive FIG reopen");
   await textPropertyArchiveCase(equal, ids, send);
   passed.push("Text property definitions, bindings and overrides survive FIG reopen");
+  await variantArchiveCase(equal, ids, send);
+  passed.push("variant axes, values and compatible overrides survive FIG reopen");
+  await slotArchiveCase(equal, ids, send);
+  passed.push("slot definitions and removal on unopened pages survive FIG reopen");
+  await boundTextCase(equal, ids, send, true);
+  passed.push("Direct bound-text edits survive FIG reopen");
   await propertyRenameDeleteArchiveCase(equal, ids, send);
   passed.push("Component property rename and delete survive FIG reopen");
   await nestedExposureCase(equal, ids, send, true);
@@ -4350,4 +4596,4 @@ if (typeof WorkerGlobalScope === "undefined") {
 }
 if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
-else console.log("Bun", passed);
+else console.log("Bun", { passed: passed.length }, passed);
