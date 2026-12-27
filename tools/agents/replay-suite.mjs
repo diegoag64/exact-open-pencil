@@ -129,6 +129,20 @@ await check(async () => {
 });
 
 await check(async () => {
+  const f = fixture(async function* (id) {
+    yield commit("first", move(id, 10));
+    yield commit("second", move(id, 20));
+  });
+  await f.owner.send("Move twice before an editor edit clears Redo");
+  assert.equal(f.editor.apply(f.editor.request({ kind: "undo" })).reason, undefined);
+  assert.equal(f.editor.apply(f.editor.request(move(f.id, 30))).reason, undefined);
+  assert.equal(f.editor.apply(f.editor.request({ kind: "undo" })).reason, undefined);
+  assert.equal(f.editor.sync(-1).rows[0].x, 10);
+  assert.equal(f.owner.undo(), true, "an abandoned Redo step must not block undo of the remaining reply move");
+  f.expect(0, [reply("completed", [call("undone"), call("undone")])], { redo: "Move" });
+});
+
+await check(async () => {
   const proposed = deferred(), proceed = deferred();
   const f = fixture(async function* (id) {
     yield commit("first", move(id, 10));

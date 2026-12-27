@@ -171,9 +171,7 @@ export function createAgentEdits({ view, resolveCredential, openStream }) {
 
   function callState(call) {
     if (!call.step) return call.state;
-    const state = view.undoState(call.step);
-    if (state !== null) call.undone = state === "undone";
-    return call.undone ? "undone" : "committed";
+    return view.undoState(call.step) === "applied" ? "committed" : "undone";
   }
 
   function undo() {
@@ -181,9 +179,7 @@ export function createAgentEdits({ view, resolveCredential, openStream }) {
     const turn = conversation.at(-1);
     if (!turn || !sameTarget(turn.target, view.sync(-1))) return false;
     const calls = turn.edits.filter(call => callState(call) === "committed");
-    if (!calls.length || !view.undoSteps(calls.map(call => call.step))) return false;
-    for (const call of calls) call.undone = true;
-    return true;
+    return calls.length > 0 && view.undoSteps(calls.map(call => call.step));
   }
 
   return {
