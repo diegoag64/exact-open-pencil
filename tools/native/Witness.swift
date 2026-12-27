@@ -390,6 +390,46 @@ extension Board {
               else { throw Failure("Cancelled or empty ellipse changed the graph") }
           }
           print("Passed background ellipse authoring")
+
+          guard let beforeLine = state else { throw Failure("Line fixture") }
+          key(37, "l")
+          pointer(.leftMouseDown, 290.4, 240.4)
+          pointer(.leftMouseDragged, 210.4, 190.4)
+          let freeAngle = atan2(CGFloat(-50), CGFloat(-80)) * 180 / .pi
+          guard let free = shapeDraft?.geometry.rotation, abs(free - freeAngle) < 1e-10,
+                shapeDraft?.box.origin == CGPoint(x: 290, y: 240), state?.revision == 17
+            else { throw Failure("L drag did not preview a directed, pixel-snapped line") }
+          try shift(true)
+          guard shapeDraft?.geometry.rotation == -135 else { throw Failure("Line Shift negative control: unsnapped angle") }
+          try shift(false)
+          guard shapeDraft?.geometry.rotation == free else { throw Failure("Line Shift release did not restore draft") }
+          pointer(.leftMouseUp, 210.4, 190.4, .shift)
+          try await settle()
+          let length = hypot(CGFloat(80), CGFloat(50))
+          guard let line = state?.selected, line.name == "Line", line.outline?.type == "LINE",
+                line.box.origin == CGPoint(x: 290, y: 240), abs(line.width - length) < 1e-10, line.height == 0,
+                state?.revision == 18, state?.undo == "Create line", state?.rows.map(\.id) == beforeLine.rows.map(\.id) + [line.id],
+                line.hit(at: CGPoint(x: 260, y: 210), scale: singlePane.scale)?.id == line.id,
+                line.hit(at: CGPoint(x: 232, y: 228), scale: singlePane.scale) == nil
+            else { throw Failure("L drag did not create one hittable diagonal line") }
+          history("undo")
+          try await settle()
+          guard state?.revision == 19, state?.rows.map(\.id) == beforeLine.rows.map(\.id), state?.redo == "Create line"
+            else { throw Failure("Line creation undo") }
+          history("redo")
+          try await settle()
+          guard state?.revision == 20, state?.rows.last?.id == line.id, state?.rows.last?.axes == line.axes
+            else { throw Failure("Line creation redo") }
+          for cancel in [true, false] {
+            key(37, "l")
+            pointer(.leftMouseDown, 330, 260)
+            pointer(.leftMouseDragged, cancel ? 380 : 330, 260)
+            if cancel { key(53, "\u{1b}") }
+            pointer(.leftMouseUp, cancel ? 380 : 330, 260)
+            try await settle()
+            guard state?.revision == 20, state?.rows.last?.id == line.id else { throw Failure("Cancelled or empty line") }
+          }
+          print("Passed background line authoring")
           return
         }
         if trial == "revision-panel" {

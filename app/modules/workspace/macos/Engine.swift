@@ -95,6 +95,12 @@ struct Layer: Decodable {
 
   // OpenPencil paints smoothed corners but hit-tests circular ones.
   var hoverPath: CGPath? {
+    if outline?.type == "LINE" {
+      let path = CGMutablePath()
+      path.move(to: .zero)
+      path.addLine(to: CGPoint(x: width, y: 0))
+      return path
+    }
     if outline?.type == "ELLIPSE", circleStart == nil, savedCircle == nil {
       return CGPath(ellipseIn: localBox, transform: nil)
     }
@@ -285,6 +291,13 @@ struct Layer: Decodable {
     // Core LAYER_HIT_PAD is in screen points. Keep container clipping
     // exact. Match the web bounds check, then probe in local coordinates.
     let pad = guide ? 0 : 3.5 / scale
+    if outline.type == "LINE" {
+      return outline.strokes.contains { stroke in
+        let weight = stroke.weight ?? outline.strokeWeight ?? 0
+        return weight > 0 && hypot(max(0, -local.x, local.x - width),
+                                   max(0, local.y, -weight - local.y)) <= pad
+      } ? self : nil
+    }
     if let savedCircle {
       guard !outline.fills.isEmpty, inBounds(point, pad) else { return nil }
       return savedCircleHit(local, savedCircle, pad) ? self : nil
