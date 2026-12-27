@@ -1986,6 +1986,24 @@ extension Board {
               else { throw Failure("Range case at revision \(revision)") }
           }
           try await checkRange(3, 1, "UPPER")
+          let inspectorOrigin = inspectorScroll.contentView.bounds.origin
+          notice.scrollToVisible(notice.bounds)
+          guard notice.superview === inspectorContent, !notice.isSelectable, !notice.stringValue.isEmpty,
+                notice.accessibilityValue() == notice.stringValue else { throw Failure("Inspector notice") }
+          for inset: CGFloat in [8, notice.bounds.height - 10] {
+            let y = notice.isFlipped ? inset : notice.bounds.height - inset
+            let point = notice.convert(CGPoint(x: 8, y: y), to: nil)
+            let boardPoint = convert(point, from: nil)
+            guard inspectorScroll.frame.contains(boardPoint),
+                  let target = hitTest(convert(boardPoint, to: superview))
+              else { throw Failure("Inspector notice hit") }
+            let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+              timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            target.mouseDown(with: click)
+            try await checkRange(3, 1, "UPPER")
+          }
+          inspectorScroll.contentView.scroll(to: inspectorOrigin)
+          inspectorScroll.reflectScrolledClipView(inspectorScroll.contentView)
           caseMenu.selectItem(at: 2)
           _ = caseMenu.sendAction(caseMenu.action, to: caseMenu.target)
           try await checkRange(4, 2, "UPPER")
