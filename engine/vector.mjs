@@ -56,7 +56,7 @@ export function vectorArtworkChildren(graph, node) {
   if (!node || !["FRAME", "GROUP"].includes(node.type) || node.internalOnly || node.isMask ||
       node.layoutMode !== "NONE" || isTransformed(node)) return null;
   const children = graph.getChildren(node.id);
-  return children.length && children.every(child => ["GROUP", "VECTOR", "TEXT"].includes(child.type))
+  return children.length && children.every(child => ["GROUP", "VECTOR", "TEXT", "BOOLEAN_OPERATION"].includes(child.type))
     ? children : null;
 }
 
