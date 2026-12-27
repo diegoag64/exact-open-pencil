@@ -120,6 +120,8 @@ window.exchange = async message => {
         elif vectors:
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native/VectorWitness.swift").read_text())
+        if not (scoped_files or automation):
+            witness_source += "\n" + (ROOT / "tools/native/SVGPlacementWitness.swift").read_text()
         board.write_text(board.read_text().replace(call, "testSaveURL {")
                          .replace("let grant = ScopedFile(url, access: .create)",
                                   "try await holdDialogSave()\n      let grant = ScopedFile(url, access: .create)")
@@ -756,13 +758,18 @@ def verify_drop(product, folder):
     assert "drops true" in result, result
 
 
-def verify_transfer(product, folder, bun):
+def verify_transfer(product, folder, bun, visual_out=None):
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     shutil.copy(SOURCE / FIXTURE, folder / "opened.fig")
     (folder / "opened.pen").write_text("{}")
     (folder / "welcome.done").touch()
-    result = launch(product, folder, "canvas-transfer", "wait:17000", "light")
+    result = launch(product, folder, "canvas-transfer", "wait:22000", "light")
     assert "native canvas transfer passed" in result, result
+    svg_capture = folder / "svg-placement.png"
+    assert "Passed background SVG paste, file drop, history and vector editing" in result and svg_capture.exists(), result
+    if visual_out is not None:
+        shutil.copy(svg_capture, visual_out / svg_capture.name)
+    print("Passed background SVG paste, file drop, history and vector editing", flush=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { materializeFigFragment } from "@open-pencil/fig";
@@ -3007,6 +3014,11 @@ def verify_vectors(product, folder, bun, visual_out=None):
     assert "Passed background branched and mixed vector inspector edits and history" in result, result
     screenshot = shared_folder / "vector-mixed-inspector.png"
     assert screenshot.exists(), "Missing mixed vector inspector capture"
+    if visual_out is not None:
+        shutil.copy(screenshot, visual_out / screenshot.name)
+    result = launch(product, folder, "svg-placement", "wait:6000", "light")
+    screenshot = folder / "svg-placement.png"
+    assert "Passed background SVG paste, file drop, history and vector editing" in result and screenshot.exists(), result
     if visual_out is not None:
         shutil.copy(screenshot, visual_out / screenshot.name)
     print("Passed background macOS vector authoring and commands", flush=True)

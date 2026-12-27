@@ -895,7 +895,7 @@ private struct FontFile: Encodable {
 // Only packaged resources, the font files macOS lists and, while allowed, online
 // fonts are addressable. No other user paths or network bridge.
 private final class Assets: NSObject, WKURLSchemeHandler {
-  static let files = ["engine.js", "canvaskit.wasm", "taffy.wasm", "harfbuzz.wasm",
+  static let files = ["engine.js", "canvaskit.wasm", "taffy.wasm", "harfbuzz.wasm", "html-engine.wasm",
                       "InterVariable.ttf", "InterVariable-Italic.ttf", "Inter-SemiBold.ttf", "CaveatVariable.woff2",
                       "OpenPencilEmojiMetrics-Regular.ttf", "NotoNaskhArabic-Regular.ttf"]
   static let folder = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle")

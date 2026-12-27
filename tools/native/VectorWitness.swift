@@ -24,6 +24,10 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         guard let window, window.makeFirstResponder(self) else { throw Failure("Vector witness responder") }
+        if trial == "svg-placement" {
+          try await verifySVGPlacement()
+          return
+        }
         var intents = [[String: Any]]()
         engine?.witnessNativeReply = { request in
           if let intent = request["intent"] as? [String: Any], intent["kind"] as? String == "vector" {
