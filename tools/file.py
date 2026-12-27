@@ -553,6 +553,7 @@ for (const [name, x, width, height, locked, color] of [
   graph.createNode("RECTANGLE", page, { name, x, y: name === "Blue" ? 150.00390625 : 150, width, height, locked,
     fills: [{ type: "SOLID", color, opacity: 1, visible: true }] });
 }
+graph.updateNode(page, { guides: [{ id: "position-guide", axis: "y", position: 320 }] });
 await Bun.write(process.env.POSITION_FIXTURE, (await figFormat.writeDocument(graph)).data);
 """], cwd=SOURCE, check=True, env={**os.environ, "POSITION_FIXTURE": str(capture / "position.fig")})
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image

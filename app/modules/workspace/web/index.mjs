@@ -547,7 +547,7 @@ function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
   const boxes = [], targets = [];
   for (const row of page.rows) {
     if (!ids.has(row.id) && (row.hidden || drag.selected?.has(row.id))) continue;
-    const origin = row.id === drag.id ? drag.origin : row;
+    const origin = !drag.group && row.id === drag.id ? drag.origin : row;
     const box = row.bounds ?? row;
     const node = { id: row.id, x: box.x, y: box.y, width: box.width, height: box.height,
       rotation: 0, skew: 0, flipX: false, flipY: false };

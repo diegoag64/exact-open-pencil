@@ -30596,8 +30596,23 @@ async function mixedPosition(browser, engine) {
     await check(12, moved(0, 310));
     await action("undo");
     await check(13, moved(0, 204.25));
+
+    await y.fill("310");
+    await point(30, 277);
+    await tab.mouse.down();
+    await check(14, moved(0, 310));
+    await point(62, 286);
+    await tab.mouse.up();
+    await idle(15).waitFor();
+    const snapped = (await rows()).find(row => row.name === "Blue");
+    assert.equal(snapped.y, 320, engine + " group snaps to the guide after the position reply");
+    await check(15, moved(snapped.x, 320));
+    await action("undo");
+    await check(16, moved(0, 310));
+    await action("undo");
+    await check(17, moved(0, 204.25));
     await action("save");
-    await idle(13).and(tab.locator('[data-saved="13"]')).waitFor();
+    await idle(17).and(tab.locator('[data-saved="17"]')).waitFor();
     const download = tab.waitForEvent("download");
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-mixed-position.fig";
