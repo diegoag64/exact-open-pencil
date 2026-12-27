@@ -1909,6 +1909,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   // History can change text or effects without naming their layer.
   // Watch the committed graph only, never a draft or a placement edit.
   const redraw = new Map();
+  const layoutOrHistory = ["layout", "undo", "redo"].includes(intent.kind);
   const effectEdit = intent.kind === "setShaderEffect" || intent.kind === "setShaderEffects";
   const previousFrames = effectEdit && new Set(shaderEffectImages(graph.getNode(intent.id)?.effects ?? []));
   const release = (rasterizer?.effectInput || effectEdit) && graph.emitter.on("node:updated", (id, changes) => {
@@ -1921,7 +1922,9 @@ export async function dispatch(message, rasterizer, onProgress) {
     }
     if (!rasterizer?.effectInput) return;
     const textEffect = node.type === "TEXT" && textRasterFields.some(key => key in changes) && shaderEffectChain(node);
-    const changedEffect = ("effects" in changes || "pluginData" in changes) &&
+    const changedGeometry = layoutOrHistory &&
+      ("width" in changes || "height" in changes || "x" in changes || "y" in changes);
+    const changedEffect = ("effects" in changes || "pluginData" in changes || changedGeometry) &&
       graph.closest(id, layer => !!shaderEffectChain(layer));
     if (!textEffect && !changedEffect) return;
     const page = graph.pageOf(id);

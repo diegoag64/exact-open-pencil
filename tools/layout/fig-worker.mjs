@@ -37,6 +37,7 @@ try {
   const { trace, png } = await tab.evaluate(async ({ labels, visual }) => {
     const worker = new Worker("/worker.js", { type: "module" });
     let state;
+    let shaderDraws = 0;
     function ask(stage, op, args) {
       return new Promise((resolve, reject) => {
         const fail = error => reject(Error(stage + ": " + error));
@@ -45,7 +46,12 @@ try {
           clearTimeout(timer);
           fail(event.message);
         };
-        worker.onmessage = ({ data }) => {
+        worker.onmessage = ({ data, ports }) => {
+          if (data.procedural) {
+            shaderDraws++;
+            ports[0].postMessage(data.procedural.input);
+            return;
+          }
           clearTimeout(timer);
           if (data.error) return fail(data.error);
           resolve(data.result);
@@ -133,6 +139,24 @@ try {
       if (inkError !== "Ink overflow: Unsupported page contents") throw Error(inkError ?? "Ink overflow was accepted");
       const undone = await ask("Undo after ink overflow", "apply", { intent: { kind: "undo" } });
       if (undone.revision !== 7 || undone.rows[0].height !== 104) throw Error("Ink overflow changed history");
+      state = undone;
+      const shaderFrame = state.rows.find(row => row.name === "Shader column");
+      for (const [intent, y] of [
+        [{ kind: "layout", id: shaderFrame.id, field: "itemSpacing", value: 18 }, 38],
+        [{ kind: "undo" }, 24], [{ kind: "redo" }, 38],
+      ]) {
+        const before = shaderDraws;
+        state = await ask("Shader " + intent.kind, "apply", { intent, effectInput: true });
+        if (shaderDraws !== before + 1) throw Error("Shader " + intent.kind + ": saved poster was not redrawn");
+        const image = state.images.find(({ id }) => id === shaderFrame.id);
+        const bitmap = await createImageBitmap(new Blob([image.data], { type: "image/png" }));
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const red = top => ctx.getImageData(4, top - image.dy, 1, 1).data[0];
+        if (red(y) !== 255 || red(y - 1) === 255) throw Error("Shader " + intent.kind + ": stale gap pixels");
+      }
       return { trace, png: visual && strip.toDataURL("image/png").split(",")[1] };
     } finally {
       worker.terminate();
@@ -153,6 +177,7 @@ try {
   console.log("Chromium", browser.version(), "· .fig worker: 7 projections and rasters matched Core");
   console.log("Overflowing gap rejected without advancing revision or history");
   console.log("Overflowing fixed text ink rejected without advancing revision or history");
+  console.log("Shader poster pixels refreshed after gap edit, undo, and redo");
 } finally {
   await browser.close();
   server.close();
