@@ -109,7 +109,11 @@ export class Statuses {
       if (info.eligible.length) {
         const select = element("select", { ariaLabel: text.status, dir: "auto", disabled: !enabled });
         select.dataset.status = "select";
-        if (!info.state) {
+        if (info.state && !states.some(entry => entry.id === info.state)) {
+          const imported = new Option(text[FIGMA[info.state]] ?? info.state, info.state);
+          imported.disabled = true;
+          select.add(imported);
+        } else if (!info.state) {
           const placeholder = new Option(info.mixed ? text.mixed : text.addStatus, "");
           placeholder.disabled = true;
           select.add(placeholder);
