@@ -6,13 +6,16 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
+import xml.etree.ElementTree as ET
 
 from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, check_asset, bundle
 
 
-def package(work, out, test):
+def package(work, out, test, scoped_files=False, automation=False, vectors=False, negative_control=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
@@ -34,6 +37,27 @@ def package(work, out, test):
             script.write("""
 const gridExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testTransferFixture") {
+    const graph = self.viewportTestGraph();
+    const photo = graph.getNode(message.photo);
+    const frame = graph.createNode("FRAME", photo.parentId,
+      { name: "Clipboard Frame", x: 12, y: 30, width: 160, height: 130 });
+    const nested = graph.createNode("FRAME", frame.id,
+      { name: "Clipboard Nested", x: 5, y: 8, width: 115, height: 100 });
+    graph.createNode("RECTANGLE", nested.id,
+      { name: "Clipboard Photo", x: 2, y: 3, width: 100, height: 75, fills: photo.fills });
+    return JSON.stringify(frame.id);
+  }
+  if (message.op === "testTransferTree") {
+    const graph = self.viewportTestGraph();
+    const inspect = id => {
+      const n = graph.getNode(id);
+      const hash = n.fills.find(f => f.type === "IMAGE")?.imageHash;
+      return { name: n.name, x: n.x, y: n.y, children: n.childIds.map(inspect),
+        png: hash && Array.from(graph.images.get(hash)) };
+    };
+    return JSON.stringify(inspect(message.id));
+  }
   if (message.op === "testDeleteLayer") {
     const { reason, revision, visit } = self.testDeleteLayer(message.id);
     if (reason) throw Error(reason);
@@ -88,27 +112,94 @@ window.exchange = async message => {
         call = "chooseSaveURL(window, name: name) {"
         if board.read_text().count(call) != 1:
             raise RuntimeError("Expected one save panel call to replace in the test board")
+        witness_source = (ROOT / "tools/native/Witness.swift").read_text()
+        if scoped_files or automation:
+            focused = "AutomationWitness.swift" if automation else "ScopedFilesWitness.swift"
+            witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
+                              (ROOT / "tools/native" / focused).read_text())
+        elif vectors:
+            witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
+                              (ROOT / "tools/native/VectorWitness.swift").read_text())
         board.write_text(board.read_text().replace(call, "testSaveURL {")
-                         .replace("var failure: Error?", "try await holdDialogSave()\n      var failure: Error?")
+                         .replace("let grant = ScopedFile(url, access: .create)",
+                                  "try await holdDialogSave()\n      let grant = ScopedFile(url, access: .create)")
                          .replace("active = UUID().uuidString",
                                   'active = trial.hasPrefix("search-close-") ? "probeDoc" : UUID().uuidString')
-                         .replace("UserDefaults.standard", "TestRecents()") + "\n" + (ROOT / "tools/native/Witness.swift").read_text())
+                         .replace("UserDefaults.standard", "TestRecents()") + "\n" + witness_source)
         cache = module / "FontCache.swift"
         assert cache.read_text().count("URL.cachesDirectory") == 1
         cache.write_text(cache.read_text().replace("URL.cachesDirectory",
                          'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)'))
+        storage = module / "ScopedFiles.swift"
+        storage.write_text(storage.read_text().replace("URL.applicationSupportDirectory",
+                           'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)'))
+        if scoped_files:
+            for original, replacement in (
+                ("      do { try FileManager.default.linkItem",
+                 "      try ScopedFilesRace.beforeLink()\n      do { try FileManager.default.linkItem"),
+                ('        case "replace":', '''        case "witness-edit-queued":
+          try ScopedFilesRace.mark("edit-queued")
+          data = nil
+        case "replace":'''),
+                ('          try await store.replace(grant, expected: body["expected"] as? String, bytes: bytes)',
+                 '''          try await store.replace(grant, expected: body["expected"] as? String, bytes: bytes)
+          if ScopedFilesRace.trial == "scoped-files-after-link" {
+            try await ScopedFilesRace.hold("after-link")
+          }'''),
+                ('          try await store.put(id, bytes: bytes, name: body["name"] as? String)',
+                 '''          if ScopedFilesRace.trial == "scoped-files-revision-race",
+             body["name"] != nil, !ScopedFilesRace.exists("draft-held") {
+            try await ScopedFilesRace.hold("draft-held")
+          }
+          try await store.put(id, bytes: bytes, name: body["name"] as? String)
+          if ScopedFilesRace.trial == "scoped-files-revision-race", body["name"] != nil,
+             ScopedFilesRace.exists("edit-queued"), ScopedFilesRace.exists("first-draft-written") {
+            try ScopedFilesRace.mark("second-draft-written")
+          } else if ScopedFilesRace.trial == "scoped-files-revision-race", body["name"] != nil {
+            try ScopedFilesRace.mark("first-draft-written")
+          }'''),
+            ):
+                source = storage.read_text()
+                assert source.count(original) == 1, original
+                storage.write_text(source.replace(original, replacement))
         engine = module / "Engine.swift"
         address = "URLRequest(url: url)"
         if engine.read_text().count(address) != 1:
             raise RuntimeError("Expected one font download to replace in the test engine")
+        transfer_write = "replyHandler(writer.board.writeObjects([item]), nil)"
+        if not (scoped_files or automation or vectors):
+            engine.write_text(engine.read_text().replace(transfer_write,
+                              "replyHandler(!denyWitnessTransfer() && writer.board.writeObjects([item]), nil)"))
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
                           .replace('let files = FontFile.list(query["family"])',
                                    'let files = ProcessInfo.processInfo.environment["TRIAL"]?.contains("fallback") == true ? [] : FontFile.list(query["family"])')
                           .replace("  func request<T: Decodable>", "  var witnessNativeReply: (@MainActor ([String: Any]) async -> Void)?\n\n  func request<T: Decodable>")
                           .replace("    return try JSONDecoder().decode(T.self, from: Data(json.utf8))",
                                    "    await witnessNativeReply?(request)\n    return try JSONDecoder().decode(T.self, from: Data(json.utf8))"))
+        if scoped_files:
+            source = engine.read_text()
+            exchange = "try { await window.loaded; return await window.exchange(message) }"
+            assert source.count(exchange) == 1
+            engine.write_text(source.replace(exchange, """try {
+        await window.loaded;
+        const reply = window.exchange(message);
+        if (message.intent?.kind === "move")
+          await window.webkit.messageHandlers.scopedFiles.postMessage({ op: "witness-edit-queued", id: "" });
+        return await reply;
+      }"""))
         provider = module / "Workspace.swift"
-        provider.write_text(provider.read_text().replace("board.choose()", "board.testOpen()")
+        if automation:
+            consent = "try? self?.emitAutomationConsent(value)"
+            assert provider.read_text().count(consent) == 1
+            provider.write_text(provider.read_text().replace(
+                consent, "self?.board.testAutomationConsent(value); " + consent))
+        provider_text = provider.read_text()
+        if negative_control:
+            target_line = 'case .booleanUnion: board.vectorBoolean("UNION")'
+            if provider_text.count(target_line) != 1:
+                raise RuntimeError("Expected one booleanUnion dispatch to mutate for negative control")
+            provider_text = provider_text.replace(target_line, "case .booleanUnion: break")
+        provider.write_text(provider_text.replace("board.choose()", "board.testOpen()")
                             .replace("board.startRecents()", "board.startRecents(); board.testFieldTraversal()")
                             .replace("board.saveCopy()", "board.testSave()")
                             .replace("board.dispose()", 'board.reportEditorStatus(); board.dispose(); print("retired", board.closed)'))
@@ -127,7 +218,7 @@ FOREGROUND = False
 
 def launch(product, folder, trial, script, appearance=None):
     report = folder / (trial + ".json")
-    opening = "" if trial.startswith("welcome") else "press:open;"
+    opening = "" if trial.startswith("welcome") or (trial.startswith("scoped-files-") and trial.endswith("-relaunch")) else "press:open;"
     panel = trial == "close-real-panel" or trial.startswith("commands-panel-")
     if panel and not FOREGROUND:
         raise RuntimeError("Real panels require --check-panel")
@@ -147,6 +238,94 @@ def launch(product, folder, trial, script, appearance=None):
     print(trial, data["launch_ms"], data["texts"])
     assert "retired true" in result.stdout
     return result.stdout
+
+
+def verify_scoped_files(product, folder):
+    (folder / "welcome.done").touch()
+    source = folder / "gold-preview.fig"
+    shutil.copyfile(SOURCE / FIXTURE, source)
+    (folder / "recent-paths.json").write_text(json.dumps([str(source)]))
+    output = launch(product, folder, "scoped-files-edit", "wait:10000")
+    assert "scoped-files migrated path-only recent" in output
+    assert "scoped-files draft ready for relaunch" in output
+    output = launch(product, folder, "scoped-files-relaunch", "wait:10000", "light")
+    assert "scoped-files workspace passed" in output
+    assert (folder / "scoped-files-relaunch-host.png").stat().st_size > 0
+    assert (folder / "scoped-files-restored.png").stat().st_size > 0
+    verify_scoped_file_races(product, folder)
+
+
+def wait_scoped_marker(process, folder, name):
+    deadline = time.monotonic() + 20
+    while not (folder / name).is_file():
+        assert process.poll() is None, f"app exited before {name}; see {folder / 'interruption.log'}"
+        assert time.monotonic() < deadline, f"timed out waiting for {name}; see {folder / 'interruption.log'}"
+        time.sleep(0.02)
+
+
+def verify_scoped_file_races(product, capture):
+    original = (SOURCE / FIXTURE).read_bytes()
+    for case, marker in (("before-link", "before-link"), ("after-link", "after-link"),
+                         ("external-race", "before-link"), ("revision-race", "draft-held")):
+        trial = "scoped-files-" + case
+        folder = capture / case
+        folder.mkdir()
+        (folder / "welcome.done").touch()
+        source = folder / "gold-preview.fig"
+        source.write_bytes(original)
+        copy = folder / "copy.fig"
+        log = folder / "interruption.log"
+        with log.open("w") as output, subprocess.Popen([
+            product / "Contents/MacOS/Pencil", "--exact-background",
+            "--exact-probe", folder / "interruption.json",
+            "--exact-script", "resize:1540:960;wait:200;press:open",
+        ], cwd=folder, stdout=output, stderr=subprocess.STDOUT,
+            env={**os.environ, "TRIAL": trial, "WITNESS": str(folder)}) as process:
+            try:
+                wait_scoped_marker(process, folder, marker)
+                if case == "external-race":
+                    assert not copy.exists(), "destination already existed at the pre-link gate"
+                    with copy.open("xb") as writer:
+                        writer.write(b"independent writer")
+                    (folder / "before-link.release").touch()
+                    wait_scoped_marker(process, folder, "conflict-held-dirty")
+                if case == "revision-race":
+                    wait_scoped_marker(process, folder, "edit-queued")
+                    (folder / "draft-held.release").touch()
+                    wait_scoped_marker(process, folder, "second-edit-dirty")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+            assert process.wait(timeout=10) == -signal.SIGKILL, trial
+        print(log.read_text(), end="", flush=True)
+        assert source.read_bytes() == original, f"{trial}: original changed"
+        partials = list(folder.glob(".pencil-*.partial"))
+        assert len(partials) == (1 if case == "before-link" else 0), (trial, partials)
+        if case in ("before-link", "revision-race"):
+            assert not copy.exists(), f"{trial}: copy unexpectedly published"
+        elif case == "after-link":
+            assert copy.read_bytes().startswith(b"PK\x03\x04"), f"{trial}: missing FIG archive"
+        else:
+            assert copy.read_bytes() == b"independent writer", f"{trial}: independent bytes changed"
+        print(trial, "SIGKILL observed; staging leftovers:", len(partials), flush=True)
+        output = launch(product, folder, trial + "-relaunch", "wait:10000", "light")
+        assert "scoped-files race relaunch passed" in output, trial
+        assert (folder / "scoped-files-restored.png").stat().st_size > 0
+
+
+def verify_automation(product, folder, negative_control):
+    (folder / "welcome.done").touch()
+    trial = "automation-negative-control" if negative_control else "automation"
+    script = "wait:10000" if negative_control else "wait:6500;press:close-discard;wait:4500"
+    output = launch(product, folder, trial, script, "light")
+    assert "automation workspace passed" in output, next(
+        (line for line in output.splitlines() if line.startswith("automation workspace failed")), output)
+    screenshot = folder / (trial + "-host.png")
+    assert screenshot.stat().st_size > 0
+    report = json.loads((folder / (trial + ".json")).read_text())
+    assert report["dialogs_open"] == 1
+    if not negative_control and "AUTOMATION_SCREENSHOT" in os.environ:
+        shutil.copyfile(screenshot, os.environ["AUTOMATION_SCREENSHOT"])
 
 
 def verify_palette_history(product, folder):
@@ -577,6 +756,37 @@ def verify_drop(product, folder):
     assert "drops true" in result, result
 
 
+def verify_transfer(product, folder, bun):
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    shutil.copy(SOURCE / FIXTURE, folder / "opened.fig")
+    (folder / "opened.pen").write_text("{}")
+    (folder / "welcome.done").touch()
+    result = launch(product, folder, "canvas-transfer", "wait:17000", "light")
+    assert "native canvas transfer passed" in result, result
+    subprocess.run([bun, "-e", """
+      import assert from "node:assert/strict";
+      import { materializeFigFragment } from "@open-pencil/fig";
+      import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
+      const html = await Bun.file(process.argv[1]).text();
+      const parsed = await parseFigmaClipboard(html);
+      assert.ok(parsed);
+      const { graph, rootIds } = materializeFigFragment(parsed.nodes, parsed.blobs);
+      const tree = id => {
+        const { name, x, y, childIds } = graph.getNode(id);
+        return [name, x, y, childIds.map(tree)];
+      };
+      assert.deepEqual(rootIds.map(tree), [
+        ["Clipboard Frame", 12, 30, [["Clipboard Nested", 5, 8, [["Clipboard Photo", 2, 3, []]]]]],
+      ]);
+      console.log("OpenPencil reader: Figma Kiwi selection materialized");
+    """, folder / "transfer.html"], cwd=SOURCE / "packages/core", check=True)
+    root = ET.parse(folder / "transfer.svg").getroot()
+    assert root.tag == "{http://www.w3.org/2000/svg}svg" and len(root) == 1
+    print("Independent XML reader: SVG pasteboard bytes parsed", flush=True)
+    if proof := os.environ.get("TRANSFER_PROOF"):
+        shutil.copyfile(folder / "canvas-transfer-host.png", proof)
+
+
 def verify_search(product, folder):
     for appearance in ["light", "dark"]:
         for place, opening in [("home", ""), ("new", "press:tabbar-new;wait:450;")]:
@@ -686,7 +896,7 @@ def verify_menu_keys(product, folder):
     for name, script, focus in [
         ("empty", start + forward, "edit-select-all"),
         ("view", start + forward * 2, "zoom-100"),
-        ("help", start + forward * 4, "help-shortcuts"),
+        ("help", start + forward * 4, "help-docs"),
         ("edit", "wait:2600;press:insert;wait:800;press:view-menu;wait:500;" + back, "edit-undo"),
     ]:
         trial = "menu-keys-" + name
@@ -993,9 +1203,10 @@ def verify_small_caps(product, work):
             print(stage, picture, "small caps bounds", boxes, flush=True)
         return bounds
 
-    def verify_copy(edit_trial):
-        trial = "small-caps-edit" if edit_trial else "small-caps-save"
-        target = work / (trial if edit_trial else "small-caps")
+    def verify_copy(trial):
+        edit_trial = trial == "small-caps-edit"
+        range_trial = trial == "small-caps-range"
+        target = work / ("small-caps" if trial == "small-caps-save" else trial)
         target.mkdir()
         (target / "welcome.done").touch()
         original = target / "gold-preview.fig"
@@ -1006,29 +1217,36 @@ def verify_small_caps(product, work):
         reopened.mkdir()
         (reopened / "welcome.done").touch()
 
-        result = launch(clone, target, trial, "wait:6000;press:save;wait:4000", "light")
+        before_save = "wait:12000" if range_trial else "wait:6000"
+        result = launch(clone, target, trial, before_save + ";press:save;wait:4000", "light")
         assert "small caps copy saved" in result, result
         if edit_trial:
             assert "small caps draft, commit, undo and redo captured" in result, result
             for stage, expected in (("draft", 60), ("open", 0), ("commit", 60), ("undo", 0), ("redo", 60)):
                 check_edit_ink(target / stage, stage, expected)
+        elif range_trial:
+            assert "small caps range commit, undo and redo captured" in result, result
+            for stage, expected in (("open", 50), ("commit", 60), ("undo", 50), ("redo", 60)):
+                check_range_ink(target / stage, stage, expected)
         else:
             assert "paint roots passed" in result, result
             before = ink(target, "before Save Copy")
 
         assert original.read_bytes() == initial, "Save Copy changed the original FIG"
-        trial = "small-caps-edit-reopen" if edit_trial else "small-caps-reopen"
+        trial = "small-caps-reopen" if trial == "small-caps-save" else trial + "-reopen"
         result = launch(clone, reopened, trial, "wait:6000", "light")
         assert "small caps copy reopened" in result, result
         if edit_trial:
             check_edit_ink(reopened, "reopen", 60)
+        elif range_trial:
+            check_range_ink(reopened, "reopen", 60)
         else:
             assert "paint roots passed" in result, result
             after = ink(reopened, "after reopen")
             assert after == before, (before, after)
         subprocess.run([runtime(), "-e", (ROOT / "tools/file/read-small-caps.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "ORIGINAL_FIG": str(original), "SAVED_FIG": str(target / "saved.fig"),
-                                        "SMALL_CAPS_EDIT": str(int(edit_trial))})
+                                        "SMALL_CAPS_EDIT": str(int(edit_trial)), "SMALL_CAPS_RANGE": str(int(range_trial))})
 
     def check_edit_ink(folder, stage, expected):
         for picture in ("direct", "roots"):
@@ -1037,6 +1255,13 @@ def verify_small_caps(product, work):
             heights = [sum(shown(x, y) < 128 for y in range(40, 120)) for x in (300, 460, 565)]
             print(stage, picture, "small caps first, fourth, sixth glyph rows", heights, flush=True)
             assert heights == [60, expected, expected], (stage, picture, heights)
+
+    def check_range_ink(folder, stage, expected):
+        for picture in ("direct", "roots"):
+            shown = page_reader(folder, picture)
+            heights = [sum(shown(x, y) < 128 for y in range(40, 120)) for x in (40, 95, 150)]
+            print(stage, picture, "small caps range glyph rows", heights, flush=True)
+            assert heights == [50, expected, 50], (stage, picture, heights)
 
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         clone = shutil.copytree(product, Path(tmp) / "Pencil.app", symlinks=True)
@@ -1062,8 +1287,9 @@ def verify_small_caps(product, work):
 """ % base64.b64encode((SOURCE / font).read_bytes()).decode())
         subprocess.run(["codesign", "--force", "--sign", "-", clone], check=True)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", clone], check=True)
-        verify_copy(True)
-        verify_copy(False)
+        verify_copy("small-caps-edit")
+        verify_copy("small-caps-save")
+        verify_copy("small-caps-range")
         menu = work / "small-caps-menu"
         menu.mkdir()
         (menu / "welcome.done").touch()
@@ -2738,6 +2964,34 @@ def verify_welcome_language(product, folder):
     assert (work / "welcome.done").read_text() == "pencil.welcome.v1"
 
 
+def verify_vectors(product, folder, visual_out=None):
+    (folder / "welcome.done").touch()
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    result = launch(product, folder, "vector-gestures", "wait:6000", "light")
+    assert "Passed background vector gestures" in result, result
+    assert (folder / "vector-pen-preview.png").exists(), "Missing pen preview capture"
+    assert (folder / "vector-drawing.png").exists(), "Missing vector drawing capture"
+    if visual_out is not None:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(folder / "vector-pen-preview.png", visual_out / "vector-pen-preview.png")
+        shutil.copy(folder / "vector-drawing.png", visual_out / "vector-drawing.png")
+    cmd_folder = folder / "commands"
+    cmd_folder.mkdir()
+    (cmd_folder / "welcome.done").touch()
+    cmd_script = (
+        "wait:3500;"
+        "press:commands;wait:400;type:command-search:reverse open;wait:450;press:palette-reverseOpenPath;wait:500;"
+        "press:commands;wait:400;type:command-search:swap start;wait:450;press:palette-swapStrokeEndpoints;wait:500;"
+        "press:commands;wait:400;type:command-search:select all;wait:450;press:palette-select-all;wait:500;"
+        "press:commands;wait:400;type:command-search:union selection;wait:450;press:palette-booleanUnion;wait:500;"
+        "press:commands;wait:400;type:command-search:flatten;wait:450;press:palette-flatten;wait:700"
+    )
+    result = launch(product, cmd_folder, "vector-commands", cmd_script, "light")
+    assert "vector-commands-ready" in result, result
+    assert "vector-commands-ops penCommit,penCommit,setStrokeEndpoint,reverseOpenPath,swapStrokeEndpoints,boolean,flatten" in result, result
+    print("Passed background macOS vector authoring and commands", flush=True)
+
+
 def verify_authoring(product, folder):
     (folder / "welcome.done").touch()
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
@@ -2990,12 +3244,20 @@ if __name__ == "__main__":
     mode.add_argument("--paint", action="store_true", help="compare background AppKit drawing with Core")
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
+    mode.add_argument("--vectors", action="store_true", help="run only the background vector drawing and command tests")
+    mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
+    mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
+    mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
+    mode.add_argument("--transfer", action="store_true", help="run background canvas and File Open drop tests")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
+    parser.add_argument("--visual-out", type=Path, help="copy verified vector PNG captures to this directory")
+    parser.add_argument("--negative-control", action="store_true", help="mutate disposable vector dispatch to verify failure detection")
     args = parser.parse_args()
     FOREGROUND = args.foreground or args.check_panel
     out = args.build
+    automation = args.automation or args.automation_negative_control
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -3005,16 +3267,26 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring:
+        if args.viewport or args.paint or args.authoring or args.vectors or args.scoped_files or args.transfer or automation:
             target = Path(tmp) / "scoped-test"
-        product = package(Path(tmp), target, not out)
+        product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
+                          vectors=args.vectors, negative_control=args.negative_control)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
-            if args.paint:
+            if args.scoped_files:
+                verify_scoped_files(product, folder)
+            elif automation:
+                verify_automation(product, folder, args.automation_negative_control)
+            elif args.paint:
                 verify_paint(product, folder)
             elif args.authoring:
                 verify_authoring(product, folder)
+            elif args.vectors:
+                verify_vectors(product, folder, visual_out=args.visual_out.resolve() if args.visual_out else None)
+            elif args.transfer:
+                verify_transfer(product, folder, bun)
+                verify_drop(product, folder)
             elif args.viewport:
                 verify_page_visits(product, folder)
                 print("Passed macOS page and viewport tests", flush=True)

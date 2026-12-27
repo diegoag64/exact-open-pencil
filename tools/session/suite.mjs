@@ -1,14 +1,19 @@
 import { exportCanvasGuides, importCanvasGuides } from "@open-pencil/fig/node-change";
 import { fontManager, getStyleAt } from "@open-pencil/core/text";
 import { createEditor } from "@open-pencil/core";
+import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { shaderOfEffect } from "@open-pencil/scene-graph/shaders";
+import { sharedStyleDetachPatch, sharedStylePatch } from "@open-pencil/scene-graph/shared-styles";
+import { FigmaAPI } from "@open-pencil/core/figma-api";
+import { createShaderPaint, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { isEqual } from "es-toolkit/predicate";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
 import { receive } from "../../engine/projection.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
+import { componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase } from "./components.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -79,6 +84,32 @@ test("page discovery preserves document order and skips internal canvases", () =
   equal(view.snapshot(), before);
   session.close();
   equal(session.ready().reason, "closed");
+});
+
+test("export settings follow the active target and replay as one undoable edit", () => {
+  const session = openDocument("exports", ids());
+  const view = session.attach("canvas");
+  const reader = session.attach("reader", "read");
+  const edit = (op, options) => ({
+    kind: "exportSetting", target: view.snapshot().exportSettings.target, op, ...options,
+  });
+  equal(view.snapshot().exportSettings.settings, []);
+  const addPage = edit("add");
+  reject(reader, addPage, "forbidden");
+  equal(send(view, addPage).exportSettings.settings, [{ format: "png", scale: 1 }]);
+  const { created } = send(view, create);
+  send(view, select(created));
+  reject(view, addPage, "stale");
+  send(view, edit("add"));
+  reject(view, edit("scale", { index: 1, scale: 2 }), "invalid");
+  const updated = send(view, edit("format", { index: 0, format: "svg" }));
+  equal(updated.exportSettings.settings, [{ format: "svg" }]);
+  equal(send(view, undo).exportSettings.settings, [{ format: "png", scale: 1 }]);
+  equal(send(view, redo).exportSettings.settings, [{ format: "svg" }]);
+  const restored = replay("exports-replay", session.log(), ids(4243));
+  equal(restored.views.get("canvas").snapshot().exportSettings.settings, updated.exportSettings.settings);
+  restored.session.close();
+  session.close();
 });
 
 test("selection can reach a frame child without granting nested edits", () => {
@@ -1626,6 +1657,178 @@ test("source parity, two views, independent file, cancel and one commit", () => 
   other.close();
 });
 
+function shaderFillTest(run) {
+  const graph = new SceneGraph();
+  const fill = { type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true };
+  const { id } = graph.createNode("RECTANGLE", graph.getPages()[0].id, { fills: [fill] });
+  const doc = bindDocument("shader-fill", graph);
+  try {
+    const view = doc.attach("canvas");
+    const read = () => graph.getNode(id);
+    const aurora = { components: [{ type: "Aurora" }] };
+    const intent = { kind: "setShaderPaint", id, list: "fills", index: 0, preset: aurora };
+    run({ view, read, intent, aurora });
+  } finally {
+    doc.close();
+  }
+}
+
+test("paint.shader.fill-undo", () => shaderFillTest(({ view, read, intent, aurora }) => {
+  const before = read().fills;
+  const initial = view.snapshot();
+  const step = send(view, intent);
+  const [paint] = read().fills;
+  equal([step.revision, step.undo, paint.type, shaderOfPaint(read(), paint)?.preset],
+    [1, "Set shader", "IMAGE", aurora]);
+  const restored = send(view, undo);
+  equal([read().fills, shaderOfPaint(read(), paint), restored.revision, restored.dirty, restored.undo],
+    [before, null, 2, false, initial.undo]);
+  reject(view, undo, "empty-history");
+  const undone = view.snapshot();
+  for (const invalid of [{ list: "strokes" }, { index: 1 }, { index: -1 },
+    { preset: { components: [] } }, { preset: { components: [null] } },
+    { preset: { components: [{ type: "WaveDistortion" }] } }]) {
+    reject(view, { ...intent, ...invalid }, "invalid");
+    equal(view.snapshot(), undone);
+    equal(read().fills, before);
+  }
+}));
+
+test("paint.shader.preset-image", () => shaderFillTest(({ view, read, intent, aurora }) => {
+  send(view, intent);
+  const image = read().fills[0].imageHash;
+  if (!image) throw Error("missing Aurora image key");
+  const swirl = { components: [{ type: "Swirl" }] };
+  const check = preset => {
+    const [paint] = read().fills;
+    equal([paint.type, paint.imageHash, shaderOfPaint(read(), paint)?.preset], ["IMAGE", image, preset]);
+  };
+  send(view, { ...intent, preset: swirl });
+  check(swirl);
+  send(view, undo);
+  check(aurora);
+}));
+
+test("paint.shader.multi-fill", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("multi-fill", graph);
+  try {
+    const view = doc.attach("canvas");
+    const left = send(view, create).created;
+    const right = send(view, { ...create, x: 120 }).created;
+    const targets = [left, right];
+    const read = () => targets.map(id => graph.getNode(id));
+    const before = read().map(node => node.fills);
+    const initial = view.snapshot();
+    const preset = { components: [{ type: "Aurora" }] };
+    const intent = { kind: "setShaderPaint", ids: targets, list: "fills", index: 0, preset };
+    const applied = send(view, intent);
+    const paints = read().map(node => node.fills[0]);
+    const images = paints.map(paint => paint.imageHash);
+    equal([applied.revision, applied.undo], [initial.revision + 1, "Set shader"]);
+    equal([images.every(Boolean), new Set(images).size], [true, 2]);
+    equal(read().map((node, i) => [paints[i].type, shaderOfPaint(node, paints[i])?.preset]),
+      [["IMAGE", preset], ["IMAGE", preset]]);
+    const restored = send(view, undo);
+    equal([restored.revision, restored.undo], [initial.revision + 2, initial.undo]);
+    equal(read().map(node => node.fills), before);
+    equal(read().map((node, i) => shaderOfPaint(node, paints[i])), [null, null]);
+    const undone = view.snapshot();
+    for (const [ids, reason] of [[[], "invalid"], [[left, left], "invalid"], [[left, "absent"], "unknown-layer"]]) {
+      reject(view, { ...intent, ids }, reason);
+      equal(view.snapshot(), undone);
+      equal(read().map(node => node.fills), before);
+    }
+    const log = doc.log();
+    const copyGraph = new SceneGraph(ids(77));
+    const copy = replay("multi-fill replay", log.slice(0, -1), undefined, copyGraph);
+    try {
+      const replayed = copyGraph.getChildren(copyGraph.getPages()[0].id);
+      equal(replayed.map(node => shaderOfPaint(node, node.fills[0])?.preset), [preset, preset]);
+      send(copy.views.get("canvas"), undo);
+      equal(copyGraph.getChildren(copyGraph.getPages()[0].id).map(node => node.fills), before);
+    } finally {
+      copy.session.close();
+    }
+  } finally {
+    doc.close();
+  }
+});
+
+test("paint.shader.stroke-weight", () => {
+  const graph = new SceneGraph();
+  const stroke = { type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 },
+    opacity: 1, visible: true, weight: 3, align: "CENTER" };
+  const { id } = graph.createNode("RECTANGLE", graph.getPages()[0].id, { strokes: [stroke] });
+  const doc = bindDocument("shader-stroke", graph);
+  try {
+    const view = doc.attach("canvas");
+    const read = () => graph.getNode(id);
+    const before = read().strokes;
+    const fills = read().fills;
+    const preset = { components: [{ type: "Aurora" }] };
+    const intent = { kind: "setShaderPaint", id, list: "strokes", index: 0, preset };
+    const initial = view.snapshot();
+    reject(view, { ...intent, index: 1 }, "invalid");
+    equal(view.snapshot(), initial);
+    equal(read().strokes, before);
+    const step = send(view, intent);
+    const [paint] = read().strokes;
+    equal([step.revision, step.undo, paint.type, paint.weight, paint.align, shaderOfPaint(read(), paint)?.preset],
+      [1, "Set shader", "IMAGE", 3, "CENTER", preset]);
+    equal(read().fills, fills);
+    const restored = send(view, undo);
+    equal([read().strokes, shaderOfPaint(read(), paint), restored.revision, restored.dirty, restored.undo],
+      [before, null, 2, false, initial.undo]);
+    reject(view, undo, "empty-history");
+  } finally {
+    doc.close();
+  }
+});
+
+test("paint.shader.previous-paint", () => {
+  const graph = new SceneGraph();
+  const page = graph.getPages()[0];
+  const red = { r: 1, g: 0, b: 0, a: 1 };
+  const blue = { r: 0, g: 0, b: 1, a: 1 };
+  const green = { r: 0, g: 1, b: 0, a: 1 };
+  const solid = { type: "SOLID", color: red, opacity: 1, visible: true };
+  const gradient = {
+    type: "GRADIENT_LINEAR", color: blue, opacity: 1, visible: true,
+    gradientStops: [{ position: 0, color: blue }, { position: 1, color: green }],
+    gradientTransform: { m00: 0, m01: 1, m02: 0, m10: -1, m11: 0, m12: 1 },
+  };
+  const cards = [solid, gradient].map(fill =>
+    graph.createNode("RECTANGLE", page.id, { fills: [fill] }).id);
+  const doc = bindDocument("shader-previous-paint", graph);
+  try {
+    const view = doc.attach("canvas");
+    const fills = () => cards.map(id => {
+      const node = graph.getNode(id);
+      const [paint] = node.fills;
+      return { paint, preset: shaderOfPaint(node, paint)?.preset ?? null };
+    });
+    const before = fills();
+    const aurora = { components: [{ type: "Aurora" }] };
+    const swirl = { components: [{ type: "Swirl" }] };
+    const set = preset => send(view, { kind: "setShaderPaint", ids: cards, list: "fills", index: 0, preset });
+    set(aurora);
+    const applied = fills();
+    equal(applied.map(({ paint, preset }) => [paint.type, preset]), [["IMAGE", aurora], ["IMAGE", aurora]]);
+    equal(applied.map(({ paint }) => paint.color), [red, blue]);
+    equal([applied[1].paint.gradientStops, applied[1].paint.gradientTransform],
+      [gradient.gradientStops, gradient.gradientTransform]);
+    set(swirl);
+    equal(fills(), applied.map(({ paint }) => ({ paint, preset: swirl })));
+    send(view, undo);
+    equal(fills(), applied);
+    send(view, undo);
+    equal(fills(), before);
+  } finally {
+    doc.close();
+  }
+});
+
 test("paint.shader.effect-undo", () => {
   const graph = new SceneGraph();
   const shadow = { type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 1 },
@@ -2438,8 +2641,8 @@ test("replay resolves guides from their creation order", () => {
 });
 
 // Two collections: a theme with two modes aliasing single-mode primitives.
-function variables() {
-  const graph = new SceneGraph(ids());
+function variables(generateId = ids()) {
+  const graph = new SceneGraph(generateId);
   const [page] = graph.getPages();
   const collection = (id, ...modes) => graph.addCollection({
     id, name: id, variableIds: [], defaultModeId: modes[0],
@@ -2630,6 +2833,823 @@ test("mode edits are scoped to the page, access and attachment", () => {
   equal(graph.getNode(leaf).variableModes, {});
   doc.close();
   equal(view.resolveVariable(leaf, "size").reason, "detached");
+});
+
+test("collection and mode edits match Core through undo and redo", () => {
+  const port = variables(), reference = variables();
+  for (const { graph, leaf } of [port, reference])
+    graph.updateNode(leaf, { boundVariables: { width: "size", "fills/0/color": "accent" } });
+  const source = createEditor({ graph: reference.graph });
+  const doc = bindDocument("collections", port.graph);
+  const view = doc.attach("writer");
+  const state = (graph) => [[...graph.variableCollections], [...graph.variables],
+    graph.getNode(port.leaf).boundVariables, graph.getNode(port.leaf).width,
+    graph.getNode(port.leaf).variableModes, graph.resolveVariableForNode(port.leaf, "size")];
+  const check = () => {
+    const actual = state(port.graph), expected = state(reference.graph);
+    if (!isEqual(actual, expected)) equal(actual, expected);
+    equal([view.snapshot().undo, view.snapshot().redo], [source.undo.undoLabel, source.undo.redoLabel]);
+  };
+  let edits = 0;
+  const both = (intent, action) => {
+    const result = send(view, intent);
+    equal(result.created, action());
+    check();
+    edits++;
+    return result.created;
+  };
+  const collectionId = both({ kind: "variableCollectionAdd" }, () => {
+    const id = reference.graph.nextNodeId();
+    const modeId = reference.graph.nextNodeId(new Set([id]));
+    source.addCollection({ id, name: "New collection", modes: [{ modeId, name: "Mode 1" }],
+      defaultModeId: modeId, variableIds: [] });
+    return id;
+  });
+  both({ kind: "variableCollectionRename", collectionId, name: "  Local  " },
+    () => source.renameCollection(collectionId, "Local"));
+  const mode = (kind, fields = {}) => ({ kind: "variableCollectionMode" + kind, collectionId: "theme", ...fields });
+  both(mode("Add"), () => source.addMode("theme"));
+  const copy = both(mode("Duplicate", { modeId: "dark" }), () => source.duplicateMode("theme", "dark"));
+  both(mode("Rename", { modeId: copy, name: "  Dusk  " }), () => source.renameMode("theme", copy, "Dusk"));
+  both(mode("Default", { modeId: copy }), () => source.setDefaultMode("theme", copy));
+  equal(view.resolveVariable(port.leaf, "size").value, 60);
+  both(mode("Remove", { modeId: copy }), () => source.removeMode("theme", copy));
+  equal(view.resolveVariable(port.leaf, "size").value, 40);
+  both({ kind: "variableCollectionRemove", collectionId: "primitives" }, () => source.removeCollection("primitives"));
+  equal(port.graph.getLiveCollections().some(({ id }) => id === "primitives"), false);
+  equal(port.graph.variables.get("red").deleted, true);
+  equal(port.graph.getNode(port.leaf).boundVariables, { width: "size", "fills/0/color": "accent" });
+  equal(view.resolveVariable(port.leaf, "accent").value, port.red);
+  reject(view, { kind: "variableCollectionRemove", collectionId: "primitives" }, "unknown-collection");
+  for (let i = 0; i < edits; i++) {
+    send(view, undo);
+    source.undo.undo();
+    check();
+  }
+  equal(view.snapshot().dirty, false);
+  for (let i = 0; i < edits; i++) {
+    send(view, redo);
+    source.undo.redo();
+    check();
+  }
+  doc.close();
+});
+
+test("collection edits refuse invalid or restricted targets and leave no empty steps", () => {
+  const { graph } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  const doc = bindDocument("restricted collections", graph);
+  const view = doc.attach("writer"), mover = doc.attach("mover", "move"), reader = doc.attach("reader", "read");
+  const edit = (kind, fields = {}) => ({ kind: "variableCollection" + kind, collectionId: "primitives", ...fields });
+  const before = view.snapshot();
+  for (const access of [reader, mover]) reject(access, edit("Add"), "forbidden");
+  for (const [kind, fields] of [
+    ["Rename", { name: "Local" }], ["Remove", {}], ["ModeAdd", {}], ["ModeRename", { modeId: "light", name: "Day" }],
+    ["ModeDuplicate", { modeId: "light" }], ["ModeDefault", { modeId: "light" }], ["ModeRemove", { modeId: "light" }],
+  ]) {
+    reject(view, edit(kind, { ...fields, collectionId: "theme" }), "read-only");
+    reject(view, edit(kind, { ...fields, collectionId: "missing" }), "unknown-collection");
+  }
+  for (const kind of ["ModeRename", "ModeDuplicate", "ModeDefault", "ModeRemove"])
+    reject(view, edit(kind, { modeId: "missing", name: "Name" }), "unknown-mode");
+  for (const kind of ["Add", "Rename", "ModeAdd", "ModeRename"])
+    for (const name of ["  ", null, 3, "a\0b"])
+      reject(view, edit(kind, { name, modeId: "base" }), "invalid");
+  reject(view, edit("ModeRemove", { modeId: "base" }), "last-mode");
+  send(view, edit("Rename", { name: " primitives " }));
+  send(view, edit("ModeRename", { name: " base ", modeId: "base" }));
+  send(view, edit("ModeDefault", { modeId: "base" }));
+  equal(view.snapshot(), before);
+  const added = send(view, edit("ModeAdd", { name: "  New mode  " })).created;
+  equal(graph.variableCollections.get("primitives").modes.at(-1), { modeId: added, name: "New mode" });
+  const collectionId = send(view, edit("Add", { name: "  New local  " })).created;
+  equal(graph.variableCollections.get(collectionId).name, "New local");
+  doc.close();
+});
+
+test("collection edits and their history require a text measurer", () => {
+  const { graph, page } = variables();
+  graph.createNode("TEXT", page, { text: "Sample", textAutoResize: "HEIGHT" });
+  const doc = bindDocument("collection measurement", graph);
+  const view = doc.attach("writer");
+  const edit = { kind: "variableCollectionModeDefault", collectionId: "theme", modeId: "dark" };
+  const measured = (intent) => withTextMeasurer(
+    node => ({ width: node.width, height: node.height }), () => send(view, intent));
+  reject(view, edit, "unmeasured-text");
+  equal(measured(edit).revision, 1);
+  reject(view, undo, "unmeasured-text");
+  equal(measured(undo).revision, 2);
+  reject(view, redo, "unmeasured-text");
+  equal(measured(redo).revision, 3);
+  doc.close();
+});
+
+test("collection and mode journal replays with fresh IDs", () => {
+  const { graph } = variables();
+  const doc = bindDocument("collection journal", graph);
+  const view = doc.attach("writer");
+  const { created: collectionId, defaultModeId } = send(view, { kind: "variableCollectionAdd" });
+  const modeId = send(view, { kind: "variableCollectionModeAdd", collectionId }).created;
+  send(view, { kind: "variableCollectionModeDefault", collectionId, modeId });
+  send(view, { kind: "variableCollectionModeDefault", collectionId, modeId: defaultModeId });
+  const added = send(view, { kind: "variableCollectionModeAdd", collectionId: "theme" }).created;
+  send(view, setValue("size", added, 75));
+  const copy = variables(ids(4900)).graph;
+  const playback = replay("collection journal copy", doc.log(), undefined, copy);
+  const copiedMode = copy.variableCollections.get("theme").modes.at(-1).modeId;
+  equal(copiedMode === added, false);
+  equal(copy.variables.get("size").valuesByMode[copiedMode], 75);
+  equal(playback.views.get("writer").snapshot().undo, "Update variable value");
+  equal(playback.views.get("writer").snapshot().revision, 6);
+  playback.session.close();
+  doc.close();
+});
+
+const setBinding = (id, field, variableId) => ({ kind: "variableBinding", id, field, variableId });
+const bindRange = (id, start, end, field, variableId) => ({ ...setBinding(id, field, variableId), start, end });
+const shadow = { type: "DROP_SHADOW", visible: true, color: { r: 0, g: 0, b: 0, a: 0.25 },
+  offset: { x: 0, y: 2 }, radius: 4, spread: 0, blendMode: "NORMAL" };
+const paint = { type: "SOLID", visible: true, opacity: 1, color: { r: 0, g: 1, b: 0, a: 1 } };
+const measured = (run) => withTextMeasurer(node => ({ width: node.width, height: node.height }), run);
+function bindable() {
+  const fixture = variables();
+  const { graph, page, leaf } = fixture;
+  graph.updateNode(leaf, { fills: [paint], strokes: [{ ...paint, weight: 1, align: "INSIDE" }],
+    effects: [shadow, { type: "LAYER_BLUR", visible: true, radius: 2 }] });
+  const label = graph.createNode("TEXT", page, { text: "Sample", textAutoResize: "NONE" }).id;
+  return { ...fixture, label };
+}
+
+test("variable bindings match Core through undo and redo", () => {
+  const port = bindable(), reference = bindable();
+  const source = createEditor({ graph: reference.graph });
+  const doc = bindDocument("bindings", port.graph);
+  const view = doc.attach("writer");
+  const state = (graph) => [port.leaf, port.label, port.inner, port.page].map(id => {
+    const node = graph.getNode(id);
+    return structuredClone(Object.fromEntries(["boundVariables", "variableBindingScales", "width", "height",
+      "opacity", "visible", "text", "fontSize", "fills", "strokes", "effects", "cornerRadius",
+      "independentCorners", "topLeftRadius", "primaryAxisSizing", "counterAxisSizing"].map(key => [key, node[key]])));
+  });
+  const check = () => {
+    const actual = state(port.graph), expected = state(reference.graph);
+    if (!isEqual(actual, expected)) equal(actual, expected);
+    equal([view.snapshot().undo, view.snapshot().redo], [source.undo.undoLabel, source.undo.redoLabel]);
+  };
+  let edits = 0;
+  const both = (id, field, variableId) => {
+    measured(() => {
+      send(view, setBinding(id, field, variableId));
+      if (variableId === null) source.unbindVariable(id, field);
+      else source.bindVariable(id, field, variableId);
+    });
+    check();
+    edits++;
+  };
+  const { leaf, label } = port;
+  for (const field of ["width", "height", "opacity", "topLeftRadius", "effects/0/radius", "effects/1/radius"])
+    both(leaf, field, "size");
+  for (const field of ["fills/0/color", "strokes/0/color", "effects/0/color"]) both(leaf, field, "accent");
+  both(leaf, "visible", "flag");
+  both(leaf, "cornerRadius", "space");
+  both(label, "text", "label");
+  both(label, "fontSize", "space");
+  both(label, "visible", "label");
+  both(label, "text", "size");
+  both(leaf, "width", "space");
+  equal(port.graph.getNode(leaf).width, 8);
+  equal(port.graph.getNode(label).text, "40");
+  both(leaf, "width", null);
+  equal(port.graph.getNode(leaf).width, 8);
+  both(leaf, "fills/0/color", null);
+  for (let i = 0; i < edits; i++) {
+    measured(() => { send(view, undo); source.undo.undo(); });
+    check();
+  }
+  equal(view.snapshot().dirty, false);
+  for (let i = 0; i < edits; i++) {
+    measured(() => { send(view, redo); source.undo.redo(); });
+    check();
+  }
+  doc.close();
+});
+
+test("variable bindings refuse unfit targets and keep detaching possible", () => {
+  const { graph, leaf, label, page, variable } = bindable();
+  variable("gone", "FLOAT", "primitives", { base: 1 });
+  const other = graph.addPage("other").id;
+  const elsewhere = graph.createNode("RECTANGLE", other).id;
+  const doc = bindDocument("binding refusals", graph);
+  const view = doc.attach("writer"), mover = doc.attach("mover", "move"), reader = doc.attach("reader", "read");
+  const before = view.snapshot();
+  for (const access of [reader, mover]) reject(access, setBinding(leaf, "width", "size"), "forbidden");
+  for (const id of ["missing", elsewhere]) reject(view, setBinding(id, "width", "size"), "unknown-layer");
+  for (const field of [undefined, "name", "fills", "fills/1/color", "strokes/1/color", "effects/2/radius",
+    "effects/1/color", "effects/1/offsetX", "fontStyle"])
+    reject(view, setBinding(leaf, field, "size"), "unknown-field");
+  reject(view, setBinding(leaf, "name", null), "unknown-field");
+  for (const [id, field, variableId] of [[leaf, "width", "accent"], [leaf, "fills/0/color", "size"],
+    [leaf, "effects/0/radius", "accent"], [leaf, "effects/0/color", "size"], [leaf, "visible", "size"],
+    [label, "text", "flag"], [label, "fontFamily", "size"]])
+    reject(view, setBinding(id, field, variableId), "type");
+  for (const variableId of ["missing", undefined])
+    reject(view, setBinding(leaf, "width", variableId), "unknown-variable");
+  graph.variables.get("gone").deleted = true;
+  reject(view, setBinding(leaf, "width", "gone"), "unknown-variable");
+  send(view, setBinding(leaf, "width", null));
+  send(view, setBinding(page, "width", null));
+  equal(view.snapshot(), before);
+  send(view, setBinding(leaf, "fills/0/color", "accent"));
+  send(view, setBinding(leaf, "width", "size"));
+  const { revision } = view.snapshot();
+  send(view, setBinding(leaf, "width", "size"));
+  equal(view.snapshot().revision, revision);
+  graph.variables.get("size").deleted = true;
+  graph.updateNode(leaf, { fills: [] });
+  graph.updateNode(leaf, { boundVariables: { ...graph.getNode(leaf).boundVariables, "fills/0/color": "accent" } });
+  send(view, setBinding(leaf, "width", null));
+  send(view, setBinding(leaf, "fills/0/color", null));
+  equal(graph.getNode(leaf).boundVariables, {});
+  doc.close();
+});
+
+test("variable bindings refuse to reshape path lettering", () => {
+  const { graph, page } = variables();
+  const id = graph.createNode("TEXT", page, { text: "Arc", textAutoResize: "NONE" }).id;
+  graph.updateNode(id, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 14 }],
+  });
+  const doc = bindDocument("path binding", graph);
+  const view = doc.attach("writer");
+  const lettering = () => {
+    const { text, fontSize, textPathData, derivedTextGlyphs, boundVariables } = graph.getNode(id);
+    return structuredClone({ text, fontSize, textPathData, derivedTextGlyphs, boundVariables });
+  };
+  const before = lettering();
+  measured(() => {
+    for (const [field, variableId] of [["text", "label"], ["fontSize", "size"], ["fontFamily", "label"],
+      ["letterSpacing", "space"], ["lineHeight", "size"]])
+      reject(view, setBinding(id, field, variableId), "invalid");
+    send(view, setBinding(id, "opacity", "size"));
+    send(view, setBinding(id, "opacity", null));
+  });
+  equal({ ...lettering(), boundVariables: before.boundVariables }, before);
+  graph.updateNode(id, { boundVariables: { fontSize: "size" } });
+  measured(() => send(view, setBinding(id, "fontSize", null)));
+  equal(lettering(), before);
+  doc.close();
+});
+
+test("variable values and modes cannot erase pre-bound path lettering", () => {
+  const results = [];
+  for (const kind of ["variableValue", "variableMode"]) {
+    const { graph, outer, inner, variable } = variables();
+    variable("path-size", "FLOAT", "primitives", { base: { aliasId: "size" } });
+    const id = graph.createNode("TEXT", inner, {
+      text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "path-size" },
+    }).id;
+    graph.updateNode(id, {
+      textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+      derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+    });
+    const doc = bindDocument("path variable", graph);
+    const view = doc.attach("writer");
+    send(view, create);
+    send(view, undo);
+    const state = () => {
+      const { revision, undo, redo, dirty } = view.snapshot();
+      const { fontSize, textPathData, derivedTextGlyphs } = graph.getNode(id);
+      return structuredClone({ revision, undo, redo, dirty, fontSize,
+        path: !!textPathData, glyphs: derivedTextGlyphs?.length ?? 0,
+        value: graph.variables.get("size").valuesByMode.light, modes: graph.getNode(outer).variableModes,
+        textPathData, derivedTextGlyphs });
+    };
+    const before = state();
+    const intent = kind === "variableValue" ? setValue("size", "light", 52) : setMode(outer, "dark");
+    const reason = measured(() => view.apply(view.request(intent))).reason ?? null;
+    results.push({ kind, reason, actual: state(), expected: before });
+    doc.close();
+  }
+  equal(results.map(({ kind, reason, actual }) => ({ kind, reason, ...actual })),
+    results.map(({ kind, expected }) => ({ kind, reason: "invalid", ...expected })));
+});
+
+test("unaffected variable values and modes still apply with path lettering present", () => {
+  const { graph, page, outer, leaf } = variables();
+  const ordinary = graph.createNode("TEXT", outer, {
+    text: "Go", textAutoResize: "NONE", boundVariables: { text: "label" },
+  }).id;
+  const path = graph.createNode("TEXT", page, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "size" },
+  }).id;
+  graph.updateNode(path, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const { textPathData, derivedTextGlyphs } = graph.getNode(path);
+  graph.updateNode(leaf, { boundVariables: { width: "size" } });
+  const doc = bindDocument("unaffected path variable", graph);
+  const view = doc.attach("writer");
+  const initial = view.snapshot();
+  measured(() => {
+    send(view, setValue("size", "light", 40));
+    send(view, setMode(outer, null));
+  });
+  equal(view.snapshot(), initial);
+  measured(() => {
+    send(view, setValue("size", "dark", 64));
+    send(view, setValue("label", "base", "Stop"));
+    send(view, setMode(outer, "dark"));
+  });
+  equal([view.snapshot().revision, graph.getNode(ordinary).text, graph.getNode(leaf).width,
+    graph.getNode(path).textPathData, graph.getNode(path).derivedTextGlyphs],
+  [3, "Stop", 64, textPathData, derivedTextGlyphs]);
+  doc.close();
+});
+
+test("variable bindings and their history require a text measurer", () => {
+  const { graph, leaf, label } = bindable();
+  graph.updateNode(label, { textAutoResize: "HEIGHT" });
+  const doc = bindDocument("binding measurement", graph);
+  const view = doc.attach("writer");
+  const edit = setBinding(leaf, "width", "size");
+  reject(view, edit, "unmeasured-text");
+  equal(measured(() => send(view, edit)).revision, 1);
+  reject(view, setBinding(leaf, "width", null), "unmeasured-text");
+  reject(view, undo, "unmeasured-text");
+  equal(measured(() => send(view, undo)).revision, 2);
+  reject(view, redo, "unmeasured-text");
+  equal(measured(() => send(view, redo)).revision, 3);
+  doc.close();
+});
+
+const createStyle = (id, styleType, name) => ({ kind: "styleCreate", id, styleType, name });
+const applyStyle = (id, styleKind, styleId) => ({ kind: "styleApply", id, styleKind, styleId });
+const updateStyle = (styleId, changes) => ({ kind: "styleUpdate", styleId, ...changes });
+const bindStyle = (styleId, field, variableId) => ({ kind: "styleBinding", styleId, field, variableId });
+const styleNames = { FILL: "createPaintStyle", TEXT: "createTextStyle", EFFECT: "createEffectStyle", GRID: "createGridStyle" };
+function styled() {
+  const fixture = bindable();
+  const { graph, page, leaf, label, outer } = fixture;
+  graph.updateNode(leaf, { boundVariables: { "fills/0/color": "accent" } });
+  const other = graph.createNode("RECTANGLE", page, { name: "other", strokes: [{ ...paint, weight: 4, align: "OUTSIDE" }] }).id;
+  const heading = graph.createNode("TEXT", page, { text: "Title", fontSize: 32, textAutoResize: "NONE" }).id;
+  graph.updateNode(outer, { layoutGrids: [{ pattern: "GRID", visible: true, color: { r: 1, g: 0, b: 0, a: 0.1 }, sectionSize: 8 }] });
+  return { ...fixture, other, heading, label };
+}
+// Stands in for Inter being loaded, without font bytes.
+function styleTest(name, run) {
+  test(name, () => {
+    fontManager.isStyleLoaded = family => family === "Inter";
+    try {
+      run();
+    } finally {
+      delete fontManager.isStyleLoaded;
+    }
+  });
+}
+const styleId = (graph, name) => [...graph.getAllNodes()].find(node => node.sharedStyleType && node.name === name).source.id;
+// Everything a style command may touch, with random style IDs replaced by names.
+function styleState(graph, fixture) {
+  const nodes = [...graph.getAllNodes()];
+  const styles = nodes.filter(node => node.sharedStyleType);
+  const state = [...["outer", "leaf", "other", "label", "heading"].map(key => graph.getNode(fixture[key])), ...styles]
+    .map(node => Object.fromEntries(["name", "fills", "strokes", "effects", "layoutGrids", "fontSize", "fontFamily",
+      "styleRuns", "boundVariables", "fillStyleId", "strokeStyleId", "textStyleId", "effectStyleId", "gridStyleId",
+      "sharedStyleType", "internalOnly"].map(key => [key, node[key]])));
+  return styles.reduce((json, style) => json.replaceAll(style.source.id, "style:" + style.name), JSON.stringify(state));
+}
+const layerStyles = [["leaf", "fill", "FILL", "Brand"], ["leaf", "effect", "EFFECT", "Raised"],
+  ["outer", "grid", "GRID", "Eight"], ["heading", "text", "TEXT", "Heading"]];
+const takers = { fill: "other", effect: "other", grid: "inner", text: "label" };
+
+styleTest("shared styles are created, applied, updated and detached as pinned Core does", () => {
+  const port = styled(), reference = styled();
+  const source = createEditor({ graph: reference.graph });
+  const figma = new FigmaAPI(reference.graph);
+  const doc = bindDocument("styles", port.graph);
+  const view = doc.attach("writer");
+  const same = () => equal(styleState(port.graph, port), styleState(reference.graph, reference));
+  const steps = [styleState(port.graph, port)];
+  const step = (label) => {
+    same();
+    equal(view.snapshot().undo, label);
+    steps.push(styleState(port.graph, port));
+  };
+  measured(() => {
+    for (const [layer, styleKind, type, name] of layerStyles) {
+      const { created } = send(view, createStyle(port[layer], type, ` ${name} `));
+      equal(created, styleId(port.graph, name));
+      const style = figma[styleNames[type]]();
+      style.name = name;
+      const from = figma.getNodeById(reference[layer]);
+      if (type === "TEXT") Object.assign(style, { fontName: from.fontName, fontSize: from.fontSize });
+      else if (type === "FILL") style.paints = from.fills;
+      else if (type === "GRID") style.layoutGrids = from.layoutGrids;
+      else style.effects = from.effects;
+      step(`Create ${{ FILL: "paint", TEXT: "text", EFFECT: "effect", GRID: "grid" }[type]} style`);
+      const taker = takers[styleKind];
+      for (const target of styleKind === "fill" ? [[taker, "fill"], [taker, "stroke"]] : [[taker, styleKind]]) {
+        const [key, kind] = target;
+        equal(send(view, applyStyle(port[key], kind, created)).created, undefined);
+        const node = reference.graph.getNode(reference[key]);
+        source.updateNodeWithUndo(node.id, sharedStylePatch(reference.graph, kind, node, style.id,
+          reference.graph.getSharedStyleNode(style.id, type)), `Apply ${kind} style`);
+        step(`Apply ${kind} style`);
+        equal(port.graph.getNode(port[key])[`${kind}StyleId`], created);
+      }
+    }
+    // Updating a style restyles what uses it, and keeps the variable it takes from the layer.
+    port.graph.updateNode(port.leaf, { fills: [{ ...paint, color: port.red }], boundVariables: {} });
+    reference.graph.updateNode(reference.leaf, { fills: [{ ...paint, color: reference.red }], boundVariables: {} });
+    steps.length = 0;
+    steps.push(styleState(port.graph, port));
+    send(view, updateStyle(styleId(port.graph, "Brand"), { id: port.leaf, name: "Ink" }));
+    const brand = figma.getStyleById(styleId(reference.graph, "Brand"));
+    brand.name = "Ink";
+    brand.paints = figma.getNodeById(reference.leaf).fills;
+    step("Update style");
+    for (const key of ["leaf", "other"]) equal(port.graph.getNode(port[key]).fills[0].color, port.red);
+    equal(port.graph.getNode(port.other).strokes[0].color, port.red);
+    equal(port.graph.getNode(port.other).strokes[0].weight, 4);
+    send(view, applyStyle(port.other, "fill", null));
+    source.updateNodeWithUndo(reference.other, sharedStyleDetachPatch("fill"), "Detach fill style");
+    step("Detach fill style");
+    equal(port.graph.getNode(port.other).fills[0].color, port.red);
+
+    const final = styleState(port.graph, port);
+    for (let i = steps.length - 2; i >= 0; i--) {
+      send(view, undo);
+      equal(styleState(port.graph, port), steps[i]);
+    }
+    while (view.snapshot().redo) send(view, redo);
+    equal(styleState(port.graph, port), final);
+  });
+  doc.close();
+});
+
+styleTest("shared style commands refuse what they cannot apply and record no no-op", () => {
+  const fixture = styled();
+  const { graph, page, leaf, other, label, outer } = fixture;
+  const doc = bindDocument("style refusals", graph);
+  const view = doc.attach("writer");
+  measured(() => {
+    const fill = send(view, createStyle(leaf, "FILL", "Brand")).created;
+    const text = send(view, createStyle(label, "TEXT", "Body")).created;
+    const before = styleState(graph, fixture);
+    const { revision } = view.snapshot();
+    const nodes = [...graph.getAllNodes()].length;
+    for (const [intent, reason] of [
+      [createStyle("missing", "FILL", "x"), "unknown-layer"],
+      [createStyle(leaf, "PAINT", "x"), "invalid"],
+      [createStyle(leaf, "FILL", "  "), "invalid"],
+      [createStyle(leaf, "FILL", "a\0"), "invalid"],
+      [createStyle(leaf, "TEXT", "x"), "unknown-field"],
+      [createStyle(leaf, "GRID", "x"), "unknown-field"],
+      [updateStyle("S:none,", { name: "x" }), "unknown-style"],
+      [updateStyle(fill, {}), "invalid"],
+      [updateStyle(fill, { name: "" }), "invalid"],
+      [updateStyle(fill, { id: "missing" }), "unknown-layer"],
+      [updateStyle(text, { id: leaf }), "unknown-field"],
+      [applyStyle("missing", "fill", fill), "unknown-layer"],
+      [applyStyle(leaf, "paint", fill), "invalid"],
+      [applyStyle(leaf, "fill", "S:none,"), "unknown-style"],
+      [applyStyle(leaf, "effect", fill), "type"],
+      [applyStyle(leaf, "text", text), "unknown-field"],
+    ]) reject(view, intent, reason);
+    equal(send(view, applyStyle(other, "fill", null)).revision, revision);
+    equal(send(view, updateStyle(fill, { name: "Brand" })).revision, revision);
+    equal([styleState(graph, fixture), [...graph.getAllNodes()].length], [before, nodes]);
+    send(view, applyStyle(other, "fill", fill));
+    equal(send(view, applyStyle(other, "fill", fill)).revision, revision + 1);
+  });
+  const path = graph.createNode("TEXT", page, { text: "Arc", textAutoResize: "NONE",
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true } }).id;
+  measured(() => {
+    const text = styleId(graph, "Body");
+    reject(view, applyStyle(path, "text", text), "invalid");
+    graph.updateNode(path, { textStyleId: text });
+    reject(view, updateStyle(text, { id: label }), "invalid");
+    send(view, updateStyle(text, { name: "Copy" }));
+    send(view, applyStyle(path, "text", null));
+  });
+  doc.close();
+});
+
+styleTest("text styles require loaded faces", () => {
+  const { graph, label } = styled();
+  graph.updateNode(label, { fontFamily: "Unloaded Witness" });
+  const doc = bindDocument("style faces", graph);
+  const view = doc.attach("writer");
+  reject(view, createStyle(label, "TEXT", "Body"), "unloaded-font");
+  graph.updateNode(label, { fontFamily: "Inter" });
+  const { created } = measured(() => send(view, createStyle(label, "TEXT", "Body")));
+  graph.updateNode([...graph.getAllNodes()].find(node => node.source.id === created).id, { fontFamily: "Unloaded Witness" });
+  reject(view, updateStyle(created, { id: label }), "unloaded-font");
+  measured(() => send(view, updateStyle(created, { name: "Copy" })));
+  doc.close();
+});
+
+styleTest("text styles take a custom underline into a style without characters", () => {
+  const { graph, label } = styled();
+  graph.updateNode(label, { textDecoration: "UNDERLINE", textDecorationStyle: "WAVY", textUnderlineOffset: 3,
+    textDecorationThickness: 2, textDecorationFills: [paint] });
+  const figma = new FigmaAPI(graph);
+  const empty = figma.createTextStyle().id;
+  const doc = bindDocument("style underline", graph);
+  const view = doc.attach("writer");
+  const { created } = measured(() => send(view, createStyle(label, "TEXT", "Underlined")));
+  measured(() => send(view, updateStyle(empty, { id: label })));
+  const underline = id => {
+    const style = figma.getStyleById(id);
+    return [style.textDecorationStyle, style.textDecorationOffset, style.textDecorationThickness, style.textDecorationColor];
+  };
+  const layer = figma.getNodeById(label);
+  const expected = [layer.textDecorationStyle, layer.textDecorationOffset, layer.textDecorationThickness, layer.textDecorationColor];
+  equal(underline(created), expected);
+  equal(underline(empty), expected);
+  doc.close();
+});
+
+const figmaShader = { customEffectAssetRef: { key: "shader", version: "1" } };
+const ownShader = () => createShaderPaint({ components: [{ type: "WaveDistortion" }] });
+styleTest("paint styles refuse shader paints", () => {
+  const { graph, leaf, other } = styled();
+  const own = ownShader();
+  graph.updateNode(leaf, { fills: [own.paint], pluginData: withShaderPaints(graph.getNode(leaf), [own.paint], [own.shader]) });
+  const doc = bindDocument("style shader paints", graph);
+  const view = doc.attach("writer");
+  const { created } = measured(() => send(view, createStyle(other, "FILL", "Plain")));
+  const count = [...graph.getAllNodes()].length, { revision } = view.snapshot();
+  for (const fills of [null, [{ type: "CUSTOM", visible: true, opacity: 1, color: paint.color, ...figmaShader }]]) {
+    if (fills) graph.updateNode(leaf, { fills });
+    reject(view, createStyle(leaf, "FILL", "Shader"), "invalid");
+    reject(view, updateStyle(created, { id: leaf }), "invalid");
+  }
+  equal([[...graph.getAllNodes()].length, view.snapshot().revision], [count, revision]);
+  doc.close();
+});
+
+styleTest("styles never carry a shader without its preset", () => {
+  const { graph, leaf, other } = styled();
+  const own = ownShader();
+  const effects = [{ type: "SHADER", visible: true, color: paint.color, offset: { x: 0, y: 0 }, radius: 0, spread: 0,
+    shader: { image: own.shader.image } }];
+  graph.updateNode(leaf, { effects, pluginData: withShaderPaints(graph.getNode(leaf), graph.getNode(leaf).fills, [own.shader], effects) });
+  const doc = bindDocument("style shader effects", graph);
+  const view = doc.attach("writer");
+  const { created } = measured(() => send(view, createStyle(other, "EFFECT", "Plain")));
+  reject(view, createStyle(leaf, "EFFECT", "Own"), "invalid");
+  reject(view, updateStyle(created, { id: leaf }), "invalid");
+  graph.updateNode(leaf, { effects: [{ ...effects[0], shader: undefined, ...figmaShader }] });
+  reject(view, createStyle(leaf, "EFFECT", "Figma"), "invalid");
+  reject(view, updateStyle(created, { id: leaf }), "invalid");
+  // A file or a plugin can already hold such a style.
+  const node = [...graph.getAllNodes()].find(node => node.source.id === created);
+  graph.updateNode(node.id, { effects, pluginData: withShaderPaints(node, node.fills, [own.shader], effects) });
+  reject(view, applyStyle(other, "effect", created), "invalid");
+  const fill = measured(() => send(view, createStyle(other, "FILL", "Fill"))).created;
+  const fillNode = [...graph.getAllNodes()].find(node => node.source.id === fill);
+  graph.updateNode(fillNode.id, { fills: [own.paint], pluginData: withShaderPaints(fillNode, [own.paint], [own.shader]) });
+  reject(view, applyStyle(other, "fill", fill), "invalid");
+  reject(view, applyStyle(other, "stroke", fill), "invalid");
+  doc.close();
+});
+
+styleTest("shared style edits and their history require a text measurer", () => {
+  const { graph, leaf, label } = styled();
+  graph.updateNode(label, { textAutoResize: "HEIGHT" });
+  const doc = bindDocument("style measurement", graph);
+  const view = doc.attach("writer");
+  const edit = createStyle(leaf, "FILL", "Brand");
+  reject(view, edit, "unmeasured-text");
+  const { created } = measured(() => send(view, edit));
+  reject(view, applyStyle(label, "fill", created), "unmeasured-text");
+  reject(view, updateStyle(created, { id: leaf }), "unmeasured-text");
+  reject(view, undo, "unmeasured-text");
+  equal(measured(() => send(view, undo)).revision, 2);
+  reject(view, redo, "unmeasured-text");
+  equal(measured(() => send(view, redo)).revision, 3);
+  doc.close();
+});
+
+styleTest("shared style journal replays with fresh style and layer IDs", () => {
+  const { graph } = styled();
+  const doc = bindDocument("style journal", graph);
+  const view = doc.attach("writer");
+  const { created: layer } = send(view, create);
+  const { created } = measured(() => send(view, createStyle(layer, "FILL", "Brand")));
+  measured(() => {
+    send(view, applyStyle(layer, "stroke", created));
+    send(view, updateStyle(created, { name: "Ink" }));
+  });
+  const copy = styled().graph;
+  const playback = measured(() => replay("style journal copy", doc.log(), undefined, copy));
+  const copied = styleId(copy, "Ink");
+  equal(copied === created, false);
+  const [page] = copy.getPages();
+  equal(copy.getChildren(page.id).find(node => node.name === create.name).strokeStyleId, copied);
+  playback.session.close();
+  doc.close();
+});
+
+styleTest("selected characters bind independently, including paragraphs, faces and fills", () => {
+  const { graph, label, variable, red } = bindable();
+  variable("face", "STRING", "primitives", { base: "Bold" });
+  graph.updateNode(label, { text: "ABC\nDEF", fills: [paint] });
+  const doc = bindDocument("range bindings", graph);
+  const view = doc.attach("writer");
+  const text = new FigmaAPI(graph).getNodeById(label);
+  const edit = (start, end, field, variableId) => measured(() =>
+    send(view, bindRange(label, start, end, field, variableId)));
+  const binding = (start, end, field) => text.getRangeBoundVariable(start, end, field)?.id ?? null;
+  edit(0, 2, "fontSize", "size");
+  edit(1, 3, "fontSize", "space");
+  equal([binding(0, 1, "fontSize"), binding(1, 3, "fontSize"), binding(4, 7, "fontSize")], ["size", "space", null]);
+  equal(text.getRangeBoundVariable(0, 3, "fontSize"), new FigmaAPI(graph).mixed);
+  edit(0, 2, "fontStyle", "face");
+  edit(1, 3, "fontWeight", "size");
+  equal([binding(0, 1, "fontStyle"), binding(1, 2, "fontStyle"), binding(1, 3, "fontWeight")], ["face", null, "size"]);
+  edit(1, 2, "fontStyle", "face");
+  equal([binding(1, 2, "fontWeight"), binding(2, 3, "fontWeight")], [null, "size"]);
+  edit(4, 5, "paragraphSpacing", "space");
+  edit(0, 1, "paragraphIndent", "size");
+  equal([text.getRangeParagraphSpacing(4, 5), text.getRangeParagraphIndent(0, 1)], [8, 40]);
+  edit(1, 3, "fills/0/color", "accent");
+  const colors = () => [0, 1, 4].map(i => text.getRangeFills(i, i + 1)[0].color);
+  const solid = ({ r, g, b }) => ({ r, g, b });
+  equal(colors(), [solid(paint.color), solid(red), solid(paint.color)]);
+  equal(graph.getNode(label).boundVariables, {});
+  measured(() => send(view, undo));
+  equal(colors(), Array(3).fill(solid(paint.color)));
+  measured(() => send(view, redo));
+  equal(colors(), [solid(paint.color), solid(red), solid(paint.color)]);
+  edit(1, 3, "fills/0/color", null);
+  equal(text.getRangeFills(1, 2)[0].boundVariables?.color ?? null, null);
+  equal(binding(1, 2, "fontSize"), "space");
+  doc.close();
+});
+
+test("range fill unbinding keeps the fill style of unbound characters", () => {
+  const { graph, label, blue } = bindable();
+  const figma = new FigmaAPI(graph);
+  const style = figma.createPaintStyle();
+  style.paints = [paint];
+  const text = figma.getNodeById(label);
+  text.setRangeFillStyleId(0, 1, style.id);
+  const doc = bindDocument("mixed fill unbinding", graph);
+  const view = doc.attach("writer");
+  send(view, bindRange(label, 1, 2, "fills/0/color", "accent"));
+  equal(text.getRangeFillStyleId(0, 1), style.id);
+  equal(text.getRangeFills(1, 2)[0].boundVariables.color.id, "accent");
+  send(view, bindRange(label, 0, 2, "fills/0/color", null));
+  equal(text.getRangeFills(1, 2)[0].boundVariables?.color ?? null, null);
+  equal(text.getRangeFillStyleId(0, 1), style.id);
+  style.paints = [{ ...paint, color: blue }];
+  equal(text.getRangeFills(0, 1)[0].color, { r: 0, g: 0, b: 1 });
+  doc.close();
+});
+
+test("range binding refuses bad targets and removes stale bindings without recording no-ops", () => {
+  const { graph, page, leaf, label } = bindable();
+  const path = { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true };
+  const glyphs = [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 14 }];
+  const arc = graph.createNode("TEXT", page, { text: "Arc", textAutoResize: "NONE" });
+  graph.updateNode(arc.id, { textPathData: path, derivedTextGlyphs: glyphs,
+    styleRuns: [{ start: 0, length: 2, style: { boundVariables: { fontSize: "size" } } }] });
+  graph.updateNode(label, { textAutoResize: "HEIGHT", fills: [paint], styleRuns: [
+    { start: 1, length: 2, style: { fills: [], boundVariables: { "fills/0/color": "accent" } } },
+  ] });
+  const doc = bindDocument("range refusals", graph);
+  const view = doc.attach("writer");
+  for (const [intent, reason] of [
+    [bindRange("missing", 0, 1, "fontSize", "size"), "unknown-layer"],
+    [bindRange(leaf, 0, 1, "fontSize", "size"), "invalid"],
+    ...[[-1, 2], [2, 2], [3, 2], [1, 7], [0.5, 2], [0, undefined]].map(([start, end]) =>
+      [bindRange(label, start, end, "fontSize", "size"), "invalid"]),
+    [bindRange(label, 0, 1, "opacity", "size"), "unknown-field"],
+    [bindRange(label, 0, 1, "strokes/0/color", "accent"), "unknown-field"],
+    [bindRange(label, 0, 1, "fontSize", "missing"), "unknown-variable"],
+    [bindRange(label, 0, 1, "fontSize", "accent"), "type"],
+    [bindRange(label, 0, 1, "paragraphSpacing", "size"), "unloaded-font"],
+    [bindRange(arc.id, 0, 1, "fontStyle", "label"), "invalid"],
+    [bindRange(arc.id, 0, 1, "fills/0/color", "accent"), "invalid"],
+  ]) measured(() => reject(view, intent, reason));
+  const size = bindRange(label, 0, 1, "fontSize", "size");
+  reject(view, size, "unmeasured-text");
+  equal(send(view, bindRange(label, 0, 1, "fontSize", null)).revision, 0);
+  measured(() => {
+    send(view, size);
+    send(view, bindRange(label, 0, 3, "fills/0/color", "accent"));
+    equal(graph.getNode(label).styleRuns.some(run => run.start === 1 && run.style.fills?.length === 0), true);
+    graph.variables.get("size").deleted = true;
+    reject(view, size, "unknown-variable");
+    send(view, bindRange(label, 0, 1, "fontSize", null));
+    send(view, bindRange(label, 1, 3, "fills/0/color", null));
+    equal(graph.getNode(label).styleRuns.some(run => run.start === 1 && run.style.boundVariables?.["fills/0/color"]), false);
+    send(view, bindRange(arc.id, 0, 2, "fontSize", null));
+    const arcAfter = graph.getNode(arc.id);
+    equal([arcAfter.styleRuns, arcAfter.textPathData, arcAfter.derivedTextGlyphs], [[], path, glyphs]);
+    send(view, undo);
+    equal([arcAfter.styleRuns[0].style.boundVariables.fontSize, arcAfter.textPathData, arcAfter.derivedTextGlyphs],
+      ["size", path, glyphs]);
+    send(view, redo);
+    equal([arcAfter.styleRuns, arcAfter.textPathData, arcAfter.derivedTextGlyphs], [[], path, glyphs]);
+  });
+  doc.close();
+});
+
+styleTest("text style bindings follow consumer modes and undo as one edit", () => {
+  const { graph, label, heading, leaf, variable } = styled();
+  variable("face", "STRING", "primitives", { base: "Bold" });
+  variable("family", "STRING", "primitives", { base: "Inter" });
+  const otherPage = graph.addPage("Never visited");
+  const far = graph.createNode("TEXT", otherPage.id, { text: "Far", textAutoResize: "NONE" });
+  const figma = new FigmaAPI(graph);
+  const doc = bindDocument("text style bindings", graph);
+  const view = doc.attach("writer");
+  const { created: style } = measured(() => send(view, createStyle(label, "TEXT", "Body")));
+  const { created: paintStyle } = measured(() => send(view, createStyle(leaf, "FILL", "Paint")));
+  send(view, applyStyle(label, "text", style));
+  figma.getNodeById(heading).setRangeTextStyleId(1, 3, style);
+  figma.getNodeById(far.id).textStyleId = style;
+  send(view, setMode(label, "dark"));
+  const handle = figma.getStyleById(style);
+  const sizes = () => [graph.getNode(label).fontSize, figma.getNodeById(heading).getRangeFontSize(1, 3),
+    graph.getNode(far.id).fontSize, handle.fontSize];
+  const before = sizes();
+  const edit = (field, id) => measured(() => send(view, bindStyle(style, field, id)));
+  for (const [intent, reason] of [
+    [bindStyle("missing", "fontSize", "size"), "unknown-style"],
+    [bindStyle(paintStyle, "fontSize", "size"), "type"],
+    [bindStyle(style, "opacity", "size"), "unknown-field"],
+    [bindStyle(style, "fontSize", "missing"), "unknown-variable"],
+    [bindStyle(style, "fontSize", "label"), "type"],
+  ]) measured(() => reject(view, intent, reason));
+  graph.updateNode(label, { textAutoResize: "HEIGHT" });
+  reject(view, bindStyle(style, "fontSize", "size"), "unmeasured-text");
+  edit("fontSize", "size");
+  equal(sizes(), [60, 40, 40, 40]);
+  const { revision } = view.snapshot();
+  equal(edit("fontSize", "size").revision, revision);
+  reject(view, undo, "unmeasured-text");
+  measured(() => send(view, undo));
+  equal([sizes(), handle.boundVariables], [before, {}]);
+  measured(() => send(view, redo));
+  equal(sizes(), [60, 40, 40, 40]);
+  for (const [field, id] of [["fontFamily", "family"], ["lineHeight", "size"], ["letterSpacing", "space"],
+    ["paragraphSpacing", "space"], ["paragraphIndent", "space"]]) {
+    edit(field, id);
+    equal(handle.boundVariables[field].id, id);
+  }
+  edit("fontStyle", "face");
+  edit("fontWeight", "size");
+  equal([handle.boundVariables.fontStyle, handle.boundVariables.fontWeight.id], [undefined, "size"]);
+  edit("fontStyle", "face");
+  equal([handle.boundVariables.fontWeight, handle.boundVariables.fontStyle.id], [undefined, "face"]);
+  graph.variables.get("size").deleted = true;
+  const { revision: detached } = edit("fontSize", null);
+  equal(handle.boundVariables.fontSize, undefined);
+  equal(send(view, bindStyle(style, "fontSize", null)).revision, detached);
+  graph.updateNode(far.id, { textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true } });
+  measured(() => {
+    reject(view, bindStyle(style, "letterSpacing", "space"), "invalid");
+    reject(view, bindStyle(style, "fontStyle", null), "invalid");
+  });
+  doc.close();
+});
+
+styleTest("style binding journal replays a style created in the session", () => {
+  const { graph, label } = styled();
+  const doc = bindDocument("style binding journal", graph);
+  const view = doc.attach("writer");
+  const { created } = measured(() => send(view, createStyle(label, "TEXT", "Body")));
+  measured(() => send(view, bindStyle(created, "fontSize", "size")));
+  const copy = styled().graph;
+  const playback = measured(() => replay("style binding journal copy", doc.log(), undefined, copy));
+  const copied = styleId(copy, "Body");
+  equal(copied === created, false);
+  equal(new FigmaAPI(copy).getStyleById(copied).boundVariables.fontSize.id, "size");
+  playback.session.close();
+  doc.close();
+});
+
+test("binding journal replays onto layers created in the session", () => {
+  const { graph } = variables();
+  const doc = bindDocument("binding journal", graph);
+  const view = doc.attach("writer");
+  const { created } = send(view, create);
+  send(view, setBinding(created, "width", "size"));
+  equal(view.snapshot().rows.find(row => row.id === created).width, 40);
+  const copy = variables(ids(4900)).graph;
+  const playback = replay("binding journal copy", doc.log(), undefined, copy);
+  const [page] = copy.getPages();
+  const layer = copy.getChildren(page.id).find(node => node.name === create.name);
+  equal(layer.id === created, false);
+  equal([layer.boundVariables, layer.width], [{ width: "size" }, 40]);
+  playback.session.close();
+  doc.close();
 });
 
 test("FIG guide identities stay distinct after transfer", () => {
@@ -2880,6 +3900,177 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 78) throw Error(`incomplete session suite: ${passed.length} of 78`);
+{
+  const { graph, page } = variables();
+  const component = graph.createNode("COMPONENT", page);
+  const source = graph.createNode("TEXT", component.id, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "size" },
+  });
+  const instance = graph.createInstance(component.id, page);
+  const copy = graph.getNode(instance.childIds[0]);
+  graph.updateNode(copy.id, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const doc = bindDocument("instance path variable", graph);
+  const view = doc.attach("writer");
+  const state = () => structuredClone({
+    snapshot: view.snapshot(), modes: source.variableModes, size: source.fontSize,
+    copySize: copy.fontSize, path: copy.textPathData, glyphs: copy.derivedTextGlyphs,
+  });
+  const before = state();
+  const { reason } = measured(() => view.apply(view.request(setMode(source.id, "dark"))));
+  await Promise.resolve();
+  test("a variable mode cannot erase path lettering during component sync", () =>
+    equal([reason, state()], ["invalid", before]));
+  doc.close();
+}
+
+const tokenFiles = (...documents) => documents.map((content, index) => ({
+  path: `Theme/${["Light", "Dark"][index]}.tokens.json`, text: JSON.stringify(content),
+}));
+const tokenColor = (r, g, b) => ({ $type: "color", $value: { colorSpace: "srgb", components: [r, g, b] } });
+const aliasToken = { $type: "color", $value: "{brand.primary}" };
+const tokenImport = { kind: "designTokensImport", files: tokenFiles(
+  { brand: { primary: tokenColor(1, 0, 0) }, semantic: { accent: aliasToken } },
+  { brand: { primary: tokenColor(0, 0, 1) }, semantic: { accent: aliasToken } },
+) };
+
+test("design tokens preserve two modes and aliases through one import step, export and replay", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("tokens", graph);
+  const view = doc.attach("writer"), reader = doc.attach("reader", "read");
+  const result = send(view, tokenImport);
+  const { collectionIds: [collection], variableIds: [primary, accent], counts, skipped, issues } = result;
+  const [light, dark] = graph.variableCollections.get(collection).modes;
+  equal([light.name, dark.name, counts, skipped, issues], ["Light", "Dark", { added: 2, updated: 0, skipped: 0 }, [], []]);
+  equal(graph.variables.get(accent).valuesByMode, { [light.modeId]: { aliasId: primary }, [dark.modeId]: { aliasId: primary } });
+  equal([reader.snapshot().revision, reader.snapshot().undo], [1, null]);
+  equal(view.snapshot().undo, "Import design tokens");
+  const output = reader.exportDesignTokens();
+  equal(output.files.length, 3);
+  equal(output.issues, []);
+  equal([...output.variables.values()], [primary, accent, primary, accent]);
+  const exported = { kind: "designTokensImport", files: output.files.map(({ path, content }) => ({ path, text: JSON.stringify(content) })) };
+  const other = bindDocument("round trip", new SceneGraph(ids(94)));
+  const copy = other.attach("writer");
+  send(copy, exported);
+  equal(copy.exportDesignTokens().files, output.files);
+  other.close();
+  send(view, undo);
+  equal([view.snapshot().undo, view.snapshot().redo, reader.exportDesignTokens().files],
+    [null, "Import design tokens", []]);
+  send(view, redo);
+  equal(reader.exportDesignTokens().files, output.files);
+  const before = view.snapshot();
+  send(view, tokenImport);
+  equal(view.snapshot().revision, before.revision);
+  send(view, { kind: "variableValue", id: primary, modeId: dark.modeId, value: { r: 0, g: 1, b: 0, a: 1 } });
+  const replayed = replay("tokens", doc.log(), ids(95));
+  equal(replayed.views.get("writer").exportDesignTokens().files, reader.exportDesignTokens().files);
+  replayed.session.close();
+  reader.detach();
+  equal(reader.exportDesignTokens().reason, "detached");
+  doc.close();
+});
+
+test("token import reports missing targets and rejects restricted or malformed requests", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("token refusals", graph);
+  const view = doc.attach("writer");
+  const broken = { kind: "designTokensImport", files: tokenFiles({ ghost: { ...aliasToken, $value: "{missing}" } }) };
+  const { skipped } = send(view, broken);
+  equal(skipped, [{ name: "ghost", collection: "Theme", reason: "missing-alias" }]);
+  const before = view.snapshot();
+  const bad = send(view, { kind: "designTokensImport", files: [{ path: "invalid.json", text: "{" }] });
+  equal([bad.counts, bad.issues, view.snapshot().revision], [
+    { added: 0, updated: 0, skipped: 0 }, [{ kind: "invalid-file", file: "invalid.json" }], before.revision,
+  ]);
+  for (const files of [undefined, {}, [], [null], [undefined], new Array(1), [{ path: 4, text: "" }], [{ path: "x", text: false }]])
+    reject(view, { kind: "designTokensImport", files }, "invalid");
+  for (const access of ["read", "move"]) reject(doc.attach(access, access), tokenImport, "forbidden");
+  const page = graph.getPages()[0];
+  graph.createNode("TEXT", page.id, { text: "No measurer", textAutoResize: "HEIGHT" });
+  reject(view, tokenImport, "unmeasured-text");
+  reject(view, undo, "unmeasured-text");
+  doc.close();
+});
+
+test("token import cannot erase baked path lettering", () => {
+  const graph = new SceneGraph(ids());
+  const collection = graph.createCollection("Theme");
+  graph.renameMode(collection.id, collection.defaultModeId, "Light");
+  const size = graph.createVariable("size", "FLOAT", collection.id, 40);
+  const path = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: size.id },
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const doc = bindDocument("token path", graph), view = doc.attach("writer");
+  const before = structuredClone([path.textPathData, path.derivedTextGlyphs, view.snapshot()]);
+  reject(view, { kind: "designTokensImport", files: tokenFiles({ size: { $type: "number", $value: 80 } }) }, "invalid");
+  equal([path.textPathData, path.derivedTextGlyphs, view.snapshot()], before);
+  equal(graph.variables.get(size.id).valuesByMode[collection.defaultModeId], 40);
+  doc.close();
+});
+
+{
+  const doc = bindDocument("token stylesheet", new SceneGraph(ids()));
+  const view = doc.attach("writer"), reader = doc.attach("reader", "read");
+  equal(await reader.exportTokenStylesheet(), { css: "", issues: [] });
+  send(view, tokenImport);
+  const { css, issues } = await reader.exportTokenStylesheet();
+  equal(issues, []);
+  equal(css.startsWith(":root {"), true);
+  equal(css.split("--color-semantic-accent: var(--color-brand-primary);").length, 3);
+  equal(css.includes('[data-theme="dark"]'), true);
+  equal((await reader.exportTokenStylesheet({ format: "tailwind" })).css.startsWith("@theme {"), true);
+  reader.detach();
+  equal((await reader.exportTokenStylesheet()).reason, "detached");
+  doc.close();
+  passed.push("read-only token stylesheet exports CSS and Tailwind without changing history");
+}
+
+if (typeof WorkerGlobalScope === "undefined") {
+  const session = openDocument("pdf", ids());
+  const view = session.attach("canvas");
+  const page = view.snapshot().exportSettings.target;
+  const { created } = send(view, create);
+  send(view, select());
+  send(view, { kind: "exportSetting", target: page, op: "add" });
+  send(view, { kind: "exportSetting", target: page, op: "format", index: 0, format: "pdf" });
+  const before = view.snapshot();
+  equal(before.exportSettings.exportable, true);
+  const file = await view.exportCurrent(page);
+  const raw = new TextDecoder().decode(file.data);
+  equal(file.mimeType, "application/pdf");
+  equal(raw.slice(0, 5), "%PDF-");
+  equal(raw.match(/\/Count\s+(\d+)/)?.[1], "1");
+  equal(raw.match(/\/MediaBox\s*\[([^\]]+)\]/)?.[1].trim().split(/\s+/).map(Number), [0, 0, 80, 60]);
+  equal(view.snapshot(), before);
+  send(view, select(created));
+  for (const [target, message] of [[page, "stale"], [undefined, "No supported export setting"]]) {
+    await view.exportCurrent(target).then(
+      () => { throw Error("export should have refused"); },
+      error => equal(error.message, message),
+    );
+  }
+  session.close();
+  passed.push("session exports fixed-size PDF without editing and refuses stale or empty targets");
+}
+
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 114 : 113;
+if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
+componentCases(test, equal, ids, send);
+const expected = typeof WorkerGlobalScope === "undefined" ? 120 : 116;
+if (typeof WorkerGlobalScope === "undefined") {
+  await componentArchiveCase(equal, ids, send);
+  passed.push("component swaps and overrides survive FIG save and reopen");
+  await nestedComponentArchiveCase(equal, ids, send);
+  passed.push("nested swaps and resets match Core with text, variable and slot overrides");
+  await libraryComponentArchiveCase(equal, ids, send);
+  passed.push("local library updates and protected provenance survive FIG reopen");
+}
+if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

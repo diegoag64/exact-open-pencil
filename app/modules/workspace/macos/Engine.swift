@@ -1,6 +1,7 @@
 import AppKit
 import CoreText
 import WebKit
+import UniformTypeIdentifiers
 
 func polygonalPath(in box: CGRect, pointCount: Int, innerRadius: CGFloat? = nil) -> CGPath {
   let path = CGMutablePath()
@@ -750,6 +751,7 @@ struct Snapshot: Decodable {
     (panePages?[index].rows ?? rows).filter { $0.hidden != true }
   }
   let metrics: [String: Int]?
+  let doc, incarnation: String
   let revision, nodes: Int
   let dirty, framed, tour: Bool
   let page, pageName: String
@@ -767,11 +769,6 @@ struct Snapshot: Decodable {
     guard let id = selection.first else { return nil }
     return rows.layer(id)
   }
-}
-
-struct Copy: Decodable {
-  let revision: Int
-  let data: Data
 }
 
 struct UnsupportedPage: Error {}
@@ -983,18 +980,158 @@ private final class Assets: NSObject, WKURLSchemeHandler {
   }
 }
 
+struct CanvasTransferReply: Decodable {
+  struct Document: Decodable { let index: Int }
+  let state: Snapshot?
+  let deferredDocuments: [Document]?
+}
+
+@MainActor final class CanvasPasteboard: NSObject, WKScriptMessageHandlerWithReply {
+  nonisolated private static let maxBytes = 50 * 1024 * 1024
+  private static let readable: [NSPasteboard.PasteboardType] = [
+    .html, .string, .png,
+    .init("public.svg-image"), .init("public.jpeg"), .init("public.webp"),
+    .init("org.webmproject.webp"), .init("com.compuserve.gif"), .init("public.gif"),
+    .init("public.avif"), .init("application/x-openpencil-style"),
+  ]
+  var writer: (id: String, board: NSPasteboard)?
+
+  static func files(on board: NSPasteboard) -> [URL] {
+    board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+  }
+
+  static func isDesign(_ url: URL) -> Bool {
+    ["fig", "pen"].contains(url.pathExtension.lowercased())
+  }
+
+  static func isMedia(_ url: URL) -> Bool {
+    UTType(filenameExtension: url.pathExtension.lowercased())?.conforms(to: .image) == true
+  }
+
+  static func entries(on board: NSPasteboard) throws -> [String: String] {
+    let change = board.changeCount
+    var entries: [String: String] = [:]
+    var remaining = maxBytes
+    for type in readable where board.types?.contains(type) == true {
+      guard let data = board.data(forType: type) else { continue }
+      guard data.count <= remaining else { throw Failure("Clipboard payload is too large") }
+      remaining -= data.count
+      entries[type.rawValue] = data.base64EncodedString()
+    }
+    guard board.changeCount == change else { throw Failure("Clipboard changed") }
+    return entries
+  }
+
+  struct File: Encodable {
+    let index: Int
+    let name: String
+    let mimeType: String
+    let data: String?
+  }
+
+  nonisolated static func read(_ urls: [URL], deferringDesign: Bool) throws -> [File] {
+    var remaining = maxBytes
+    return try urls.enumerated().map { index, url in
+      let ext = url.pathExtension.lowercased()
+      let type = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+      let name = url.lastPathComponent
+      if deferringDesign && ["fig", "pen"].contains(ext) {
+        return File(index: index, name: name, mimeType: type, data: nil)
+      }
+      let fd = url.withUnsafeFileSystemRepresentation { path in
+        path.map { Darwin.open($0, O_RDONLY | O_NONBLOCK) } ?? -1
+      }
+      guard fd >= 0 else { throw Failure("Unable to read transfer file") }
+      let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+      defer { try? file.close() }
+      var info = stat()
+      guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size >= 0 else {
+        throw Failure("Not a regular transfer file")
+      }
+      guard info.st_size <= remaining else { throw Failure("File payload is too large") }
+      var data = Data()
+      while data.count < info.st_size {
+        guard let chunk = try file.read(upToCount: min(65536, Int(info.st_size) - data.count)),
+              !chunk.isEmpty else { throw Failure("Transfer file changed") }
+        data.append(chunk)
+      }
+      guard (try file.read(upToCount: 1))?.isEmpty != false else { throw Failure("Transfer file changed") }
+      remaining -= data.count
+      return File(index: index, name: name, mimeType: type, data: data.base64EncodedString())
+    }
+  }
+
+  func userContentController(_ userContentController: WKUserContentController,
+      didReceive message: WKScriptMessage, replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
+    guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.absoluteString == "pencil://local/index.html",
+          let writer, let body = message.body as? [String: Any], body["id"] as? String == writer.id,
+          let data = body["data"] as? [String: String], !data.isEmpty else {
+      replyHandler(false, nil)
+      return
+    }
+    let item = NSPasteboardItem()
+    var remaining = Self.maxBytes
+    for (rawType, encoded) in data {
+      let type = NSPasteboard.PasteboardType(rawType)
+      guard type == .html || type == .string, let bytes = Data(base64Encoded: encoded),
+            bytes.count <= remaining, item.setData(bytes, forType: type) else {
+        replyHandler(false, nil)
+        return
+      }
+      remaining -= bytes.count
+    }
+    self.writer = nil
+    writer.board.clearContents()
+    replyHandler(writer.board.writeObjects([item]), nil)
+  }
+}
+
+@MainActor private final class AutomationMessages: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessageHandler {
+  weak var engine: Engine?
+
+  private func trusted(_ message: WKScriptMessage) -> Bool {
+    message.frameInfo.isMainFrame && message.frameInfo.request.url?.absoluteString == "pencil://local/index.html"
+  }
+
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                             replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
+    guard trusted(message), let body = message.body as? [String: Any], let engine else {
+      replyHandler(["approved": false], nil)
+      return
+    }
+    engine.automationConsent(body) { replyHandler($0, nil) }
+  }
+
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    if trusted(message) { engine?.onAutomationChanged?() }
+  }
+}
+
 @MainActor final class Engine: NSObject, WKNavigationDelegate {
   private let web: WKWebView
   private let assets = Assets()
+  let scopedFiles = ScopedFileBridge()
+  private let transferClipboard = CanvasPasteboard()
   private var ready: CheckedContinuation<Void, Error>?
+  var onAutomationConsent: (@MainActor ([String: Any], @escaping ([String: Any]) -> Void) -> Void)?
+  var onAutomationChanged: (@MainActor () -> Void)?
+  private var automationReply: (([String: Any]) -> Void)?
+  private var automationClosed = false
 
   override init() {
+    let transferClipboard = self.transferClipboard
     let config = WKWebViewConfiguration()
+    let automation = AutomationMessages()
+    config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "automationConsent")
+    config.userContentController.add(automation, name: "automationChanged")
     config.userContentController.addScriptMessageHandler(FontStore(), contentWorld: .page, name: "fontStore")
+    config.userContentController.addScriptMessageHandler(scopedFiles, contentWorld: .page, name: "scopedFiles")
+    config.userContentController.addScriptMessageHandler(transferClipboard, contentWorld: .page, name: "transferClipboard")
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(assets, forURLScheme: "pencil")
     web = WKWebView(frame: .zero, configuration: config)
     super.init()
+    automation.engine = self
     web.navigationDelegate = self
   }
 
@@ -1022,11 +1159,62 @@ private final class Assets: NSObject, WKURLSchemeHandler {
     self.webView(webView, didFail: navigation, withError: error)
   }
   func close() {
+    closeAutomation()
+    scopedFiles.close()
+    transferClipboard.writer = nil
     ready?.resume(throwing: CancellationError())
     ready = nil
     web.navigationDelegate = nil
     web.stopLoading()
     assets.stopDownloads()
+  }
+
+  fileprivate func automationConsent(_ body: [String: Any], reply: @escaping ([String: Any]) -> Void) {
+    guard !automationClosed, automationReply == nil, let onAutomationConsent else {
+      reply(["approved": false])
+      return
+    }
+    automationReply = reply
+    onAutomationConsent(body) { [weak self] decision in self?.replyToAutomation(decision) }
+  }
+
+  private func replyToAutomation(_ decision: [String: Any]) {
+    let reply = automationReply
+    automationReply = nil
+    reply?(decision)
+  }
+
+  func automationRequest(_ message: [String: Any]) async throws -> [String: Any] {
+    guard !automationClosed else { return ["ok": false, "error": ["code": "transport_error"]] }
+    let result = try await web.callAsyncJavaScript("""
+      await window.loaded;
+      return JSON.stringify(await window.automationExchange(message));
+      """, arguments: ["message": message], in: nil, contentWorld: .page)
+    guard let json = result as? String,
+          let reply = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
+      throw Failure("Invalid automation reply")
+    }
+    return reply
+  }
+
+  func closeAutomation() {
+    guard !automationClosed else { return }
+    automationClosed = true
+    onAutomationConsent = nil
+    onAutomationChanged = nil
+    replyToAutomation(["approved": false])
+    web.evaluateJavaScript("window.automationExchange?.({ op: 'automationClose' })", completionHandler: nil)
+  }
+
+  func cancelTransfer(_ id: String) {
+    transferClipboard.writer = nil
+    web.evaluateJavaScript("window.cancelTransfer?.(" + String(reflecting: id) + ")", completionHandler: nil)
+  }
+
+  func transfer(_ message: [String: Any], id: String, writingTo board: NSPasteboard?) async throws -> CanvasTransferReply {
+    if let board { transferClipboard.writer = (id, board) }
+    defer { transferClipboard.writer = nil }
+    return try await request(message)
   }
   // Ends the downloads of a request under way. It then draws what it has.
   func stopOnlineFonts() {

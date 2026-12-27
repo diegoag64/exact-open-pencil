@@ -7,6 +7,7 @@ import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/la
 import { withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
+import { axisSizing } from "@open-pencil/scene-graph/layout";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
@@ -21,13 +22,17 @@ import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/s
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { createStillPaint, paintShows, patternSourceIds, stillFramePixels } from "@open-pencil/scene-graph/paints";
 import { OPEN_PENCIL_PLUGIN_DATA, readPluginData, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
-import { readShaderPaints, shaderEffectChain, shaderEffectImages, shaderOfEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { readShaderPaints, shaderEffectChain, shaderEffectImages, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { layerImageHashes } from "@open-pencil/scene-graph/transfer";
 import demo from "./demo.fig";
-import { indexedPathGlyphs, openArchive } from "./archive.mjs";
-import { createDocumentGraph, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
+import { indexedPathGlyphs, openArchive, writeExportSettingsFig } from "./archive.mjs";
+import { createDocumentGraph, getNodeEditCapability, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
+import { layOutPreparedText } from "@open-pencil/core/layout";
+import {
+  createLibraryUpdatePreview, readPublishedLibraryRevision, serializeLibraryRevision,
+} from "@open-pencil/core/library";
 import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
@@ -35,14 +40,20 @@ import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
 import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
+import {
+  componentEdits, componentError, inspectLibraryRevision, libraryEdits, projectLibraries, unchangedComponent,
+} from "./components.mjs";
+import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
-import { figTransferDocument } from "./fig-transfer.mjs";
+import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
 import { movableNestedFrame } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine } from "./session.mjs";
+import { variableEdits } from "./session.mjs";
+import { layerVariableBindings } from "./variables.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -187,6 +198,8 @@ const rasterFields = new Set([
   "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius",
   "pluginData", "isMask", "maskType", "blendMode", "effects", "opacity", "fills", "strokes", "independentStrokeWeights",
   "borderTopWeight", "borderRightWeight", "borderBottomWeight", "borderLeftWeight",
+  "vectorNetwork", "fillGeometry", "strokeGeometry", "strokeCap", "strokeJoin",
+  "type", "componentId", "childIds", "instanceOverrides", "componentPropertyAssignments", "variableModes",
 ]);
 
 // Headless rendering can allocate its own graph. Give only user insertions
@@ -243,18 +256,18 @@ function fitsRaster(width, height) {
 }
 
 function container(node) {
-  return node?.type === "FRAME" || node?.type === "SECTION";
+  return ["FRAME", "SECTION", "COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(node?.type);
 }
 
 // A transformed section can expose ordinary frames and rectangle leaves.
 // Keep other rotated container trees outside the editable page subset.
-function transformedSection(n) {
+function transformedSection(n, scene = graph) {
   if (n.type !== "SECTION" || n.skew || n.isMask || n.internalOnly || n.layoutMode !== "NONE") return false;
-  const frames = graph.getChildren(n.id);
+  const frames = scene.getChildren(n.id);
   return frames.length > 0 && (n.rotation || n.flipX || n.flipY ||
     frames.some(f => f.rotation || f.flipX || f.flipY)) &&
     frames.every(f => f.type === "FRAME" && !f.skew && !f.isMask && !f.internalOnly &&
-      f.layoutMode === "NONE" && graph.getChildren(f.id).every(c =>
+      f.layoutMode === "NONE" && scene.getChildren(f.id).every(c =>
         c.type === "RECTANGLE" && !c.skew && !c.isMask && !c.internalOnly));
 }
 
@@ -270,6 +283,11 @@ function simpleLine(node) {
       (stroke.weight ?? node.strokeWeight) === 1));
 }
 
+function vectorLayer(node) {
+  return (node?.type === "VECTOR" || node?.type === "BOOLEAN_OPERATION") &&
+    !node.internalOnly && !node.isMask;
+}
+
 function simplePolygonalShape(node) {
   return ((node?.type === "POLYGON" && node.pointCount === 3) ||
     (node?.type === "STAR" && node.pointCount === 5 && node.starInnerRadius > 0 && node.starInnerRadius < 1)) &&
@@ -282,20 +300,20 @@ function simplePolygonalShape(node) {
 // Path lettering needs the saved glyphs. Core places them relative to
 // the path box, which can differ from the enclosing selection box.
 function pageLeaf(node) {
-  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || simplePolygonalShape(node) ||
+  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || simplePolygonalShape(node) || vectorLayer(node) ||
     (node?.type === "STICKY" && !node.isMask && !node.internalOnly && !node.skew) ||
     (node?.type === "TEXT" && !node.isMask && !node.internalOnly &&
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
 }
 
-function emptyPageFrame(node) {
+function emptyPageFrame(node, scene = graph) {
   return node && container(node) && !node.isMask && !node.internalOnly &&
     !node.rotation && !node.skew && !node.flipX && !node.flipY && node.visible &&
-    node.layoutMode === "NONE" && node.childIds.length === 0 && graph.getNode(node.parentId)?.type === "CANVAS";
+    node.layoutMode === "NONE" && node.childIds.length === 0 && scene.getNode(node.parentId)?.type === "CANVAS";
 }
 
-function movableLayer(node) {
-  return pageLeaf(node) || movableFrame(node);
+function movableLayer(node, scene = graph) {
+  return pageLeaf(node) || movableFrame(node, scene);
 }
 
 function framedPage(page) {
@@ -305,31 +323,37 @@ function framedPage(page) {
 
 function supportedBox(n) {
   if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
+  if (vectorLayer(n)) return n.width >= 0 && n.height >= 0 &&
+    fitsRaster(Math.max(1, n.width), Math.max(1, n.height));
   return n.width > 0 && n.height > 0 && ((n.width <= 4096 && n.height <= 4096) ||
     (container(n) && fitsRaster(n.width, n.height)));
 }
 
-function supported(page) {
-  const layers = page && graph.getChildren(page.id);
+function supported(page, scene = graph) {
+  const layers = page && scene.getChildren(page.id);
   return !(
     !layers ||
     layers.some(
       (n, i) =>
-        (!pageLeaf(n) && !emptyPageFrame(n) && !rectangleFrame(n) &&
-          (!container(n) || !n.visible || (i !== 0 && !container(layers[0])) ||
-          (n.rotation && !(i === 0 && transformedSection(n))))) ||
+        (!pageLeaf(n) && !emptyPageFrame(n, scene) && !rectangleFrame(n, scene) &&
+          (!container(n) ||
+            (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
+            (n.rotation && !(i === 0 && transformedSection(n, scene))))) ||
         !supportedBox(n),
     )
   );
 }
 
+const discoveredLibraries = new Map();
+
 async function open({ name, data, recovered }) {
   if (session || !name.toLowerCase().endsWith(".fig")) throw Error("Choose a .fig document");
+  discoveredLibraries.clear();
   archive = data === undefined ? null : await openArchive(data);
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, text, sticky notes, empty frames and pages starting with a frame or section");
+    throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, components, component sets, instances and supported section pages");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
@@ -381,7 +405,8 @@ async function open({ name, data, recovered }) {
   graph.emitter.on("node:reparented", changeParent);
   graph.emitter.on("node:reordered", (id, parent, index, previous) => changeParent(id, previous, parent));
   await fonts();
-  session = bindDocument(crypto.randomUUID(), graph, insertShape, recovered || archive?.repaired);
+  session = bindDocument(crypto.randomUUID(), graph, insertShape, recovered || archive?.repaired,
+    ({ shape = "RECTANGLE", width, height }) => shape !== "RECTANGLE" || fitsRaster(width, height));
   view = session.attach("canvas");
 }
 
@@ -402,15 +427,15 @@ function supportedCardChildren(children, auto) {
     (c.type === "RECTANGLE" || (auto && c.type === "TEXT" && !c.skew)));
 }
 
-function movableFrame(node) {
-  return emptyPageFrame(node) || (node?.visible && !node.locked &&
-    node.layoutMode !== "NONE" && simpleFrame(node) && graph.getNode(node.parentId)?.type === "CANVAS" &&
-    supportedCardChildren(graph.getChildren(node.id), true));
+function movableFrame(node, scene) {
+  return emptyPageFrame(node, scene) || (node?.visible && !node.locked &&
+    node.layoutMode !== "NONE" && simpleFrame(node) && scene.getNode(node.parentId)?.type === "CANVAS" &&
+    supportedCardChildren(scene.getChildren(node.id), true));
 }
 
-function rectangleFrame(node) {
+function rectangleFrame(node, scene) {
   return simpleFrame(node) && node.visible && node.layoutMode === "NONE" &&
-    graph.getChildren(node.id).every(child => child.type === "RECTANGLE" && !child.isMask && !child.internalOnly);
+    scene.getChildren(node.id).every(child => child.type === "RECTANGLE" && !child.isMask && !child.internalOnly);
 }
 
 function drawFrames(page) {
@@ -508,17 +533,40 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     // A leading frame owns guide navigation. On section pages expose
     // each simple section for read-only navigation.
     if (sectionDepth && !n.visible) row.hidden = true;
+    if (container(n) && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
-    if (movableFrame(n) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
+    if (["COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(n.type)) row.type = n.type;
+    if (n.type === "INSTANCE") row.componentId = n.componentId;
+    if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
     if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
+    if (!row.nested && frameTypes.has(n.type) && n.visible && !n.locked &&
+        graph.getNode(n.parentId)?.type === "CANVAS" && getNodeEditCapability(graph, n.id).editable)
+      row.layoutMode = n.layoutMode;
+    if (row.layoutMode != null && row.layoutMode !== "NONE") {
+      row.widthSizing = axisSizing(graph, n, "HORIZONTAL");
+      row.heightSizing = axisSizing(graph, n, "VERTICAL");
+      row.paddingTop = n.paddingTop;
+      row.paddingRight = n.paddingRight;
+      row.paddingBottom = n.paddingBottom;
+      row.paddingLeft = n.paddingLeft;
+      if (n.layoutMode === "GRID") {
+        row.gridColumnGap = n.gridColumnGap;
+        row.gridRowGap = n.gridRowGap;
+      } else {
+        row.itemSpacing = n.itemSpacing;
+        row.primaryAxisAlign = n.primaryAxisAlign;
+        row.counterAxisAlign = n.counterAxisAlign;
+        row.layoutWrap = n.layoutWrap;
+      }
+    }
     // Frame padding uses rectangular hits even outside a painted corner.
     // Keep the drawing path separate from rectangle hit geometry.
     if (n.type === "FRAME" && (n.cornerRadius > 0 || n.independentCorners))
       row.hoverOutline = { ...outlineShape(n), fills: [], strokes: [] };
     // The snapshot precedes export. Hug sizing can change the frame itself
     // as well as its children, so fit and clipping need the resolved box.
-    if (!row.nested && (n.type === "FRAME" || n.type === "STICKY") && n.layoutMode !== "NONE") {
+    if (!row.nested && (frameTypes.has(n.type) || n.type === "STICKY") && n.layoutMode !== "NONE") {
       row.width = n.width;
       row.height = n.height;
     }
@@ -619,6 +667,14 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     const circle = coverage && n.type === "ELLIPSE";
     const ellipse = simpleEllipse(n) && graph.getNode(n.parentId)?.type === "CANVAS";
     const line = simpleLine(n) && graph.getNode(n.parentId)?.type === "CANVAS";
+    if (vectorLayer(n)) {
+      if (!n.visible) row.hidden = true;
+      else if (n.type === "VECTOR" && (n.width === 0 || n.height === 0) && n.strokes.some(paintShows)) {
+        if (!world && (n.rotation || n.skew)) Object.assign(row, projectedBox(n, graph, row));
+        row.boxHit = true;
+      }
+      continue;
+    }
     const polygonal = simplePolygonalShape(n) && graph.getNode(n.parentId)?.type === "CANVAS";
     if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse && !line && !polygonal) continue;
     if (!world && (line || n.rotation || n.skew || ((circle || ellipse || polygonal || n.type === "TEXT") && (n.flipX || n.flipY)))) {
@@ -735,7 +791,41 @@ async function projection(index = chapter, prepared) {
     clearedImages.push(...extra.clearedImages);
   }
   if (!chapters) {
+    const selected = state.selection.map(id => graph.getNode(id));
+    const editable = selected.length && selected.every(node => node?.parentId === state.page &&
+      !node.locked && !node.internalOnly && getNodeEditCapability(graph, node.id).editable);
+    const single = selected.length === 1 ? selected[0] : undefined;
+    state.componentCommands = [
+      ...(editable && single?.type !== "COMPONENT" ? ["componentCreate"] : []),
+      ...(editable && selected.length >= 2 && selected.every(node => node.type === "COMPONENT") ? ["componentSetCreate"] : []),
+      ...(single?.type === "COMPONENT" ? ["instanceCreate"] : []),
+      ...(editable && single?.type === "INSTANCE" ? ["instanceReset", "instanceDetach"] : []),
+    ];
+    if (editable && single?.type === "INSTANCE") {
+      state.instanceSwapTargets = [...graph.getAllNodes()]
+        .filter(node => node.type === "COMPONENT" && !node.internalOnly && node.id !== single.componentId)
+        .map(({ id, name }) => ({ id, name }));
+    }
+    state.libraries = projectLibraries(graph);
+    state.variableModes = single ? graph.getLiveCollections()
+      .filter(collection => collection.modes.length)
+      .map(({ id, name, modes }) => ({
+        collectionId: id,
+        collectionName: name,
+        modes: modes.map(({ modeId, name }) => ({ id: modeId, name })),
+        explicitModeId: single.variableModes[id] ?? null,
+        effectiveModeId: graph.getNodeVariableModeId(single.id, id),
+      })) : [];
+    state.variableBindings = single ? layerVariableBindings(graph, single) : [];
     state.drawFrames = drawFrames(state.page);
+    if (state.selection.length === 1) {
+      const node = graph.getNode(state.selection[0]);
+      const index = editableImageFillIndex(graph, node, state.page);
+      if (index >= 0) {
+        state.imageTarget = node.id;
+        state.imageCropWindow = imageCropWindow(graph, node, index);
+      }
+    }
     if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page)) {
       state.textTarget = state.selection[0];
       const node = graph.getNode(state.textTarget);
@@ -1773,14 +1863,29 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
 
 async function serialize() {
   separateEffectFrames();
-  return (await (archive ? archive.save() : figFormat.writeDocument(graph))).data;
+  const write = archive?.save ?? (async () => saveFigGrids(graph, await figFormat.writeDocument(graph)));
+  return (await writeExportSettingsFig(graph, write)).data;
 }
 
-async function transfer(message, state) {
-  if ((message.pane ?? 0) !== (tree ? leaves(tree).indexOf(view) : 0)) throw Error("Pane changed");
+export function nativeDocumentStorage() {
+  if (!session || chapters) return null;
+  return { session, snapshot: serialize, projection, state: () => view.snapshot() };
+}
+
+async function transfer(message, state, native, rasterizer) {
+  const panes = tree ? leaves(tree) : [view];
+  if ((message.pane ?? 0) !== panes.indexOf(view)) throw Error("Pane changed");
   const { action, input, point, transferPort } = message;
+  const { provider: transferProvider, files: transferFiles, signal: transferSignal } = native ?? {};
+  let target = view;
+  if (native && action === "drop" && message.dropPane !== undefined) {
+    target = Number.isInteger(message.dropPane) && panes[message.dropPane];
+    if (!target) throw Error("Unknown pane");
+    state = target.snapshot();
+    if (state.page !== message.dropPage) throw Error("Page changed");
+  }
   const data = input && restoreWebTransfer(input);
-  const provider = new BrowserTransferProvider({ clipboardData: data });
+  const provider = transferProvider ?? new BrowserTransferProvider({ clipboardData: data });
   if (transferPort) provider.writeTransfer = representations => new Promise((resolve, reject) => {
     transferPort.onmessage = ({ data: written }) => {
       if (written === true) resolve();
@@ -1790,17 +1895,28 @@ async function transfer(message, state) {
   });
   const controller = new WorkspaceTransferController({ provider });
   const doc = figTransferDocument({
-    graph, view, state, handleStore: controller.getHandleStore(state.doc),
+    graph, view: target, state, signal: transferSignal, handleStore: controller.getHandleStore(state.doc),
     validatePage() {
       if (!supported(graph.getNode(state.page))) throw new UnsupportedPage();
     },
-    async validateRaster(created, images) {
+    async validateRaster(created, images, resources) {
       const scene = createDocumentGraph("design", "light");
       scene.documentColorSpace = graph.documentColorSpace;
       const [page] = scene.getPages();
       for (const [hash, { bytes }] of images) scene.images.set(hash, bytes);
       for (const [id, { type, parent, props }] of created)
-        scene.createNode(type, parent === state.page ? page.id : parent, props, id);
+        scene.createNode(type, parent === state.page ? page.id : parent === graph.rootId ? scene.rootId : parent, props, id);
+      if (resources) {
+        scene.variables = new Map(graph.variables);
+        scene.variableCollections = new Map(graph.variableCollections);
+        for (const collection of resources.collections) scene.addCollection(structuredClone(collection));
+        for (const variable of resources.variables) {
+          const collection = scene.variableCollections.get(variable.collectionId);
+          if (collection === graph.variableCollections.get(variable.collectionId))
+            scene.addCollection(structuredClone(collection));
+          scene.addVariable(structuredClone(variable));
+        }
+      }
       await render(scene.getChildren(page.id), scene);
     },
     async decodeImage(bytes, type) {
@@ -1808,16 +1924,26 @@ async function transfer(message, state) {
       bitmap.close();
     },
   });
-  const options = { doc, pageId: state.page, selectionIds: state.selection };
+  const options = { doc, pageId: state.page, selectionIds: state.selection, signal: transferSignal };
   try {
     if (action === "copy" || action === "cut") {
-      if (!transferPort || !state.selection.length) throw Error("No clipboard target");
+      if ((!transferPort && !transferProvider) || !state.selection.length) throw Error("No clipboard target");
       await controller[action](options);
       if (action === "copy") return {};
     } else if (action === "paste") {
       await controller.paste(options);
+    } else if (action === "cropImage" || action === "replaceImage") {
+      const { nodeId, crop, bytes, mimeType, resetCrop } = message;
+      const undoGroupId = action === "cropImage"
+        ? await controller.applyImageCrop({ ...options, nodeId, crop })
+        : (await controller.replaceImageAsset({ ...options, nodeId, bytes, mimeType, resetCrop: resetCrop === true })).undoGroupId;
+      if (undoGroupId && rasterizer?.effectInput && graph.closest(nodeId, layer => !!shaderEffectChain(layer)))
+        await refreshShaders(state.page, rasterizer);
     } else if (action === "drop") {
-      const { deferredDocuments, inserted } = await controller.drop({ ...options, dataTransfer: data, point });
+      const { deferredDocuments, inserted } = await controller.drop({
+        ...options, dataTransfer: data, files: transferFiles, point,
+      });
+      if (inserted.length) view = target;
       return { deferredDocuments, ...(inserted.length && { state: await projection() }) };
     } else throw Error("Unsupported transfer action");
     return { state: await projection() };
@@ -1827,7 +1953,121 @@ async function transfer(message, state) {
   }
 }
 
-export async function dispatch(message, rasterizer, onProgress) {
+async function applyVariables(request) {
+  return withHeadlessExport(async renderer => {
+    const textIds = [...graph.getAllNodes()].filter(node => node.type === "TEXT").map(node => node.id);
+    const options = { treatUnknownCoverageAsMissing: true };
+    await prepareGraphFonts(graph, textIds, options);
+    renderer.syncFontGeneration();
+    const pending = new Set();
+    const measure = (node, width) => {
+      const size = renderer.measureTextNode(node, width);
+      if (!size && node.type === "TEXT" && node.text) pending.add(node.id);
+      return size;
+    };
+    const result = withTextMeasurer(measure, () => view.apply(request));
+    if (!result.reason && pending.size) {
+      // The edit itself can introduce a new face or script, like a text style
+      // or a string token. Retry only the text measured before its fonts were ready.
+      await prepareGraphFonts(graph, [...pending], options);
+      renderer.syncFontGeneration();
+      withTextMeasurer((node, width) => renderer.measureTextNode(node, width), () =>
+        graph.applyDerivedLayoutDuring(() => layOutPreparedText(graph, pending)));
+    }
+    return result;
+  });
+}
+
+async function applyComponent(request, current, intent) {
+  const { page, selection } = current;
+  const reason = componentError(graph, page, intent, selection);
+  if (reason || unchangedComponent(graph, intent, selection)) return view.apply(request);
+  // Wrapping distant layers or swapping to a larger definition must not
+  // commit a document that the workspace cannot render or reopen.
+  const targets = intent.ids ?? (intent.id ? [intent.id] : selection);
+  const ids = [page, ...targets, ...(intent.componentId ? [intent.componentId] : [])];
+  const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
+  const trial = bindDocument(crypto.randomUUID(), preview);
+  try {
+    const draft = trial.attach("canvas");
+    visit(draft, page);
+    if (selection.length) draft.apply(draft.request({ kind: "select", ids: selection }));
+    const result = draft.apply(draft.request(intent));
+    if (result.reason) return result;
+    if (!supported(preview.getNode(page), preview)) throw new UnsupportedPage();
+    const node = preview.closest(result.created ?? intent.id,
+      layer => layer.parentId === page);
+    if (node) {
+      if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))
+        throw new UnsupportedPage();
+      await withHeadlessExport(async renderer => {
+        try {
+          await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
+          await renderer.prepareForExport(preview, page, [node.id]);
+          withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
+        } finally {
+          renderer.nodePaths.clear();
+        }
+      });
+    }
+  } finally {
+    trial.close();
+  }
+  return view.apply(request);
+}
+
+async function inspectLocalLibrary(data) {
+  const file = await openArchive(data);
+  let revision;
+  try {
+    revision = await readPublishedLibraryRevision(file.graph);
+  } finally {
+    file.close();
+  }
+  if (!revision) throw Error("not-a-library");
+  const summary = inspectLibraryRevision(graph, revision);
+  if (summary.bound && summary.enabled && !summary.stale) {
+    const cacheKey = `${summary.libraryId}\0${summary.revisionId}`;
+    if (discoveredLibraries.size >= 16 && !discoveredLibraries.has(cacheKey))
+      discoveredLibraries.delete(discoveredLibraries.keys().next().value);
+    discoveredLibraries.set(cacheKey, serializeLibraryRevision(revision));
+    for (const change of summary.changes) {
+      if (!change.updatable || change.kind === "unchanged" || !change.previewInstanceId) continue;
+      try {
+        const preview = createLibraryUpdatePreview(graph, change.previewInstanceId, revision);
+        const updatedInstance = preview.graph.getNode(preview.updatedNodeId);
+        if (updatedInstance?.componentId) preview.graph.syncInstances(updatedInstance.componentId);
+        const [previewPage] = preview.graph.getPages();
+        const renderedPreview = await withHeadlessExport(async (renderer, ck) => {
+          const ids = [preview.currentNodeId, preview.updatedNodeId];
+          await prepareGraphFonts(preview.graph, ids, { treatUnknownCoverageAsMissing: true });
+          await renderer.prepareForExport(preview.graph, previewPage.id, ids);
+          return {
+            currentPng: renderNodesToImage(ck, renderer, preview.graph, previewPage.id, [preview.currentNodeId], {
+              scale: 2, format: "PNG", trimTransparent: false,
+            }),
+            updatedPng: renderNodesToImage(ck, renderer, preview.graph, previewPage.id, [preview.updatedNodeId], {
+              scale: 2, format: "PNG", trimTransparent: false,
+            }),
+          };
+        });
+        if (renderedPreview.currentPng && renderedPreview.updatedPng) {
+          change.currentPng = renderedPreview.currentPng;
+          change.updatedPng = renderedPreview.updatedPng;
+          change.fallback = preview.fallback;
+        }
+      } catch {
+        // Keep metadata diff even when a preview cannot be rasterized.
+      }
+    }
+  }
+  return { library: summary };
+}
+
+export const automationSession = () => chapters ? null : session;
+export const canRunAutomation = () => !ticket;
+
+export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
   await keptFonts?.();
@@ -1868,10 +2108,12 @@ export async function dispatch(message, rasterizer, onProgress) {
   // A recovery draft writes the same bytes as Save without beginning one.
   if (message.op === "snapshot") return { data: await serialize() };
   if (ticket) throw Error("Save in progress");
+  if (message.op === "automationSnapshot") return projection();
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
-  if (message.op === "transfer") return transfer(message, current);
+  if (message.op === "export") return view.exportCurrent(message.target);
+  if (message.op === "transfer") return transfer(message, current, nativeTransfer, rasterizer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
     const { x, y, scale, page } = message;
     if (page !== current.page || !Number.isFinite(x) || !Number.isFinite(y) ||
@@ -1934,6 +2176,11 @@ export async function dispatch(message, rasterizer, onProgress) {
   }
   if (message.op === "textPoint") return textPoint(message, current.page);
   if (message.op === "refreshImages") return projection();
+  if (message.op === "inspectLibrary") {
+    if (!session || chapters) throw Error("Unsupported action");
+    if (!message.data) throw Error("Missing FIG data");
+    return inspectLocalLibrary(message.data);
+  }
   if (message.op === "fonts") {
     if (message.retry) forgetMissingFonts();
     return projection();
@@ -2031,11 +2278,15 @@ export async function dispatch(message, rasterizer, onProgress) {
   }
   let { intent } = message;
   if (
-    !["formatText", "editText", "replaceText", "create", "move", "reparent", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
+      !["formatText", "editText", "replaceText", "create", "move", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
   ) {
     throw Error("Unsupported action");
+  }
+  if (intent.kind === "libraryUpdate" && intent.revision === undefined && typeof intent.revisionId === "string") {
+    intent = { ...intent, revision: discoveredLibraries.get(`${intent.libraryId}\0${intent.revisionId}`) ?? null };
   }
   if (intent.kind === "translateSelection") {
     const { ids, dx, dy } = intent;
@@ -2069,13 +2320,47 @@ export async function dispatch(message, rasterizer, onProgress) {
     }
   }
   const request = view.request(intent, message.requestId, message.revision);
-  // History can change text or effects without naming their layer.
+  function applyVector(renderContext) {
+    // A vector can grow beyond the workspace raster budget. Check a copy
+    // before publishing an edit that the host would be unable to display.
+    const { graph: preview } = extractExportGraph(graph, { scope: "page", pageId: current.page });
+    const trial = bindDocument(crypto.randomUUID(), preview);
+    try {
+      const draft = trial.attach("canvas");
+      visit(draft, current.page);
+      const result = draft.apply(draft.request(intent), renderContext);
+      if (result.reason) return result;
+      if (!supported(preview.getNode(current.page), preview)) throw new UnsupportedPage();
+      const ids = result.created ? [result.created]
+        : ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
+      for (const id of ids) {
+        const node = preview.getNode(id);
+        if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))
+          throw new UnsupportedPage();
+        checkRasterBounds(rasterBounds(preview, node));
+      }
+    } finally {
+      trial.close();
+      renderContext?.renderer.nodePaths.clear();
+    }
+    return view.apply(request, renderContext);
+  }
+  // History can change text or shaders without naming their layer.
   // Watch the committed graph only, never a draft or a placement edit.
   const redraw = new Map();
-  const layoutOrHistory = ["layout", "undo", "redo"].includes(intent.kind);
+  const laysVariables = view.laysVariables(intent.kind);
+  const layoutOrHistory = laysVariables || componentEdits.has(intent.kind) || libraryEdits.has(intent.kind) || ["layout", "undo", "redo"].includes(intent.kind);
+  const paintList = intent.kind === "setShaderPaint" ? intent.list : null;
+  const paintEdit = paintList === "fills" || paintList === "strokes";
+  const redrawLists = paintEdit ? [paintList] : ["fills", "strokes"];
   const effectEdit = intent.kind === "setShaderEffect" || intent.kind === "setShaderEffects";
+  const previousPaintImages = paintEdit && new Map(shaderPaintTargets(intent).map(id => {
+    const node = graph.getNode(id);
+    const paint = node?.[paintList][intent.index];
+    return [id, paint && shaderOfPaint(node, paint)?.image];
+  }));
   const previousFrames = effectEdit && new Set(shaderEffectImages(graph.getNode(intent.id)?.effects ?? []));
-  const release = (rasterizer?.effectInput || effectEdit) && graph.emitter.on("node:updated", (id, changes) => {
+  const release = (rasterizer || paintEdit || effectEdit) && graph.emitter.on("node:updated", (id, changes) => {
     const node = graph.getNode(id);
     if (!node) return;
     if (previousFrames && id === intent.id && "effects" in changes) {
@@ -2083,13 +2368,23 @@ export async function dispatch(message, rasterizer, onProgress) {
         if (!previousFrames.has(frame) && !graph.images.has(frame)) privateFrames.add(frame);
       }
     }
-    if (!rasterizer?.effectInput) return;
-    const textEffect = node.type === "TEXT" && textRasterFields.some(key => key in changes) && shaderEffectChain(node);
+    if (previousPaintImages && previousPaintImages.has(id) && "pluginData" in changes) {
+      const paint = node[paintList][intent.index];
+      const image = paint && shaderOfPaint(node, paint)?.image;
+      if (image && image !== previousPaintImages.get(id) && !graph.images.has(image)) privateFrames.add(image);
+    }
+    if (!rasterizer) return;
+    const textChanged = node.type === "TEXT" && textRasterFields.some(key => key in changes);
+    const textEffect = rasterizer.effectInput && textChanged && shaderEffectChain(node);
     const changedGeometry = layoutOrHistory &&
       ("width" in changes || "height" in changes || "x" in changes || "y" in changes);
-    const changedEffect = ("effects" in changes || "pluginData" in changes || changedGeometry) &&
+    const changedEffectInput = rasterizer.effectInput &&
+      ("fills" in changes || "strokes" in changes || "effects" in changes || "pluginData" in changes || changedGeometry || textChanged) &&
       graph.closest(id, layer => !!shaderEffectChain(layer));
-    if (!textEffect && !changedEffect) return;
+    const changedPaint = (paintEdit || layoutOrHistory) && redrawLists.some(list =>
+      (list in changes || "pluginData" in changes || "width" in changes || "height" in changes) &&
+      node[list].some(paint => paint.visible && shaderOfPaint(node, paint)));
+    if (!textEffect && !changedEffectInput && !changedPaint) return;
     const page = graph.pageOf(id);
     if (!page) return;
     if (!redraw.has(page)) redraw.set(page, new Set());
@@ -2100,16 +2395,24 @@ export async function dispatch(message, rasterizer, onProgress) {
       ? await withHeadlessExport(async renderer => view.applyText(request,
         async (edit, style) => !!(await prepareReplacement(renderer, edit, style)),
         (node, width) => renderer.measureTextNode(node, width)))
-      : view.apply(request);
+      : intent.kind === "vector"
+        ? intent.op === "flatten"
+          ? await withHeadlessExport(async (renderer, ck) => applyVector({ renderer, ck }))
+          : applyVector()
+        : componentEdits.has(intent.kind) ? await applyComponent(request, current, intent)
+          : laysVariables ? await applyVariables(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);
   } finally {
     if (release) release();
   }
-  for (const [page, changedTextIds] of redraw) {
-    // The edit has already committed. A renderer failure must not hide
-    // its new revision from the host.
-    try { await drawPageFrames(page, rasterizer, { changedTextIds: [...changedTextIds] }); }
-    catch (error) { console.warn("Could not refresh shader effects", error); }
-  }
+  for (const [page, changedTextIds] of redraw)
+    await refreshShaders(page, rasterizer, { changedTextIds: [...changedTextIds] });
   return projection();
+}
+
+async function refreshShaders(page, rasterizer, options) {
+  // The edit has already committed. A renderer failure must not hide
+  // its new revision from the host.
+  try { await drawPageFrames(page, rasterizer, options); }
+  catch (error) { console.warn("Could not refresh shaders", error); }
 }
