@@ -253,7 +253,7 @@ try {
       await column.click();
       await idle(0);
       await page.mouse.move(from.x, from.y);
-      const zoom = page.getByRole("combobox", { name: "Zoom", exact: true });
+      const zoom = page.getByRole("combobox", { name: "Canvas zoom", exact: true });
       await zoom.selectOption("0.5");
       await expect.poll(async () => (await point(marks[0])).scale).toBe(0.5);
       const center = await point(marks[0]);
@@ -267,7 +267,7 @@ try {
       await page.mouse.up();
       await idle(0);
       assert.deepEqual(await edits(), [], canvasGap + ": canceling a zoomed tip drag committed a gap edit");
-      await zoom.selectOption("1");
+      await zoom.selectOption("fit");
       await expect.poll(async () => (await point(marks[0])).scale).toBe(1);
     }
     const origin = await point(marks[0]);
