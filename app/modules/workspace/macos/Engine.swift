@@ -47,6 +47,12 @@ extension Array where Element == Layer {
 }
 
 struct Layer: Decodable {
+  struct Connector: Decodable {
+    struct Endpoint: Decodable { let nodeId: String? }
+    let start, end: Endpoint?
+    let path: String?
+  }
+  let connector: Connector?
   let blendMode: String?
   let p3Blend: String?
   let guides: [CanvasGuide]?
@@ -686,6 +692,16 @@ struct VectorVertex: Decodable {
 }
 
 struct Snapshot: Decodable {
+  struct ToolProfile: Decodable {
+    let tools: [String]?
+    let toolKeys: [String: String]
+
+    func allows(_ tool: String) -> Bool { tools?.contains(tool) ?? true }
+  }
+  let documentKind, specTarget: String?
+  let toolProfile: ToolProfile?
+  var boardMode: Bool { documentKind == "board" }
+  var fileExtension: String { boardMode ? "jam" : "fig" }
   struct TextLink: Decodable { let type, value: String }
   struct Paragraph: Decodable { let listType: String }
   let listParagraphs: [Paragraph]?
@@ -738,9 +754,11 @@ struct Snapshot: Decodable {
   // Layer.hit rejects hidden rows. Scan front to back without first
   // copying every visible layer, including for a hit on the front card.
   func layerHit(in index: Int, at point: CGPoint, scale: CGFloat, secondary: Bool = false,
-                deep: Bool = false, drill: Bool = false, pendingSelection: [String]? = nil) -> Layer? {
+                deep: Bool = false, drill: Bool = false, pendingSelection: [String]? = nil,
+                skipConnectors: Bool = false) -> Layer? {
     // Double-click searches inside the plain hit. Only Command looks through it.
     for row in (panePages?[index].rows ?? rows).reversed() {
+      if skipConnectors && row.connector != nil { continue }
       let ids = pendingSelection ?? paneSelections?[index] ?? selection
       guard let hit = row.hit(at: point, scale: scale, secondary: secondary, deep: deep,
                               drill: drill, selected: ids) else {
@@ -898,7 +916,7 @@ private struct FontFile: Encodable {
 // Only packaged resources, the font files macOS lists and, while allowed, online
 // fonts are addressable. No other user paths or network bridge.
 private final class Assets: NSObject, WKURLSchemeHandler {
-  static let files = ["engine.js", "canvaskit.wasm", "taffy.wasm", "harfbuzz.wasm",
+  static let files = ["engine.js", "canvaskit.wasm", "taffy.wasm", "harfbuzz.wasm", "html-engine.wasm",
                       "InterVariable.ttf", "InterVariable-Italic.ttf", "Inter-SemiBold.ttf", "CaveatVariable.woff2",
                       "OpenPencilEmojiMetrics-Regular.ttf", "NotoNaskhArabic-Regular.ttf"]
   static let folder = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle")

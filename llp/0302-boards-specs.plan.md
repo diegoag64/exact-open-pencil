@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `engine/specs.mjs`, `tools/session/boards.mjs`, `tools/session/specs.mjs`, `tools/session/suite.mjs`
+**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `engine/specs.mjs`, `tools/session/boards.mjs`, `tools/session/specs.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `tools/native.py`, `tools/native/BoardSpecWitness.swift`
 **Source:** `packages/scene-graph/src/figjam`, `packages/core/src/editor/connectors`, `packages/core/src/specs`, `packages/comark/src`, `tests/e2e/canvas/board`, `tests/e2e/tools/spec`, `packages/core/tests/specs`
 **Related:** LLP 0200, LLP 0207, LLP 0208
 
@@ -31,4 +31,6 @@
 
 [Step 4 evidence](../evidence/0302.md#step-4-web-workspace) verifies mode-specific tools and graph edits, typed list shorthand, Markdown editing and history, and FIG/JAM save and reopen in the web workspace on macOS.
 
-`0302/boards-specs` remains `unmeasured` for the full property. Next (Step 5): wire the native workspace and compare the same workflows against the reference through real host input, including generated bounds, connector routes, and the spec tree.
+[Step 5 evidence](../evidence/0302.md#step-5-native-macos-workspace) records the native AppKit workspace wiring and background checks.
+
+`0302/boards-specs` remains `unmeasured` for the full property. Compare the native workflows side by side against OpenPencil through real host input, including generated bounds, connector routes and the spec tree, before marking it `holds`.

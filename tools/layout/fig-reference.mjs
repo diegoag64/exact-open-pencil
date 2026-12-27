@@ -1,6 +1,8 @@
 import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
+import { headlessRenderNodes } from "@open-pencil/core/io/formats/raster";
 import { computeAllLayouts } from "@open-pencil/core/layout";
+import { flowGaps } from "./packages/core/src/layout/spacing-marks.ts";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { stillContentKey } from "@open-pencil/scene-graph/paints";
@@ -17,6 +19,7 @@ const gridMode = step === "14";
 const flexWrap = step === "15";
 const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
+const canvasGap = step === "20";
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -28,8 +31,9 @@ const frame = graph.createNode("FRAME", page.id, {
   ...(step === "9" ? { paddingRight: 12 } : {}),
   ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
-  ...(canvasMode === "rtl-row" ? { layoutMode: "HORIZONTAL", layoutDirection: "RTL", width: 170 } : {}),
+  ...(["rtl-row", "mixed-row"].includes(canvasMode) ? { layoutMode: "HORIZONTAL", layoutDirection: "RTL", width: 170 } : {}),
   ...(canvasMode === "wrapped-row" ? { layoutMode: "HORIZONTAL", layoutWrap: "WRAP", counterAxisSpacing: 8 } : {}),
+  ...(canvasGap && canvasMode === "wrapped-row" ? { width: 170 } : {}),
   ...(flexWrap ? {
     name: "Row", width: 120, height: 112, layoutMode: "HORIZONTAL", layoutWrap: "NO_WRAP",
     primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "MIN",
@@ -37,15 +41,15 @@ const frame = graph.createNode("FRAME", page.id, {
   } : {}),
   fills: fill(0.2, 0.25, 0.3),
 });
-if (reorder) graph.createNode("RECTANGLE", frame.id, {
+if (reorder || canvasGap) graph.createNode("RECTANGLE", frame.id, {
   name: "Hidden", visible: false, width: 8, height: 8,
 });
 if (!gridGaps && !gridTracks) graph.createNode("RECTANGLE", frame.id, {
   name: "Blue", width: flexWrap ? 56 : 52, height: flexWrap ? 22 : 20, fills: fill(0, 0.5, 1),
   ...(gridMode ? { x: 24, y: 28 } : {}),
 });
-if (reorder) graph.createNode("RECTANGLE", frame.id, {
-  name: "Absolute", layoutPositioning: "ABSOLUTE", x: canvasMode === "rtl-row" ? 5 : 86, y: 14, width: 8, height: 8,
+if (reorder || canvasGap) graph.createNode(canvasMode === "mixed-row" ? "ELLIPSE" : "RECTANGLE", frame.id, {
+  name: "Absolute", layoutPositioning: "ABSOLUTE", x: ["rtl-row", "mixed-row"].includes(canvasMode) ? 5 : 86, y: 14, width: 8, height: 8,
   fills: fill(0.65, 0.35, 0.65),
 });
 graph.createNode("RECTANGLE", frame.id, {
@@ -58,9 +62,13 @@ if (gridGaps || gridTracks) {
   graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
   graph.createNode("FRAME", page.id, { name: "Flex", x: 224, y: 16, width: 40, height: 44, layoutMode: "HORIZONTAL" });
 }
-if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"].includes(step)) {
+if (canvasGap && canvasMode === "wrapped-row") graph.createNode("RECTANGLE", frame.id, {
+  name: "Second line", width: 52, height: 20, fills: fill(0.65, 0.35, 0.65),
+});
+if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
-    name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || canvasMode === "rtl-row" ? 256 : 148,
+    name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || ["rtl-row", "mixed-row"].includes(canvasMode) ||
+      (canvasGap && canvasMode === "wrapped-row") ? 256 : 148,
     y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
@@ -99,6 +107,15 @@ if (step === "11") {
     relativeWidth: { percent: 50, basis: "VIEWPORT" }, fills: fill(0.55, 0.72, 0.28) });
 }
 computeAllLayouts(graph);
+if (canvasMode === "shader-column") {
+  const poster = await headlessRenderNodes(graph, page.id, [frame.id]);
+  if (!poster) throw Error("Missing shader fixture poster");
+  const { shader, effect } = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+  shader.frame = { width: frame.width, height: frame.height, preset: stillContentKey(shader.preset) };
+  graph.images.set(shader.image, poster);
+  graph.updateNode(frame.id, { effects: [effect],
+    pluginData: withShaderPaints(frame, frame.fills, [shader], [effect]) });
+}
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "layout.fig"), data);
 
@@ -159,6 +176,34 @@ if (gridReopen) {
   for (const [node, changes] of edits) editor.updateNodeWithUndo(node, changes);
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
+} else if (canvasGap) {
+  const start = reference.getNode(id).itemSpacing;
+  const tick = () => {
+    const root = reference.getNode(id);
+    const mark = flowGaps(root, reference)[0]?.tick;
+    if (!mark) throw Error("Missing reference gap tick");
+    return { x: root.x + mark.x, y: root.y + mark.y };
+  };
+  const marks = [tick()];
+  const value = 20;
+  const draft = editor.beginNodePreview("Update gap");
+  draft.update(id, { itemSpacing: value });
+  const preview = boxes();
+  marks.push(tick());
+  draft.cancel();
+  const commit = editor.beginNodePreview("Update gap");
+  commit.update(id, { itemSpacing: value });
+  commit.commit();
+  trace.push(boxes());
+  const zero = editor.beginNodePreview("Update gap");
+  zero.update(id, { itemSpacing: 0 });
+  trace.push(boxes());
+  zero.commit();
+  for (const action of ["undo", "undo", "redo", "redo"]) {
+    editor.undo[action]();
+    trace.push(boxes());
+  }
+  await Bun.write(join(work, "canvas-gap.json"), JSON.stringify({ start, value, marks, preview }));
 } else if (reorder) {
   const [, , blue] = trace[0];
   if (canvasMode) {

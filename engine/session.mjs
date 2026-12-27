@@ -5,6 +5,7 @@ import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/edito
 import { createEditor, getNodeEditCapability } from "@open-pencil/core";
 import { componentAuthoringContext } from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
 import { PEN_CLOSE_MIN_POINTS } from "@open-pencil/core/constants";
+import { panelNumber, panelPosition, panelPositionChange } from "@open-pencil/core/geometry";
 import { exportDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
 import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
@@ -42,8 +43,8 @@ import {
 import { boardEdits, boardError, boardListShorthand, editBoard, remapBoard, trackConnectorRouting } from "./boards.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
-import { createVectorController } from "./vector.mjs";
-import { sampleMotion } from "./motion.mjs";
+import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
+import { sampleMotion, sampleSlideBuild } from "./motion.mjs";
 import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
@@ -69,6 +70,23 @@ function plainFrameAncestry(graph, parentId, page) {
 export function movableNestedFrame(graph, node, page) {
   if (!node || !plainFrame(node) || graph.getNode(node.parentId)?.type !== "FRAME") return false;
   return graph.closest(node.id, frame => !plainFrame(frame))?.id === page;
+}
+
+export function selectionTranslation(graph, { page, selection }, intent, canNudge, movableLayer) {
+  const { ids, dx, dy, gesture } = intent;
+  const nudge = Object.hasOwn(intent, "gesture");
+  if (nudge && (typeof gesture !== "string" || !gesture.length)) throw Error("Invalid selection move");
+  const movable = selection.filter(id => nudge
+    ? canNudge(graph.getNode(id), page) : !graph.getNode(id)?.locked);
+  if (!Array.isArray(ids) || !ids.length || ids.length !== movable.length ||
+      !ids.every((id, i) => id === movable[i]) || !Number.isFinite(dx) || !Number.isFinite(dy))
+    throw Error("Invalid selection move");
+  const items = ids.map(id => {
+    const node = graph.getNode(id);
+    if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
+    return { kind: "move", id, x: node.x + dx, y: node.y + dy };
+  });
+  return { kind: "batch", items, ...(nudge && { gesture }) };
 }
 
 const resizeShapes = new Set(["RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "FRAME", "SECTION"]);
@@ -645,7 +663,8 @@ export function insertLine(editor, page, { name, x, y, width, rotation }, id) {
 }
 
 // Adopt the reader's graph directly so the writer retains its original archive.
-export function bindDocument(doc, graph, insertShape, initiallyDirty = false, canCreateShape = () => true) {
+export function bindDocument(doc, graph, insertShape, initiallyDirty = false, canCreateShape = () => true,
+  canPositionLayer = () => true) {
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
@@ -711,6 +730,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (slotOwner(graph, node)?.parentId === page &&
       !graph.closest(id, layer => layer.internalOnly)) return true;
     if (editableLabel(node, page, graph)) return true;
+    if (["GROUP", "VECTOR", "TEXT"].includes(node.type) && !node.isMask && vectorArtworkParent(page, node)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
@@ -807,9 +827,20 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return state;
   }
 
-  function vectorTarget(page, id) {
+  function vectorArtworkParent(page, node, forEdit = false) {
+    const seen = new Set([node.id]);
+    for (let parent = graph.getNode(node.parentId); parent && !seen.has(parent.id); parent = graph.getNode(parent.parentId)) {
+      if ((forEdit && parent.locked) || !vectorArtworkChildren(graph, parent)) return false;
+      if (parent.parentId === page) return true;
+      seen.add(parent.id);
+    }
+    return false;
+  }
+
+  function vectorTarget(page, id, nested = true) {
     const node = graph.getNode(id);
-    return node?.parentId === page && !node.locked && !node.internalOnly && !node.isMask;
+    return node && !node.locked && !node.internalOnly && !node.isMask &&
+      (node.parentId === page || (nested && node.type === "VECTOR" && vectorArtworkParent(page, node, true)));
   }
 
   function guideOwner(page, id) {
@@ -848,7 +879,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
         !Array.from(ids).every(key)) return "invalid";
-    return ids.every(id => vectorTarget(page, id)) ? null : "unknown-layer";
+    return ids.every(id => vectorTarget(page, id, op !== "boolean" && op !== "flatten")) ? null : "unknown-layer";
   }
 
   // Validate the whole batch before touching history. Batches group absolute
@@ -1062,7 +1093,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
+      case "styleApplyRange":
       case "styleBinding":
+      case "styleRemove":
         return styleError(graph, intent, target => onPage(graph, page, target));
       case "layout": {
         const node = graph.getNode(id);
@@ -1318,8 +1351,41 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return { ...metadata(view), created };
   }
 
+  function positionSelection(view, intent, textBudget, renderContext) {
+    const { ids, axis, value } = intent;
+    const { page, selection } = view;
+    if (!Array.isArray(ids) || !ids.length || ids.length !== selection.length ||
+        !selection.every((id, index) => id === ids[index]) ||
+        (axis !== "x" && axis !== "y") || !Number.isFinite(value)) return refuse("invalid");
+    const items = [];
+    let eligible = false, locked = false, reason;
+    for (const id of ids) {
+      if (graph.closest(id, layer => layer.id !== page && layer.locked)) {
+        locked = true;
+        continue;
+      }
+      const node = graph.getNode(id);
+      const error = moveError(page, id) ?? (!canPositionLayer(node, page) ? "unknown-layer" : null);
+      if (error) {
+        reason ??= error;
+        continue;
+      }
+      eligible = true;
+      const current = panelPosition(node, graph)[axis];
+      if ((ids.length === 1 ? panelNumber(current) : current) !== value)
+        items.push({ kind: "move", id, ...panelPositionChange(node, graph, axis, value) });
+    }
+    if (!eligible) return refuse(reason ?? (locked ? "locked" : "unknown-layer"));
+    if (!items.length) return metadata(view);
+    return execute(view, ids.length === 1 ? items[0] : { kind: "batch", items }, textBudget, renderContext);
+  }
+
   function execute(view, intent, textBudget, renderContext) {
     const { kind, id, x, y } = intent ?? {};
+    if (kind === "positionSelection") {
+      if (!allowed(view, "batch")) return refuse("forbidden");
+      return positionSelection(view, intent, textBudget, renderContext);
+    }
     if (!local.has(kind) && !edits.has(kind)) return refuse("invalid");
     if (!allowed(view, kind)) return refuse("forbidden");
     const page = view.page;
@@ -1394,9 +1460,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
     const importsTokens = kind === "designTokensImport";
     const mayReshapePath = kind === "variableValue" || kind === "variableMode" || importsTokens;
-    if (kind === "styleBinding" || kind === "componentPropertyDelete" || kind === "slotRemove" || mayReshapePath) {
+    if (kind === "styleBinding" || kind === "styleRemove" || kind === "componentPropertyDelete" || kind === "slotRemove" || mayReshapePath) {
       try {
-        if (populateAllFigPages(graph)) {
+        let populated = populateAllFigPages(graph);
+        if (kind === "styleRemove") {
+          for (const candidate of graph.getPages(true)) {
+            if (candidate.internalOnly && populateFigPage(graph, candidate.id)) populated = true;
+          }
+        }
+        if (populated) {
           const error = validate(page, intent, view.selection);
           if (error) return refuse(error);
         }
@@ -1652,7 +1724,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
+      case "styleApplyRange":
       case "styleBinding":
+      case "styleRemove":
         created = editStyle(editor, history, page, intent);
         break;
       case "setShaderPaint":
@@ -1875,13 +1949,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
       },
       snapshot: () => (!active() ? refuse("detached") : specWork ? refuse("spec-busy") : snapshot(view)),
-      async exportCurrent(expectedTarget) {
+      async exportCurrent(expectedTarget, format) {
         if (!active()) throw Error("detached");
         return readDocumentState(async () => {
           const { target, settings } = exportSettings(view);
           if (expectedTarget !== undefined && !isEqual(target, expectedTarget)) throw Error("stale");
+          if (format !== undefined && (format !== "SVG" || target.scope !== "selection" || target.nodeIds.length !== 1))
+            throw Error("SVG export requires one selected layer");
           const at = { revision, visit: view.visit };
-          const file = await exportAssets(graph, target, settings);
+          const file = await exportAssets(graph, target, format === "SVG" ? [{ format: "svg" }] : settings);
           if (active() && at.revision === revision && at.visit === view.visit &&
               isEqual(target, exportSettings(view).target)) {
             view.exportResult = { ...at, target, warnings: structuredClone(file.warnings) };
@@ -1906,16 +1982,20 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (specWork) return refuse("spec-busy");
         return { ...header(), slides: presentationSlides(graph, view.page, { timeline: motionTimeline }) };
       },
-      samplePresentation(slideIndex, time) {
+      samplePresentation(slideIndex, time, buildClock) {
         if (!active()) return refuse("detached");
         if (specWork) return refuse("spec-busy");
         if (!Number.isFinite(slideIndex)) return refuse("invalid");
         const slides = presentationSlides(graph, view.page, { timeline: motionTimeline });
         if (!slides.length) return refuse("no-slides");
         const index = Math.min(Math.max(0, Math.trunc(slideIndex)), slides.length - 1);
-        const result = sampleMotion(graph, view.page, slides[index].id, time, resizesText);
+        const { id } = slides[index];
+        const build = buildClock === undefined ? undefined : sampleSlideBuild(graph, id, buildClock);
+        if (build?.reason) return refuse(build.reason);
+        const result = sampleMotion(graph, view.page, id, time, resizesText);
         return result.reason ? refuse(result.reason) : {
           ...header(), slideIndex: index, slideNumber: index + 1, slideCount: slides.length, ...result,
+          ...(build && { build }),
         };
       },
       exportDesignTokens() {
