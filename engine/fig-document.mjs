@@ -52,6 +52,7 @@ import { WorkspaceTransferController } from "./transfer-workspace.mjs";
 import { movableNestedFrame } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
+import { layerSharedStyles } from "./styles.mjs";
 import { layerVariableBindings, layerVariableValues } from "./variables.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
@@ -812,6 +813,7 @@ async function projection(index = chapter, prepared) {
       })) : [];
     state.variableBindings = single ? layerVariableBindings(graph, single) : [];
     state.variableValues = single ? layerVariableValues(graph, single) : [];
+    state.sharedStyles = single ? layerSharedStyles(graph, single) : [];
     state.drawFrames = drawFrames(state.page);
     if (state.selection.length === 1) {
       const node = graph.getNode(state.selection[0]);
