@@ -1,9 +1,10 @@
-import { figFormat } from "@open-pencil/core/io";
+import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { createSlidePlayer } from "@open-pencil/core/present";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { defaultLayerAnimation, defaultSlideSettings } from "@open-pencil/scene-graph/slides";
+import { defaultLayerAnimation, defaultSlideSettings, presentedSlides } from "@open-pencil/scene-graph/slides";
 import { bindDocument } from "../../engine/session.mjs";
+import { preserveRenderVariableModes } from "../../engine/variables.mjs";
 import { addMotionVariants, checkEasings, checkPresets, checkTrims, clocks, motionLayerReader } from "./motion-variants-fixture.mjs";
 
 const linear = (from, to) => ({
@@ -207,6 +208,75 @@ export function motionCases(test, equal, ids, send) {
     view.detach();
     equal(view.presentationSlides().reason, "detached");
     equal(view.samplePresentation(0, 0).reason, "detached");
+  });
+
+  test("deck presentation samples ordered nested slides and keeps editor scrubbing top-level", () => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const grid = graph.createNode("SLIDE_GRID", page.id);
+    const firstRow = graph.createNode("SLIDE_ROW", grid.id, { y: 200 });
+    const secondRow = graph.createNode("SLIDE_ROW", grid.id);
+    const first = graph.createNode("SLIDE", firstRow.id, { x: 300,
+      timeline: { duration: 1, autoplay: true, loop: false, muted: false } });
+    const box = graph.createNode("RECTANGLE", first.id, {
+      keyframeTracks: { opacity: linear(0, 1) },
+      animation: { ...defaultLayerAnimation(0), trigger: "AFTER_PREVIOUS", style: "FADE", duration: 1,
+        easing: { easing: "LINEAR" } },
+    });
+    graph.createNode("SLIDE", firstRow.id, { slide: { ...defaultSlideSettings(), skipped: true } });
+    const second = graph.createNode("SLIDE", firstRow.id);
+    const third = graph.createNode("SLIDE", secondRow.id);
+    const loose = graph.createNode("FRAME", page.id);
+    const nested = graph.createNode("FRAME", loose.id);
+    const view = bindDocument("deck presentation", graph).attach("reader", "read");
+    const before = view.snapshot();
+    const stored = JSON.stringify([...graph.getAllNodes()]);
+    const expected = [first.id, second.id, third.id];
+    equal(presentedSlides(graph, page.id), expected);
+    equal(view.presentationSlides().slides.map(slide => slide.id), expected);
+    for (const [index, id] of expected.entries()) {
+      const sample = view.samplePresentation(index, 0);
+      equal([sample.frameId, sample.slideNumber, sample.slideCount], [id, index + 1, 3]);
+    }
+    const sample = view.samplePresentation(0, 0.25, { clicks: 0, time: 0.5 });
+    equal(sample.layers.find(layer => layer.id === box.id).fields.opacity, 0.25);
+    equal(sample.build.layers.find(layer => layer.id === box.id).opacity, 0.5);
+    equal(view.samplePresentation(0, Infinity).reason, "invalid");
+    equal(view.sampleMotion(first.id, 0.25).reason, "unknown-layer");
+    equal(view.sampleMotion(nested.id, 0.25).reason, "unknown-layer");
+    equal(view.snapshot(), before);
+    equal(JSON.stringify([...graph.getAllNodes()]), stored);
+  });
+
+  test("isolating a deck slide keeps grid and row themes without overwriting more specific modes", () => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const addTheme = id => {
+      graph.addCollection({ id, name: id, variableIds: [], defaultModeId: "default",
+        modes: ["default", "grid", "row", "slide", "child"].map(modeId => ({ modeId, name: modeId })) });
+      graph.addVariable({ id, name: id, collectionId: id, type: "FLOAT", description: "",
+        hiddenFromPublishing: false, valuesByMode: { default: 0, grid: 1, row: 2, slide: 3, child: 4 } });
+    };
+    for (const id of ["gridTheme", "rowTheme", "slideTheme", "defaultTheme"]) addTheme(id);
+    const grid = graph.createNode("SLIDE_GRID", page.id, {
+      variableModes: { gridTheme: "grid", rowTheme: "grid", slideTheme: "grid" },
+    });
+    const row = graph.createNode("SLIDE_ROW", grid.id, { variableModes: { rowTheme: "row", slideTheme: "row" } });
+    const slide = graph.createNode("SLIDE", row.id, { variableModes: { gridTheme: "removed", slideTheme: "slide" } });
+    const leaf = graph.createNode("RECTANGLE", slide.id, {
+      variableModes: { slideTheme: "child" },
+      boundVariables: { x: "gridTheme", y: "rowTheme", width: "slideTheme", height: "defaultTheme" },
+    });
+    const { graph: scene } = extractExportGraph(graph, { scope: "selection", nodeIds: [slide.id] });
+    const renderSlide = scene.getNode(slide.id);
+    preserveRenderVariableModes(graph, scene, renderSlide);
+    scene.getNode(page.id).childIds = [slide.id];
+    renderSlide.parentId = page.id;
+    const resolve = (id, theme) => scene.resolveVariableForNode(id, theme);
+    equal(["gridTheme", "rowTheme", "slideTheme", "defaultTheme"].map(theme => resolve(slide.id, theme)), [1, 2, 3, 0]);
+    equal(resolve(leaf.id, "slideTheme"), 4);
+    equal(slide.parentId, row.id);
+    equal(slide.variableModes, { gridTheme: "removed", slideTheme: "slide" });
   });
 
   test("held presentation builds match Core without affecting timeline-only samples or edits", () => {

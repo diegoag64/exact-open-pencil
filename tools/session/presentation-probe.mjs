@@ -16,6 +16,43 @@ const nodes = {
 };
 const graph = { nodes, getNode: id => nodes[id] };
 const before = JSON.stringify(graph);
+const deckNodes = {
+  page: { childIds: ["loose", "grid", "otherGrid"] },
+  loose: { id: "loose", type: "FRAME" },
+  grid: { id: "grid", type: "SLIDE_GRID", childIds: ["rowTwo", "loose", "rowOne"] },
+  otherGrid: { id: "otherGrid", type: "SLIDE_GRID", childIds: ["ignoredRow"] },
+  ignoredRow: { id: "ignoredRow", type: "SLIDE_ROW", childIds: ["ignored"] },
+  ignored: { id: "ignored", type: "SLIDE" },
+  rowTwo: { id: "rowTwo", type: "SLIDE_ROW", childIds: ["right", "skipped", "loose", "left"] },
+  rowOne: { id: "rowOne", type: "SLIDE_ROW", childIds: ["earlier"] },
+  right: { id: "right", type: "SLIDE", x: 300, y: 200 },
+  skipped: { id: "skipped", type: "SLIDE", slide: { skipped: true } },
+  left: { id: "left", type: "SLIDE", x: 10, y: 200 },
+  earlier: { id: "earlier", type: "SLIDE", x: 0, y: 0, visible: false },
+};
+const deck = { getNode: id => deckNodes[id] };
+const deckBefore = JSON.stringify(deckNodes);
+let projectDeck = presentationSlides;
+if (negative === "--negative-control=deck-order") {
+  const source = await readFile(new URL("../../engine/presentation.mjs", import.meta.url), "utf8");
+  const sorted = source.replace("return slides.map", "return slides.toSorted((a, b) => a.x - b.x).map");
+  assert.notEqual(sorted, source, "deck order negative control must change the projection");
+  ({ presentationSlides: projectDeck } = await import("data:text/javascript," + encodeURIComponent(sorted)));
+}
+const projectedDeck = projectDeck(deck, "page");
+assert.deepEqual(projectedDeck.map(({ id }) => id), ["right", "left", "earlier"],
+  "deck order follows rows and slides, omitting skipped slides");
+assert.deepEqual(projectedDeck.map(({ slideNumber }) => slideNumber), [1, 2, 3]);
+const deckPlayer = createPresentationSession(deck, "page");
+assert.equal(deckPlayer.start().slide.id, "right");
+assert.equal(deckPlayer.next().slide.id, "left");
+assert.equal(deckPlayer.next().slide.id, "earlier");
+assert.equal(deckPlayer.prev().slide.id, "left");
+deckPlayer.close();
+assert.deepEqual(presentationSlides({ getNode: id => id === "grid" ? { ...deckNodes.grid, childIds: [] } : deckNodes[id] },
+  "page"), [], "an empty deck does not fall back to loose frames");
+assert.equal(JSON.stringify(deckNodes), deckBefore, "presenting a deck does not mutate its graph");
+console.log("PASS deck order, skipped slides, empty deck and graph non-mutation");
 const expected = [
   { id: "intro", name: "Intro", index: 0, slideNumber: 1, duration: 2, autoplay: false, loop: false },
   { id: "last", name: "Last", index: 1, slideNumber: 2, duration: 4, autoplay: true, loop: true },

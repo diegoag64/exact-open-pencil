@@ -24,7 +24,7 @@ const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageCropFields = ["x", "y", "width", "height"];
 const boardTools = ["SHAPE_WITH_TEXT", "STICKY", "CONNECTOR", "SECTION", "TEXT"];
 const drawingTools = new Set([...boardTools, "RECTANGLE", "ELLIPSE", "LINE", "FRAME", "POLYGON", "STAR", "PEN", "PENCIL", "SPEC"]);
-const workspaceFile = /\.(fig|jam)$/i;
+const workspaceFile = /\.(fig|jam|deck)$/i;
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -1540,7 +1540,7 @@ class Workspace {
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
           <select class="copies" hidden></select><a class="download-copy" hidden></a>
-          <input type="file" id="open-fig-file" accept=".fig,.jam" hidden>
+          <input type="file" id="open-fig-file" accept=".fig,.jam,.deck" hidden>
         </aside>
       </div>`;
     this.find = (q) => root.querySelector(q);
@@ -6021,7 +6021,8 @@ class Workspace {
     const tab = this.tabs.get(id);
     const background = id !== this.active;
     // A language switch while the worker serializes must not rename this copy.
-    const extension = tab.state.documentKind === "board" ? ".jam" : ".fig";
+    const extension = /\.deck$/i.test(tab.filename) || tab.state.documentKind === "slides" ? ".deck"
+      : tab.state.documentKind === "board" ? ".jam" : ".fig";
     const name = tab.filename.replace(workspaceFile, "") + savePanelLabels(this.language).suffix + extension;
     const { revision, data } = await this.ask(tab.worker, {
       op: "save",
@@ -6121,7 +6122,8 @@ class Workspace {
   }
   labelCopyDownload() {
     const link = this.find(".download-copy");
-    link.textContent = this.copyText.download.replace("FIG", /\.jam$/i.test(link.download) ? "JAM" : "FIG");
+    const format = link.download?.match(workspaceFile)?.[1].toUpperCase() ?? "FIG";
+    link.textContent = this.copyText.download.replace("FIG", format);
   }
   showFontIssues() {
     const issues = this.state?.fontIssues ?? [];

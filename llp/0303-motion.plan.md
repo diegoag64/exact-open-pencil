@@ -34,7 +34,9 @@ Step 7 adds read-only build samples to top-level presentation slides. The build 
 
 Step 8 connects top-level slide builds to the web presenter. Automatic steps play on entry; Next plays pending click steps before advancing and settles an interrupted step. Previous undoes the last click step or enters the previous slide with its build complete. Chromium verified the rendered build pixels, pointer and keyboard navigation, restoration of the editing canvas and unchanged saved FIG layers.
 
-Next open step: present slides inside an imported DECK in deck order. Interactive states, overlays, transitions, Lottie, DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 9 admits imported DECKs to the web workspace and presents the slides in the first grid's row and child order, omitting skipped slides. The Node probes verify deck order and workspace navigation; the real-file browser and session checks are blocked on the verification host's missing runtimes.
+
+Next open step: run the imported DECK browser and session checks on a host with the pinned runtimes. Then verify imported slide transitions at a fixed clock. Interactive states, overlays, Lottie, DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -49,3 +51,4 @@ Next open step: present slides inside an imported DECK in deck order. Interactiv
 - [Step 6: held-clock easing, presets and stroke trim](../evidence/0303.md#step-6)
 - [Step 7: held-clock slide builds](../evidence/0303.md#step-7-held-clock-slide-builds)
 - [Step 8: web presenter build playback](../evidence/0303.md#step-8-web-presenter-build-playback)
+- [Step 9: imported DECK order](../evidence/0303.md#step-9-imported-deck-order)

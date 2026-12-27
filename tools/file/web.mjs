@@ -2238,7 +2238,7 @@ async function dropFiles(browser, engine) {
     assert.equal(await output.textContent(), failed);
     await send("body", [text]);
     await output.filter({ hasText: "Unsupported file" }).waitFor();
-    assert.equal(await output.textContent(), "Unsupported file. Choose a .fig document. \u2068notes.txt\u2069");
+    assert.equal(await output.textContent(), "Unsupported file. Choose a .fig, .jam, or .deck document. \u2068notes.txt\u2069");
     assert.equal(await tabs.count(), 4);
     // Drops during a failing save open, and still say that the save failed.
     for (const file of [good("fifth.fig"), text]) {
@@ -2263,7 +2263,7 @@ async function dropFiles(browser, engine) {
       else await tabs.nth(4).waitFor();
       await tab.locator('[data-page][aria-busy="false"]').waitFor();
       assert.match(await output.textContent(), file === text
-        ? /Write cancelled Unsupported file\. Choose a \.fig document\. \u2068notes\.txt\u2069$/ : /Write cancelled$/);
+        ? /Write cancelled Unsupported file\. Choose a \.fig, \.jam, or \.deck document\. \u2068notes\.txt\u2069$/ : /Write cancelled$/);
     }
     if (engine === "chromium") {
       const client = await context.newCDPSession(tab);

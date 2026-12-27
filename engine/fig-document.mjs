@@ -68,7 +68,7 @@ import { childOrderParent, movableNestedFrame, nestedSizingParent, resizableLaye
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
-import { documentVariableCatalog, documentVariableValue, layerVariableBindings, layerVariableValues } from "./variables.mjs";
+import { documentVariableCatalog, documentVariableValue, layerVariableBindings, layerVariableValues, preserveRenderVariableModes } from "./variables.mjs";
 import { vectorArtworkChildren } from "./vector.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
@@ -370,6 +370,8 @@ function motionTarget(state) {
 }
 
 function supportedBox(n) {
+  if (n.type === "SLIDE_GRID")
+    return [n.width, n.height].every(size => Number.isFinite(size) && size >= 0);
   if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
   if (vectorLayer(n) || n.type === "GROUP" || n.type === "CONNECTOR") return n.width >= 0 && n.height >= 0 &&
     fitsRaster(Math.max(1, n.width), Math.max(1, n.height));
@@ -383,7 +385,7 @@ function supported(page, scene = graph) {
     !layers ||
     layers.some(
       (n, i) =>
-        (!pageLeaf(n) && !(n.type === "GROUP" && vectorArtworkChildren(scene, n)) &&
+        (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !(n.type === "GROUP" && vectorArtworkChildren(scene, n)) &&
           !wholePageFrame(n, scene) && !rectangleFrame(n, scene) &&
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
@@ -451,12 +453,12 @@ let lastPublication, documentName;
 let browsedVariableId = null;
 
 async function open({ name, data, recovered, documentKind = "design" }) {
-  if (session || !/\.(fig|jam)$/i.test(name)) throw Error("Choose a .fig or .jam document");
+  if (session || !/\.(fig|jam|deck)$/i.test(name)) throw Error("Choose a .fig, .jam or .deck document");
   discoveredLibraries.clear();
   lastPublication = null;
   archive = data === undefined ? null : await openArchive(data);
   graph = archive ? archive.graph : createDocumentGraph(documentKind, "light");
-  documentName = name.replace(/\.(fig|jam)$/i, "");
+  documentName = name.replace(/\.(fig|jam|deck)$/i, "");
   const [page] = graph.getPages();
   if (!supported(page)) {
     throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, slides, components, component sets, instances and supported section pages");
@@ -1690,6 +1692,11 @@ async function render(rows, scene = graph) {
       withTextInkMeasurer(text => measureInk(renderer, text), () => {
         const bounds = rasterBounds(scene, node);
         // Keep unpainted layers selectable without an empty PNG.
+        // The deck can still present individual slides when its combined grid cannot fit.
+        if (node.type === "SLIDE_GRID" && (!bounds || !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))) {
+          clearedImages.push(row.id);
+          return;
+        }
         if (!bounds && (pageLeaf(node) || container(node) || (node.type === "GROUP" && vectorArtworkChildren(scene, node)))) {
           // The host may still hold the layer's previous painted image.
           clearedImages.push(row.id);
@@ -2395,7 +2402,16 @@ async function renderMotionSample(state, viewport, takeSample, slideId) {
 
   const { graph: scene } = extractExportGraph(graph,
     slideId ? { scope: "selection", nodeIds: [slideId] } : { scope: "page", pageId: state.page });
-  if (slideId) prepareSelectionRenderGraph(graph, scene, state.page, [slideId]);
+  if (slideId) {
+    const slide = scene.getNode(slideId);
+    if (slide.type === "SLIDE" && slide.parentId !== state.page) {
+      preserveRenderVariableModes(graph, scene, slide);
+      // A deck presents each slide independently of its row's layout and clipping.
+      scene.getNode(state.page).childIds = [slideId];
+      slide.parentId = state.page;
+      scene.clearAbsPosCache();
+    } else prepareSelectionRenderGraph(graph, scene, state.page, [slideId]);
+  }
   return withHeadlessExport(async (renderer, ck) => {
     const ids = scene.getNode(state.page).childIds;
     await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
