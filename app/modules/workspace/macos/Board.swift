@@ -264,7 +264,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   var focusHome: (() -> Void)?
   func finishWelcome() {
     recentStore.set(true, forKey: welcomeKey)
-    DispatchQueue.main.async { [weak self] in
+    Task { @MainActor [weak self] in
+      // Skip can arrive while Take the tour is still loading its first tab.
+      while self?.closed == false, self?.busy == true {
+        try? await Task.sleep(nanoseconds: 50_000_000)
+      }
       guard let self, !closed else { return }
       guard active.isEmpty else { return acceptLaunches() }
       focusHome?()
