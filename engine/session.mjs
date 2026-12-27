@@ -730,7 +730,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (slotOwner(graph, node)?.parentId === page &&
       !graph.closest(id, layer => layer.internalOnly)) return true;
     if (editableLabel(node, page, graph)) return true;
-    if (["GROUP", "VECTOR", "TEXT"].includes(node.type) && !node.isMask && vectorArtworkParent(page, node)) return true;
+    if (["GROUP", "VECTOR", "TEXT", "BOOLEAN_OPERATION"].includes(node.type) &&
+        !node.isMask && vectorArtworkParent(page, node)) return true;
+    if (node.type === "BOOLEAN_OPERATION" && !node.isMask && plainFrameAncestry(graph, node.parentId, page)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
@@ -879,7 +881,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
         !Array.from(ids).every(key)) return "invalid";
-    return ids.every(id => vectorTarget(page, id, op !== "boolean" && op !== "flatten")) ? null : "unknown-layer";
+    if (op === "boolean") {
+      const nodes = ids.map(id => graph.getNode(id));
+      if (nodes.some(node => !node || node.locked || node.internalOnly || node.isMask ||
+          (node.parentId !== page && !(selectable(page, node.id) && plainFrameAncestry(graph, node.parentId, page)))))
+        return "unknown-layer";
+      return nodes.length >= 2 && nodes.every(node => node.parentId === nodes[0].parentId) ? null : "vector-refused";
+    }
+    return ids.every(id => vectorTarget(page, id, op !== "flatten")) ? null : "unknown-layer";
   }
 
   // Validate the whole batch before touching history. Batches group absolute

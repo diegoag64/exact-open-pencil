@@ -29808,7 +29808,7 @@ async function drawAdditionalShapes(browser, engine) {
     await action("redo");
     assert.equal((await snapshot(8)).children, line.children);
     const selectLayer = async id => {
-      await tab.locator(`[data-layer="${id}"]`).click();
+      await tab.locator(`button[data-layer="${id}"]`).click();
       await board.and(tab.locator(`[data-selection="${id}"]`)).waitFor();
     };
     await selectLayer(line.selection);
@@ -30182,6 +30182,48 @@ async function drawAdditionalShapes(browser, engine) {
     await board.and(tab.locator(`[data-selection="${nested.selection}"][aria-busy="false"]`)).waitFor();
     await tab.screenshot({ path: capture + "/" + engine + "-authoring-nested-rectangle.png" });
     console.log("Passed nested rectangle authoring and FIG reopen", engine, browser.version());
+
+    await canvas.press("r");
+    await press([448, 130], [488, 151]);
+    await tab.mouse.up();
+    const cutter = (await snapshot(1)).selection;
+    assert.ok((await row(parent.selection)).contents.some(child => child.id === cutter));
+    await tab.locator(`button[data-layer="${nested.selection}"]`).click({ modifiers: ["Meta"] });
+    await board.and(tab.locator(`[data-selection="${cutter},${nested.selection}"]`)).waitFor();
+    await action("edit-menu");
+    await action("edit-booleanSubtract");
+    const result = await snapshot(2);
+    assert.equal(result.children, parent.children);
+    assert.equal(result.undo, "Subtract");
+    const checkBoolean = async () => {
+      const frame = await row(parent.selection);
+      assert.deepEqual(frame.contents.map(child => child.id), [result.selection]);
+      const [child] = frame.contents;
+      assert.deepEqual([child.parentId, child.x, child.y, child.width, child.height],
+        [frame.id, 420, 120, 120, 40]);
+    };
+    const sample = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d");
+      return [[460, 141], [430, 145]].map(([x, y]) => {
+        const p = ctx.getTransform().transformPoint({ x, y });
+        return [...ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data];
+      });
+    });
+    await checkBoolean();
+    const [hole, solid] = await sample();
+    assert.deepEqual(hole, [255, 255, 255, 255], "Subtract reveals the frame through the cutter");
+    assert.notDeepEqual(solid, hole, "Subtract keeps the base outside the cutter");
+    await action("undo");
+    assert.equal((await snapshot(3)).selection, cutter + "," + nested.selection);
+    assert.deepEqual((await row(parent.selection)).contents.map(child => child.id), [nested.selection, cutter]);
+    assert.deepEqual(await sample(), [solid, solid]);
+    await action("redo");
+    assert.equal((await snapshot(4)).selection, result.selection);
+    await checkBoolean();
+    await selectLayer(parent.selection);
+    await selectLayer(result.selection);
+    await tab.screenshot({ path: capture + "/" + engine + "-nested-frame-boolean.png" });
+    console.log("Passed nested frame Boolean authoring and history", engine, browser.version());
   } finally {
     await profile.close();
   }
