@@ -3,10 +3,11 @@ import { setFigCanvasCompressor } from "@open-pencil/core/io/formats/fig";
 import { buildFigCanvas } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/compress.js";
 import { estimateTextSize } from "@open-pencil/core/layout";
 import { traceSmoothRect } from "@open-pencil/scene-graph/paths";
-import { dispatch, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
+import { dispatch, nativeDocumentStorage, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
 import { fontFallbackEntry, fontManager } from "@open-pencil/core/text";
 import { allowOnlineFonts, downloadThroughHost } from "./online-fonts.mjs";
 import { forgetInstalledFonts, loadInstalledFont } from "./installed-fonts.mjs";
+import { nativeStorage } from "./storage-macos.mjs";
 import { MacOSTransferProvider } from "./transfer-providers.mjs";
 import { decodeBase64, DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";
 
@@ -85,16 +86,24 @@ function useFontCache(version) {
 // A number field can submit while its draft is still rendering. The
 // document and headless renderer must finish one operation at a time.
 let pending = Promise.resolve();
+function enqueue(run) {
+  const reply = pending.then(run);
+  pending = reply.then(() => {}, () => {});
+  return reply;
+}
 const transfers = new Map();
 window.cancelTransfer = id => transfers.get(id)?.abort();
 window.exchange = message => {
   const id = message.op === "transfer" ? message.transferId : null;
   const controller = id == null ? null : new AbortController();
   if (controller) transfers.set(id, controller);
-  const reply = pending.then(() => exchange(message, controller?.signal));
-  pending = reply.then(() => {}, () => {});
+  const reply = enqueue(() => exchange(message, controller?.signal));
   return id == null ? reply : reply.finally(() => transfers.delete(id));
 };
+const storage = nativeStorage(
+  request => window.webkit.messageHandlers.scopedFiles.postMessage(request),
+  enqueue, nativeDocumentStorage,
+);
 
 function bindPasteboard(message, signal) {
   const { transferId: id, entries = {}, files = [] } = message;
@@ -134,8 +143,14 @@ async function exchange(message, signal) {
   }
   let result;
   try {
-    const nativeTransfer = signal && bindPasteboard(message, signal);
-    result = await dispatch(message, undefined, undefined, nativeTransfer);
+    if (message.op === "scopedSave") result = await storage.save(message);
+    else if (message.op === "scopedDiscard") return JSON.stringify(await storage.discard());
+    else {
+      const nativeTransfer = signal && bindPasteboard(message, signal);
+      result = await dispatch(message, undefined, undefined, nativeTransfer);
+      if (message.op === "open" || message.op === "new")
+        storage.opened(message.name, message.recovered ? message.draftId : undefined);
+    }
   } catch (error) {
     if (error instanceof UnsupportedPage) return { unsupportedPage: true };
     throw error;
@@ -147,6 +162,7 @@ async function exchange(message, signal) {
   }
   const snapshot = message.op === "transfer" ? result.state : result;
   if (snapshot) {
+    if (typeof snapshot.dirty === "boolean") await storage.changed(snapshot);
     if (snapshot.pixels instanceof Uint8Array) snapshot.pixels = Array.from(snapshot.pixels);
     traceRows(snapshot.rows);
     for (const page of snapshot.panePages ?? []) if (page.rows !== snapshot.rows) traceRows(page.rows);

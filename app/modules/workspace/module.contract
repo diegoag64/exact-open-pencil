@@ -53,6 +53,8 @@ module:
     command closeInactive(key: string) once
     event unsaved(value: string)
     command resolveClose(choice: string) once
+    event automationConsent(value: string)
+    command resolveAutomationConsent(choice: string) once
     command tour() once
     command nextChapter() once
     command previousChapter() once

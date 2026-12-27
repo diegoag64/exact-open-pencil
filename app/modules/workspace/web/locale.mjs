@@ -381,6 +381,36 @@ export const panelLabels = {
   "zh-CN": {"navigation": "移动面板导航", "layers": "图层", "pages": "页面", "design": "设计", "position": "位置", "noSelection": "未选择任何内容"},
 };
 
+export const gapLabels = {
+  "en": { HORIZONTAL: "Horizontal gap", VERTICAL: "Vertical gap" },
+  "ar": { HORIZONTAL: "المسافة الأفقية", VERTICAL: "المسافة العمودية" },
+  "de": { HORIZONTAL: "Horizontaler Abstand", VERTICAL: "Vertikaler Abstand" },
+  "es": { HORIZONTAL: "Espaciado horizontal", VERTICAL: "Espaciado vertical" },
+  "fr": { HORIZONTAL: "Espacement horizontal", VERTICAL: "Espacement vertical" },
+  "it": { HORIZONTAL: "Spaziatura orizzontale", VERTICAL: "Spaziatura verticale" },
+  "ja": { HORIZONTAL: "水平方向の間隔", VERTICAL: "垂直方向の間隔" },
+  "ko": { HORIZONTAL: "가로 간격", VERTICAL: "세로 간격" },
+  "pl": { HORIZONTAL: "Odstep poziomy", VERTICAL: "Odstep pionowy" },
+  "pt-BR": { HORIZONTAL: "Espaçamento horizontal", VERTICAL: "Espaçamento vertical" },
+  "ru": { HORIZONTAL: "Горизонтальный отступ", VERTICAL: "Вертикальный отступ" },
+  "zh-CN": { HORIZONTAL: "水平间距", VERTICAL: "垂直间距" },
+};
+
+export const paddingLabels = {
+  "en": { paddingTop: "Top padding", paddingRight: "Right padding", paddingBottom: "Bottom padding", paddingLeft: "Left padding" },
+  "ar": { paddingTop: "الحشوة العلوية", paddingRight: "الحشوة اليمنى", paddingBottom: "الحشوة السفلية", paddingLeft: "الحشوة اليسرى" },
+  "de": { paddingTop: "Innenabstand oben", paddingRight: "Innenabstand rechts", paddingBottom: "Innenabstand unten", paddingLeft: "Innenabstand links" },
+  "es": { paddingTop: "Relleno superior", paddingRight: "Relleno derecho", paddingBottom: "Relleno inferior", paddingLeft: "Relleno izquierdo" },
+  "fr": { paddingTop: "Marge intérieure en haut", paddingRight: "Marge intérieure à droite", paddingBottom: "Marge intérieure en bas", paddingLeft: "Marge intérieure à gauche" },
+  "it": { paddingTop: "Spaziatura interna superiore", paddingRight: "Spaziatura interna destra", paddingBottom: "Spaziatura interna inferiore", paddingLeft: "Spaziatura interna sinistra" },
+  "ja": { paddingTop: "上パディング", paddingRight: "右パディング", paddingBottom: "下パディング", paddingLeft: "左パディング" },
+  "ko": { paddingTop: "위쪽 패딩", paddingRight: "오른쪽 패딩", paddingBottom: "아래쪽 패딩", paddingLeft: "왼쪽 패딩" },
+  "pl": { paddingTop: "Dopełnienie górne", paddingRight: "Dopełnienie prawe", paddingBottom: "Dopełnienie dolne", paddingLeft: "Dopełnienie lewe" },
+  "pt-BR": { paddingTop: "Espaçamento interno superior", paddingRight: "Espaçamento interno direito", paddingBottom: "Espaçamento interno inferior", paddingLeft: "Espaçamento interno esquerdo" },
+  "ru": { paddingTop: "Отступ сверху", paddingRight: "Отступ справа", paddingBottom: "Отступ снизу", paddingLeft: "Отступ слева" },
+  "zh-CN": { paddingTop: "上内边距", paddingRight: "右内边距", paddingBottom: "下内边距", paddingLeft: "左内边距" },
+};
+
 // The Mac port saves a separate FIG and refuses to overwrite an existing file.
 const savePanelText = {
   en: [" copy", "Choose a new filename. Existing files cannot be replaced."],
