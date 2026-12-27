@@ -639,7 +639,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     sequence = 0,
     closed = false,
     picker = null,
-    typing = null;
+    typing = null,
+    moveGesture = null;
   let saved = initiallyDirty ? Symbol("unwritten repair") : null,
     saving = null;
   let shaderDrawQueue = Promise.resolve();
@@ -810,10 +811,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
 
   // Validate the whole batch before touching history. Batches group absolute
   // positions, so a malformed inner move cannot leave a partially applied edit.
-  function validate(page, intent, selection, depth = 0) {
+  function validate(page, intent, selection, depth = 0, gestured = false) {
     if (!intent || typeof intent !== "object" || depth > 16) return "invalid";
     const { kind, id, x, y, width, height, name, zoom, value, items } = intent;
     if (depth && kind !== "move" && kind !== "batch") return "invalid";
+    if ((kind === "move" || kind === "batch") && Object.hasOwn(intent, "gesture")) {
+      if (!key(intent.gesture)) return "invalid";
+      gestured = true;
+    }
     switch (kind) {
       case "removeGuide":
       case "moveGuide": {
@@ -905,6 +910,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return null;
       }
       case "move":
+        if (gestured && graph.closest(id, layer => layer.id !== page && layer.locked)) return "locked";
         return moveError(page, id) ?? (finite(x, y) ? null : "invalid");
       case "duplicate": {
         const node = graph.getNode(id);
@@ -940,7 +946,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "batch":
         if (!Array.isArray(items) || !items.length) return "invalid";
         for (const item of items) {
-          const error = validate(page, item, selection, depth + 1);
+          const error = validate(page, item, selection, depth + 1, gestured);
           if (error) return error;
         }
         return null;
@@ -1069,6 +1075,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   // A step's edited-field marks, kept across Undo for Redo: pinned position
   // steps record none, and saving an unmarked field keeps the opened value.
   const redoMarks = new WeakMap(), moveMarks = new WeakMap();
+
+  function moveTargets(intent, targets = new Set()) {
+    if (intent.kind === "move") targets.add(intent.id);
+    else for (const item of intent.items) moveTargets(item, targets);
+    return targets;
+  }
 
   function replayHistory(kind) {
     const undoing = kind === "undo";
@@ -1266,6 +1278,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       view.draft = null;
       if (picker?.view === view.token) picker = null;
       if (typing?.view === view.token) typing = null;
+      moveGesture = null;
       sequence++;
       journal.push({ view: view.token, intent });
       // Keep only metadata in the retry cache. Sync pulls the new page's rows.
@@ -1287,6 +1300,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (!settingEdit.changes.length) return metadata(view);
     }
     if (kind === "vector") return editVector(view, intent, renderContext);
+    const gesturedMove = (kind === "move" || kind === "batch") && intent.gesture !== undefined;
     // Core's low-level updater records edited fields even for an unchanged value.
     if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
     const style = insertionStyle(view, intent);
@@ -1351,6 +1365,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       const root = nestedSizingParent(graph, node, page)?.id ?? id;
       if (!getTextMeasurer() && resizesText(root)) return refuse("unmeasured-text");
     }
+    if (!gesturedMove) moveGesture = null;
     sequence++;
     if (kind === "camera") {
       view.camera = { x, y, zoom: intent.zoom };
@@ -1492,9 +1507,26 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       }
       case "move":
       case "batch": {
-        const introduced = new Map();
-        move(intent, introduced);
-        if (cursor() !== before) moveMarks.set(history.peekUndo(), introduced);
+        let introduced = new Map();
+        if (gesturedMove) {
+          const targets = JSON.stringify([...moveTargets(intent)].sort());
+          if (moveGesture?.view !== view.token || moveGesture.gesture !== intent.gesture || moveGesture.targets !== targets)
+            moveGesture = { view: view.token, gesture: intent.gesture, targets, key: uuid() };
+          const previous = history.peekUndo();
+          if (previous?.coalesceKey === moveGesture.key) introduced = moveMarks.get(previous) ?? introduced;
+          history.runBatch("Nudge", () => move(intent, introduced), moveGesture.key);
+          if (history.peekUndo()?.coalesceKey === moveGesture.key) {
+            moveMarks.set(history.peekUndo(), introduced);
+          } else if (previous?.coalesceKey === moveGesture.key) {
+            for (const [id, fields] of introduced) {
+              const node = graph.getNode(id);
+              node.source.editedFields = node.source.editedFields.filter(key => !fields.includes(key));
+            }
+          }
+        } else {
+          move(intent, introduced);
+          if (cursor() !== before) moveMarks.set(history.peekUndo(), introduced);
+        }
         break;
       }
       case "resize":
@@ -1580,8 +1612,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
     if (cursor() !== before) {
-      if ((kind === "move" || kind === "batch") && history.peekUndo()) {
-        moveOwners.set(history.peekUndo(), view.token);
+      const step = history.peekUndo();
+      if ((kind === "move" || kind === "batch") && step &&
+          (!gesturedMove || step.coalesceKey === moveGesture.key)) {
+        moveOwners.set(step, view.token);
       }
       if (variableEdits.has(kind)) variableEntries.add(history.peekUndo());
       emptied = removed;
@@ -1836,6 +1870,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (closed || saving) throw new Error("save unavailable");
       picker = null;
       typing = null;
+      moveGesture = null;
       journal.push({ save: "begin" });
       const ticket = { ...header(), cursor: cursor() };
       saving = ticket;

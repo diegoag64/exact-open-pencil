@@ -497,6 +497,20 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
     if not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
+    if authoring and (os.environ.get("PENCIL_REPEATED_NUDGE") == "1" or
+                      all(os.environ.get(scope) != "1" for scope in ("PENCIL_ALT_DUPLICATE", "PENCIL_SHIFT_RESIZE"))):
+        subprocess.run([bun, "-e", """
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { figFormat } from "@open-pencil/core/io";
+const graph = new SceneGraph(), page = graph.getPages()[0].id;
+for (const [name, x, locked] of [["Nudge", 160, false], ["Locked", 380, true]]) {
+  graph.createNode("RECTANGLE", page, {
+    name, x, y: 150, width: 90, height: 70, locked,
+    fills: [{ type: "SOLID", color: { r: 0.2, g: 0.4, b: 0.8, a: 1 }, opacity: 1, visible: true }],
+  });
+}
+await Bun.write(process.env.NUDGE_FIXTURE, (await figFormat.writeDocument(graph)).data);
+"""], cwd=SOURCE, check=True, env={**os.environ, "NUDGE_FIXTURE": str(capture / "nudge.fig")})
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
             else "--paint-content-redraw" if content_redraw
             else "--paint-settle-frame" if settle_frame

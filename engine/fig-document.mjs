@@ -326,6 +326,12 @@ function movableLayer(node, scene = graph) {
   return pageLeaf(node) || movableFrame(node, scene);
 }
 
+function canNudge(node, page) {
+  return node?.parentId === page
+    ? !node.locked && !node.internalOnly && !node.isMask && movableLayer(node)
+    : movableNestedFrame(graph, node, page);
+}
+
 function canvasDuplicate(node, page) {
   return node?.parentId === page && node.visible && !node.locked && !node.internalOnly &&
     !node.isMask && movableLayer(node);
@@ -579,6 +585,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
     if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
+    if (canNudge(n, graph.pageOf(n.id))) row.nudgable = true;
     if (!row.nested && canvasDuplicate(n, graph.pageOf(n.id))) row.duplicable = true;
     if (!row.nested && frameTypes.has(n.type) && n.visible && !n.locked &&
         graph.getNode(n.parentId)?.type === "CANVAS" && getNodeEditCapability(graph, n.id).editable)
@@ -2438,17 +2445,20 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     intent = { ...intent, revision: discoveredLibraries.get(`${intent.libraryId}\0${intent.revisionId}`) ?? null };
   }
   if (intent.kind === "translateSelection") {
-    const { ids, dx, dy } = intent;
-    const movable = current.selection.filter(id => !graph.getNode(id)?.locked);
+    const { ids, dx, dy, gesture } = intent;
+    const nudge = Object.hasOwn(intent, "gesture");
+    if (nudge && (typeof gesture !== "string" || !gesture.length)) throw Error("Invalid selection move");
+    const movable = current.selection.filter(id => nudge
+      ? canNudge(graph.getNode(id), current.page) : !graph.getNode(id)?.locked);
     if (!Array.isArray(ids) || !ids.length || ids.length !== movable.length ||
         !ids.every((id, i) => id === movable[i]) || !Number.isFinite(dx) || !Number.isFinite(dy))
       throw Error("Invalid selection move");
     const items = ids.map(id => {
       const node = graph.getNode(id);
-      if (!movableLayer(node) || node.locked) throw Error("Unsupported layer");
+      if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
       return { kind: "move", id, x: node.x + dx, y: node.y + dy };
     });
-    intent = { kind: "batch", items };
+    intent = { kind: "batch", items, ...(nudge && { gesture }) };
   }
   const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
   const layoutRoot = !layoutTarget ? null : layoutTarget.parentId === current.page ? layoutTarget
