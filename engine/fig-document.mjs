@@ -467,6 +467,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL" || n.layoutMode === "GRID")) {
       row.layoutMode = n.layoutMode;
       row.paddingTop = n.paddingTop;
+      row.paddingRight = n.paddingRight;
+      row.paddingBottom = n.paddingBottom;
+      row.paddingLeft = n.paddingLeft;
       if (n.layoutMode !== "GRID") row.itemSpacing = n.itemSpacing;
     }
     // Frame padding uses rectangular hits even outside a painted corner.
