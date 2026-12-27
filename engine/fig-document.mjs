@@ -234,7 +234,7 @@ function fitsRaster(width, height) {
 }
 
 function container(node) {
-  return node?.type === "FRAME" || node?.type === "SECTION";
+  return ["FRAME", "SECTION", "COMPONENT", "INSTANCE"].includes(node?.type);
 }
 
 // A transformed section can expose ordinary frames and rectangle leaves.
@@ -297,7 +297,7 @@ async function open({ name, data, recovered }) {
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles, simple ellipses and lines, text, sticky notes and pages starting with a frame or section");
+    throw Error("This version supports top-level rectangles, simple ellipses and lines, text, sticky notes and pages starting with a frame, section, component or instance");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
@@ -1729,7 +1729,7 @@ async function transfer(message, state, native) {
       const [page] = scene.getPages();
       for (const [hash, { bytes }] of images) scene.images.set(hash, bytes);
       for (const [id, { type, parent, props }] of created)
-        scene.createNode(type, parent === state.page ? page.id : parent, props, id);
+        scene.createNode(type, parent === state.page ? page.id : parent === graph.rootId ? scene.rootId : parent, props, id);
       await render(scene.getChildren(page.id), scene);
     },
     async decodeImage(bytes, type) {

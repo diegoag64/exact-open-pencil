@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
 import { materializeFigFragment } from "@open-pencil/fig";
-import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
+import { encodeFigmaClipboard, parseFigmaClipboard } from "@open-pencil/fig/clipboard";
 import { forEachImageReference } from "@open-pencil/fig/node-change";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { convertColor } from "@open-pencil/scene-graph/color";
 import { computeImageHash } from "@open-pencil/scene-graph/images";
+import { createInstance, getLayerOverride, instanceLayerSource, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
 import { buildFigKiwi, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
 import { deflateSync } from "fflate";
 import { bindDocument } from "../../engine/session.mjs";
@@ -160,6 +161,126 @@ try {
     assert.equal(destination.getNode(pasted.id), undefined);
   }
   console.log("PASS cutting and pasting preserves LTR and RTL text direction");
+
+  const cardFill = { type: "SOLID", color: { r: 0.32, g: 0.55, b: 0.68, a: 1 }, visible: true, opacity: 1 };
+  const cardPhoto = Uint8Array.from(Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAABQAAAANCAIAAAAmMtkJAAAA4klEQVR4nGM4ev892YjhwJ23xKO/p8OQuQy7b74mEgF1QhBchGHbtZfEILhOCIIIMmy8/JxIBNcJF2FYc+EpGnJrbPJsbfHpbMOUAupE5jIsP/sYjhwq65xrG+Ca/Xs7giZ2IStAQwyLTj2EINvSGqyaQ6f2wNWgIYa5x++b51ZYFVbh0Rwxsy967gSgSjTEYJJZRqTmuIWTEpdOSVk5LX3tjBlH7gIRmZqzNs6afPA2VLOGX6FWYLFOSKleeLlBVKVRbLVJQi1+zblb5zCoeOSqeedj1WyWXG+R1miV2YxLMwCurfyBwf8E+gAAAABJRU5ErkJggg==", "base64",
+  ));
+  const cardHash = computeImageHash(cardPhoto);
+  const cardDigest = sha256(cardPhoto);
+  fixture.images.set(cardHash, cardPhoto);
+  const component = fixture.createNode("COMPONENT", page.id, {
+    name: "Photo card", x: 12, y: 30, width: 112, height: 100, fills: [cardFill],
+  });
+  fixture.createNode("RECTANGLE", component.id, {
+    name: "Card photo", x: 2, y: 3, width: 100, height: 65,
+    fills: [{ ...fixture.getChildren(nested.id)[0].fills[0], imageHash: cardHash }],
+  });
+  fixture.createNode("TEXT", component.id, {
+    name: "Clipboard proof", x: 3, y: 69, width: 100, height: 24, text: "Clipboard proof",
+  });
+  const holder = fixture.createNode("FRAME", page.id, {
+    name: "Instance holder", x: 155, y: 30, width: 140, height: 120,
+  });
+  const instance = createInstance(fixture, component.id, holder.id, { x: 5, y: 8 });
+  assert.ok(instance);
+  const [, instanceCaption] = fixture.getChildren(instance.id);
+  fixture.updateNode(instanceCaption.id, { text: "Instance proof" });
+  recordInstanceOverride(fixture, instanceCaption.id, ["text"]);
+  const selectionIds = [component.id, holder.id];
+  const instanceHtml = await buildFigmaClipboardHTML([component, holder], fixture);
+  const sourceOptions = { doc: document(fixture, { doc: "source", page: page.id }), pageId: page.id };
+  const cardChildren = [
+    ["RECTANGLE", "Card photo", 2, 3, "", cardDigest, []],
+    ["TEXT", "Clipboard proof", 3, 69, "Clipboard proof", null, []],
+  ];
+  const expectedHolder = ["FRAME", "Instance holder", 155, 30, "", null, [
+    ["INSTANCE", "Photo card", 5, 8, "", null, [
+      cardChildren[0], ["TEXT", "Clipboard proof", 3, 69, "Instance proof", null, []],
+    ]],
+  ]];
+  function checkCard(graph, componentId, holderId) {
+    assert.deepEqual(project(graph, componentId), ["COMPONENT", "Photo card", 12, 30, "", null, cardChildren]);
+    assert.deepEqual(project(graph, holderId), expectedHolder);
+    const [copy] = graph.getChildren(holderId);
+    assert.equal(copy.componentId, componentId);
+    assert.deepEqual(graph.getChildren(copy.id).map(node => instanceLayerSource(graph, node)?.id),
+      graph.getNode(componentId).childIds);
+    assert.equal(getLayerOverride(graph, graph.getChildren(copy.id)[1], "text"), "Instance proof");
+  }
+  async function readFragment(html) {
+    const parsed = await parseFigmaClipboard(html);
+    assert.ok(parsed);
+    const images = new Map();
+    forEachImageReference(parsed.nodes, ({ hash, dataBlob }) => {
+      if (dataBlob !== undefined) images.set(Buffer.from(hash).toString("hex"), parsed.blobs[dataBlob]);
+    });
+    return materializeFigFragment(parsed.nodes, parsed.blobs, { images });
+  }
+
+  await controller.copy({ ...sourceOptions, selectionIds });
+  assert.equal(written.plainText, "Photo card\nCard photo\nClipboard proof\nInstance holder\nPhoto card\nCard photo\nInstance proof");
+  const external = await readFragment(written.figmaHtml);
+  assert.equal(external.rootIds.length, 2);
+  checkCard(external.graph, ...external.rootIds);
+  console.log("PASS port -> pinned OpenPencil reader: component, nested instance, source layers, plain text and image SHA-256", cardDigest);
+
+  const previousUndo = view.snapshot().undo;
+  const instanceResult = await paste(instanceHtml);
+  assert.ok(instanceResult.undoGroupId);
+  const pastedRoots = destination.getChildren(destinationPage.id).map(node => node.id);
+  assert.equal(pastedRoots.length, 2);
+  assert.notEqual(pastedRoots[0], component.id);
+  checkCard(destination, ...pastedRoots);
+  await controller.copy({
+    doc: document(destination, view.snapshot()), pageId: destinationPage.id, selectionIds: pastedRoots,
+  });
+  const copiedAgain = await readFragment(written.figmaHtml);
+  checkCard(copiedAgain.graph, ...copiedAgain.rootIds);
+  assert.equal(view.snapshot().undo, "Paste");
+  assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+  assert.deepEqual(destination.getChildren(destinationPage.id), []);
+  assert.equal(view.snapshot().undo, previousUndo);
+  console.log("PASS pinned OpenPencil writer -> port: remapped instance and layer IDs, image SHA-256, re-copy and one-step undo");
+
+  const writtenBeforeCut = written;
+  await assert.rejects(controller.cut({ ...sourceOptions, selectionIds: [component.id] }), { code: "UNSUPPORTED_FLAVOR" });
+  assert.equal(written, writtenBeforeCut);
+  assert.equal(fixture.getNode(instance.id).componentId, component.id);
+  await controller.copy({ ...sourceOptions, selectionIds: [holder.id] });
+  assert.equal(written.plainText, "Instance holder\nPhoto card\nCard photo\nInstance proof");
+  const separate = await readFragment(written.figmaHtml);
+  assert.equal(separate.rootIds.length, 1);
+  assert.equal(separate.dependencyPageIds.length, 1);
+  const [definition] = separate.graph.getChildren(separate.dependencyPageIds[0]);
+  checkCard(separate.graph, definition.id, separate.rootIds[0]);
+
+  await paste(await buildFigmaClipboardHTML([holder], fixture));
+  assert.equal(destination.getPages().length, 1);
+  const [visiblePage, dependencyPage] = destination.getPages(true);
+  assert.equal(dependencyPage.internalOnly, true);
+  checkCard(destination, destination.getChildren(dependencyPage.id)[0].id, destination.getChildren(visiblePage.id)[0].id);
+  assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+  assert.deepEqual(destination.getPages(true).map(node => node.id), [destinationPage.id]);
+  assert.deepEqual(destination.getChildren(destinationPage.id), []);
+  console.log("PASS instance-only selection carries its definition on a hidden page and undoes both together");
+
+  const parsedInstance = await parseFigmaClipboard(instanceHtml);
+  const beforeInvalid = view.snapshot(), imagesBeforeInvalid = [...destination.images];
+  for (const [mutate, code] of [
+    [change => { delete change.symbolData; }, "MALFORMED_PAYLOAD"],
+    [change => { change.symbolData.symbolID = { sessionID: 0, localID: 99999 }; }, "MALFORMED_PAYLOAD"],
+    [change => { change.symbolData.uniformScaleFactor = 2; }, "UNSUPPORTED_FLAVOR"],
+  ]) {
+    const nodes = structuredClone(parsedInstance.nodes);
+    mutate(nodes.find(node => node.type === "INSTANCE"));
+    await assert.rejects(paste(encodeFigmaClipboard(nodes, parsedInstance.blobs, 1)), { code });
+    assert.deepEqual(view.snapshot(), beforeInvalid);
+    assert.deepEqual([...destination.images], imagesBeforeInvalid);
+    assert.deepEqual(destination.getPages(true).map(node => node.id), [destinationPage.id]);
+    assert.equal(controller.getHandleStore("destination").stats().liveCount, 0);
+  }
+  console.log("PASS missing, dangling and unsupported instance payloads leave graph, assets and undo unchanged");
 } finally {
   controller.dispose();
   session.close();
