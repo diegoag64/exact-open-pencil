@@ -51,6 +51,16 @@ existing opener accepts FIG, not PEN.
 checks oversized transfers, reopenable page order, and pointer-positioned
 image drops without changing the native or external-reader requirements.
 
-Next open step: connect the native workspace to the transfer controller and
-verify a nested selection with images across documents and in a compatible
-external reader. Image/icon acquisition and crop/replacement are still open.
+[Step 5 native workspace transfer](../evidence/0209.md#step-5): route AppKit
+canvas copy, cut, paste and file drop through the shared controller without
+replacing native text editing or the File Open queue. The named pasteboard
+and controller probes passed; the packaged native witness did not run.
+
+Next open step: run `python3 tools/parity/scratch.py run python3 tools/native.py --transfer`
+and capture the native cross-document proof. On macOS 26.6.2 the Swift
+compiler for the generated witness exited on signal 9 twice. Compare a
+production-only package with a transfer-only witness build to isolate the
+cost of compiling the full probe suite. Then verify nested selection and
+image exchange with a reader that accepts the document body, not just the
+Figma-style HTML envelope.
+Image/icon acquisition and crop/replacement are still open.
