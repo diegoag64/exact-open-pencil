@@ -21,7 +21,7 @@ const arabic = fontFallbackEntry("arabic", navigator.userAgent);
 self.fallbackFamilies = new Set([...cjk.remoteFamilies, ...arabic.remoteFamilies]);
 
 function encode(data) {
-  const bytes = new Uint8Array(data);
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
   let value = "";
   for (let i = 0; i < bytes.length; i += 32768)
     value += String.fromCharCode(...bytes.subarray(i, i + 32768));

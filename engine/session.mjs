@@ -1932,13 +1932,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
       },
       snapshot: () => (!active() ? refuse("detached") : specWork ? refuse("spec-busy") : snapshot(view)),
-      async exportCurrent(expectedTarget) {
+      async exportCurrent(expectedTarget, format) {
         if (!active()) throw Error("detached");
         return readDocumentState(async () => {
           const { target, settings } = exportSettings(view);
           if (expectedTarget !== undefined && !isEqual(target, expectedTarget)) throw Error("stale");
+          if (format !== undefined && (format !== "SVG" || target.scope !== "selection" || target.nodeIds.length !== 1))
+            throw Error("SVG export requires one selected layer");
           const at = { revision, visit: view.visit };
-          const file = await exportAssets(graph, target, settings);
+          const file = await exportAssets(graph, target, format === "SVG" ? [{ format: "svg" }] : settings);
           if (active() && at.revision === revision && at.visit === view.visit &&
               isEqual(target, exportSettings(view).target)) {
             view.exportResult = { ...at, target, warnings: structuredClone(file.warnings) };
