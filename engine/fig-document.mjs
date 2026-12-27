@@ -859,7 +859,7 @@ async function projection(index = chapter, prepared) {
     if (single?.type === "COMPONENT" || single?.type === "COMPONENT_SET" || single?.type === "INSTANCE") {
       const definitions = single.type === "INSTANCE" ? componentPropertyDefinitions(graph, single)
         : single.componentPropertyDefinitions;
-      state.componentPropertyDefinitions = definitions.filter(def => def.type === "BOOLEAN")
+      state.componentPropertyDefinitions = definitions.filter(def => def.type === "BOOLEAN" || def.type === "TEXT")
         .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
       if (single.type === "INSTANCE") {
         state.componentPropertyAssignments = Object.fromEntries(state.componentPropertyDefinitions

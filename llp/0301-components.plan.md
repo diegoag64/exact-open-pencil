@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-library.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
+**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-library.mjs`, `tools/session/component-text.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
 **Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/fixtures/slots.fig`
 **Related:** LLP 0300, LLP 0209
 
@@ -43,4 +43,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 8 evidence](../evidence/0301.md#step-8-author-boolean-visibility-properties) shows that the session and FIG worker can create and link a Boolean visibility property, edit its default and override it on an instance. History, replay, refusal and FIG reopen checks pass; a Chromium worker raster distinguishes inheriting and overriding instances.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next: add text definition-property authoring and use it to exercise exposed nested instances in a separate step. Variant editing and slot authoring remain open. Run the Step 7 workspace authoring probe with the pinned Exact SDK to verify publishing, browsing and insertion in Chromium and WebKit. The Step 8 property controls are not wired into the workspace, and native workspace parity remains unverified.
+[Step 9 evidence](../evidence/0301.md#step-9-author-text-definition-properties) extends property authoring to `TEXT` definitions: exposing a text layer's `TEXT` field, editing the default value while preserving explicit instance overrides, and overriding text on an instance. Session, Core parity, history, replay, refusal, Chromium worker raster and FIG reopen checks pass.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: support exposed nested instances and verify editing an exposed nested instance's property from an outer instance. Property rename/delete, direct bound-text editing synchronization, variant editing and slot authoring remain open. Run the Step 7 workspace authoring probe with the pinned Exact SDK to verify publishing, browsing and insertion in Chromium and WebKit. The Step 8–9 property controls are not wired into the workspace, and native workspace parity remains unverified.
