@@ -15,6 +15,7 @@ from file import bundle, bundle_web_helpers
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write-visual", type=Path, metavar="PNG")
+    parser.add_argument("--write-formula-visual", type=Path, metavar="PNG")
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--negative-control", action="store_true", help="keep the saved boxes instead of measuring")
     control.add_argument("--base-admission", action="store_true", help="admit variable/style intents without installing the measurer")
@@ -23,6 +24,8 @@ def main():
     control.add_argument("--values", action="store_true", help="edit variable values in the web workspace through undo and reopen")
     control.add_argument("--styles", action="store_true", help="edit shared styles in the web workspace through undo and reopen")
     args = parser.parse_args()
+    if args.write_formula_visual and not args.values:
+        parser.error("--write-formula-visual requires --values")
     bun = runtime()
     print("OpenPencil", LEDGER["source"], "· Bun", LEDGER["bun"], flush=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
@@ -63,6 +66,8 @@ def main():
         command = ["node", scripts / probe, SOURCE, work]
         if args.write_visual:
             command.extend(["--write-visual", args.write_visual.resolve()])
+        if args.write_formula_visual:
+            command.extend(["--write-formula-visual", args.write_formula_visual.resolve()])
         if args.base_admission:
             command.append("--base-admission")
         if args.values or args.styles:
