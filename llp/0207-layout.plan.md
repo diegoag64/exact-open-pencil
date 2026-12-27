@@ -59,13 +59,21 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 22. Scrub the top padding of one eligible top-level flex frame on the canvas. Preview reflow without changing the live document, and commit one `paddingTop` edit on release. Compare the preview, settled reflow and one-step history with pinned Core.
 
-**Next:** Add the right-padding canvas handle for the same eligible frame. Check that dragging inward increases padding, and compare the preview, clamp and one-step history with pinned Core. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+23. Scrub the right padding of the same eligible frame on the canvas. Drag leftward to increase padding, and compare the transient preview, zero clamp, settled reflow and one-step history with pinned Core.
+
+24. Scrub the bottom padding of the same eligible frame on the canvas. Drag upward to increase padding. Compare the transient preview, zero clamp, settled reflow and one-step history with pinned Core, and check priority where the padding handles overlap.
+
+**Next:** Add the left-padding canvas handle. Verify that dragging rightward increases padding, and compare the preview, clamp and one-step history with pinned Core. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 24 evidence](../evidence/0207.md#step-24-workspace-canvas-bottom-padding) covers the bottom-padding scrub, cancellation, clamp, overlap priority, settled reflow and history.
+
+[Step 23 evidence](../evidence/0207.md#step-23-workspace-canvas-right-padding) covers the right-padding scrub, cancellation, settled reflow and history.
 
 [Step 22 evidence](../evidence/0207.md#step-22-workspace-canvas-top-padding) covers the top-padding scrub, cancellation, settled reflow and history. The inherited Step 7 inspector-focus assertion also fails on the Step 21 base.
 

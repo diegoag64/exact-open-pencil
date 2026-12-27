@@ -600,13 +600,27 @@ function canvasGapMarks(node, scene) {
 }
 
 function canvasPaddingMarks(node) {
-  const height = Math.min(node.paddingTop, node.height);
-  if (!(height > 0 && node.width > 0)) return [];
-  return [{
+  if (!(node.width > 0 && node.height > 0)) return [];
+  const marks = [];
+  const top = Math.min(node.paddingTop, node.height);
+  if (top > 0) marks.push({
     field: "paddingTop", horizontal: false, direction: 1, index: 0,
-    rect: { x: 0, y: 0, width: node.width, height },
-    tick: { x: node.width / 2, y: height / 2 },
-  }];
+    rect: { x: 0, y: 0, width: node.width, height: top },
+    tick: { x: node.width / 2, y: top / 2 },
+  });
+  const bottom = Math.min(node.paddingBottom, node.height);
+  if (bottom > 0) marks.push({
+    field: "paddingBottom", horizontal: false, direction: -1, index: 0,
+    rect: { x: 0, y: node.height - bottom, width: node.width, height: bottom },
+    tick: { x: node.width / 2, y: node.height - bottom / 2 },
+  });
+  const right = Math.min(node.paddingRight, node.width);
+  if (right > 0) marks.push({
+    field: "paddingRight", horizontal: true, direction: -1, index: 0,
+    rect: { x: node.width - right, y: 0, width: right, height: node.height },
+    tick: { x: node.width - right / 2, y: node.height / 2 },
+  });
+  return marks;
 }
 
 function movableFrame(node, scene) {
@@ -1806,9 +1820,9 @@ async function withLayoutTrial(root, page, intent, inspect) {
   }
 }
 
-function draftCanvasPadding(current, { id, value }, rasterizer) {
+function draftCanvasPadding(current, { id, field, value }, rasterizer) {
   if (!Number.isFinite(value)) throw Error("Invalid canvas padding draft");
-  return draftCanvasSpacing(current, { id, field: "paddingTop", index: 0, value: Math.max(0, value) }, rasterizer, true);
+  return draftCanvasSpacing(current, { id, field, index: 0, value: Math.max(0, value) }, rasterizer, true);
 }
 
 function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, padding = false) {
@@ -1828,7 +1842,10 @@ function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, pa
       const { width, height } = frame;
       const marks = [...canvasGapMarks(frame, preview), ...canvasPaddingMarks(frame)];
       const tick = marks.find(mark => mark.field === field && mark.index === index)?.tick ??
-        (padding ? { x: width / 2, y: 0 } : field === "itemSpacing" ? gapTick(frame, preview, index)
+        (field === "paddingTop" ? { x: width / 2, y: 0 }
+          : field === "paddingBottom" ? { x: width / 2, y: height }
+          : field === "paddingRight" ? { x: width, y: height / 2 }
+          : field === "itemSpacing" ? gapTick(frame, preview, index)
           : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
       const previewBoxes = padding ? [
         { id, x: frame.x, y: frame.y, width, height },
@@ -2387,6 +2404,8 @@ async function transfer(message, state, native, rasterizer) {
         await refreshShaders(state.page, rasterizer);
     } else if (action === "insertIcon") {
       await doc.insertIcon({ name: message.name, point, signal: transferSignal });
+    } else if (action === "insertPhoto") {
+      await doc.insertPhoto({ bytes: message.bytes, mimeType: message.mimeType, name: message.name, point });
     } else if (action === "drop") {
       const { deferredDocuments, inserted } = await controller.drop({
         ...options, dataTransfer: data, files: transferFiles, point,
@@ -2968,7 +2987,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
       !boardEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
       !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
-      !["formatText", "editText", "replaceText", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
@@ -3029,7 +3048,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       if (result.reason) return result;
       if (!supported(preview.getNode(current.page), preview)) throw new UnsupportedPage();
       const ids = result.created ? [result.created]
-        : ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
+        : ["closeOpenPath", "reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
       for (const id of ids) {
         const node = preview.getNode(id);
         if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))

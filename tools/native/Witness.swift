@@ -6483,12 +6483,17 @@ extension Board {
     guard labels.count == 2, labels[0] != labels[1], labels.contains("other") else {
       throw Failure("Ambiguous recent names")
     }
-    for index in 1...11 { remember(folder.appendingPathComponent("test-\(index).fig")) }
+    func rememberFixture(_ index: Int) async throws {
+      let url = folder.appendingPathComponent("test-\(index).fig")
+      try Data().write(to: url)
+      await remember(url)
+    }
+    for index in 1...11 { try await rememberFixture(index) }
     guard recentFiles.count == 10, recentFiles.last?.path.hasSuffix("/test-2.fig") == true else {
       throw Failure("Incorrect recent limit")
     }
     setRecentLimit("25")
-    for index in 12...13 { remember(folder.appendingPathComponent("test-\(index).fig")) }
+    for index in 12...13 { try await rememberFixture(index) }
     setRecentLimit("10")
     guard recentRows().count == 10 else { throw Failure("Limit not applied") }
     setRecentLimit("25")
@@ -6497,6 +6502,7 @@ extension Board {
     setRecentLimit("1001")
     guard recentRows().count == 1 else { throw Failure("Invalid limit accepted") }
     forget(recentFiles[0].token)
+    try await settle()
     setRecentLimit("10")
     guard recentRows().isEmpty else { throw Failure("Hidden rows returned after removal") }
     print("tabs-isolated", state?.dirty == false && state?.rows.count == 1 && state?.redo != nil)

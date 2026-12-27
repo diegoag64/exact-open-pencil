@@ -245,7 +245,8 @@ try {
   await (await chooser).setFiles(join(capture, "draft.fig"));
   await expect(selected).toContainText("draft.fig");
   await checkRevision(0);
-  await attach("draft", await activeId());
+  const draftTab = await activeId();
+  await attach("draft", draftTab);
   pending = consent("draft", "Active edit witness");
   await byId("automation-allow-edit").click();
   const editor = success(await pending);
@@ -258,11 +259,10 @@ try {
   await expect(board).toHaveAttribute("data-selection", textRows[0].id);
   await canvas.press("Enter");
   await expect(input).toBeFocused();
-  const original = await input.inputValue();
   await input.press("End");
   await input.press("Shift+x");
-  const draft = await input.inputValue();
-  assert.notEqual(draft, original);
+  const draft = "Beforex";
+  await expect(input).toHaveValue(draft);
   assert.equal(success(await create("draft", editor.credential)).revision, 1);
   await checkRevision(1);
   await expect(input).toHaveValue(draft);
@@ -280,6 +280,52 @@ try {
   await byId("close-cancel").click();
   await expect(byId("tab-" + b)).toBeVisible();
   console.log("Draft typing survives active automation; closing an edited background tab asks before discarding");
+
+  const [oldTarget] = success(await request("draft", "discover")).sessions;
+  await byId("tab-" + draftTab).click();
+  await byId("close").click();
+  await byId("close-discard").click();
+  await expect(byId("tab-" + draftTab)).toHaveCount(0);
+  await byId("tabbar-new").click();
+  const reopening = page.waitForEvent("filechooser");
+  await byId("home-open").click();
+  await (await reopening).setFiles(join(capture, "draft.fig"));
+  await expect(selected).toContainText("draft.fig");
+  await checkRevision(0);
+  const reopenedTab = await activeId();
+  assert.notEqual(reopenedTab, draftTab);
+  await attach("reopened", reopenedTab);
+  const [newTarget] = success(await request("reopened", "discover")).sessions;
+  assert.notEqual(newTarget.docId, oldTarget.docId);
+  assert.notEqual(newTarget.incarnation, oldTarget.incarnation);
+  const reopened = await projection(reopenedTab);
+  assert.deepEqual(reopened.rows.map(row => row.name), ["Draft witness"]);
+  denied(await request("draft", "call", editor.credential, "inspect"), "transport_error");
+  for (const target of [oldTarget, { ...oldTarget, tabId: reopenedTab }]) {
+    denied(await request("reopened", "consent", { clientName: "Stale target", access: "edit", target }), "wrong_session");
+    await expect(dialog).toBeHidden();
+  }
+  denied(await create("reopened", editor.credential), "invalid_credential");
+  assert.deepEqual(await projection(reopenedTab), reopened);
+
+  pending = consent("reopened", "Reopened edit witness");
+  await byId("automation-allow-edit").click();
+  const fresh = success(await pending);
+  const inspect = () => request("reopened", "call", fresh.credential, "inspect").then(success);
+  const unedited = await inspect();
+  assert.equal(unedited.revision, 0);
+  assert.deepEqual(unedited.rows.map(row => row.name), ["Draft witness"]);
+  const stale = await create("reopened", editor.credential);
+  assert.equal(stale.error?.code, "invalid_credential", "stale credential edited the reopened document");
+  assert.deepEqual(await inspect(), unedited);
+  assert.deepEqual(await projection(reopenedTab), reopened);
+  await checkRevision(0);
+  const accepted = success(await create("reopened", fresh.credential));
+  assert.equal(accepted.revision, 1);
+  await checkRevision(1);
+  await expect(page.locator(`button[data-layer="${accepted.created}"]`)).toHaveText(shape.name);
+  await page.screenshot({ path: join(capture, "automation-reopen.png") });
+  console.log("Step 12 reopen passed: old target wrong_session; stale credential invalid_credential; fresh grant revision 1");
 
   assert.deepEqual(errors, []);
   console.log("Wrong origin: wrong_origin; close: transport_error; Tab B still at revision 0");

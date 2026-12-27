@@ -1,16 +1,16 @@
 export const findLabels = {
-  "en": "Find|Search in|This page|All pages|Match case|Whole word|Previous match|Next match|{current} of {total}|No matches",
-  "ar": "بحث|البحث في|هذه الصفحة|كل الصفحات|مطابقة حالة الأحرف|كلمة كاملة|النتيجة السابقة|النتيجة التالية|{current} من {total}|لا توجد نتائج",
-  "de": "Suchen|Suchen in|Diese Seite|Alle Seiten|Groß-/Kleinschreibung beachten|Ganzes Wort|Vorheriger Treffer|Nächster Treffer|{current} von {total}|Keine Treffer",
-  "es": "Buscar|Buscar en|Esta página|Todas las páginas|Coincidir mayúsculas y minúsculas|Palabra completa|Coincidencia anterior|Coincidencia siguiente|{current} de {total}|Sin coincidencias",
-  "fr": "Rechercher|Rechercher dans|Cette page|Toutes les pages|Respecter la casse|Mot entier|Occurrence précédente|Occurrence suivante|{current} sur {total}|Aucune occurrence",
-  "it": "Trova|Cerca in|Questa pagina|Tutte le pagine|Maiuscole/minuscole|Parola intera|Risultato precedente|Risultato successivo|{current} di {total}|Nessun risultato",
-  "ja": "検索|検索範囲|このページ|すべてのページ|大文字と小文字を区別|単語単位|前の一致|次の一致|{current} / {total}|一致なし",
-  "ko": "찾기|찾을 범위|이 페이지|모든 페이지|대소문자 구분|단어 단위로|이전 결과|다음 결과|{total}개 중 {current}번째|결과 없음",
-  "pl": "Znajdź|Szukaj w|Ta strona|Wszystkie strony|Uwzględnij wielkość liter|Całe wyrazy|Poprzednie trafienie|Następne trafienie|{current} z {total}|Brak trafień",
-  "pt-BR": "Localizar|Buscar em|Esta página|Todas as páginas|Diferenciar maiúsculas de minúsculas|Palavra inteira|Resultado anterior|Próximo resultado|{current} de {total}|Nenhum resultado",
-  "ru": "Найти|Искать в|Эта страница|Все страницы|Учитывать регистр|Слово целиком|Предыдущее совпадение|Следующее совпадение|{current} из {total}|Нет совпадений",
-  "zh-CN": "查找|查找范围|当前页面|所有页面|区分大小写|全字匹配|上一个匹配项|下一个匹配项|第 {current} 项，共 {total} 项|无匹配项",
+  "en": "Find|Search in|This page|All pages|Match case|Whole word|Previous match|Next match|{current} of {total}|No matches|Replace|Replace with|Replace all",
+  "ar": "بحث|البحث في|هذه الصفحة|كل الصفحات|مطابقة حالة الأحرف|كلمة كاملة|النتيجة السابقة|النتيجة التالية|{current} من {total}|لا توجد نتائج|استبدال|استبدال بـ|استبدال الكل",
+  "de": "Suchen|Suchen in|Diese Seite|Alle Seiten|Groß-/Kleinschreibung beachten|Ganzes Wort|Vorheriger Treffer|Nächster Treffer|{current} von {total}|Keine Treffer|Ersetzen|Ersetzen durch|Alle ersetzen",
+  "es": "Buscar|Buscar en|Esta página|Todas las páginas|Coincidir mayúsculas y minúsculas|Palabra completa|Coincidencia anterior|Coincidencia siguiente|{current} de {total}|Sin coincidencias|Reemplazar|Reemplazar con|Reemplazar todo",
+  "fr": "Rechercher|Rechercher dans|Cette page|Toutes les pages|Respecter la casse|Mot entier|Occurrence précédente|Occurrence suivante|{current} sur {total}|Aucune occurrence|Remplacer|Remplacer par|Tout remplacer",
+  "it": "Trova|Cerca in|Questa pagina|Tutte le pagine|Maiuscole/minuscole|Parola intera|Risultato precedente|Risultato successivo|{current} di {total}|Nessun risultato|Sostituisci|Sostituisci con|Sostituisci tutto",
+  "ja": "検索|検索範囲|このページ|すべてのページ|大文字と小文字を区別|単語単位|前の一致|次の一致|{current} / {total}|一致なし|置換|置換後|すべて置換",
+  "ko": "찾기|찾을 범위|이 페이지|모든 페이지|대소문자 구분|단어 단위로|이전 결과|다음 결과|{total}개 중 {current}번째|결과 없음|바꾸기|바꿀 내용|모두 바꾸기",
+  "pl": "Znajdź|Szukaj w|Ta strona|Wszystkie strony|Uwzględnij wielkość liter|Całe wyrazy|Poprzednie trafienie|Następne trafienie|{current} z {total}|Brak trafień|Zamień|Zamień na|Zamień wszystko",
+  "pt-BR": "Localizar|Buscar em|Esta página|Todas as páginas|Diferenciar maiúsculas de minúsculas|Palavra inteira|Resultado anterior|Próximo resultado|{current} de {total}|Nenhum resultado|Substituir|Substituir por|Substituir tudo",
+  "ru": "Найти|Искать в|Эта страница|Все страницы|Учитывать регистр|Слово целиком|Предыдущее совпадение|Следующее совпадение|{current} из {total}|Нет совпадений|Заменить|Заменить на|Заменить все",
+  "zh-CN": "查找|查找范围|当前页面|所有页面|区分大小写|全字匹配|上一个匹配项|下一个匹配项|第 {current} 项，共 {total} 项|无匹配项|替换|替换为|全部替换",
 };
 
 // OpenPencil files.searchFiles, checked against the pinned catalogs in tools/file/locale.mjs.
@@ -424,6 +424,21 @@ export const iconLabels = {
   "pt-BR": ["Inserir ícone", "Pesquisar ícones", "Nenhum ícone encontrado.", "Não foi possível carregar os ícones.", "Não foi possível inserir o ícone."],
   "ru": ["Вставить значок", "Поиск значков", "Значки не найдены.", "Не удалось загрузить значки.", "Не удалось вставить значок."],
   "zh-CN": ["插入图标", "搜索图标", "未找到图标。", "无法加载图标。", "无法插入图标。"],
+};
+
+export const photoLabels = {
+  "en": ["Insert photo", "Service", "API key", "Search photos", "Enter an API key to search this service.", "No photos found.", "Photos could not be loaded.", "Searching photos…", "Downloading photo…", "The photo could not be inserted."],
+  "ar": ["إدراج صورة", "الخدمة", "مفتاح API", "البحث عن صور", "أدخل مفتاح API للبحث في هذه الخدمة.", "لم يتم العثور على صور.", "تعذّر تحميل الصور.", "جارٍ البحث عن صور…", "جارٍ تنزيل الصورة…", "تعذّر إدراج الصورة."],
+  "de": ["Foto einfügen", "Dienst", "API-Schlüssel", "Fotos suchen", "Gib einen API-Schlüssel ein, um diesen Dienst zu durchsuchen.", "Keine Fotos gefunden.", "Fotos konnten nicht geladen werden.", "Fotos werden gesucht…", "Foto wird heruntergeladen…", "Das Foto konnte nicht eingefügt werden."],
+  "es": ["Insertar foto", "Servicio", "Clave de API", "Buscar fotos", "Introduce una clave de API para buscar en este servicio.", "No se encontraron fotos.", "No se pudieron cargar las fotos.", "Buscando fotos…", "Descargando foto…", "No se pudo insertar la foto."],
+  "fr": ["Insérer une photo", "Service", "Clé API", "Rechercher des photos", "Saisissez une clé API pour rechercher sur ce service.", "Aucune photo trouvée.", "Impossible de charger les photos.", "Recherche de photos…", "Téléchargement de la photo…", "Impossible d’insérer la photo."],
+  "it": ["Inserisci foto", "Servizio", "Chiave API", "Cerca foto", "Inserisci una chiave API per cercare in questo servizio.", "Nessuna foto trovata.", "Impossibile caricare le foto.", "Ricerca di foto…", "Download della foto…", "Impossibile inserire la foto."],
+  "ja": ["写真を挿入", "サービス", "API キー", "写真を検索", "このサービスで検索するには API キーを入力してください。", "写真が見つかりません。", "写真を読み込めませんでした。", "写真を検索中…", "写真をダウンロード中…", "写真を挿入できませんでした。"],
+  "ko": ["사진 삽입", "서비스", "API 키", "사진 검색", "이 서비스에서 검색하려면 API 키를 입력하세요.", "사진을 찾을 수 없습니다.", "사진을 불러올 수 없습니다.", "사진 검색 중…", "사진 다운로드 중…", "사진을 삽입할 수 없습니다."],
+  "pl": ["Wstaw zdjęcie", "Usługa", "Klucz API", "Szukaj zdjęć", "Wpisz klucz API, aby wyszukać zdjęcia w tej usłudze.", "Nie znaleziono zdjęć.", "Nie udało się wczytać zdjęć.", "Wyszukiwanie zdjęć…", "Pobieranie zdjęcia…", "Nie udało się wstawić zdjęcia."],
+  "pt-BR": ["Inserir foto", "Serviço", "Chave de API", "Buscar fotos", "Insira uma chave de API para buscar neste serviço.", "Nenhuma foto encontrada.", "Não foi possível carregar as fotos.", "Buscando fotos…", "Baixando foto…", "Não foi possível inserir a foto."],
+  "ru": ["Вставить фото", "Сервис", "Ключ API", "Поиск фотографий", "Введите ключ API для поиска в этом сервисе.", "Фотографии не найдены.", "Не удалось загрузить фотографии.", "Поиск фотографий…", "Загрузка фотографии…", "Не удалось вставить фотографию."],
+  "zh-CN": ["插入照片", "服务", "API 密钥", "搜索照片", "输入 API 密钥以在此服务中搜索。", "未找到照片。", "无法加载照片。", "正在搜索照片…", "正在下载照片…", "无法插入照片。"],
 };
 
 export const imageReplacementLabels = {

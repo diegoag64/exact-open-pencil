@@ -25,10 +25,18 @@
 
 10. Exercise those edits through the live web and macOS workspaces. Check workspace projections after reparent and undo independently of automation replies, and verify that the parked document stays unchanged. Suppress reparent refresh in each probe to verify that it detects stale state.
 
+11. Restore local CLI and stdio MCP startup under Node with the pinned OpenPencil packages. Rerun the unfiltered real-engine Step 3 suite and verify that bypassing the Node import fix reproduces the startup failure.
+
+12. Close an edited document in the live web and macOS workspaces and reopen it from the same file. Verify that the old target and credential are refused and leave the reopened document unchanged, including after a new grant, and that the new grant can edit it. Reuse the credential value across grants in a control build and verify that each probe fails.
+
 ## Proof
 
 [Evidence](../evidence/0400.md) records the pinned source inventory, the Step 1 session adapter checks and the Step 2 transport probes. Step 6 wires browser automation into the live web workspace's trusted tab lifecycle and Contract consent dialog. Headless Chromium verified targeted permissions across two live workspace tabs. Step 7 verified the Step 3 rectangle creation, refusal, discovery, CLI JSON and one-step batch undo checks through the five concrete surfaces with the real session engine. Step 8 verified the native macOS live route with a background two-document consent, create and refusal probe. Step 9 adds broader 0204 editing to the shared registry and the five-surface comparison. The full `0400/automation` claim remains unmeasured.
 
 [Step 10 evidence](../evidence/0400.md#step-10-delivery-live-workspace-layer-projection) records the passing Chromium and background macOS probes, their stale-projection controls, and the fix for the web revision notice.
 
-Next: restore the two real-engine `--local` subprocess checks by resolving the pinned OpenPencil import under Node, then rerun the unfiltered Step 3 suite. Recheck later domain tools at 0502. Cloud pairing, hosted MCP and Cloud OAuth remain deferred to 0403.
+[Step 11 evidence](../evidence/0400.md#step-11-delivery-node-local-automation) records 37 passes with zero cases filtered out, including both Node `--local` subprocesses and the reference MCP client.
+
+[Step 12 evidence](../evidence/0400.md#step-12-delivery-live-workspace-reopen) records the passing Chromium and background macOS reopen probes and their reused-credential controls.
+
+Next: give `0400/automation` one executable check that covers the whole claim. The headless suite and the two live witnesses run separately, and none yet shows a headless and a live call addressing the same document identity. Recheck later domain tools at 0502. Cloud pairing, hosted MCP and Cloud OAuth remain deferred to 0403.
