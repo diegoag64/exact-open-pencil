@@ -3003,7 +3003,10 @@ class Workspace {
       };
       // The first edit has no history until blur. Keep Undo clickable
       // while that move is pending so the click can queue behind it.
-      field.oninput = () => this.publishHistory(!!this.positionEdit(field));
+      field.oninput = () => {
+        if (this.draft?.field === field) this.draft.changed = true;
+        this.publishHistory(!!this.positionEdit(field));
+      };
       field.onkeydown = event => {
         if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
         event.preventDefault();
@@ -6349,7 +6352,7 @@ class Workspace {
     const draft = this.draft;
     if (!field || draft?.field !== field || !this.currentPosition(draft)) return;
     const value = field.valueAsNumber;
-    if (!Number.isFinite(value) || value === draft.start) return;
+    if (!draft.changed || !Number.isFinite(value) || (draft.ids.length === 1 && value === draft.start)) return;
     return { draft, intent: { kind: "positionSelection", ids: draft.ids, axis: draft.axis, value } };
   }
   publishHistory(draft = false) {

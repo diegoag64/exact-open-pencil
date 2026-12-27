@@ -550,7 +550,7 @@ for (const [name, x, width, height, locked, color] of [
   ["Green", 260, 114, 58, false, { r: 0.15, g: 0.70, b: 0.48, a: 1 }],
   ["Locked", 430, 94, 76, true, { r: 0.86, g: 0.42, b: 0.26, a: 1 }],
 ]) {
-  graph.createNode("RECTANGLE", page, { name, x, y: 150, width, height, locked,
+  graph.createNode("RECTANGLE", page, { name, x, y: name === "Blue" ? 150.00390625 : 150, width, height, locked,
     fills: [{ type: "SOLID", color, opacity: 1, visible: true }] });
 }
 await Bun.write(process.env.POSITION_FIXTURE, (await figFormat.writeDocument(graph)).data);

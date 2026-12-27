@@ -30501,7 +30501,8 @@ async function mixedPosition(browser, engine) {
     const all = ids.join(",");
     const order = await board.getAttribute("data-children");
     const select = selection => idle(0).and(tab.locator(`[data-selection="${selection}"]`)).waitFor();
-    const original = [["Blue", 120, 150], ["Green", 260, 150], ["Locked", 430, 150]];
+    const original = [["Blue", 120, 150.00390625], ["Green", 260, 150], ["Locked", 430, 150]];
+    const aligned = [["Blue", 120, 150], ...original.slice(1)];
     const moved = (x, y) => [["Blue", x, y], ["Green", x, y], original[2]];
     const check = async (revision, expected, selection = all) => {
       await idle(revision).and(tab.locator(`[data-selection="${selection}"]`)).waitFor();
@@ -30534,26 +30535,38 @@ async function mixedPosition(browser, engine) {
     assert.equal(await y.inputValue(), "150");
     assert.equal(await board.getAttribute("data-undo"), "");
 
+    await y.focus();
+    await canvas.focus();
+    await check(0, original);
+    await y.fill("");
+    await y.pressSequentially("150");
+    await y.press("Enter");
+    await check(1, aligned);
+
     await x.fill("0");
     await x.press("Enter");
-    await check(1, moved(process.env.PENCIL_MIXED_POSITION_NEGATIVE === "1" ? 1 : 0, 150));
+    await check(2, moved(process.env.PENCIL_MIXED_POSITION_NEGATIVE === "1" ? 1 : 0, 150));
     await action("undo");
-    await check(2, original);
+    await check(3, aligned);
+    await action("undo");
+    await check(4, original);
     assert.equal(await board.getAttribute("data-undo"), "");
     await action("redo");
-    await check(3, moved(0, 150));
+    await check(5, aligned);
+    await action("redo");
+    await check(6, moved(0, 150));
     await y.fill("204.25");
     await canvas.focus();
-    await check(4, moved(0, 204.25));
+    await check(7, moved(0, 204.25));
     await action("undo");
-    await check(5, moved(0, 150));
+    await check(8, moved(0, 150));
     await action("redo");
-    await check(6, moved(0, 204.25));
+    await check(9, moved(0, 204.25));
 
     const png = capture + "/" + engine + "-mixed-position.png";
     await tab.screenshot({ path: png });
     await action("save");
-    await idle(6).and(tab.locator('[data-saved="6"]')).waitFor();
+    await idle(9).and(tab.locator('[data-saved="9"]')).waitFor();
     const download = tab.waitForEvent("download");
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-mixed-position.fig";
