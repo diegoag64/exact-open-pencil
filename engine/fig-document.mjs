@@ -40,6 +40,7 @@ import { keepFonts } from "./kept-fonts.mjs";
 import { figTransferDocument } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
+import { movableNestedFrame } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine } from "./session.mjs";
 
@@ -506,7 +507,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     // each simple section for read-only navigation.
     if (sectionDepth && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
-    if (movableFrame(n)) row.movableFrame = true;
+    if (movableFrame(n) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
+      row.movableFrame = true;
+    if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
     // Frame padding uses rectangular hits even outside a painted corner.
     // Keep the drawing path separate from rectangle hit geometry.
     if (n.type === "FRAME" && (n.cornerRadius > 0 || n.independentCorners))
@@ -2023,7 +2026,8 @@ export async function dispatch(message, rasterizer, onProgress) {
   let { intent } = message;
   if (
     !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
-    (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)))
+    (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
+      !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
   ) {
     throw Error("Unsupported action");
   }

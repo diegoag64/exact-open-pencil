@@ -12149,6 +12149,8 @@ async function nestedBoard(browser, engine) {
     await tab.mouse.move(rect.x + position.x + 1, rect.y + position.y);
     await tab.mouse.up();
     await stationary("one pixel drift");
+    await canvas.press("Escape");
+    await check("");
     await tab.mouse.move(rect.x + position.x, rect.y + position.y);
     await tab.mouse.down();
     await check("Grid");
@@ -12211,6 +12213,115 @@ async function nestedBoard(browser, engine) {
     }
   } finally {
     await tab.close();
+  }
+}
+
+async function moveNestedFrame(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.nestedRows = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.nested-board.fig");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const idle = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`);
+    const scene = () => tab.evaluate(() => {
+      const read = (row, parent) => ({
+        id: row.id, name: row.name, parent: row.parentId ?? parent?.id ?? null,
+        local: [row.x - (parent?.x ?? 0), row.y - (parent?.y ?? 0)],
+        world: [row.x, row.y], size: [row.width, row.height],
+        children: (row.parts ?? row.contents ?? []).map(child => read(child, row)),
+      });
+      return read(window.nestedRows[0]);
+    });
+    const at = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const m = c.getContext("2d").getTransform();
+      return { x: m.e + x * m.a, y: m.f + y * m.d };
+    }, [x, y]);
+    const pixel = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const ctx = c.getContext("2d"), m = ctx.getTransform();
+      return ctx.getImageData(m.e + x * m.a, m.f + y * m.d, 1, 1).data[0];
+    }, [x, y]);
+    const drag = async (x, y, dx, dy) => {
+      const start = await at(x, y), end = await at(x + dx, y + dy);
+      const bounds = await canvas.boundingBox();
+      await tab.mouse.move(bounds.x + start.x, bounds.y + start.y);
+      await tab.mouse.down();
+      await tab.mouse.move(bounds.x + end.x, bounds.y + end.y, { steps: 4 });
+    };
+    const selected = id => tab.locator(`[data-selection="${id}"]`);
+    await idle(0).waitFor();
+    const initial = await scene();
+    const cell = initial.children[0].children[0], label = cell.children[0];
+    assert.deepEqual([initial.name, cell.name, label.name, cell.local, cell.world],
+      ["Board", "Cell", "Label", [40, 40], [160, 160]]);
+    await canvas.click({ position: await at(200, 200), modifiers: ["Meta"] });
+    await idle(0).and(selected(label.id)).waitFor();
+    await drag(200, 200, 60, 30);
+    await tab.mouse.up();
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "nested rectangle is not movable");
+    await canvas.press("Escape");
+    await canvas.click({ position: await at(168, 168), modifiers: ["Meta"] });
+    await idle(0).and(selected(cell.id)).waitFor();
+    await drag(168, 168, 60, 30);
+    assert.deepEqual(await scene(), initial, "preview does not modify the graph");
+    await canvas.press("Escape");
+    await tab.mouse.up();
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "Escape leaves the nested frame in place");
+    await drag(168, 168, 60, 30);
+    await tab.mouse.up();
+    await tab.locator('[data-revision][aria-busy="false"]').and(selected(cell.id)).waitFor();
+    const moved = structuredClone(initial);
+    const movedCell = moved.children[0].children[0];
+    movedCell.local = [100, 70];
+    movedCell.world = [220, 190];
+    movedCell.children[0].world = [240, 210];
+    assert.deepEqual((await scene()).children[0].children[0].world, movedCell.world, "nested frame drag translates Cell");
+    await idle(1).waitFor();
+    assert.deepEqual(await scene(), moved);
+    assert.ok(await pixel(168, 168) > 200 && await pixel(228, 198) < 80, "parent raster repaints");
+    await tab.getByTestId("undo").click();
+    await idle(2).and(selected(cell.id)).waitFor();
+    assert.deepEqual(await scene(), initial);
+    assert.equal(await idle(2).getAttribute("data-undo"), "");
+    await tab.getByTestId("redo").click();
+    await idle(3).and(selected(cell.id)).waitFor();
+    assert.deepEqual(await scene(), moved);
+    await tab.screenshot({ path: capture + "/" + engine + "-nested-frame-move.png" });
+    await tab.getByTestId("save").click();
+    await idle(3).and(tab.locator('[data-saved="3"]')).waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-nested-frame-move.fig";
+    await (await download).saveAs(copy);
+    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), moved);
+    if (engine === "chromium" && process.env.PENCIL_NESTED_FRAME_MOVE_PNG)
+      await writeFile(process.env.PENCIL_NESTED_FRAME_MOVE_PNG,
+        await readFile(capture + "/" + engine + "-nested-frame-move.png"));
+    console.log("Passed nested frame move, cancellation, undo/redo and FIG reopen", engine, browser.version());
+  } finally {
+    await profile.close();
   }
 }
 
@@ -26695,6 +26806,7 @@ async function drawRectangle(browser, engine) {
 }
 
 async function viewportTests(browser, engine) {
+  if (process.env.PENCIL_NESTED_FRAME_MOVE === "1") return moveNestedFrame(browser, engine);
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
   await frameCards(browser, engine);
@@ -26735,6 +26847,7 @@ async function viewportTests(browser, engine) {
   await cardTap(browser, engine, true);
   await reflectedSection(browser, engine);
   await nestedBoard(browser, engine);
+  await moveNestedFrame(browser, engine);
   await roundCard(browser, engine);
   await clickCards(browser, engine);
   await stackedCards(browser, engine);

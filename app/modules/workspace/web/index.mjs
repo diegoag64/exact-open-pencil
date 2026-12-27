@@ -478,8 +478,8 @@ function rectangleDrawParent(frames, point) {
   }
 }
 
-// Page guides apply to the whole moving selection. Nested layers are
-// still read-only. Rows with rotation already carry their world box.
+// Page guides apply to the whole moving top-level selection.
+// Rows with rotation already carry their world box.
 function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
   const ids = drag.group ?? new Set([drag.id]);
   const boxes = [], targets = [];
@@ -595,7 +595,10 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
     }
     if (selection.length && (row.parts || row.contents || row.picked)) {
       for (const child of layerRows(row).slice(1)) {
-        if (!child.hidden && selection.includes(child.id)) outlines.push({ x: child.x, y: child.y, row: child });
+        if (!child.hidden && selection.includes(child.id)) {
+          const { x, y } = moving?.id === child.id ? moving : child;
+          outlines.push({ x, y, row: child });
+        }
       }
     }
   }
@@ -6434,7 +6437,14 @@ class Workspace {
       if (drag?.canvas !== c || !drag.id || drag.touch) return;
       e.preventDefault();
       this.cancelMove();
-      if (drag.group) {
+      if (drag.moveOrigin) {
+        const hit = this.canvasHit(index, e, false, true, false, true);
+        if (hit && hit.id !== drag.id) {
+          this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
+          nestedPress = hit.id;
+          this.apply({ kind: "select", ids: [hit.id] }).finally(() => { nestedPress = null; });
+        }
+      } else if (drag.group) {
         const ids = [drag.id];
         if (this.busy) this.pendingEdits.push({ selection: ids });
         else this.apply({ kind: "select", ids });
@@ -6692,8 +6702,8 @@ class Workspace {
       if (hit && e.shiftKey && e.pointerType === "mouse" && !this.busy) {
         const rows = (this.state.panePages?.[index] ?? this.state).rows;
         const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-        // A nested selection has no move intent yet. Toggle it without
-        // arming a top-level drag. Adding a child replaces its ancestor.
+        // Toggle nested members without arming a group drag.
+        // Adding a child replaces its ancestor.
         if ((hit.frame && !hit.movableFrame) || hit.nested || selected.some(id => parentOf(rows, id))) {
           const ancestors = new Set();
           for (let parent = parentOf(rows, hit.id); parent; parent = parentOf(rows, parent.id))
@@ -6776,7 +6786,9 @@ class Workspace {
       }
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
-      if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || (hit.frame && !hit.movableFrame)) {
+      const nestedMove = hit?.moveOrigin && prior.length === 1 && prior[0] === hit.id;
+      if (!hit || (hit.nested && !nestedMove) || (e.pointerType === "touch" && hit !== this.selected()) ||
+          (hit.frame && !hit.movableFrame)) {
         const ids = pressIds;
         // A second contact may turn the first press into a pinch. Leave the
         // worker free and preserve selection until a single finger lifts.
@@ -6910,7 +6922,7 @@ class Workspace {
       dx /= pane.scale;
       dy /= pane.scale;
       const page = this.state.panePages?.[index] ?? this.state;
-      const snap = e.ctrlKey ? null : moveSnap(this.drag, page, pane.scale, dx, dy, !this.pixelSnapOff);
+      const snap = e.ctrlKey || row.moveOrigin ? null : moveSnap(this.drag, page, pane.scale, dx, dy, !this.pixelSnapOff);
       this.drag.snaps = snap?.guides;
       // OpenPencil chooses the dominant axis again after applying both corrections.
       dx += snap?.correction.x ?? 0;
@@ -6982,7 +6994,7 @@ class Workspace {
       }
       // Like OpenPencil onMouseUp, commit the last displayed move or pan.
       if (!this.drag.id && !this.drag.pan) c.onpointermove(e);
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy } = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin } = this.drag;
       this.drag = null;
       if (removeOnClick && !dragStarted) {
         if (this.busy) this.pendingEdits.push({ selection: removeOnClick });
@@ -7011,7 +7023,7 @@ class Workspace {
       }
       if (dragStarted) {
         const move = group ? { kind: "translateSelection", ids: [...group], dx, dy }
-          : { kind: "move", id, x, y };
+          : { kind: "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
@@ -7019,6 +7031,8 @@ class Workspace {
           this.queuedMove = true;
           this.pendingEdits.push({ id, move });
         } else if (this.state.selection.includes(id)) this.apply(move);
+      } else if (moveOrigin && e.pointerType === "mouse") {
+        this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
       }
     };
     const zoomAlt = held => {

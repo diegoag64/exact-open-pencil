@@ -6291,7 +6291,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     window?.makeFirstResponder(self)
     guard !busy else { return }
-    if let hit, hit.nested != true, hit.frame != true || hit.movableFrame == true {
+    if let hit, hit.nested != true || (hit.moveOrigin != nil && selected == [hit.id]),
+       hit.frame != true || hit.movableFrame == true {
       // Keep the pressed row while the engine acknowledges its selection.
       // Pointer events can finish the gesture before the reply arrives.
       let candidates = rows.filter { ($0.frame != true || $0.movableFrame == true || $0.locked == true) && $0.nested != true }
@@ -6415,7 +6416,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     dx /= moveScale
     dy /= moveScale
     snapLines.removeAll(keepingCapacity: true)
-    if !event.modifierFlags.contains(.control), !moveBounds.isNull {
+    if row.moveOrigin == nil, !event.modifierFlags.contains(.control), !moveBounds.isNull {
       let box = moveBounds.offsetBy(dx: dx, dy: dy)
       func correction(_ axis: String, _ anchors: [CGFloat]) -> CGFloat {
         var best: CanvasGuide?
@@ -6600,6 +6601,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard let self, self.state?.selection == selected else { return }
       if selected.count > 1 {
         self.apply(["kind": "translateSelection", "ids": ids, "dx": box.minX - row.x, "dy": box.minY - row.y])
+      } else if let origin = row.moveOrigin {
+        self.apply(["kind": "move", "id": row.id, "x": origin.x + (box.minX - row.x),
+                    "y": origin.y + (box.minY - row.y)])
       } else {
         self.apply(["kind": "move", "id": row.id, "x": box.minX, "y": box.minY])
       }

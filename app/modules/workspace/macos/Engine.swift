@@ -66,6 +66,8 @@ struct Layer: Decodable {
   let x, y, width, height: CGFloat
   struct Panel: Decodable { let x, y, dx, dy: CGFloat }
   let panel: Panel?
+  struct MoveOrigin: Decodable { let x, y: CGFloat }
+  let moveOrigin: MoveOrigin?
   let axes, sizeAnchor: [CGFloat]?
   let circleStart: CGFloat?
   let savedCircle: [[CGFloat]]?
