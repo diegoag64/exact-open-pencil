@@ -96,7 +96,10 @@ export function documentDrafts({
             await controller.flush();
           }).catch(error => { if (!closed) onError?.(error); });
         },
-        flush: () => ready.then(() => controller?.flush()),
+        flush: () => ready.then(() => {
+          if (controller && controller.state().status !== "idle") controller.notifyEdit();
+          return controller?.flush();
+        }),
         async discard() {
           closed = true;
           pendingNames.delete(id);

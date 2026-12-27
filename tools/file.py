@@ -222,10 +222,10 @@ def restore_fig_bindings(script):
         # Fig stores the percentage conversion in scales.opacity, which
         # also includes the expression multiplier. Apply it once in the
         # layout pass so ordinary layers and shader frames agree.
-        "let updates = resolvedNumericBindingUpdate(field, effectiveValue);":
-            """let updates = field === "opacity" && scales.opacity !== undefined
+        "let updates = resolvedNumericBindingUpdate(field2, effectiveValue);":
+            """let updates = field2 === "opacity" && scales.opacity !== undefined
         ? { opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }
-        : resolvedNumericBindingUpdate(field, effectiveValue);""",
+        : resolvedNumericBindingUpdate(field2, effectiveValue);""",
         "effects: effects2,\n      boundVariables: boundVariables2,":
             "effects: effects2,\n      boundVariables: boundVariables2, variableBindingScales: scales,",
     }
