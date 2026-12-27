@@ -1433,18 +1433,18 @@ export const settingsLabels = {
 };
 
 export const editLabels = {
-  "en": { rectangle: "Rectangle", polygon: "Polygon", undo: "Undo", redo: "Redo", selectAll: "Select all", selectInverse: "Select inverse" },
-  "ar": { rectangle: "مستطيل", polygon: "مضلّع", undo: "تراجع", redo: "إعادة", selectAll: "تحديد الكل", selectInverse: "عكس التحديد" },
-  "de": { rectangle: "Rechteck", polygon: "Polygon", undo: "Rückgängig", redo: "Wiederholen", selectAll: "Alles auswählen", selectInverse: "Auswahl umkehren" },
-  "es": { rectangle: "Rectángulo", polygon: "Polígono", undo: "Deshacer", redo: "Rehacer", selectAll: "Seleccionar todo", selectInverse: "Invertir selección" },
-  "fr": { rectangle: "Rectangle", polygon: "Polygone", undo: "Annuler", redo: "Rétablir", selectAll: "Tout sélectionner", selectInverse: "Inverser la sélection" },
-  "it": { rectangle: "Rettangolo", polygon: "Poligono", undo: "Annulla", redo: "Ripeti", selectAll: "Seleziona tutto", selectInverse: "Inverti selezione" },
-  "ja": { rectangle: "長方形", polygon: "多角形", undo: "元に戻す", redo: "やり直し", selectAll: "すべて選択", selectInverse: "選択範囲を反転" },
-  "ko": { rectangle: "사각형", polygon: "다각형", undo: "실행 취소", redo: "다시 실행", selectAll: "모두 선택", selectInverse: "선택 반전" },
-  "pl": { rectangle: "Prostokąt", polygon: "Wielokąt", undo: "Cofnij", redo: "Ponów", selectAll: "Zaznacz wszystko", selectInverse: "Odwróć zaznaczenie" },
-  "pt-BR": { rectangle: "Retângulo", polygon: "Polígono", undo: "Desfazer", redo: "Refazer", selectAll: "Selecionar tudo", selectInverse: "Inverter seleção" },
-  "ru": { rectangle: "Прямоугольник", polygon: "Многоугольник", undo: "Отменить", redo: "Повторить", selectAll: "Выделить всё", selectInverse: "Инвертировать выделение" },
-  "zh-CN": { rectangle: "矩形", polygon: "多边形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
+  "en": { rectangle: "Rectangle", polygon: "Polygon", star: "Star", undo: "Undo", redo: "Redo", selectAll: "Select all", selectInverse: "Select inverse" },
+  "ar": { rectangle: "مستطيل", polygon: "مضلّع", star: "نجمة", undo: "تراجع", redo: "إعادة", selectAll: "تحديد الكل", selectInverse: "عكس التحديد" },
+  "de": { rectangle: "Rechteck", polygon: "Polygon", star: "Stern", undo: "Rückgängig", redo: "Wiederholen", selectAll: "Alles auswählen", selectInverse: "Auswahl umkehren" },
+  "es": { rectangle: "Rectángulo", polygon: "Polígono", star: "Estrella", undo: "Deshacer", redo: "Rehacer", selectAll: "Seleccionar todo", selectInverse: "Invertir selección" },
+  "fr": { rectangle: "Rectangle", polygon: "Polygone", star: "Étoile", undo: "Annuler", redo: "Rétablir", selectAll: "Tout sélectionner", selectInverse: "Inverser la sélection" },
+  "it": { rectangle: "Rettangolo", polygon: "Poligono", star: "Stella", undo: "Annulla", redo: "Ripeti", selectAll: "Seleziona tutto", selectInverse: "Inverti selezione" },
+  "ja": { rectangle: "長方形", polygon: "多角形", star: "スター", undo: "元に戻す", redo: "やり直し", selectAll: "すべて選択", selectInverse: "選択範囲を反転" },
+  "ko": { rectangle: "사각형", polygon: "다각형", star: "별", undo: "실행 취소", redo: "다시 실행", selectAll: "모두 선택", selectInverse: "선택 반전" },
+  "pl": { rectangle: "Prostokąt", polygon: "Wielokąt", star: "Gwiazda", undo: "Cofnij", redo: "Ponów", selectAll: "Zaznacz wszystko", selectInverse: "Odwróć zaznaczenie" },
+  "pt-BR": { rectangle: "Retângulo", polygon: "Polígono", star: "Estrela", undo: "Desfazer", redo: "Refazer", selectAll: "Selecionar tudo", selectInverse: "Inverter seleção" },
+  "ru": { rectangle: "Прямоугольник", polygon: "Многоугольник", star: "Звезда", undo: "Отменить", redo: "Повторить", selectAll: "Выделить всё", selectInverse: "Инвертировать выделение" },
+  "zh-CN": { rectangle: "矩形", polygon: "多边形", star: "星形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
 };
 
 export const homeActions = {

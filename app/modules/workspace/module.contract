@@ -35,6 +35,7 @@ module:
     command splitDown() once
     command rectangle() once
     command polygon() once
+    command star() once
     command undo(fromPalette: bool) once
     command redo(fromPalette: bool) once
     command saveCopy() once
@@ -100,6 +101,7 @@ module:
     event viewLabels(value: string)
     event rectangleLabel(value: string)
     event polygonLabel(value: string)
+    event starLabel(value: string)
     event undoLabel(value: string)
     event redoLabel(value: string)
     event closeTabLabel(value: string)

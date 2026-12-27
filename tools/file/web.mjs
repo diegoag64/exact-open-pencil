@@ -1990,7 +1990,7 @@ async function editMenu(browser, engine) {
     }
     await opener.press("Enter");
     await focused("edit-undo");
-    for (const id of ["edit-select-all", "edit-select-inverse", "edit-polygon", "edit-undo"]) {
+    for (const id of ["edit-select-all", "edit-select-inverse", "edit-polygon", "edit-star", "edit-undo"]) {
       await tab.keyboard.press("ArrowDown");
       await focused(id);
     }
@@ -1999,7 +1999,7 @@ async function editMenu(browser, engine) {
     await ready(3);
     await opener.press("Enter");
     await focused("edit-undo");
-    for (const id of ["edit-polygon", "edit-select-inverse", "edit-select-all", "edit-redo"]) {
+    for (const id of ["edit-star", "edit-polygon", "edit-select-inverse", "edit-select-all", "edit-redo"]) {
       await tab.keyboard.press("ArrowUp");
       await focused(id);
     }
@@ -28226,13 +28226,13 @@ async function drawAdditionalShapes(browser, engine) {
     await tab.keyboard.up("Shift");
     assert.equal(await image(), freePolygon);
     const points = [[440, 277], [407, 248]];
-    const pixels = () => canvas.evaluate((c, points) => {
+    const pixels = (samples = points) => canvas.evaluate((c, points) => {
       const ctx = c.getContext("2d");
       return points.map(([x, y]) => {
         const p = ctx.getTransform().transformPoint({ x, y });
         return [...ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data];
       });
-    }, points);
+    }, samples);
     await tab.keyboard.down("Shift");
     const draft = await pixels();
     assert.deepEqual(draft[0], [217, 217, 217, 255]);
@@ -28303,6 +28303,87 @@ async function drawAdditionalShapes(browser, engine) {
       reopenedPolygon.x, reopenedPolygon.y, reopenedPolygon.width, reopenedPolygon.height],
     ["Polygon", "POLYGON", 3, 424, 240, 80, 80]);
     console.log("Passed polygon authoring and FIG reopen", engine, browser.version());
+
+    const beforeStar = await snapshot(0);
+    const starTool = tab.getByRole("button", { name: "Star", exact: true });
+    await tab.getByTestId("edit-menu").press("Enter");
+    await tab.getByTestId("edit-star").press("Enter");
+    assert.equal(await canvas.evaluate(c => c.matches(":focus")), true);
+    await press([290.2, 350.2], [210.2, 300.2]);
+    const freeStar = await image();
+    await tab.keyboard.down("Shift");
+    assert.notEqual(await image(), freeStar, "Shift constrains the stationary star draft");
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), freeStar);
+    const starCenter = [250, 310], starNotch = [277, 310];
+    await tab.keyboard.down("Shift");
+    const [center, notch] = await pixels([starCenter, starNotch]);
+    assert.deepEqual(center, [217, 217, 217, 255]);
+    assert.notDeepEqual(notch, center, "The draft leaves an interior concavity empty");
+    assert.deepEqual(await snapshot(0), beforeStar, "Star preview never commits");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const star = await snapshot(1);
+    const layerStar = await row(star.selection);
+    assert.equal(star.undo, "Create star");
+    assert.equal(star.children, beforeStar.children + "," + star.selection);
+    assert.deepEqual([layerStar.name, layerStar.parentId, layerStar.outline.type, layerStar.outline.pointCount],
+      ["Star", layerPolygon.parentId, "STAR", 5]);
+    const ratio = (3 - Math.sqrt(5)) / 2;
+    assert.equal(layerStar.outline.starInnerRadius, ratio);
+    const starBounds = [layerStar.x, layerStar.y, layerStar.width, layerStar.height];
+    assert.deepEqual(starBounds, [210, 270, 80, 80]);
+    assert.throws(() => assert.deepEqual(starBounds, [210, 300, 80, 50]), assert.AssertionError);
+    console.log("Star negative control caught unconstrained bounds", engine);
+    await action("undo");
+    assert.equal((await snapshot(2)).children, beforeStar.children);
+    await action("redo");
+    assert.equal((await snapshot(3)).children, star.children);
+    await selectLayer(polygon.selection);
+    await point(...starNotch);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator('[data-selection=""][aria-busy="false"]')).waitFor();
+    assert.deepEqual(await pixels([starCenter, starNotch]), [center, notch], "Committed star preserves its concavity");
+    const withoutHover = await image();
+    await point(...starCenter);
+    assert.notEqual(await image(), withoutHover, "Hovering the star draws an outline");
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator(`[data-selection="${star.selection}"][aria-busy="false"]`)).waitFor();
+    await selectLayer(polygon.selection);
+    await selectLayer(star.selection);
+    const selectedStar = await snapshot(3);
+    assert.equal(selectedStar.undo, "Create star", "Layers selection adds no history");
+    assert.deepEqual(await tab.getByRole("spinbutton").evaluateAll(inputs =>
+      inputs.map(input => [input.valueAsNumber, input.disabled])), [[210, false], [270, false]]);
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-star.png" });
+    for (const [end, cancel] of [[[470, 420], true], [[430, 420], false], [[470, 380], false]]) {
+      await starTool.press("Enter");
+      await press([430, 380], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(3), selectedStar, "Cancelled and empty stars leave history alone");
+    }
+    await press(starCenter, [274, 310]);
+    await tab.mouse.up();
+    assert.equal((await snapshot(4)).undo, "Move");
+    const movedStar = await row(star.selection);
+    assert.equal(movedStar.x, 234);
+    await action("save");
+    await board.and(tab.locator('[data-saved="4"][aria-busy="false"]')).waitFor();
+    const starDownload = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const starCopy = capture + "/" + engine + "-authoring-star.fig";
+    await (await starDownload).saveAs(starCopy);
+    await tab.locator('input[type="file"]').setInputFiles(starCopy);
+    await snapshot(0);
+    const reopenedStar = await row(star.selection);
+    assert.deepEqual([reopenedStar.name, reopenedStar.parentId, reopenedStar.outline.type, reopenedStar.outline.pointCount,
+      reopenedStar.x, reopenedStar.y, reopenedStar.width, reopenedStar.height],
+    ["Star", layerStar.parentId, "STAR", 5, movedStar.x, movedStar.y, 80, 80]);
+    assert.ok(Math.abs(reopenedStar.outline.starInnerRadius - ratio) < 1e-7, "FIG preserves the star ratio");
+    console.log("Passed star authoring and FIG reopen", engine, browser.version());
   } finally {
     await profile.close();
   }
