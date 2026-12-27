@@ -165,6 +165,7 @@ canvas {width:100%;height:100%;display:block;touch-action:none;outline-offset:-3
 .export-row :is(select,input) {width:auto;min-width:0;max-width:100%}
 .export-row input {width:4em}
 .arabic .asset-export {direction:rtl}
+.arabic .cancel-export {direction:rtl}
 .home.arabic:not(.mirrored) output {text-align:left}
 .home output {flex:1;color:var(--muted)}
 .home aside:has(output.error) {flex-wrap:wrap;align-content:center;gap:6px 12px}
@@ -175,6 +176,18 @@ button,input,select {font:inherit;color:inherit;background:var(--field);border:0
 button {cursor:pointer;text-align:left}
 button:hover {background:var(--hover)}
 button:disabled {cursor:default;color:var(--muted)}
+.find-toggle {width:100%;margin-bottom:8px}
+#workspace-find {display:grid;gap:6px;margin-bottom:12px}
+.mirrored #workspace-find {direction:rtl}
+#workspace-find label {display:flex;align-items:center;gap:4px}
+#workspace-find input[type=checkbox] {width:auto;margin:0}
+.find-navigation {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:4px;text-align:center}
+.find-results {max-block-size:12em;overflow:auto;overscroll-behavior:contain}
+.find-results button {display:grid;width:100%;gap:2px;margin-bottom:2px;text-align:start}
+.find-results button[aria-current=true] {background:var(--selected)}
+.find-results bdi {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.find-page {color:var(--muted);font-size:.85em}
+.find-results mark {color:#261300;background:#ffcf75}
 .layer-row {display:grid;grid-template-columns:auto minmax(0,1fr);padding-inline-start:calc(var(--depth,0) * 14px)}
 .mirrored .layer-row {direction:rtl}
 .layer-row button {background:var(--panel)}
@@ -270,6 +283,14 @@ button:disabled {cursor:default;color:var(--muted)}
 #icon-picker > div {display:grid;grid-template-columns:repeat(auto-fill,minmax(36px,1fr));gap:4px;margin-top:8px;max-height:176px;overflow:auto}
 #icon-picker > div button {display:grid;place-items:center;height:36px;padding:0;background:#fff}
 #icon-picker img {width:24px;height:24px}
+#photo-picker {margin-block:8px 12px}
+#photo-picker label {display:block;margin-block:6px}
+#photo-picker :is(input,select) {box-sizing:border-box;width:100%}
+#photo-picker p {margin-block:8px 0}
+#photo-picker > div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px;max-height:220px;overflow:auto}
+#photo-picker > div button {display:block;width:100%;height:64px;padding:0;overflow:hidden}
+#photo-picker img {display:block;width:100%;height:100%;object-fit:cover}
+#photo-picker a {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #image-crop {margin-block:8px 12px}
 #image-crop label {min-width:0}
 :is([data-layout-field=gridColumnGap],[data-layout-field=gridRowGap]) {min-width:0;overflow-wrap:anywhere}
@@ -321,6 +342,7 @@ strong,header {display:block;overflow-wrap:anywhere}
 select {width:100%}
 a {display:inline-block;margin:10px 0;color:var(--primary)}
 [hidden] {display:none!important}
+.presentation-notes {white-space:pre-wrap;overflow-wrap:anywhere}
 .drawer,.mobile-history {display:none}
 
   .compact:not(.home,.tour,.drawer-full,.short) .mobile-history {
@@ -373,13 +395,17 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
   grid-area:4/1;max-height:30vh;max-width:100%;margin:0
 }
 .compact.drawer-full[data-drawer="layer-panel"] output {margin:0}
-#visibility-properties,.library-panel {margin-top:12px}
-.visibility-values:not(:empty),.visibility-create:not([hidden]) {display:grid;gap:6px;margin-bottom:8px}
-.visibility-values label {display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--field);overflow-wrap:anywhere}
-.visibility-values label input {flex:none;inline-size:auto}
-.visibility-values small {display:block;color:var(--muted)}
-.visibility-create label {display:grid;gap:4px;min-width:0}
-.visibility-create input,.visibility-create select {inline-size:100%;min-width:0}
+.component-properties,.library-panel {margin-top:12px}
+.property-values:not(:empty),.property-create:not([hidden]) {display:grid;gap:6px;margin-bottom:8px}
+.property-values > label,.property-values > form {padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--field);overflow-wrap:anywhere}
+.property-values > label {display:flex;align-items:center;gap:8px}
+.property-values > label input {flex:none;inline-size:auto}
+.property-values > form {display:grid;gap:6px;min-width:0}
+.property-values > form button {justify-self:start}
+.property-values small {display:block;color:var(--muted)}
+.property-create label,.property-values form label {display:grid;gap:4px;min-width:0}
+.property-create input,.property-create select,.property-values textarea {inline-size:100%;min-width:0}
+.property-values textarea {resize:vertical;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--border);border-radius:4px;padding:4px}
 .library-list,.library-assets,.library-changes {display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
 .library-assets-heading {margin:8px 0 4px}
 .library-row {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--field)}

@@ -22,12 +22,14 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "canvas-reorder": { type: "string" }, "suppress-canvas-reorder-paint": { type: "boolean" },
     "canvas-gap": { type: "string" }, "canvas-counter-gap": { type: "string" },
     "suppress-canvas-gap-paint": { type: "boolean" },
+    "canvas-padding": { type: "string" }, "suppress-canvas-padding-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const canvasReorder = values["canvas-reorder"];
 const crossGap = values["canvas-counter-gap"];
 const canvasGap = values["canvas-gap"] || crossGap;
+const canvasPadding = values["canvas-padding"];
 const reorder = values.reorder || canvasReorder;
 const expected = JSON.parse(await readFile(join(work, "expected.json"), "utf8"));
 const gridOracle = join(work, "grid-expected.json");
@@ -80,6 +82,7 @@ try {
         if (message?.op === "apply") window.workspaceIntents.push(structuredClone(message.intent));
         if (trackRows && message?.op === "open") this.addEventListener("message", ({ data }) => {
           if (data.result?.rows) window.workspaceRows = data.result.rows;
+          if (data.result?.previewBoxes) window.workspacePreviewBoxes = data.result.previewBoxes;
         });
         // Seed these fixtures using the worker's layout-mode transaction.
         if (gridId && message?.op === "open") {
@@ -105,7 +108,8 @@ try {
         };
       }
     }, { staleBytes, gridId, shader: canvasGap === "shader-column",
-      trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || reorder || canvasGap) });
+      trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] ||
+        reorder || canvasGap || canvasPadding) });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -190,7 +194,8 @@ try {
     });
     assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
     const [frame, blue] = pixels;
-    const scale = values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || reorder || canvasGap
+    const scale = values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] ||
+      reorder || canvasGap || canvasPadding
       ? await drawing.evaluate(canvas => canvas.getContext("2d").getTransform().a)
       : (blue.bottom - blue.top + 1) / boxes[1].height;
     for (const [index, { left, top, right, bottom }] of pixels.entries()) {
@@ -208,32 +213,189 @@ try {
       (values["padding-pairs"] || values.alignment || values.sizing || values["grid-mode"] || values.wrap || seedGrid
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
-  if (canvasGap) {
+  const point = ({ x, y }) => canvas.evaluate((c, { x, y }) => {
+    const { left, top } = c.getBoundingClientRect(), { a, e, f } = c.getContext("2d").getTransform();
+    return { x: left + e + x * a, y: top + f + y * a, scale: a };
+  }, { x, y });
+  const tick = ({ x, y }) => canvas.evaluate((c, { x, y }) => {
+    const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+    const { data } = ctx.getImageData(Math.floor(e + x * a) - 2, Math.floor(f + y * a) - 2, 5, 5);
+    for (let i = 0; i < data.length; i += 4)
+      if (data[i] > 170 && data[i + 1] < 125 && data[i + 2] > 125) return true;
+    return false;
+  }, { x, y });
+  const picked = boxes => [boxes[0], ...["Blue", "Orange"].map(name => boxes.find(box => box.name === name))];
+  const worker = id => page.evaluate(id => {
+    const row = window.workspaceRows.find(row => row.id === id);
+    return [row, ...(row.contents ?? [])].map(({ id, name, x, y, width, height }) => ({ id, name, x, y, width, height }));
+  }, id);
+  const edits = () => page.evaluate(() => window.workspaceIntents.filter(intent => intent.kind !== "select"));
+  if (canvasPadding) {
+    const { start, value, marks, preview, overlaps } = JSON.parse(await readFile(join(work, "canvas-padding.json"), "utf8"));
+    const [root] = expected[0];
+    const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
+    const right = canvasPadding === "right";
+    const input = right ? page.getByRole("spinbutton", { name: "Right padding", exact: true }) : paddingTop;
+    const extent = right ? "width" : "height";
+    const label = "Canvas " + canvasPadding + " padding";
+    const command = value => ({ kind: "layout", id: root.id, field: right ? "paddingRight" : "paddingTop", value });
+    function compareBoxes(actual, reference, stage) {
+      assert.equal(actual.length, reference.length, stage + ": number of boxes");
+      for (const [i, box] of actual.entries()) {
+        const expected = reference[i];
+        assert.equal(box.id, expected.id, stage + ": box order");
+        for (const key of ["x", "y", "width", "height"])
+          assert.ok(Math.abs(box[key] - expected[key]) <= 0.01,
+            stage + ": " + expected.name + " " + key + " " + box[key] + ", expected " + expected[key]);
+      }
+    }
+    const check = async (stage, revision, value, dirty) => {
+      await idle(revision);
+      await expect(board).toHaveAttribute("data-dirty", String(dirty));
+      await expect(input).toHaveValue(String(value));
+      compareBoxes(await worker(root.id), expected[revision], stage);
+      await checkPixels(stage, revision, expected[revision]);
+    };
+    const origin = await point(marks[0]);
+    const move = (from, delta) => page.mouse.move(from.x - (right ? delta * from.scale : 0),
+      from.y + (right ? 0 : delta * from.scale), { steps: 8 });
+    await page.mouse.move(origin.x, origin.y);
+    assert.equal(await tick(marks[0]), false, "Unselected frame exposed a canvas padding handle");
+    await column.click();
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    await check(label + " open", 0, start, false);
+    await page.mouse.move(origin.x, origin.y);
+    assert.equal(await tick(marks[0]), true, "Missing canvas " + canvasPadding + " padding handle");
+    await expect(canvas).toHaveCSS("cursor", right ? "ew-resize" : "ns-resize");
+    await page.mouse.click(origin.x, origin.y);
+    assert.deepEqual(await edits(), [], "Click committed a padding edit");
+    if (values["suppress-canvas-padding-paint"]) await canvas.evaluate(c => {
+      c.getContext("2d").drawImage = () => {};
+    });
+    const previewDrag = async () => {
+      await page.evaluate(() => { delete window.workspacePreviewBoxes; });
+      await page.mouse.down();
+      await move(origin, value - start + 0.25);
+      await expect.poll(() => page.evaluate(key => window.workspacePreviewBoxes?.[0]?.[key], extent)).toBe(preview[0][extent]);
+      await expect.poll(() => tick(marks[1])).toBe(true);
+      compareBoxes(await page.evaluate(() => window.workspacePreviewBoxes), preview, label + " preview");
+      await checkPixels(label + " preview", 0, preview);
+      await idle(0);
+      await expect(board).toHaveAttribute("data-dirty", "false");
+      await expect(input).toHaveValue(String(start));
+      await expect(undo).toBeDisabled();
+      compareBoxes(await worker(root.id), expected[0], "Live worker during padding preview");
+      assert.deepEqual(await edits(), [], "Preview committed a padding edit");
+    };
+    await previewDrag();
+    if (visual) await page.screenshot({ path: visual });
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await check(label + " Escape", 0, start, false);
+    assert.deepEqual(await edits(), []);
+    await page.mouse.move(origin.x, origin.y);
+    await canvas.evaluate(c => c.addEventListener("pointerdown", event => {
+      c.paddingTestPointer = event.pointerId;
+    }, { once: true }));
+    await previewDrag();
+    await canvas.evaluate(c => c.dispatchEvent(new PointerEvent("pointercancel", { pointerId: c.paddingTestPointer })));
+    await page.mouse.up();
+    await check(label + " pointercancel", 0, start, false);
+    assert.deepEqual(await edits(), []);
+    await page.mouse.move(origin.x, origin.y);
+    await page.mouse.down();
+    await move(origin, value - start + 0.25);
+    await move(origin, 0);
+    await page.mouse.up();
+    await check(label + " unchanged", 0, start, false);
+    assert.deepEqual(await edits(), []);
+    await page.mouse.down();
+    await move(origin, value - start + 0.25);
+    await page.mouse.up();
+    await check(label + " release", 1, value, true);
+    assert.deepEqual(await edits(), [command(value)]);
+    const stop = await point(marks[1]);
+    await page.mouse.move(stop.x, stop.y);
+    await page.mouse.down();
+    await move(stop, -value - 9);
+    await page.mouse.up();
+    await check(label + " clamp", 2, 0, true);
+    const [clamped] = expected[2];
+    const zeroMark = right ? { x: clamped.x + clamped.width, y: clamped.y + clamped.height / 2 } : marks[0];
+    const zero = right ? await point(zeroMark) : origin;
+    await page.mouse.move(zero.x - (right ? 1 : 0), zero.y);
+    assert.equal(await tick(zeroMark), false, "Zero " + canvasPadding + " padding exposed a handle");
+    for (const [button, revision, padding, dirty] of [[undo, 3, value, true], [undo, 4, start, false],
+      [redo, 5, value, true], [redo, 6, 0, true]]) {
+      await button.click();
+      await check(label + " history", revision, padding, dirty);
+      if (revision === 4) await expect(undo).toBeDisabled();
+    }
+    assert.deepEqual(await edits(), [command(value), command(0), { kind: "undo" }, { kind: "undo" },
+      { kind: "redo" }, { kind: "redo" }]);
+    await page.locator(".layers button").filter({ hasText: /^Sibling$/ }).click();
+    const sibling = await page.evaluate(() => window.workspaceRows.find(row => row.name === "Sibling"));
+    const siblingMark = right
+      ? { x: sibling.x + sibling.width - start / 2, y: sibling.y + sibling.height / 2 }
+      : { x: sibling.x + sibling.width / 2, y: sibling.y + start / 2 };
+    const at = await point(siblingMark);
+    await page.mouse.move(at.x, at.y);
+    assert.equal(await tick(siblingMark), false,
+      "Non-flex sibling exposed a canvas padding handle");
+    if (right) {
+      assert.deepEqual(overlaps.map(({ field }) => field), ["paddingTop", "paddingRight"]);
+      let revision = 6;
+      for (const { id, name, mark, start, field } of overlaps) {
+        const layer = page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
+        await layer.click();
+        await expect(layer).toHaveAttribute("aria-pressed", "true");
+        await idle(revision);
+        const row = await page.evaluate(id => window.workspaceRows.find(row => row.id === id), id);
+        assert.equal(row.canvasPadding?.length, 2, name + ": both padding marks must be projected");
+        const from = await point(mark);
+        assert.equal(from.scale, 1, name + ": test requires 100% zoom");
+        const rightWins = field === "paddingRight";
+        await page.mouse.move(from.x, from.y);
+        await expect(canvas, name + ": differs from pinned padding priority")
+          .toHaveCSS("cursor", rightWins ? "ew-resize" : "ns-resize");
+        const before = await edits();
+        await page.mouse.down();
+        await move(from, 6);
+        await page.mouse.up();
+        await idle(revision += Number(rightWins));
+        assert.deepEqual(await edits(), rightWins ? [...before, { kind: "layout", id, field, value: start + 6 }] : before);
+      }
+      console.log("Passed overlapping canvas padding priority against pinned OpenPencil");
+      const clamped = page.locator(".layers button").filter({ hasText: /^Clamped top handle$/ });
+      await clamped.click();
+      await expect(clamped).toHaveAttribute("aria-pressed", "true");
+      await idle(revision);
+      const row = await page.evaluate(() => window.workspaceRows.find(row => row.name === "Clamped top handle"));
+      assert.ok(row.paddingTop > row.height);
+      const mark = { x: row.x + row.width / 2, y: row.y + row.height / 2 };
+      const from = await point(mark);
+      await page.mouse.move(from.x, from.y);
+      await expect(canvas, "Clamped top padding must own its visible tick").toHaveCSS("cursor", "ns-resize");
+      assert.equal(await tick(mark), true, "Missing visible clamped top padding tick");
+      const before = await edits();
+      await page.mouse.down();
+      await page.mouse.move(from.x, from.y + 6 * from.scale, { steps: 8 });
+      await page.mouse.up();
+      await idle(revision + 1);
+      assert.deepEqual(await edits(), [...before, { kind: "layout", id: row.id, field: "paddingTop", value: row.paddingTop + 6 }]);
+      console.log("Passed clamped top padding tick over overlapping right padding");
+    }
+    assert.deepEqual(errors, []);
+    console.log("Passed workspace canvas " + canvasPadding + " padding, isolated preview and one-step history · Chromium " + browser.version());
+  } else if (canvasGap) {
     const { start, value, marks, preview, rotatedTick, overflowTick } = JSON.parse(await readFile(join(work, "canvas-gap.json"), "utf8"));
     const [root] = expected[0];
     const horizontal = crossGap ? crossGap === "wrapped-column"
       : canvasGap === "rtl-row" || canvasGap === "wrapped-row" || canvasGap === "mixed-row";
     const mixed = canvasGap === "mixed-row";
+    const projected = boxes => mixed ? boxes.slice(0, 1) : boxes;
     const direction = canvasGap === "rtl-row" || mixed ? -1 : 1;
     const field = page.getByRole("spinbutton", { name: horizontal ? "Horizontal gap" : "Vertical gap", exact: true });
-    const point = ({ x, y }) => canvas.evaluate((c, { x, y }) => {
-      const { left, top } = c.getBoundingClientRect(), { a, e, f } = c.getContext("2d").getTransform();
-      return { x: left + e + x * a, y: top + f + y * a, scale: a };
-    }, { x, y });
-    const tick = ({ x, y }) => canvas.evaluate((c, { x, y }) => {
-      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
-      const { data } = ctx.getImageData(Math.floor(e + x * a) - 2, Math.floor(f + y * a) - 2, 5, 5);
-      for (let i = 0; i < data.length; i += 4)
-        if (data[i] > 170 && data[i + 1] < 125 && data[i + 2] > 125) return true;
-      return false;
-    }, { x, y });
-    const picked = boxes => [boxes[0], ...["Blue", "Orange"].map(name => boxes.find(box => box.name === name))];
-    const worker = id => page.evaluate(id => {
-      const row = window.workspaceRows.find(row => row.id === id);
-      return [row, ...(row.contents ?? [])].map(({ id, name, x, y, width, height }) => ({ id, name, x, y, width, height }));
-    }, id);
-    const projected = boxes => mixed ? boxes.slice(0, 1) : boxes;
-    const edits = () => page.evaluate(() => window.workspaceIntents.filter(intent => intent.kind !== "select"));
     const command = n => ({ kind: "layout", id: root.id, field: crossGap ? "counterAxisSpacing" : "itemSpacing", value: n });
     const move = async (from, change) => {
       const delta = change * from.scale * direction;

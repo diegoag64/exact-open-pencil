@@ -2,7 +2,7 @@ import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { headlessRenderNodes } from "@open-pencil/core/io/formats/raster";
 import { computeAllLayouts } from "@open-pencil/core/layout";
-import { flowGaps } from "./packages/core/src/layout/spacing-marks.ts";
+import { flowGaps, paddingTick } from "./packages/core/src/layout/spacing-marks.ts";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { getNodeWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
@@ -22,6 +22,7 @@ const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
 const canvasGap = step === "20" || crossGap;
+const canvasPadding = { "22": "top", "23": "right" }[step];
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -29,8 +30,9 @@ const frame = graph.createNode("FRAME", page.id, {
   name: "Column", x: 24, y: 16, width: 100, height: 104,
   layoutMode: "VERTICAL", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
   paddingLeft: 12, paddingTop: 8, paddingBottom: 8, itemSpacing: 4,
-  ...(["8", "9"].includes(step) ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
+  ...(["8", "9"].includes(step) || canvasPadding ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
   ...(step === "9" ? { paddingRight: 12 } : {}),
+  ...(canvasPadding === "right" ? { paddingRight: 8 } : {}),
   ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
   ...(["rtl-row", "mixed-row"].includes(canvasMode) ? { layoutMode: "HORIZONTAL", layoutDirection: "RTL", width: 170 } : {}),
@@ -71,13 +73,25 @@ if (gridGaps || gridTracks) {
 if (step === "20" && canvasMode === "wrapped-row") graph.createNode("RECTANGLE", frame.id, {
   name: "Second line", width: 52, height: 20, fills: fill(0.65, 0.35, 0.65),
 });
-if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21"].includes(step)) {
+if (canvasPadding || ["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || ["rtl-row", "mixed-row"].includes(canvasMode) ||
       crossGap || (canvasGap && canvasMode === "wrapped-row") ? 256 : 148,
     y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
+if (canvasPadding === "right") {
+  for (const [name, x, width, paddingTop, paddingRight] of [
+    ["Top priority", 212, 36, 52, 20], ["Right priority", 268, 40, 52, 20], ["Clamped top handle", 328, 36, 100, 24],
+  ]) {
+    const overlap = graph.createNode("FRAME", page.id, {
+      name, x, y: 16, width, height: 60, layoutMode: "VERTICAL",
+      primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
+      paddingTop, paddingRight, fills: fill(0.4, 0.35, 0.5),
+    });
+    graph.createNode("RECTANGLE", overlap.id, { width: 8, height: 4, fills: fill(0.7, 0.6, 0.8) });
+  }
+}
 if (crossGap) {
   for (const [index, name] of ["Unwrapped", "Single line"].entries()) {
     const other = graph.createNode("FRAME", page.id, {
@@ -207,6 +221,46 @@ if (gridReopen) {
   for (const [node, changes] of edits) editor.updateNodeWithUndo(node, changes);
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
+} else if (canvasPadding) {
+  const field = canvasPadding === "right" ? "paddingRight" : "paddingTop";
+  const start = reference.getNode(id)[field];
+  const value = 24;
+  const tick = () => {
+    const root = reference.getNode(id);
+    const mark = paddingTick(root, canvasPadding);
+    return { x: root.x + mark.x, y: root.y + mark.y };
+  };
+  const marks = [tick()];
+  const draft = editor.beginNodePreview("Update padding");
+  draft.update(id, { [field]: value });
+  const preview = boxes();
+  marks.push(tick());
+  draft.cancel();
+  for (const padding of [value, 0]) {
+    const edit = editor.beginNodePreview("Update padding");
+    edit.update(id, { [field]: padding });
+    edit.commit();
+    trace.push(boxes());
+  }
+  for (const action of ["undo", "undo", "redo", "redo"]) {
+    editor.undo[action]();
+    trace.push(boxes());
+  }
+  const overlaps = [];
+  if (canvasPadding === "right") {
+    const { autoLayoutValueField, resolveAutoLayoutHover } =
+      await import("./packages/vue/src/shared/input/auto-layout/hover.ts");
+    for (const frame of reference.getChildren(reference.getPages()[0].id)) {
+      if (!frame.name.endsWith(" priority")) continue;
+      const tick = paddingTick(frame, "right");
+      const mark = { x: frame.x + tick.x, y: frame.y + tick.y };
+      editor.select([frame.id]);
+      const hover = resolveAutoLayoutHover(mark.x, mark.y, editor);
+      overlaps.push({ id: frame.id, name: frame.name, mark, start: frame.paddingRight,
+        field: hover && autoLayoutValueField(hover) });
+    }
+  }
+  await Bun.write(join(work, "canvas-padding.json"), JSON.stringify({ start, value, marks, preview, overlaps }));
 } else if (canvasGap) {
   const field = crossGap ? "counterAxisSpacing" : "itemSpacing";
   const start = reference.getNode(id)[field];
