@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/scene-graph/src/slides`, `packages/fig/src/node-change/slides`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
 **Related:** LLP 0301, LLP 0205
-**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `tools/session/motion.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
+**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/session/motion.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
 
 ## Properties
 
@@ -44,7 +44,13 @@ Step 12 connects timed DECK advance to the web presenter. The delay starts when 
 
 Step 13 adds Up/Down, Space, Enter, Home and End to the web presenter, preserving native activation and range keys where appropriate. Home and End jump directly, canceling active transitions and outgoing timed advance without changing the document. The Node probe fails on the Step 12 workspace and passes with the routes enabled; browser input and rendering remain unverified on this host.
 
-Next open step: on a host with the pinned runtimes, extend the headless DECK browser probe to drive the presenter keys from the bar, buttons and timeline range. Run the DECK session and browser checks, retain the manual and timed midpoint captures, and compare the saved copies. Interactive states, overlays, Lottie, DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 14 projects speaker notes on DECK and top-level slides. The web presenter displays the current slide's notes as read-only text with a localized accessible label. Notes stay on the outgoing slide through a transition, clear on slides without notes and on exit, and do not change the editing state. The Node probes and isolated Chrome fragment passed; the packaged DECK check remains blocked on the missing pinned SDK and reference runtime.
+
+Step 15 ran the packaged browser checks on a host with the pinned runtimes, the first browser run of the DECK checks. The DECK fixture has notes on two slides and none on a third. Headless Chromium drives keys from the presenter bar, its buttons and the timeline range, follows the notes through manual and timed transitions and exit, and compares the saved DECK copies. The run corrected two fixture expectations that had never executed: the decoded linear easing carries its Bezier handles, and at the timed midpoint the outgoing layer behind a waiting timeline is still invisible, as in pinned Core's `timelinePosition`. The product code did not change.
+
+Step 16 shows the incoming slide number and speaker notes as soon as a manual or timed transition starts, matching pinned Core. The outgoing slide still owns rendering, its timeline and builds until arrival. The Node probes and an isolated headless Chrome capture verified the display; the updated packaged DECK probe could not run on this host.
+
+Next open step: run the packaged held-clock DECK probe with the pinned SDK and reference runtime, then exercise the presenter keyboard routes in WebKit. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, DECK authoring (including notes editing), the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -64,3 +70,6 @@ Next open step: on a host with the pinned runtimes, extend the headless DECK bro
 - [Step 11: forward DECK transitions in the web presenter](../evidence/0303.md#step-11-forward-deck-transitions-in-the-web-presenter)
 - [Step 12: timed DECK slide advance in the web presenter](../evidence/0303.md#step-12-timed-deck-slide-advance-in-the-web-presenter)
 - [Step 13: web presenter keyboard routes](../evidence/0303.md#step-13-web-presenter-keyboard-routes)
+- [Step 14: read-only speaker notes in the web presenter](../evidence/0303.md#step-14-read-only-speaker-notes-in-the-web-presenter)
+- [Step 15: DECK notes and keyboard routes in the browser](../evidence/0303.md#step-15-deck-notes-and-keyboard-routes-in-the-browser)
+- [Step 16: live slide counter and speaker notes during transitions](../evidence/0303.md#step-16-live-slide-counter-and-speaker-notes-during-transitions)

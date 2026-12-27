@@ -96,17 +96,18 @@ if (process.argv.includes("compare")) {
   const grid = deck.createNode("SLIDE_GRID", deckPage.id, { x: 170, y: 100, width: 10000, height: 700 });
   const row = deck.createNode("SLIDE_ROW", grid.id, { y: 420, width: 10000, height: 100 });
   const otherRow = deck.createNode("SLIDE_ROW", grid.id, { y: 30, width: 250, height: 100 });
-  const addSlide = (parent, name, x, color, skipped = false) => deck.createNode("SLIDE", parent.id, {
+  const addSlide = (parent, name, x, color, skipped = false, notes = "") => deck.createNode("SLIDE", parent.id, {
     name, x, width: 200, height: 100, clipsContent: true, fills: [color],
-    slide: { ...defaultSlideSettings(), skipped },
+    slide: { ...defaultSlideSettings(), skipped, notes },
   });
   const first = addSlide(row, "Blue", 9000, solid(0, 0, 1));
   addSlide(row, "Skipped", 270, solid(1, 0, 1), true);
-  const green = addSlide(row, "Green", 20, solid(0, 1, 0));
+  const green = addSlide(row, "Green", 20, solid(0, 1, 0), false, "Green cue");
   const red = addSlide(otherRow, "Red", 40, solid(1, 0, 0));
-  const transition = { ...defaultSlideTransition(), style: "PUSH_FROM_RIGHT", duration: 1, easing: { easing: "LINEAR" } };
+  const transition = { ...defaultSlideTransition(), style: "PUSH_FROM_RIGHT", duration: 1,
+    easing: { easing: "LINEAR", bezier: { x1: 0, y1: 0, x2: 1, y2: 1 } } };
   deck.updateNode(first.id, {
-    slide: { ...defaultSlideSettings(), transition },
+    slide: { ...defaultSlideSettings(), transition, notes: "Blue cue\nSecond line" },
     timeline: { duration: 1, autoplay: false, loop: false, muted: false },
   });
   deck.createNode("RECTANGLE", first.id, { name: "Build", x: 10, y: 25, width: 30, height: 50,
@@ -120,6 +121,7 @@ if (process.argv.includes("compare")) {
   const reopenedSlides = presentedSlides(orderGraph, orderGraph.getPages()[0].id).map(id => orderGraph.getNode(id));
   assert.deepEqual(reopenedSlides.map(slide => slide.name), ["Blue", "Green", "Red"]);
   assert.deepEqual(reopenedSlides[0].slide.transition, transition);
+  assert.deepEqual(reopenedSlides.map(slide => slide.slide.notes), ["Blue cue\nSecond line", "Green cue", ""]);
   await Bun.write(fig("deck", "deck"), deckFile.data);
   const afterDelay = (settings, delay) => ({ ...settings, timing: { type: "AFTER_DELAY", delay } });
   deck.updateNode(first.id, { slide: { ...first.slide, transition: afterDelay(transition, 2) } });

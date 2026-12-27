@@ -160,6 +160,75 @@ try {
   await checkRevision(1);
   assert.deepEqual(success(await request("A", "call", writer.credential, "inspect")).rows, created.rows);
 
+  const projection = id => page.evaluate(id => window.testAutomationProjection(id), id);
+  const untouched = await projection(b);
+  assert.equal(untouched.revision, 0);
+  assert.deepEqual(untouched.rows, []);
+  const initial = await projection(a);
+  assert.equal(initial.doc, targetA.docId);
+  assert.equal(initial.incarnation, targetA.incarnation);
+  const layerButtons = page.locator(".layers button[data-layer]");
+  const call = (tool, input = {}) => request("A", "call", writer.credential, tool, input);
+  let revision = 1;
+  const commit = async (tool, input) => {
+    const reply = success(await call(tool, input));
+    assert.equal(reply.revision, ++revision, tool);
+    assert.equal(reply.docId, initial.doc, tool);
+    assert.equal(reply.incarnation, initial.incarnation, tool);
+    await expect(board, "workspace did not refresh after " + tool).toHaveAttribute("data-revision", String(revision));
+    assert.equal(await activeId(), a);
+    assert.deepEqual(await projection(b), untouched, tool + " changed parked Tab B");
+    return reply;
+  };
+  const checkTree = async (snapshot, tree, parent = initial.page) => {
+    const expected = [];
+    const walk = (rows, parentId, depth) => rows.map(({ children = [], ...row }, index) => {
+      expected.push([row.id, parentId, String(index), String(depth), row.name]);
+      return { ...row, parentId, children: walk(children, row.id, depth + 1) };
+    });
+    assert.deepEqual(snapshot.rows, walk(tree, parent, 0));
+    assert.deepEqual(await layerButtons.evaluateAll(buttons => buttons.map(button => [
+      button.dataset.layer, button.dataset.parent, button.dataset.index, button.dataset.depth, button.textContent,
+    ])), expected);
+  };
+  const rectangle = { ...shape, id: created.created, type: "RECTANGLE" };
+  const frameInput = { name: "Automation frame", x: 8, y: 12, width: 300, height: 240 };
+  const frame = { ...frameInput, type: "FRAME", id: (await commit("create", { ...frameInput, shape: "FRAME" })).created };
+  await checkTree(await projection(a), [rectangle, frame]);
+  const geometry = { x: 29, y: 37, width: 102, height: 70 };
+  await commit("resize", { id: rectangle.id, ...geometry });
+  const resized = { ...rectangle, ...geometry };
+  await checkTree(await projection(a), [resized, frame]);
+  const position = { x: 360, y: 85 };
+  const copy = { ...resized, ...position, id: (await commit("duplicate", { id: rectangle.id, ...position })).created };
+  await checkTree(await projection(a), [resized, frame, copy]);
+  const childInput = { name: "Automation child", x: 124, y: 102, width: 80, height: 40 };
+  const child = { ...childInput, type: "RECTANGLE", id: (await commit("create", { ...childInput, parentId: frame.id })).created,
+    x: frame.x + childInput.x, y: frame.y + childInput.y };
+  const beforeReparent = await projection(a);
+  const originalTree = [resized, { ...frame, children: [child] }, copy];
+  await checkTree(beforeReparent, originalTree);
+
+  await commit("reparent", { id: rectangle.id, parentId: frame.id, index: 0 });
+  const reparented = await projection(a);
+  const nestedTree = [{ ...frame, children: [resized, child] }, copy];
+  await checkTree(reparented, nestedTree);
+  denied(await call("reparent", { id: frame.id, parentId: rectangle.id }), "cycle");
+  await checkRevision(6);
+  assert.deepEqual(await projection(a), reparented, "Cycle refusal changed Tab A");
+  assert.deepEqual(await projection(b), untouched, "Cycle refusal changed parked Tab B");
+  await commit("undo", {});
+  const undone = await projection(a);
+  await checkTree(undone, originalTree);
+  assert.equal(undone.undo, beforeReparent.undo);
+  assert.equal(undone.redo, reparented.undo);
+  await commit("redo", {});
+  await checkTree(await projection(a), nestedTree);
+  await expect(board).toHaveAttribute("data-dirty", "true");
+  await expect(page.getByRole("status").filter({ hasText: "Revision 8" })).toBeVisible();
+  await page.screenshot({ path: join(capture, "automation-layers.png") });
+  console.log("Step 10 live layer projection passed: reparent 6, undo 7, redo 8; cycle refused; parked Tab B unchanged");
+
   await byId("close").click();
   await byId("close-discard").click();
   await expect(byId("tab-" + a)).toHaveCount(0);

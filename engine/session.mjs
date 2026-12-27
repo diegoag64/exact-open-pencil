@@ -23,6 +23,7 @@ import { isEqual } from "es-toolkit/predicate";
 import { exportAssets, planExportSettingEdit, projectExportSettings } from "./export.mjs";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { readComments, writeComments } from "@open-pencil/scene-graph/comments";
 import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
@@ -48,6 +49,7 @@ import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransitio
 import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
+import { FILE_LOAD_ORIGIN, LOCAL_ORIGIN, REMOTE_ORIGIN } from "./rooms.mjs";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -680,7 +682,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   let editor = createEditor({ graph });
   let flushConnectors = trackConnectorRouting(editor);
   let vector = createVectorController(editor);
-  const firstPage = editor.state.currentPageId;
+  let firstPage = editor.state.currentPageId;
   let history = editor.undo;
   // A move-only attachment can reverse its own moves, never a step that
   // predates its grant or contains another writer's unrestricted changes.
@@ -699,6 +701,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     saving = null;
   let shaderDrawQueue = Promise.resolve();
   let specWork, documentReaders = 0;
+  let roomBinding, commentEdits = 0, savedCommentEdits = 0;
   // After Core trims history, undoing every remaining step no longer
   // returns to the original document.
   let floor = null,
@@ -814,7 +817,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       selection: [...view.selection],
       exportSettings: exportSettings(view),
       camera: { ...view.camera },
-      dirty: cursor() !== saved,
+      dirty: cursor() !== saved || commentEdits !== savedCommentEdits,
       undo: allowed(view, "undo") ? history.undoLabel : null,
       redo: allowed(view, "redo") ? history.redoLabel : null,
     };
@@ -833,10 +836,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       };
       else if (endpoints) state.vectorEndpoints = { ...endpoints, cap: endpoints.cap ?? "MIXED" };
       const node = view.selection.length === 1 ? graph.getNode(view.selection[0]) : null;
-      if (node?.type === "VECTOR" && node.vectorNetwork?.vertices.length)
+      if (node?.type === "VECTOR" && node.vectorNetwork?.vertices.length) {
         state.vectorVertices = node.vectorNetwork.vertices.map(({ cornerRadius }, index) => ({
           index, cornerRadius: cornerRadius ?? 0,
         }));
+        const path = vector.inspectOpenPath(node.id);
+        if (path) state.openVectorPath = path;
+      }
     }
     return state;
   }
@@ -863,7 +869,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return frame?.type === "FRAME" && !frame.internalOnly && frame.parentId === page ? frame : null;
   }
 
-  function validateVector(page, { op, id, ids, points, closed, straight, operation, end, cap, vertexIndex, radius }) {
+  function validateVector(page, { op, id, ids, points, closed, straight, operation, end, cap, vertexIndex, radius, endpoint, tangent }) {
     const pen = op === "penCommit";
     if (pen || op === "pencilCommit") {
       if (pen ? closed !== undefined && typeof closed !== "boolean" : straight !== undefined && typeof straight !== "boolean")
@@ -881,6 +887,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       case "flatten":
       case "swapStrokeEndpoints":
+        break;
+      case "closeOpenPath":
+        if (!Number.isSafeInteger(endpoint) || endpoint < 0 ||
+            (tangent !== undefined && !finite(tangent?.dx, tangent?.dy))) return "invalid";
+        ids = [id];
         break;
       case "setVertexCornerRadius":
         if (!Number.isInteger(vertexIndex) || vertexIndex < 0 || !finite(radius) || radius < 0) return "invalid";
@@ -1299,10 +1310,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       other.selection = other.selection.filter(id => selectable(other.page, id));
       other.draft = null;
     }
+    roomBinding?.onEdit(LOCAL_ORIGIN);
   }
 
   function editVector(view, intent, renderContext) {
-    const { op, id, ids, end, cap, vertexIndex, radius, points, operation } = intent;
+    const { op, id, ids, end, cap, vertexIndex, radius, points, operation, endpoint, tangent } = intent;
     const { page, selection } = view;
     editor.state.currentPageId = page;
     editor.select(selection);
@@ -1354,6 +1366,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "reverseOpenPath":
         result = vector.reverseOpenPath(id);
         break;
+      case "closeOpenPath":
+        result = history.runBatch("Close path", () => editor.recordEdit({ label: "Close path", selection: "restore" },
+          () => vector.closeOpenPath(id, endpoint, tangent)));
+        break;
       case "setVertexCornerRadius":
         result = vector.setVertexCornerRadius(id, vertexIndex, radius);
         break;
@@ -1401,6 +1417,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return execute(view, ids.length === 1 ? items[0] : { kind: "batch", items }, textBudget, renderContext);
   }
 
+  function loadPage(id) {
+    if (!populateFigPage(graph, id)) return false;
+    roomBinding?.onEdit(FILE_LOAD_ORIGIN);
+    return true;
+  }
+
   function execute(view, intent, textBudget, renderContext) {
     const { kind, id, x, y } = intent ?? {};
     if (kind === "positionSelection") {
@@ -1415,7 +1437,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (!graph.getPages().some(candidate => candidate.id === id)) return refuse("unknown-page");
       // Commit the visit only once the reader has populated the requested page.
       try {
-        populateFigPage(graph, id);
+        loadPage(id);
       } catch {
         return refuse("page-load");
       }
@@ -1490,6 +1512,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           }
         }
         if (populated) {
+          roomBinding?.onEdit(FILE_LOAD_ORIGIN);
           const error = validate(page, intent, view.selection);
           if (error) return refuse(error);
         }
@@ -2051,10 +2074,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return active() ? readDocumentState(() => tokenStylesheet(graph, options)) : refuse("detached");
       },
       // The layer itself, or the closest one around it that can be selected.
-      selectable(id) {
+      selectable(id, page = view.page) {
         if (!active() || specWork) return;
         const seen = new Set();
-        while (id && !seen.has(id) && !selectable(view.page, id)) {
+        while (id && !seen.has(id) && !selectable(page, id)) {
           seen.add(id);
           id = graph.getNode(id)?.parentId;
         }
@@ -2106,8 +2129,113 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     };
   }
 
+  function readRoomDocument() {
+    const nodes = Array.from(graph.getAllNodes(), node => {
+      if (node.id === graph.rootId) return null;
+      const { id, type, parentId, childIds, source, expanded, ...fields } = node;
+      return { id, type, parentId: parentId === graph.rootId ? null : parentId,
+        pageId: graph.pageOf(id), orderKey: graph.getNode(parentId)?.childIds.indexOf(id) ?? 0, fields };
+    }).filter(Boolean);
+    return structuredClone({ nodes, comments: readComments(graph) });
+  }
+
+  function bindRoomDocument({ onEdit, onClose, seed }) {
+    assertReadable();
+    if (closed || roomBinding) throw new Error("document cannot join another room");
+    const first = graph.getNode(firstPage);
+    if (!seed && (revision || graph.nodes.size !== 2 || first?.name !== "Page 1" ||
+        graph.images.size || graph.variables.size || readComments(graph).length || graph.figSchemaDeflated))
+      throw new Error("joining a room needs a fresh document");
+    let reordered = new Set();
+    const unsubscribe = graph.onNodeEvents({
+      reordered(id) {
+        if (!graph.isApplyingPeerChanges && !graph.isApplyingImportedState) reordered.add(id);
+      },
+    });
+    const binding = {
+      onEdit(origin) {
+        const moved = reordered;
+        reordered = new Set();
+        onEdit(origin, moved);
+      },
+      onClose,
+    };
+    roomBinding = binding;
+    const active = () => {
+      if (roomBinding !== binding) throw new Error("room document detached");
+    };
+    return {
+      read() {
+        active();
+        return readRoomDocument();
+      },
+      loadPage(id) {
+        active();
+        assertReadable();
+        return graph.getNode(id)?.type === "CANVAS" && loadPage(id);
+      },
+      apply({ nodes, comments }, origin) {
+        active();
+        if (origin !== REMOTE_ORIGIN && origin !== FILE_LOAD_ORIGIN) throw new TypeError("room apply origin");
+        const incoming = new Set(nodes.map(node => node.id));
+        graph.applyPeerChangesDuring(() => graph.applyImportedStateDuring(() => graph.withBufferedEvents(() => {
+          const indexes = new Map();
+          for (const { id, type, parentId, fields } of nodes) {
+            const parent = parentId ?? graph.rootId;
+            const index = indexes.get(parent) ?? 0;
+            indexes.set(parent, index + 1);
+            const node = graph.getNode(id);
+            if (!node) graph.createNode(type, parent, structuredClone(fields), id);
+            if (graph.getNode(parent).childIds[index] !== id) graph.insertChildAt(id, parent, index);
+            if (node) {
+              const patch = Object.fromEntries(Object.entries(fields).filter(([name, value]) => !isEqual(node[name], value)));
+              if (node.type !== type) patch.type = type;
+              if (Object.keys(patch).length) graph.updateNode(id, structuredClone(patch));
+            }
+          }
+          for (const id of graph.nodes.keys())
+            if (id !== graph.rootId && !incoming.has(id)) graph.deleteNode(id);
+          if (!isEqual(readComments(graph), comments)) writeComments(graph, comments);
+        })));
+        firstPage = graph.getPages()[0].id;
+        if (!graph.getNode(editor.state.currentPageId)) editor.state.currentPageId = firstPage;
+        revision++;
+        delta = null;
+        picker = typing = moveGesture = emptied = null;
+        for (const view of views.values()) {
+          if (!graph.getNode(view.page)) {
+            view.page = firstPage;
+            view.visit++;
+          }
+          view.selection = view.selection.filter(id => selectable(view.page, id));
+          view.draft = null;
+        }
+      },
+      setComment(thread) {
+        active();
+        assertReadable();
+        const comments = readComments(graph);
+        const existing = comments.findIndex(comment => comment.id === thread.id);
+        if (existing < 0) comments.push(thread);
+        else if (isEqual(comments[existing], thread)) return;
+        else comments[existing] = thread;
+        graph.runOutsideEdits(() => writeComments(graph, comments));
+        commentEdits++;
+        revision++;
+        delta = null;
+        binding.onEdit(LOCAL_ORIGIN);
+      },
+      close() {
+        if (roomBinding !== binding) return;
+        unsubscribe();
+        roomBinding = undefined;
+      },
+    };
+  }
+
   return {
     attach,
+    bindRoomDocument,
     noteShaderFrameAlias(id, image, next) {
       if (!shaderFrameAliases.has(id)) shaderFrameAliases.set(id, new Map());
       const aliases = shaderFrameAliases.get(id);
@@ -2146,7 +2274,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       typing = null;
       moveGesture = null;
       journal.push({ save: "begin" });
-      const ticket = { ...header(), cursor: cursor() };
+      const ticket = { ...header(), cursor: cursor(), commentEdits };
       saving = ticket;
       return {
         ...header(),
@@ -2156,6 +2284,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           journal.push({ save: ok === true ? "written" : "failed" });
           if (ok === true) {
             saved = ticket.cursor;
+            savedCommentEdits = ticket.commentEdits;
             sequence++;
           }
           return true;
@@ -2166,6 +2295,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (closed) return;
       assertReadable();
       closed = true;
+      roomBinding?.onClose();
       views.clear();
       replies.clear();
       shaderFrameAliases.clear();
@@ -2206,7 +2336,7 @@ function* replaySteps(session, log, graph) {
       return { ...intent, parentId: ids.get(intent.parentId) };
     if (intent.kind === "vector" && ["boolean", "flatten", "setStrokeEndpoint", "swapStrokeEndpoints"].includes(intent.op))
       return { ...intent, ids: intent.ids.map(id => ids.get(id) ?? id) };
-    if (intent.kind === "vector" && ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op))
+    if (intent.kind === "vector" && ["closeOpenPath", "reverseOpenPath", "setVertexCornerRadius"].includes(intent.op))
       return { ...intent, id: ids.get(intent.id) ?? intent.id };
     if (intent.kind === "reparent") {
       return { ...intent, id: ids.get(intent.id), parentId: ids.get(intent.parentId) ?? session.ready().pageIds[0] };
