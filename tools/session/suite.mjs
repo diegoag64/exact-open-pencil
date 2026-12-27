@@ -15,6 +15,7 @@ import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 import { componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
+import { motionArchiveCase, motionCases } from "./motion.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -4125,7 +4126,8 @@ const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 115 : 114;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
-const expected = typeof WorkerGlobalScope === "undefined" ? 126 : 121;
+motionCases(test, equal, ids, send);
+const expected = typeof WorkerGlobalScope === "undefined" ? 132 : 126;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
@@ -4135,6 +4137,8 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("local library updates and protected provenance survive FIG reopen");
   await boardArchiveCase(equal, ids, send);
   passed.push("board JAM save and reopen preserves document kind, board nodes, and connector bindings");
+  await motionArchiveCase(equal, ids);
+  passed.push("motion samples survive FIG save and reopen");
 }
 if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
