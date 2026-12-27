@@ -17,25 +17,28 @@ TAFFY = "taffy-15f262bc037c8d91ec6b6cebdb1a736e65d68389"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–12)")
-    parser.add_argument("--step", choices=tuple(map(str, range(1, 13))), default="1",
-                        help="session suite (1–3), FIG worker (4), or web workspace (5–12)")
+    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–14)")
+    parser.add_argument("--step", choices=tuple(map(str, range(1, 15))), default="1",
+                        help="session suite (1–3), FIG worker (4), or web workspace (5–14)")
     parser.add_argument("--suppress-gap-paint", action="store_true", help="steps 5 and 12 negative control")
-    parser.add_argument("--stale-save-bytes", action="store_true", help="step 6 negative control")
+    parser.add_argument("--stale-save-bytes", action="store_true", help="steps 6 and 13 negative control")
     parser.add_argument("--suppress-padding-paint", action="store_true", help="steps 7–9 negative control")
     parser.add_argument("--suppress-alignment-paint", action="store_true", help="step 10 negative control")
     parser.add_argument("--suppress-sizing-paint", action="store_true", help="step 11 negative control")
+    parser.add_argument("--suppress-grid-mode-paint", action="store_true", help="step 14 negative control")
     args = parser.parse_args()
     if args.suppress_gap_paint and args.step not in ("5", "12"):
         parser.error("--suppress-gap-paint requires --step 5 or 12")
-    if args.stale_save_bytes and args.step != "6":
-        parser.error("--stale-save-bytes requires --step 6")
+    if args.stale_save_bytes and args.step not in ("6", "13"):
+        parser.error("--stale-save-bytes requires --step 6 or 13")
     if args.suppress_padding_paint and args.step not in ("7", "8", "9"):
         parser.error("--suppress-padding-paint requires --step 7, 8 or 9")
     if args.suppress_alignment_paint and args.step != "10":
         parser.error("--suppress-alignment-paint requires --step 10")
     if args.suppress_sizing_paint and args.step != "11":
         parser.error("--suppress-sizing-paint requires --step 11")
+    if args.suppress_grid_mode_paint and args.step != "14":
+        parser.error("--suppress-grid-mode-paint requires --step 14")
     bun = runtime()
     taffy = SOURCE / "packages/taffy"
     release = json.loads((taffy / "release.json").read_text())
@@ -58,7 +61,7 @@ def main():
                 if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
                     sys.exit("Wrong SDK")
                 os.environ["EXACT_ROOT"] = str(SDK)
-                build(work, work / "dist", True)
+                build(work, work / "dist", True, edit_content=args.step == "13")
             ref_step = "5" if args.step == "6" else args.step
             subprocess.run([bun, "-e", (ROOT / "tools/layout/fig-reference.mjs").read_text(),
                             str(work), ref_step],
@@ -79,6 +82,10 @@ def main():
                 command.append("--sizing")
             if args.step == "12":
                 command.append("--grid-gaps")
+            if args.step == "13":
+                command.extend(["--grid-reopen", "--bun", bun])
+            if args.step == "14":
+                command.append("--grid-mode")
             if args.write_visual:
                 command.append(args.write_visual.resolve())
             if args.suppress_gap_paint:
@@ -91,6 +98,8 @@ def main():
                 command.append("--suppress-alignment-paint")
             if args.suppress_sizing_paint:
                 command.append("--suppress-sizing-paint")
+            if args.suppress_grid_mode_paint:
+                command.append("--suppress-grid-mode-paint")
             subprocess.run(command, check=True)
             return
         for directory in ("engine", "tools/layout"):

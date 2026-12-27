@@ -10,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0304/formats` | Each supported reader yields equivalent editable layers and rejects malformed input without damaging the open file. (Step 3) | — | unmeasured |
+| `0304/formats` | Each supported reader yields equivalent editable layers and rejects malformed input without damaging the open file. (Step 3) | `python3 tools/parity/scratch.py run python3 tools/formats.py` | holds |
 
 ## Implementation
 
@@ -36,7 +36,14 @@ final web address as the HTML base and cannot read local assets. JSX and
 design tokens use Core's rendering and import plans. Plain SVG and raster
 go through a separate placement entry that takes an existing graph.
 
-Next: Step 3, compare the pinned fixtures and check full security and
-recovery behavior, including no partial insertion. The full
-`0304/formats` property remains unmeasured. The Exact CLI was unavailable
-on the macOS proof host; rerun `exact check` with the pinned SDK.
+[Step 3: Fixture, round-trip, security and recovery verification](../evidence/0304.md#step-3-fixture-round-trip-security-and-recovery-verification).
+The format checks compare editable layer structure and warnings on the
+pinned fixtures, exercise an edited draw.io round trip, and verify that
+malformed inputs leave the seeded graph intact. Raw HTML no longer loads
+nested frame documents, and failed Design JSX insertion rolls back variable
+definitions as well as layers.
+
+Next: finish the 0207, 0208 and 0209 prerequisite plans before marking
+this plan Complete and advancing to [LLP 0305](0305-exports.plan.md).
+Rerun `exact check` on a host with the pinned SDK; this proof does not
+cover Exact workspace or native import interactions.

@@ -1,13 +1,114 @@
 import { getNodeEditCapability } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
+import { populateFigInternalPages } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
+import {
+  deserializeLibraryRevision, libraryDefinitionSource, libraryDependencyRoots, serializeLibraryRevision,
+  serializedLibraryRevisionSchema, updateLibraryDefinitions,
+} from "@open-pencil/core/library";
+import { SceneGraph } from "@open-pencil/scene-graph";
 import {
   instanceLayerId, instanceMainComponent, isInstanceLayerId, parseInstanceLayerId,
 } from "@open-pencil/scene-graph/instances";
+import { layerDependencies } from "@open-pencil/scene-graph/transfer";
+import * as v from "valibot";
 import { resolveFigComponent } from "./archive.mjs";
 
 export const componentEdits = new Set([
   "componentCreate", "componentSetCreate", "instanceCreate", "instanceDetach", "instanceReset", "instanceSwap",
 ]);
+
+export const libraryEdits = new Set(["libraryUpdate", "libraryDisconnect"]);
+
+export function libraryIntent(intent) {
+  if (!libraryEdits.has(intent?.type ?? intent?.kind)) return intent;
+  const { revision } = intent;
+  const kind = intent.type ?? intent.kind;
+  if (kind !== "libraryUpdate" || !(revision?.graph instanceof SceneGraph)) return { ...intent, kind };
+  try {
+    return { ...intent, kind, revision: serializeLibraryRevision(revision) };
+  } catch {
+    return { ...intent, kind, revision: null };
+  }
+}
+
+function libraryDefinitions(graph, libraryId) {
+  return graph.getPages(true).filter(page => page.internalOnly)
+    .flatMap(page => graph.getChildren(page.id))
+    .filter(node => node.sharedStyleType === null && node.librarySource?.identity.libraryId === libraryId);
+}
+
+export function planLibraryEdit(graph, { kind, libraryId, revision, assetKeys, expectedRevisionId }) {
+  const binding = graph.enabledLibraries.get(libraryId);
+  if (!binding) return { reason: "unknown-library" };
+  if (kind === "libraryDisconnect") return { unchanged: binding.enabled === false };
+  if (binding.enabled === false) return { reason: "library-disconnected" };
+  if (!v.is(serializedLibraryRevisionSchema, revision) || revision.manifest.libraryId !== libraryId ||
+      !revision.manifest.revisionId) return { reason: "invalid-library-revision" };
+  const { manifest } = revision;
+  if ((expectedRevisionId !== undefined && expectedRevisionId !== binding.revisionId) ||
+      manifest.revisionId === binding.revisionId) return { reason: "stale-library-update" };
+  const assets = new Map(manifest.assets.map(asset => [asset.key, asset]));
+  if (!Array.isArray(assetKeys) || !assetKeys.length || Array.from(assetKeys).some(key => !assets.has(key)))
+    return { reason: "unknown-library-asset" };
+  try {
+    populateFigInternalPages(graph);
+  } catch {
+    return { reason: "page-load" };
+  }
+  const definitions = libraryDefinitions(graph, libraryId);
+  if (assetKeys.some(key => !definitions.some(node =>
+    node.librarySource.identity.assetKey === key && node.type === assets.get(key).type)))
+    return { reason: "unknown-library-asset" };
+  const keys = new Set(assetKeys);
+  try {
+    const source = deserializeLibraryRevision(revision);
+    const held = new Set(definitions.map(node => node.librarySource.identity.assetKey));
+    const roots = new Set();
+    for (const key of keys) {
+      const asset = assets.get(key);
+      if (source.graph.getNode(asset.sourceId)?.type !== asset.type)
+        return { reason: "invalid-library-revision" };
+      for (const root of libraryDependencyRoots(source, asset)) {
+        const key = libraryDefinitionSource(source, root.id)?.identity.assetKey;
+        if (root.id === asset.sourceId || !held.has(key)) roots.add(root.id);
+      }
+    }
+    if (!definitions.some(node => keys.has(node.librarySource.identity.assetKey) &&
+        node.librarySource.identity.revisionId !== manifest.revisionId))
+      return { reason: "stale-library-update" };
+    const layers = [], pending = [...roots], visited = new Set();
+    for (const id of pending) {
+      if (visited.has(id)) continue;
+      visited.add(id);
+      const node = source.graph.getNode(id);
+      if (!node) return { reason: "invalid-library-revision" };
+      layers.push(node);
+      for (const child of node.childIds) pending.push(child);
+    }
+    // Core also seeds every library resource the consumer already holds. Limit
+    // those seeds to dependencies of the selected definitions and new copies.
+    const dependencies = layerDependencies(source.graph, layers);
+    for (const id of source.graph.variables.keys()) {
+      if (!dependencies.variables.has(id)) source.graph.variables.delete(id);
+    }
+    const styles = new Set(dependencies.styles.map(node => node.id));
+    for (const node of source.graph.getAllNodes()) {
+      if (node.sharedStyleType !== null && !styles.has(node.id)) source.graph.nodes.delete(node.id);
+    }
+    return { source, keys };
+  } catch {
+    return { reason: "invalid-library-revision" };
+  }
+}
+
+export function editLibrary(editor, { kind, libraryId }, { source, keys }) {
+  const disconnect = kind === "libraryDisconnect";
+  editor.recordEdit({ label: disconnect ? "Disconnect library" : "Update library assets", selection: "keep" },
+    () => editor.updateEnabledLibraries(bindings => {
+      if (disconnect) bindings.set(libraryId, { ...bindings.get(libraryId), enabled: false });
+      else updateLibraryDefinitions(editor.graph, source, { assetKeys: keys });
+    }));
+}
 
 export function componentError(graph, page, intent, selection) {
   const { kind, id, componentId, x, y } = intent;
