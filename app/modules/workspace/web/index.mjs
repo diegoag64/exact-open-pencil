@@ -9167,7 +9167,7 @@ class Workspace {
             draft.preview = null;
           } else {
             const { id } = row;
-            const op = field === "paddingTop" ? "draftCanvasPadding" : "draftCanvasGap";
+            const op = field === "paddingTop" || field === "paddingRight" ? "draftCanvasPadding" : "draftCanvasGap";
             const result = await this.ask(worker, { op, id, field, index, value: sample, revision, visit });
             if (!live() || draft.value !== sample) continue;
             const raster = (await this.decode(result)).get(id);

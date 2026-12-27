@@ -22,7 +22,7 @@ const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
 const canvasGap = step === "20" || crossGap;
-const canvasPadding = step === "22";
+const canvasPadding = { "22": "top", "23": "right" }[step];
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -32,6 +32,7 @@ const frame = graph.createNode("FRAME", page.id, {
   paddingLeft: 12, paddingTop: 8, paddingBottom: 8, itemSpacing: 4,
   ...(["8", "9"].includes(step) || canvasPadding ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
   ...(step === "9" ? { paddingRight: 12 } : {}),
+  ...(canvasPadding === "right" ? { paddingRight: 8 } : {}),
   ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
   ...(["rtl-row", "mixed-row"].includes(canvasMode) ? { layoutMode: "HORIZONTAL", layoutDirection: "RTL", width: 170 } : {}),
@@ -72,7 +73,7 @@ if (gridGaps || gridTracks) {
 if (step === "20" && canvasMode === "wrapped-row") graph.createNode("RECTANGLE", frame.id, {
   name: "Second line", width: 52, height: 20, fills: fill(0.65, 0.35, 0.65),
 });
-if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22"].includes(step)) {
+if (canvasPadding || ["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || ["rtl-row", "mixed-row"].includes(canvasMode) ||
       crossGap || (canvasGap && canvasMode === "wrapped-row") ? 256 : 148,
@@ -209,22 +210,23 @@ if (gridReopen) {
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
 } else if (canvasPadding) {
-  const start = reference.getNode(id).paddingTop;
+  const field = canvasPadding === "right" ? "paddingRight" : "paddingTop";
+  const start = reference.getNode(id)[field];
   const value = 24;
   const tick = () => {
     const root = reference.getNode(id);
-    const mark = paddingTick(root, "top");
+    const mark = paddingTick(root, canvasPadding);
     return { x: root.x + mark.x, y: root.y + mark.y };
   };
   const marks = [tick()];
   const draft = editor.beginNodePreview("Update padding");
-  draft.update(id, { paddingTop: value });
+  draft.update(id, { [field]: value });
   const preview = boxes();
   marks.push(tick());
   draft.cancel();
-  for (const paddingTop of [value, 0]) {
+  for (const padding of [value, 0]) {
     const edit = editor.beginNodePreview("Update padding");
-    edit.update(id, { paddingTop });
+    edit.update(id, { [field]: padding });
     edit.commit();
     trace.push(boxes());
   }
