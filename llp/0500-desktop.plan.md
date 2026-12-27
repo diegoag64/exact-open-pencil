@@ -17,9 +17,10 @@
 1. Build a per-host capability table for macOS, Linux GTK and Windows. Prove view admission before filling in each adapter. On a blocked host preserve the smallest reproducer, independent fallback and unresolved parity rows.
 2. Replace Tauri services for windows, file associations, scoped paths, deep links, menu ownership, fonts, system state, credential storage, local network and updater. Rebuild package channels, signing and rollback in test environments.
 
-Next open step (2): start with macOS scoped paths. With the pinned SDK and
-reference ready, rerun the background storage witness before qualifying real
-file panels, sandbox scope revocation and signed sandboxed delivery.
+Next open step (2): restore the pinned SDK and reference inputs and rerun
+the background workspace witness (`python3 tools/parity/scratch.py run python3 tools/native.py --scoped-files`).
+Then qualify real Open and Save panels, security-scoped bookmark revival and
+revocation, and signed sandboxed delivery. macOS scoped paths remain partial.
 
 ## Verification
 
@@ -35,3 +36,8 @@ on the macOS verification host, so live CLI admission was skipped; rerun
 SDK. Linux lacks a GTK workspace provider and its inspection refusal does not
 settle GTK runtime viability. Windows remains blocked on the proposed native
 widget route. The browser fallback passes neither native row.
+
+[Step 2 macOS scoped paths](../evidence/0500.md#step-2-macos-scoped-paths)
+verifies outside-container read and Save Copy denial, fail-closed required
+scope, rejection of unscoped bookmarks and cross-process draft recovery in
+an ad-hoc signed App Sandbox probe. It is not a workspace launch.
