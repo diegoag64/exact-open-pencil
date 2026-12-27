@@ -1720,6 +1720,27 @@ export const editLabels = {
   "zh-CN": { rectangle: "矩形", polygon: "多边形", star: "星形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
 };
 
+export const newBoardLabels = {
+  en: "New board", ar: "لوحة جديدة", de: "Neues Board", es: "Nuevo tablero",
+  fr: "Nouveau tableau", it: "Nuova lavagna", ja: "新規ボード", ko: "새 보드",
+  pl: "Nowa tablica", "pt-BR": "Novo quadro", ru: "Новая доска", "zh-CN": "新建白板",
+};
+
+export const boardWorkspaceLabels = {
+  "en": ["Canvas tools", "Shape", "Sticky note", "Connector", "Section", "Text", "Spec", "Edit Markdown", "Cancel", "Apply"],
+  "ar": ["أدوات اللوحة", "شكل", "ملاحظة لاصقة", "موصّل", "قسم", "نص", "مواصفات", "تحرير Markdown", "إلغاء", "تطبيق"],
+  "de": ["Zeichenwerkzeuge", "Form", "Haftnotiz", "Verbinder", "Abschnitt", "Text", "Spezifikation", "Markdown bearbeiten", "Abbrechen", "Anwenden"],
+  "es": ["Herramientas del lienzo", "Forma", "Nota adhesiva", "Conector", "Sección", "Texto", "Especificación", "Editar Markdown", "Cancelar", "Aplicar"],
+  "fr": ["Outils du canevas", "Forme", "Note adhésive", "Connecteur", "Section", "Texte", "Spécification", "Modifier le Markdown", "Annuler", "Appliquer"],
+  "it": ["Strumenti dell’area di disegno", "Forma", "Nota adesiva", "Connettore", "Sezione", "Testo", "Specifica", "Modifica Markdown", "Annulla", "Applica"],
+  "ja": ["キャンバスツール", "図形", "付箋", "コネクター", "セクション", "テキスト", "仕様", "Markdown を編集", "キャンセル", "適用"],
+  "ko": ["캔버스 도구", "도형", "스티커 메모", "커넥터", "섹션", "텍스트", "명세", "Markdown 편집", "취소", "적용"],
+  "pl": ["Narzędzia obszaru roboczego", "Kształt", "Notatka", "Łącznik", "Sekcja", "Tekst", "Specyfikacja", "Edytuj Markdown", "Anuluj", "Zastosuj"],
+  "pt-BR": ["Ferramentas da tela", "Forma", "Nota adesiva", "Conector", "Seção", "Texto", "Especificação", "Editar Markdown", "Cancelar", "Aplicar"],
+  "ru": ["Инструменты холста", "Фигура", "Стикер", "Соединитель", "Раздел", "Текст", "Спецификация", "Редактировать Markdown", "Отмена", "Применить"],
+  "zh-CN": ["画布工具", "形状", "便签", "连接线", "分区", "文本", "规格", "编辑 Markdown", "取消", "应用"],
+};
+
 export const vectorLabels = {
   "en": "Pen|Pencil|Union selection|Subtract selection|Intersect selection|Exclude selection|Flatten|Swap start and end points|Reverse open path",
   "ar": "القلم|قلم الرصاص|دمج التحديد|طرح التحديد|تقاطع التحديد|استبعاد التحديد|تسطيح|تبديل البداية والنهاية|عكس المسار المفتوح",

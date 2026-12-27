@@ -46,6 +46,8 @@ import { setCanvasKitLocator } from "@open-pencil/core/canvaskit";
 import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentFontStatus, fontFaceDemand, fontManager, fontResolver, prepareGraphFonts, textHasFallbackScript, withTextInkMeasurer } from "@open-pencil/core/text";
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
+import { boardEdits, boardProfile } from "./boards.mjs";
+import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
   componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, unchangedComponent,
 } from "./components.mjs";
@@ -214,6 +216,7 @@ const rasterFields = new Set([
 let nextId = 1;
 function insertShape(editor, page, intent) {
   const { shape = "RECTANGLE", parentId = page, name, x, y, width, height } = intent;
+  if (shape === "TEXT") return editor.createShape(shape, x, y, width, height, parentId, name);
   let id;
   if (FIXED_TEST_IDS) {
     do {
@@ -306,9 +309,11 @@ function simplePolygonalShape(node) {
 // text and author as part of one raster, with no child editing.
 // Path lettering needs the saved glyphs. Core places them relative to
 // the path box, which can differ from the enclosing selection box.
+const generatedLeaves = new Set(["STICKY", "SHAPE_WITH_TEXT", "CONNECTOR", "SPEC"]);
+
 function pageLeaf(node) {
   return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || simplePolygonalShape(node) || vectorLayer(node) ||
-    (node?.type === "STICKY" && !node.isMask && !node.internalOnly && !node.skew) ||
+    (generatedLeaves.has(node?.type) && !node.isMask && !node.internalOnly && !node.skew) ||
     (node?.type === "TEXT" && !node.isMask && !node.internalOnly &&
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
 }
@@ -353,7 +358,7 @@ function motionTarget(state) {
 
 function supportedBox(n) {
   if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
-  if (vectorLayer(n)) return n.width >= 0 && n.height >= 0 &&
+  if (vectorLayer(n) || n.type === "CONNECTOR") return n.width >= 0 && n.height >= 0 &&
     fitsRaster(Math.max(1, n.width), Math.max(1, n.height));
   return n.width > 0 && n.height > 0 && ((n.width <= 4096 && n.height <= 4096) ||
     (container(n) && fitsRaster(n.width, n.height)));
@@ -377,13 +382,13 @@ function supported(page, scene = graph) {
 const discoveredLibraries = new Map();
 let lastPublication, documentName;
 
-async function open({ name, data, recovered }) {
-  if (session || !name.toLowerCase().endsWith(".fig")) throw Error("Choose a .fig document");
+async function open({ name, data, recovered, documentKind = "design" }) {
+  if (session || !/\.(fig|jam)$/i.test(name)) throw Error("Choose a .fig or .jam document");
   discoveredLibraries.clear();
   lastPublication = null;
   archive = data === undefined ? null : await openArchive(data);
-  graph = archive ? archive.graph : createDocumentGraph("design", "light");
-  documentName = name.replace(/\.fig$/i, "");
+  graph = archive ? archive.graph : createDocumentGraph(documentKind, "light");
+  documentName = name.replace(/\.(fig|jam)$/i, "");
   const [page] = graph.getPages();
   if (!supported(page)) {
     throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, components, component sets, instances and supported section pages");
@@ -580,7 +585,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (sectionDepth && !n.visible) row.hidden = true;
     if (container(n) && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
-    if (["COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(n.type)) row.type = n.type;
+    row.type = n.type;
     if (n.type === "INSTANCE") row.componentId = n.componentId;
     if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
@@ -736,7 +741,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       continue;
     }
     const polygonal = simplePolygonalShape(n) && graph.getNode(n.parentId)?.type === "CANVAS";
-    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse && !line && !polygonal) continue;
+    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && !generatedLeaves.has(n.type) && !circle && !ellipse && !line && !polygonal) continue;
     if (!world && (line || n.rotation || n.skew || ((circle || ellipse || polygonal || n.type === "TEXT") && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
@@ -753,8 +758,13 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       if (graph.getNode(n.parentId)?.type === "CANVAS" && editableLabel(n, n.parentId) && !n.text.includes("\r")) row.editableText = true;
       continue;
     }
-    if (n.type === "STICKY") {
+    if (generatedLeaves.has(n.type)) {
       row.boxHit = true;
+      if (n.type === "SPEC") row.spec = true;
+      if (n.type === "CONNECTOR") {
+        row.connector = { start: n.connectorStart, end: n.connectorEnd };
+        continue;
+      }
       row.hoverOutline = { ...outlineShape(n), fills: [], strokes: [] };
       continue;
     }
@@ -851,11 +861,13 @@ async function projection(index = chapter, prepared) {
     clearedImages.push(...extra.clearedImages);
   }
   if (!chapters) {
+    state.toolProfile = boardProfile(state.documentKind);
     state.motionTarget = motionTarget(state);
     const selected = state.selection.map(id => graph.getNode(id));
     const editable = selected.length && selected.every(node => node?.parentId === state.page &&
       !node.locked && !node.internalOnly && getNodeEditCapability(graph, node.id).editable);
     const single = selected.length === 1 ? selected[0] : undefined;
+    if (editable && single?.type === "SPEC") state.specTarget = single.id;
     if (single?.type === "COMPONENT" || single?.type === "COMPONENT_SET" || single?.type === "INSTANCE") {
       const definitions = single.type === "INSTANCE" ? componentPropertyDefinitions(graph, single)
         : single.componentPropertyDefinitions;
@@ -2244,7 +2256,9 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   if (message.op === "open" || message.op === "new") {
     if (message.op === "open" && !message.data) throw Error("Missing FIG data");
-    await open(message.op === "new" ? { name: "Untitled.fig" } : message);
+    await open(message.op === "new"
+      ? message.documentKind === "board" ? { name: "Untitled.jam", documentKind: "board" } : { name: "Untitled.fig" }
+      : message);
     if (message.op === "open") await drawPageFrames(view.snapshot().page, rasterizer);
     return projection();
   }
@@ -2325,6 +2339,13 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     });
   }
   if (message.op === "textPoint") return textPoint(message, current.page);
+  if (message.op === "readSpec") {
+    const node = graph.getNode(message.id);
+    if (chapters || current.documentKind !== "design" || current.selection.length !== 1 || current.selection[0] !== node?.id ||
+        node.type !== "SPEC" || node.parentId !== current.page || node.locked || node.internalOnly ||
+        !getNodeEditCapability(graph, node.id).editable) throw Error("Unsupported spec");
+    return { markdown: await readSpec(graph, node.id) };
+  }
   if (message.op === "refreshImages") return projection();
   if (message.op === "publishLibrary") {
     if (!session || chapters) throw Error("Unsupported action");
@@ -2433,6 +2454,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   let { intent } = message;
   if (
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
+      !boardEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
+      !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
       !["formatText", "editText", "replaceText", "create", "duplicate", "move", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
@@ -2564,7 +2587,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
           ? await withHeadlessExport(async (renderer, ck) => applyVector({ renderer, ck }))
           : applyVector()
         : componentEdits.has(intent.kind) || intent.kind === "libraryInsert" ? await applyComponent(request, current, intent)
-          : laysVariables ? await applyVariables(request) : view.apply(request);
+          : asyncSpecEdits.has(intent.kind) ? await view.applySpec(request)
+            : laysVariables ? await applyVariables(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);
   } finally {
     if (release) release();
