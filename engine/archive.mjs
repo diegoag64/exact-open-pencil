@@ -65,7 +65,7 @@ function frameSize(chunk) {
 }
 
 // Bound declared ZIP and Kiwi expansion separately from graph/materialization costs.
-async function preflight(bytes, budget, signal) {
+export async function preflight(bytes, budget, signal) {
   const spend = (size) => {
     budget -= size;
     if (budget < 0) throw Error("FIG expansion budget exceeded");

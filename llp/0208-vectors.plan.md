@@ -19,7 +19,7 @@
 
 ## Verification
 
-3. Draw an open curve, swap unequal caps, reverse and close a path. Exercise a nested subtraction and vectorized alpha edge. Compare vertices, segment adjacency, fill regions, hit tests, undo and pixels after FIG and SVG exchange. Cancel mid-handle without a dangling point. Step 1 covers path editing and stroke expansion. Step 2 covers nested subtraction topology, undo and redo, exact FIG pixels, and SVG outline and pixel samples. Flatten covers region hit tests before and after FIG exchange and bounded SVG edge drift over the whole frame. Image vectorization covers the vectorized alpha edge, with region hit tests and exact pixels after FIG and SVG exchange. Still open: SVG exchange of the Step 1 path edits, hit tests on the SVG import of a flattened layer and exact SVG pixel parity for Boolean and Flatten results. Next: bring these under one check for `0208/vectors`.
+3. Draw an open curve, swap unequal caps, reverse and close a path. Exercise a nested subtraction and vectorized alpha edge. Compare vertices, segment adjacency, fill regions, hit tests, undo and pixels after FIG and SVG exchange. Cancel mid-handle without a dangling point. The vector suite now verifies the Step 1 SVG hole topology and hits, the shortened curve and separate cap shapes, and bounded edge drift. It also verifies all nine Flatten SVG hit samples and overlapping paints in draw order, plus bounded full-frame edge drift for both Boolean and Flatten SVG exchange. The FIG and image-vectorization checks still pass. The six negative controls catch the FIG cap swap, lost Step 1 SVG hole, changed Boolean operation, and changed Flatten FIG, Flatten SVG and vectorized FIG paints. Exact Boolean and Flatten SVG parity is still open: Core rounds path coordinates to hundredths both when exporting and when converting SVG paths back to vectors. Next: verify a precision-preserving exchange path for those results without changing image vectorization's rounding behavior, then require zero pixel differences for `0208/vectors`.
 
 ## Proof
 
@@ -27,3 +27,4 @@
 - [Step 2 Boolean operations](../evidence/0208.md#step-2-boolean-operations): failing-before and passing-after runs, negative control, and FIG/SVG results.
 - [Step 2 Flatten](../evidence/0208.md#step-2-flatten): failing-before and passing-after runs, negative control, region hit tests and FIG/SVG results.
 - [Step 2 image vectorization](../evidence/0208.md#step-2-image-vectorization): failing-before and passing-after runs, negative control, alpha edge, placement and FIG/SVG results.
+- [Step 3 SVG verification](../evidence/0208.md#step-3-svg-verification): topology, hit tests, full-frame edge drift, captures and negative controls.

@@ -8,6 +8,7 @@ import { createAutosaveController } from "../../engine/autosave.mjs";
 import { documentDrafts } from "../../engine/drafts.mjs";
 import { indexedDbStorage } from "../../engine/storage-indexeddb.mjs";
 import { fileStorage } from "../../engine/storage-file.mjs";
+import { nativeStorage } from "../../engine/storage-macos.mjs";
 import { localStorage, memoryStorage, StorageError, versionOf } from "../../engine/storage.mjs";
 
 const bytes = value => new TextEncoder().encode(value);
@@ -875,6 +876,41 @@ sessionTest("IndexedDB keeps committed records across connections and rejects st
   assert.deepEqual(await provider.keys(), ["a"]);
   await provider.remove("a");
   assert.equal(await connect().get("a"), null);
+});
+
+sessionTest("macOS Save Copy keeps a conflicting draft until a new destination acknowledges", async openDocument => {
+  const { session, capture, dirty } = editedSession(openDocument);
+  const files = new Map([["occupied", btoa("fig-kiwi independent")]]);
+  const records = new Map();
+  const draft = record("draft", "workspace");
+  const state = () => ({ revision: session.ready().revision, visit: 1, dirty: dirty() });
+  const adapter = nativeStorage(async ({ op, id, bytes }) => {
+    switch (op) {
+      case "read": return { data: files.get(id) };
+      case "get": return { data: records.get(id) };
+      case "put": records.set(id, bytes); break;
+      case "remove": records.delete(id); break;
+      case "replace":
+        assert.equal(files.has(id), false);
+        files.set(id, bytes);
+        break;
+      default: assert.fail(op);
+    }
+    return {};
+  }, run => run(), () => ({
+    session, state, projection: state,
+    snapshot: async () => bytes("fig-kiwi " + text(capture())),
+  }));
+  const edited = state();
+  await assert.rejects(adapter.save({ ...edited, id: "occupied" }), { code: "conflict" });
+  assert.deepEqual(state(), edited);
+  assert.equal(atob(records.get(draft)), "fig-kiwi fixture:16");
+  assert.equal(atob(files.get("occupied")), "fig-kiwi independent");
+  const saved = await adapter.save({ ...edited, id: "copy" });
+  assert.equal(saved.revision, edited.revision);
+  assert.equal(saved.dirty, false);
+  assert.equal(atob(files.get("copy")), "fig-kiwi fixture:16");
+  assert.equal(records.has(draft), false);
 });
 
 for (const closing of [false, true]) {

@@ -9,8 +9,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
 from run import LEDGER, ROOT, SOURCE, WORK, runtime
 
 args = sys.argv[1:]
+if args in (["--macos"], ["--macos-negative-control"]):
+    WORK.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        binary = Path(tmp) / "scoped-files"
+        subprocess.run(["xcrun", "swiftc", "-o", binary,
+                        ROOT / "app/modules/workspace/macos/ScopedFiles.swift",
+                        ROOT / "tools/native/ScopedFilesTest.swift"], check=True, cwd=WORK)
+        flags = ["--negative-control"] if args == ["--macos-negative-control"] else []
+        result = subprocess.run([binary, tmp, *flags], cwd=WORK)
+    sys.exit(result.returncode)
+
 if args not in ([], ["--negative-control"], ["--provider-only"]):
-    sys.exit("usage: tools/storage.py [--negative-control | --provider-only]")
+    sys.exit("usage: tools/storage.py [--negative-control | --provider-only | --macos | --macos-negative-control]")
 
 if args == ["--provider-only"]:
     command = ["node"]

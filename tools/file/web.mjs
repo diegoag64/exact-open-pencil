@@ -1834,7 +1834,8 @@ async function tourCommand(browser, engine) {
     const x = tab.getByRole("spinbutton", { name: "X", exact: true });
     await x.fill("77");
     await byId("help-menu").press("Enter");
-    for (let i = 0; i < 3; i++) await tab.keyboard.press("ArrowUp");
+    await tab.keyboard.press("ArrowDown");
+    await tab.keyboard.press("ArrowDown");
     await tab.locator('[data-testid="open-tour"]:focus').waitFor();
     assert.equal(await byId("open-tour").innerText(), "Open the Tour");
     await tab.keyboard.press("Enter");
@@ -1868,7 +1869,7 @@ async function helpMenu(browser, engine) {
     const byId = id => tab.getByTestId(id);
     const focused = id => tab.locator(`[data-testid="${id}"]:focus`).waitFor();
     const opener = byId("help-menu");
-    tab.setDefaultTimeout(4000);
+    tab.setDefaultTimeout(8000);
     try {
       await tab.route("**/*", localOnly);
       tab.on("pageerror", error => errors.push(error.message));
@@ -1894,14 +1895,43 @@ async function helpMenu(browser, engine) {
         const [popup] = await Promise.all([tab.context().waitForEvent("page"), activate()]);
         await popup.waitForURL(url);
         assert.equal(await popup.evaluate(() => window.opener), null);
+        const destination = new URL(popup.url());
         await popup.close();
+        return destination;
       };
       await opener.press("Enter");
       await focused("help-docs");
+      const report = byId("report-problem");
+      await report.waitFor();
+      assert.equal(await report.innerText(), locale === "en" ? "Report a problem…" : "الإبلاغ عن مشكلة…");
       assert.deepEqual(await byId("help-actions").locator("[data-testid]").evaluateAll(nodes =>
-        nodes.map(node => node.dataset.testid).filter(id => (id.startsWith("help-") && id !== "help-scroll") || id === "open-tour")),
-      ["help-docs", "help-shortcuts", "open-tour", "help-community", "help-github"]);
+        nodes.map(node => node.dataset.testid).filter(id =>
+          (id.startsWith("help-") && id !== "help-scroll") || id === "open-tour" || id === "report-problem")),
+      ["help-docs", "help-shortcuts", "open-tour", "report-problem", "help-community", "help-github"]);
       await tab.screenshot({ path: capture + "/" + engine + "-help-links-" + locale + ".png" });
+      const agent = await tab.evaluate(() => navigator.userAgent);
+      const followReport = async activate => {
+        const url = await follow(url => url.protocol === "https:", activate);
+        assert.equal(url.origin + url.pathname, "https://github.com/open-pencil/open-pencil/issues/new");
+        assert.deepEqual(Object.fromEntries(url.searchParams), {
+          template: "bug_report.yml", title: "bug: ", platform: "Web (self-hosted or other address)",
+          "affected-area": "App UI", version: "Exact port", browser: agent,
+          logs: "Editor: another address\nHost: browser",
+        });
+      };
+      for (let i = 0; i < 3; i++) await tab.keyboard.press("ArrowDown");
+      await focused("report-problem");
+      await tab.screenshot({ path: capture + "/" + engine + "-report-problem-menu-" + locale + ".png" });
+      await followReport(() => tab.keyboard.press("Enter"));
+      await focused("help-menu");
+      assert.equal(await byId("help-actions").isVisible(), false);
+      await tab.keyboard.press("Control+k");
+      const search = byId("command-search");
+      await search.fill("feedback");
+      await byId("palette-report-problem").waitFor();
+      await tab.screenshot({ path: capture + "/" + engine + "-report-problem-palette-" + locale + ".png" });
+      await followReport(() => search.press("Enter"));
+      await focused("help-menu");
       await tab.keyboard.press("Escape");
       for (const [id, label, keyword, url] of links) {
         await opener.click();
@@ -1946,7 +1976,7 @@ async function helpMenu(browser, engine) {
       await focused("command-search");
       await tab.keyboard.press("Escape");
       await focused("help-menu");
-      assert.equal(opened.length, links.length * 2 + 1, opened.join("\n"));
+      assert.equal(opened.length, links.length * 2 + 3, opened.join("\n"));
     } finally {
       await tab.context().close();
     }
@@ -24740,6 +24770,69 @@ async function paintSettleFrame(browser, engine) {
   }
 }
 
+async function paintCopyImage(browser, engine) {
+  await withPaintFixture(browser, engine, "copy-image", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = () => worker.evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [page] = graph.getPages();
+      const [board] = graph.getChildren(page.id);
+      return graph.getChildren(board.id).map(node => {
+        const { image, preset } = self.testShaderOfEffect(node, node.effects[0]);
+        const bytes = graph.images.get(image);
+        return { id: node.id, x: node.x, fill: node.fills[0], image, preset,
+          effectImage: node.effects[0].shader.image, bytes: bytes ? [...bytes] : null };
+      });
+    });
+    const red = [255, 0, 0, 255], green = [0, 255, 0, 255];
+    const blue = [0, 0, 255, 255], yellow = [255, 255, 0, 255];
+    const samples = () => waveSamples(tab, [[10, 10], [70, 30]]);
+    const replies = () => tab.evaluate(() => window.waveReplies);
+
+    const [original] = await read();
+    assert.deepEqual(await samples(), [{ ...waveRequest, samples: [red, red] }], engine + " original Wave input");
+    assert(original.image && original.bytes?.length, engine + " original frame missing");
+    assert.equal(original.effectImage, original.image, engine + " original effect key");
+    assert.deepEqual([original.bytes], await replies(), engine + " original frame bytes");
+
+    // Mirror Core's graph copy, not the separate clipboard format.
+    await worker.evaluate(id => {
+      const graph = self.viewportTestGraph(), node = graph.getNode(id);
+      graph.createNode("FRAME", node.parentId, {
+        name: "Copy", x: 70, y: node.y, width: node.width, height: node.height,
+        fills: structuredClone(node.fills), effects: structuredClone(node.effects),
+        pluginData: structuredClone(node.pluginData),
+      });
+    }, original.id);
+    const [, copy] = await read();
+    assert.notEqual(copy.id, original.id, engine + " copy layer identity");
+    assert.deepEqual(copy, { ...original, id: copy.id, x: 70 }, engine + " copy starts with the original frame");
+
+    const fill = { ...copy.fill, color: { r: 0, g: 1, b: 0, a: 1 } };
+    await tab.evaluate(({ id, fill }) => window.testEditContent(id, { fills: [fill] }), { id: copy.id, fill });
+    await tab.locator('[data-revision="1"][data-dirty="true"][aria-busy="false"]').waitFor();
+    const [unchanged, recolored] = await read();
+    assert.deepEqual(await samples(), [{ ...waveRequest, samples: [red, red] },
+      { ...waveRequest, samples: [green, green] }], engine + " only the changed copy redraws");
+    assert(recolored.image && recolored.bytes?.length, engine + " copy frame missing");
+    assert.notEqual(recolored.image, original.image, engine + " copy must draw under its own image key");
+    assert.equal(recolored.effectImage, recolored.image, engine + " copy effect and preset reference different images");
+    assert.deepEqual(recolored.preset, original.preset, engine + " copy preset changed");
+    assert.deepEqual(recolored.fill, fill, engine + " copy fill did not commit");
+    assert.deepEqual(unchanged, original, engine + " copy redraw changed the original");
+    assert.deepEqual([original.bytes, recolored.bytes], await replies(), engine + " independent frame bytes");
+    const pixels = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [[15, 25], [75, 25], [100, 35]].map(([x, y]) =>
+        [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+    });
+    assert.deepEqual(pixels, [blue, yellow, blue], engine + " original and copy canvas pixels");
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-copy-image.png" });
+    console.log(engine, "shader copy shares the original frame, then owns its redraw",
+      "(red → green input; blue original, yellow/blue copy)");
+  }, { install: captureWaveInputs, installArg: true });
+}
+
 async function paintPendingWave(browser, engine) {
   const install = () => {
     Object.defineProperty(navigator, "gpu", { value: {} });
@@ -26345,6 +26438,7 @@ async function paintOverlap(browser, engine, { paintHooks = false } = {}) {
   await paintWave(browser, engine);
   await paintCardInputs(browser, engine);
   if (paintHooks) await paintContentRedraw(browser, engine);
+  if (paintHooks) await paintCopyImage(browser, engine);
   await paintCardRedraw(browser, engine);
   await paintPathClip(browser, engine);
   await paintPendingWave(browser, engine);
@@ -27155,6 +27249,8 @@ async function shortPalette() {
   await checkSelection("open");
   await page.screenshot({ path: capture + "/filtered-palette.png" });
   await search.press("ArrowUp");
+  await checkSelection("report-problem");
+  await search.press("ArrowUp");
   await checkSelection("help-docs");
   await search.press("Backspace");
   await checkSelection("new-design");
@@ -27382,7 +27478,7 @@ const commandHints = [
   ["Previous page", "Page Up"], ["Next page", "Page Down"],
   ["Toggle UI", "Cmd + Backslash"], ["Rulers", "Shift + R"], ["Layout guides", "Shift + G"],
   ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["OpenPencil documentation"],
-  ["Keyboard shortcuts"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"],
+  ["Keyboard shortcuts"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"], ["Report a problem…"],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -27443,7 +27539,7 @@ async function checkRanking(tab, engine) {
   for (const [query, indices] of [
     ["new", [0, 1]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
     ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 15]],
-    ["o", [2, 3, 5, 9, 10, 16, 17, 20, 32, 29, 31, 28]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["o", [2, 3, 5, 9, 10, 16, 17, 32, 29, 31, 28, 33]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -28054,7 +28150,7 @@ async function wideZoom() {
   log.push({ stage: "wide-zoom" });
 }
 
-async function drawEllipseAndLine(browser, engine) {
+async function drawAdditionalShapes(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   try {
     await tab.addInitScript(() => {
@@ -28241,6 +28337,63 @@ async function drawEllipseAndLine(browser, engine) {
       assert.deepEqual(await snapshot(8), settled, "Cancelled and zero-length lines leave history alone");
     }
     console.log("Passed line authoring", engine, browser.version());
+
+    const beforeFrame = await snapshot(8);
+    const blankFrame = await image();
+    await canvas.press("f");
+    await press([356.2, 260.2], [300.2, 232.2]);
+    const freeFrame = await image();
+    await tab.keyboard.down("Shift");
+    const squareFrame = await image();
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), freeFrame, "Shift release restores the stationary frame draft");
+    await tab.keyboard.down("Shift");
+    assert.deepEqual(await snapshot(8), beforeFrame, "Frame preview never commits");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const frame = await snapshot(9);
+    assert.notEqual(freeFrame, blankFrame, "Frame draft appears before release");
+    assert.notEqual(squareFrame, freeFrame, "Shift constrains the stationary frame draft");
+    assert.equal(frame.undo, "Create frame");
+    assert.equal(frame.children, beforeFrame.children + "," + frame.selection);
+    const layerFrame = await row(frame.selection);
+    assert.deepEqual([layerFrame.name, layerFrame.frame, layerFrame.emptyFrame, layerFrame.movableFrame, layerFrame.parentId],
+      ["Frame", true, true, true, layerLine.parentId]);
+    const frameBounds = [layerFrame.x, layerFrame.y, layerFrame.width, layerFrame.height];
+    assert.deepEqual(frameBounds, [300, 204, 56, 56]);
+    assert.throws(() => assert.deepEqual(frameBounds, [300, 232, 56, 28]), assert.AssertionError);
+    console.log("Frame negative control caught the unconstrained bounds", engine);
+    await action("undo");
+    assert.equal((await snapshot(10)).children, beforeFrame.children);
+    await action("redo");
+    assert.equal((await snapshot(11)).children, frame.children);
+    await selectLayer(line.selection);
+    await selectLayer(frame.selection);
+    assert.equal((await snapshot(11)).undo, "Create frame", "Layers selection adds no history");
+    assert.deepEqual(await tab.getByRole("spinbutton").evaluateAll(inputs =>
+      inputs.map(input => [input.valueAsNumber, input.disabled])), [[300, false], [204, false]]);
+    await tab.waitForFunction(c => {
+      const ctx = c.getContext("2d");
+      const p = ctx.getTransform().transformPoint({ x: 328, y: 232 });
+      const { data: [r, g, b, a] } = ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1);
+      return r === 255 && g === 255 && b === 255 && a === 255;
+    }, await canvas.elementHandle());
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-frame.png" });
+    await selectLayer(line.selection);
+    await press([328, 232], [352, 232]);
+    await tab.mouse.up();
+    const movedFrame = await snapshot(12);
+    assert.equal(movedFrame.selection, frame.selection);
+    assert.equal(movedFrame.undo, "Move");
+    assert.equal((await row(frame.selection)).x, 324);
+    for (const [end, cancel] of [[[370, 300], true], [[330, 300], false], [[370, 280], false]]) {
+      await canvas.press("f");
+      await press([330, 280], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(12), movedFrame, "Cancelled and empty frames leave history alone");
+    }
+    console.log("Passed frame authoring", engine, browser.version());
   } finally {
     await tab.close();
   }
@@ -28255,24 +28408,31 @@ const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
 const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
 const contentRedrawOnly = process.argv[6] === "--paint-content-redraw";
+const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const viewportOnly = process.argv[6] === "--viewport";
+const helpOnly = process.argv[6] === "--help-menu";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly ||
-    hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || authoringOnly || viewportOnly) {
+    hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || authoringOnly || viewportOnly || helpOnly) {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        if (cancellationOnly) await paintShaderCancellation(client, engine);
+        if (helpOnly) {
+          await helpMenu(client, engine);
+          await menuKeys(client, engine);
+          await tourCommand(client, engine);
+        } else if (cancellationOnly) await paintShaderCancellation(client, engine);
         else if (effectUndoOnly) await paintEffectUndo(client, engine);
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
         else if (settleFrameOnly) await paintSettleFrame(client, engine);
         else if (contentRedrawOnly) await paintContentRedraw(client, engine);
+        else if (copyImageOnly) await paintCopyImage(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
         else if (authoringOnly) {
           await drawRectangle(client, engine);
-          await drawEllipseAndLine(client, engine);
+          await drawAdditionalShapes(client, engine);
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
@@ -28282,8 +28442,9 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
           hiddenEffectsOnly ? "Passed paint hidden-effects" :
           settleFrameOnly ? "Passed paint settle-frame" :
           contentRedrawOnly ? "Passed paint content-redraw" :
+          copyImageOnly ? "Passed paint copy-image" :
           cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
-          paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
+          paintOnly ? "Passed paint" : helpOnly ? "Passed Help menu" : "Passed viewport", engine, client.version());
       }
       if (viewportOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
     } finally {

@@ -2315,6 +2315,14 @@ class Workspace {
       try { mirror = localStorage.getItem(mirrorKey); } catch {}
       this.mirror = mirror !== "off";
       this.events.emit("mirror", this.mirror ? "on" : "off");
+      const official = location.origin === "https://app.openpencil.dev";
+      const report = new URLSearchParams({
+        platform: official ? "Web (app.openpencil.dev)" : "Web (self-hosted or other address)",
+        version: "Exact port",
+        browser: navigator.userAgent,
+        logs: official ? "Host: browser" : "Editor: another address\nHost: browser",
+      });
+      this.events.emit("reportContext", "&" + report.toString());
       this.publishLanguage(resolveLocale(languages, saved));
       const { early } = this;
       this.early = null;
@@ -5250,7 +5258,7 @@ class Workspace {
     if (this.gap.disabled || this.gapDraft?.tab !== this.active || this.gapDraft?.id !== row?.id)
       this.gap.value = row?.itemSpacing ?? "";
     this.fields.forEach((field, index) => {
-      field.disabled = (this.busy && !this.editing) || !row || row.nested || row.frame;
+      field.disabled = (this.busy && !this.editing) || !row || row.nested || (row.frame && !row.movableFrame);
       if (!field.disabled && this.draft?.field === field && this.draft.id === row.id) return;
       const axis = index ? "y" : "x";
       const pending = this.pendingEdits.findLast(move => move.axis === axis && move.id === row?.id);
@@ -5659,7 +5667,7 @@ class Workspace {
       const view = this.drag.pressView;
       ctx.save();
       ctx.setTransform(view.scale * ratio, 0, 0, view.scale * ratio, view.left * ratio, view.top * ratio);
-      ctx.fillStyle = selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
+      ctx.fillStyle = shapeDraft?.shape === "FRAME" ? "white" : selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
       ctx.strokeStyle = selectionColor;
       ctx.lineWidth = 1 / view.scale;
       if (shapeDraft?.shape === "LINE") {
@@ -5680,7 +5688,7 @@ class Workspace {
   hoverLayer(index, event) {
     const row = this.canvasHit(index, event);
     const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-    const show = row && (!row.frame || row.ownsGaps || (row.nested && row.contents) ||
+    const show = row && (!row.frame || row.movableFrame || row.ownsGaps || (row.nested && row.contents) ||
       (row.hasPaint && (event.metaKey || event.ctrlKey))) &&
       !selected.includes(row.id);
     if (!show || this.hover?.index !== index || this.hover.row !== row) {
@@ -6467,8 +6475,7 @@ class Workspace {
         drag.selected = new Set(ids);
         drag.group = new Set(ids);
         for (const row of page.rows) if (row.locked) drag.group.delete(row.id);
-        drag.toggleOnly = hasChild || page.rows.some(row => row.frame && drag.group.has(row.id));
-        // The worker can only translate unlocked rectangles together.
+        drag.toggleOnly = hasChild || page.rows.some(row => row.frame && !row.movableFrame && drag.group.has(row.id));
         // A plain press can still pick up one editable member of a mixed set.
         if (drag.toggleOnly && !shift) {
           drag.group = drag.selected = null;
@@ -6696,7 +6703,7 @@ class Workspace {
         const selected = this.state.paneSelections?.[index] ?? this.state.selection;
         // A nested selection has no move intent yet. Toggle it without
         // arming a top-level drag. Adding a child replaces its ancestor.
-        if (hit.frame || hit.nested || selected.some(id => parentOf(rows, id))) {
+        if ((hit.frame && !hit.movableFrame) || hit.nested || selected.some(id => parentOf(rows, id))) {
           const ancestors = new Set();
           for (let parent = parentOf(rows, hit.id); parent; parent = parentOf(rows, parent.id))
             ancestors.add(parent.id);
@@ -6750,7 +6757,7 @@ class Workspace {
         // Retain the hit from the frame the user clicked, even if the move changes it.
         this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
         const ids = pressIds;
-        if (!this.busy && e.pointerType === "mouse" && hit && !hit.nested && !hit.frame)
+        if (!this.busy && e.pointerType === "mouse" && hit && !hit.nested && (!hit.frame || hit.movableFrame))
           return beginMove(e, hit, true);
         e.preventDefault();
         // Blur itself may have started the edit. Recheck before capturing.
@@ -6778,7 +6785,7 @@ class Workspace {
       }
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
-      if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || hit.frame) {
+      if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || (hit.frame && !hit.movableFrame)) {
         const ids = pressIds;
         // A second contact may turn the first press into a pinch. Leave the
         // worker free and preserve selection until a single finger lifts.
@@ -6938,7 +6945,7 @@ class Workspace {
             this.state.visit !== shapeDraft.visit || this.state.revision !== shapeDraft.revision ||
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
             !(shape === "LINE" ? box.width > 0 : box.width >= 1 && box.height >= 1)) return;
-        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", LINE: "Line", RECTANGLE: "Rectangle" }[shape],
+        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", RECTANGLE: "Rectangle" }[shape],
           ...box });
       }
       if (this.drag.tick) {
@@ -7112,7 +7119,7 @@ class Workspace {
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
-      const shape = { r: "RECTANGLE", o: "ELLIPSE", l: "LINE" }[letter];
+      const shape = { r: "RECTANGLE", o: "ELLIPSE", l: "LINE", f: "FRAME" }[letter];
       if (!mod && !e.shiftKey && shape && !this.textSelection &&
           index === (this.state.activePane ?? 0)) {
         e.preventDefault();
