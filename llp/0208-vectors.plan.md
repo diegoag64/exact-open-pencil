@@ -45,7 +45,9 @@
 
 18. Done on Chromium, WebKit, and macOS: close an existing open path in place. Enter path editing with Enter or a double-click, arm Pen, click either endpoint, and press and release near the opposite endpoint. See Proof for the engine comparison, negative control, and host checks.
 
-    Next: verify image vectorization in the hosts and run Windows and Linux. `0208/vectors` remains `unmeasured`.
+19. Done on Chromium, WebKit, and macOS with a registered provider: right-click an eligible image and choose **Convert to vector**. The host sends prepared PNG bytes to the provider and applies the returned SVG as editable vectors in one undo step. Providers, credentials, and network requests stay outside the engine. See Proof for negative controls, host witnesses, and captures.
+
+    Next: run the Windows and Linux vector host witnesses. `0208/vectors` remains `unmeasured`.
 
 ## Proof
 
@@ -67,3 +69,5 @@
 - [Step 16 host FIG and SVG replay](../evidence/0208.md#step-16-host-fig-and-svg-replay): host-written artifacts, SVG drift, negative control and visual proof.
 - [Step 17 frame sibling Boolean operations](../evidence/0208.md#step-17-frame-sibling-boolean-operations): local placement, stacking, history, mixed-parent refusal and host checks.
 - [Step 18 close an existing open path](../evidence/0208.md#step-18-close-an-existing-open-path): reference comparison, negative control, and web and macOS gesture checks.
+- [Step 19 image vectorization](../evidence/0208.md#step-19-image-vectorization-engine-and-document-transport): workspace intent, negative control, replay, and Chromium worker check.
+- [Step 19 workspace action](../evidence/0208.md#step-19-image-vectorization-workspace-action): Chromium, WebKit, and macOS witnesses.

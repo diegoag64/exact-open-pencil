@@ -479,6 +479,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func selectFontLayers() { paneCommand("selectFontIssues", index: state?.activePane ?? 0) }
   func retryFonts() { paneCommand("fonts", index: state?.activePane ?? 0) }
   private var engine: Engine?
+  var vectorizeProvider: () -> VectorizeProvider? = { nil }
+  private var vectorizing = Set<String>()
+  var presentVectorizeMenu: (NSMenu, NSEvent, NSView) -> Void = {
+    NSMenu.popUpContextMenu($0, with: $1, for: $2)
+  }
   private var pending: Engine?
   private var filename = ""
   private(set) var state: Snapshot? {
@@ -5253,6 +5258,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     apply(["kind": "vector", "op": "boolean", "operation": operation, "ids": state.selection])
   }
   func vectorCommand(_ op: String) {
+    if op == "vectorizeImage" {
+      if let state { convertToVector(from: state) }
+      return
+    }
     guard !closed, let state, !state.tour, !busy, start == nil, resizing == nil,
           !state.page.isEmpty, !state.selection.isEmpty else { return }
     if op == "reverseOpenPath" {
@@ -5261,6 +5270,47 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return
     }
     apply(["kind": "vector", "op": op, "ids": state.selection])
+  }
+  private func vectorizeCurrent(_ origin: Snapshot) -> Bool {
+    guard !closed, let state, !state.tour, state.canVectorizeImage else { return false }
+    return state.incarnation == origin.incarnation && state.page == origin.page &&
+      state.visit == origin.visit && state.activePane == origin.activePane &&
+      state.revision == origin.revision && state.selection == origin.selection
+  }
+  private func convertToVector(from origin: Snapshot) {
+    guard !busy, start == nil, resizing == nil, vectorizeCurrent(origin), let engine,
+          let provider = vectorizeProvider(), let id = origin.selection.first,
+          vectorizing.insert(origin.incarnation).inserted else { return }
+    Task { @MainActor in
+      defer { vectorizing.remove(origin.incarnation) }
+      do {
+        guard let prepared = try await engine.prepareVectorizeImage(id, revision: origin.revision, visit: origin.visit),
+              self.engine === engine, vectorizeCurrent(origin) else { return }
+        let svg = try await provider(prepared.pngBytes)
+        guard !busy, self.engine === engine, vectorizeCurrent(origin) else { return }
+        run { [self] in
+          guard self.engine === engine, vectorizeCurrent(origin) else { return }
+          try await submit(["kind": "vector", "op": "vectorizeImage", "id": prepared.id,
+                            "imageHash": prepared.imageHash, "svg": svg])
+        }
+      } catch {
+        if self.engine === engine, vectorizeCurrent(origin) { showNotice(error.localizedDescription) }
+      }
+    }
+  }
+  @objc private func convertToVectorMenuItem(_ sender: NSMenuItem) {
+    if let origin = sender.representedObject as? Snapshot { convertToVector(from: origin) }
+  }
+  private func showVectorizeMenu(_ event: NSEvent, id: String, pane: Int, page: String, incarnation: String) {
+    guard !busy, let state, state.incarnation == incarnation, state.page == page, (state.activePane ?? 0) == pane,
+          state.canVectorizeImage, state.selection == [id], !vectorizing.contains(incarnation),
+          vectorizeProvider() != nil else { return }
+    let menu = NSMenu()
+    let item = menu.addItem(withTitle: "Convert to vector",
+                            action: #selector(convertToVectorMenuItem(_:)), keyEquivalent: "")
+    item.target = self
+    item.representedObject = state
+    presentVectorizeMenu(menu, event, self)
   }
   private func vectorCurrent(_ draft: VectorDraft) -> Bool {
     guard !closed, let state, active == draft.tab, state.page == draft.page,
@@ -7319,6 +7369,32 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let pendingPress = nestedPress
       afterInspector { [weak self] in
         guard let self else { return }
+        if secondary, let hit, ids == [hit.id], let engine = self.engine, !self.busy,
+           self.vectorizeProvider() != nil, !self.vectorizing.contains(state.incarnation) {
+          let page = panePage?.page ?? state.page
+          let showMenu: () -> Void = { [weak self] in
+            self?.showVectorizeMenu(event, id: hit.id, pane: index, page: page, incarnation: state.incarnation)
+          }
+          if (state.activePane ?? 0) == index && state.selection == ids {
+            showMenu()
+          } else {
+            self.run(onSuccess: { showMenu() }) {
+              guard self.engine === engine, let current = self.state, current.incarnation == state.incarnation,
+                    (0..<(current.paneSelections?.count ?? 1)).contains(index),
+                    (current.panePages?[index].page ?? current.page) == page else { return }
+              if current.activePane != nil {
+                let result: Snapshot = try await engine.request(["op": "focusPane", "index": index, "ids": ids,
+                  "revision": current.revision, "visit": current.visit])
+                guard !self.closed else { return }
+                try self.show(result)
+              } else {
+                try await self.submit(["kind": "select", "ids": ids])
+              }
+              self.window?.makeFirstResponder(self)
+            }
+          }
+          return
+        }
         if self.state?.activePane != nil {
           self.paneCommand("focusPane", index: index, ids: ids)
         } else {

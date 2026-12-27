@@ -391,7 +391,7 @@ function supported(page, scene = graph) {
     !layers ||
     layers.some(
       (n, i) =>
-        (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !(n.type === "GROUP" && vectorArtworkChildren(scene, n)) &&
+        (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !vectorArtworkChildren(scene, n) &&
           !wholePageFrame(n, scene) && !shapeFrame(n, scene) &&
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
@@ -828,7 +828,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         continue;
       }
     }
-    const world = transformed || (n.type === "SECTION" && transformedSection(n));
+    const artwork = vectorArtworkChildren(graph, n);
+    const world = transformed || (n.type === "SECTION" && transformedSection(n)) ||
+      (artwork && isTransformed(n));
     if (world) {
       // Raster offsets remain relative to the saved origin. Store the
       // complete local-to-page placement relative to that same origin.
@@ -838,7 +840,6 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const label = frameLabelPlacement(n, graph, undefined, { x: 0.5, y: 1 });
       row.sizeAnchor = [label.x - row.x, label.y - row.y, label.rotation];
     }
-    const artwork = vectorArtworkChildren(graph, n);
     if (artwork && (n.type !== "FRAME" || !artwork.every(frameShape))) {
       row.frame = true;
       row.hidden = row.hidden || !n.visible;
@@ -906,6 +907,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       // Keep deeper or unsupported subtrees atomic.
       const enclosing = root ?? n;
       const supportedChild = c => !c.isMask && !c.internalOnly && (frameShape(c) ||
+        (c.type === "FRAME" && vectorArtworkChildren(graph, c)) ||
         (sectionDepth && c.type === "TEXT" && !c.skew) ||
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
           c.visible && c.layoutMode === "NONE" &&
@@ -2762,9 +2764,23 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   if (message.op === "snapshot") return { data: await serialize() };
   if (ticket) throw Error("Save in progress");
   if (message.op === "automationSnapshot") return projection();
+  if (message.op === "prepareVectorizeImage" && !view) throw Error("No document view");
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "prepareVectorizeImage") {
+    const target = view;
+    return withHeadlessExport(async (renderer, ck) => {
+      if (view !== target) throw Error("Page changed");
+      const state = target.snapshot();
+      if (state.revision !== current.revision) throw Error("Revision changed");
+      if (state.visit !== current.visit) throw Error("Page changed");
+      const prepared = target.prepareVectorizeImage(message.id, { renderer, ck });
+      if (!prepared) return null;
+      const { id, imageHash, pngBytes } = prepared;
+      return { id, imageHash, pngBytes };
+    });
+  }
   if (message.op === "find") {
     const result = view.find(message.options);
     if (result.reason) throw Error(result.reason);
@@ -3039,12 +3055,16 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       if (result.reason) return result;
       if (!supported(preview.getNode(current.page), preview)) throw new UnsupportedPage();
       const ids = result.created ? [result.created]
-        : ["closeOpenPath", "reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
+        : ["closeOpenPath", "reverseOpenPath", "setVertexCornerRadius", "vectorizeImage"].includes(intent.op) ? [intent.id] : intent.ids;
       for (const id of ids) {
         const node = preview.getNode(id);
         if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))
           throw new UnsupportedPage();
         checkRasterBounds(rasterBounds(preview, node));
+        if (intent.op === "vectorizeImage" && node.parentId !== current.page) {
+          const root = preview.closest(node.parentId, ancestor => ancestor.parentId === current.page);
+          checkRasterBounds(rasterBounds(preview, root));
+        }
       }
     } finally {
       trial.close();

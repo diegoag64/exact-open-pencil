@@ -830,6 +830,7 @@ struct Snapshot: Decodable {
   let paneCameras: [PaneCamera?]?
   let paneSelections: [[String]]?
   let selection: [String]
+  let canVectorizeImage: Bool
   let vectorEndpoints: VectorEndpoints?
   let vectorVertices: [VectorVertex]?
   let openVectorPath: OpenVectorPath?
@@ -845,6 +846,11 @@ struct Snapshot: Decodable {
 }
 
 struct UnsupportedPage: Error {}
+
+struct VectorizeImageInput: Decodable {
+  let id, imageHash: String
+  let pngBytes: Data
+}
 
 struct Failure: LocalizedError {
   let errorDescription: String?
@@ -1315,6 +1321,10 @@ struct CanvasTransferReply: Decodable {
       text: text, axes: draft.box.axes ?? base.axes, rects: draft.rects, pathCaret: draft.pathCaret, pathQuads: draft.pathQuads)
     return LabelPreview(box: draft.box, id: id, rasterId: draft.rasterId ?? id,
                         selection: selection, image: draft.images.first)
+  }
+
+  func prepareVectorizeImage(_ id: String, revision: Int, visit: Int) async throws -> VectorizeImageInput? {
+    try await request(["op": "prepareVectorizeImage", "id": id, "revision": revision, "visit": visit])
   }
 
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {

@@ -476,6 +476,11 @@ def vector_inspector_fixture(bun, path):
                    cwd=SOURCE, check=True)
 
 
+def vectorize_fixture(bun, path):
+    subprocess.run([bun, "-e", (ROOT / "tools/file/vectorize-fixture.mjs").read_text(), path],
+                   cwd=SOURCE, check=True)
+
+
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
            cancellation=False, effect_undo=False, fill_undo=False, preset_redraw=False, multi_fill=False, stroke_weight=False,
            previous_paint=False, split_effects=False, hidden_effects=False,
@@ -507,6 +512,7 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-text.mjs").read_text(),
                         "", str(capture / "bound-text.fig")], cwd=SOURCE, check=True)
         vector_inspector_fixture(bun, capture / "vector-inspector.fig")
+        vectorize_fixture(bun, capture / "vectorize.fig")
     if not (viewport or focused):
         caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
         check_asset(SOURCE / caps, LEDGER["sha256"][caps])

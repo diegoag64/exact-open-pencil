@@ -28175,6 +28175,122 @@ async function placeSvgVectors(browser, engine) {
   }
 }
 
+async function convertRaster(browser, engine) {
+  const page = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  try {
+    await page.route("**/*", localOnly);
+    await page.addInitScript(() => {
+      window.conversion = { calls: 0, commits: 0, mode: "failure" };
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.intent?.op === "vectorizeImage") window.conversion.commits++;
+        return post.call(this, message, ...args);
+      };
+    });
+    await page.goto(origin);
+    await page.getByTestId("welcome-skip").click();
+    await page.locator("#open-fig-file").setInputFiles(capture + "/vectorize.fig");
+    const ready = revision => page.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const canvas = page.getByLabel("Drawing", { exact: true });
+    const layer = name => page.locator(".layers button[data-layer]").filter({ hasText: name });
+    const raster = layer(/^Raster artwork$/);
+    const item = page.getByRole("menuitem", { name: "Convert to vector" });
+    const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
+    const pixels = async () => {
+      await page.mouse.move(1, 1);
+      return canvas.evaluate(el => el.toDataURL());
+    };
+    const clickRaster = async () => {
+      const position = await canvas.evaluate(el => {
+        const { width, height } = el;
+        const { data } = el.getContext("2d").getImageData(0, 0, width, height);
+        let count = 0, x = 0, y = 0;
+        for (let i = 0; i < width * height; i++) {
+          if (data[4 * i] < 200 || data[4 * i + 1] > 50 || data[4 * i + 2] > 60) continue;
+          ++count;
+          x += i % width;
+          y += Math.floor(i / width);
+        }
+        if (!count) throw Error("Missing rendered raster artwork");
+        return { x: x * el.clientWidth / (count * width), y: y * el.clientHeight / (count * height) };
+      });
+      await canvas.click({ button: "right", position });
+    };
+    const convert = async () => { await clickRaster(); await item.click(); };
+    await ready(0);
+    await clickRaster();
+    await expect(raster).toHaveAttribute("aria-pressed", "true");
+    await expect(item).toBeHidden();
+    const original = await pixels();
+    const id = await raster.getAttribute("data-layer");
+    await page.evaluate(() => {
+      const conversion = window.conversion;
+      const svg = '<svg viewBox="0 0 96 72"><path fill="#275adb" d="M4 4H92V68H4Z"/><path fill="#ffd143" d="M18 54L48 16L78 54Z"/></svg>';
+      window.openPencilVectorizeProvider = async png => {
+        conversion.calls++;
+        if (!(png instanceof Uint8Array) || png[0] !== 137 || png[1] !== 80) throw Error("Missing prepared PNG");
+        if (conversion.mode === "failure") throw Error("Fixture vectorization failed");
+        if (conversion.mode === "invalid") return "not SVG";
+        if (conversion.mode === "wait") return new Promise(resolve => { conversion.release = () => resolve(svg); });
+        return svg;
+      };
+    });
+    await convert();
+    await expect(page.getByText("Fixture vectorization failed", { exact: true })).toBeVisible();
+    await ready(0);
+    await expect(undo).toBeDisabled();
+    await expect(raster).toHaveAttribute("aria-pressed", "true");
+    await page.evaluate(() => { window.conversion.mode = "invalid"; });
+    await convert();
+    await expect(page.getByText("vector-refused", { exact: true })).toBeVisible();
+    await ready(0);
+    await expect(undo).toBeDisabled();
+    assert.equal(await pixels(), original);
+
+    await page.evaluate(() => { window.conversion.mode = "wait"; });
+    await convert();
+    await expect.poll(() => page.evaluate(() => !!window.conversion.release)).toBe(true);
+    await clickRaster();
+    await expect(item).toBeHidden();
+    await canvas.press("PageDown");
+    await expect(layer(/^Other artwork$/)).toBeVisible();
+    await canvas.press("PageUp");
+    await expect(raster).toHaveAttribute("data-layer", id);
+    await clickRaster();
+    await expect(raster).toHaveAttribute("aria-pressed", "true");
+    await expect(item).toBeHidden();
+    await page.evaluate(() => { window.conversion.release(); window.conversion.mode = "success"; });
+    await ready(0);
+    await expect(undo).toBeDisabled();
+    assert.deepEqual(await page.evaluate(() => [window.conversion.calls, window.conversion.commits]), [3, 1]);
+
+    await convert();
+    await ready(1);
+    await expect(raster).toHaveClass(/\bframe\b/);
+    await expect(raster).not.toHaveAttribute("data-layer", id);
+    await expect(raster).toHaveAttribute("aria-pressed", "true");
+    const first = layer(/^path 1$/);
+    await expect(layer(/^path [12]$/)).toHaveCount(2);
+    const replacement = await pixels();
+    assert.notEqual(replacement, original);
+    const visual = process.env.PENCIL_VECTORIZE_VISUAL_OUT ?? capture;
+    await mkdir(visual, { recursive: true });
+    await page.screenshot({ path: visual + "/" + engine + "-image-vectorized.png" });
+    await first.click();
+    await expect(page.locator(".vector-inspector [data-vertex]")).toBeVisible();
+    await undo.click();
+    await ready(2);
+    await expect(raster).toHaveAttribute("data-layer", id);
+    await expect(raster).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await pixels(), original);
+    await redo.click();
+    await ready(3);
+    await expect(raster).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await pixels(), replacement);
+    console.log("Passed canvas image vectorization, refusals and history", engine, browser.version());
+  } finally { await page.close(); }
+}
+
 async function drawVectors(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
   try {
@@ -31589,6 +31705,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (authoringOnly) {
           const nudgeOnly = process.env.PENCIL_REPEATED_NUDGE === "1";
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
+            await convertRaster(client, engine);
             await editTextProperty(client, engine);
             await editVisibilityProperty(client, engine);
             await authorComponents(client, engine);

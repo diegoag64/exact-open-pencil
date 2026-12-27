@@ -1399,6 +1399,7 @@ class Workspace {
               <svg class="rulers" aria-hidden="true"></svg>
               <div class="minimap" hidden role="img"><canvas aria-hidden="true"></canvas><div></div></div>
               <div class="map-menu" role="menu" popover="auto"><button role="menuitem"></button></div>
+              <div class="vectorize-menu" role="menu" popover="manual"><button role="menuitem">Convert to vector</button></div>
             </section>`).join("")}
         </main>
         <div class="drawer">
@@ -1741,7 +1742,7 @@ class Workspace {
     this.bindFileMenu();
     // Chromium does not always light-dismiss a popover on secondary press.
     this.dismissMapMenu = e => {
-      const menu = this.find(".map-menu:popover-open");
+      const menu = this.find(".map-menu:popover-open, .vectorize-menu:popover-open");
       if (menu && !e.composedPath().includes(menu)) menu.hidePopover();
     };
     document.addEventListener("pointerdown", this.dismissMapMenu, true);
@@ -5255,7 +5256,7 @@ class Workspace {
     if (this.busy || this.drag || this.resizing || this.closed) return;
     if (name === "contextSelect") {
       this.activeCanvas().focus();
-      if (args.ids !== this.state.selection) this.apply({ kind: "select", ids: args.ids });
+      if (args.ids !== this.state.selection) return this.apply({ kind: "select", ids: args.ids });
       return;
     }
     if (name === "newTab") {
@@ -9439,6 +9440,33 @@ class Workspace {
     this.labelPanes();
     this.paint();
   }
+  vectorizeCurrent(tab, snapshot) {
+    const current = this.state;
+    return !this.closed && this.tabs.get(this.active) === tab && current?.incarnation === snapshot.incarnation &&
+      current.visit === snapshot.visit && current.page === snapshot.page && current.activePane === snapshot.activePane &&
+      current.revision === snapshot.revision && current.canVectorizeImage &&
+      current.selection.length === 1 && current.selection[0] === snapshot.selection[0];
+  }
+  async convertToVector(tab, snapshot) {
+    const provider = globalThis.openPencilVectorizeProvider;
+    if (typeof provider !== "function" || tab.vectorizing || this.busy || !this.vectorizeCurrent(tab, snapshot)) return;
+    tab.vectorizing = true;
+    try {
+      const prepared = await this.ask(tab.worker, { op: "prepareVectorizeImage", id: snapshot.selection[0],
+        revision: snapshot.revision, visit: snapshot.visit });
+      if (!prepared || !this.vectorizeCurrent(tab, snapshot)) return;
+      const svg = await provider(prepared.pngBytes);
+      if (this.busy || !this.vectorizeCurrent(tab, snapshot)) return;
+      await this.run(() => {
+        if (this.vectorizeCurrent(tab, snapshot)) return this.applyOnce({ kind: "vector", op: "vectorizeImage",
+          id: prepared.id, imageHash: prepared.imageHash, svg });
+      });
+    } catch (error) {
+      if (this.vectorizeCurrent(tab, snapshot)) this.notice(error.message ?? String(error), true);
+    } finally {
+      delete tab.vectorizing;
+    }
+  }
   bindMinimap(pane, index) {
     const { canvas, map } = pane;
     const menu = pane.section.querySelector(".map-menu");
@@ -9819,14 +9847,40 @@ class Workspace {
         else this.apply({ kind: "select", ids });
       }
     };
-    c.oncontextmenu = e => {
+    const vectorizeMenu = pane.section.querySelector(".vectorize-menu");
+    const convert = vectorizeMenu.firstElementChild;
+    vectorizeMenu.onkeydown = e => {
+      if (e.key === "Escape" || e.key === "Tab") {
+        if (e.key === "Escape") e.preventDefault();
+        vectorizeMenu.hidePopover();
+        c.focus({ preventScroll: true });
+      }
+    };
+    c.oncontextmenu = async e => {
       if (e.button !== 2 || !this.state || this.state.tour || this.drag || this.resizing) return;
+      e.preventDefault();
       this.cancelWheel();
       const hit = this.canvasHit(index, e, true, true);
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const ids = !hit ? [] : selected.includes(hit.id) ? selected : [hit.id];
+      const tab = this.tabs.get(this.active);
+      const page = (this.state.panePages?.[index] ?? this.state).page;
+      const { clientX, clientY } = e;
       this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
-      this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
+      await this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
+      const snapshot = this.state;
+      if (!hit || (snapshot?.activePane ?? 0) !== index || snapshot?.page !== page ||
+          snapshot.selection[0] !== hit.id || this.busy || !this.vectorizeCurrent(tab, snapshot) ||
+          tab.vectorizing || typeof globalThis.openPencilVectorizeProvider !== "function") return;
+      convert.onclick = () => {
+        vectorizeMenu.hidePopover();
+        c.focus({ preventScroll: true });
+        void this.convertToVector(tab, snapshot);
+      };
+      if (!vectorizeMenu.matches(":popover-open")) vectorizeMenu.showPopover();
+      vectorizeMenu.style.left = Math.max(4, Math.min(clientX, innerWidth - vectorizeMenu.offsetWidth - 4)) + "px";
+      vectorizeMenu.style.top = Math.max(4, Math.min(clientY, innerHeight - vectorizeMenu.offsetHeight - 4)) + "px";
+      convert.focus({ preventScroll: true });
     };
     const beginMove = (e, hit, activate, origin = hit, reorderDraft, snapParent) => {
       c.setPointerCapture(e.pointerId);
