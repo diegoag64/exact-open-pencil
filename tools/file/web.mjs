@@ -28200,22 +28200,25 @@ async function convertRaster(browser, engine) {
       await page.mouse.move(1, 1);
       return canvas.evaluate(el => el.toDataURL());
     };
-    const clickRaster = async () => {
-      const position = await canvas.evaluate(el => {
+    const artworkPosition = async color => {
+      return canvas.evaluate((el, color) => {
         const { width, height } = el;
         const { data } = el.getContext("2d").getImageData(0, 0, width, height);
         let count = 0, x = 0, y = 0;
         for (let i = 0; i < width * height; i++) {
-          if (data[4 * i] < 200 || data[4 * i + 1] > 50 || data[4 * i + 2] > 60) continue;
+          if (color.some((channel, j) => Math.abs(data[4 * i + j] - channel) > 4)) continue;
           ++count;
           x += i % width;
           y += Math.floor(i / width);
         }
-        if (!count) throw Error("Missing rendered raster artwork");
+        if (!count) throw Error("Missing rendered artwork color " + color);
         return { x: x * el.clientWidth / (count * width), y: y * el.clientHeight / (count * height) };
-      });
-      await canvas.click({ button: "right", position });
+      }, color);
     };
+    const clickRaster = async () => canvas.click({ button: "right", position: await artworkPosition([215, 35, 45]) });
+    const clickPath = async () => canvas.click({
+      position: await artworkPosition([255, 209, 67]), modifiers: ["ControlOrMeta"]
+    });
     const convert = async () => { await clickRaster(); await item.click(); };
     await ready(0);
     await clickRaster();
@@ -28225,7 +28228,7 @@ async function convertRaster(browser, engine) {
     const id = await raster.getAttribute("data-layer");
     await page.evaluate(() => {
       const conversion = window.conversion;
-      const svg = '<svg viewBox="0 0 96 72"><path fill="#275adb" d="M4 4H92V68H4Z"/><path fill="#ffd143" d="M18 54L48 16L78 54Z"/></svg>';
+      const svg = '<svg viewBox="0 0 96 72"><path fill="#275adb" d="M4 4H92V68H4Z"/><path fill="#ffd143" d="M12 24H28V40H12Z"/></svg>';
       window.openPencilVectorizeProvider = async png => {
         conversion.calls++;
         if (!(png instanceof Uint8Array) || png[0] !== 137 || png[1] !== 80) throw Error("Missing prepared PNG");
@@ -28276,6 +28279,8 @@ async function convertRaster(browser, engine) {
     const visual = process.env.PENCIL_VECTORIZE_VISUAL_OUT ?? capture;
     await mkdir(visual, { recursive: true });
     await page.screenshot({ path: visual + "/" + engine + "-image-vectorized.png" });
+    await clickPath();
+    await expect(layer(/^path 2$/)).toHaveAttribute("aria-pressed", "true");
     await first.click();
     await expect(page.locator(".vector-inspector [data-vertex]")).toBeVisible();
     await undo.click();
@@ -28288,6 +28293,20 @@ async function convertRaster(browser, engine) {
     await expect(raster).toHaveAttribute("aria-pressed", "true");
     assert.equal(await pixels(), replacement);
     console.log("Passed canvas image vectorization, refusals and history", engine, browser.version());
+
+    await canvas.press("PageDown");
+    await expect(layer(/^Other artwork$/)).toBeVisible();
+    await canvas.press("PageDown");
+    await expect(layer(/^Existing sibling$/)).toBeVisible();
+    await convert();
+    await ready(4);
+    await expect(layer(/^Plain frame$/)).toBeVisible();
+    await expect(layer(/^Existing sibling$/)).toBeVisible();
+    await expect(raster).toHaveClass(/\bframe\b/);
+    await expect(layer(/^path [12]$/)).toHaveCount(2);
+    await clickPath();
+    await expect(layer(/^path 2$/)).toHaveAttribute("aria-pressed", "true");
+    console.log("Passed nested vectorization sibling and transformed path hits", engine, browser.version());
   } finally { await page.close(); }
 }
 

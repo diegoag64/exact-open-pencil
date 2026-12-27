@@ -3023,6 +3023,7 @@ def verify_vectors(product, folder, bun, visual_out=None):
     result = launch(product, image_folder, "vectorize-image", "wait:6500", "light")
     screenshot = image_folder / "native-image-vectorized.png"
     assert "Passed background canvas image vectorization, refusals and history" in result and screenshot.exists(), result
+    assert "Passed background nested vectorization sibling and transformed path hits" in result, result
     if visual_out is not None:
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(screenshot, visual_out / screenshot.name)

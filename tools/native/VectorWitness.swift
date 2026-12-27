@@ -83,17 +83,18 @@ extension Board {
 
         if trial == "vectorize-image" {
           let svg = """
-          <svg viewBox="0 0 96 72"><path fill="#275adb" d="M4 4H92V68H4Z"/><path fill="#ffd143" d="M18 54L48 16L78 54Z"/></svg>
+          <svg viewBox="0 0 96 72"><path fill="#275adb" d="M4 4H92V68H4Z"/><path fill="#ffd143" d="M12 24H28V40H12Z"/></svg>
           """
           guard let photo = before.rows.first(where: { $0.name == "Raster artwork" }) else {
             throw Failure("Missing raster artwork")
           }
           var menu: NSMenu?
+          var target = photo
           presentVectorizeMenu = { captured, _, _ in menu = captured }
           defer { presentVectorizeMenu = { NSMenu.popUpContextMenu($0, with: $1, for: $2) } }
           @MainActor func rightClick() async throws {
             menu = nil
-            pointer(.rightMouseDown, photo.box.midX, photo.box.midY)
+            pointer(.rightMouseDown, target.worldBox.midX, target.worldBox.midY)
             try await settleVector()
           }
           @MainActor func convert() async throws {
@@ -195,6 +196,29 @@ extension Board {
           guard state?.selection == [frame.id] else { throw Failure("Native redo did not restore frame selection") }
           guard try artworkPixels() == replacement else { throw Failure("Native redo did not restore vector pixels") }
           print("Passed background canvas image vectorization, refusals and history")
+
+          changePage(next: true)
+          try await settleVector()
+          changePage(next: true)
+          try await settleVector()
+          guard let parent = state?.rows.last, parent.name == "Plain frame",
+                let nestedPhoto = parent.contents?.first, nestedPhoto.name == "Raster artwork" else {
+            throw Failure("Missing raster in non-leading frame")
+          }
+          target = nestedPhoto
+          try await convert()
+          try await awaitConversion()
+          guard let nested = state, let parent = nested.rows.last,
+                let rows = parent.contents, rows.contains(where: { $0.name == "Existing sibling" }),
+                let converted = rows.first, let path = converted.contents?.last,
+                path.name == "path 2", path.axes != nil else {
+            throw Failure("Nested conversion lost sibling rows or path placement")
+          }
+          let center = CGPoint(x: path.worldBox.midX, y: path.worldBox.midY)
+          guard nested.layerHit(in: 0, at: center, scale: singlePane.scale, deep: true)?.id == path.id else {
+            throw Failure("Transformed nested path did not hit")
+          }
+          print("Passed background nested vectorization sibling and transformed path hits")
           return
         }
 

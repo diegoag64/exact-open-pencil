@@ -260,8 +260,7 @@ struct Layer: Decodable {
       if ownsGaps != true && ((!secondary && !deep) || hasPaint != true) { return nil }
     }
     if let parts {
-      guard clip != true || (point.x >= box.minX && point.x <= box.maxX &&
-                             point.y >= box.minY && point.y <= box.maxY) else { return nil }
+      guard clip != true || containsPoint(point) else { return nil }
       var empty: Layer?
       for child in parts.reversed() where child.hidden != true {
         let candidate = child.hit(at: point, scale: scale, secondary: secondary, guide: guide)
@@ -803,7 +802,7 @@ struct Snapshot: Decodable {
         if (row.section == true || row.contents != nil) && row.marqueeScope(at: point, scale: scale) != nil { return nil }
         continue
       }
-      if row.section == true || row.contents != nil { return hit }
+      if row.section == true || (row.contents != nil && row.ownsGaps != false) { return hit }
       var current = hit, enter = drill
       while current.locked != true, let contents = current.contents {
         let open = contents.contains { part in part.selectionRows.contains { ids.contains($0.id) } }

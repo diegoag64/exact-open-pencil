@@ -878,7 +878,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!sectionDepth && !row.nested && simpleFrame(n) && (n.layoutMode !== "NONE" || row !== rows[0])) {
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
-      if (children.length && supportedCardChildren(children, auto, true)) {
+      if (children.length && (auto ? supportedCardChildren(children, true, true) : children.every(c =>
+        frameShape(c) || (c.type === "FRAME" && vectorArtworkChildren(graph, c))))) {
         row.clip = clipsChildren(n);
         row.ownsGaps = auto;
         if (!auto) row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
@@ -948,6 +949,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     const line = simpleLine(n) && graph.getNode(n.parentId)?.type === "CANVAS";
     if (vectorLayer(n)) {
       if (!n.visible) row.hidden = true;
+      else if (n.type === "VECTOR" && world) row.boxHit = true;
       else if (n.type === "VECTOR" && (n.width === 0 || n.height === 0) && n.strokes.some(paintShows)) {
         if (!world && (n.rotation || n.skew)) Object.assign(row, projectedBox(n, graph, row));
         row.boxHit = true;

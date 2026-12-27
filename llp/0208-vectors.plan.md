@@ -70,4 +70,4 @@
 - [Step 17 frame sibling Boolean operations](../evidence/0208.md#step-17-frame-sibling-boolean-operations): local placement, stacking, history, mixed-parent refusal and host checks.
 - [Step 18 close an existing open path](../evidence/0208.md#step-18-close-an-existing-open-path): reference comparison, negative control, and web and macOS gesture checks.
 - [Step 19 image vectorization](../evidence/0208.md#step-19-image-vectorization-engine-and-document-transport): workspace intent, negative control, replay, and Chromium worker check.
-- [Step 19 workspace action](../evidence/0208.md#step-19-image-vectorization-workspace-action): Chromium, WebKit, and macOS witnesses.
+- [Step 19 workspace action](../evidence/0208.md#step-19-image-vectorization-workspace-action): Chromium, WebKit, and macOS witnesses, including nested Layers and transformed canvas hits.

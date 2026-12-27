@@ -9033,6 +9033,20 @@ class Workspace {
       // Frame children are already in page coordinates.
       return hitsShape(null, { ...r.outline, x: r.x, y: r.y }, x, y, pad);
     };
+    const drillContents = child => {
+      const selected = pendingSelection ?? this.state.paneSelections?.[index] ?? this.state.selection;
+      const deep = !includeLocked && (e.metaKey || e.ctrlKey);
+      let current = child, enter = drill;
+      while (!guide && current.contents && !current.locked) {
+        const open = current.contents.some(part => layerRows(part).some(item => selected.includes(item.id)));
+        if (!enter && !deep && !open) break;
+        const next = current.contents.findLast(hits);
+        if (!next) break;
+        current = next;
+        enter = enter && open;
+      }
+      return current;
+    };
     const rows = (this.state.panePages?.[index] ?? this.state).rows;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
@@ -9042,10 +9056,9 @@ class Workspace {
             (x >= row.x - pad && x <= row.x + row.width + pad &&
              y >= row.y - pad && y <= row.y + row.height + pad))) {
         const item = row.firstOnTop ? row.contents.find(hits) : row.contents.findLast(hits);
-        if (item) return row.locked ? row : item;
+        if (item) return row.locked ? row : row.layoutMode === "NONE" ? drillContents(item) : item;
       }
-      if (row.parts && (includeLocked || !row.locked) && (!row.clip ||
-          (x >= row.x && x <= row.x + row.width && y >= row.y && y <= row.y + row.height))) {
+      if (row.parts && (includeLocked || !row.locked) && (!row.clip || hits(row))) {
         // A frame in a section is already open. Its empty interior starts
         // a local marquee, while a secondary press selects the frame.
         if (row.section) {
@@ -9126,18 +9139,7 @@ class Workspace {
           if (row.locked) return row;
           // Keep ancestors of the selection open. A double-click enters
           // the first closed frame, while Command follows the full path.
-          const selected = pendingSelection ?? this.state.paneSelections?.[index] ?? this.state.selection;
-          const deep = !includeLocked && (e.metaKey || e.ctrlKey);
-          let current = child, enter = drill;
-          while (!guide && current.contents && !current.locked) {
-            const open = current.contents.some(part => layerRows(part).some(item => selected.includes(item.id)));
-            if (!enter && !deep && !open) break;
-            const next = current.contents.findLast(hits);
-            if (!next) break;
-            current = next;
-            enter = enter && open;
-          }
-          return current;
+          return drillContents(child);
         }
       }
       if (hits(row)) {
