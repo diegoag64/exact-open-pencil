@@ -441,6 +441,21 @@ export const flexAlignmentLabels = {
   "zh-CN": ["对齐", "自动", "顶部对齐", "垂直居中", "底部对齐", "左对齐", "水平居中", "右对齐"],
 };
 
+export const layoutModeLabels = {
+  "en": ["Flow", "Freeform", "Vertical layout", "Horizontal layout", "Grid layout"],
+  "ar": ["التدفق", "حر", "تخطيط عمودي", "تخطيط أفقي", "تخطيط شبكي"],
+  "de": ["Fluss", "Freiform", "Vertikales Layout", "Horizontales Layout", "Rasterlayout"],
+  "es": ["Flujo", "Forma libre", "Diseño vertical", "Diseño horizontal", "Diseño de cuadrícula"],
+  "fr": ["Flux", "Forme libre", "Disposition verticale", "Disposition horizontale", "Disposition en grille"],
+  "it": ["Flusso", "Forma libera", "Layout verticale", "Layout orizzontale", "Layout a griglia"],
+  "ja": ["フロー", "フリーフォーム", "縦方向レイアウト", "横方向レイアウト", "グリッドレイアウト"],
+  "ko": ["흐름", "자유 배치", "세로 레이아웃", "가로 레이아웃", "그리드 레이아웃"],
+  "pl": ["Przepływ", "Swobodny", "Układ pionowy", "Układ poziomy", "Układ siatki"],
+  "pt-BR": ["Fluxo", "Livre", "Layout vertical", "Layout horizontal", "Layout em grade"],
+  "ru": ["Поток", "Свободная", "Вертикальная раскладка", "Горизонтальная раскладка", "Сетка"],
+  "zh-CN": ["流向", "自由布局", "垂直布局", "水平布局", "网格布局"],
+};
+
 export const sizingLabels = {
   "en": ["Width", "Height", "Fixed", "Hug", "Relative"],
   "ar": ["العرض", "الارتفاع", "ثابت", "احتواء", "نسبي"],

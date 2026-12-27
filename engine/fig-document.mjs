@@ -526,9 +526,10 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (["COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(n.type)) row.type = n.type;
     if (n.type === "INSTANCE") row.componentId = n.componentId;
     if (movableFrame(n, graph)) row.movableFrame = true;
-    if (!row.nested && frameTypes.has(n.type) &&
-        (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL" || n.layoutMode === "GRID")) {
+    if (!row.nested && frameTypes.has(n.type) && n.visible && !n.locked &&
+        graph.getNode(n.parentId)?.type === "CANVAS" && getNodeEditCapability(graph, n.id).editable)
       row.layoutMode = n.layoutMode;
+    if (row.layoutMode != null && row.layoutMode !== "NONE") {
       row.widthSizing = axisSizing(graph, n, "HORIZONTAL");
       row.heightSizing = axisSizing(graph, n, "VERTICAL");
       row.paddingTop = n.paddingTop;

@@ -11,6 +11,7 @@ import { join } from "node:path";
 const [, work, step] = process.argv;
 const gridReopen = step === "13";
 const gridGaps = step === "12" || gridReopen;
+const gridMode = step === "14";
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -21,19 +22,24 @@ const frame = graph.createNode("FRAME", page.id, {
   ...(["8", "9"].includes(step) ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
   ...(step === "9" ? { paddingRight: 12 } : {}),
   ...(gridGaps ? { name: "Grid", width: 144, height: 124 } : {}),
+  ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
   fills: fill(0.2, 0.25, 0.3),
 });
-if (!gridGaps) graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
-graph.createNode("RECTANGLE", frame.id, { name: "Orange", width: 68, height: 16, fills: fill(1, 0.5, 0) });
+if (!gridGaps) graph.createNode("RECTANGLE", frame.id, {
+  name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1), ...(gridMode ? { x: 24, y: 28 } : {}),
+});
+graph.createNode("RECTANGLE", frame.id, {
+  name: "Orange", width: 68, height: 16, fills: fill(1, 0.5, 0), ...(gridMode ? { x: 38, y: 76 } : {}),
+});
 if (gridGaps) {
   for (let i = 0; i < (gridReopen ? 0 : 2); i++)
     graph.createNode("RECTANGLE", frame.id, { width: 32, height: 18, fills: fill(0.75, 0.5, 0.75) });
   graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
   graph.createNode("FRAME", page.id, { name: "Flex", x: 224, y: 16, width: 40, height: 44, layoutMode: "HORIZONTAL" });
 }
-if (["5", "7", "8", "9", "10", "11", "12", "13"].includes(step)) {
+if (["5", "7", "8", "9", "10", "11", "12", "13", "14"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
-    name: "Sibling", x: gridGaps ? 180 : 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
+    name: "Sibling", x: gridGaps || gridMode ? 180 : 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
 if (step === "10" || step === "11") {
@@ -116,6 +122,17 @@ if (gridReopen) {
   for (const [node, changes] of edits) editor.updateNodeWithUndo(node, changes);
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
+} else if (gridMode) {
+  editor.setLayoutMode(id, "GRID");
+  trace.push(boxes());
+  editor.undo.undo();
+  trace.push(boxes());
+  editor.undo.redo();
+  trace.push(boxes());
+  for (const mode of ["VERTICAL", "HORIZONTAL", "NONE"]) {
+    editor.setLayoutMode(id, mode);
+    trace.push(boxes());
+  }
 } else if (["8", "9", "10", "11", "12"].includes(step)) {
   const changes = gridGaps
     ? [{ gridColumnGap: 18 }, { gridRowGap: 24 }]
