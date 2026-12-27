@@ -978,6 +978,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "instanceDetach":
       case "instanceReset":
       case "instanceSwap":
+      case "componentPropertyExpose":
+      case "componentPropertyDefault":
+      case "instancePropertySet":
         try {
           return componentError(graph, page, intent, selection);
         } catch {
@@ -1581,7 +1584,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       updateRevision(view, previous, kind === "undo" || kind === "redo" ? null : oldest);
     }
     const creation = kind === "variableCollectionAdd"
-      ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId } : { created };
+      ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId }
+      : kind === "componentPropertyExpose" ? { propertyId: created } : { created };
     journal.push({ view: view.token, intent, ...creation,
       ...(imported && { imported: importedTokenIds(graph, imported) }) });
     return { ...metadata(view), ...creation, ...imported, ...(listEdit && { caret: listEdit.caret }) };
@@ -1981,6 +1985,7 @@ function* replaySteps(session, log, graph) {
         const result = yield { handle, request: handle.request(remap(entry.intent, handle)) };
         if (result.reason) throw new Error(result.reason);
         if (entry.created) ids.set(entry.created, result.created);
+        if (entry.propertyId) ids.set(entry.propertyId, result.propertyId);
         if (entry.defaultModeId) ids.set(entry.defaultModeId, result.defaultModeId);
         if (entry.imported) {
           const current = importedTokenIds(graph, result);
