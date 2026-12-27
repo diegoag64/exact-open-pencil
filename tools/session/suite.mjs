@@ -2777,6 +2777,32 @@ styleTest("paint styles refuse shader paints", () => {
   doc.close();
 });
 
+styleTest("styles never carry a shader without its preset", () => {
+  const { graph, leaf, other } = styled();
+  const own = ownShader();
+  const effects = [{ type: "SHADER", visible: true, color: paint.color, offset: { x: 0, y: 0 }, radius: 0, spread: 0,
+    shader: { image: own.shader.image } }];
+  graph.updateNode(leaf, { effects, pluginData: withShaderPaints(graph.getNode(leaf), graph.getNode(leaf).fills, [own.shader], effects) });
+  const doc = bindDocument("style shader effects", graph);
+  const view = doc.attach("writer");
+  const { created } = measured(() => send(view, createStyle(other, "EFFECT", "Plain")));
+  reject(view, createStyle(leaf, "EFFECT", "Own"), "invalid");
+  reject(view, updateStyle(created, { id: leaf }), "invalid");
+  graph.updateNode(leaf, { effects: [{ ...effects[0], shader: undefined, ...figmaShader }] });
+  reject(view, createStyle(leaf, "EFFECT", "Figma"), "invalid");
+  reject(view, updateStyle(created, { id: leaf }), "invalid");
+  // A file or a plugin can already hold such a style.
+  const node = [...graph.getAllNodes()].find(node => node.source.id === created);
+  graph.updateNode(node.id, { effects, pluginData: withShaderPaints(node, node.fills, [own.shader], effects) });
+  reject(view, applyStyle(other, "effect", created), "invalid");
+  const fill = measured(() => send(view, createStyle(other, "FILL", "Fill"))).created;
+  const fillNode = [...graph.getAllNodes()].find(node => node.source.id === fill);
+  graph.updateNode(fillNode.id, { fills: [own.paint], pluginData: withShaderPaints(fillNode, [own.paint], [own.shader]) });
+  reject(view, applyStyle(other, "fill", fill), "invalid");
+  reject(view, applyStyle(other, "stroke", fill), "invalid");
+  doc.close();
+});
+
 styleTest("shared style edits and their history require a text measurer", () => {
   const { graph, leaf, label } = styled();
   graph.updateNode(label, { textAutoResize: "HEIGHT" });
@@ -3079,6 +3105,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 87) throw Error(`incomplete session suite: ${passed.length} of 87`);
+if (passed.length !== 88) throw Error(`incomplete session suite: ${passed.length} of 88`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

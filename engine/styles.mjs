@@ -9,7 +9,7 @@ import {
   internalCanvas, newSharedStyleId, sharedStyleDetachPatch, sharedStylePatch,
   sharedStyleRefKey, sharedStyleTypeForKind,
 } from "@open-pencil/scene-graph/shared-styles";
-import { shaderOfPaint } from "@open-pencil/scene-graph/shaders";
+import { shaderOfEffect, shaderOfPaint } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
 
 export const styleEdits = new Set(["styleCreate", "styleUpdate", "styleApply"]);
@@ -65,7 +65,10 @@ function sourceError(graph, id, type, onPage) {
   if (!onPage(id)) return "unknown-layer";
   if (!supports[sources[type]](graph.getNode(id))) return "unknown-field";
   if (type === "TEXT" && !loaded(graph.getNode(id))) return "unloaded-font";
-  if (type === "FILL" && shaderPaint(graph.getNode(id))) return "invalid";
+  const layer = graph.getNode(id);
+  if (type === "FILL" && shaderPaint(layer)) return "invalid";
+  // Core leaves a Figma shader effect out of what it reads, and a style keeps no preset.
+  if (type === "EFFECT" && layer.effects.some(effect => effect.type === "SHADER")) return "invalid";
   return offered(graph, id, type) ? null : "invalid";
 }
 
@@ -95,6 +98,9 @@ export function styleError(graph, intent, onPage) {
   const style = styleNode(graph, styleId);
   if (!style) return "unknown-style";
   if (style.sharedStyleType !== sharedStyleTypeForKind(styleKind)) return "type";
+  // Applying copies a style's values and not the presets that draw its own shaders.
+  if (style.fills.some(fill => shaderOfPaint(style, fill)) ||
+    style.effects.some(effect => shaderOfEffect(style, effect))) return "invalid";
   return styleKind === "text" && node.textPathData ? "invalid" : null;
 }
 
