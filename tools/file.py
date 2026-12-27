@@ -505,7 +505,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
     position_only = os.environ.get("PENCIL_MIXED_POSITION") == "1"
     placement_only = any(os.environ.get(scope) == "1" for scope in
                          ("PENCIL_EQUIVALENT_PLACEMENT", "PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE",
-                          "PENCIL_NESTED_PLACEMENT", "PENCIL_NESTED_PLACEMENT_NEGATIVE"))
+                          "PENCIL_NESTED_PLACEMENT", "PENCIL_NESTED_PLACEMENT_NEGATIVE",
+                          "PENCIL_TRANSFORMED_PLACEMENT", "PENCIL_TRANSFORMED_PLACEMENT_NEGATIVE"))
     if authoring and not (position_only or placement_only):
         subprocess.run([bun, "-e", (ROOT / "tools/file/component-visibility.mjs").read_text(),
                         str(capture / "component-visibility.fig")], cwd=SOURCE, check=True)
@@ -615,6 +616,36 @@ for (const fixture of ["placement", "nested-placement", "overflow-placement"]) {
   await Bun.write(process.env.PLACEMENT_CAPTURE + "/" + fixture + ".fig",
     (await figFormat.writeDocument(graph)).data);
 }
+const graph = new SceneGraph(), page = graph.getPages()[0].id;
+const section = graph.createNode("SECTION", page, { name: "Placement Section", x: 40, y: 50,
+  width: 600, height: 420 }).id;
+const turned = graph.createNode("FRAME", section, { name: "Turned Frame", x: 200, y: 120, width: 240,
+  height: 200, rotation: 90, fills: [] }).id;
+for (const [name, x, y, width, height, [r, g, b]] of [
+  ["Blue", 40, 30, 50, 40, rects[0][5]],
+  ["Green", 40, 110, 50, 40, rects[1][5]],
+  ["Snap Target", 60, 170, 50, 30, rects[2][5]],
+]) {
+  graph.createNode("RECTANGLE", turned, { name, x, y, width, height,
+    fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+}
+await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-placement.fig",
+  (await figFormat.writeDocument(graph)).data);
+const edge = new SceneGraph(), edgePage = edge.getPages()[0].id;
+const edgeSection = edge.createNode("SECTION", edgePage, { name: "Edge Section", x: 40, y: 50,
+  width: 600, height: 420 }).id;
+for (const [name, child, props] of [
+  ["Level Frame", "Blue", { x: 20, y: 20, width: 440, height: 100, clipsContent: false,
+    fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true }] }],
+  ["Turned Frame", "Green", { x: 200, y: 220, width: 140, height: 100, rotation: 90, fills: [] }],
+]) {
+  const frame = edge.createNode("FRAME", edgeSection, { name, ...props }).id;
+  const [r, g, b] = rects[child === "Blue" ? 0 : 1][5];
+  edge.createNode("RECTANGLE", frame, { name: child, x: 40, y: 30, width: 50, height: 40,
+    fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+}
+await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-edge.fig",
+  (await figFormat.writeDocument(edge)).data);
 """], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_CAPTURE": str(capture)})
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
             else "--paint-content-redraw" if content_redraw

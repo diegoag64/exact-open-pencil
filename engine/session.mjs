@@ -25,7 +25,7 @@ import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt,
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { readComments, writeComments } from "@open-pencil/scene-graph/comments";
 import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
-import { isTransformed } from "@open-pencil/scene-graph/coordinate";
+import { getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
 import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { motionTimeline } from "@open-pencil/scene-graph/motion";
@@ -74,10 +74,37 @@ export function movableNestedFrame(graph, node, page) {
   return graph.closest(node.id, frame => !plainFrame(frame))?.id === page;
 }
 
+// A transformed section can expose ordinary frames and rectangle leaves.
+// Keep other rotated container trees outside the editable page subset.
+export function transformedSection(scene, n) {
+  if (n.type !== "SECTION" || n.skew || n.isMask || n.internalOnly || n.layoutMode !== "NONE") return false;
+  const frames = scene.getChildren(n.id);
+  return frames.length > 0 && (n.rotation || n.flipX || n.flipY ||
+    frames.some(f => f.rotation || f.flipX || f.flipY)) &&
+    frames.every(f => f.type === "FRAME" && !f.skew && !f.isMask && !f.internalOnly &&
+      f.layoutMode === "NONE" && scene.getChildren(f.id).every(c =>
+        c.type === "RECTANGLE" && !c.skew && !c.isMask && !c.internalOnly));
+}
+
+function transformedSectionFrame(graph, id, page) {
+  const frame = graph.getNode(id), section = graph.getNode(frame?.parentId);
+  return section?.parentId === page && section.visible && !section.locked &&
+    frame.visible && !frame.locked && transformedSection(graph, section);
+}
+
 export function movableNestedRectangle(graph, node, page) {
   return node?.type === "RECTANGLE" && node.parentId !== page &&
     node.visible && !node.locked && !node.isMask && !node.internalOnly && !isTransformed(node) &&
-    plainFrameAncestry(graph, node.parentId, page);
+    (plainFrameAncestry(graph, node.parentId, page) || transformedSectionFrame(graph, node.parentId, page));
+}
+
+// Canvas drags arrive in page axes. Layer positions use their parent's.
+function parentDelta(graph, node, dx, dy) {
+  const parent = graph.getNode(node.parentId);
+  if (parent.type === "CANVAS") return { x: dx, y: dy };
+  const [a, b, , c, d] = getWorldMatrix(parent, graph);
+  const det = a * d - b * c;
+  return { x: (d * dx - b * dy) / det, y: (a * dy - c * dx) / det };
 }
 
 export function selectionTranslation(graph, { page, selection }, intent, canNudge, movableLayer) {
@@ -92,7 +119,9 @@ export function selectionTranslation(graph, { page, selection }, intent, canNudg
   const items = ids.map(id => {
     const node = graph.getNode(id);
     if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
-    return { kind: "move", id, x: node.x + dx, y: node.y + dy };
+    // Arrow keys step along the parent's axes, as OpenPencil's nudge does.
+    const delta = nudge ? { x: dx, y: dy } : parentDelta(graph, node, dx, dy);
+    return { kind: "move", id, x: node.x + delta.x, y: node.y + delta.y };
   });
   if (!nudge && ids.some(id => movableNestedRectangle(graph, graph.getNode(id), page))) {
     const parent = graph.getNode(ids[0]).parentId;

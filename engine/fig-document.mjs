@@ -68,7 +68,7 @@ import { presentationSlides } from "./presentation.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { childOrderParent, movableNestedFrame, movableNestedRectangle, nestedSizingParent, resizableLayer, selectionTranslation } from "./session.mjs";
+import { childOrderParent, movableNestedFrame, movableNestedRectangle, nestedSizingParent, resizableLayer, selectionTranslation, transformedSection } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
@@ -282,18 +282,6 @@ function container(node) {
   return ["FRAME", "SECTION", "COMPONENT", "COMPONENT_SET", "INSTANCE", "SLIDE"].includes(node?.type);
 }
 
-// A transformed section can expose ordinary frames and rectangle leaves.
-// Keep other rotated container trees outside the editable page subset.
-function transformedSection(n, scene = graph) {
-  if (n.type !== "SECTION" || n.skew || n.isMask || n.internalOnly || n.layoutMode !== "NONE") return false;
-  const frames = scene.getChildren(n.id);
-  return frames.length > 0 && (n.rotation || n.flipX || n.flipY ||
-    frames.some(f => f.rotation || f.flipX || f.flipY)) &&
-    frames.every(f => f.type === "FRAME" && !f.skew && !f.isMask && !f.internalOnly &&
-      f.layoutMode === "NONE" && scene.getChildren(f.id).every(c =>
-        c.type === "RECTANGLE" && !c.skew && !c.isMask && !c.internalOnly));
-}
-
 function simpleEllipse(node) {
   return node?.type === "ELLIPSE" && !node.isMask && !node.internalOnly &&
     isWholeEllipse(node) && !node.fillGeometry.length && !node.strokes.some(paintShows);
@@ -395,7 +383,7 @@ function supported(page, scene = graph) {
           !wholePageFrame(n, scene) && !shapeFrame(n, scene) &&
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
-            (n.rotation && !(i === 0 && transformedSection(n, scene))))) ||
+            (n.rotation && !(i === 0 && transformedSection(scene, n))))) ||
         !supportedBox(n),
     )
   );
@@ -840,7 +828,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         continue;
       }
     }
-    const world = transformed || (n.type === "SECTION" && transformedSection(n));
+    const world = transformed || (n.type === "SECTION" && transformedSection(graph, n));
     if (world) {
       // Raster offsets remain relative to the saved origin. Store the
       // complete local-to-page placement relative to that same origin.
@@ -1901,7 +1889,8 @@ async function checkNestedPlacement(current, intent) {
     if (result.reason) throw Error(result.reason);
     if (!result.revision) return;
     const leading = graph.getNode(current.rows[0]?.id);
-    if (leading && roots.has(leading.id)) {
+    // Section hit testing does not need a frame to contain its layers.
+    if (leading && leading.type !== "SECTION" && roots.has(leading.id)) {
       const next = preview.getNode(leading.id);
       for (const child of graph.getChildren(leading.id)) {
         if (!child.clipsContent && containedFrame(graph, child, 2, leading, child.x, child.y) &&
