@@ -2,6 +2,7 @@ import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { stillContentKey } from "@open-pencil/scene-graph/paints";
 import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { getCanvasKit } from "@open-pencil/core/canvaskit";
@@ -11,8 +12,10 @@ import { join } from "node:path";
 const [, work, step] = process.argv;
 const gridReopen = step === "13";
 const gridGaps = step === "12" || gridReopen;
+const gridTracks = step === "17";
 const gridMode = step === "14";
 const flexWrap = step === "15";
+const fillSizing = step === "16";
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -22,7 +25,7 @@ const frame = graph.createNode("FRAME", page.id, {
   paddingLeft: 12, paddingTop: 8, paddingBottom: 8, itemSpacing: 4,
   ...(["8", "9"].includes(step) ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
   ...(step === "9" ? { paddingRight: 12 } : {}),
-  ...(gridGaps ? { name: "Grid", width: 144, height: 124 } : {}),
+  ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
   ...(flexWrap ? {
     name: "Row", width: 120, height: 112, layoutMode: "HORIZONTAL", layoutWrap: "NO_WRAP",
@@ -31,7 +34,7 @@ const frame = graph.createNode("FRAME", page.id, {
   } : {}),
   fills: fill(0.2, 0.25, 0.3),
 });
-if (!gridGaps) graph.createNode("RECTANGLE", frame.id, {
+if (!gridGaps && !gridTracks) graph.createNode("RECTANGLE", frame.id, {
   name: "Blue", width: flexWrap ? 56 : 52, height: flexWrap ? 22 : 20, fills: fill(0, 0.5, 1),
   ...(gridMode ? { x: 24, y: 28 } : {}),
 });
@@ -39,20 +42,31 @@ graph.createNode("RECTANGLE", frame.id, {
   name: "Orange", width: flexWrap ? 56 : 68, height: flexWrap ? 22 : 16, fills: fill(1, 0.5, 0),
   ...(gridMode ? { x: 38, y: 76 } : {}),
 });
-if (gridGaps) {
+if (gridGaps || gridTracks) {
   for (let i = 0; i < (gridReopen ? 0 : 2); i++)
     graph.createNode("RECTANGLE", frame.id, { width: 32, height: 18, fills: fill(0.75, 0.5, 0.75) });
   graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
   graph.createNode("FRAME", page.id, { name: "Flex", x: 224, y: 16, width: 40, height: 44, layoutMode: "HORIZONTAL" });
 }
-if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15"].includes(step)) {
+if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
-    name: "Sibling", x: gridGaps || gridMode ? 180 : flexWrap ? 256 : 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
+    name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap ? 256 : 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
 if (flexWrap) {
   graph.createNode("FRAME", page.id, { name: "Grid", x: 168, y: 16, width: 64, height: 48, layoutMode: "GRID" });
   graph.createNode("FRAME", page.id, { name: "Plain", x: 168, y: 80, width: 64, height: 48, layoutMode: "NONE" });
+}
+if (fillSizing) {
+  const plain = graph.createNode("FRAME", page.id, { name: "Plain", x: 148, y: 80, width: 80, height: 60,
+    fills: fill(0.9, 0.6, 0.5) });
+  graph.createNode("RECTANGLE", plain.id, { name: "Freeform child", x: 12, y: 12, width: 24, height: 20,
+    fills: fill(1, 0, 1) });
+  const parent = graph.createNode("FRAME", page.id, { name: "Nested layout parent", x: 252, y: 80,
+    width: 90, height: 64, layoutMode: "HORIZONTAL", fills: fill(0.4, 0.2, 0.7) });
+  const nested = graph.createNode("FRAME", parent.id, { name: "Nested layout child",
+    width: 52, height: 40, layoutMode: "VERTICAL", fills: fill(0.6, 0.4, 0.2) });
+  graph.createNode("RECTANGLE", nested.id, { width: 16, height: 12 });
 }
 if (step === "10" || step === "11") {
   if (step === "10") {
@@ -120,7 +134,7 @@ const boxes = () => {
     box(child, root.x + child.x, root.y + child.y))];
 };
 computeAllLayouts(reference);
-if (gridGaps) editor.setLayoutMode(id, "GRID");
+if (gridGaps || gridTracks) editor.setLayoutMode(id, "GRID");
 const trace = [boxes()];
 if (gridReopen) {
   const [orange, blue] = reference.getChildren(id);
@@ -134,6 +148,28 @@ if (gridReopen) {
   for (const [node, changes] of edits) editor.updateNodeWithUndo(node, changes);
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
+} else if (gridTracks) {
+  const columns = "gridTemplateColumns", rows = "gridTemplateRows";
+  const fr = { sizing: "FR", value: 1 }, auto = { sizing: "AUTO", value: 0 };
+  const fixed = value => ({ sizing: "FIXED", value });
+  const edits = [[columns, [fixed(100), fr]], [columns, [fixed(77.5), fr]], [columns, [fixed(77.5), fr, fr]],
+    [rows, [fr, fr, fr]], [rows, [auto, fr, fr]], [rows, [auto, fr]], [columns, [fixed(77.5), fr]]];
+  const templates = () => [columns, rows].map(field => reference.getNode(id)[field]);
+  const tracks = [templates()];
+  for (const [field, template] of edits) {
+    editor.updateNodeWithUndo(id, { [field]: template });
+    trace.push(boxes());
+    tracks.push(templates());
+  }
+  for (const undo of [true, false]) {
+    for (let i = 0; i < edits.length; i++) {
+      if (undo) editor.undo.undo();
+      else editor.undo.redo();
+      trace.push(boxes());
+      tracks.push(templates());
+    }
+  }
+  await Bun.write(join(work, "grid-tracks.json"), JSON.stringify(tracks));
 } else if (gridMode) {
   editor.setLayoutMode(id, "GRID");
   trace.push(boxes());
@@ -143,6 +179,21 @@ if (gridReopen) {
   trace.push(boxes());
   for (const mode of ["VERTICAL", "HORIZONTAL", "NONE"]) {
     editor.setLayoutMode(id, mode);
+    trace.push(boxes());
+  }
+} else if (fillSizing) {
+  const [blue] = reference.getChildren(id);
+  for (const [axis, sizing] of [["HORIZONTAL", "FILL"], ["VERTICAL", "FILL"],
+    ["HORIZONTAL", "FIXED"], ["VERTICAL", "FIXED"]]) {
+    editor.updateNodeWithUndo(blue.id, axisSizingUpdates(reference, blue, axis, sizing));
+    trace.push(boxes());
+  }
+  for (let i = 0; i < 4; i++) {
+    editor.undo.undo();
+    trace.push(boxes());
+  }
+  for (let i = 0; i < 4; i++) {
+    editor.undo.redo();
     trace.push(boxes());
   }
 } else if (flexWrap) {

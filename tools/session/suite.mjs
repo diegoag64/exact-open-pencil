@@ -13,7 +13,7 @@ import { receive } from "../../engine/projection.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
-import { componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase } from "./components.mjs";
+import { componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase, visibilityArchiveCase } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
 import { motionArchiveCase, motionCases } from "./motion.mjs";
 
@@ -213,6 +213,162 @@ test("move a nested frame in its parent without moving its children locally", ()
   equal(view.snapshot().undo, null);
   send(view, redo);
   equal(state(), moved);
+  doc.close();
+});
+
+test("resize a layer with one undo step and replay the journal", () => {
+  const doc = openDocument("resize", ids());
+  const view = doc.attach("canvas");
+  const moveOnly = doc.attach("move-only", "move");
+  const [page] = doc.ready().pageIds;
+  const initial = { x: 200, y: 150, width: 200, height: 100 };
+  const resized = { x: 200, y: 125, width: 300, height: 150 };
+  const { created: id } = send(view, { ...create, ...initial });
+  const edit = { kind: "resize", id, ...resized };
+  const bounds = ({ x, y, width, height }) => ({ x, y, width, height });
+  const start = view.snapshot(), originalLog = doc.log();
+  equal(bounds(start.rows[0]), initial);
+  send(view, { ...edit, ...initial });
+  reject(view, { ...edit, id: "missing" }, "unknown-layer");
+  reject(view, { ...edit, id: page }, "unknown-layer");
+  reject(view, { ...edit, width: 0 }, "invalid");
+  reject(view, { ...edit, height: -1 }, "invalid");
+  reject(view, { ...edit, x: Infinity }, "invalid");
+  reject(moveOnly, edit, "forbidden");
+  equal(view.snapshot(), start);
+  equal(doc.log(), originalLog);
+  send(view, edit);
+  const changed = view.snapshot();
+  equal(bounds(changed.rows[0]), resized);
+  equal(changed.selection, start.selection);
+  equal(changed.rows[0].parentId, start.rows[0].parentId);
+  equal([changed.revision, changed.undo], [start.revision + 1, "Resize"]);
+  send(view, undo);
+  equal(bounds(view.snapshot().rows[0]), initial);
+  equal(view.snapshot().undo, start.undo);
+  send(view, redo);
+  equal(bounds(view.snapshot().rows[0]), resized);
+  const copy = replay("resize-copy", doc.log(), ids(5252));
+  const reopened = copy.views.get("canvas").snapshot();
+  equal(bounds(reopened.rows[0]), resized);
+  equal(reopened.selection, [reopened.rows[0].id]);
+  equal(reopened.revision, view.snapshot().revision);
+  copy.session.close();
+  doc.close();
+
+  const graph = new SceneGraph(ids());
+  const locked = graph.createNode("RECTANGLE", graph.getPages()[0].id, { ...initial, locked: true });
+  const imported = bindDocument("locked-resize", graph);
+  const other = imported.attach("canvas");
+  const lockedStart = other.snapshot(), lockedLog = imported.log();
+  reject(other, { ...edit, id: locked.id }, "locked");
+  equal(other.snapshot(), lockedStart);
+  equal(imported.log(), lockedLog);
+  imported.close();
+});
+
+test("duplicate into the source parent with one undo step and remap the journal", () => {
+  const doc = openDocument("duplicate", ids());
+  const view = doc.attach("canvas");
+  const mover = doc.attach("move-only", "move"), reader = doc.attach("reader", "read");
+  const [page] = doc.ready().pageIds;
+  const { created: parent } = send(view, { ...create, shape: "FRAME", width: 300, height: 300 });
+  const { created: id } = send(view, { ...create, parentId: parent });
+  send(view, { ...create, parentId: parent, name: "Next" });
+  send(view, select(id));
+  const intent = { kind: "duplicate", id, x: 116, y: 120 };
+  const start = view.snapshot(), log = doc.log();
+  reject(view, { ...intent, id: "missing" }, "unknown-layer");
+  reject(view, { ...intent, id: page }, "unknown-layer");
+  reject(view, { ...intent, y: NaN }, "invalid");
+  reject(mover, intent, "forbidden");
+  reject(reader, intent, "forbidden");
+  equal(view.snapshot(), start);
+  equal(doc.log(), log);
+  const { created, selection, revision, undo: label } = send(view, intent);
+  equal([selection, revision, label], [[created], start.revision + 1, "Duplicate"]);
+  equal(doc.log().slice(log.length).map(entry => [entry.intent, entry.created]), [[intent, created]]);
+
+  send(view, undo);
+  equal(view.snapshot().selection, [id]);
+  equal(view.snapshot().undo, start.undo);
+  send(view, redo);
+  equal(view.snapshot().selection, [created]);
+  // Refer to the created layer in a later replayed edit.
+  send(view, select(created));
+  const copy = replay("duplicate-copy", doc.log(), ids(5252));
+  const reopened = copy.views.get("canvas").snapshot();
+  equal(reopened.revision, view.snapshot().revision);
+  equal(reopened.selection.length, 1);
+  equal(reopened.selection[0].startsWith("5252:"), true);
+  copy.session.close();
+  doc.close();
+
+  const graph = new SceneGraph(ids());
+  const parentNode = graph.createNode("FRAME", graph.getPages()[0].id);
+  const source = graph.createNode("FRAME", parentNode.id, { x: 10, y: 15, width: 80, height: 60, opacity: 0.75 });
+  const child = graph.createNode("ELLIPSE", source.id, { x: 5, y: 7, width: 20, height: 25 });
+  const locked = graph.createNode("RECTANGLE", parentNode.id, { locked: true });
+  const imported = bindDocument("imported-duplicate", graph), other = imported.attach("canvas");
+  send(other, select(source.id));
+  const initial = other.snapshot(), originalLog = imported.log();
+  reject(other, { ...intent, id: graph.rootId }, "unknown-layer");
+  reject(other, { ...intent, id: locked.id }, "locked");
+  equal(other.snapshot(), initial);
+  equal(imported.log(), originalLog);
+  const { created: duplicate } = send(other, { ...intent, id: source.id });
+  const box = ({ type, parentId, x, y, width, height, opacity }) => [type, parentId, x, y, width, height, opacity];
+  const order = () => graph.getChildren(parentNode.id).map(node => node.id);
+  const checkCopy = () => {
+    equal(order(), [source.id, locked.id, duplicate]);
+    equal(box(graph.getNode(source.id)), ["FRAME", parentNode.id, 10, 15, 80, 60, 0.75]);
+    equal(box(graph.getNode(duplicate)), ["FRAME", parentNode.id, 116, 120, 80, 60, 0.75]);
+    const [clonedChild] = graph.getChildren(duplicate);
+    equal(box(clonedChild), ["ELLIPSE", duplicate, 5, 7, 20, 25, child.opacity]);
+    equal(clonedChild.id === child.id, false);
+  };
+  checkCopy();
+  send(other, undo);
+  equal(order(), [source.id, locked.id]);
+  equal(graph.getNode(duplicate), undefined);
+  send(other, redo);
+  checkCopy();
+  imported.close();
+});
+
+test("duplicate a main component as a linked instance through history and replay", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("duplicate-component", graph), view = doc.attach("canvas");
+  const { created: main } = send(view, { ...create, shape: "FRAME", name: "Button" });
+  send(view, { kind: "componentCreate", ids: [main] });
+  send(view, select(main));
+  const intent = { kind: "duplicate", id: main, x: 116, y: 120 };
+  const { created: copy, selection, undo: label } = send(view, intent);
+  const check = (scene, mainId, copyId, opacity) => {
+    const source = scene.getNode(mainId), instance = scene.getNode(copyId);
+    equal(source.type, "COMPONENT");
+    equal([instance.type, instance.componentId, instance.parentId, instance.x, instance.y, instance.opacity],
+      ["INSTANCE", source.id, source.parentId, 116, 120, opacity]);
+  };
+  check(graph, main, copy, 1);
+  equal([selection, label], [[copy], "Duplicate"]);
+  send(view, undo);
+  equal(graph.getNode(copy), undefined);
+  equal(view.snapshot().selection, [main]);
+  send(view, redo);
+  check(graph, main, copy, 1);
+  equal(view.snapshot().selection, [copy]);
+  send(view, pick(main, 0.5));
+  check(graph, main, copy, 0.5);
+  send(view, select(copy));
+
+  const replayIds = ids(5252), replayGraph = new SceneGraph(replayIds);
+  const replayed = replay("duplicate-component-replay", doc.log(), replayIds, replayGraph);
+  const [replayedCopy] = replayed.views.get("canvas").snapshot().selection;
+  const [replayedMain] = replayGraph.getChildren(replayGraph.getPages()[0].id);
+  equal(replayedMain.id !== main && replayedCopy !== copy, true);
+  check(replayGraph, replayedMain.id, replayedCopy, 0.5);
+  replayed.session.close();
   doc.close();
 });
 
@@ -4057,16 +4213,26 @@ if (typeof WorkerGlobalScope === "undefined") {
       error => equal(error.message, message),
     );
   }
+  send(view, select());
+  send(view, { kind: "exportSetting", target: page, op: "format", index: 0, format: "pptx" });
+  const beforePPTX = view.snapshot();
+  equal(beforePPTX.exportSettings.settings, [{ format: "pptx" }]);
+  equal(beforePPTX.exportSettings.exportable, true);
+  const pptx = await view.exportCurrent(page);
+  equal(pptx.mimeType, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+  equal(pptx.fileName.endsWith(".pptx"), true);
+  equal([...pptx.data.slice(0, 4)], [80, 75, 3, 4]);
+  equal(view.snapshot(), beforePPTX);
   session.close();
-  passed.push("session exports fixed-size PDF without editing and refuses stale or empty targets");
+  passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 114 : 113;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 117 : 116;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
 motionCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 131 : 125;
+const expected = typeof WorkerGlobalScope === "undefined" ? 137 : 130;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
@@ -4078,6 +4244,8 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("board JAM save and reopen preserves document kind, board nodes, and connector bindings");
   await motionArchiveCase(equal, ids);
   passed.push("motion samples survive FIG save and reopen");
+  await visibilityArchiveCase(equal, ids, send);
+  passed.push("Boolean visibility definitions, bindings and overrides survive FIG reopen");
 }
 if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
