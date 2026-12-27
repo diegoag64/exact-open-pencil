@@ -109,8 +109,14 @@ The web host downloads the chosen raster from the service's image CDN;
 the FIG worker receives no credential and inserts a new image layer at
 the viewport center in one undo step.
 
-Next open step: verify the web picker against live services, including
-Unsplash's placement reporting, and extend the packaged native media controls.
+[Step 14 Unsplash placement reporting](../evidence/0209.md#step-14): after an
+Unsplash photo is committed, the web host requests its download location with
+the in-memory key, as Unsplash's API terms require. A refused placement, Undo,
+Redo and Pexels photos report nothing, and a failed report leaves the photo
+in place.
+
+Next open step: verify search, placement and reporting in the web picker with
+live service keys, and extend the packaged native media controls.
 Selecting and editing vectors inside frames, vector layers in the clipboard
 codec, the native icon picker and verification against live Figma remain open.
 For the outstanding clipboard

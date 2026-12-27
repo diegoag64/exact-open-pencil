@@ -18,7 +18,7 @@ import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRg
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
+import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, reportStockPhotoUse, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageCropFields = ["x", "y", "width", "height"];
@@ -4686,6 +4686,7 @@ class Workspace {
       if (!tab?.worker || button.disabled) return;
       stop();
       const current = request = new AbortController();
+      const apiKey = keys.get(item.provider);
       report(8);
       try {
         const { bytes, mimeType } = await fetchStockPhotoBytes({ item, signal: current.signal });
@@ -4697,7 +4698,8 @@ class Workspace {
           y: (canvas.clientHeight / 2 - pane.top) / pane.scale };
         this.closePhotoPicker();
         canvas.focus({ preventScroll: true });
-        await this.canvasTransfer("insertPhoto", { doc: tab, bytes, mimeType, name: "Stock photo", point });
+        await this.canvasTransfer("insertPhoto", { doc: tab, bytes, mimeType, name: "Stock photo", point,
+          onCommit: () => void reportStockPhotoUse({ item, apiKey }).catch(() => {}) });
       } catch {
         if (request === current) report(9);
       } finally {
@@ -4844,7 +4846,7 @@ class Workspace {
     this.imageCropForm.hidden = true;
     this.cropImageButton.setAttribute("aria-expanded", "false");
   }
-  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name }) {
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name, onCommit }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
     const contents = channel && Promise.withResolvers();
@@ -4874,6 +4876,7 @@ class Workspace {
         await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
           nodeId, crop, bytes, mimeType, resetCrop, name,
           revision: this.state.revision, pane: this.state.activePane });
+        onCommit?.();
       } catch (error) {
         if (action === "insertIcon") throw Error(iconLabels[this.language][4]);
         if (action === "insertPhoto") throw Error(photoLabels[this.language][9]);
