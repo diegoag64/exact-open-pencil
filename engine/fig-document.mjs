@@ -2110,12 +2110,12 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       if (image && image !== previousFillImage && !graph.images.has(image)) privateFrames.add(image);
     }
     if (!rasterizer) return;
-    const textEffect = rasterizer.effectInput && node.type === "TEXT" &&
-      textRasterFields.some(key => key in changes) && shaderEffectChain(node);
+    const textChanged = node.type === "TEXT" && textRasterFields.some(key => key in changes);
+    const textEffect = rasterizer.effectInput && textChanged && shaderEffectChain(node);
     const changedGeometry = layoutOrHistory &&
       ("width" in changes || "height" in changes || "x" in changes || "y" in changes);
     const changedEffectInput = rasterizer.effectInput &&
-      ("fills" in changes || "effects" in changes || "pluginData" in changes || changedGeometry) &&
+      ("fills" in changes || "effects" in changes || "pluginData" in changes || changedGeometry || textChanged) &&
       graph.closest(id, layer => !!shaderEffectChain(layer));
     const changedFill = (fillEdit || layoutOrHistory) &&
       ("fills" in changes || "pluginData" in changes || "width" in changes || "height" in changes) &&
