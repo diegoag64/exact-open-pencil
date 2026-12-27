@@ -171,6 +171,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     DispatchQueue.main.async { [weak self] in
       guard let self, !closed, active.isEmpty else { return }
       focusHome?()
+      restoreDrafts()
     }
   }
 
@@ -260,7 +261,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       limitChanged?(String(recentLimit))
       publishRecents()
       if !recentStore.bool(forKey: welcomeKey) { welcome?("home") }
-      else if active.isEmpty { focusHome?() }
+      else {
+        if active.isEmpty { focusHome?() }
+        restoreDrafts()
+      }
     }
   }
 
@@ -294,25 +298,87 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  private func remember(_ url: URL) {
+  private func remember(_ url: URL, replacing previous: String? = nil, refreshBookmark: Bool = false) async {
+    let store = ScopedFileRecords.shared
     let path = url.standardizedFileURL.path
-    let token = recentFiles.first { $0.path == path }?.token ?? UUID().uuidString
-    recentFiles.removeAll { $0.path == path }
+    if refreshBookmark || previous != path {
+      do { try await store.remember(url) }
+      catch { return }
+    }
+    guard !closed else { return }
+    let token = recentFiles.first { $0.path == path || $0.path == previous }?.token ?? UUID().uuidString
+    recentFiles.removeAll { $0.path == path || $0.path == previous }
     recentFiles.insert((token, path), at: 0)
+    let evicted = recentFiles.dropFirst(recentLimit).map { $0.path }
     recentFiles = Array(recentFiles.prefix(recentLimit))
     recentStore.set(recentFiles.map { $0.path }, forKey: recentKey)
     publishRecents()
+    if let previous, previous != path { try? await store.forget(path: previous) }
+    for path in evicted { try? await store.forget(path: path) }
   }
 
   func forget(_ token: String) {
+    run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      await forgetRecent(token)
+    }
+  }
+
+  private func forgetRecent(_ token: String) async {
+    let removed = recentFiles.enumerated().filter { $0.offset >= recentLimit || $0.element.token == token }
     recentFiles = recentFiles.prefix(recentLimit).filter { $0.token != token }
     recentStore.set(recentFiles.map { $0.path }, forKey: recentKey)
     publishRecents()
+    for (_, item) in removed { try? await ScopedFileRecords.shared.forget(path: item.path) }
   }
 
   func reopen(_ token: String) {
     guard let item = recentFiles.first(where: { $0.token == token }) else { return }
-    open(URL(fileURLWithPath: item.path))
+    run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      let store = ScopedFileRecords.shared
+      let grant: ScopedFile
+      let data: Data
+      let needsBookmark: Bool
+      do {
+        let resolved = try await store.reopen(path: item.path)
+        needsBookmark = resolved == nil
+        grant = resolved ?? ScopedFile(URL(fileURLWithPath: item.path), access: .read)
+        guard let bytes = try await store.read(grant) else {
+          throw CocoaError(.fileReadNoSuchFile)
+        }
+        data = bytes
+      } catch {
+        guard !closed else { return }
+        await forgetRecent(token)
+        throw Failure((documentErrors["open"] ?? "Could not open FIG.") + " " + error.localizedDescription)
+      }
+      guard !closed else { return }
+      let url = grant.url
+      let path = url.standardizedFileURL
+      if let existing = paths.first(where: { $0.value == path }) {
+        switchTab(existing.key)
+      } else {
+        try await loadDocument(url, name: url.lastPathComponent, bytes: data, rememberFile: false)
+      }
+      await remember(url, replacing: item.path, refreshBookmark: needsBookmark)
+    }
+  }
+
+  private func restoreDrafts() {
+    run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      var failures: [String] = []
+      for draft in try await ScopedFileRecords.shared.drafts() {
+        guard !closed else { return }
+        do { try await loadDocument(nil, name: draft.name, bytes: draft.bytes, draftId: draft.id) }
+        catch { failures.append(error.localizedDescription) }
+      }
+      if !failures.isEmpty { throw Failure(failures.joined(separator: "\n")) }
+    }
+  }
+
+  private func clearStorageNotice() {
+    guard operationKey == "working" else { return }
+    if let state { showRevision(state) }
+    else { showNotice("") }
   }
 
   func tour() {
@@ -4174,8 +4240,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func open(_ url: URL) {
     let path = url.standardizedFileURL
     if let existing = paths.first(where: { $0.value == path }) {
-      activate(existing.key)
-      remember(path)
+      run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+        switchTab(existing.key)
+        await remember(url)
+      }
       return
     }
     load(url, name: url.lastPathComponent)
@@ -4183,7 +4251,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func load(_ path: URL?, name: String, tour: Bool = false) {
     run { [self] in try await loadDocument(path, name: name, tour: tour) }
   }
-  private func loadDocument(_ path: URL?, name: String, tour: Bool = false) async throws {
+  private func loadDocument(_ path: URL?, name: String, tour: Bool = false, bytes: Data? = nil,
+                            draftId: String? = nil, rememberFile: Bool = true) async throws {
     let next = Engine()
     pending = next
     defer {
@@ -4195,23 +4264,34 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     try await next.start()
     guard !closed else { return }
-    var message: [String: Any] = ["op": tour ? "tour" : "new"]
-    if let path {
+    var data = bytes
+    if data == nil, let path {
       let grant = ScopedFile(path, access: .read)
-      guard let data = try await ScopedFileRecords.shared.read(grant) else {
+      data = try await ScopedFileRecords.shared.read(grant)
+      guard data != nil else {
         throw CocoaError(.fileReadNoSuchFile)
       }
+    }
+    var message: [String: Any] = ["op": tour ? "tour" : "new", "name": name]
+    if let data {
       message = ["op": "open", "name": name, "data": data.base64EncodedString()]
+      if let draftId {
+        message["recovered"] = true
+        message["draftId"] = draftId
+      }
     }
     let snapshot: Snapshot = try await next.request(message)
     guard !closed else { return }
     park()
     let previous = filename
     filename = name
-    do { try show(snapshot, replacing: true, consumePicker: path == nil && !tour) }
+    do { try show(snapshot, replacing: true, consumePicker: path == nil && draftId == nil && !tour) }
     catch { tabs.removeValue(forKey: active); filename = previous; throw error }
-    if let path { paths[active] = path.standardizedFileURL; remember(path) }
     engine = next
+    if let path {
+      paths[active] = path.standardizedFileURL
+      if rememberFile { await remember(path) }
+    }
     if path != nil { window?.makeFirstResponder(self) }
   }
 
@@ -4340,7 +4420,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if let existing = paths.first(where: { $0.value == path }) {
           // The batch already owns the board. Showing the tab again clears Working…
           if existing.key != active { switchTab(existing.key) } else if let state { present(state) }
-          remember(path)
+          await remember(file)
         } else if path.pathExtension.lowercased() != "fig" {
           failures.append((documentErrors["unsupported"] ?? "Unsupported file. Choose a .fig document.") + " " + name)
         } else {
@@ -4440,7 +4520,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       } else {
         try show(ack)
       }
-      remember(url)
+      await remember(url)
     }
   }
   private struct AppliedSnapshot: Decodable {
