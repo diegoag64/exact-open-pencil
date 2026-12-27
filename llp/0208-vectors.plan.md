@@ -25,7 +25,9 @@
 
 8. Done: route workspace document intents for pen, pencil, Boolean operations, Flatten, endpoint caps, open path reversal and vertex radii through the vector controller. The workspace worker renders the edits and writes them back to FIG; the vector suite checks session refusals, history and journal replay.
 
-   Next: connect workspace canvas gestures and commands to the vector intents and verify the interactive workflow. Until then, `0208/vectors` stays unmeasured.
+9. Done for web: Pen and Pencil canvas gestures preview locally and submit one vector intent on commit. The web Edit menu and command palette expose the drawing tools, Boolean operations, Flatten, endpoint swapping and open-path reversal. The workspace command dispatcher also accepts setting an endpoint cap and a vertex radius; those two operations do not have inspector controls yet.
+
+   Next: expose endpoint-cap and vertex-radius editing controls, connect native canvas input, and verify the complete vector workflow across hosts. `0208/vectors` stays unmeasured.
 
 ## Proof
 
@@ -37,3 +39,4 @@
 - [Step 3 precise SVG exchange](../evidence/0208.md#step-3-precise-svg-exchange): failing-before and passing-after runs, negative controls, captures and curved-outline limit.
 - [Step 7 curved Boolean SVG exchange](../evidence/0208.md#step-7-curved-boolean-svg-exchange): per-fixture limits, isolation of conic conversion and pivot rounding, negative control and capture.
 - [Step 8 workspace vector intents](../evidence/0208.md#step-8-workspace-vector-intents): failing-before, session and worker checks, FIG pixels, negative control and capture.
+- [Step 9 web workspace vectors](../evidence/0208.md#step-9-web-workspace-vectors): browser authoring, cancellation, command dispatch, undo and preview capture.

@@ -36,6 +36,16 @@ module:
     command rectangle() once
     command polygon() once
     command star() once
+    event vectorLabels(value: string)
+    command pen() once
+    command pencil() once
+    command booleanUnion() once
+    command booleanSubtract() once
+    command booleanIntersect() once
+    command booleanExclude() once
+    command flatten() once
+    command swapStrokeEndpoints() once
+    command reverseOpenPath() once
     command undo(fromPalette: bool) once
     command redo(fromPalette: bool) once
     command saveCopy() once
