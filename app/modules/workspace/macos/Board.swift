@@ -148,6 +148,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     colorValue.alignment = alignment
     for label in boxLabels { label.alignment = alignment }
     for label in lengthLabels { label.alignment = alignment }
+    for label in vectorLabels { label.alignment = alignment }
     notice.baseWritingDirection = arabic ? .rightToLeft : .natural
     notice.alignment = alignment
     needsLayout = true
@@ -171,6 +172,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     DispatchQueue.main.async { [weak self] in
       guard let self, !closed, active.isEmpty else { return }
       focusHome?()
+      restoreDrafts()
     }
   }
 
@@ -260,7 +262,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       limitChanged?(String(recentLimit))
       publishRecents()
       if !recentStore.bool(forKey: welcomeKey) { welcome?("home") }
-      else if active.isEmpty { focusHome?() }
+      else {
+        if active.isEmpty { focusHome?() }
+        restoreDrafts()
+      }
     }
   }
 
@@ -294,25 +299,87 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  private func remember(_ url: URL) {
+  private func remember(_ url: URL, replacing previous: String? = nil, refreshBookmark: Bool = false) async {
+    let store = ScopedFileRecords.shared
     let path = url.standardizedFileURL.path
-    let token = recentFiles.first { $0.path == path }?.token ?? UUID().uuidString
-    recentFiles.removeAll { $0.path == path }
+    if refreshBookmark || previous != path {
+      do { try await store.remember(url) }
+      catch { return }
+    }
+    guard !closed else { return }
+    let token = recentFiles.first { $0.path == path || $0.path == previous }?.token ?? UUID().uuidString
+    recentFiles.removeAll { $0.path == path || $0.path == previous }
     recentFiles.insert((token, path), at: 0)
+    let evicted = recentFiles.dropFirst(recentLimit).map { $0.path }
     recentFiles = Array(recentFiles.prefix(recentLimit))
     recentStore.set(recentFiles.map { $0.path }, forKey: recentKey)
     publishRecents()
+    if let previous, previous != path { try? await store.forget(path: previous) }
+    for path in evicted { try? await store.forget(path: path) }
   }
 
   func forget(_ token: String) {
+    run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      await forgetRecent(token)
+    }
+  }
+
+  private func forgetRecent(_ token: String) async {
+    let removed = recentFiles.enumerated().filter { $0.offset >= recentLimit || $0.element.token == token }
     recentFiles = recentFiles.prefix(recentLimit).filter { $0.token != token }
     recentStore.set(recentFiles.map { $0.path }, forKey: recentKey)
     publishRecents()
+    for (_, item) in removed { try? await ScopedFileRecords.shared.forget(path: item.path) }
   }
 
   func reopen(_ token: String) {
     guard let item = recentFiles.first(where: { $0.token == token }) else { return }
-    open(URL(fileURLWithPath: item.path))
+    run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      let store = ScopedFileRecords.shared
+      let grant: ScopedFile
+      let data: Data
+      let needsBookmark: Bool
+      do {
+        let resolved = try await store.reopen(path: item.path)
+        needsBookmark = resolved == nil
+        grant = resolved ?? ScopedFile(URL(fileURLWithPath: item.path), access: .read)
+        guard let bytes = try await store.read(grant) else {
+          throw CocoaError(.fileReadNoSuchFile)
+        }
+        data = bytes
+      } catch {
+        guard !closed else { return }
+        await forgetRecent(token)
+        throw Failure((documentErrors["open"] ?? "Could not open FIG.") + " " + error.localizedDescription)
+      }
+      guard !closed else { return }
+      let url = grant.url
+      let path = url.standardizedFileURL
+      if let existing = paths.first(where: { $0.value == path }) {
+        switchTab(existing.key)
+      } else {
+        try await loadDocument(url, name: url.lastPathComponent, bytes: data, rememberFile: false)
+      }
+      await remember(url, replacing: item.path, refreshBookmark: needsBookmark)
+    }
+  }
+
+  private func restoreDrafts() {
+    run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      var failures: [String] = []
+      for draft in try await ScopedFileRecords.shared.drafts() {
+        guard !closed else { return }
+        do { try await loadDocument(nil, name: draft.name, bytes: draft.bytes, draftId: draft.id) }
+        catch { failures.append(error.localizedDescription) }
+      }
+      if !failures.isEmpty { throw Failure(failures.joined(separator: "\n")) }
+    }
+  }
+
+  private func clearStorageNotice() {
+    guard operationKey == "working" else { return }
+    if let state { showRevision(state) }
+    else { showNotice("") }
   }
 
   func tour() {
@@ -348,17 +415,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   var selected: ((String, Bool) -> Void)?
   var unsaved: ((String) -> Void)?
   private var pendingClose: (id: String, revision: Int, owner: String)?
+  var onAutomationConsent: ((String) -> Void)?
+  private var pendingAutomationConsent: (tabId: String, reply: ([String: Any]) -> Void)?
+  private var automationCalls = Set<String>()
+  private var automationRefreshes = Set<String>()
   var removed: ((String) -> Void)?
   var canSplit: ((Bool) -> Void)?
   var historyState: ((String) -> Void)?
   private struct Document {
     let engine: Engine
     let filename: String
-    let state: Snapshot
+    var state: Snapshot
     let anchors: [Int: PanelAnchor]
     let ratios: [String: CGFloat]
-    let pictures: [String: (NSImage, CGPoint)]
-    let checks: [String: Checklist]
+    var pictures: [String: (NSImage, CGPoint)]
+    var checks: [String: Checklist]
   }
   private var tabs = [String: Document]()
   private var order = [String]()
@@ -491,6 +562,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private enum InspectorEdit {
+    case vectorRadius(index: Int, radius: Double)
     case position(CGPoint)
     case link(String)
     case typography(String, TypographyValue)
@@ -583,13 +655,38 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     didSet { if oldValue?.axis != guideDrag?.axis { window?.invalidateCursorRects(for: self) } }
   }
   private var marquee: Marquee?
+  enum VectorTool: String {
+    case pen = "PEN", pencil = "PENCIL"
+  }
   private enum DrawShape: String {
-    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME", section = "SECTION", polygon = "POLYGON"
-    case star = "STAR"
+    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME", section = "SECTION", polygon = "POLYGON", star = "STAR", pen = "PEN", pencil = "PENCIL"
 
     var name: String { rawValue.capitalized }
   }
   private var drawTool: DrawShape?
+  private struct VectorPoint {
+    var x: CGFloat
+    var y: CGFloat
+    var tangent: CGVector?
+
+    var payload: [String: Any] {
+      var point: [String: Any] = ["x": x, "y": y]
+      if let tangent { point["tangent"] = ["dx": tangent.dx, "dy": tangent.dy] }
+      return point
+    }
+  }
+  private struct VectorDraft {
+    let tool: VectorTool
+    let tab, page: String
+    let index, visit, revision: Int
+    let pane: Pane
+    var points = [VectorPoint]()
+    var cursor: CGPoint?
+    var straight = false
+  }
+  private var penDraft: VectorDraft?
+  private var penAnchor = false
+  private var pencilDraft: VectorDraft?
   private struct ShapeGeometry {
     let box: CGRect
     var rotation: CGFloat? = nil
@@ -766,6 +863,120 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private let boxLabels = ["Direction", "Vertical trim"].map { NSTextField(labelWithString: $0) }
   private let boxMenus = (0..<2).map { _ in InspectorOptionMenu(frame: .zero, pullsDown: false) }
+  private let vectorLabels = (0..<5).map { _ in NSTextField(labelWithString: "") }
+  private let vectorMenus = (0..<4).map { _ in InspectorOptionMenu(frame: .zero, pullsDown: false) }
+  private let vectorSwap = NSButton()
+  private let vectorRadius = InspectorField()
+  private let vectorCaps = ["MIXED", "NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
+                            "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]
+  private var vectorCapTitles = ["Mixed", "None", "Round", "Square", "Open arrow", "Equilateral arrow",
+                                 "Filled triangle", "Filled circle", "Filled diamond"]
+  private var vectorLocale = Locale(identifier: "en")
+  private var vectorVertexTarget: (tab: String, layer: String)?
+  private var vertexIndex = 0
+  private struct VectorRadiusContext: Equatable {
+    let tab, page, layer: String
+    let revision, visit, pane, index: Int
+  }
+  private var vectorRadiusDraft: VectorRadiusContext?
+
+  func configureVectorInspector(_ labels: [String], swap: String, locale: String) {
+    guard labels.count == vectorLabels.count + vectorCaps.count else { return }
+    for (label, text) in zip(vectorLabels, labels) {
+      label.stringValue = text
+      label.toolTip = text
+    }
+    for (menu, text) in zip(vectorMenus, labels) { menu.setAccessibilityLabel(text) }
+    vectorRadius.setAccessibilityLabel(labels[4])
+    vectorSwap.title = swap
+    vectorSwap.toolTip = swap
+    vectorCapTitles = Array(labels.dropFirst(vectorLabels.count))
+    vectorLocale = Locale(identifier: locale)
+    for menu in vectorMenus { menu.removeAllItems() }
+    inspectVector()
+    needsLayout = true
+  }
+
+  private func inspectVector() {
+    let endpoints = state?.tour == false ? state?.vectorEndpoints : nil
+    for (index, value) in [endpoints?.start, endpoints?.end, endpoints?.cap].enumerated() {
+      let menu = vectorMenus[index]
+      vectorLabels[index].isHidden = value == nil
+      menu.isHidden = value == nil
+      menu.isEnabled = value != nil && !busy
+      guard let value else { continue }
+      let first = value == "MIXED" ? 0 : 1
+      if menu.numberOfItems != vectorCaps.count - first {
+        menu.removeAllItems()
+        for i in first..<vectorCaps.count {
+          let item = NSMenuItem(title: vectorCapTitles[i], action: nil, keyEquivalent: "")
+          item.representedObject = vectorCaps[i]
+          item.isEnabled = i != 0
+          menu.menu?.addItem(item)
+        }
+      }
+      menu.selectItem(at: (vectorCaps.firstIndex(of: value) ?? first) - first)
+    }
+    vectorSwap.isHidden = endpoints?.kind != "pair"
+    vectorSwap.isEnabled = !busy && endpoints?.canSwap == true
+    let vertices = state?.tour == false ? state?.vectorVertices ?? [] : []
+    let layer = vertices.isEmpty ? nil : state?.selection.first
+    if vectorVertexTarget?.tab != active || vectorVertexTarget?.layer != layer {
+      vectorVertexTarget = layer.map { (active, $0) }
+      vertexIndex = 0
+    }
+    let vertex = vertices.first { $0.index == vertexIndex } ?? vertices.first
+    vertexIndex = vertex?.index ?? 0
+    let menu = vectorMenus[3]
+    if menu.numberOfItems != vertices.count {
+      menu.removeAllItems()
+      let style = IntegerFormatStyle<Int>(locale: vectorLocale)
+      for vertex in vertices {
+        menu.addItem(withTitle: (vertex.index + 1).formatted(style))
+        menu.lastItem?.tag = vertex.index
+      }
+    }
+    menu.selectItem(withTag: vertexIndex)
+    vectorLabels[3].isHidden = vertex == nil
+    vectorLabels[4].isHidden = vertex == nil
+    menu.isHidden = vertex == nil
+    vectorRadius.isHidden = vertex == nil
+    menu.isEnabled = vertex != nil && !busy
+    vectorRadius.isEnabled = vertex != nil && !busy
+    if vectorRadius.currentEditor() == nil {
+      vectorRadius.stringValue = vertex.map { String($0.cornerRadius) } ?? ""
+    }
+  }
+
+  @objc private func changeVectorOption(_ sender: NSPopUpButton) {
+    guard !closed, !busy, start == nil, sender.isEnabled, !sender.isHidden, let state,
+          let index = vectorMenus.firstIndex(where: { $0 === sender }) else { return }
+    if index == 3 {
+      vertexIndex = sender.selectedTag()
+      inspectVector()
+    } else if let cap = sender.selectedItem?.representedObject as? String, cap != "MIXED" {
+      apply(["kind": "vector", "op": "setStrokeEndpoint", "ids": state.selection,
+             "end": ["start", "end", "all"][index], "cap": cap])
+    }
+  }
+
+  @objc private func swapVectorCaps(_ sender: NSButton) {
+    guard sender.isEnabled, !sender.isHidden, state?.vectorEndpoints?.canSwap == true else { return }
+    vectorCommand("swapStrokeEndpoints")
+  }
+
+  private func vectorRadiusContext() -> VectorRadiusContext? {
+    guard let state, state.vectorVertices?.contains(where: { $0.index == vertexIndex }) == true,
+          let layer = state.selection.first else { return nil }
+    return VectorRadiusContext(tab: active, page: state.page, layer: layer, revision: state.revision,
+                               visit: state.visit, pane: state.activePane ?? 0, index: vertexIndex)
+  }
+
+  func controlTextDidBeginEditing(_ notification: Notification) {
+    if notification.object as? NSTextField === vectorRadius {
+      vectorRadiusDraft = vectorRadiusContext()
+    }
+  }
   private let boxKeys = ["textDirection", "leadingTrim"]
   private let boxChoices = [["AUTO", "LTR", "RTL"], ["NONE", "CAP_HEIGHT"]]
   func configureTextBox(_ labels: [String]) {
@@ -1737,6 +1948,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     needsDisplay = true
   }
   func controlTextDidEndEditing(_ notification: Notification) {
+    if notification.object as? NSTextField === vectorRadius {
+      let edit = vectorRadiusDraft
+      vectorRadiusDraft = nil
+      defer {
+        Task { @MainActor [weak self] in self?.inspectVector() }
+      }
+      guard !closed, !busy, start == nil, let edit, edit == vectorRadiusContext(),
+            let radius = Double(vectorRadius.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
+            radius.isFinite, radius >= 0,
+            let vertex = state?.vectorVertices?.first(where: { $0.index == edit.index }),
+            radius != vertex.cornerRadius else { return }
+      queueInspector(.vectorRadius(index: edit.index, radius: radius), id: edit.layer)
+      return
+    }
     if let field = notification.object as? StyleField, field === colorHex || channels.contains(field) {
       return finishPaint(field, field.stringValue, resume: false)
     }
@@ -2052,7 +2277,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var validLink: ((String) -> Bool)?
   private var inspectorFocused: Bool {
     xField.currentEditor() != nil || yField.currentEditor() != nil || linkField.currentEditor() != nil ||
-      colorHex.currentEditor() != nil || (channels + lengthFields).contains { $0.currentEditor() != nil }
+      colorHex.currentEditor() != nil || vectorRadius.currentEditor() != nil ||
+      (channels + lengthFields).contains { $0.currentEditor() != nil }
   }
   func configureLinks(_ labels: [String], validate: @escaping (String) -> Bool) {
     validLink = validate
@@ -2459,6 +2685,27 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       menu.action = #selector(changeBoxOption(_:))
       inspectorContent.addSubview(menu)
     }
+    for (index, menu) in vectorMenus.enumerated() {
+      menu.setAccessibilityIdentifier(["vector-cap-start", "vector-cap-end", "vector-cap-all", "vector-vertex"][index])
+      menu.target = self
+      menu.action = #selector(changeVectorOption(_:))
+      menu.menu?.autoenablesItems = false
+      inspectorContent.addSubview(menu)
+    }
+    for label in vectorLabels { inspectorContent.addSubview(label) }
+    vectorSwap.setAccessibilityIdentifier("vector-swap")
+    vectorSwap.bezelStyle = .regularSquare
+    vectorSwap.cell?.wraps = true
+    vectorSwap.target = self
+    vectorSwap.action = #selector(swapVectorCaps(_:))
+    inspectorContent.addSubview(vectorSwap)
+    vectorRadius.setAccessibilityIdentifier("vector-radius")
+    vectorRadius.isEditable = true
+    vectorRadius.isBezeled = true
+    vectorRadius.drawsBackground = true
+    vectorRadius.delegate = self
+    vectorRadius.baseWritingDirection = .leftToRight
+    inspectorContent.addSubview(vectorRadius)
     let symbols = ["text.alignleft", "text.aligncenter", "text.alignright", "text.justify",
                    "arrow.up.to.line", "arrow.up.and.down", "arrow.down.to.line"]
     for (i, button) in alignButtons.enumerated() {
@@ -2655,6 +2902,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     caseMenu.action = #selector(changeCase(_:))
     for view in [linkLabel, linkField, unlink, caseLabel, caseMenu] as [NSView] { inspectorContent.addSubview(view) }
     title.lineBreakMode = .byTruncatingTail
+    notice.isSelectable = false
     for view in [title, xLabel, xField, yLabel, yField, notice] { addSubview(view) }
     for button in headers + closes {
       button.target = self
@@ -2698,7 +2946,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     restorePanels.isHidden = true
     addSubview(restorePanels)
     xField.nextKeyView = yField
-    yField.nextKeyView = fontFamilyMenu
+    yField.nextKeyView = vectorMenus[0]
+    vectorMenus[0].nextKeyView = vectorMenus[1]
+    vectorMenus[1].nextKeyView = vectorMenus[2]
+    vectorMenus[2].nextKeyView = vectorSwap
+    vectorSwap.nextKeyView = vectorMenus[3]
+    vectorMenus[3].nextKeyView = vectorRadius
+    vectorRadius.nextKeyView = fontFamilyMenu
     fontFamilyMenu.nextKeyView = fontFaceMenu
     fontFaceMenu.nextKeyView = lengthFields[sizeField]
     lengthFields[sizeField].nextKeyView = linkField
@@ -2945,10 +3199,24 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     needsDisplay = true
   }
 
-  override func mouseExited(with event: NSEvent) { clearLoupe(); clearHover() }
+  override func mouseExited(with event: NSEvent) {
+    clearLoupe()
+    clearHover()
+    if start == nil && penDraft?.cursor != nil {
+      penDraft?.cursor = nil
+      needsDisplay = true
+    }
+  }
 
   override func mouseMoved(with event: NSEvent) {
     if sampleToken != nil { moveLoupe(to: convert(event.locationInWindow, from: nil)); return }
+    if start == nil, var draft = penDraft {
+      guard vectorCurrent(draft) else { cancelOperation(nil); return }
+      draft.cursor = vectorPoint(convert(event.locationInWindow, from: nil), in: draft)
+      penDraft = draft
+      needsDisplay = true
+      return
+    }
     updateHover(at: event.locationInWindow, command: event.modifierFlags.contains(.command))
   }
 
@@ -3236,8 +3504,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         channelLabels[i].frame = CGRect(x: x, y: colorTop + shift + 74, width: 40, height: 16)
         channels[i].frame = CGRect(x: x, y: colorTop + shift + 91, width: 40, height: 22)
       }
+      var vectorBottom: CGFloat = 4
+      for (index, menu) in vectorMenus.prefix(3).enumerated() where !menu.isHidden {
+        vectorBottom = layoutInspectorOption(vectorLabels[index], menu, x: left, y: vectorBottom)
+      }
+      if !vectorSwap.isHidden {
+        vectorSwap.frame = CGRect(x: left, y: vectorBottom, width: 172, height: 40)
+        vectorBottom = vectorSwap.frame.maxY + 4
+      }
+      if !vectorRadius.isHidden {
+        vectorBottom = layoutInspectorOption(vectorLabels[3], vectorMenus[3], x: left, y: vectorBottom)
+        vectorLabels[4].frame = CGRect(x: left, y: vectorBottom, width: 172, height: 18)
+        vectorRadius.frame = CGRect(x: left, y: vectorBottom + 20, width: 172, height: 24)
+        vectorBottom = vectorRadius.frame.maxY + 4
+      }
       let noticeTop: CGFloat = showColor ? colorTop + (channelTarget == nil ? 50 : 118) : (showCase ? 268 : (showLink ? 156 : 98))
-      notice.frame = CGRect(x: left, y: noticeTop + shift, width: 172, height: 160)
+      notice.frame = CGRect(x: left, y: max(noticeTop + shift, vectorBottom), width: 172, height: 160)
       let bottom = notice.stringValue.isEmpty ? notice.frame.minY : notice.frame.maxY
       inspectorContent.setFrameSize(NSSize(width: 180, height: max(bottom, inspectorScroll.contentSize.height)))
       let clip = inspectorScroll.contentView
@@ -3723,6 +4005,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         }
       }
       let zoomRect = toolZoom?.index == index ? toolZoom?.box : nil
+      if let vector = (penDraft ?? pencilDraft), vector.index == index, !vector.points.isEmpty {
+        drawVectorDraft(vector)
+      }
       let draft = shapeDraft.flatMap { $0.index == index ? $0 : nil }
       if let draft, let rotation = draft.geometry.rotation, draft.box.width > 0 {
         let angle = rotation * .pi / 180
@@ -3841,6 +4126,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       title.stringValue = row?.name ?? state?.pageName ?? "Open a FIG to start"
     }
     inspectTypography()
+    inspectVector()
     linkField.isEnabled = rangeLink != nil || (!busy && state?.textTarget != nil && inspectedLink?.type != "NODE")
     unlink.isEnabled = !busy && inspectedLink != nil
     if linkField.currentEditor() == nil {
@@ -3859,15 +4145,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                     keepingPaintSample: Bool = false) throws {
     var cache = replacing ? [:] : pictures
     var markers = replacing ? [:] : checks
-    for id in next.clearedImages {
-      cache.removeValue(forKey: id)
-      markers.removeValue(forKey: id)
-    }
-    for raster in next.images {
-      guard let image = NSImage(data: raster.data) else { throw Failure("Invalid raster") }
-      markers[raster.id] = raster.checks
-      cache[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))
-    }
+    try cacheRasters(next, pictures: &cache, checks: &markers)
     if replacing {
       anchors.removeAll()
       if !consumePicker || pickers.remove(active) == nil {
@@ -3894,16 +4172,31 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
        state?.activePane != next.activePane || state?.selection != next.selection {
       selectedGuide = nil
     }
-    if drawTool != nil && (replacing || state?.page != next.page || state?.visit != next.visit ||
-                          state?.activePane != next.activePane) { cancelOperation(nil) }
+    if (drawTool != nil && (replacing || state?.page != next.page || state?.visit != next.visit ||
+                            state?.activePane != next.activePane)) ||
+       ((penDraft != nil || pencilDraft != nil) && state?.revision != next.revision) { cancelOperation(nil) }
     preservingPaintSample = keepingPaintSample
     state = next
     preservingPaintSample = false
     present(next)
   }
 
+  private func cacheRasters(_ next: Snapshot, pictures: inout [String: (NSImage, CGPoint)],
+                            checks: inout [String: Checklist]) throws {
+    for id in next.clearedImages {
+      pictures.removeValue(forKey: id)
+      checks.removeValue(forKey: id)
+    }
+    for raster in next.images {
+      guard let image = NSImage(data: raster.data) else { throw Failure("Invalid raster") }
+      checks[raster.id] = raster.checks
+      pictures[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))
+    }
+  }
+
   func controlTextDidChange(_ notification: Notification) {
     guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
+    if field === vectorRadius { return }
     if let paint = field as? StyleField, paint === colorHex || channels.contains(paint) {
       changedColor = paint
       guard let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText() else { return }
@@ -4035,6 +4328,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       editingInspector = false
       applyingHistory = false
       afterEdit = nil
+      let finishTransfer = afterTransfer
+      afterTransfer = nil
       if !closed {
         if let state { publishHistory(state) }
         inspect()
@@ -4047,6 +4342,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         drawDecorationPreview()
         if flushCommittedWheel { flushWheel(then: followUp) }
         else { followUp?() }
+        finishTransfer?()
         openDrops(after: failure)
       }
     }
@@ -4110,7 +4406,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   func closeTab(prompt: ((String) -> Void)? = nil) {
-    guard !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
+    if let transfer = canvasTransfer, !closed, let engine {
+      engine.cancelTransfer(transfer)
+      afterTransfer = { [weak self] in self?.closeTab(prompt: prompt) }
+      return
+    }
+    guard !busy, !closed, start == nil, !awaitingAutomation(active),
+          let index = order.firstIndex(of: active) else { return }
     if let state, state.dirty {
       pendingClose = (active, state.revision, active)
       (prompt ?? unsaved)?(filename)
@@ -4126,7 +4428,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           let index = order.firstIndex(of: pending.id) else { return }
     let target = pending.id == active ? state : tabs[pending.id]?.state
     guard target?.revision == pending.revision, target?.dirty == true else { return }
-    if choice == "discard" { removeTab(at: index) }
+    if choice == "discard", let engine = pending.id == active ? engine : tabs[pending.id]?.engine {
+      run(onSuccess: { [weak self] in self?.removeTab(at: index) }) {
+        let _: Bool = try await engine.request(["op": "scopedDiscard"])
+      }
+    }
     if choice == "save" { saveCopy(closeAfter: true, target: pending.id) }
   }
 
@@ -4154,6 +4460,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   func closeInactive(_ id: String) {
     guard !busy, !closed, start == nil, resizing == nil, id != active,
+          !awaitingAutomation(id),
           pickers.contains(id) || tabs[id] != nil,
           let index = order.firstIndex(of: id) else { return }
     if let tab = tabs[id], tab.state.dirty {
@@ -4166,6 +4473,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func removeTab(at index: Int) {
     let id = order.remove(at: index)
+    dismissAutomationConsent(for: id)
     hiddenGuides.remove(id)
     hiddenRulers.remove(id)
     hiddenGrids.remove(id)
@@ -4190,16 +4498,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func open(_ url: URL) {
     let path = url.standardizedFileURL
     if let existing = paths.first(where: { $0.value == path }) {
-      activate(existing.key)
-      remember(path)
+      run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+        switchTab(existing.key)
+        await remember(url)
+      }
       return
     }
-    load(path, name: url.lastPathComponent)
+    load(url, name: url.lastPathComponent)
   }
   private func load(_ path: URL?, name: String, tour: Bool = false) {
     run { [self] in try await loadDocument(path, name: name, tour: tour) }
   }
-  private func loadDocument(_ path: URL?, name: String, tour: Bool = false) async throws {
+  private func loadDocument(_ path: URL?, name: String, tour: Bool = false, bytes: Data? = nil,
+                            draftId: String? = nil, rememberFile: Bool = true) async throws {
     let next = Engine()
     pending = next
     defer {
@@ -4211,39 +4522,243 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     try await next.start()
     guard !closed else { return }
-    var message: [String: Any] = ["op": tour ? "tour" : "new"]
-    if let path {
-      message = ["op": "open", "name": name, "data": try Data(contentsOf: path).base64EncodedString()]
+    var data = bytes
+    if data == nil, let path {
+      let grant = ScopedFile(path, access: .read)
+      data = try await ScopedFileRecords.shared.read(grant)
+      guard data != nil else {
+        throw CocoaError(.fileReadNoSuchFile)
+      }
+    }
+    var message: [String: Any] = ["op": tour ? "tour" : "new", "name": name]
+    if let data {
+      message = ["op": "open", "name": name, "data": data.base64EncodedString()]
+      if let draftId {
+        message["recovered"] = true
+        message["draftId"] = draftId
+      }
     }
     let snapshot: Snapshot = try await next.request(message)
     guard !closed else { return }
     park()
     let previous = filename
     filename = name
-    do { try show(snapshot, replacing: true, consumePicker: path == nil && !tour) }
+    do { try show(snapshot, replacing: true, consumePicker: path == nil && draftId == nil && !tour) }
     catch { tabs.removeValue(forKey: active); filename = previous; throw error }
-    if let path { paths[active] = path; remember(path) }
     engine = next
+    bindAutomation(next, tabId: active)
+    if let path {
+      paths[active] = path.standardizedFileURL
+      if rememberFile { await remember(path) }
+    }
     if path != nil { window?.makeFirstResponder(self) }
+  }
+
+  func automationRequest(_ message: [String: Any], in tabId: String) async throws -> [String: Any] {
+    guard !closed, order.contains(tabId), let target = tabId == active ? engine : tabs[tabId]?.engine else {
+      return ["ok": false, "error": ["code": "transport_error"]]
+    }
+    guard message["tabId"] as? String == tabId else {
+      return ["ok": false, "error": ["code": "wrong_session"]]
+    }
+    guard message["op"] as? String == "automationCall" else {
+      return try await target.automationRequest(message)
+    }
+    guard pendingClose?.id != tabId, automationCalls.insert(tabId).inserted else {
+      return ["ok": false, "error": ["code": "busy"]]
+    }
+    defer { automationCalls.remove(tabId) }
+    let reply = try await target.automationRequest(message)
+    let displayed = active == tabId ? state : tabs[tabId]?.state
+    if let result = reply["result"] as? [String: Any], let revision = result["revision"] as? Int,
+       let displayed, revision > displayed.revision {
+      refreshAutomation(tabId, target: target)
+    }
+    return reply
+  }
+
+  private func awaitingAutomation(_ id: String) -> Bool {
+    automationCalls.contains(id) || automationRefreshes.contains(id)
+  }
+
+  private func bindAutomation(_ target: Engine, tabId: String) {
+    target.onAutomationConsent = { [weak self, weak target] prompt, reply in
+      guard let self, let target, !closed, order.contains(tabId), pendingAutomationConsent == nil,
+            pendingClose == nil, window?.attachedSheet == nil, let onAutomationConsent,
+            let snapshot = active == tabId ? state : tabs[tabId]?.state,
+            target === (active == tabId ? engine : tabs[tabId]?.engine),
+            prompt["tabId"] as? String == tabId, prompt["docId"] as? String == snapshot.doc,
+            prompt["incarnation"] as? String == snapshot.incarnation,
+            let client = prompt["clientName"] as? String, let origin = prompt["origin"] as? String,
+            let access = prompt["access"] as? String else {
+        reply(["approved": false])
+        return
+      }
+      func label(_ value: String) -> String {
+        let clean = value.unicodeScalars.compactMap { scalar -> Unicode.Scalar? in
+          switch scalar.value {
+          case 0x0A, 0x0D, 0x85, 0x2028, 0x2029: return " "
+          case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: return nil
+          default: return scalar
+          }
+        }
+        return "\u{2068}" + String(String.UnicodeScalarView(clean)) + "\u{2069}"
+      }
+      let name = active == tabId ? filename : tabs[tabId]?.filename ?? ""
+      pendingAutomationConsent = (tabId, reply)
+      onAutomationConsent([
+        "Client: " + label(client), "Origin: " + label(origin),
+        "Tab: " + label(name) + " · " + label(tabId),
+        "Document: " + label(snapshot.doc), "Requested access: " + label(access)
+      ].joined(separator: "\n"))
+    }
+    target.onAutomationChanged = { [weak self, weak target] in
+      if let target { self?.refreshAutomation(tabId, target: target) }
+    }
+  }
+
+  func resolveAutomationConsent(_ choice: String) {
+    let pending = pendingAutomationConsent
+    pendingAutomationConsent = nil
+    pending?.reply(choice == "read" ? ["approved": true, "access": "read"] : ["approved": choice == "edit"])
+  }
+
+  private func dismissAutomationConsent(for id: String) {
+    guard pendingAutomationConsent?.tabId == id else { return }
+    resolveAutomationConsent("deny")
+    onAutomationConsent?("")
+  }
+
+  private func refreshAutomation(_ id: String, target: Engine) {
+    guard automationRefreshes.insert(id).inserted else { return }
+    Task { @MainActor [weak self, weak target] in
+      guard let self else { return }
+      while !closed, order.contains(id),
+            busy || start != nil || resizing != nil || hasMarkedText() || styleRange != nil || rangeLink != nil {
+        try? await Task.sleep(for: .milliseconds(50))
+      }
+      automationRefreshes.remove(id)
+      guard let target, !closed, order.contains(id) else { return }
+      run(keepingLabel: true) { [self] in
+        let next: Snapshot = try await target.request(["op": "automationSnapshot"])
+        guard !closed else { return }
+        if active == id, engine === target {
+          try show(next)
+        } else if var tab = tabs[id], tab.engine === target {
+          try cacheRasters(next, pictures: &tab.pictures, checks: &tab.checks)
+          tab.state = next
+          tabs[id] = tab
+        }
+      }
+    }
   }
 
   // Exact's own drop host takes only text fields, so files land on the canvas.
   var documentErrors: [String: String] = [:]
   private var drops: [URL] = []
+  private var canvasTransfer: String?
+  private var afterTransfer: (() -> Void)?
+  private var canTransferCanvas: Bool {
+    !closed && !busy && start == nil && !hasMarkedText() && window?.attachedSheet == nil &&
+      state?.tour == false && engine != nil
+  }
+
+  private func transferCanvas(_ action: String, board: NSPasteboard? = nil, files: [URL] = [],
+                              drop: (pane: Int, page: String, point: CGPoint)? = nil,
+                              opening: [URL] = []) {
+    guard canTransferCanvas, let state, let engine else { return }
+    let id = UUID().uuidString
+    let owner = active
+    let pasteboardVersion = action == "paste" ? board?.changeCount : nil
+    run { [self] in
+      defer {
+        canvasTransfer = nil
+        if !closed, afterTransfer == nil, active == owner, self.engine === engine {
+          drops += opening
+        }
+      }
+      guard !closed, afterTransfer == nil else { return }
+      var message: [String: Any] = ["op": "transfer", "action": action, "transferId": id,
+        "revision": state.revision, "visit": state.visit, "pane": state.activePane ?? 0]
+      if let drop {
+        message["dropPane"] = drop.pane
+        message["dropPage"] = drop.page
+        message["point"] = ["x": drop.point.x, "y": drop.point.y]
+      }
+      var urls = files
+      if action == "paste", let board {
+        guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
+        let entries = try CanvasPasteboard.entries(on: board)
+        message["entries"] = entries
+        if entries.keys.allSatisfy({ $0 == NSPasteboard.PasteboardType.string.rawValue }) {
+          urls = CanvasPasteboard.files(on: board)
+        }
+        guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
+      }
+      if !urls.isEmpty {
+        let reading = Task.detached { [urls] in try CanvasPasteboard.read(urls, deferringDesign: action == "drop") }
+        let input = try await reading.value
+        guard !closed, afterTransfer == nil else { return }
+        message["files"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
+      }
+      let reply: CanvasTransferReply
+      do {
+        reply = try await engine.transfer(message, id: id, writingTo: action == "paste" ? nil : board)
+      } catch where afterTransfer != nil || closed {
+        return
+      }
+      guard !closed, active == owner, self.engine === engine else { return }
+      if let next = reply.state { try show(next) }
+      else { showRevision(state) }
+      if afterTransfer == nil {
+        for file in reply.deferredDocuments ?? [] where urls.indices.contains(file.index) {
+          drops.append(urls[file.index])
+        }
+      }
+    }
+    // Mark the operation before the task starts so Close can cancel it immediately.
+    if busy { canvasTransfer = id }
+  }
+
   private func droppedFiles(_ sender: NSDraggingInfo) -> [URL] {
     guard !closed, window?.attachedSheet == nil, sender.draggingSourceOperationMask.contains(.copy) else { return [] }
-    return sender.draggingPasteboard.readObjects(
-      forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    return CanvasPasteboard.files(on: sender.draggingPasteboard)
   }
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    droppedFiles(sender).isEmpty ? [] : .copy
+    acceptsDrop(droppedFiles(sender), at: sender.draggingLocation) ? .copy : []
+  }
+  private func acceptsDrop(_ files: [URL], at location: CGPoint) -> Bool {
+    !files.isEmpty && (!files.contains(where: CanvasPasteboard.isMedia) || mediaDropTarget(at: location) != nil)
+  }
+  private func mediaDropTarget(at location: CGPoint) -> (pane: Int, page: String, point: CGPoint)? {
+    guard canDropMedia, let state else { return nil }
+    layoutSubtreeIfNeeded()
+    let p = convert(location, from: nil)
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return nil }
+    let pane = surfaces[index], delta = displayedPan(in: index)
+    let point = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
+                        y: (p.y - pane.origin.y - delta.y) / pane.scale)
+    return (index, state.panePages?[index].page ?? state.page, point)
+  }
+  private var canDropMedia: Bool {
+    canTransferCanvas && !inspectorFocused && !canReplaceText
   }
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     let files = droppedFiles(sender)
-    drops += files
-    openDrops()
-    return !files.isEmpty
+    guard !files.isEmpty else { return false }
+    let media = files.filter(CanvasPasteboard.isMedia)
+    if !media.isEmpty {
+      guard let target = mediaDropTarget(at: sender.draggingLocation) else { return false }
+      transferCanvas("drop", files: media, drop: target, opening: files.filter { !CanvasPasteboard.isMedia($0) })
+    } else if canDropMedia, files.allSatisfy(CanvasPasteboard.isDesign) {
+      transferCanvas("drop", files: files)
+    } else {
+      drops += files
+      openDrops()
+    }
+    return true
   }
   // Open dropped files in order, each in a new tab, once other work is done.
   // Opening them must not hide why that work failed.
@@ -4263,11 +4778,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if let existing = paths.first(where: { $0.value == path }) {
           // The batch already owns the board. Showing the tab again clears Working…
           if existing.key != active { switchTab(existing.key) } else if let state { present(state) }
-          remember(path)
+          await remember(file)
         } else if path.pathExtension.lowercased() != "fig" {
           failures.append((documentErrors["unsupported"] ?? "Unsupported file. Choose a .fig document.") + " " + name)
         } else {
-          do { try await loadDocument(path, name: path.lastPathComponent) }
+          do { try await loadDocument(file, name: path.lastPathComponent) }
           catch {
             let detail = error is UnsupportedPage ? operationLabels["page"] ?? "This page has unsupported layers." : error.localizedDescription
             failures.append((documentErrors["open"] ?? "Could not open FIG.") + " " + name + ": " + detail)
@@ -4279,14 +4794,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   // A toolbar press can end field editing before its command reaches the module.
-  func afterInspector(_ command: @escaping () -> Void) {
+  func afterInspector(interruptingTransfer: Bool = false, _ command: @escaping () -> Void) {
     finishMarkedInput()
     if inspectorFocused {
       window?.makeFirstResponder(self)
     }
     if editingInspector || sendingWheel || measuringLabel {
       if afterEdit == nil { afterEdit = command }
-    } else if !busy && !closed {
+    } else if !closed && (!busy || (interruptingTransfer && canvasTransfer != nil)) {
       command()
     }
   }
@@ -4349,24 +4864,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         self.closeTab()
       }
     }) { [self] in
-      let copy: Copy = try await engine.request(["op": "save", "revision": state.revision, "visit": state.visit])
-      guard !closed else { return }
-      var failure: Error?
-      do { try copy.data.write(to: url, options: .withoutOverwriting) }
-      catch { failure = error }
-      let ack: Snapshot = try await engine.request(["op": "ack", "revision": copy.revision,
-                                                    "written": failure == nil])
+      let grant = ScopedFile(url, access: .create)
+      engine.scopedFiles.grant(grant)
+      defer { engine.scopedFiles.revoke(grant.id) }
+      let ack: Snapshot = try await engine.request(["op": "scopedSave", "id": grant.id,
+                                                    "revision": state.revision, "visit": state.visit])
       guard !closed else { return }
       if background {
-        guard failure == nil, ack.revision == state.revision, !ack.dirty else {
-          throw failure ?? Failure("Copy not acknowledged")
+        guard ack.revision == state.revision, !ack.dirty else {
+          throw Failure("Copy not acknowledged")
         }
         if let index = order.firstIndex(of: id) { removeTab(at: index) }
       } else {
         try show(ack)
       }
-      if let failure { throw failure }
-      remember(url)
+      await remember(url)
     }
   }
   private struct AppliedSnapshot: Decodable {
@@ -4426,8 +4938,112 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func armPolygonalShape(_ shape: DrawShape) {
     guard state?.tour == false, !busy, start == nil, !hand, zoomKey == nil, resizing == nil, !canReplaceText,
           window?.makeFirstResponder(self) == true, !busy else { return }
-    clearHover()
+    if penDraft != nil { cancelOperation(nil) }
+    else { clearHover() }
     drawTool = shape
+  }
+  func armVector(_ tool: VectorTool) {
+    guard !closed, let state, !state.tour, !busy, start == nil, !hand, zoomKey == nil, resizing == nil,
+          !canReplaceText, !state.page.isEmpty, window?.makeFirstResponder(self) == true, !busy else { return }
+    if penDraft != nil { cancelOperation(nil) }
+    else { clearHover() }
+    drawTool = tool == .pen ? .pen : .pencil
+  }
+  func vectorBoolean(_ operation: String) {
+    guard !closed, let state, !state.tour, !busy, start == nil, resizing == nil,
+          !state.page.isEmpty, state.selection.count >= 2 else { return }
+    apply(["kind": "vector", "op": "boolean", "operation": operation, "ids": state.selection])
+  }
+  func vectorCommand(_ op: String) {
+    guard !closed, let state, !state.tour, !busy, start == nil, resizing == nil,
+          !state.page.isEmpty, !state.selection.isEmpty else { return }
+    if op == "reverseOpenPath" {
+      guard state.selection.count == 1, let id = state.selection.first else { return }
+      apply(["kind": "vector", "op": op, "id": id])
+      return
+    }
+    apply(["kind": "vector", "op": op, "ids": state.selection])
+  }
+  private func vectorCurrent(_ draft: VectorDraft) -> Bool {
+    guard !closed, let state, active == draft.tab, state.page == draft.page,
+          state.visit == draft.visit, state.revision == draft.revision,
+          (state.activePane ?? 0) == draft.index else { return false }
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    return surfaces.indices.contains(draft.index) && surfaces[draft.index] == draft.pane
+  }
+  private func vectorPoint(_ point: CGPoint, in draft: VectorDraft) -> CGPoint {
+    CGPoint(x: (point.x - draft.pane.origin.x) / draft.pane.scale,
+            y: (point.y - draft.pane.origin.y) / draft.pane.scale)
+  }
+  private func extendPencil(_ point: CGPoint, straight: Bool, in draft: inout VectorDraft) {
+    let world = vectorPoint(point, in: draft)
+    if let last = draft.points.last, last.x != world.x || last.y != world.y {
+      draft.points.append(VectorPoint(x: world.x, y: world.y))
+    }
+    draft.straight = straight
+  }
+  private func finishPen(closed: Bool) {
+    guard let draft = penDraft else { return }
+    let valid = !busy && vectorCurrent(draft)
+    cancelOperation(nil)
+    if valid && draft.points.count >= (closed ? 3 : 2) {
+      apply(["kind": "vector", "op": "penCommit", "points": draft.points.map(\.payload), "closed": closed])
+    }
+  }
+  private func drawVectorDraft(_ draft: VectorDraft) {
+    func project(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+      CGPoint(x: draft.pane.origin.x + x * draft.pane.scale, y: draft.pane.origin.y + y * draft.pane.scale)
+    }
+    guard let first = draft.points.first, let last = draft.points.last else { return }
+    Self.selectionColor.setStroke()
+    Self.selectionColor.setFill()
+    let path = NSBezierPath()
+    path.lineWidth = 1
+    path.move(to: project(first.x, first.y))
+    if draft.straight {
+      if abs(last.x - first.x) >= abs(last.y - first.y) { path.line(to: project(last.x, first.y)) }
+      else { path.line(to: project(first.x, last.y)) }
+    } else if draft.points.count > 1 {
+      for i in 1..<draft.points.count {
+        let previous = draft.points[i - 1], point = draft.points[i]
+        let a = previous.tangent, b = point.tangent
+        if a != nil || b != nil {
+          path.curve(to: project(point.x, point.y),
+                     controlPoint1: project(previous.x + (a?.dx ?? 0), previous.y + (a?.dy ?? 0)),
+                     controlPoint2: project(point.x - (b?.dx ?? 0), point.y - (b?.dy ?? 0)))
+        } else {
+          path.line(to: project(point.x, point.y))
+        }
+      }
+    }
+    path.stroke()
+    if draft.tool == .pen {
+      if let cursor = draft.cursor {
+        let guide = NSBezierPath()
+        guide.lineWidth = 1
+        guide.move(to: project(last.x, last.y))
+        guide.line(to: project(cursor.x, cursor.y))
+        guide.stroke()
+      }
+      func dot(_ center: CGPoint, _ radius: CGFloat) {
+        NSBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius,
+                                    width: radius * 2, height: radius * 2)).fill()
+      }
+      for point in draft.points {
+        if let tangent = point.tangent {
+          let left = project(point.x - tangent.dx, point.y - tangent.dy)
+          let right = project(point.x + tangent.dx, point.y + tangent.dy)
+          let handle = NSBezierPath()
+          handle.lineWidth = 1
+          handle.move(to: left)
+          handle.line(to: right)
+          handle.stroke()
+          dot(left, 2)
+          dot(right, 2)
+        }
+        dot(project(point.x, point.y), 3)
+      }
+    }
   }
   func queueLabelHistory(_ kind: String) -> Bool {
     finishMarkedInput()
@@ -4473,6 +5089,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return true
   }
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    if control === vectorRadius {
+      switch selector {
+      case #selector(NSResponder.cancelOperation(_:)): vectorRadiusDraft = nil
+      case #selector(NSResponder.insertNewline(_:)): break
+      default: return false
+      }
+      window?.makeFirstResponder(self)
+      return true
+    }
     if let field = control as? StyleField, field === colorHex || channels.contains(field) {
       switch selector {
       case #selector(NSResponder.cancelOperation(_:)): changedColor = nil
@@ -4627,6 +5252,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     run { [self] in
       while !closed, state?.selected?.id == id, !inspectorEdits.isEmpty {
         switch inspectorEdits.removeFirst() {
+        case .vectorRadius(let index, let radius):
+          try await submit(["kind": "vector", "op": "setVertexCornerRadius", "id": id,
+                            "vertexIndex": index, "radius": radius])
         case .position(let point):
           if point != state?.selected?.box.origin {
             try await submit(["kind": "move", "id": id, "x": point.x, "y": point.y])
@@ -4693,12 +5321,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    let letter = typesOther(event, comma: false) ? [1: "s", 3: "f", 15: "r", 31: "o", 37: "l"][Int(event.keyCode)] : key?.lowercased()
+    let letter = typesOther(event, comma: false) ? [1: "s", 3: "f", 15: "r", 31: "o", 35: "p", 37: "l"][Int(event.keyCode)] : key?.lowercased()
     let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line, "f": .frame]
     let shape = flags == [.shift] ? (letter == "s" ? DrawShape.section : nil) : flags.isEmpty ? letter.flatMap { shapes[$0] } : nil
-    if let shape {
+    if (flags.isEmpty || flags == [.shift]), letter == "p" {
+      if !event.isARepeat { armVector(flags == [.shift] ? .pencil : .pen) }
+    } else if let shape {
       if !event.isARepeat && !busy && start == nil && !hand && zoomKey == nil && resizing == nil {
-        clearHover()
+        if penDraft != nil { cancelOperation(nil) }
+        else { clearHover() }
         drawTool = shape
       }
     } else if flags == [.shift], event.keyCode == 5 || event.keyCode == 15 {
@@ -4828,6 +5459,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func flagsChanged(with event: NSEvent) {
+    if pencilDraft != nil {
+      pencilDraft?.straight = event.modifierFlags.contains(.shift)
+      needsDisplay = true
+    }
     if let start, let draw = shapeDraft, let point = draw.point {
       shapeDraft?.geometry = draw.geometry(from: start, to: point, constrain: event.modifierFlags.contains(.shift))
       needsDisplay = true
@@ -5088,6 +5723,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if event.keyCode == 48 && handleTab(event) { return }
     if event.keyCode == 53 && (start != nil || drawTool != nil) {
       cancelOperation(nil)
+    } else if (event.keyCode == 36 || event.keyCode == 76),
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              let draft = penDraft, draft.index == (state?.activePane ?? 0) {
+      if !event.isARepeat && start == nil { finishPen(closed: false) }
+      return
     } else if let source = selectedGuide, window?.firstResponder === self, state?.tour == false,
               !hiddenGuides.contains(active), start == nil, resizing == nil,
               event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
@@ -5540,8 +6180,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
     case #selector(NSText.copy(_:)), #selector(NSText.cut(_:)):
-      return canReplaceText && (requestingText || selectedText?.selectedString != nil)
-    case #selector(NSText.paste(_:)): return canReplaceText
+      return canReplaceText ? requestingText || selectedText?.selectedString != nil
+        : canvasTransferFocused && state?.selection.isEmpty == false
+    case #selector(NSText.paste(_:)): return canReplaceText || canvasTransferFocused
     default: return true
     }
   }
@@ -5549,8 +6190,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     NSPasteboard.general.clearContents()
     return NSPasteboard.general.writeObjects([item])
   }
-  @objc func copy(_ sender: Any?) { transferLabel(cut: false, write: Self.writeText) }
-  @objc func cut(_ sender: Any?) { transferLabel(cut: true, write: Self.writeText) }
+  private var canvasTransferFocused: Bool {
+    canTransferCanvas && window?.firstResponder === self
+  }
+  var canvasClipboard: () -> NSPasteboard = { .general }
+  @objc func copy(_ sender: Any?) {
+    if canReplaceText { transferLabel(cut: false, write: Self.writeText) }
+    else if canvasTransferFocused, state?.selection.isEmpty == false { transferCanvas("copy", board: canvasClipboard()) }
+  }
+  @objc func cut(_ sender: Any?) {
+    if canReplaceText { transferLabel(cut: true, write: Self.writeText) }
+    else if canvasTransferFocused, state?.selection.isEmpty == false { transferCanvas("cut", board: canvasClipboard()) }
+  }
   private func transferLabel(cut: Bool, write: @escaping (NSPasteboardItem) -> Bool) {
     finishMarkedInput()
     guard canReplaceText, let id = state?.labelTarget, let engine else { return }
@@ -5561,8 +6212,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   @objc func paste(_ sender: Any?) {
-    guard canReplaceText else { return }
-    pasteLabel(NSPasteboard.general.string(forType: .string))
+    if canReplaceText { pasteLabel(NSPasteboard.general.string(forType: .string)) }
+    else if canvasTransferFocused { transferCanvas("paste", board: canvasClipboard()) }
   }
   private func pasteLabel(_ read: @autoclosure @escaping () -> String?) {
     guard canReplaceText, let id = state?.labelTarget, let engine else { return }
@@ -5579,7 +6230,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
     if hasMarkedText(), modifiers.isDisjoint(with: [.command, .control]) { return false }
     if !modifiers.isEmpty, moveLabel(event) { return true }
-    if modifiers == .command, canReplaceText {
+    if modifiers == .command, canReplaceText || canvasTransferFocused {
       if textShortcut(event, "x", code: 7) {
         if !event.isARepeat { cut(nil) }
         return true
@@ -5593,7 +6244,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // with a formatting command. Keep the platform Copy action first.
     if window?.attachedSheet == nil, modifiers == .command,
        copyKey(event), window?.firstResponder === self,
-       requestingText || selectedText?.selectedString != nil {
+       requestingText || selectedText?.selectedString != nil ||
+       (canvasTransferFocused && state?.selection.isEmpty == false) {
       if !event.isARepeat { copy(nil) }
       return true
     }
@@ -6122,7 +6774,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       return
     }
-    if !secondary, !busy, editableGuides(in: index, state: state),
+    if !secondary, !busy, drawTool != .pen, drawTool != .pencil, editableGuides(in: index, state: state),
        let source = guideHit(p, in: pane, state: state) {
       guard window?.makeFirstResponder(self) == true, !busy else { return }
       if !state.selection.isEmpty {
@@ -6145,6 +6797,29 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard !busy, start == nil, pane.scale >= minZoom,
             window?.makeFirstResponder(self) == true, let shape = drawTool, !busy else { return }
       selectedGuide = nil
+      if shape == .pen || shape == .pencil {
+        var draft = penDraft ?? VectorDraft(tool: shape == .pen ? .pen : .pencil, tab: active, page: state.page,
+                                            index: index, visit: state.visit, revision: state.revision, pane: pane)
+        guard vectorCurrent(draft) else { cancelOperation(nil); return }
+        let point = vectorPoint(p, in: draft)
+        if shape == .pen, draft.points.count >= 3, let first = draft.points.first,
+           hypot(first.x - point.x, first.y - point.y) * draft.pane.scale <= 8 {
+          finishPen(closed: true)
+          return
+        }
+        draft.points.append(VectorPoint(x: point.x, y: point.y))
+        draft.cursor = nil
+        start = p
+        if shape == .pen {
+          penDraft = draft
+          penAnchor = true
+        } else {
+          draft.straight = event.modifierFlags.contains(.shift)
+          pencilDraft = draft
+        }
+        needsDisplay = true
+        return
+      }
       start = p
       let parent = shape == .rectangle ? DrawFrame.target(in: state.drawFrames ?? [], at: pane.unproject(p)) : nil
       shapeDraft = ShapeDraft(shape: shape, tab: active, page: state.page, index: index,
@@ -6350,6 +7025,25 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     guard let start else { return }
     let p = convert(event.locationInWindow, from: nil)
+    if var draft = pencilDraft {
+      guard vectorCurrent(draft) else { cancelOperation(nil); return }
+      extendPencil(p, straight: event.modifierFlags.contains(.shift), in: &draft)
+      pencilDraft = draft
+      needsDisplay = true
+      return
+    }
+    if penAnchor, var draft = penDraft {
+      guard vectorCurrent(draft) else { cancelOperation(nil); return }
+      let point = vectorPoint(p, in: draft)
+      if let last = draft.points.indices.last {
+        let anchor = draft.points[last]
+        let dx = point.x - anchor.x, dy = point.y - anchor.y
+        draft.points[last].tangent = (dx != 0 || dy != 0) ? CGVector(dx: dx, dy: dy) : nil
+      }
+      penDraft = draft
+      needsDisplay = true
+      return
+    }
     if let draw = shapeDraft {
       shapeDraft?.point = p
       shapeDraft?.geometry = draw.geometry(from: start, to: p, constrain: event.modifierFlags.contains(.shift))
@@ -6473,6 +7167,23 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if labelDrag != nil {
       extendLabelDrag(event)
       labelDrag = nil
+      return
+    }
+    if penAnchor {
+      penAnchor = false
+      start = nil
+      return
+    }
+    if var draft = pencilDraft {
+      let valid = !busy && vectorCurrent(draft)
+      extendPencil(convert(event.locationInWindow, from: nil),
+                   straight: event.modifierFlags.contains(.shift), in: &draft)
+      pencilDraft = nil
+      start = nil
+      needsDisplay = true
+      if valid && draft.points.count >= 2 {
+        apply(["kind": "vector", "op": "pencilCommit", "points": draft.points.map(\.payload), "straight": draft.straight])
+      }
       return
     }
     if let draw = shapeDraft, let start {
@@ -6615,6 +7326,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     cancelPaintSample()
     drawTool = nil
     shapeDraft = nil
+    penDraft = nil
+    penAnchor = false
+    pencilDraft = nil
     labelDrag = nil
     let endingZoom = toolZoom != nil
     if endingZoom {
@@ -6650,6 +7364,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
     cancelOperation(nil)
     closed = true
+    if let id = pendingAutomationConsent?.tabId { dismissAutomationConsent(for: id) }
     restoreAppearance()
     afterEdit = nil
     drops = []

@@ -1,0 +1,411 @@
+import { getNodeEditCapability } from "@open-pencil/core";
+import { FigmaAPI } from "@open-pencil/core/figma-api";
+import {
+  componentAuthoringContext, componentPropertyNameExists, componentPropertySources,
+} from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
+import { populateFigInternalPages } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
+import {
+  deserializeLibraryRevision, heldAssetHashes, isLibraryComponentAsset, libraryDefinitionSource, libraryDependencyRoots,
+  libraryIdentityForComponent, materializeLibraryAsset, serializeLibraryRevision, serializedLibraryRevisionSchema,
+  updateLibraryDefinitions,
+} from "@open-pencil/core/library";
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
+import {
+  instanceLayerId, instanceMainComponent, isInstanceLayerId, parseInstanceLayerId,
+} from "@open-pencil/scene-graph/instances";
+import { layerDependencies } from "@open-pencil/scene-graph/transfer";
+import * as v from "valibot";
+import { resolveFigComponent } from "./archive.mjs";
+
+export const componentEdits = new Set([
+  "componentCreate", "componentSetCreate", "instanceCreate", "instanceDetach", "instanceReset", "instanceSwap",
+  "componentPropertyExpose", "componentPropertyDefault", "instancePropertySet",
+]);
+
+const propertyEdits = new Set(["componentPropertyExpose", "componentPropertyDefault", "instancePropertySet"]);
+
+export const libraryEdits = new Set(["libraryUpdate", "libraryDisconnect", "libraryInsert"]);
+
+export function libraryIntent(intent) {
+  if (!libraryEdits.has(intent?.type ?? intent?.kind)) return intent;
+  const { revision } = intent;
+  const kind = intent.type ?? intent.kind;
+  if (kind === "libraryDisconnect" || !(revision?.graph instanceof SceneGraph)) return { ...intent, kind };
+  try {
+    return { ...intent, kind, revision: serializeLibraryRevision(revision) };
+  } catch {
+    return { ...intent, kind, revision: null };
+  }
+}
+
+function libraryDefinitions(graph, libraryId) {
+  return graph.getPages(true).filter(page => page.internalOnly)
+    .flatMap(page => graph.getChildren(page.id))
+    .filter(node => node.sharedStyleType === null && node.librarySource?.identity.libraryId === libraryId);
+}
+
+function libraryInstanceStats(graph, libraryId) {
+  const counts = new Map();
+  const previewIds = new Map();
+  const insideComponent = id => !!graph.closest(id, node => node.type === "COMPONENT" || node.type === "COMPONENT_SET");
+  for (const node of graph.getAllNodes()) {
+    if (node.type !== "INSTANCE" || !node.componentId || node.internalOnly) continue;
+    const page = graph.getNode(graph.pageOf(node.id));
+    if (!page || page.internalOnly) continue;
+    const identity = libraryIdentityForComponent(graph, node.componentId);
+    if (!identity || (libraryId !== undefined && identity.libraryId !== libraryId)) continue;
+    const key = libraryId !== undefined ? identity.assetKey : `${identity.libraryId}\0${identity.assetKey}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    const current = previewIds.get(key);
+    if (!current || (insideComponent(current) && !insideComponent(node.id))) previewIds.set(key, node.id);
+  }
+  return { counts, previewIds };
+}
+
+export function projectLibraries(graph) {
+  if (!graph.enabledLibraries.size) return [];
+  try {
+    populateFigInternalPages(graph);
+  } catch {
+    // Keep bindings visible even when an internal page cannot be hydrated.
+  }
+  const { counts } = libraryInstanceStats(graph);
+  return [...graph.enabledLibraries.values()].map(binding => {
+    const definitions = libraryDefinitions(graph, binding.libraryId);
+    return {
+      libraryId: binding.libraryId,
+      name: binding.name ?? binding.libraryId,
+      revisionId: binding.revisionId,
+      enabled: binding.enabled !== false,
+      assets: definitions.map(node => {
+        const { assetKey, revisionId } = node.librarySource.identity;
+        return {
+          key: assetKey,
+          name: node.name,
+          type: node.type,
+          revisionId,
+          contentHash: node.librarySource.contentHash ?? null,
+          instanceCount: counts.get(`${binding.libraryId}\0${assetKey}`) ?? 0,
+        };
+      }),
+    };
+  });
+}
+
+function libraryInsertBlocked(binding, revisionId) {
+  if (binding?.enabled === false) return "library-disconnected";
+  if (binding && binding.revisionId !== revisionId) return "stale-library-update";
+  return null;
+}
+
+export function inspectLibraryRevision(graph, revision) {
+  const { libraryId, name, revisionId, assets: publishedAssets } = revision.manifest;
+  const binding = graph.enabledLibraries.get(libraryId);
+  const blocked = libraryInsertBlocked(binding, revisionId);
+  const assets = publishedAssets.filter(isLibraryComponentAsset).map(({ key, name, type }) => ({
+    assetKey: key, name, kind: type, insertable: !blocked, blocked,
+  }));
+  if (binding) {
+    try {
+      populateFigInternalPages(graph);
+    } catch {
+      return {
+        libraryId, name, revisionId, bound: true, enabled: binding.enabled !== false,
+        currentRevisionId: binding.revisionId, expectedRevisionId: binding.revisionId, stale: true, assets, changes: [],
+      };
+    }
+  }
+  const definitions = binding ? libraryDefinitions(graph, libraryId) : [];
+  const heldHash = binding ? heldAssetHashes(graph, libraryId) : () => undefined;
+  const latestByKey = new Map(publishedAssets.map(asset => [asset.key, asset]));
+  const { counts, previewIds } = binding ? libraryInstanceStats(graph, libraryId) : { counts: new Map(), previewIds: new Map() };
+  const changes = definitions.map(node => {
+    const { assetKey, revisionId: currentRevisionId } = node.librarySource.identity;
+    const latest = latestByKey.get(assetKey);
+    const instanceCount = counts.get(assetKey) ?? 0;
+    const previewInstanceId = previewIds.get(assetKey) ?? null;
+    if (!latest) {
+      return {
+        key: assetKey, name: node.name, type: node.type, kind: "removed",
+        currentRevisionId, latestRevisionId: revisionId, instanceCount, previewInstanceId, updatable: false,
+      };
+    }
+    if (latest.type !== node.type) {
+      return {
+        key: assetKey, name: latest.name, type: latest.type, kind: "incompatible",
+        currentRevisionId, latestRevisionId: revisionId, instanceCount, previewInstanceId, updatable: false,
+      };
+    }
+    const previousHash = heldHash(currentRevisionId, assetKey) ?? node.librarySource.contentHash;
+    const sameRevision = currentRevisionId === revisionId;
+    const kind = sameRevision
+      ? "unchanged"
+      : previousHash !== latest.contentHash
+        ? "modified"
+        : node.name !== latest.name
+          ? "renamed"
+          : "unchanged";
+    const updatable = binding.enabled !== false && revisionId !== binding.revisionId && !sameRevision && kind !== "unchanged";
+    return {
+      key: assetKey, name: latest.name, type: latest.type, kind,
+      currentRevisionId, latestRevisionId: revisionId, instanceCount, previewInstanceId, updatable,
+    };
+  });
+  const stale = !!binding && (revisionId === binding.revisionId || !changes.some(change => change.updatable));
+  return {
+    libraryId,
+    name,
+    revisionId,
+    bound: !!binding,
+    enabled: binding ? binding.enabled !== false : false,
+    currentRevisionId: binding?.revisionId ?? null,
+    expectedRevisionId: binding?.revisionId ?? null,
+    stale,
+    assets,
+    changes,
+  };
+}
+
+function planLibraryInsert(graph, { libraryId, revision, assetKey, x, y }) {
+  if (!((x === undefined && y === undefined) || (Number.isFinite(x) && Number.isFinite(y))))
+    return { reason: "invalid" };
+  if (!v.is(serializedLibraryRevisionSchema, revision) || revision.manifest.libraryId !== libraryId)
+    return { reason: "invalid-library-revision" };
+  const { manifest } = revision;
+  const blocked = libraryInsertBlocked(graph.enabledLibraries.get(manifest.libraryId), manifest.revisionId);
+  if (blocked) return { reason: blocked };
+  const asset = manifest.assets.find(asset => asset.key === assetKey);
+  if (!asset || !isLibraryComponentAsset(asset)) return { reason: "unknown-library-asset" };
+  let source;
+  try {
+    source = deserializeLibraryRevision(revision);
+    const root = source.graph.getNode(asset.sourceId);
+    if (root?.type !== asset.type || (root.type === "COMPONENT_SET" &&
+        !source.graph.getChildren(root.id).some(node => node.type === "COMPONENT")))
+      return { reason: "invalid-library-revision" };
+  } catch {
+    return { reason: "invalid-library-revision" };
+  }
+  try {
+    populateFigInternalPages(graph);
+  } catch {
+    return { reason: "page-load" };
+  }
+  return { source };
+}
+
+export function planLibraryEdit(graph, intent) {
+  const { kind, libraryId, revision, assetKeys, expectedRevisionId } = intent;
+  if (kind === "libraryInsert") return planLibraryInsert(graph, intent);
+  const binding = graph.enabledLibraries.get(libraryId);
+  if (!binding) return { reason: "unknown-library" };
+  if (kind === "libraryDisconnect") return { unchanged: binding.enabled === false };
+  if (binding.enabled === false) return { reason: "library-disconnected" };
+  if (!v.is(serializedLibraryRevisionSchema, revision) || revision.manifest.libraryId !== libraryId ||
+      !revision.manifest.revisionId) return { reason: "invalid-library-revision" };
+  const { manifest } = revision;
+  if ((expectedRevisionId !== undefined && expectedRevisionId !== binding.revisionId) ||
+      manifest.revisionId === binding.revisionId) return { reason: "stale-library-update" };
+  const assets = new Map(manifest.assets.map(asset => [asset.key, asset]));
+  if (!Array.isArray(assetKeys) || !assetKeys.length || Array.from(assetKeys).some(key => !assets.has(key)))
+    return { reason: "unknown-library-asset" };
+  try {
+    populateFigInternalPages(graph);
+  } catch {
+    return { reason: "page-load" };
+  }
+  const definitions = libraryDefinitions(graph, libraryId);
+  if (assetKeys.some(key => !definitions.some(node =>
+    node.librarySource.identity.assetKey === key && node.type === assets.get(key).type)))
+    return { reason: "unknown-library-asset" };
+  const keys = new Set(assetKeys);
+  try {
+    const source = deserializeLibraryRevision(revision);
+    const held = new Set(definitions.map(node => node.librarySource.identity.assetKey));
+    const roots = new Set();
+    for (const key of keys) {
+      const asset = assets.get(key);
+      if (source.graph.getNode(asset.sourceId)?.type !== asset.type)
+        return { reason: "invalid-library-revision" };
+      for (const root of libraryDependencyRoots(source, asset)) {
+        const key = libraryDefinitionSource(source, root.id)?.identity.assetKey;
+        if (root.id === asset.sourceId || !held.has(key)) roots.add(root.id);
+      }
+    }
+    if (!definitions.some(node => keys.has(node.librarySource.identity.assetKey) &&
+        node.librarySource.identity.revisionId !== manifest.revisionId))
+      return { reason: "stale-library-update" };
+    const layers = [], pending = [...roots], visited = new Set();
+    for (const id of pending) {
+      if (visited.has(id)) continue;
+      visited.add(id);
+      const node = source.graph.getNode(id);
+      if (!node) return { reason: "invalid-library-revision" };
+      layers.push(node);
+      for (const child of node.childIds) pending.push(child);
+    }
+    // Core also seeds every library resource the consumer already holds. Limit
+    // those seeds to dependencies of the selected definitions and new copies.
+    const dependencies = layerDependencies(source.graph, layers);
+    for (const id of source.graph.variables.keys()) {
+      if (!dependencies.variables.has(id)) source.graph.variables.delete(id);
+    }
+    const styles = new Set(dependencies.styles.map(node => node.id));
+    for (const node of source.graph.getAllNodes()) {
+      if (node.sharedStyleType !== null && !styles.has(node.id)) source.graph.nodes.delete(node.id);
+    }
+    return { source, keys };
+  } catch {
+    return { reason: "invalid-library-revision" };
+  }
+}
+
+export function editLibrary(editor, page, { kind, libraryId, assetKey, x, y }, { source, keys }) {
+  if (kind === "libraryInsert") {
+    return editor.recordEdit({ label: "Insert library asset", selection: "restore" }, () => {
+      const { componentId } = editor.updateEnabledLibraries(() => materializeLibraryAsset(editor.graph, source, assetKey));
+      const id = editor.createInstanceFromComponent(componentId, x, y, page);
+      if (!id) throw Error("Cannot insert library asset");
+      return id;
+    });
+  }
+  const disconnect = kind === "libraryDisconnect";
+  editor.recordEdit({ label: disconnect ? "Disconnect library" : "Update library assets", selection: "keep" },
+    () => editor.updateEnabledLibraries(bindings => {
+      if (disconnect) bindings.set(libraryId, { ...bindings.get(libraryId), enabled: false });
+      else updateLibraryDefinitions(editor.graph, source, { assetKeys: keys });
+    }));
+}
+
+function propertyError(graph, page, { kind, id, name, propertyId, value }) {
+  const node = typeof id === "string" && graph.getNode(id);
+  if (!node || id === page || node.internalOnly || graph.pageOf(id) !== page) return "unknown-layer";
+  const capability = getNodeEditCapability(graph, id);
+  if (!capability.editable) return capability.reason;
+  if (graph.closest(id, layer => layer.locked || layer.internalOnly)) return "invalid";
+  if (kind === "componentPropertyExpose") {
+    const context = componentAuthoringContext(graph, id);
+    if (!context?.fields.includes("VISIBLE") || typeof name !== "string" || !name.trim()) return "invalid";
+    const owner = getNodeEditCapability(graph, context.owner.id);
+    if (!owner.editable) return owner.reason;
+    return componentPropertyNameExists(graph, context.owner, name.trim()) ? "invalid" : null;
+  }
+  if (typeof propertyId !== "string" || (value !== "true" && value !== "false")) return "invalid";
+  if (kind === "componentPropertyDefault") {
+    if (node.type !== "COMPONENT" && node.type !== "COMPONENT_SET") return "invalid";
+    if (!node.componentPropertyDefinitions.some(def => def.id === propertyId && def.type === "BOOLEAN")) return "invalid";
+    for (const { node: source } of componentPropertySources(graph, id, propertyId)) {
+      const capability = getNodeEditCapability(graph, source.id);
+      if (!capability.editable) return capability.reason;
+    }
+    return null;
+  }
+  if (node.type !== "INSTANCE" || node.parentId !== page) return "invalid";
+  resolveFigComponent(graph, node.componentId);
+  return componentPropertyDefinitions(graph, node).some(def => def.id === propertyId && def.type === "BOOLEAN")
+    ? null : "invalid";
+}
+
+export function componentError(graph, page, intent, selection) {
+  const { kind, id, componentId, x, y } = intent;
+  if (propertyEdits.has(kind)) return propertyError(graph, page, intent);
+  if (kind === "instanceCreate") {
+    if (!((x === undefined && y === undefined) || (Number.isFinite(x) && Number.isFinite(y)))) return "invalid";
+    return resolveFigComponent(graph, componentId)?.type === "COMPONENT" ? null : "unknown-component";
+  }
+  if (kind === "componentCreate" || kind === "componentSetCreate") {
+    const ids = intent.ids === undefined ? selection : intent.ids;
+    if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) return "invalid";
+    for (const id of ids) {
+      const node = graph.getNode(id);
+      if (!node || node.parentId !== page || node.internalOnly) return "unknown-layer";
+      const capability = getNodeEditCapability(graph, id);
+      if (!capability.editable) return capability.reason;
+      if (kind === "componentSetCreate" && node.type !== "COMPONENT") return "invalid";
+    }
+    return kind === "componentSetCreate" && ids.length < 2 ? "invalid" : null;
+  }
+  const node = graph.getNode(id);
+  const nested = (kind === "instanceSwap" || kind === "instanceReset") &&
+    node?.type === "INSTANCE" && isInstanceLayerId(id) && graph.pageOf(id) === page;
+  if (!node || (!nested && node.parentId !== page) || node.internalOnly) return "unknown-layer";
+  const capability = getNodeEditCapability(graph, id);
+  if (!capability.editable) return capability.reason;
+  if (node.type !== "INSTANCE") return "invalid";
+  if (kind === "instanceSwap" && resolveFigComponent(graph, componentId)?.type !== "COMPONENT") return "unknown-component";
+  if (kind === "instanceReset" && !instanceMainComponent(graph, node) &&
+      resolveFigComponent(graph, node.componentId)?.type !== "COMPONENT") return "unknown-component";
+  return null;
+}
+
+export function unchangedComponent(graph, intent, selection) {
+  if (intent.kind === "componentCreate") {
+    const ids = intent.ids ?? selection;
+    return ids.length === 1 && graph.getNode(ids[0]).type === "COMPONENT";
+  }
+  if (intent.kind === "componentPropertyDefault")
+    return graph.getNode(intent.id).componentPropertyDefinitions.find(def => def.id === intent.propertyId)?.defaultValue === intent.value;
+  if (intent.kind === "instancePropertySet")
+    return graph.getNode(intent.id).componentPropertyAssignments[intent.propertyId] === intent.value;
+  return intent.kind === "instanceSwap" && graph.getNode(intent.id).componentId === intent.componentId;
+}
+
+export function editComponent(editor, page, intent) {
+  const { kind, id, componentId, x, y } = intent;
+  switch (kind) {
+    case "componentPropertyExpose":
+      return editor.exposeComponentProperty(id, "VISIBLE", intent.name);
+    case "componentPropertyDefault":
+      editor.setComponentPropertyDefault(id, intent.propertyId, intent.value);
+      break;
+    case "instancePropertySet":
+      editor.setInstanceComponentProperty(id, intent.propertyId, intent.value);
+      break;
+    case "componentCreate":
+    case "componentSetCreate": {
+      const create = kind === "componentCreate";
+      return editor.recordEdit({ label: create ? "Create component" : "Create component set", selection: "restore" }, () => {
+        if (intent.ids) editor.select(intent.ids);
+        if (create) editor.createComponentFromSelection();
+        else editor.createComponentSetFromComponents();
+        return [...editor.state.selectedIds][0];
+      });
+    }
+    case "instanceCreate":
+      return editor.createInstanceFromComponent(componentId, x, y, page);
+    case "instanceDetach":
+      editor.recordEdit({ label: "Detach instance", selection: "restore" }, () => {
+        editor.select([id]);
+        editor.detachInstance();
+      });
+      break;
+    case "instanceReset":
+    case "instanceSwap": {
+      const reset = kind === "instanceReset";
+      const figma = new FigmaAPI(editor.graph, { flushComponentSync: editor.flushComponentSync });
+      editor.recordEdit({ label: reset ? "Reset instance" : "Swap instance", selection: "keep" }, () => {
+        const node = figma.getNodeById(id);
+        if (reset) node.removeOverrides();
+        else node.swapComponent(figma.getNodeById(componentId));
+        editor.runLayoutForNode(id);
+      });
+      break;
+    }
+  }
+}
+
+export function remapComponent(intent, ids) {
+  const next = { ...intent };
+  for (const field of ["id", "componentId", "propertyId"]) {
+    const id = next[field];
+    if (ids.has(id)) next[field] = ids.get(id);
+    else if (field === "id" && typeof id === "string") {
+      const address = parseInstanceLayerId(id);
+      if (address) next.id = instanceLayerId(ids.get(address.owner) ?? address.owner,
+        address.path.map(layer => ids.get(layer) ?? layer));
+    }
+  }
+  if (next.ids) next.ids = next.ids.map(id => ids.get(id) ?? id);
+  return next;
+}

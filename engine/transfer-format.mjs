@@ -71,6 +71,12 @@ export function encodeFigmaHtmlPayload({ meta, binary }) {
     encodeBase64(binary) + "(/figma)-->";
 }
 
+export function wrapFigmaClipboardHtml(payload) {
+  return "<meta charset='utf-8'><span data-metadata=\"" +
+    encodeFigmaHtmlPayload(payload).replace("--><!--", "-->\"></span><span data-buffer=\"<!--") +
+    "\"></span>";
+}
+
 export function encodeBase64(bytes) {
   if (bytes.toBase64) return bytes.toBase64();
   let binary = "";
