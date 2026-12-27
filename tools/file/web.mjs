@@ -30488,6 +30488,19 @@ async function sectionCollapse(browser, engine) {
     assert.deepEqual(await layers(), initialLayers);
     assert.deepEqual(await scene(), initialScene);
 
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const sourceTab = tab.getByTestId(/^tab-/).first();
+    await action("tabbar-new");
+    await action("home-new-design");
+    await idle(0).and(tab.locator('[data-selection=""]')).waitFor();
+    await sourceTab.click();
+    await idle(0).and(tab.locator(`[data-selection="${blueId}"]`)).waitFor();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false", "Section stays collapsed on tab return");
+    assert.equal(await layer("Blue Frame").count(), 0);
+    await toggle.click();
+    await expect(layer("Blue Frame")).toHaveAttribute("aria-pressed", "true");
+
     await action("save");
     await idle(0).and(tab.locator('[data-saved="0"]')).waitFor();
     const download = tab.waitForEvent("download");

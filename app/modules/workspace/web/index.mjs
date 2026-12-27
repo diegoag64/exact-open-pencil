@@ -5931,11 +5931,11 @@ class Workspace {
   }
   update(state) {
     if (this.closed) return;
-    const selectionChanged = this.state?.incarnation !== state.incarnation ||
-      this.state?.selection.length !== state.selection.length ||
-      state.selection.some((id, i) => id !== this.state.selection[i]);
+    const sameDocument = this.state?.incarnation === state.incarnation;
+    const selectionChanged = sameDocument && (this.state.selection.length !== state.selection.length ||
+      state.selection.some((id, i) => id !== this.state.selection[i]));
     if (this.state?.page !== state.page || this.state?.visit !== state.visit ||
-        this.state?.activePane !== state.activePane || selectionChanged) this.clearNudge();
+        this.state?.activePane !== state.activePane || !sameDocument || selectionChanged) this.clearNudge();
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane ||
         ((this.penDraft || this.drag?.pencilDraft) && this.state?.revision !== state.revision))) this.cancelMove();
