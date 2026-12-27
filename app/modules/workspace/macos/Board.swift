@@ -149,6 +149,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for label in boxLabels { label.alignment = alignment }
     for label in lengthLabels { label.alignment = alignment }
     for label in vectorLabels { label.alignment = alignment }
+    for label in imageCropLabels { label.alignment = alignment }
     notice.baseWritingDirection = arabic ? .rightToLeft : .natural
     notice.alignment = alignment
     needsLayout = true
@@ -1040,6 +1041,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let vectorSwap = NSButton()
   private let vectorRadius = InspectorField()
   private let svgExportButton = NSButton(title: "Export SVG", target: nil, action: nil)
+  private let imageCropButton = NSButton(title: "Crop image", target: nil, action: nil)
+  private let imageCropLabels = ["X (%)", "Y (%)", "Width (%)", "Height (%)"].map { NSTextField(labelWithString: $0) }
+  private let imageCropFields = (0..<4).map { _ in InspectorField() }
+  private let imageCropApply = NSButton(title: "Apply crop", target: nil, action: nil)
+  private let imageCropCancel = NSButton(title: "Cancel", target: nil, action: nil)
+  private var imageCropFailure = "The image could not be cropped."
+  private struct ImageCropChoice: Equatable {
+    let tab, page, layer: String
+    let engine: ObjectIdentifier
+    let revision, visit, pane: Int
+  }
+  private var imageCropDraft: (choice: ImageCropChoice, initial: [Double])?
   private var svgEffectWarning = "Unsupported effects"
   private let vectorCaps = ["MIXED", "NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
                             "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]
@@ -1074,6 +1087,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func configureSVGExport(label: String, warning: String) {
     svgExportButton.title = label + " SVG"
     svgEffectWarning = warning
+  }
+
+  func configureImageCrop(_ labels: [String]) {
+    imageCropButton.title = labels[0]
+    for i in imageCropFields.indices {
+      imageCropLabels[i].stringValue = labels[i + 1]
+      imageCropFields[i].setAccessibilityLabel(labels[i + 1])
+    }
+    imageCropApply.title = labels[5]
+    imageCropCancel.title = labels[6]
+    imageCropFailure = labels[7]
   }
 
   private func inspectVector() {
@@ -2457,7 +2481,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var inspectorFocused: Bool {
     xField.currentEditor() != nil || yField.currentEditor() != nil || linkField.currentEditor() != nil ||
       colorHex.currentEditor() != nil || vectorRadius.currentEditor() != nil ||
-      (channels + lengthFields).contains { $0.currentEditor() != nil }
+      (channels + lengthFields + imageCropFields).contains { $0.currentEditor() != nil }
   }
   func configureLinks(_ labels: [String], validate: @escaping (String) -> Bool) {
     validLink = validate
@@ -2907,6 +2931,31 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     svgExportButton.action = #selector(exportSVG(_:))
     svgExportButton.isHidden = true
     inspectorContent.addSubview(svgExportButton)
+    for (button, id, action) in [
+      (imageCropButton, "crop-image", #selector(toggleImageCrop)),
+      (imageCropApply, "apply-image-crop", #selector(applyImageCrop)),
+      (imageCropCancel, "cancel-image-crop", #selector(cancelImageCrop))
+    ] {
+      button.setAccessibilityIdentifier(id)
+      button.target = self
+      button.action = action
+      button.isHidden = true
+      inspectorContent.addSubview(button)
+    }
+    for (i, name) in ["x", "y", "width", "height"].enumerated() {
+      let field = imageCropFields[i], label = imageCropLabels[i]
+      field.delegate = self
+      field.setAccessibilityIdentifier("image-crop-" + name)
+      field.setAccessibilityLabel(label.stringValue)
+      field.isHidden = true
+      label.isHidden = true
+      inspectorContent.addSubview(label)
+      inspectorContent.addSubview(field)
+      field.nextKeyView = i == 3 ? imageCropApply : imageCropFields[i + 1]
+    }
+    svgExportButton.nextKeyView = imageCropButton
+    imageCropButton.nextKeyView = imageCropFields[0]
+    imageCropApply.nextKeyView = imageCropCancel
     let symbols = ["text.alignleft", "text.aligncenter", "text.alignright", "text.justify",
                    "arrow.up.to.line", "arrow.up.and.down", "arrow.down.to.line"]
     for (i, button) in alignButtons.enumerated() {
@@ -3732,6 +3781,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         svgExportButton.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
         inspectorBottom = svgExportButton.frame.maxY + 4
       }
+      if !imageCropButton.isHidden {
+        imageCropButton.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
+        inspectorBottom = imageCropButton.frame.maxY + 4
+      }
+      if imageCropDraft != nil {
+        for i in imageCropFields.indices {
+          imageCropLabels[i].frame = CGRect(x: left + (mirrored ? 76 : 0), y: inspectorBottom + 3, width: 96, height: 20)
+          imageCropFields[i].frame = CGRect(x: left + (mirrored ? 0 : 104), y: inspectorBottom, width: 68, height: 24)
+          inspectorBottom += 28
+        }
+        for button in [imageCropApply, imageCropCancel] {
+          button.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
+          inspectorBottom = button.frame.maxY + 4
+        }
+      }
       notice.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 160)
       let bottom = notice.stringValue.isEmpty ? notice.frame.minY : notice.frame.maxY
       inspectorContent.setFrameSize(NSSize(width: 180, height: max(bottom, inspectorScroll.contentSize.height)))
@@ -4350,6 +4414,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     inspectVector()
     svgExportButton.isHidden = svgExportContext == nil
     svgExportButton.isEnabled = !busy
+    inspectImageCrop()
     linkField.isEnabled = rangeLink != nil || (!busy && state?.textTarget != nil && inspectedLink?.type != "NODE")
     unlink.isEnabled = !busy && inspectedLink != nil
     if linkField.currentEditor() == nil {
@@ -4421,6 +4486,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   func controlTextDidChange(_ notification: Notification) {
+    if let field = notification.object as? NSTextField, imageCropFields.contains(where: { $0 === field }) {
+      imageCropApply.isEnabled = imageCropValue() != nil
+      return
+    }
     guard let field = notification.object as? NSTextField, let state, let row = state.selected else { return }
     if field === vectorRadius { return }
     if let paint = field as? StyleField, paint === colorHex || channels.contains(paint) {
@@ -4896,6 +4965,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func transferCanvas(_ action: String, board: NSPasteboard? = nil, files: [URL] = [],
                               drop: (pane: Int, page: String, point: CGPoint)? = nil,
+                              imageCrop: (nodeId: String, crop: [String: Double])? = nil,
                               opening: [URL] = []) {
     guard canTransferCanvas, let state, let engine else { return }
     let id = UUID().uuidString
@@ -4915,6 +4985,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         message["dropPane"] = drop.pane
         message["dropPage"] = drop.page
         message["point"] = ["x": drop.point.x, "y": drop.point.y]
+      }
+      if let imageCrop {
+        message["nodeId"] = imageCrop.nodeId
+        message["crop"] = imageCrop.crop
       }
       var urls = files
       if action == "paste", let board {
@@ -4937,6 +5011,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         reply = try await engine.transfer(message, id: id, writingTo: action == "paste" ? nil : board)
       } catch where afterTransfer != nil || closed {
         return
+      } catch where imageCrop != nil {
+        throw Failure(imageCropFailure)
       }
       guard !closed, active == owner, self.engine === engine else { return }
       if let next = reply.state { try show(next) }
@@ -5051,6 +5127,80 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         board.save(to: url, closeAfter: closeAfter, target: id)
       }
     }
+  }
+
+  private var imageCropChoice: ImageCropChoice? {
+    guard !closed, let state, !state.tour, let engine, let layer = state.imageTarget,
+          state.imageCropWindow != nil else { return nil }
+    return .init(tab: active, page: state.page, layer: layer, engine: ObjectIdentifier(engine),
+                 revision: state.revision, visit: state.visit, pane: state.activePane ?? 0)
+  }
+
+  private func imageCropValue() -> [String: Double]? {
+    guard let draft = imageCropDraft, draft.choice == imageCropChoice, canTransferCanvas else { return nil }
+    let values = imageCropFields.compactMap { field in
+      Double(field.currentEditor()?.string ?? field.stringValue)
+    }
+    guard values.count == 4, values.allSatisfy({ $0.isFinite && (0...100).contains($0) }) else { return nil }
+    let unchanged = zip(values, draft.initial).map { $0 == $1 }
+    guard unchanged.contains(false) else { return nil }
+    let edgeTolerance = 100 * Double(Float.ulpOfOne) / 2
+    guard values[0] + values[2] <= 100 + (unchanged[0] && unchanged[2] ? edgeTolerance : 0),
+          values[1] + values[3] <= 100 + (unchanged[1] && unchanged[3] ? edgeTolerance : 0) else { return nil }
+    let x = values[0] / 100, y = values[1] / 100
+    let width = min(values[2] / 100, 1 - x), height = min(values[3] / 100, 1 - y)
+    guard Float(width) > 0, Float(height) > 0 else { return nil }
+    return ["x": x, "y": y, "width": width, "height": height]
+  }
+
+  private func inspectImageCrop() {
+    let choice = imageCropChoice
+    imageCropButton.isHidden = choice == nil
+    imageCropButton.isEnabled = choice != nil && canTransferCanvas
+    if let draft = imageCropDraft, draft.choice != choice { closeImageCrop() }
+    let isOpen = imageCropDraft != nil
+    for field in imageCropFields {
+      field.isHidden = !isOpen
+      field.isEnabled = !busy
+    }
+    for label in imageCropLabels { label.isHidden = !isOpen }
+    imageCropApply.isHidden = !isOpen
+    imageCropCancel.isHidden = !isOpen
+    imageCropApply.isEnabled = imageCropValue() != nil
+  }
+
+  private func closeImageCrop() {
+    imageCropDraft = nil
+    for field in imageCropFields { field.abortEditing() }
+    needsLayout = true
+  }
+
+  @objc private func toggleImageCrop() {
+    if imageCropDraft != nil { cancelImageCrop(); return }
+    guard canTransferCanvas, let choice = imageCropChoice, let crop = state?.imageCropWindow else { return }
+    let text = crop.percentages.map { String(format: "%.8g", $0 == 0 ? 0 : $0) }
+    let initial = text.compactMap { Double($0) }
+    guard initial.count == imageCropFields.count else { return }
+    imageCropDraft = (choice, initial)
+    for (field, value) in zip(imageCropFields, text) { field.stringValue = value }
+    inspectImageCrop()
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    window?.makeFirstResponder(imageCropFields[0])
+  }
+
+  @objc private func applyImageCrop() {
+    guard let choice = imageCropDraft?.choice, let crop = imageCropValue() else { return }
+    closeImageCrop()
+    inspectImageCrop()
+    window?.makeFirstResponder(self)
+    transferCanvas("cropImage", imageCrop: (choice.layer, crop))
+  }
+
+  @objc private func cancelImageCrop() {
+    closeImageCrop()
+    inspectImageCrop()
+    window?.makeFirstResponder(imageCropButton)
   }
 
   private struct SVGExportContext: Equatable {
@@ -5492,6 +5642,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return true
   }
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    if imageCropFields.contains(where: { $0 === control }) {
+      switch selector {
+      case #selector(NSResponder.cancelOperation(_:)): cancelImageCrop()
+      case #selector(NSResponder.insertNewline(_:)): applyImageCrop()
+      default: return false
+      }
+      return true
+    }
     if control === vectorRadius {
       switch selector {
       case #selector(NSResponder.cancelOperation(_:)): vectorRadiusDraft = nil
@@ -7889,6 +8047,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     else { commit() }
   }
   override func cancelOperation(_ sender: Any?) {
+    if imageCropDraft != nil, let responder = window?.firstResponder,
+       responder === imageCropButton || responder === imageCropApply || responder === imageCropCancel {
+      cancelImageCrop()
+      return
+    }
     cancelPaintSample()
     drawTool = nil
     shapeDraft = nil

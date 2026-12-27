@@ -728,6 +728,10 @@ struct OpenVectorPath: Decodable {
 }
 
 struct Snapshot: Decodable {
+  struct ImageCropWindow: Decodable {
+    let x, y, width, height: Double
+    var percentages: [Double] { [x, y, width, height].map { $0 * 100 } }
+  }
   struct ToolProfile: Decodable {
     let tools: [String]?
     let toolKeys: [String: String]
@@ -829,6 +833,8 @@ struct Snapshot: Decodable {
   let paneCameras: [PaneCamera?]?
   let paneSelections: [[String]]?
   let selection: [String]
+  let imageTarget: String?
+  let imageCropWindow: ImageCropWindow?
   let canVectorizeImage: Bool
   let vectorEndpoints: VectorEndpoints?
   let vectorVertices: [VectorVertex]?

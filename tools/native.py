@@ -16,7 +16,8 @@ from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, ch
 
 
 def package(work, out, test, scoped_files=False, automation=False, vectors=False, board_specs=False,
-            negative_control=False, automation_projection_control=False, automation_reopen_control=False):
+            negative_control=False, automation_projection_control=False, automation_reopen_control=False,
+            image_crop_negative_control=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
@@ -139,6 +140,10 @@ window.exchange = async message => {
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native" / focused).read_text())
         board_source = board.read_text()
+        if image_crop_negative_control:
+            dispatch = 'transferCanvas("cropImage", imageCrop: (choice.layer, crop))'
+            assert board_source.count(dispatch) == 1
+            board_source = board_source.replace(dispatch, "_ = crop")
         if automation_projection_control:
             anchor = 'let next: Snapshot = try await target.request(["op": "automationSnapshot"])'
             assert board_source.count(anchor) == 1
@@ -837,6 +842,18 @@ def verify_transfer(product, folder, bun, visual_out=None):
     print("Independent XML reader: SVG pasteboard bytes parsed", flush=True)
     if proof := os.environ.get("TRANSFER_PROOF"):
         shutil.copyfile(folder / "canvas-transfer-host.png", proof)
+
+
+def verify_image_crop(product, folder, visual_out):
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    (folder / "welcome.done").touch()
+    result = launch(product, folder, "image-crop", "wait:25000", "light")
+    assert "Passed background image crop" in result, result
+    proof = folder / "image-crop-inspector.png"
+    assert proof.stat().st_size > 0
+    if visual_out is not None:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(proof, visual_out / proof.name)
 
 
 def verify_search(product, folder):
@@ -3399,6 +3416,8 @@ if __name__ == "__main__":
     mode.add_argument("--automation-projection-control", action="store_true", help="drop the reparent workspace refresh")
     mode.add_argument("--automation-reopen-control", action="store_true", help="mint the same credential after reopen")
     mode.add_argument("--transfer", action="store_true", help="run background canvas and File Open drop tests")
+    mode.add_argument("--image-crop", action="store_true", help="verify background image cropping")
+    mode.add_argument("--image-crop-negative-control", action="store_true", help="drop the image crop Apply dispatch")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
@@ -3409,6 +3428,7 @@ if __name__ == "__main__":
     out = args.build
     automation = (args.automation or args.automation_negative_control or args.automation_projection_control
                   or args.automation_reopen_control)
+    image_crop = args.image_crop or args.image_crop_negative_control
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -3418,12 +3438,14 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring or args.vectors or args.workspace_keys or args.workspace_scenario or args.board_specs or args.scoped_files or args.transfer or automation:
+        if (args.viewport or args.paint or args.authoring or args.vectors or args.workspace_keys or args.workspace_scenario
+                or args.board_specs or args.scoped_files or args.transfer or automation or image_crop):
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
                           automation_projection_control=args.automation_projection_control,
-                          automation_reopen_control=args.automation_reopen_control)
+                          automation_reopen_control=args.automation_reopen_control,
+                          image_crop_negative_control=args.image_crop_negative_control)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
@@ -3447,6 +3469,8 @@ if __name__ == "__main__":
             elif args.transfer:
                 verify_transfer(product, folder, bun)
                 verify_drop(product, folder)
+            elif image_crop:
+                verify_image_crop(product, folder, args.visual_out)
             elif args.viewport:
                 verify_page_visits(product, folder)
                 print("Passed macOS page and viewport tests", flush=True)
