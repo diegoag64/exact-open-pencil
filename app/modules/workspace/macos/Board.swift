@@ -655,6 +655,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var marquee: Marquee?
   private enum DrawShape: String {
     case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME", section = "SECTION", polygon = "POLYGON"
+    case star = "STAR"
 
     var name: String { rawValue.capitalized }
   }
@@ -3800,9 +3801,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       } else if let rect = draft.map({ $0.pane.project($0.box) }) ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
         let border: NSBezierPath
         switch draft?.shape {
-        case .polygon:
+        case .polygon, .star:
+          let star = draft?.shape == .star
           NSColor(srgbRed: 217.0 / 255, green: 217.0 / 255, blue: 217.0 / 255, alpha: 1).setFill()
-          border = NSBezierPath(cgPath: trianglePath(in: rect))
+          border = NSBezierPath(cgPath: polygonalPath(in: rect, pointCount: star ? 5 : 3,
+                                                    innerRadius: star ? (3 - sqrt(CGFloat(5))) / 2 : nil))
         case .ellipse:
           Self.selectionColor.withAlphaComponent(0.08).setFill()
           border = NSBezierPath(ovalIn: rect)
@@ -4697,11 +4700,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard state?.tour != true else { return }
     apply(["kind": "create", "name": "Port witness", "x": 16, "y": 20, "width": 80, "height": 60])
   }
-  func armPolygon() {
+  func armPolygon() { armPolygonalShape(.polygon) }
+  func armStar() { armPolygonalShape(.star) }
+  private func armPolygonalShape(_ shape: DrawShape) {
     guard state?.tour == false, !busy, start == nil, !hand, zoomKey == nil, resizing == nil, !canReplaceText,
           window?.makeFirstResponder(self) == true, !busy else { return }
     clearHover()
-    drawTool = .polygon
+    drawTool = shape
   }
   func queueLabelHistory(_ kind: String) -> Bool {
     finishMarkedInput()

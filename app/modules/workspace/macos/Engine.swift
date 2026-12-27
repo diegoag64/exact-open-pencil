@@ -3,13 +3,16 @@ import CoreText
 import WebKit
 import UniformTypeIdentifiers
 
-func trianglePath(in box: CGRect) -> CGPath {
-  let inset = (2 - sqrt(CGFloat(3))) * box.width / 4
-  let base = box.minY + box.height * 0.75
+func polygonalPath(in box: CGRect, pointCount: Int, innerRadius: CGFloat? = nil) -> CGPath {
   let path = CGMutablePath()
-  path.move(to: CGPoint(x: box.midX, y: box.minY))
-  path.addLine(to: CGPoint(x: box.maxX - inset, y: base))
-  path.addLine(to: CGPoint(x: box.minX + inset, y: base))
+  let count = innerRadius == nil ? pointCount : pointCount * 2
+  for index in 0..<count {
+    let angle = 2 * CGFloat.pi * CGFloat(index) / CGFloat(count) - .pi / 2
+    let radius = index.isMultiple(of: 2) ? 1 : (innerRadius ?? 1)
+    let point = CGPoint(x: box.midX + box.width / 2 * radius * cos(angle),
+                        y: box.midY + box.height / 2 * radius * sin(angle))
+    if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
+  }
   path.closeSubpath()
   return path
 }
@@ -88,6 +91,8 @@ struct Layer: Decodable {
 
   struct Outline: Decodable {
     let type: String?
+    let pointCount: Int?
+    let starInnerRadius: CGFloat?
     let cornerRadius: CGFloat
     let smoothPath: [[CGFloat]]?
     let topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius: CGFloat
@@ -116,8 +121,8 @@ struct Layer: Decodable {
     if outline?.type == "ELLIPSE", circleStart == nil, savedCircle == nil {
       return CGPath(ellipseIn: localBox, transform: nil)
     }
-    if outline?.type == "POLYGON" {
-      return trianglePath(in: localBox)
+    if let outline, let count = outline.pointCount, outline.type == "POLYGON" || outline.type == "STAR" {
+      return polygonalPath(in: localBox, pointCount: count, innerRadius: outline.starInnerRadius)
     }
     guard let o = hoverOutline ?? outline, let steps = o.smoothPath else { return roundedPath }
     let path = CGMutablePath()
@@ -320,9 +325,8 @@ struct Layer: Decodable {
     if let circleStart {
       return !outline.fills.isEmpty && circleHit(local, start: circleStart, pad: pad) ? self : nil
     }
-    if outline.type == "ELLIPSE" || outline.type == "POLYGON" {
-      guard !outline.fills.isEmpty, inBounds(point, pad) else { return nil }
-      let path = outline.type == "POLYGON" ? trianglePath(in: localBox) : CGPath(ellipseIn: localBox, transform: nil)
+    if outline.type == "ELLIPSE" || outline.type == "POLYGON" || outline.type == "STAR" {
+      guard !outline.fills.isEmpty, inBounds(point, pad), let path = hoverPath else { return nil }
       return path.contains(local) || (pad > 0 &&
         path.copy(strokingWithWidth: 2 * pad, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(local)) ? self : nil
     }

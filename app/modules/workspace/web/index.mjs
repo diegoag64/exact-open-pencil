@@ -3849,6 +3849,7 @@ class Workspace {
     this.events.emit("minimapShown", !this.hideMinimap);
     this.events.emit("rectangleLabel", editLabels[code].rectangle);
     this.events.emit("polygonLabel", editLabels[code].polygon);
+    this.events.emit("starLabel", editLabels[code].star);
     for (const button of this.mobileHistory) {
       button.title = editLabels[code][button.dataset.action];
       button.setAttribute("aria-label", button.title);
@@ -4191,11 +4192,11 @@ class Workspace {
         return this.apply(null, { op: "chapter", forward: name === "nextChapter" });
       return;
     }
-    if (name === "polygon") {
+    if (name === "polygon" || name === "star") {
       if (this.busy || this.drag || this.hand || this.zoomKey || this.textSelection) return;
       this.activeCanvas().focus();
       this.clearHover();
-      this.drawTool = "POLYGON";
+      this.drawTool = name === "star" ? "STAR" : "POLYGON";
       return;
     }
     if (name === "toggleMinimap") {
@@ -5974,7 +5975,7 @@ class Workspace {
         ctx.stroke();
       } else if (outline?.type === "LINE") {
         strokeLine(ctx, 0, 0, width, 0);
-      } else if (outline?.type === "POLYGON") {
+      } else if (outline?.type === "POLYGON" || outline?.type === "STAR") {
         ctx.stroke(polygonPath(0, 0, outline));
       } else if (radii?.some(Boolean)) {
         if (outline.cornerSmoothing > 0) ctx.stroke(smoothOutline(outline));
@@ -6018,8 +6019,10 @@ class Workspace {
         ctx.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
         ctx.fill();
         ctx.stroke();
-      } else if (shapeDraft?.shape === "POLYGON") {
-        const path = polygonPath(x, y, { width, height, type: "POLYGON", pointCount: 3 });
+      } else if (shapeDraft?.shape === "POLYGON" || shapeDraft?.shape === "STAR") {
+        const type = shapeDraft.shape;
+        const path = polygonPath(x, y, { width, height, type, pointCount: type === "STAR" ? 5 : 3,
+          starInnerRadius: (3 - Math.sqrt(5)) / 2 });
         ctx.fillStyle = "#d9d9d9";
         ctx.fill(path);
         ctx.stroke(path);
@@ -7291,7 +7294,8 @@ class Workspace {
             this.state.visit !== shapeDraft.visit || this.state.revision !== shapeDraft.revision ||
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
             !(shape === "LINE" ? box.width > 0 : box.width >= 1 && box.height >= 1)) return;
-        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", POLYGON: "Polygon", RECTANGLE: "Rectangle", SECTION: "Section" }[shape],
+        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", POLYGON: "Polygon",
+          RECTANGLE: "Rectangle", SECTION: "Section", STAR: "Star" }[shape],
           ...box });
       }
       if (this.drag.tick) {

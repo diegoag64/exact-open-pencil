@@ -223,7 +223,7 @@ function insertShape(editor, page, intent) {
           }),
           fills: shape === "FRAME" ? [structuredClone(DEFAULT_FRAME_FILL)]
             : shape === "SECTION" ? [structuredClone(SECTION_DEFAULT_FILLS.light)]
-            : shape === "POLYGON" ? [structuredClone(DEFAULT_SHAPE_FILL)]
+            : shape === "POLYGON" || shape === "STAR" ? [structuredClone(DEFAULT_SHAPE_FILL)]
             : [{ type: "SOLID", color: { r: 0.25, g: 0.5, b: 0.75, a: 1 }, opacity: 1, visible: true }],
         },
         id,
@@ -277,8 +277,10 @@ function vectorLayer(node) {
     !node.internalOnly && !node.isMask;
 }
 
-function simplePolygon(node) {
-  return node?.type === "POLYGON" && node.pointCount === 3 && !node.cornerRadius &&
+function simplePolygonalShape(node) {
+  return ((node?.type === "POLYGON" && node.pointCount === 3) ||
+    (node?.type === "STAR" && node.pointCount === 5 && node.starInnerRadius > 0 && node.starInnerRadius < 1)) &&
+    !node.cornerRadius &&
     !node.isMask && !node.internalOnly && !node.fillGeometry.length && !node.strokes.some(paintShows);
 }
 
@@ -287,7 +289,7 @@ function simplePolygon(node) {
 // Path lettering needs the saved glyphs. Core places them relative to
 // the path box, which can differ from the enclosing selection box.
 function pageLeaf(node) {
-  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || simplePolygon(node) || vectorLayer(node) ||
+  return node?.type === "RECTANGLE" || simpleEllipse(node) || simpleLine(node) || simplePolygonalShape(node) || vectorLayer(node) ||
     (node?.type === "STICKY" && !node.isMask && !node.internalOnly && !node.skew) ||
     (node?.type === "TEXT" && !node.isMask && !node.internalOnly &&
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
@@ -606,9 +608,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       }
       continue;
     }
-    const polygon = simplePolygon(n) && graph.getNode(n.parentId)?.type === "CANVAS";
-    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse && !line && !polygon) continue;
-    if (!world && (line || n.rotation || n.skew || ((circle || ellipse || polygon || n.type === "TEXT") && (n.flipX || n.flipY)))) {
+    const polygonal = simplePolygonalShape(n) && graph.getNode(n.parentId)?.type === "CANVAS";
+    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse && !line && !polygonal) continue;
+    if (!world && (line || n.rotation || n.skew || ((circle || ellipse || polygonal || n.type === "TEXT") && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
       Object.assign(row, projectedBox(n, graph, row));
@@ -639,7 +641,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
     };
     if (line) row.outline.strokeCap = n.strokeCap;
-    if (polygon) row.outline.pointCount = n.pointCount;
+    if (polygonal) row.outline.pointCount = n.pointCount;
+    if (polygonal && n.type === "STAR") row.outline.starInnerRadius = n.starInnerRadius;
     if (world) row.worldOutline = true;
     if (circle || ellipse) {
       row.outline.arcData = n.arcData;

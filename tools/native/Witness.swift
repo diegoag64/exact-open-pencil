@@ -231,7 +231,7 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
-        if trial == "authoring-rectangle" || trial == "authoring-polygon" {
+        if ["authoring-rectangle", "authoring-polygon", "authoring-star"].contains(trial) {
           newDesign()
           try await settle()
           insert()
@@ -253,41 +253,49 @@ extension Board {
             else if type == .leftMouseDragged { mouseDragged(with: event) }
             else { mouseUp(with: event) }
           }
-          if trial == "authoring-polygon" {
-            armPolygon()
+          if trial == "authoring-polygon" || trial == "authoring-star" {
+            let star = trial == "authoring-star"
+            let shape = star ? "Star" : "Polygon"
+            let arm = star ? armStar : armPolygon
+            arm()
             pointer(.leftMouseDown, 480, 320)
             pointer(.leftMouseDragged, 400, 270)
             try await settle()
-            guard state?.revision == before.revision else { throw Failure("Polygon draft committed") }
+            guard state?.revision == before.revision else { throw Failure("\(shape) draft committed") }
             pointer(.leftMouseUp, 400, 270, .shift)
             try await settle()
             let square = CGRect(x: 400, y: 240, width: 80, height: 80)
-            guard let polygon = state?.selected, polygon.outline?.type == "POLYGON", polygon.name == "Polygon",
-                  state?.rows.map(\.id) == [first.id, polygon.id],
-                  state?.revision == before.revision + 1, state?.undo == "Create polygon",
-                  polygon.box == square else { throw Failure("Polygon creation") }
-            for (x, y, expected) in [(407.0, 248.0, [String]()), (440.0, 277.0, [polygon.id])] {
+            guard let drawn = state?.selected, drawn.outline?.type == shape.uppercased(), drawn.name == shape,
+                  state?.rows.map(\.id) == [first.id, drawn.id],
+                  state?.revision == before.revision + 1, state?.undo == "Create \(shape.lowercased())",
+                  drawn.box == square else { throw Failure("\(shape) creation") }
+            if star {
+              guard drawn.outline?.pointCount == 5, drawn.outline?.starInnerRadius == (3 - sqrt(CGFloat(5))) / 2
+                else { throw Failure("Star defaults") }
+            }
+            let outside = star ? (467.0, 280.0) : (407.0, 248.0)
+            for (x, y, expected) in [(outside.0, outside.1, [String]()), (440.0, 277.0, [drawn.id])] {
               pointer(.leftMouseDown, x, y)
               pointer(.leftMouseUp, x, y)
               try await settle()
-              guard state?.selection == expected else { throw Failure("Polygon canvas hit") }
+              guard state?.selection == expected else { throw Failure("\(shape) canvas hit") }
             }
             history("undo")
             try await settle()
-            guard state?.rows.map(\.id) == [first.id] else { throw Failure("Polygon creation undo") }
+            guard state?.rows.map(\.id) == [first.id] else { throw Failure("\(shape) creation undo") }
             history("redo")
             try await settle()
-            guard state?.rows.last?.box == square else { throw Failure("Polygon creation redo") }
+            guard state?.rows.last?.box == square else { throw Failure("\(shape) creation redo") }
             for cancel in [true, false] {
-              armPolygon()
+              arm()
               pointer(.leftMouseDown, 430, 330)
               pointer(.leftMouseDragged, cancel ? 470 : 430, 360)
               if cancel { key(53, "\u{1b}") }
               pointer(.leftMouseUp, cancel ? 470 : 430, 360)
               try await settle()
-              guard state?.revision == before.revision + 3 else { throw Failure("Cancelled or empty polygon") }
+              guard state?.revision == before.revision + 3 else { throw Failure("Cancelled or empty \(shape.lowercased())") }
             }
-            print("Passed background polygon authoring")
+            print("Passed background \(shape.lowercased()) authoring")
             return
           }
           key(15, "r")
