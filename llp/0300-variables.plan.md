@@ -2,8 +2,8 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/variables.mjs`, `engine/session.mjs`, `tools/session.py`, `tools/session/suite.mjs`, `tools/session/variables.mjs`
-**Source:** `packages/scene-graph/src/variables`, `packages/core/src/editor/variables`, `packages/core/src/editor/design-tokens.ts`, `packages/fig/tests/crate/variables.test.ts`, `tests/e2e/variables`
+**Governs:** `engine/variables.mjs`, `engine/styles.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `tools/session.py`, `tools/session/suite.mjs`, `tools/session/variables.mjs`, `tools/variable-resolvers.py`, `tools/session/resolvers.mjs`, `tools/variable-worker.py`, `tools/session/variable-worker.mjs`, `tools/session/worker-reference.mjs`, `tools/design-tokens.py`, `tools/session/design-tokens.mjs`
+**Source:** `packages/scene-graph/src/variables`, `packages/scene-graph/crate/src/variables`, `packages/core/src/editor/variables`, `packages/core/src/editor/design-tokens.ts`, `packages/fig/tests/crate/variables.test.ts`, `tests/e2e/variables`
 **Related:** LLP 0200, LLP 0207
 
 ## Properties
@@ -23,8 +23,20 @@
 
 ## Proof
 
-`python3 tools/session.py` checks session variable edits against pinned Core in Bun and Chromium and compares both step 3 fixtures in Bun. See [the measurements](../evidence/0300.md). No property is measured yet.
+`python3 tools/parity/scratch.py run python3 tools/session.py` checks session variable edits against pinned Core in Bun and Chromium and compares the FIG fixtures in Bun. See [the measurements](../evidence/0300.md). The full property remains unmeasured.
 
-Done in step 1: collection and mode editing, inherited mode selection, typed values, aliases, composed colors, formulas, easing and timing values, and unresolved diagnostics, as session commands.
+Done in step 1: collection and mode editing, inherited mode selection, typed values, aliases, composed colors, formulas, easing and timing values, unresolved diagnostics, layer variable binding and unbinding, and shared styles (create, apply, update and detach), as session commands.
 
-Next open step, still in step 1: binding controls, shared styles, and the TS and Rust comparison. No interface or host sends the new commands, and the session delta does not report paint changes. Step 2 must install the text measurer for them in the FIG worker.
+Step 5 adds variable binding and unbinding on selected characters and text styles as session commands. The 93-case session suite, FIG save/reopen and undo comparison, and [two-mode export](../evidence/0300.md#selected-character-and-text-style-bindings) verify the new boundary.
+
+Step 6 compares the session's strict TypeScript results and the TypeScript canvas resolver with pinned Rust for each imported variable and mode in both fixtures and a synthetic FIG. Run `python3 tools/parity/scratch.py run python3 tools/variable-resolvers.py`; see [the comparison and control](../evidence/0300.md#typescript-and-rust-variable-resolvers). This is a read-only comparison, not a change to the runtime resolver.
+
+Step 7 installs Core's renderer measurer for variable and style edits and their history in the FIG worker. A synthetic FIG's text and enclosing frame match pinned Core's geometry and rasters through apply, undo and redo. Run `python3 tools/parity/scratch.py run python3 tools/variable-worker.py`; see [the comparison and controls](../evidence/0300.md#variable-and-style-reflow-in-the-fig-worker).
+
+Step 8 refuses variable value and mode edits that would erase baked path lettering, including on previously unopened FIG pages. Other value and mode edits still apply. Run `python3 tools/parity/scratch.py run python3 tools/session.py`; see [the comparison and controls](../evidence/0300.md#variable-edits-on-path-text).
+
+Step 9 matches pinned Core for DTCG export and import (including alias identity, one-step undo/redo and FIG reopen), CSS and Tailwind export, and variable import from HTML and CSS. The comparison uses a Light/Dark collection and an alias that changes a bound fill by mode. Run `python3 tools/parity/scratch.py run python3 tools/design-tokens.py`; see [the comparison and controls](../evidence/0300.md#design-token-and-css-import-and-export).
+
+Next open step, in implementation item 2: preserve external references and variable identity across copies, and verify cycle and missing-target behavior through copy and reopen.
+
+Removing a style and applying a style to selected characters have no session command. As in Core, every style in a file counts as local, so a library copy is not refused. Style updates check for path text on materialized pages; text-style binding also checks previously unopened pages. Styles refuse shader paints and effects, except applying a file's Figma shader: Core takes none into a style from a layer, and applying copies no preset. Applying or detaching a style follows the reference picker: a layer keeps its own variable bindings and does not take the style's, although updating the style then binds its users as the plugin API does. No interface or host sends the variable or style commands yet, text style commands need their faces loaded first, and the session delta does not report paint changes. A saved file gives a new style a different ID, so a host must read style IDs again after reopening.

@@ -171,6 +171,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     DispatchQueue.main.async { [weak self] in
       guard let self, !closed, active.isEmpty else { return }
       focusHome?()
+      restoreDrafts()
     }
   }
 
@@ -260,7 +261,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       limitChanged?(String(recentLimit))
       publishRecents()
       if !recentStore.bool(forKey: welcomeKey) { welcome?("home") }
-      else if active.isEmpty { focusHome?() }
+      else {
+        if active.isEmpty { focusHome?() }
+        restoreDrafts()
+      }
     }
   }
 
@@ -294,25 +298,87 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  private func remember(_ url: URL) {
+  private func remember(_ url: URL, replacing previous: String? = nil, refreshBookmark: Bool = false) async {
+    let store = ScopedFileRecords.shared
     let path = url.standardizedFileURL.path
-    let token = recentFiles.first { $0.path == path }?.token ?? UUID().uuidString
-    recentFiles.removeAll { $0.path == path }
+    if refreshBookmark || previous != path {
+      do { try await store.remember(url) }
+      catch { return }
+    }
+    guard !closed else { return }
+    let token = recentFiles.first { $0.path == path || $0.path == previous }?.token ?? UUID().uuidString
+    recentFiles.removeAll { $0.path == path || $0.path == previous }
     recentFiles.insert((token, path), at: 0)
+    let evicted = recentFiles.dropFirst(recentLimit).map { $0.path }
     recentFiles = Array(recentFiles.prefix(recentLimit))
     recentStore.set(recentFiles.map { $0.path }, forKey: recentKey)
     publishRecents()
+    if let previous, previous != path { try? await store.forget(path: previous) }
+    for path in evicted { try? await store.forget(path: path) }
   }
 
   func forget(_ token: String) {
+    run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      await forgetRecent(token)
+    }
+  }
+
+  private func forgetRecent(_ token: String) async {
+    let removed = recentFiles.enumerated().filter { $0.offset >= recentLimit || $0.element.token == token }
     recentFiles = recentFiles.prefix(recentLimit).filter { $0.token != token }
     recentStore.set(recentFiles.map { $0.path }, forKey: recentKey)
     publishRecents()
+    for (_, item) in removed { try? await ScopedFileRecords.shared.forget(path: item.path) }
   }
 
   func reopen(_ token: String) {
     guard let item = recentFiles.first(where: { $0.token == token }) else { return }
-    open(URL(fileURLWithPath: item.path))
+    run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      let store = ScopedFileRecords.shared
+      let grant: ScopedFile
+      let data: Data
+      let needsBookmark: Bool
+      do {
+        let resolved = try await store.reopen(path: item.path)
+        needsBookmark = resolved == nil
+        grant = resolved ?? ScopedFile(URL(fileURLWithPath: item.path), access: .read)
+        guard let bytes = try await store.read(grant) else {
+          throw CocoaError(.fileReadNoSuchFile)
+        }
+        data = bytes
+      } catch {
+        guard !closed else { return }
+        await forgetRecent(token)
+        throw Failure((documentErrors["open"] ?? "Could not open FIG.") + " " + error.localizedDescription)
+      }
+      guard !closed else { return }
+      let url = grant.url
+      let path = url.standardizedFileURL
+      if let existing = paths.first(where: { $0.value == path }) {
+        switchTab(existing.key)
+      } else {
+        try await loadDocument(url, name: url.lastPathComponent, bytes: data, rememberFile: false)
+      }
+      await remember(url, replacing: item.path, refreshBookmark: needsBookmark)
+    }
+  }
+
+  private func restoreDrafts() {
+    run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      var failures: [String] = []
+      for draft in try await ScopedFileRecords.shared.drafts() {
+        guard !closed else { return }
+        do { try await loadDocument(nil, name: draft.name, bytes: draft.bytes, draftId: draft.id) }
+        catch { failures.append(error.localizedDescription) }
+      }
+      if !failures.isEmpty { throw Failure(failures.joined(separator: "\n")) }
+    }
+  }
+
+  private func clearStorageNotice() {
+    guard operationKey == "working" else { return }
+    if let state { showRevision(state) }
+    else { showNotice("") }
   }
 
   func tour() {
@@ -348,17 +414,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   var selected: ((String, Bool) -> Void)?
   var unsaved: ((String) -> Void)?
   private var pendingClose: (id: String, revision: Int, owner: String)?
+  var onAutomationConsent: ((String) -> Void)?
+  private var pendingAutomationConsent: (tabId: String, reply: ([String: Any]) -> Void)?
+  private var automationCalls = Set<String>()
+  private var automationRefreshes = Set<String>()
   var removed: ((String) -> Void)?
   var canSplit: ((Bool) -> Void)?
   var historyState: ((String) -> Void)?
   private struct Document {
     let engine: Engine
     let filename: String
-    let state: Snapshot
+    var state: Snapshot
     let anchors: [Int: PanelAnchor]
     let ratios: [String: CGFloat]
-    let pictures: [String: (NSImage, CGPoint)]
-    let checks: [String: Checklist]
+    var pictures: [String: (NSImage, CGPoint)]
+    var checks: [String: Checklist]
   }
   private var tabs = [String: Document]()
   private var order = [String]()
@@ -584,7 +654,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private var marquee: Marquee?
   private enum DrawShape: String {
-    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE"
+    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME", section = "SECTION", polygon = "POLYGON"
+    case star = "STAR"
 
     var name: String { rawValue.capitalized }
   }
@@ -2977,7 +3048,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
     guard let row = state.layerHit(in: index, at: world, scale: pane.scale,
                                    deep: command),
-          row.frame != true || row.ownsGaps == true || (row.nested == true && row.contents != nil) ||
+          row.frame != true || row.movableFrame == true || row.ownsGaps == true || (row.nested == true && row.contents != nil) ||
             (command && row.hasPaint == true),
           !(state.paneSelections?[index] ?? state.selection).contains(row.id)
       else { clearHover(); return }
@@ -3728,9 +3799,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         line.lineWidth = 1
         line.stroke()
       } else if let rect = draft.map({ $0.pane.project($0.box) }) ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
-        Self.selectionColor.withAlphaComponent(0.08).setFill()
-        let border = draft?.shape == .ellipse ? NSBezierPath(ovalIn: rect) : NSBezierPath(rect: rect)
-        if draft?.shape == .ellipse { border.fill() } else { rect.fill() }
+        let border: NSBezierPath
+        switch draft?.shape {
+        case .polygon, .star:
+          let star = draft?.shape == .star
+          NSColor(srgbRed: 217.0 / 255, green: 217.0 / 255, blue: 217.0 / 255, alpha: 1).setFill()
+          border = NSBezierPath(cgPath: polygonalPath(in: rect, pointCount: star ? 5 : 3,
+                                                    innerRadius: star ? (3 - sqrt(CGFloat(5))) / 2 : nil))
+        case .ellipse:
+          Self.selectionColor.withAlphaComponent(0.08).setFill()
+          border = NSBezierPath(ovalIn: rect)
+        default:
+          (draft?.shape == .frame || draft?.shape == .section ? NSColor.white : Self.selectionColor.withAlphaComponent(0.08)).setFill()
+          border = NSBezierPath(rect: rect)
+        }
+        border.fill()
         Self.selectionColor.setStroke()
         border.lineWidth = 1
         border.stroke()
@@ -3821,7 +3904,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       linkField.textColor = draft == nil ? .labelColor : .systemRed
     }
     for (field, value) in [(xField, row?.panel?.x ?? row?.x), (yField, row?.panel?.y ?? row?.y)] {
-      field.isEnabled = (!busy || row?.id == rangeLengthBlurTarget) && row?.nested != true && row?.frame != true && row?.locked != true && row != nil
+      field.isEnabled = (!busy || row?.id == rangeLengthBlurTarget) && row?.nested != true &&
+        (row?.frame != true || row?.movableFrame == true) && row?.locked != true && row != nil
       if field.currentEditor() != nil && field.isEnabled { continue }
       field.stringValue = value.map { String(Double($0)) } ?? ""
     }
@@ -3830,15 +3914,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                     keepingPaintSample: Bool = false) throws {
     var cache = replacing ? [:] : pictures
     var markers = replacing ? [:] : checks
-    for id in next.clearedImages {
-      cache.removeValue(forKey: id)
-      markers.removeValue(forKey: id)
-    }
-    for raster in next.images {
-      guard let image = NSImage(data: raster.data) else { throw Failure("Invalid raster") }
-      markers[raster.id] = raster.checks
-      cache[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))
-    }
+    try cacheRasters(next, pictures: &cache, checks: &markers)
     if replacing {
       anchors.removeAll()
       if !consumePicker || pickers.remove(active) == nil {
@@ -3871,6 +3947,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     state = next
     preservingPaintSample = false
     present(next)
+  }
+
+  private func cacheRasters(_ next: Snapshot, pictures: inout [String: (NSImage, CGPoint)],
+                            checks: inout [String: Checklist]) throws {
+    for id in next.clearedImages {
+      pictures.removeValue(forKey: id)
+      checks.removeValue(forKey: id)
+    }
+    for raster in next.images {
+      guard let image = NSImage(data: raster.data) else { throw Failure("Invalid raster") }
+      checks[raster.id] = raster.checks
+      pictures[raster.id] = (image, CGPoint(x: raster.dx, y: raster.dy))
+    }
   }
 
   func controlTextDidChange(_ notification: Notification) {
@@ -4089,7 +4178,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       afterTransfer = { [weak self] in self?.closeTab(prompt: prompt) }
       return
     }
-    guard !busy, !closed, start == nil, let index = order.firstIndex(of: active) else { return }
+    guard !busy, !closed, start == nil, !awaitingAutomation(active),
+          let index = order.firstIndex(of: active) else { return }
     if let state, state.dirty {
       pendingClose = (active, state.revision, active)
       (prompt ?? unsaved)?(filename)
@@ -4105,7 +4195,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           let index = order.firstIndex(of: pending.id) else { return }
     let target = pending.id == active ? state : tabs[pending.id]?.state
     guard target?.revision == pending.revision, target?.dirty == true else { return }
-    if choice == "discard" { removeTab(at: index) }
+    if choice == "discard", let engine = pending.id == active ? engine : tabs[pending.id]?.engine {
+      run(onSuccess: { [weak self] in self?.removeTab(at: index) }) {
+        let _: Bool = try await engine.request(["op": "scopedDiscard"])
+      }
+    }
     if choice == "save" { saveCopy(closeAfter: true, target: pending.id) }
   }
 
@@ -4133,6 +4227,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   func closeInactive(_ id: String) {
     guard !busy, !closed, start == nil, resizing == nil, id != active,
+          !awaitingAutomation(id),
           pickers.contains(id) || tabs[id] != nil,
           let index = order.firstIndex(of: id) else { return }
     if let tab = tabs[id], tab.state.dirty {
@@ -4145,6 +4240,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func removeTab(at index: Int) {
     let id = order.remove(at: index)
+    dismissAutomationConsent(for: id)
     hiddenGuides.remove(id)
     hiddenRulers.remove(id)
     hiddenGrids.remove(id)
@@ -4169,16 +4265,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func open(_ url: URL) {
     let path = url.standardizedFileURL
     if let existing = paths.first(where: { $0.value == path }) {
-      activate(existing.key)
-      remember(path)
+      run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+        switchTab(existing.key)
+        await remember(url)
+      }
       return
     }
-    load(path, name: url.lastPathComponent)
+    load(url, name: url.lastPathComponent)
   }
   private func load(_ path: URL?, name: String, tour: Bool = false) {
     run { [self] in try await loadDocument(path, name: name, tour: tour) }
   }
-  private func loadDocument(_ path: URL?, name: String, tour: Bool = false) async throws {
+  private func loadDocument(_ path: URL?, name: String, tour: Bool = false, bytes: Data? = nil,
+                            draftId: String? = nil, rememberFile: Bool = true) async throws {
     let next = Engine()
     pending = next
     defer {
@@ -4190,20 +4289,135 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     try await next.start()
     guard !closed else { return }
-    var message: [String: Any] = ["op": tour ? "tour" : "new"]
-    if let path {
-      message = ["op": "open", "name": name, "data": try Data(contentsOf: path).base64EncodedString()]
+    var data = bytes
+    if data == nil, let path {
+      let grant = ScopedFile(path, access: .read)
+      data = try await ScopedFileRecords.shared.read(grant)
+      guard data != nil else {
+        throw CocoaError(.fileReadNoSuchFile)
+      }
+    }
+    var message: [String: Any] = ["op": tour ? "tour" : "new", "name": name]
+    if let data {
+      message = ["op": "open", "name": name, "data": data.base64EncodedString()]
+      if let draftId {
+        message["recovered"] = true
+        message["draftId"] = draftId
+      }
     }
     let snapshot: Snapshot = try await next.request(message)
     guard !closed else { return }
     park()
     let previous = filename
     filename = name
-    do { try show(snapshot, replacing: true, consumePicker: path == nil && !tour) }
+    do { try show(snapshot, replacing: true, consumePicker: path == nil && draftId == nil && !tour) }
     catch { tabs.removeValue(forKey: active); filename = previous; throw error }
-    if let path { paths[active] = path; remember(path) }
     engine = next
+    bindAutomation(next, tabId: active)
+    if let path {
+      paths[active] = path.standardizedFileURL
+      if rememberFile { await remember(path) }
+    }
     if path != nil { window?.makeFirstResponder(self) }
+  }
+
+  func automationRequest(_ message: [String: Any], in tabId: String) async throws -> [String: Any] {
+    guard !closed, order.contains(tabId), let target = tabId == active ? engine : tabs[tabId]?.engine else {
+      return ["ok": false, "error": ["code": "transport_error"]]
+    }
+    guard message["tabId"] as? String == tabId else {
+      return ["ok": false, "error": ["code": "wrong_session"]]
+    }
+    guard message["op"] as? String == "automationCall" else {
+      return try await target.automationRequest(message)
+    }
+    guard pendingClose?.id != tabId, automationCalls.insert(tabId).inserted else {
+      return ["ok": false, "error": ["code": "busy"]]
+    }
+    defer { automationCalls.remove(tabId) }
+    let reply = try await target.automationRequest(message)
+    let displayed = active == tabId ? state : tabs[tabId]?.state
+    if let result = reply["result"] as? [String: Any], let revision = result["revision"] as? Int,
+       let displayed, revision > displayed.revision {
+      refreshAutomation(tabId, target: target)
+    }
+    return reply
+  }
+
+  private func awaitingAutomation(_ id: String) -> Bool {
+    automationCalls.contains(id) || automationRefreshes.contains(id)
+  }
+
+  private func bindAutomation(_ target: Engine, tabId: String) {
+    target.onAutomationConsent = { [weak self, weak target] prompt, reply in
+      guard let self, let target, !closed, order.contains(tabId), pendingAutomationConsent == nil,
+            pendingClose == nil, window?.attachedSheet == nil, let onAutomationConsent,
+            let snapshot = active == tabId ? state : tabs[tabId]?.state,
+            target === (active == tabId ? engine : tabs[tabId]?.engine),
+            prompt["tabId"] as? String == tabId, prompt["docId"] as? String == snapshot.doc,
+            prompt["incarnation"] as? String == snapshot.incarnation,
+            let client = prompt["clientName"] as? String, let origin = prompt["origin"] as? String,
+            let access = prompt["access"] as? String else {
+        reply(["approved": false])
+        return
+      }
+      func label(_ value: String) -> String {
+        let clean = value.unicodeScalars.compactMap { scalar -> Unicode.Scalar? in
+          switch scalar.value {
+          case 0x0A, 0x0D, 0x85, 0x2028, 0x2029: return " "
+          case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: return nil
+          default: return scalar
+          }
+        }
+        return "\u{2068}" + String(String.UnicodeScalarView(clean)) + "\u{2069}"
+      }
+      let name = active == tabId ? filename : tabs[tabId]?.filename ?? ""
+      pendingAutomationConsent = (tabId, reply)
+      onAutomationConsent([
+        "Client: " + label(client), "Origin: " + label(origin),
+        "Tab: " + label(name) + " · " + label(tabId),
+        "Document: " + label(snapshot.doc), "Requested access: " + label(access)
+      ].joined(separator: "\n"))
+    }
+    target.onAutomationChanged = { [weak self, weak target] in
+      if let target { self?.refreshAutomation(tabId, target: target) }
+    }
+  }
+
+  func resolveAutomationConsent(_ choice: String) {
+    let pending = pendingAutomationConsent
+    pendingAutomationConsent = nil
+    pending?.reply(choice == "read" ? ["approved": true, "access": "read"] : ["approved": choice == "edit"])
+  }
+
+  private func dismissAutomationConsent(for id: String) {
+    guard pendingAutomationConsent?.tabId == id else { return }
+    resolveAutomationConsent("deny")
+    onAutomationConsent?("")
+  }
+
+  private func refreshAutomation(_ id: String, target: Engine) {
+    guard automationRefreshes.insert(id).inserted else { return }
+    Task { @MainActor [weak self, weak target] in
+      guard let self else { return }
+      while !closed, order.contains(id),
+            busy || start != nil || resizing != nil || hasMarkedText() || styleRange != nil || rangeLink != nil {
+        try? await Task.sleep(for: .milliseconds(50))
+      }
+      automationRefreshes.remove(id)
+      guard let target, !closed, order.contains(id) else { return }
+      run(keepingLabel: true) { [self] in
+        let next: Snapshot = try await target.request(["op": "automationSnapshot"])
+        guard !closed else { return }
+        if active == id, engine === target {
+          try show(next)
+        } else if var tab = tabs[id], tab.engine === target {
+          try cacheRasters(next, pictures: &tab.pictures, checks: &tab.checks)
+          tab.state = next
+          tabs[id] = tab
+        }
+      }
+    }
   }
 
   // Exact's own drop host takes only text fields, so files land on the canvas.
@@ -4331,11 +4545,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if let existing = paths.first(where: { $0.value == path }) {
           // The batch already owns the board. Showing the tab again clears Working…
           if existing.key != active { switchTab(existing.key) } else if let state { present(state) }
-          remember(path)
+          await remember(file)
         } else if path.pathExtension.lowercased() != "fig" {
           failures.append((documentErrors["unsupported"] ?? "Unsupported file. Choose a .fig document.") + " " + name)
         } else {
-          do { try await loadDocument(path, name: path.lastPathComponent) }
+          do { try await loadDocument(file, name: path.lastPathComponent) }
           catch {
             let detail = error is UnsupportedPage ? operationLabels["page"] ?? "This page has unsupported layers." : error.localizedDescription
             failures.append((documentErrors["open"] ?? "Could not open FIG.") + " " + name + ": " + detail)
@@ -4417,24 +4631,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         self.closeTab()
       }
     }) { [self] in
-      let copy: Copy = try await engine.request(["op": "save", "revision": state.revision, "visit": state.visit])
-      guard !closed else { return }
-      var failure: Error?
-      do { try copy.data.write(to: url, options: .withoutOverwriting) }
-      catch { failure = error }
-      let ack: Snapshot = try await engine.request(["op": "ack", "revision": copy.revision,
-                                                    "written": failure == nil])
+      let grant = ScopedFile(url, access: .create)
+      engine.scopedFiles.grant(grant)
+      defer { engine.scopedFiles.revoke(grant.id) }
+      let ack: Snapshot = try await engine.request(["op": "scopedSave", "id": grant.id,
+                                                    "revision": state.revision, "visit": state.visit])
       guard !closed else { return }
       if background {
-        guard failure == nil, ack.revision == state.revision, !ack.dirty else {
-          throw failure ?? Failure("Copy not acknowledged")
+        guard ack.revision == state.revision, !ack.dirty else {
+          throw Failure("Copy not acknowledged")
         }
         if let index = order.firstIndex(of: id) { removeTab(at: index) }
       } else {
         try show(ack)
       }
-      if let failure { throw failure }
-      remember(url)
+      await remember(url)
     }
   }
   private struct AppliedSnapshot: Decodable {
@@ -4488,6 +4699,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func insert() {
     guard state?.tour != true else { return }
     apply(["kind": "create", "name": "Port witness", "x": 16, "y": 20, "width": 80, "height": 60])
+  }
+  func armPolygon() { armPolygonalShape(.polygon) }
+  func armStar() { armPolygonalShape(.star) }
+  private func armPolygonalShape(_ shape: DrawShape) {
+    guard state?.tour == false, !busy, start == nil, !hand, zoomKey == nil, resizing == nil, !canReplaceText,
+          window?.makeFirstResponder(self) == true, !busy else { return }
+    clearHover()
+    drawTool = shape
   }
   func queueLabelHistory(_ kind: String) -> Bool {
     finishMarkedInput()
@@ -4753,9 +4972,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    let letter = typesOther(event, comma: false) ? [15: "r", 31: "o", 37: "l"][Int(event.keyCode)] : key?.lowercased()
-    let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line]
-    if flags.isEmpty, let letter, let shape = shapes[letter] {
+    let letter = typesOther(event, comma: false) ? [1: "s", 3: "f", 15: "r", 31: "o", 37: "l"][Int(event.keyCode)] : key?.lowercased()
+    let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line, "f": .frame]
+    let shape = flags == [.shift] ? (letter == "s" ? DrawShape.section : nil) : flags.isEmpty ? letter.flatMap { shapes[$0] } : nil
+    if let shape {
       if !event.isARepeat && !busy && start == nil && !hand && zoomKey == nil && resizing == nil {
         clearHover()
         drawTool = shape
@@ -6327,10 +6547,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       return
     }
-    // Shift can toggle a rectangle alongside a frame, but the worker
-    // cannot move an unlocked frame. Locked members stay in place.
+    // Shift can toggle alongside read-only frames without arming a move.
     if let hit, event.modifierFlags.contains(.shift),
-       hit.frame == true || rows.contains(where: { $0.frame == true && $0.locked != true && selected.contains($0.id) }) {
+       (hit.frame == true && hit.movableFrame != true) ||
+       rows.contains(where: { $0.frame == true && $0.movableFrame != true && $0.locked != true && selected.contains($0.id) }) {
       // Inactive presses go through paneCommand so an open position
       // field commits before activation. For removal, wait for release.
       if state.activePane == nil || state.activePane == index {
@@ -6349,7 +6569,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     let pressIDs = hit.map { $0.nested == true && selected.contains($0.id) ? selected : [$0.id] } ?? []
     let activating = index != (state.activePane ?? 0)
-    if activating && (hit == nil || hit?.nested == true || hit?.frame == true ||
+    if activating && (hit == nil || hit?.nested == true || (hit?.frame == true && hit?.movableFrame != true) ||
                       busy || inspectorFocused) {
       paneCommand("focusPane", index: index, ids: pressIDs)
       if busy, let hit, hit.nested == true {
@@ -6360,10 +6580,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     window?.makeFirstResponder(self)
     guard !busy else { return }
-    if let hit, hit.nested != true, hit.frame != true {
+    if let hit, hit.nested != true, hit.frame != true || hit.movableFrame == true {
       // Keep the pressed row while the engine acknowledges its selection.
       // Pointer events can finish the gesture before the reply arrives.
-      let candidates = rows.filter { ($0.frame != true || $0.locked == true) && $0.nested != true }
+      let candidates = rows.filter { ($0.frame != true || $0.movableFrame == true || $0.locked == true) && $0.nested != true }
       let eligible = Set(candidates.map(\.id))
       let extend = selected.allSatisfy { eligible.contains($0) }
       let shift = extend && event.modifierFlags.contains(.shift)
@@ -6714,6 +6934,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
     cancelOperation(nil)
     closed = true
+    if let id = pendingAutomationConsent?.tabId { dismissAutomationConsent(for: id) }
     restoreAppearance()
     afterEdit = nil
     drops = []

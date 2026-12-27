@@ -2,11 +2,14 @@
 // acknowledges a save. Views receive closures scoped to a single attachment.
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
-import { createEditor } from "@open-pencil/core";
-import { populateFigPage } from "@open-pencil/core/io/formats/fig";
+import { createEditor, getNodeEditCapability } from "@open-pencil/core";
+import { PEN_CLOSE_MIN_POINTS } from "@open-pencil/core/constants";
+import { exportDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
+import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { getTextMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
+import { tokenStylesheet } from "@open-pencil/dom-css/export";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { resolveEffectiveBindingValue } from "../node_modules/@open-pencil/vue/src/controls/binding-provider/resolution.ts";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
@@ -22,10 +25,14 @@ import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-g
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
-import { collectionEdits, collectionError, editCollection, modeError, needsTextMeasurer, resolveOnPage,
-  setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
+import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
+  onPage, planDesignTokens, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles, variableDefinition } from "./variables.mjs";
+import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
+import { componentEdits, componentError, editComponent, remapComponent, unchangedComponent } from "./components.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
+import { createVectorController } from "./vector.mjs";
+import { drawableFill } from "./shader-fills.mjs";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -126,9 +133,14 @@ const autoModes = [...flexModes, "GRID"];
 const layoutModes = ["NONE", ...autoModes];
 const alignments = ["MIN", "CENTER", "MAX"];
 const sizingAxes = new Map([["widthSizing", "HORIZONTAL"], ["heightSizing", "VERTICAL"]]);
+const paddingPairs = new Map([
+  ["paddingHorizontal", ["paddingLeft", "paddingRight"]],
+  ["paddingVertical", ["paddingTop", "paddingBottom"]],
+]);
 const layoutLengths = new Map([
   ["itemSpacing", flexModes], ["gridColumnGap", ["GRID"]], ["gridRowGap", ["GRID"]],
   ["paddingTop", autoModes], ["paddingRight", autoModes], ["paddingBottom", autoModes], ["paddingLeft", autoModes],
+  ...[...paddingPairs.keys()].map(field => [field, autoModes]),
 ]);
 const visibleSolid = fill => fill.visible && fill.type === "SOLID";
 
@@ -148,8 +160,19 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const variableEdits = new Set(["variableMode", "variableValue", ...collectionEdits]);
-const edits = new Set([...textEdits, ...variableEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
+export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "vector", "undo", "redo"]);
+const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
+const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
+  "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
+
+export function shaderPaintTargets({ id, ids }) {
+  if (ids === undefined) return key(id) ? [id] : [];
+  if (id !== undefined || !Array.isArray(ids) || new Set(ids).size !== ids.length)
+    return [];
+  for (const target of ids) if (!key(target)) return [];
+  return ids;
+}
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -519,7 +542,7 @@ function row({ id, parentId, name, x, y, width, height, opacity, locked, type, c
   return { id, parentId, name, x, y, width, height, opacity,
     ...(locked && { locked }),
     ...(type === "FRAME" && guides.length && { guides: structuredClone(guides) }),
-    ...(type === "FRAME" && !childIds.length && { emptyFrame: true }) };
+    ...((type === "FRAME" || type === "SECTION") && !childIds.length && { emptyFrame: true }) };
 }
 
 // New documents can use an isolated GUID generator in a test.
@@ -536,10 +559,11 @@ export function insertLine(editor, page, { name, x, y, width, rotation }, id) {
 }
 
 // Adopt the reader's graph directly so the writer retains its original archive.
-export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
+export function bindDocument(doc, graph, insertShape, initiallyDirty = false, canCreateShape = () => true) {
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
+  let vector = createVectorController(editor);
   const firstPage = editor.state.currentPageId;
   let history = editor.undo;
   // A move-only attachment can reverse its own moves, never a step that
@@ -563,7 +587,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     delta = null;
   const cursor = () => history.peekUndo()?.id ?? floor;
   const rows = (page) => graph.getChildren(page).map(row);
-  const live = (page, id) => graph.getNode(id)?.parentId === page;
+  function liveError(page, id) {
+    if (graph.getNode(id)?.parentId !== page) return "unknown-layer";
+    return getNodeEditCapability(graph, id).reason ?? null;
+  }
+  function shaderLayer(page, id) {
+    const node = graph.getNode(id);
+    return node && id !== page && graph.pageOf(id) === page &&
+      !graph.closest(id, layer => layer.locked || layer.internalOnly || layer.isMask) ? node : null;
+  }
   // A frame child can be selected without becoming a top-level edit target.
   // Its parent still owns the raster and the document delta.
   function selectable(page, id) {
@@ -633,9 +665,45 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     return frame?.type === "FRAME" && !frame.internalOnly && frame.parentId === page ? frame : null;
   }
 
+  function validateVector(page, { op, id, ids, points, closed, straight, operation, end, cap, vertexIndex, radius }) {
+    const pen = op === "penCommit";
+    if (pen || op === "pencilCommit") {
+      if (pen ? closed !== undefined && typeof closed !== "boolean" : straight !== undefined && typeof straight !== "boolean")
+        return "invalid";
+      return Array.isArray(points) && points.length >= (pen && closed ? PEN_CLOSE_MIN_POINTS : 2) &&
+        Array.from(points).every(point => point && finite(point.x, point.y) &&
+          (!pen || point.tangent === undefined || finite(point.tangent?.dx, point.tangent?.dy))) ? null : "invalid";
+    }
+    switch (op) {
+      case "boolean":
+        if (!booleanLabels.has(operation)) return "invalid";
+        break;
+      case "setStrokeEndpoint":
+        if ((end !== "start" && end !== "end") || !endpointCaps.has(cap)) return "invalid";
+        break;
+      case "flatten":
+      case "swapStrokeEndpoints":
+        break;
+      case "setVertexCornerRadius":
+        if (!Number.isInteger(vertexIndex) || vertexIndex < 0 || !finite(radius) || radius < 0) return "invalid";
+        // Fall through: this and reversal address one layer.
+      case "reverseOpenPath":
+        ids = [id];
+        break;
+      default:
+        return "invalid";
+    }
+    if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
+        !Array.from(ids).every(key)) return "invalid";
+    return ids.every(id => {
+      const node = graph.getNode(id);
+      return node?.parentId === page && !node.locked && !node.internalOnly && !node.isMask;
+    }) ? null : "unknown-layer";
+  }
+
   // Validate the whole batch before touching history. Batches group absolute
   // positions, so a malformed inner move cannot leave a partially applied edit.
-  function validate(page, intent, depth = 0) {
+  function validate(page, intent, selection, depth = 0) {
     if (!intent || typeof intent !== "object" || depth > 16) return "invalid";
     const { kind, id, x, y, width, height, name, zoom, value, items } = intent;
     if (depth && kind !== "move" && kind !== "batch") return "invalid";
@@ -664,11 +732,17 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
           return key(name) && finite(x, y, width, intent.rotation) && width > 0 && width <= 4096 &&
             height === 0 && Math.abs(intent.rotation) <= 180 ? null : "invalid";
         }
-        return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE") &&
+        return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" ||
+          intent.shape === "FRAME" || intent.shape === "SECTION" || intent.shape === "POLYGON" ||
+          intent.shape === "STAR") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
-          (intent.shape !== "ELLIPSE" || (width <= 4096 && height <= 4096))
+          ((intent.shape === undefined || intent.shape === "RECTANGLE") ||
+            (width <= 4096 && height <= 4096)) &&
+          canCreateShape(intent)
           ? null
           : "invalid";
+      case "vector":
+        return validateVector(page, intent);
       case "select":
         return Array.isArray(intent.ids) && intent.ids.every(id => selectable(page, id)) ? null : "unknown-layer";
       case "camera":
@@ -715,23 +789,32 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         return null;
       }
       case "move":
-        if (!live(page, id)) return "unknown-layer";
-        return finite(x, y) ? null : "invalid";
+        return liveError(page, id) ?? (finite(x, y) ? null : "invalid");
       case "batch":
         if (!Array.isArray(items) || !items.length) return "invalid";
         for (const item of items) {
-          const error = validate(page, item, depth + 1);
+          const error = validate(page, item, selection, depth + 1);
           if (error) return error;
         }
         return null;
       case "opacity":
-        if (!live(page, id)) return "unknown-layer";
-        return finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid";
+        return liveError(page, id) ?? (finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid");
+      case "setShaderPaint": {
+        const targets = shaderPaintTargets(intent);
+        const { list, index, preset } = intent;
+        if (!targets.length || list !== "fills" || !Number.isInteger(index) || index < 0 || !drawableFill(preset))
+          return "invalid";
+        for (const target of targets) {
+          const node = shaderLayer(page, target);
+          if (!node) return "unknown-layer";
+          if (!node.fills[index]) return "invalid";
+        }
+        return null;
+      }
       case "setShaderEffect":
       case "setShaderEffects": {
-        const node = graph.getNode(id);
-        if (!node || id === page || graph.pageOf(id) !== page ||
-            graph.closest(id, layer => layer.locked || layer.internalOnly || layer.isMask)) return "unknown-layer";
+        const node = shaderLayer(page, id);
+        if (!node) return "unknown-layer";
         if (intent.kind === "setShaderEffects") {
           const { presets } = intent;
           if (!Array.isArray(presets) || presets.length > 8 || !Array.from(presets).every(drawableEffects))
@@ -744,13 +827,30 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
           ? null : "invalid";
       }
       case "delete":
-        return live(page, id) ? null : "unknown-layer";
+        return liveError(page, id);
+      case "componentCreate":
+      case "componentSetCreate":
+      case "instanceCreate":
+      case "instanceDetach":
+      case "instanceReset":
+      case "instanceSwap":
+        return componentError(graph, page, intent, selection);
       case "variableMode":
         return modeError(graph, page, intent);
       case "variableValue":
         return variableDefinition(graph, intent).reason ?? null;
+      case "variableBinding":
+        return bindingError(graph, page, intent);
+      case "designTokensImport":
+        return validDesignTokenFiles(intent.files) ? null : "invalid";
+      case "styleCreate":
+      case "styleUpdate":
+      case "styleApply":
+      case "styleBinding":
+        return styleError(graph, intent, target => onPage(graph, page, target));
       case "layout": {
-        if (!live(page, id)) return "unknown-layer";
+        const error = liveError(page, id);
+        if (error) return error;
         const { type, layoutMode, layoutWrap } = graph.getNode(id);
         const { field } = intent;
         if (!frameTypes.has(type)) return "invalid";
@@ -886,6 +986,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
   }
 
   function updateRevision(view, previous, oldest) {
+    editor.flushComponentSync();
     if (oldest && history.stacks.undo.length > 1 && !history.stacks.undo.includes(oldest))
       floor = oldest.id;
     revision++;
@@ -906,7 +1007,78 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     }
   }
 
-  function execute(view, intent, textBudget) {
+  function editVector(view, intent, renderContext) {
+    const { op, id, ids, end, cap, vertexIndex, radius, points, operation } = intent;
+    const { page, selection } = view;
+    editor.state.currentPageId = page;
+    editor.select(selection);
+    const before = cursor(), oldest = history.stacks.undo[0], previous = rows(page);
+    let result;
+    switch (op) {
+      case "penCommit":
+        // Core normally records each pen press. The workspace submits the entire gesture.
+        result = history.runBatch("Draw path", () => editor.recordEdit({ label: "Draw path", selection: "restore" }, () => {
+          for (const { x, y, tangent } of points) {
+            vector.penAddVertex(x, y, page);
+            if (tangent) vector.penSetDragTangent(tangent.dx, tangent.dy);
+          }
+          vector.penCommit(intent.closed ?? false);
+          return [...editor.state.selectedIds][0];
+        }));
+        break;
+      case "pencilCommit": {
+        const [first, ...samples] = points;
+        result = editor.recordEdit({ label: "Create vector", selection: "restore" }, () => {
+          vector.pencilBegin(first.x, first.y);
+          for (const { x, y } of samples) vector.pencilAddPoint(x, y, intent.straight);
+          return vector.pencilCommit(page);
+        });
+        break;
+      }
+      case "boolean":
+      case "flatten": {
+        if (op === "flatten" && !renderContext) return refuse("vector-refused");
+        const label = op === "flatten" ? "Flatten" : booleanLabels.get(operation);
+        const renderer = op === "flatten" ? renderContext.renderer : null;
+        if (renderer) editor.setCanvasKit(renderContext.ck, renderer);
+        try {
+          result = editor.recordEdit({ label, selection: "restore" }, () => {
+            editor.select(ids);
+            return op === "boolean" ? vector.booleanOperationSelected(operation) : vector.flattenSelected();
+          });
+        } finally {
+          if (renderer) editor.removeCanvasRenderer(renderer);
+        }
+        break;
+      }
+      case "setStrokeEndpoint":
+        result = vector.setStrokeEndpoint(ids, end, cap);
+        break;
+      case "swapStrokeEndpoints":
+        result = vector.swapStrokeEndpoints(ids);
+        break;
+      case "reverseOpenPath":
+        result = vector.reverseOpenPath(id);
+        break;
+      case "setVertexCornerRadius":
+        result = vector.setVertexCornerRadius(id, vertexIndex, radius);
+        break;
+    }
+    if (!result) {
+      editor.select(selection);
+      return refuse("vector-refused");
+    }
+    if (cursor() === before) return metadata(view);
+    const created = typeof result === "string" ? result : undefined;
+    sequence++;
+    view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
+    emptied = picker = typing = null;
+    updateRevision(view, previous, oldest);
+    journal.push({ view: view.token, intent, created });
+    return { ...metadata(view), created };
+  }
+
+  function execute(view, intent, textBudget, renderContext) {
     const { kind, id, x, y } = intent ?? {};
     if (!local.has(kind) && !edits.has(kind)) return refuse("invalid");
     if (!allowed(view, kind)) return refuse("forbidden");
@@ -933,8 +1105,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       // Keep only metadata in the retry cache. Sync pulls the new page's rows.
       return metadata(view);
     }
-    const error = validate(page, intent);
+    const error = validate(page, intent, view.selection);
     if (error) return refuse(error);
+    if (kind === "vector") return editVector(view, intent, renderContext);
     // Core's low-level updater records edited fields even for an unchanged value.
     if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
     const style = insertionStyle(view, intent);
@@ -950,18 +1123,33 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
-    if (unchangedVariable(graph, intent)) return metadata(view);
-    const lays = variableEdits.has(kind) ||
-      (kind === "undo" && variableEntries.has(history.peekUndo())) ||
-      (kind === "redo" && variableEntries.has(history.peekRedo()));
-    if (lays && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
+    if (componentEdits.has(kind) && unchangedComponent(graph, intent, view.selection)) return metadata(view);
+    if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
+    const importsTokens = kind === "designTokensImport";
+    const mayReshapePath = kind === "variableValue" || kind === "variableMode" || importsTokens;
+    if (kind === "styleBinding" || mayReshapePath) {
+      try {
+        if (populateAllFigPages(graph)) {
+          const error = validate(page, intent, view.selection);
+          if (error) return refuse(error);
+        }
+      } catch {
+        return refuse("page-load");
+      }
+    }
+    if (laysVariables(kind) && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
+    const tokenImport = importsTokens ? planDesignTokens(graph, intent.files) : null;
+    if (mayReshapePath && losesPathLettering(graph, tokenImport ? { kind, plan: tokenImport.plan } : intent, page))
+      return refuse("invalid");
     let layoutChange;
     if (kind === "layout") {
       const node = graph.getNode(id);
       const { field, value } = intent;
       const axis = sizingAxes.get(field);
+      const sides = paddingPairs.get(field);
       layoutChange = field === "alignment" ? { primaryAxisAlign: value.primary, counterAxisAlign: value.counter }
-        : axis ? axisSizingUpdates(graph, node, axis, value) : { [field]: value };
+        : axis ? axisSizingUpdates(graph, node, axis, value)
+        : sides ? Object.fromEntries(sides.map(side => [side, value])) : { [field]: value };
       if (Object.entries(layoutChange).every(([prop, next]) => node[prop] === next)) return metadata(view);
       // Core would estimate the size of any auto-resizing text it lays out again.
       if (!getTextMeasurer() && resizesText(id)) return refuse("unmeasured-text");
@@ -984,6 +1172,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     const oldest = history.stacks.undo[0];
     const previous = kind === "select" ? null : rows(page);
     let created;
+    let imported;
     if (kind !== "opacity" && kind !== "select") picker = null;
     const typed = kind === "replaceText" && key(intent.textSession) && key(intent.typing);
     if (typed) {
@@ -1042,9 +1231,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         }
         const title = field === "widthSizing" ? "Set width sizing" : field === "heightSizing" ? "Set height sizing" : `Change ${field}`;
         const change = () => editor.updateNodeWithUndo(id, layoutChange, title);
-        if (!graph.getNode(id).boundVariables[field]) change();
+        const bound = graph.getNode(id).boundVariables;
+        const bindings = (paddingPairs.get(field) ?? [field]).filter(prop => bound[prop]);
+        if (!bindings.length) change();
         else history.runBatch(title, () => {
-          editor.unbindVariable(id, field);
+          for (const prop of bindings) editor.unbindVariable(id, prop);
           change();
         });
         break;
@@ -1124,6 +1315,23 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "variableValue":
         setValue(editor, intent);
         break;
+      case "variableBinding":
+        setBinding(editor, history, page, intent);
+        break;
+      case "designTokensImport": {
+        const { plan, issues } = tokenImport;
+        imported = { ...editor.importDesignTokens(plan), counts: plan.counts, skipped: plan.skipped, issues };
+        break;
+      }
+      case "styleCreate":
+      case "styleUpdate":
+      case "styleApply":
+      case "styleBinding":
+        created = editStyle(editor, history, page, intent);
+        break;
+      case "setShaderPaint":
+        editor.setShaderPaint(shaderPaintTargets(intent), intent.list, intent.index, intent.preset);
+        break;
       case "setShaderEffect":
         editor.setShaderEffect([id], intent.index, intent.preset);
         break;
@@ -1135,7 +1343,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         replayHistory(kind);
         break;
       default:
-        if (collectionEdits.has(kind)) created = editCollection(editor, intent);
+        if (componentEdits.has(kind)) created = editComponent(editor, page, intent);
+        else if (collectionEdits.has(kind)) created = editCollection(editor, intent);
     }
     view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
     if (cursor() !== before) {
@@ -1148,11 +1357,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     }
     const creation = kind === "variableCollectionAdd"
       ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId } : { created };
-    journal.push({ view: view.token, intent, ...creation });
-    return { ...metadata(view), ...creation };
+    journal.push({ view: view.token, intent, ...creation,
+      ...(imported && { imported: importedTokenIds(graph, imported) }) });
+    return { ...metadata(view), ...creation, ...imported };
   }
 
-  function apply(view, request, textBudget) {
+  function apply(view, request, textBudget, renderContext) {
     if (closed || views.get(view.id) !== view) return refuse("detached");
     if (
       !request ||
@@ -1175,10 +1385,16 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     const result =
       baseRevision !== revision || visit !== view.visit
         ? refuse("stale")
-        : execute(view, structuredClone(intent), textBudget);
+        : execute(view, structuredClone(intent), textBudget, renderContext);
     if (result === measureText) return result;
     replies.set(requestId, { signature, result });
     return structuredClone(result);
+  }
+
+  function laysVariables(kind) {
+    return variableEdits.has(kind) ||
+      (kind === "undo" && variableEntries.has(history.peekUndo())) ||
+      (kind === "redo" && variableEntries.has(history.peekRedo()));
   }
 
   function attach(id, access = "edit") {
@@ -1210,7 +1426,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
     });
     return {
       request,
-      apply: message => apply(view, message),
+      apply: (message, renderContext) => apply(view, message, undefined, renderContext),
+      laysVariables,
       recordTransfer({ revision: expected, page, visit }, label, edit) {
         if (!active() || access !== "edit" || saving || expected !== revision ||
             page !== view.page || visit !== view.visit) throw Error("Transfer target changed");
@@ -1272,6 +1489,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         const result = resolveOnPage(graph, view.page, nodeId, variableId);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
       },
+      exportDesignTokens() {
+        return active() ? exportDesignTokens(graph) : refuse("detached");
+      },
+      async exportTokenStylesheet(options = { format: "css" }) {
+        return active() ? tokenStylesheet(graph, options) : refuse("detached");
+      },
       // The layer itself, or the closest one around it that can be selected.
       selectable(id) {
         const seen = new Set();
@@ -1293,7 +1516,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       },
       beginDrag(layer, baseRevision = revision, visit = view.visit) {
         if (baseRevision !== revision || visit !== view.visit || !active() ||
-            access === "read" || !live(view.page, layer))
+            access === "read" || liveError(view.page, layer))
           return null;
         const draft = { intent: null };
         view.draft = draft;
@@ -1388,29 +1611,35 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       journal.length = 0;
       editor.dispose();
       editor.releaseGraphResources();
-      graph = editor = history = delta = saving = null;
+      graph = editor = vector = history = delta = saving = null;
     },
   };
 }
 
 // Rebuild the same logical trace with fresh document, attachment and graph IDs.
 // This is an internal journal of accepted commands, never imported file data.
-export function replay(doc, log, generateId, graph = new SceneGraph(generateId)) {
+export function replay(doc, log, generateId, graph = new SceneGraph(generateId), renderContext) {
   const session = bindDocument(doc, graph);
   let save;
   const handles = new Map(),
     ids = new Map(),
     views = new Map();
   function remap(intent) {
+    if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
+    if (intent.kind === "select" || (intent.kind === "setShaderPaint" && intent.ids !== undefined))
+      return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move", "layout", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
+    if (["delete", "opacity", "move", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
-    if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
+    if (intent.kind === "vector" && ["boolean", "flatten", "setStrokeEndpoint", "swapStrokeEndpoints"].includes(intent.op))
+      return { ...intent, ids: intent.ids.map(id => ids.get(id) ?? id) };
+    if (intent.kind === "vector" && ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op))
+      return { ...intent, id: ids.get(intent.id) ?? intent.id };
     if (intent.kind === "batch") return { ...intent, items: intent.items.map(remap) };
     if (variableEdits.has(intent.kind)) {
       const next = { ...intent };
-      for (const field of ["id", "collectionId", "modeId"]) {
+      for (const field of ["id", "collectionId", "modeId", "styleId", "variableId"]) {
         if (ids.has(next[field])) next[field] = ids.get(next[field]);
       }
       return next;
@@ -1435,10 +1664,14 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId))
         }
       } else {
         const handle = handles.get(entry.view);
-        const result = handle.apply(handle.request(remap(entry.intent)));
+        const result = handle.apply(handle.request(remap(entry.intent)), renderContext);
         if (result.reason) throw new Error(result.reason);
         if (entry.created) ids.set(entry.created, result.created);
         if (entry.defaultModeId) ids.set(entry.defaultModeId, result.defaultModeId);
+        if (entry.imported) {
+          const current = importedTokenIds(graph, result);
+          entry.imported.forEach((group, i) => group.forEach((id, j) => ids.set(id, current[i][j])));
+        }
       }
     }
     // In-flight I/O belongs to the original incarnation. Keep the last confirmed checkpoint.
