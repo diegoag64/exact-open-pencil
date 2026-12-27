@@ -385,7 +385,21 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 
 [File shortcuts](../evidence/0201.md#file-shortcuts) covers Cmd+N, T, O, S, W and comma, Ctrl+Tab in both directions, and the Mac File menu.
 
-[Save As](../evidence/0201.md#save-as) adds the localized command and Cmd/Ctrl+Shift+S without changing Save Copy. The browser probe passes. On macOS arm64, Swift compilation of `LocalWorkspace` exited on signal 9 with both `main` and the changed app sources under the same witness harness. Next, package the witness on a macOS host that can complete the build and run `verify_file_shortcuts`. The next independent command-surface check is Help → OpenPencil Documentation. Step 3 remains unmeasured.
+[Save As](../evidence/0201.md#save-as) adds the localized command and Cmd/Ctrl+Shift+S without changing Save Copy. The browser probe passes. On macOS arm64, Swift compilation of `LocalWorkspace` exited on signal 9 with both `main` and the changed app sources under the same witness harness. Next, package the witness on a macOS host that can complete the build and run `verify_file_shortcuts`. Step 3 remains unmeasured.
+
+[Help links](../evidence/0201.md#help-links) adds OpenPencil documentation, Community on Discord and OpenPencil on GitHub to Help and Commands. Browser checks and a signed Mac build with a stubbed URL opener pass. The `tools/native.py` witness did not build: `swift-frontend` reached about 100 GB compiling `LocalWorkspace` and was killed on a 16 GB host. Run `verify_menu_keys` and `verify_file_shortcuts` on a host that can build the witness.
+
+[Report a problem](../evidence/0201.md#report-a-problem) adds the pinned no-reports fallback to Help and Commands. `python3 tools/file.py --help-menu` checks the prefilled GitHub form, keyboard focus and localization.
+
+[What’s New](../evidence/0201.md#whats-new) opens the pinned OpenPencil release notes from Help and Commands. The locale comparison and Chromium and WebKit probes pass, as does activation from the in-window Mac Help menu.
+
+[Check for Updates…](../evidence/0201.md#check-for-updates) remains open and is not exposed. The browser correctly has no self-updater. The next macOS check needs an approved Exact-port update channel and a matching signed test release; the pinned Tauri updater serves a different app, and Exact's plan delivery does not replace the native executable.
+
+[Diagnostics…](../evidence/0201.md#diagnostics) remains open until the local Diagnostics Settings page and recorder are available from [LLP 0404](0404-distribution-surfaces.plan.md).
+
+[Support OpenPencil…](../evidence/0201.md#support-openpencil) opens the pinned funding page from Help and Commands. Locales and keyboard activation pass in the browser. [Native Help link activation](../evidence/0201.md#native-help-link-activation) verifies both links by scripted AppKit press with a stubbed URL opener.
+
+Next, distinguish the background probe’s Return result from ordinary AppKit key delivery. When the full witness builds, run `verify_menu_keys` and `verify_file_shortcuts`. The full step 3 matrix remains open; Check for Updates… and Diagnostics… keep their separate prerequisites.
 
 [Rulers, layout guides and pixel grid](../evidence/0201.md#rulers-layout-guides-and-pixel-grid) covers their View menu and Commands entries on both hosts.
 

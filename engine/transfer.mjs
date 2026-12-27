@@ -31,23 +31,42 @@ export class BinaryHandleStore {
 
   get disposed() { return this.#disposed; }
 
-  async acquire(bytes, { mimeType = "application/octet-stream", name = "" } = {}) {
-    if (this.#disposed) throw new TransferError("HANDLE_RELEASED");
+  async acquire(bytes, { mimeType = "application/octet-stream", name = "", signal } = {}, commit) {
+    const ensureActive = () => {
+      if (signal?.aborted) throw new TransferError("CANCELLED");
+      if (this.#disposed) throw new TransferError("HANDLE_RELEASED");
+    };
+    ensureActive();
     checkBytes(bytes, this.#maxBytes);
     const snapshot = Uint8Array.from(bytes);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", snapshot));
     const digest = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
-    if (this.#disposed) throw new TransferError("HANDLE_RELEASED");
-    let handleId = this.#byDigest.get(digest);
-    const deduplicated = handleId !== undefined;
+    ensureActive();
+    const existingId = this.#byDigest.get(digest);
+    const deduplicated = existingId !== undefined;
+    const handleId = existingId ?? "handle:" + (this.#next + 1);
+    const asset = { handleId, digest, byteLength: snapshot.byteLength, mimeType, deduplicated };
+    let record;
     if (deduplicated) {
-      this.#handles.get(handleId).refCount++;
+      record = this.#handles.get(handleId);
+      record.refCount++;
     } else {
-      handleId = "handle:" + ++this.#next;
+      this.#next++;
       this.#byDigest.set(digest, handleId);
-      this.#handles.set(handleId, { bytes: snapshot, digest, name, refCount: 1 });
+      record = { bytes: snapshot, digest, name, refCount: 1, published: false };
+      this.#handles.set(handleId, record);
     }
-    return { handleId, digest, byteLength: snapshot.byteLength, mimeType, deduplicated };
+    try {
+      if (commit) await commit(asset);
+      record.published = true;
+    } catch (error) {
+      if (this.#handles.get(handleId) === record && --record.refCount === 0) {
+        this.#retire(handleId, record);
+        if (!record.published) this.#handles.delete(handleId);
+      }
+      throw error;
+    }
+    return asset;
   }
 
   #live(handleId) {
@@ -120,7 +139,7 @@ function occupiedPagePositions(nodes, pageId) {
 
 export function planPastePlacement({
   nodes, sourcePageId, targetPageId, sourceDocId, targetDocId, existingNodes = [], pasteInPlace = false,
-  offset = { x: 16, y: 16 }, nextId,
+  offset = { x: 16, y: 16 }, nextId, deriveId,
 }) {
   if (!Array.isArray(nodes)) throw malformed();
   const samePage = sourcePageId === targetPageId &&
@@ -136,11 +155,23 @@ export function planPastePlacement({
     ids.set(node.id, id);
     reserved.add(id);
   }
+  const allocated = id => ids.get(id);
+  if (deriveId) {
+    const derived = nodes.map(node => deriveId(node.id, allocated));
+    for (let i = 0; i < nodes.length; i++) {
+      const id = derived[i];
+      if (id === undefined) continue;
+      if (typeof id !== "string" || !id || reserved.has(id)) throw malformed();
+      ids.set(nodes[i].id, id);
+      reserved.add(id);
+    }
+  }
+  const movableRoot = node => !node.dependencyOnly && !ids.has(node.parentId);
   const move = nodes.some(node =>
-    !ids.has(node.parentId) && occupied.has(JSON.stringify([node.x, node.y])));
+    movableRoot(node) && occupied.has(JSON.stringify([node.x, node.y])));
   const remap = id => ids.get(id) ?? id;
   return nodes.map(node => {
-    const moveRoot = move && !ids.has(node.parentId);
+    const moveRoot = move && movableRoot(node);
     const placed = {
       ...node, id: remap(node.id), pageId: targetPageId,
       x: moveRoot ? node.x + offset.x : node.x, y: moveRoot ? node.y + offset.y : node.y,
@@ -180,11 +211,11 @@ export class TransferSession {
   #place(targetDoc, targetPageId, { sourcePageId, sourceDocId, nodes }, pasteInPlace) {
     return planPastePlacement({
       nodes, sourcePageId, targetPageId, sourceDocId, targetDocId: targetDoc.id, pasteInPlace,
-      existingNodes: targetDoc.nodes, nextId: () => targetDoc.nextId(),
+      existingNodes: targetDoc.nodes, nextId: () => targetDoc.nextId(), deriveId: targetDoc.deriveId,
     });
   }
 
-  async #payload(flavor, offers, signal) {
+  async #payload(flavor, offers, signal, targetDoc) {
     // The host returns raw HTML/SVG/text, image {bytes, mimeType, name}, file arrays,
     // or a normalized {sourcePageId, nodes} batch (binary assets live on each node).
     const data = await this.provider.readFlavor(flavor, { offers, signal });
@@ -193,7 +224,9 @@ export class TransferSession {
       case "figma-html": {
         const envelope = decodeFigmaHtmlPayload(data, this);
         if (typeof this.provider.decodeFigma !== "function") throw new TransferError("UNSUPPORTED_FLAVOR");
-        return this.provider.decodeFigma(envelope, { signal });
+        return this.provider.decodeFigma(envelope, {
+          signal, maxBytes: this.maxBytes, decodeForeignFigma: targetDoc.decodeClipboard,
+        });
       }
       case "svg": return { nodes: [{ id: "svg", x: 0, y: 0, kind: "svg", svg: validateSafeSvg(data, this) }] };
       case "text":
@@ -227,14 +260,14 @@ export class TransferSession {
     if (!flavor) throw new TransferError("UNSUPPORTED_FLAVOR");
     let payload;
     try {
-      payload = await this.#payload(flavor, offers, signal);
+      payload = await this.#payload(flavor, offers, signal, targetDoc);
     } catch (error) {
       if (flavor !== "figma-html" || !(error instanceof TransferError) || error.code !== "UNSUPPORTED_FLAVOR") throw error;
       ensureActive();
       const otherOffers = offers.filter(offer => negotiateClipboardFlavor([offer], platform) !== "figma-html");
       flavor = negotiateClipboardFlavor(otherOffers, platform);
       if (!flavor) throw error;
-      payload = await this.#payload(flavor, otherOffers, signal);
+      payload = await this.#payload(flavor, otherOffers, signal, targetDoc);
     }
     ensureActive();
     if (flavor === "files") {
@@ -255,7 +288,8 @@ export class TransferSession {
           if (!Array.isArray(assets)) throw malformed();
           const handles = [];
           for (const file of assets) {
-            handles.push(await this.#asset(file, owned));
+            const handle = await this.#asset(file, owned);
+            handles.push({ ...handle, name: file.name ?? "" });
             ensureActive();
           }
           deduplicatedAssets += handles.filter(asset => asset.deduplicated).length;
