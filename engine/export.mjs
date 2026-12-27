@@ -267,6 +267,30 @@ async function exportRaster(graph, target, setting) {
   return { ...result, fileName: exportFileName(exportBaseName(graph, target), normalized), warnings: result.warnings ?? [] };
 }
 
+const zipEntry = (data) => typeof data === "string" ? new TextEncoder().encode(data) : [data, { level: 0 }];
+
+// HTML is no Export panel row in the source; its export command writes it. A deck page's whole
+// content as a standalone page presents the deck.
+export async function exportHTML(graph, target, options = {}) {
+  const { pageId } = resolveExportTarget(graph, target);
+  const htmlName = exportFileName(exportBaseName(graph, target), { format: "html" });
+  // Core links external files by a path made from this name, which a URL must read as written.
+  const { data, mimeType, assets } = await adapters.get("html").exportContent(
+    { graph: copyDrawingGraph(graph, target, pageId), target, fileName: htmlName.replace(/[#%?:]/g, "_") },
+    options);
+  const report = { warnings: [], warningSummary: [] };
+  if (!assets.length) return { data, mimeType, fileName: htmlName, ...report };
+  return {
+    data: zipSync(Object.fromEntries([
+      [htmlName, zipEntry(data)],
+      ...assets.map(({ path, content }) => [path, zipEntry(content)]),
+    ])),
+    fileName: fileName(exportBaseName(graph, target), { tail: ".zip", fallback: "export" }),
+    mimeType: "application/zip",
+    ...report,
+  };
+}
+
 // As the source Export button does: every row for each selected layer, zipped when there are several files.
 export async function exportAssets(graph, target, settings) {
   const { pageId } = resolveExportTarget(graph, target);
@@ -298,8 +322,7 @@ export async function exportAssets(graph, target, settings) {
   if (files.length === 1) return { ...files[0], ...report };
   const baseNames = new Set(targets.map((each) => exportBaseName(graph, each)));
   return {
-    data: zipSync(Object.fromEntries(files.map((file) => [file.fileName,
-      typeof file.data === "string" ? new TextEncoder().encode(file.data) : [file.data, { level: 0 }]]))),
+    data: zipSync(Object.fromEntries(files.map((file) => [file.fileName, zipEntry(file.data)]))),
     fileName: fileName(baseNames.size === 1 ? [...baseNames][0] : "export", { tail: ".zip", fallback: "export" }),
     mimeType: "application/zip",
     ...report,

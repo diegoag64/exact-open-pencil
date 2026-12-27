@@ -9,6 +9,15 @@ import { readPDF } from "./pdf.mjs";
 import { readPPTX, withoutPPTXMedia } from "./pptx.mjs";
 
 const [work, mode, visual] = process.argv.slice(2);
+const deck = JSON.parse(await readFile(join(work, "deck.json"), "utf8"));
+const deckPage = await readFile(join(work, "deck.html"), "utf8");
+const deckSite = unzipSync(await readFile(join(work, "deck.zip")));
+if (mode === "--html-negative-control") {
+  const [first, second] = deckPage.match(/<section class="op-deck-slide[^"]*"[\s\S]*?<\/section>/g);
+  deckSite["Single.html"] = Buffer.from(deckPage.replace(first + second, second + first));
+} else deckSite["Single.html"] = Buffer.from(deckPage);
+if (mode === "--html-asset-negative-control")
+  for (const name of Object.keys(deckSite)) if (name.endsWith(".png")) delete deckSite[name];
 const html = `<!doctype html><html lang="en"><body style="margin:0;height:100vh">
 <script type="module">
   import { roster } from "/web/index.mjs";
@@ -16,9 +25,12 @@ const html = `<!doctype html><html lang="en"><body style="margin:0;height:100vh"
   workspace.publishLanguage("en");
 </script></body></html>`;
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
-  ".ttf": "font/ttf", ".woff2": "font/woff2", ".fig": "application/octet-stream" };
+  ".ttf": "font/ttf", ".woff2": "font/woff2", ".fig": "application/octet-stream",
+  ".html": "text/html; charset=utf-8", ".css": "text/css", ".png": "image/png" };
 const server = createServer(async ({ url }, res) => {
   if (url === "/") return res.setHeader("content-type", "text/html").end(html);
+  const asset = url.startsWith("/deck/") && deckSite[url.slice("/deck/".length)];
+  if (asset) return res.setHeader("content-type", mime[extname(url)] ?? "application/octet-stream").end(asset);
   const path = ["/workspace.fig", "/presentation.fig"].includes(url) ? join(work, url)
     : /^\/web\/[\w.-]+$/.test(url) ? join(work, url)
       : /^\/engine\/[\w.-]+$/.test(url) ? join(work, "assets", url.slice("/engine/".length)) : null;
@@ -239,6 +251,48 @@ try {
   await checkPPTX(deckEntries["Presentation.pptx"]);
   assert.deepEqual(await documentState(), beforeDeckZIP, "mixed PPTX export must not edit the document");
   console.log("PASS workspace direct PPTX and mixed PPTX/PNG/JPEG/WebP/SVG/PDF ZIP, editable slide order and referenced fallback images");
+
+  for (const entry of ["Single.html", "Deck.html"]) {
+    const show = await browser.newPage({ viewport: { width: 320, height: 180 }, reducedMotion: "reduce" });
+    const outside = [];
+    await show.context().route("**/*", route => {
+      const url = route.request().url();
+      if (url.startsWith(origin) || url.startsWith("data:")) return route.continue();
+      outside.push(url);
+      return route.abort();
+    });
+    await show.goto(`${origin}/deck/${entry}`);
+    await expect(show.locator(".op-deck-slide")).toHaveCount(3);
+    const shows = async index => {
+      await expect(show.locator(".op-deck-slide:visible")).toHaveCount(1);
+      await expect(show.locator(".op-deck-slide:visible > [data-open-pencil-node-id]"))
+        .toHaveAttribute("data-open-pencil-node-id", deck.presented[index]);
+      assert.equal(new URL(show.url()).hash, `#${index + 1}`);
+    };
+    await shows(0);
+    const shot = (await show.screenshot()).toString("base64");
+    const pixel = await show.evaluate(async data => {
+      const image = new Image();
+      image.src = "data:image/png;base64," + data;
+      await image.decode();
+      const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      context.drawImage(image, 0, 0);
+      return [...context.getImageData(48, 128, 1, 1).data];
+    }, shot);
+    assert.deepEqual(pixel, [255, 204, 0, 255], `${entry} must draw its bundled picture`);
+    if (mode === "--html-deck-out" && entry === "Single.html") await show.screenshot({ path: visual });
+    for (const [key, index] of [["ArrowRight", 1], ["Space", 2], ["ArrowRight", 2]]) {
+      await show.keyboard.press(key);
+      await shows(index);
+    }
+    await expect(show.locator(".op-deck-slide:visible")).toContainText("<script>window.injected=1</script>");
+    assert.equal(await show.evaluate(() => window.injected), undefined, "design text must stay inert");
+    await show.keyboard.press("ArrowLeft");
+    await shows(1);
+    assert.deepEqual(outside, [], "the deck must not need the network");
+    await show.close();
+  }
+  console.log("PASS HTML deck presents its slides in order in headless Chromium, inline and packaged, with its picture");
 } finally {
   await browser.close();
   server.close();
