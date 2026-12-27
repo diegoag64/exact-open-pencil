@@ -455,6 +455,33 @@ try {
     `binding offsets apply after pending UTF-16 input: black ${bindingTyped.black}, red ${bindingTyped.red}`);
   await leave();
   console.log("Range bindings: IME preedit ignored, collapsed selection bound the layer, and pending UTF-16 typing committed before the range");
+
+  await tab.evaluate(() => workspace.open(window.beforeRangeStyles));
+  await select("Range label");
+  const enterText = async () => {
+    await tab.waitForFunction(() => !workspace.busy && workspace.labelTarget());
+    await tab.evaluate(() => workspace.activeCanvas().focus());
+    await tab.keyboard.press("Enter");
+    await editor.waitFor({ state: "attached" });
+  };
+  const chooseForAll = async (menu, variableId) => {
+    await enterText();
+    assert.equal(await menu.locator("option:checked").textContent(), "—", "Enter selects all characters");
+    await menu.focus();
+    await menu.selectOption(variableId);
+    await settled();
+    await leave();
+  };
+  await chooseForAll(fill, coral);
+  assert.deepEqual((await captureRange()).black, [], "every character takes the variable");
+  assert.equal(await fill.inputValue(), "", "the layer stays unbound after Enter selects all");
+  await bindRange(fill, coral);
+  await leave();
+  await chooseForAll(fill, "");
+  const released = await captureRange();
+  await setVariable(coral, { r: 0, g: 0, b: 1, a: 1 });
+  assert.equal((await captureRange()).image, released.image, "None unbinds every character");
+  console.log("Range bindings: Enter's whole-text selection bound and unbound characters");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log("Chromium", browser.version(), "· web workspace shared style editing passed");

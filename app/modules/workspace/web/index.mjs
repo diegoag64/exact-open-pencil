@@ -2856,7 +2856,7 @@ class Workspace {
       const draft = rangeBindingFields.includes(field) && this.textSelection?.id === row.id ? this.textSelection : null;
       if (!choice || target.disabled || this.busy || draft?.preedit || draft?.point || draft?.linking ||
           (draft?.changed && !this.canFormatLabel(draft))) return this.inspectVariableBindings();
-      const range = this.hasLabelRange(draft);
+      const range = this.hasBindingRange(draft);
       if (!range && variableId === choice.boundVariableId) return;
       const intent = { kind: "variableBinding", id: row.id, field, variableId };
       this.applyLabelMenu(target, draft, intent, range);
@@ -3401,6 +3401,7 @@ class Workspace {
     }
     this.axisGroup.hidden = this.textLengths.hidden = this.fontFace.parentElement.parentElement.hidden = this.features.hidden = this.paragraphLengths.hidden = this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
     this.linkGroup.hidden = true;
+    this.inspectVariableBindings();
     if (rejected !== undefined) {
       input.value = rejected;
       input.setAttribute("aria-invalid", "true");
@@ -3412,6 +3413,7 @@ class Workspace {
       selection.next = null;
       delete selection.caseStyle;
       this.inspectTypography();
+      this.inspectVariableBindings();
       selection.raster?.bitmap.close();
       Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects, pathCaret: null, pathQuads: result.pathQuads });
       this.resetCaretBlink(selection);
@@ -7058,7 +7060,7 @@ class Workspace {
         id, name: collectionName ? `${collectionName} / ${name}` : name,
       }))];
       const draft = this.textSelection?.id === row.id ? this.textSelection : null;
-      const range = rangeBindingFields.includes(field) && this.hasLabelRange(draft);
+      const range = rangeBindingFields.includes(field) && this.hasBindingRange(draft);
       if (range) options.unshift({ id: "__range__", name: "—", disabled: true });
       else if (boundVariableId !== null && !variables.some(({ id }) => id === boundVariableId))
         options.push({ id: boundVariableId, name: unavailable, disabled: true });
@@ -7306,6 +7308,11 @@ class Workspace {
   hasLabelRange(label) {
     return label?.changed && label.input.selectionStart < label.input.selectionEnd;
   }
+  // Until its first edit, a text draft highlights every character over an empty field.
+  hasBindingRange(label) {
+    return label?.changed ? this.hasLabelRange(label)
+      : !!label?.text && !label.pathQuads && !label.text.includes("\r");
+  }
   bindLabelMenu(select) {
     select.onpointerdown = () => {
       if (this.textSelection && this.isLabelFormatControl(select)) select.focus({ preventScroll: true });
@@ -7324,7 +7331,7 @@ class Workspace {
   }
   // A text edit in progress takes the intent after its pending typing.
   applyLabelMenu(select, draft, intent, range) {
-    if (!draft?.changed) return this.apply(intent);
+    if (!draft?.changed && !range) return this.apply(intent);
     this.formatDestination = select;
     return this.formatLabel(draft, "inspectorIntent", undefined, { intent, range });
   }
