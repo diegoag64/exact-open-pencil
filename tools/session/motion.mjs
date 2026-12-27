@@ -35,6 +35,18 @@ function drawn(layers, grows, pushed) {
   return [moving.fields.width, moving.fields.opacity, moving.transform.y, of(pushed)?.fields.x ?? null];
 }
 
+function presentationDocument(ids) {
+  const { graph, page, frame } = animatedDocument(ids);
+  graph.createNode("FRAME", page.id, { name: "Skipped", skipped: true });
+  graph.createNode("FRAME", frame.id, { name: "Nested" });
+  graph.createNode("RECTANGLE", page.id, { name: "Not a slide" });
+  graph.createNode("FRAME", page.id, { name: "Hidden", visible: false });
+  const last = graph.createNode("FRAME", page.id, {
+    name: "Last", timeline: { duration: 2, autoplay: false, loop: true, muted: false },
+  });
+  return { graph, page, frame, last };
+}
+
 export function motionCases(test, equal, ids, send) {
   test("motion seek samples transforms and alpha at start, midpoint and end", () => {
     const { graph, frame, grows, pushed } = animatedDocument(ids);
@@ -100,6 +112,52 @@ export function motionCases(test, equal, ids, send) {
     graph.createNode("TEXT", frame.id, { text: "Label", textAutoResize: "WIDTH_AND_HEIGHT" });
     const view = bindDocument("motion", graph).attach("reader", "read");
     equal(view.sampleMotion(frame.id, 0.5).reason, "unmeasured-text");
+  });
+
+  test("presentation lists visible, unskipped top-level slides in page order", () => {
+    const { graph, frame, last } = presentationDocument(ids);
+    const view = bindDocument("presentation", graph).attach("reader", "read");
+    const expected = [
+      { id: frame.id, name: "Stage", index: 0, slideNumber: 1, duration: 1, autoplay: true, loop: false },
+      { id: last.id, name: "Last", index: 1, slideNumber: 2, duration: 2, autoplay: false, loop: true },
+    ];
+    const listed = view.presentationSlides();
+    equal(listed.slides, expected);
+    listed.slides[0].name = "Changed";
+    listed.slides.reverse();
+    equal(view.presentationSlides().slides, expected);
+  });
+
+  test("presentation sampling matches motion seek without editing the document or history", () => {
+    const { graph, frame, last } = presentationDocument(ids);
+    const view = bindDocument("presentation", graph).attach("writer");
+    send(view, { kind: "opacity", id: frame.id, value: 0.5, gesture: "picker" });
+    const before = view.snapshot();
+    const stored = JSON.stringify([...graph.getAllNodes()]);
+    for (const [index, clock, clamped, slide, at] of [
+      [-5, -1, 0, frame, 0], [0.9, 0.5, 0, frame, 0.5], [0, 1, 0, frame, 1], [99, 9, 1, last, 2],
+    ]) {
+      const { slideIndex, slideNumber, slideCount, ...sample } = view.samplePresentation(index, clock);
+      equal([slideIndex, slideNumber, slideCount], [clamped, clamped + 1, 2]);
+      equal(sample, view.sampleMotion(slide.id, at));
+    }
+    equal(view.snapshot(), before);
+    equal(JSON.stringify([...graph.getAllNodes()]), stored);
+  });
+
+  test("presentation reads refuse invalid samples, empty pages and detached views", () => {
+    const { graph } = presentationDocument(ids);
+    const view = bindDocument("presentation", graph).attach("reader", "read");
+    for (const bad of [NaN, Infinity, -Infinity, "0", null]) {
+      equal(view.samplePresentation(bad, 0).reason, "invalid");
+      equal(view.samplePresentation(0, bad).reason, "invalid");
+    }
+    send(view, { kind: "page", id: graph.addPage("Empty").id });
+    equal(view.presentationSlides().slides, []);
+    equal(view.samplePresentation(0, 0).reason, "no-slides");
+    view.detach();
+    equal(view.presentationSlides().reason, "detached");
+    equal(view.samplePresentation(0, 0).reason, "detached");
   });
 }
 

@@ -20,7 +20,17 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
             if file.is_file():
                 digest.update(str(file.relative_to(work)).encode() + b"\0" + file.read_bytes())
     print("OpenPencil", LEDGER["source"], "Bun", LEDGER["bun"], "suite", digest.hexdigest(), flush=True)
-    (work / "node_modules").symlink_to(SOURCE / "node_modules")
+    modules = work / "node_modules"
+    modules.mkdir()
+    for path in (SOURCE / "node_modules").iterdir():
+        if path.name != "@open-pencil":
+            (modules / path.name).symlink_to(path)
+    scoped = modules / "@open-pencil"
+    scoped.mkdir()
+    for path in (SOURCE / "node_modules/@open-pencil").iterdir():
+        if path.name != "comark":
+            (scoped / path.name).symlink_to(path)
+    (scoped / "comark").symlink_to(SOURCE / "packages/comark")
     subprocess.run([bun, "tools/session/suite.mjs"], cwd=work, check=True)
     subprocess.run([bun, "tools/session/variables.mjs"], cwd=work, check=True,
                    env=dict(os.environ, FIXTURES=str(SOURCE / "tests/fixtures")))

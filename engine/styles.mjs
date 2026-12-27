@@ -5,12 +5,12 @@ import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { createDefaultSourceMetadata } from "@open-pencil/scene-graph/node-defaults";
 import {
-  internalCanvas, newSharedStyleId, sharedStyleDetachPatch, sharedStylePatch,
+  internalCanvas, newSharedStyleId, sharedStyleDetachPatch, sharedStyleLayers, sharedStylePatch,
   sharedStyleRefKey, sharedStyleTypeForKind,
 } from "@open-pencil/scene-graph/shared-styles";
 import { shaderOfEffect, shaderOfPaint } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
-import { bindingVariableError, textBindingType, writeProperties } from "./variables.mjs";
+import { bindingVariableError, onPage, textBindingType, writeProperties } from "./variables.mjs";
 
 export const styleEdits = new Set(["styleCreate", "styleUpdate", "styleApply", "styleBinding"]);
 
@@ -18,9 +18,9 @@ const framed = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 const supports = {
   fill: node => node.type !== "CANVAS",
   stroke: node => node.type !== "CANVAS",
+  text: node => node.type === "TEXT",
   effect: node => node.type !== "CANVAS",
   grid: node => framed.has(node.type),
-  text: node => node.type === "TEXT",
 };
 // The kind whose values a new or updated style of each type takes from a layer.
 const sources = { FILL: "fill", TEXT: "text", EFFECT: "effect", GRID: "grid" };
@@ -72,6 +72,38 @@ function sourceError(graph, id, type, onPage) {
   return offered(graph, id, type) ? null : "invalid";
 }
 
+function updateError(graph, styleId, style) {
+  if (style.sharedStyleType !== "TEXT") return null;
+  if (lettersPath(graph, styleId)) return "invalid";
+  return loaded(style) ? null : "unloaded-font";
+}
+
+function canApplyStyle(node, kind, style) {
+  // Applying copies a style's values and not the presets that draw its own shaders.
+  return !(kind === "text" && node.textPathData) &&
+    !style.fills.some(fill => shaderOfPaint(style, fill)) &&
+    !style.effects.some(effect => shaderOfEffect(style, effect));
+}
+
+export function layerSharedStyles(graph, node) {
+  const page = graph.pageOf(node.id);
+  if (!onPage(graph, page, node.id)) return [];
+  const styles = [...sharedStyleLayers(graph)].sort(([, left], [, right]) => left.name.localeCompare(right.name, "en"));
+  return Object.entries(supports).filter(([, supported]) => supported(node)).map(([kind]) => {
+    const styleType = sharedStyleTypeForKind(kind);
+    const styleId = node[sharedStyleRefKey(kind)] ?? null;
+    const compatible = styles.filter(([, style]) => style.sharedStyleType === styleType);
+    const current = compatible.find(([id]) => id === styleId)?.[1];
+    const canCreate = sources[styleType] === kind &&
+      !sourceError(graph, node.id, styleType, id => id === node.id);
+    return { kind, styleType, styleId, missing: styleId !== null && !current,
+      styles: compatible.filter(([, style]) => canApplyStyle(node, kind, style))
+        .map(([id, { name }]) => ({ id, name })),
+      currentName: current?.name ?? null,
+      canCreate, canUpdate: !!current && canCreate && !updateError(graph, styleId, current) };
+  });
+}
+
 export function styleError(graph, intent, onPage) {
   const { kind, id, styleKind, styleType, styleId, name } = intent;
   if (kind === "styleBinding") {
@@ -92,11 +124,7 @@ export function styleError(graph, intent, onPage) {
     if (!style) return "unknown-style";
     if (name === undefined ? id === undefined : !validName(name)) return "invalid";
     if (id === undefined) return null;
-    if (style.sharedStyleType === "TEXT") {
-      if (lettersPath(graph, styleId)) return "invalid";
-      if (!loaded(style)) return "unloaded-font";
-    }
-    return sourceError(graph, id, style.sharedStyleType, onPage);
+    return updateError(graph, styleId, style) ?? sourceError(graph, id, style.sharedStyleType, onPage);
   }
   if (!onPage(id)) return "unknown-layer";
   if (!Object.hasOwn(supports, styleKind)) return "invalid";
@@ -107,10 +135,7 @@ export function styleError(graph, intent, onPage) {
   const style = styleNode(graph, styleId);
   if (!style) return "unknown-style";
   if (style.sharedStyleType !== sharedStyleTypeForKind(styleKind)) return "type";
-  // Applying copies a style's values and not the presets that draw its own shaders.
-  if (style.fills.some(fill => shaderOfPaint(style, fill)) ||
-    style.effects.some(effect => shaderOfEffect(style, effect))) return "invalid";
-  return styleKind === "text" && node.textPathData ? "invalid" : null;
+  return canApplyStyle(node, styleKind, style) ? null : "invalid";
 }
 
 function applyPatch(graph, { id, styleKind, styleId }) {

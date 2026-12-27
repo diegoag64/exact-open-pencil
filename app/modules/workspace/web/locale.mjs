@@ -507,6 +507,36 @@ export const variableBindingLabels = {
   }],
 };
 
+export const variableAliasLabels = {
+  "en": ["Retarget alias", "Detach alias"],
+  "ar": ["تغيير مرجع الاسم المستعار", "فصل الاسم المستعار"],
+  "de": ["Aliasziel ändern", "Alias lösen"],
+  "es": ["Cambiar destino del alias", "Desvincular alias"],
+  "fr": ["Changer la cible de l’alias", "Détacher l’alias"],
+  "it": ["Cambia destinazione alias", "Scollega alias"],
+  "ja": ["エイリアスの参照先を変更", "エイリアスを解除"],
+  "ko": ["별칭 대상 변경", "별칭 분리"],
+  "pl": ["Zmień cel aliasu", "Odłącz alias"],
+  "pt-BR": ["Alterar destino do alias", "Desvincular alias"],
+  "ru": ["Изменить цель псевдонима", "Отсоединить псевдоним"],
+  "zh-CN": ["更改别名目标", "解除别名"],
+};
+
+export const sharedStyleLabels = {
+  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Fill", "Stroke", "Text", "Effect", "Grid"],
+  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
+  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
+  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
+  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
+  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
+  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "塗り", "線", "テキスト", "効果", "グリッド"],
+  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "채우기", "선", "텍스트", "효과", "그리드"],
+  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
+  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
+  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
+  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "填充", "描边", "文本", "效果", "网格"],
+};
+
 export const flexAlignmentLabels = {
   "en": ["Alignment", "Auto", "Align top", "Align center vertically", "Align bottom", "Align left", "Align center horizontally", "Align right"],
   "ar": ["المحاذاة", "تلقائي", "محاذاة للأعلى", "توسيط عمودي", "محاذاة للأسفل", "محاذاة لليسار", "توسيط أفقي", "محاذاة لليمين"],
@@ -1589,6 +1619,36 @@ export function fontNotice(code, issues) {
     })),
   };
 }
+
+export const motionScrubLabels = {
+  en: ["Scrub motion", "End motion preview", "Time (s)", "Play motion", "Pause motion"],
+  ar: ["معاينة الحركة", "إنهاء معاينة الحركة", "الوقت (ث)", "تشغيل الحركة", "إيقاف الحركة مؤقتًا"],
+  de: ["Bewegung prüfen", "Bewegungsvorschau beenden", "Zeit (s)", "Bewegung abspielen", "Bewegung pausieren"],
+  es: ["Explorar movimiento", "Cerrar vista previa de movimiento", "Tiempo (s)", "Reproducir movimiento", "Pausar movimiento"],
+  fr: ["Parcourir l’animation", "Fermer l’aperçu de l’animation", "Temps (s)", "Lire l’animation", "Mettre l’animation en pause"],
+  it: ["Esplora animazione", "Chiudi anteprima animazione", "Tempo (s)", "Riproduci animazione", "Metti in pausa l’animazione"],
+  ja: ["モーションをスクラブ", "モーションのプレビューを終了", "時間（秒）", "モーションを再生", "モーションを一時停止"],
+  ko: ["모션 탐색", "모션 미리보기 종료", "시간(초)", "모션 재생", "모션 일시 정지"],
+  pl: ["Przewiń animację", "Zakończ podgląd animacji", "Czas (s)", "Odtwórz animację", "Wstrzymaj animację"],
+  "pt-BR": ["Percorrer animação", "Encerrar prévia da animação", "Tempo (s)", "Reproduzir animação", "Pausar animação"],
+  ru: ["Прокрутить анимацию", "Закрыть предпросмотр анимации", "Время (с)", "Воспроизвести анимацию", "Приостановить анимацию"],
+  "zh-CN": ["拖动查看动画", "结束动画预览", "时间（秒）", "播放动画", "暂停动画"],
+};
+
+export const presentationLabels = {
+  en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause"],
+  ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت"],
+  de: ["Präsentieren", "Präsentation schließen", "Vorherige Folie", "Nächste Folie", "Folie", "Zeit (s)", "Abspielen", "Pausieren"],
+  es: ["Presentar", "Cerrar presentación", "Diapositiva anterior", "Diapositiva siguiente", "Diapositiva", "Tiempo (s)", "Reproducir", "Pausar"],
+  fr: ["Présenter", "Fermer la présentation", "Diapositive précédente", "Diapositive suivante", "Diapositive", "Temps (s)", "Lire", "Mettre en pause"],
+  it: ["Presenta", "Chiudi presentazione", "Diapositiva precedente", "Diapositiva successiva", "Diapositiva", "Tempo (s)", "Riproduci", "Metti in pausa"],
+  ja: ["プレゼンテーション", "プレゼンテーションを閉じる", "前のスライド", "次のスライド", "スライド", "時間（秒）", "再生", "一時停止"],
+  ko: ["프레젠테이션", "프레젠테이션 닫기", "이전 슬라이드", "다음 슬라이드", "슬라이드", "시간(초)", "재생", "일시 정지"],
+  pl: ["Prezentuj", "Zamknij prezentację", "Poprzedni slajd", "Następny slajd", "Slajd", "Czas (s)", "Odtwórz", "Wstrzymaj"],
+  "pt-BR": ["Apresentar", "Fechar apresentação", "Slide anterior", "Próximo slide", "Slide", "Tempo (s)", "Reproduzir", "Pausar"],
+  ru: ["Показать презентацию", "Закрыть презентацию", "Предыдущий слайд", "Следующий слайд", "Слайд", "Время (с)", "Воспроизвести", "Приостановить"],
+  "zh-CN": ["演示", "关闭演示", "上一张幻灯片", "下一张幻灯片", "幻灯片", "时间（秒）", "播放", "暂停"],
+};
 
 export const motionLabels = {
   "en": "Animations|Follow system|Off",

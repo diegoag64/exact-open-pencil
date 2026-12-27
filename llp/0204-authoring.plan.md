@@ -48,7 +48,11 @@
 
 **Step 13:** [Shift resize](../evidence/0204.md#resize-with-shift) passed in the session suite and in Chromium and WebKit. Eight canvas handles preview free and constrained bounds, including Shift changes during a drag. Escape leaves the document unchanged; the committed resize takes one undo step and survives FIG reopen without setting an aspect-ratio lock. Native macOS handles were not implemented or replayed.
 
-Next, replay Alt duplicate and verify bounds, layer order, selection and undo depth. The full authoring property remains unmeasured.
+**Step 14:** [Alt-drag duplicate](../evidence/0204.md#duplicate-with-alt-drag) passed in the session suite and in Chromium and WebKit. A single eligible top-level layer previews a copy that can snap to the stationary original. The committed copy retains its parent, stacks above the other siblings, becomes selected and takes one undo step. Duplicating a main component creates a linked instance. Plain drag still moves; Escape and a stationary Alt click create no copy. FIG Save Copy and reopen preserve both layers and their order.
+
+**Step 15:** [Repeated nudge](../evidence/0204.md#nudge-with-arrow-keys) passed in the session suite and in Chromium and WebKit. Arrow moves eligible selected layers one unit and Shift+Arrow moves them ten. Presses received while the worker is busy are queued, and each run takes one undo step. A 300 ms pause starts a new run. Locked selections leave no edit. Undo, redo and FIG Save Copy and reopen preserve the expected bounds and layer order.
+
+Next, replay section collapse. The full authoring property remains unmeasured.
 
 On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
 
