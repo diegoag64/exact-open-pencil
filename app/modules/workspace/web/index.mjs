@@ -1,4 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
+import { motionScrubLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -1213,6 +1214,10 @@ class Workspace {
         </div>
         <aside class="inspector" id="design-panel">
           <header id="design-heading"></header><strong id="name"></strong>
+          <div class="motion-scrub" hidden>
+            <button type="button" aria-expanded="false" aria-controls="motion-clock"></button>
+            <div id="motion-clock" hidden><label><span></span><input type="range" min="0" step="any" dir="ltr"></label></div>
+          </div>
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
@@ -1399,6 +1404,26 @@ class Workspace {
         </aside>
       </div>`;
     this.find = (q) => root.querySelector(q);
+    this.motionControl = this.find(".motion-scrub");
+    this.motionButton = this.motionControl.querySelector("button");
+    this.motionClock = this.find("#motion-clock");
+    this.motionRange = this.motionClock.querySelector("input");
+    this.motionButton.onclick = () => {
+      if (this.motionScrub) this.endMotionScrub();
+      else this.startMotionScrub();
+    };
+    this.motionRange.oninput = () => {
+      const scrub = this.motionScrub;
+      if (!scrub) return;
+      scrub.time = this.motionRange.valueAsNumber;
+      this.requestMotion(scrub);
+    };
+    this.motionClock.onkeydown = event => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      this.endMotionScrub();
+      this.motionButton.focus();
+    };
     this.gamut = this.find(".gamut");
     const gamutKey = "wide-gamut-banner-dismissed";
     try { this.gamutDismissed = localStorage.getItem(gamutKey) === "true"; } catch {}
@@ -4380,6 +4405,7 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    this.syncMotionControl();
     const [insertIcon, searchIcon] = iconLabels[code];
     this.iconButton.textContent = insertIcon;
     const iconSearch = this.iconPicker.querySelector("input");
@@ -5262,6 +5288,7 @@ class Workspace {
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
       if (this.drawTool) this.cancelMove();
+      this.endMotionScrub(false);
       this.clearTextSelection(false);
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
@@ -5291,6 +5318,7 @@ class Workspace {
       this.panes.forEach(releaseTiles);
       this.panes.forEach(resetMinimap);
       this.worker = this.state = this.filename = undefined;
+      this.syncMotionControl();
       this.images = new Map();
       for (const key of Object.keys(this.host.dataset)) delete this.host.dataset[key];
       for (const { canvas } of this.panes) canvas.width = canvas.width;
@@ -5834,6 +5862,8 @@ class Workspace {
       this.hoverPoint = null;
     this.panes.forEach(releaseTiles);
     this.state = state;
+    if (this.motionScrub && !this.currentMotion(this.motionScrub)) this.endMotionScrub(false);
+    this.syncMotionControl();
     this.hangingChecklists = state.rows.filter(row => row.textBox && this.images.get(row.id)?.checks?.hanging);
     // The default 2D canvas presents scene images in sRGB even on a P3 display.
     this.gamut.hidden = this.gamutDismissed || state.colorSpace !== "display-p3";
@@ -6960,6 +6990,77 @@ class Workspace {
       setRatio(ratios.get(id) + (e.key === less ? -5 : 5));
     };
   }
+  syncMotionControl() {
+    const [open, close, time] = motionScrubLabels[this.language ?? "en"];
+    this.motionControl.hidden = !this.state?.motionTarget;
+    this.motionButton.textContent = this.motionScrub ? close : open;
+    this.motionButton.setAttribute("aria-expanded", String(Boolean(this.motionScrub)));
+    this.motionClock.hidden = !this.motionScrub;
+    this.motionClock.querySelector("span").textContent = time;
+  }
+  motionViewport(pane) {
+    const { canvas, left, top, scale } = pane;
+    return { x: -left / scale, y: -top / scale, scale,
+      width: canvas.clientWidth, height: canvas.clientHeight };
+  }
+  currentMotion(scrub) {
+    const { state } = this;
+    return !this.closed && this.motionScrub === scrub && this.active === scrub.tab &&
+      this.worker === scrub.worker && state?.revision === scrub.revision && state.visit === scrub.visit &&
+      state.page === scrub.page && (state.activePane ?? 0) === scrub.activePane &&
+      state.motionTarget?.frameId === scrub.frameId;
+  }
+  startMotionScrub() {
+    const { motionTarget, page, visit, revision, activePane = 0 } = this.state;
+    if (!motionTarget || this.drag) return;
+    const viewport = this.motionViewport(this.panes[activePane]);
+    if (![viewport.x, viewport.y, viewport.scale].every(Number.isFinite) ||
+        !viewport.width || !viewport.height) return;
+    const { frameId, duration } = motionTarget;
+    const scrub = this.motionScrub = {
+      tab: this.active, worker: this.worker, page, visit, revision, activePane,
+      frameId, viewport, time: 0,
+    };
+    this.motionRange.max = duration;
+    this.motionRange.value = 0;
+    this.syncMotionControl();
+    this.motionRange.focus();
+    this.requestMotion(scrub);
+  }
+  endMotionScrub(repaint = true) {
+    const scrub = this.motionScrub;
+    if (!scrub) return;
+    this.motionScrub = null;
+    scrub.bitmap?.close();
+    delete this.motionClock.dataset.time;
+    this.syncMotionControl();
+    if (repaint) this.paint();
+  }
+  async requestMotion(scrub) {
+    if (scrub.pending || !this.currentMotion(scrub)) return;
+    scrub.pending = true;
+    const { time, viewport, frameId, revision, visit, activePane, worker } = scrub;
+    try {
+      const result = await this.ask(worker, { op: "scrubMotion", frameId, revision, visit, activePane, time, viewport });
+      if (!this.currentMotion(scrub) || scrub.time !== time) return;
+      if (result.frameId !== frameId || result.revision !== revision || result.visit !== visit || result.time !== time)
+        throw Error("Stale motion sample");
+      const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
+      if (!this.currentMotion(scrub) || scrub.time !== time) return bitmap.close();
+      scrub.bitmap?.close();
+      scrub.bitmap = bitmap;
+      this.motionClock.dataset.time = time;
+      this.paint();
+    } catch (error) {
+      if (this.currentMotion(scrub) && scrub.time === time) {
+        this.endMotionScrub();
+        this.notice(error.message, true);
+      }
+    } finally {
+      scrub.pending = false;
+      if (scrub.time !== time) this.requestMotion(scrub);
+    }
+  }
   paint() {
     if (!this.state) return;
     const count = this.state.paneSelections?.length ?? 1;
@@ -7046,7 +7147,19 @@ class Workspace {
       style.label === this.textSelection && canvas === this.activeCanvas()
       ? style : this.textSelection?.canvas === canvas ? this.textSelection : null;
     let outlines = [];
-    if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
+    let scrub = this.motionScrub;
+    if (scrub?.activePane === index) {
+      const viewport = this.motionViewport(pane);
+      if (preview || Object.keys(viewport).some(key => viewport[key] !== scrub.viewport[key])) {
+        this.endMotionScrub(false);
+        scrub = null;
+      }
+    }
+    if (scrub?.activePane === index && scrub.bitmap) {
+      ctx.resetTransform();
+      ctx.drawImage(scrub.bitmap, 0, 0, canvas.width, canvas.height);
+      ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio, left * ratio, top * ratio);
+    } else if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
       outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, color, wide, draft);
     }
@@ -8068,6 +8181,7 @@ class Workspace {
       else return this.apply(tick);
     };
     c.onpointerdown = (e) => {
+      this.endMotionScrub();
       wholeLabelPress = null;
       pressedBox = false;
       // Another press on the opening label must not cancel its full
@@ -9125,6 +9239,7 @@ class Workspace {
     this.libraryApplyButton.disabled = this.busy || !preview.selected.size;
   }
   destroy() {
+    this.endMotionScrub(false);
     this.clearLibraryPreview();
     this.cancelLayerDrag();
     this.styleDraft?.raster?.bitmap.close();

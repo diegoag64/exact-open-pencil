@@ -4,9 +4,10 @@ import { alignedInk, measureInk } from "./text-ink.mjs";
 import { pathTextEditChanges } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { renderShaderEffectInput } from "../node_modules/@open-pencil/core/dist/editor/shaders/input.js";
 import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/layout/text/auto-resize.js";
-import { withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
+import { withTextBaselineMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
+import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
 import { axisSizing, counterAxisSpacingOf } from "@open-pencil/scene-graph/layout";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
@@ -25,6 +26,7 @@ import { createStillPaint, paintShows, patternSourceIds, stillFramePixels } from
 import { OPEN_PENCIL_PLUGIN_DATA, readPluginData, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints, shaderEffectChain, shaderEffectImages, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { layerImageHashes } from "@open-pencil/scene-graph/transfer";
+import { animatesUnder, motionTimeline } from "@open-pencil/scene-graph/motion";
 import demo from "./demo.fig";
 import { indexedPathGlyphs, openArchive, writeExportSettingsFig } from "./archive.mjs";
 import { createDocumentGraph, getNodeEditCapability, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
@@ -332,6 +334,14 @@ function canvasDuplicate(node, page) {
 function framedPage(page) {
   const [first] = graph.getChildren(page);
   return container(first) && !wholePageFrame(first);
+}
+
+function motionTarget(state) {
+  if (state.selection.length !== 1) return;
+  const node = graph.getNode(state.selection[0]);
+  if (node?.type !== "FRAME" || !node.visible || node.parentId !== state.page || !animatesUnder(graph, node.id)) return;
+  const { duration } = motionTimeline(node);
+  if (Number.isFinite(duration) && duration > 0) return { frameId: node.id, duration };
 }
 
 function supportedBox(n) {
@@ -828,6 +838,7 @@ async function projection(index = chapter, prepared) {
     clearedImages.push(...extra.clearedImages);
   }
   if (!chapters) {
+    state.motionTarget = motionTarget(state);
     const selected = state.selection.map(id => graph.getNode(id));
     const editable = selected.length && selected.every(node => node?.parentId === state.page &&
       !node.locked && !node.internalOnly && getNodeEditCapability(graph, node.id).editable);
@@ -2152,7 +2163,48 @@ async function inspectLocalLibrary(data) {
 export const automationSession = () => chapters ? null : session;
 export const canRunAutomation = () => !ticket;
 
+async function scrubMotion(state, { frameId, time, viewport, activePane }) {
+  const target = motionTarget(state);
+  if (!target || frameId !== target.frameId ||
+      activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
+      !Number.isFinite(time)) throw Error("Invalid motion target");
+  const { x, y, width, height, scale } = viewport ?? {};
+  if (![x, y, scale].every(Number.isFinite) || scale <= 0 ||
+      !Number.isInteger(width) || !Number.isInteger(height) || !fitsRaster(width, height))
+    throw Error("Invalid motion viewport");
+
+  const { graph: scene } = extractExportGraph(graph, { scope: "page", pageId: state.page });
+  return withHeadlessExport(async (renderer, ck) => {
+    const ids = scene.getNode(state.page).childIds;
+    await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
+    renderer.syncFontGeneration();
+    const sample = withTextMeasurer((node, maxWidth) => renderer.measureTextNode(node, maxWidth),
+      () => withTextBaselineMeasurer(node => renderer.measureTextBaseline(node),
+        () => view.sampleMotion(frameId, time)));
+    if (sample.reason) throw Error(sample.reason);
+    const pageColor = toExtendedSRGB(getPageColor(scene.getNode(state.page)), scene.documentColorSpace);
+    const data = renderToBytes(ck, renderer, {
+      graph: scene, pageId: state.page, width, height,
+      overlays: { motion: new Map(sample.layers.map(({ id, ...layer }) => [id, layer])) },
+      setup(canvas) {
+        canvas.clear(ck.Color4f(pageColor.r, pageColor.g, pageColor.b, 1));
+        canvas.scale(scale, scale);
+        canvas.translate(-x, -y);
+      },
+    }, { format: "PNG", quality: 100, trimTransparent: false });
+    if (!data) throw Error("Cannot render motion");
+    return { frameId, time: sample.time, revision: sample.revision, visit: state.visit, data };
+  });
+}
+
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
+  if (message.op === "scrubMotion") {
+    if (!view || chapters) throw Error("No motion view");
+    const current = view.snapshot();
+    if (message.revision !== current.revision) throw Error("Revision changed");
+    if (message.visit !== current.visit) throw Error("Page changed");
+    return scrubMotion(current, message);
+  }
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
   await keptFonts?.();
