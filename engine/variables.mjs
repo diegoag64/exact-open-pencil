@@ -13,7 +13,7 @@ import { TEXT_SHAPING_FIELDS } from "@open-pencil/scene-graph/fields";
 import { TEXT_PARAGRAPH_SPACING_FIELDS } from "@open-pencil/scene-graph/text";
 import {
   easingSchema, effectBindableProperties, effectBindingTarget,
-  effectBindingVariableType, formatVariableFormula, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
+  effectBindingVariableType, formatVariableFormula, getNodeExplicitVariableModeId, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
   parseVariableFormula,
   resolveVariableInModes, TEXT_CONTENT_VARIABLE_TYPES, variableColorExpressionSchema,
   variableFormulaSchema, VariableFormulaError, variableValueReferences, VISIBILITY_VARIABLE_TYPES,
@@ -21,6 +21,14 @@ import {
 import { omit } from "es-toolkit/object";
 import { isEqual } from "es-toolkit/predicate";
 import * as v from "valibot";
+
+export function preserveRenderVariableModes(source, scene, node) {
+  const modes = Object.fromEntries([...scene.variableCollections.keys()].flatMap(collectionId => {
+    const modeId = getNodeExplicitVariableModeId(source, node.id, collectionId);
+    return modeId === null ? [] : [[collectionId, modeId]];
+  }));
+  node.variableModes = { ...node.variableModes, ...modes };
+}
 
 const channels = ["r", "g", "b", "a"];
 const number = value => typeof value === "number" && Number.isFinite(value) && Number.isFinite(Math.fround(value));
@@ -240,11 +248,27 @@ export function layerVariableBindings(graph, node) {
 
 const editableTypes = ["COLOR", "FLOAT", "STRING", "BOOLEAN"];
 
+const hasEditableValues = (graph, variable) => editableTypes.includes(variable.type) &&
+  graph.variableCollections.get(variable.collectionId)?.modes.length;
+
+export function documentVariableCatalog(graph) {
+  return graph.getLiveVariables().filter(variable => hasEditableValues(graph, variable))
+    .map(({ id, name, collectionId }) => ({
+      id, name, collectionName: graph.variableCollections.get(collectionId).name,
+    }));
+}
+
+export function documentVariableValue(graph, id) {
+  const live = new Map(graph.getLiveVariables().map(variable => [variable.id, variable]));
+  const variable = live.get(id);
+  if (variable && hasEditableValues(graph, variable)) return projectVariableValue(graph, variable, live);
+}
+
 // The variables a layer's fields are bound to and, after them, the ones their values refer to.
-export function layerVariableValues(graph, node) {
+export function layerVariableValues(graph, node, bindings = layerVariableBindings(graph, node)) {
   const live = new Map(graph.getLiveVariables().map(variable => [variable.id, variable]));
   // In the binding menu's order, then fields it does not offer.
-  const ids = new Set([...layerVariableBindings(graph, node).map(binding => binding.boundVariableId),
+  const ids = new Set([...bindings.map(binding => binding.boundVariableId),
     ...Object.values(node.boundVariables)]);
   const values = [];
   // A set visits the references added while it is being walked.
@@ -253,36 +277,40 @@ export function layerVariableValues(graph, node) {
     if (!variable) continue;
     for (const value of Object.values(variable.valuesByMode))
       for (const target of variableValueReferences(value)) ids.add(target);
-    if (!editableTypes.includes(variable.type)) continue;
-    const collection = graph.variableCollections.get(variable.collectionId);
-    const readOnly = Boolean(variable.key) && isLibraryCollection(collection);
-    let targets;
-    values.push({
-      id, name: variable.name, type: variable.type, collectionName: collection.name,
-      readOnly,
-      modes: collection.modes.map(({ modeId, name }) => {
-        const value = variable.valuesByMode[modeId];
-        const references = variableValueReferences(value);
-        if (typeof value?.aliasId === "string") {
-          targets ??= readOnly ? [] : [...live.values()].flatMap(candidate =>
-            candidate.type === variable.type && !pointsAt(graph, candidate.id, id)
-              ? [{ id: candidate.id, name: candidate.name,
-                  collectionName: graph.variableCollections.get(candidate.collectionId)?.name ?? "" }]
-              : []);
-          const resolved = readOnly ? undefined : graph.resolveVariable(id, modeId);
-          const detachValue = literals[variable.type](resolved)?.value;
-          return { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?"),
-            alias: { id: value.aliasId, targets, detachValue } };
-        }
-        if (value?.expression === "FORMULA")
-          return { id: modeId, name, value: null, formula: formatVariableFormula(graph, value) };
-        return references.length || value === undefined || value.expression
-          ? { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?") }
-          : { id: modeId, name, value, formula: formatVariableFormula(graph, value) };
-      }),
-    });
+    if (hasEditableValues(graph, variable)) values.push(projectVariableValue(graph, variable, live));
   }
   return values;
+}
+
+function projectVariableValue(graph, variable, live) {
+  const { id } = variable;
+  const collection = graph.variableCollections.get(variable.collectionId);
+  const readOnly = Boolean(variable.key) && isLibraryCollection(collection);
+  let targets;
+  return {
+    id, name: variable.name, type: variable.type, collectionName: collection.name,
+    readOnly,
+    modes: collection.modes.map(({ modeId, name }) => {
+      const value = variable.valuesByMode[modeId];
+      const references = variableValueReferences(value);
+      if (typeof value?.aliasId === "string") {
+        targets ??= readOnly ? [] : [...live.values()].flatMap(candidate =>
+          candidate.type === variable.type && !pointsAt(graph, candidate.id, id)
+            ? [{ id: candidate.id, name: candidate.name,
+                collectionName: graph.variableCollections.get(candidate.collectionId)?.name ?? "" }]
+            : []);
+        const resolved = readOnly ? undefined : graph.resolveVariable(id, modeId);
+        const detachValue = literals[variable.type](resolved)?.value;
+        return { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?"),
+          alias: { id: value.aliasId, targets, detachValue } };
+      }
+      if (value?.expression === "FORMULA")
+        return { id: modeId, name, value: null, formula: formatVariableFormula(graph, value) };
+      return references.length || value === undefined || value.expression
+        ? { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?") }
+        : { id: modeId, name, value, formula: formatVariableFormula(graph, value) };
+    }),
+  };
 }
 
 // Refuses what Core would throw on. A field lets go of its variable even after

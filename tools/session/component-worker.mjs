@@ -7,7 +7,7 @@ import { extname, join } from "node:path";
 const [source, assets] = process.argv.slice(2);
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const types = { ".js": "text/javascript", ".wasm": "application/wasm", ".ttf": "font/ttf",
-  ".woff2": "font/woff2", ".fig": "application/octet-stream" };
+  ".woff2": "font/woff2", ".fig": "application/octet-stream", ".json": "application/json" };
 const server = createServer(async (req, res) => {
   if (req.url === "/") return res.setHeader("content-type", "text/html").end("<!doctype html>");
   try {
@@ -478,11 +478,278 @@ try {
         renamed, renamedRevision, renameNoOpRevision, undoneRename, redoneRename, deleted, undoneDelete,
         redoneDelete, reopenedDelete, png: [...rasters.get(textOverridden)] };
       const nestedExposure = await probeNestedExposure();
+      const boundText = await probeBoundText();
+      const variants = await probeVariants();
+      const slots = await probeSlots();
       return { empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
         swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing,
-        visibility, textProperty, mutation, nestedExposure };
+        visibility, textProperty, mutation, nestedExposure, boundText, variants, slots };
     } finally {
       worker?.terminate();
+    }
+
+    async function probeBoundText() {
+      const rasters = new Map();
+      const names = ["Bound component", "Inheriting instance", "Overridden instance"];
+      const updateRasters = () => {
+        for (const id of state.clearedImages) rasters.delete(id);
+        for (const { id, data } of state.images) rasters.set(id, data);
+      };
+      const open = async data => {
+        start();
+        rasters.clear();
+        await send("open", { name: "Bound text.fig", data });
+        updateRasters();
+      };
+      const root = i => state.rows.find(row => row.name === names[i]);
+      const label = (i, name = "Title") => {
+        const found = root(i).contents?.find(row => row.name === name && row.editableText);
+        if (!found) throw Error("Missing editable bound " + name + " in " + names[i]);
+        return found;
+      };
+      const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+        byte => byte.toString(16).padStart(2, "0")).join("");
+      const applyBound = async (kind, fields) => {
+        await apply(kind, fields);
+        updateRasters();
+      };
+      const read = async () => {
+        const result = { defaultValue: null, assignments: [], texts: [], raster: [] };
+        for (let i = 0; i < names.length; i++) {
+          await applyBound("select", { ids: [root(i).id] });
+          const [definition] = state.componentPropertyDefinitions;
+          if (i === 0) result.defaultValue = definition.defaultValue;
+          else result.assignments.push(state.componentPropertyAssignments[definition.id] ?? null);
+          const texts = [];
+          for (const name of ["Title", "Caption"]) {
+            const { id, x, y } = label(i, name);
+            await applyBound("select", { ids: [id] });
+            if (state.textTarget !== id) throw Error("Missing text target for " + name);
+            const selection = await send("selectText", { id, point: { x: x + 2, y: y + 4, word: false } });
+            texts.push(selection.text);
+          }
+          result.texts.push(texts);
+          result.raster.push(await digest(rasters.get(root(i).id)));
+        }
+        return result;
+      };
+      await open(new Uint8Array(await (await fetch("/bound-text.fig")).arrayBuffer()));
+      const initial = await read();
+      const beforeRevision = state.revision;
+      const id = label(0).id;
+      await applyBound("select", { ids: [id] });
+      const change = { start: 0, end: 3, text: "Buy now" };
+      const draft = await send("draftText", { id, text: change.text, changes: [change] });
+      const draftImage = draft.images.find(image => image.id === root(0).id);
+      const draftPoint = await send("draftPoint", { id, x: label(0).x + 2, y: label(0).y + 4,
+        text: change.text, changes: [change], word: false });
+      const draftIsIsolated = (await read()).raster.every((hash, i) => hash === initial.raster[i]);
+      const draftRevision = state.revision;
+      await applyBound("editText", { id, text: change.text, changes: [change] });
+      const main = await read();
+      await applyBound("replaceText", { id: label(1).id, start: 0, end: 7, text: "Later" });
+      const occurrence = await read();
+      await applyBound("undo");
+      const undoOccurrence = await read();
+      await applyBound("undo");
+      const undoMain = await read();
+      await applyBound("redo");
+      const redoMain = await read();
+      await applyBound("redo");
+      const redoOccurrence = await read();
+      const unboundOffered = root(0).contents.some(row => row.name === "Unbound");
+      const boundTextContents = names.every((_, i) => root(i).boundTextContents);
+      const saved = await send("save");
+      await open(saved.data);
+      const reopened = await read();
+      return { initial, main, occurrence, undoOccurrence, undoMain, redoMain, redoOccurrence,
+        unboundOffered, boundTextContents, reopened, draftIsIsolated, draftRevision, beforeRevision, draftOffset: draftPoint.offset,
+        draftRaster: draftImage && await digest(draftImage.data), png: [...rasters.get(root(1).id)] };
+    }
+
+    async function probeSlots() {
+      const rasters = new Map();
+      const updateRasters = () => {
+        for (const id of state.clearedImages) rasters.delete(id);
+        for (const { id, data } of state.images) rasters.set(id, data);
+      };
+      const act = async (kind, fields) => {
+        await apply(kind, fields);
+        updateRasters();
+      };
+      const open = async data => {
+        start();
+        rasters.clear();
+        await send("open", { name: "Slots.fig", data });
+        updateRasters();
+      };
+      const ids = await (await fetch("/slot-targets.json")).json();
+      await open(new Uint8Array(await (await fetch("/slots.fig")).arrayBuffer()));
+      const root = name => state.rows.find(row => row.name === name).id;
+      const card = root("Card");
+      const read = async name => {
+        const id = root(name);
+        await act("select", { ids: [id] });
+        const image = rasters.get(id);
+        return {
+          definitions: state.componentPropertyDefinitions,
+          assigned: Object.keys(state.componentPropertyAssignments ?? {}),
+          raster: [...new Uint8Array(await crypto.subtle.digest("SHA-256", image))]
+            .map(byte => byte.toString(16).padStart(2, "0")).join(""),
+        };
+      };
+      const initial = await read("Card");
+      const owned = await read("Card occurrence");
+      const accent = initial.definitions.find(def => def.name === "Accent").id;
+      await act("slotCreate", { id: ids.Body });
+      const converted = await read("Card");
+      const body = converted.definitions.find(def => def.name === "Body").id;
+      await act("select", { ids: [ids.B, ids.A] });
+      await act("slotCreate");
+      const wrapped = await read("Card");
+      await act("undo");
+      const undoneWrap = await read("Card");
+      await act("redo");
+      const redoneWrap = await read("Card");
+      const patch = { name: "Card content", description: "Default content", preferredValues: ["preferred-card"],
+        slotSettings: { minChildren: 1, maxChildren: 3, allowPreferredValuesOnly: true } };
+      await act("slotUpdate", { id: card, propertyId: body, patch });
+      const updated = await read("Card");
+      const beforeRefusals = state.revision;
+      const refusals = [];
+      for (const intent of [
+        { kind: "slotCreate", id: card },
+        { kind: "slotCreate", id: "missing" },
+        { kind: "slotUpdate", id: card, propertyId: body, patch: { name: "bad\0name" } },
+        { kind: "slotUpdate", id: card, propertyId: body, patch: { slotSettings: { maxChildren: 0 } } },
+        { kind: "slotRemove", id: card, propertyId: "missing" },
+      ]) refusals.push((await ask("apply", { intent })).error);
+      const unchangedRevision = (await send("refreshImages")).revision === beforeRefusals;
+      const beforeRemove = await read("Card occurrence");
+      await act("slotRemove", { id: card, propertyId: accent });
+      const removed = await read("Card occurrence");
+      await act("undo");
+      const undoneRemove = await read("Card occurrence");
+      await act("redo");
+      const redoneRemove = await read("Card occurrence");
+      const saved = await send("save");
+      await open(saved.data);
+      const reopened = await read("Card");
+      const reopenedOccurrence = await read("Card occurrence");
+      const png = [...rasters.get(root("Card occurrence"))];
+      await send("nextPage");
+      updateRasters();
+      const previouslyUnopened = await read("Card occurrence");
+      return { ids, initial, owned, converted, wrapped, undoneWrap, redoneWrap, updated,
+        refusals, unchangedRevision, beforeRemove, removed, undoneRemove, redoneRemove, reopened, reopenedOccurrence, previouslyUnopened, png };
+    }
+
+    async function probeVariants() {
+      const rasters = new Map();
+      const names = ["Inheriting instance", "Overridden instance"];
+      const updateRasters = () => {
+        for (const id of state.clearedImages) rasters.delete(id);
+        for (const { id, data } of state.images) rasters.set(id, data);
+      };
+      const act = async (kind, fields) => {
+        await apply(kind, fields);
+        updateRasters();
+      };
+      const open = async data => {
+        start();
+        rasters.clear();
+        await send("open", { name: "Variants.fig", data });
+        updateRasters();
+      };
+      const root = i => state.rows.find(row => row.name === names[i]);
+      const digest = async i => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", rasters.get(root(i).id))),
+        byte => byte.toString(16).padStart(2, "0")).join("");
+      const select = async i => {
+        await act("select", { ids: [root(i).id] });
+        return state.componentPropertyDefinitions.filter(def => def.type === "VARIANT");
+      };
+      const read = async () => {
+        const result = { axes: null, values: [], rasters: [] };
+        for (let i = 0; i < names.length; i++) {
+          const axes = await select(i);
+          result.axes = axes.map(({ name, variantOptions }) => [name, variantOptions]);
+          result.values.push(axes.map(({ id }) => state.componentPropertyAssignments[id]));
+          result.rasters.push(await digest(i));
+        }
+        return result;
+      };
+      const choose = async (i, name, value) => {
+        const axis = (await select(i)).find(def => def.name === name);
+        await act("instancePropertySet", { id: root(i).id, propertyId: axis.id, value });
+      };
+      await open(new Uint8Array(await (await fetch("/variants.fig")).arrayBuffer()));
+      const instances = state.page;
+      const initial = await read();
+      await choose(1, "State", "Hover");
+      const hovered = await read();
+      await act("undo");
+      const undone = await read();
+      await act("redo");
+      const redone = await read();
+      await choose(0, "State", "Hover");
+      const bothHovered = await read();
+
+      await send("nextPage");
+      updateRasters();
+      const components = state.page;
+      const set = state.rows.find(row => row.name === "Button").id;
+      const readSet = async () => {
+        await act("select", { ids: [set] });
+        return state.componentPropertyDefinitions.map(({ name, variantOptions }) => [name, variantOptions]);
+      };
+      await readSet();
+      const axis = state.componentPropertyDefinitions[0].id;
+      await act("variantPropertyAdd", { id: set, name: "Size", value: "Small" });
+      await readSet();
+      const size = state.componentPropertyDefinitions[1].id;
+      await act("variantValueAdd", { id: set, propertyId: size, value: "Large" });
+      await act("variantValueRename", { id: set, propertyId: axis, previousValue: "Hover", value: "Over" });
+      const variants = state.componentVariants.map(variant => variant.id);
+      for (const id of variants) await act("variantValueSet", { id, propertyId: size, value: "Large" });
+      const authored = await readSet();
+      const variantValues = state.componentVariants.map(variant => variant.componentPropertyValues);
+      const revision = state.revision;
+      const refusals = [];
+      for (const [kind, fields] of [
+        ["variantValueRemove", { id: set, propertyId: axis, value: "Over", replacement: "Default" }],
+        ["variantValueSet", { id: variants[1], propertyId: axis, value: "Default" }],
+        ["variantPropertyAdd", { id: set, name: "State", value: "Again" }],
+      ]) refusals.push((await ask("apply", { intent: { kind, ...fields } })).error);
+      const refusedRevision = state.revision === revision;
+      await act("undo");
+      await readSet();
+      const undoneValues = state.componentVariants.map(variant => variant.componentPropertyValues);
+      await act("redo");
+      await readSet();
+      const redoneValues = state.componentVariants.map(variant => variant.componentPropertyValues);
+
+      await send("previousPage");
+      updateRasters();
+      const renamed = await read();
+      await choose(1, "State", "Default");
+      const restored = await read();
+      const saved = await send("save");
+      await open(saved.data);
+      const reopened = await read();
+      await choose(1, "State", "Over");
+      const reswitched = await read();
+      const png = [...rasters.get(root(1).id)];
+      await open(new Uint8Array(await (await fetch("/variants-unlisted.fig")).arrayBuffer()));
+      const unlisted = [(await read()).axes];
+      await choose(1, "State", "Hover");
+      const unlistedValues = (await read()).values;
+      await send("nextPage");
+      updateRasters();
+      await act("select", { ids: [state.rows.find(row => row.name === "Button").id] });
+      unlisted.push(state.componentPropertyDefinitions.map(({ name, variantOptions }) => [name, variantOptions]));
+      return { initial, hovered, undone, redone, bothHovered, components, instances, authored, variantValues,
+        refusals, refusedRevision, undoneValues, redoneValues, renamed, restored, reopened, reswitched,
+        unlisted, unlistedValues, png };
     }
 
     async function probeNestedExposure() {
@@ -714,6 +981,113 @@ try {
   assert.deepEqual(mutation.undoneDelete, renamed);
   assert.deepEqual(mutation.redoneDelete, deleted);
   assert.deepEqual(mutation.reopenedDelete, { ...deleted, raster: beforeMutation.raster });
+  const bound = trace.boundText;
+  const withState = ({ raster, ...state }) => state;
+  assert.deepEqual(withState(bound.initial), {
+    defaultValue: "Buy", assignments: [null, "Upgrade"], texts: [["Buy", "Buy"], ["Buy", "Buy"], ["Upgrade", "Upgrade"]],
+  });
+  assert.deepEqual(withState(bound.main), {
+    defaultValue: "Buy now", assignments: [null, "Upgrade"], texts: [["Buy now", "Buy now"], ["Buy now", "Buy now"], ["Upgrade", "Upgrade"]],
+  });
+  assert.deepEqual(withState(bound.occurrence), {
+    defaultValue: "Buy now", assignments: ["Later", "Upgrade"], texts: [["Buy now", "Buy now"], ["Later", "Later"], ["Upgrade", "Upgrade"]],
+  });
+  assert.notEqual(bound.main.raster[0], bound.initial.raster[0]);
+  assert.notEqual(bound.main.raster[1], bound.initial.raster[1]);
+  assert.equal(bound.main.raster[2], bound.initial.raster[2]);
+  assert.notEqual(bound.occurrence.raster[1], bound.main.raster[1]);
+  assert.equal(bound.occurrence.raster[0], bound.main.raster[0]);
+  assert.equal(bound.occurrence.raster[2], bound.main.raster[2]);
+  assert.deepEqual(bound.undoOccurrence, bound.main);
+  assert.deepEqual(bound.undoMain, bound.initial);
+  assert.deepEqual(bound.redoMain, bound.main);
+  assert.deepEqual(bound.redoOccurrence, bound.occurrence);
+  assert.deepEqual(bound.reopened, bound.occurrence);
+  assert.equal(bound.unboundOffered, false);
+  assert.equal(bound.boundTextContents, true);
+  assert.equal(typeof bound.draftRaster, "string");
+  assert.notEqual(bound.draftRaster, bound.initial.raster[0]);
+  assert.equal(bound.draftIsIsolated, true);
+  assert.equal(bound.draftRevision, bound.beforeRevision);
+  assert.equal(typeof bound.draftOffset, "number");
+  console.log("Direct bound text history and FIG reopen:", JSON.stringify(bound.reopened));
+  if (process.env.STEP12_CAPTURE_DIR) {
+    const file = join(process.env.STEP12_CAPTURE_DIR, "0301-direct-bound-text.png");
+    await writeFile(file, Uint8Array.from(bound.png));
+    console.log("Reopened directly edited instance raster:", file);
+  }
+  const variant = trace.variants;
+  const axes = [["State", ["Default", "Hover"]]];
+  const [plain, custom] = variant.initial.rasters;
+  const [hovered, customHovered] = variant.bothHovered.rasters;
+  assert.deepEqual([variant.initial.axes, variant.initial.values], [axes, [["Default"], ["Default"]]]);
+  assert.equal(new Set([plain, custom, hovered, customHovered]).size, 4, "Switched instances must keep their override");
+  assert.deepEqual(variant.hovered, { axes, values: [["Default"], ["Hover"]], rasters: [plain, customHovered] });
+  assert.deepEqual(variant.undone, variant.initial);
+  assert.deepEqual(variant.redone, variant.hovered);
+  assert.deepEqual(variant.bothHovered.values, [["Hover"], ["Hover"]]);
+  assert.notEqual(variant.components, variant.instances);
+  const authoredAxes = [["State", ["Default", "Over"]], ["Size", ["Small", "Large"]]];
+  assert.deepEqual(variant.authored, authoredAxes);
+  assert.deepEqual(variant.variantValues, [{ State: "Default", Size: "Large" }, { State: "Over", Size: "Large" }]);
+  assert.deepEqual(variant.refusals, ["invalid", "invalid", "invalid"]);
+  assert.equal(variant.refusedRevision, true);
+  assert.deepEqual(variant.undoneValues, [variant.variantValues[0], { State: "Over", Size: "Small" }]);
+  assert.deepEqual(variant.redoneValues, variant.variantValues);
+  const over = ["Over", "Large"];
+  assert.deepEqual(variant.renamed, { axes: authoredAxes, values: [over, over], rasters: [hovered, customHovered] });
+  assert.deepEqual(variant.restored,
+    { axes: authoredAxes, values: [over, ["Default", "Large"]], rasters: [hovered, custom] });
+  assert.deepEqual(variant.reopened, variant.restored);
+  assert.deepEqual(variant.reswitched, variant.renamed);
+  assert.deepEqual(variant.unlisted, [axes, axes]);
+  assert.deepEqual(variant.unlistedValues, [["Default"], ["Hover"]]);
+  console.log("Variant authoring and compatible override after FIG reopen:", JSON.stringify(variant.reopened));
+  if (process.env.STEP13_CAPTURE_DIR) {
+    const file = join(process.env.STEP13_CAPTURE_DIR, "0301-variant-override.png");
+    await writeFile(file, Uint8Array.from(variant.png));
+    console.log("Reopened and switched overridden instance raster:", file);
+  }
+  const slots = trace.slots;
+  const names = ({ definitions }) => definitions.map(({ name }) => name);
+  assert.deepEqual(names(slots.initial), ["Accent"]);
+  assert.deepEqual(names(slots.converted), ["Accent", "Body"]);
+  assert.deepEqual(slots.converted.definitions[1].frameIds, [slots.ids.Body]);
+  assert.deepEqual(names(slots.wrapped), ["Accent", "Body", "Slot"]);
+  assert.equal(slots.wrapped.definitions[2].frameIds.length, 1);
+  assert.notEqual(slots.wrapped.raster, slots.converted.raster);
+  assert.deepEqual(slots.undoneWrap, slots.converted);
+  assert.deepEqual(slots.redoneWrap, slots.wrapped);
+  assert.deepEqual(slots.updated.definitions[1], {
+    ...slots.converted.definitions[1], name: "Card content", description: "Default content",
+    preferredValues: ["preferred-card"],
+    slotSettings: { minChildren: 1, maxChildren: 3, allowPreferredValuesOnly: true,
+      displayEmptyByDefault: false, stretchChildOnInsert: false },
+  });
+  assert.deepEqual(slots.refusals, ["invalid", "unknown-layer", "invalid", "invalid", "invalid"]);
+  assert.equal(slots.unchangedRevision, true);
+  assert.deepEqual(names(slots.removed), ["Card content", "Slot"]);
+  assert.deepEqual(slots.removed.assigned, []);
+  assert.notEqual(slots.removed.raster, slots.undoneRemove.raster);
+  assert.deepEqual(slots.undoneRemove.assigned, slots.owned.assigned);
+  assert.deepEqual(slots.undoneRemove, slots.beforeRemove);
+  assert.deepEqual(slots.redoneRemove, slots.removed);
+  const savedFields = ({ definitions }) => definitions.map(({ id, frameIds, ...fields }) => ({
+    ...fields, boundFrames: frameIds.length,
+  }));
+  assert.deepEqual(savedFields(slots.reopened), savedFields(slots.updated).slice(1));
+  assert.deepEqual(savedFields(slots.reopenedOccurrence), savedFields(slots.removed));
+  assert.notEqual(slots.reopenedOccurrence.raster, slots.undoneRemove.raster);
+  assert.deepEqual(slots.previouslyUnopened.assigned, []);
+  assert.equal(slots.previouslyUnopened.raster, slots.reopenedOccurrence.raster);
+  console.log("Slot authoring and removal after FIG reopen:", JSON.stringify({
+    slots: savedFields(slots.reopened), beforeRemoval: slots.undoneRemove.raster, afterRemoval: slots.removed.raster,
+  }));
+  if (process.env.STEP14_CAPTURE_DIR) {
+    const file = join(process.env.STEP14_CAPTURE_DIR, "0301-slot-authoring.png");
+    await writeFile(file, Uint8Array.from(slots.png));
+    console.log("Reopened slot authoring raster:", file);
+  }
   const nested = trace.nestedExposure;
   assert.deepEqual(nested.emptyDefinition, []);
   assert.deepEqual(nested.emptyOccurrence, []);
@@ -757,6 +1131,7 @@ try {
   console.log("Passed Text property defaults, instance assignments, raster pixels, refusals, undo/redo and FIG reopen");
   console.log("Passed nested instance exposure, isolated property assignment, raster SHA-256, history and FIG reopen");
   console.log("Passed component property rename and delete, raster SHA-256, history, refusals and FIG reopen");
+  console.log("Passed variant axis and value authoring, override preservation, raster SHA-256, history, refusals and FIG reopen");
 } finally {
   await browser.close();
   server.close();

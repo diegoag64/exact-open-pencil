@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
 **Related:** LLP 0301, LLP 0205
-**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `tools/session/motion.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
+**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `tools/session/motion.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
 
 ## Properties
 
@@ -28,7 +28,15 @@ Step 4 projects visible, unskipped top-level frames and slides in document order
 
 Step 5 connects the projected slide order to a web presenter. It fits the current top-level slide in the active canvas, uses the FIG worker's measured motion raster, and leaves the editing camera and document unchanged. The inspector provides keyboard and pointer navigation, play/pause, and a fixed-clock seek. Static slides do not run the playback clock. This is not the separate presenter/speaker window or a nested DECK filmstrip.
 
-Next open step: compare easing variants, presets and stroke trim at a held clock. Interactive states, overlays, transitions, builds, Lottie and authored DECK remain open. See the proof for remaining host checks.
+Step 6 compares held-clock easing variants, ordered presets and stroke trim against the pinned Core slide player and headless renderer. The session suite verifies read-only sampling and FIG reopening. The Step 7 rerun with the pinned Exact SDK verified the workspace FIG scrub and saved-copy comparison.
+
+Step 7 adds read-only build samples to top-level presentation slides. The build clock measures seconds from slide entry or from the last click, separately from the existing timeline clock. Held samples match Core for an automatic entrance, click-triggered steps, sequential layers and an exit. The merged session suite passed 160 Bun cases and 147 Chromium worker cases. The session and headless renderer checks do not exercise presenter controls or imported nested DECK slides.
+
+Step 8 connects top-level slide builds to the web presenter. Automatic steps play on entry; Next plays pending click steps before advancing and settles an interrupted step. Previous undoes the last click step or enters the previous slide with its build complete. Chromium verified the rendered build pixels, pointer and keyboard navigation, restoration of the editing canvas and unchanged saved FIG layers.
+
+Step 9 admits imported DECKs to the web workspace and presents the slides in the first grid's row and child order, omitting skipped slides. The Node probes verify deck order and workspace navigation; the real-file browser and session checks are blocked on the verification host's missing runtimes.
+
+Next open step: run the imported DECK browser and session checks on a host with the pinned runtimes. Then verify imported slide transitions at a fixed clock. Interactive states, overlays, Lottie, DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -40,3 +48,7 @@ Next open step: compare easing variants, presets and stroke trim at a held clock
 - [Step 3: fixed-clock web playback](../evidence/0303.md#step-3-fixed-clock-web-playback)
 - [Step 4: fixed-clock slide order and navigation](../evidence/0303.md#step-4-fixed-clock-slide-order-and-navigation)
 - [Step 5: web presentation controls](../evidence/0303.md#step-5-web-presentation-controls)
+- [Step 6: held-clock easing, presets and stroke trim](../evidence/0303.md#step-6)
+- [Step 7: held-clock slide builds](../evidence/0303.md#step-7-held-clock-slide-builds)
+- [Step 8: web presenter build playback](../evidence/0303.md#step-8-web-presenter-build-playback)
+- [Step 9: imported DECK order](../evidence/0303.md#step-9-imported-deck-order)
