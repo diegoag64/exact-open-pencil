@@ -1271,6 +1271,25 @@ await runCase("precise_svg_exchange_handles_rotated_booleans_strokes_and_clips",
     "a Boolean of one open path keeps its outline",
   );
 
+  const holed = makeEditor();
+  const holedGraph = holed.editor.graph;
+  const holedFrame = holedGraph.createNode("FRAME", holed.pageId, { width: 100, height: 100, fills: [] });
+  const straight = (start, end) => ({ start, end, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } });
+  // A closed square and, wound the other way, an open one inside it.
+  const ring = holedGraph.createNode("VECTOR", holedFrame.id, {
+    x: 10, y: 10, width: 80, height: 80, fills,
+    vectorNetwork: {
+      vertices: [[0, 0], [80, 0], [80, 80], [0, 80], [20, 20], [20, 60], [60, 60], [60, 20]].map(([x, y]) => ({ x, y })),
+      segments: [straight(0, 1), straight(1, 2), straight(2, 3), straight(3, 0), straight(4, 5), straight(5, 6), straight(6, 7)],
+      regions: [],
+    },
+  });
+  const union = holedGraph.createNode("BOOLEAN_OPERATION", holedFrame.id, { width: 100, height: 100, booleanOperation: "UNION", fills }).id;
+  holedGraph.reparentNode(ring.id, union);
+  const reread = await exchangeSVG(holedGraph, holedFrame.id);
+  const holedPixels = await renderNodeRgba(holedGraph, holedFrame.id);
+  assertEdgeDrift(holedPixels, await renderNodeRgba(reread.graph, reread.imported.id), 0, 0, "OPEN_HOLE_SVG_PIXELS");
+
   const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60" viewBox="0 0 40 30">'
     + '<defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>'
     + '<clipPath id="c"><rect x="2" y="2" width="30" height="24"/></clipPath></defs>'

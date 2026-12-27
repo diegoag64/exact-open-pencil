@@ -26,10 +26,10 @@ import { findInstanceAncestor } from "@open-pencil/scene-graph/instances";
 import Matrix from "@open-pencil/scene-graph/matrix";
 import { strokeRuns } from "@open-pencil/scene-graph/paths";
 import {
+  looseSegments,
   regionSVGPaths,
   straightNetwork,
   transformVectorNetwork,
-  vectorNetworkToSVGPaths,
 } from "@open-pencil/scene-graph/vector-network";
 
 const CHANGE_ENDPOINTS = "Change stroke endpoints";
@@ -60,11 +60,17 @@ function exactBooleanOutlines(renderer, graph, node) {
     Matrix.multiply(toNode, [1, 0, flat.x, 0, 1, flat.y, 0, 0, 1]),
     flat.vectorNetwork,
   );
-  // A lone open operand leaves segments and no region, which this returns as one open path.
-  return vectorNetworkToSVGPaths(network, null).map((d, index) => ({
-    d,
-    windingRule: network.regions[index]?.windingRule ?? "NONZERO",
-  }));
+  // SVG fills open contours with the closed ones, so a region and its loose runs share one path.
+  const runs = [];
+  let previous;
+  for (const segment of looseSegments(network)) {
+    if (previous?.end !== segment.start) runs.push([]);
+    runs.at(-1).push(network.segments.indexOf(segment));
+    previous = segment;
+  }
+  const loops = [...network.regions.flatMap((region) => region.loops), ...runs];
+  const windingRule = network.regions[0]?.windingRule ?? "NONZERO";
+  return regionSVGPaths({ ...network, regions: [{ windingRule, loops }] }, null).map((d) => ({ d, windingRule }));
 }
 
 // Keyed by the hundredth-rounded data Core's exporter writes for the same outline.
