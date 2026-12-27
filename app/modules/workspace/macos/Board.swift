@@ -6588,7 +6588,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       return
     }
-    if !secondary, !busy, editableGuides(in: index, state: state),
+    if !secondary, !busy, drawTool != .pen, drawTool != .pencil, editableGuides(in: index, state: state),
        let source = guideHit(p, in: pane, state: state) {
       guard window?.makeFirstResponder(self) == true, !busy else { return }
       if !state.selection.isEmpty {
