@@ -456,6 +456,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .splitDown: board.split(down: true)
       case .rectangle: board.insert()
       case .polygon: board.armPolygon()
+      case .pen, .pencil, .booleanUnion, .booleanSubtract, .booleanIntersect, .booleanExclude,
+           .flatten, .swapStrokeEndpoints, .reverseOpenPath: break
       case .undo(let fromPalette): board.history("undo", fromPalette: fromPalette)
       case .redo(let fromPalette): board.history("redo", fromPalette: fromPalette)
       case .saveCopy: board.saveCopy()

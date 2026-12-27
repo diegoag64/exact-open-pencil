@@ -1489,6 +1489,21 @@ export const editLabels = {
   "zh-CN": { rectangle: "矩形", polygon: "多边形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
 };
 
+export const vectorLabels = {
+  "en": "Pen|Pencil|Union selection|Subtract selection|Intersect selection|Exclude selection|Flatten|Swap start and end points|Reverse open path",
+  "ar": "القلم|قلم الرصاص|دمج التحديد|طرح التحديد|تقاطع التحديد|استبعاد التحديد|تسطيح|تبديل البداية والنهاية|عكس المسار المفتوح",
+  "de": "Stift|Bleistift|Auswahl vereinen|Auswahl subtrahieren|Auswahl schneiden|Auswahl ausschließen|Abflachen|Start- und Endpunkt tauschen|Offenen Pfad umkehren",
+  "es": "Pluma|Lápiz|Selección de unión|Selección de sustracción|Selección de intersección|Selección de exclusión|Aplanar|Intercambiar inicio y fin|Invertir trazado abierto",
+  "fr": "Plume|Crayon|Union de la sélection|Soustraire la sélection|Intersection de la sélection|Exclure la sélection|Aplatir|Inverser le début et la fin|Inverser le tracé ouvert",
+  "it": "Penna|Matita|Unisci selezione|Sottrai selezione|Interseca selezione|Escludi selezione|Appiattisci|Scambia inizio e fine|Inverti tracciato aperto",
+  "ja": "ペンツール|鉛筆|選択範囲を結合 (合体)|選択範囲を型抜き (型抜き)|選択範囲を交差 (交差)|選択範囲を中抜き (除外)|フラット化|始点と終点を入れ替え|開いたパスを反転",
+  "ko": "펜|연필|선택 항목 합치기|선택 항목 빼기|선택 항목 교차|선택 항목 제외|평탄화|시작점과 끝점 바꾸기|열린 패스 뒤집기",
+  "pl": "Pióro|Ołówek|Połącz zaznaczenie|Odejmij zaznaczenie|Przetnij zaznaczenie|Wyklucz zaznaczenie|Spłaszcz|Zamień początek i koniec|Odwróć otwartą ścieżkę",
+  "pt-BR": "Caneta|Lápis|Unir seleção|Subtrair seleção|Interseccionar seleção|Excluir seleção|Achatar|Trocar início e fim|Inverter caminho aberto",
+  "ru": "Перо|Карандаш|Объединить выделение|Вычесть выделение|Пересечь выделение|Исключить выделение|Сгладить|Поменять начало и конец местами|Развернуть открытый контур",
+  "zh-CN": "钢笔|铅笔|合并所选内容|减去所选内容|相交所选内容|排除所选内容|扁平化|交换起点和终点|反转开放路径",
+};
+
 export const homeActions = {
   "en": { newDesign: "New design", open: "Open…", close: "Close", settings: "Settings", tour: "Take the tour" },
   "ar": { newDesign: "تصميم جديد", open: "فتح…", close: "إغلاق", settings: "الإعدادات", tour: "خذ جولة" },
