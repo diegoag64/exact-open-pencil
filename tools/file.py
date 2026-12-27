@@ -115,7 +115,7 @@ def palette_notices(folder):
 
 
 def build(work, dist, fixed, *, effect_undo=False, fill_undo=False, settle_frame=False, edit_content=False,
-          automation=False, automation_projection_control=False):
+          automation=False, automation_projection_control=False, automation_reopen_control=False):
     app = shutil.copytree(ROOT / "app", work / "app")
     if effect_undo or fill_undo or settle_frame or edit_content:
         workspace = app / "modules/workspace/web/index.mjs"
@@ -167,7 +167,7 @@ roster["drawing-view"].view = class extends Workspace {
         subprocess.run([CLI, *command], cwd=app, check=True)
     engine = dist / "engine"
     bundle(work, engine, fixed, "fig-worker.mjs", "worker.js", settle_frame=settle_frame,
-           edit_content=edit_content)
+           edit_content=edit_content, constant_credential=automation_reopen_control)
     scene = SOURCE / "packages/scene-graph/node_modules"
     shutil.copyfile(scene / "image-size/LICENSE", engine / "image-size-LICENSE.txt")
     shutil.copyfile(scene / "valibot/LICENSE.md", engine / "valibot-LICENSE.md")
@@ -295,9 +295,17 @@ def install_content_edit(engine):
         path.write_text(source)
 
 
-def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_content=False, restore_bindings=True):
+def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_content=False, restore_bindings=True,
+           constant_credential=False):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
+    if constant_credential:
+        automation = work / "engine/automation.mjs"
+        source = automation.read_text()
+        anchor = "  crypto.getRandomValues(bytes);\n"
+        if source.count(anchor) != 1:
+            raise ValueError("Missing credential entropy for the reopen control")
+        automation.write_text(source.replace(anchor, ""))
     if fixed:
         # Both test hosts mirror the upstream graph mutation.
         # Keep the production module and the message protocol unchanged.
@@ -674,6 +682,7 @@ if __name__ == "__main__":
     mode.add_argument("--automation", action="store_true", help="verify browser automation in live workspace tabs")
     mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
     mode.add_argument("--automation-projection-control", action="store_true", help="drop the reparent workspace refresh")
+    mode.add_argument("--automation-reopen-control", action="store_true", help="mint the same credential after reopen")
     options = args.parse_args()
     out = options.build
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
@@ -684,14 +693,16 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         work = Path(tmp)
         dist = out.resolve() if out else work / "dist"
-        automation = options.automation or options.automation_negative_control or options.automation_projection_control
+        automation = (options.automation or options.automation_negative_control or options.automation_projection_control
+                      or options.automation_reopen_control)
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
               or options.paint_hidden_effects, fill_undo=options.paint_fill_undo or options.paint_preset_redraw
               or options.paint_multi_fill or options.paint_stroke_weight or options.paint_previous_paint,
               settle_frame=options.paint or options.paint_settle_frame,
               edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image
               or options.paint_copy_stale,
-              automation=automation, automation_projection_control=options.automation_projection_control)
+              automation=automation, automation_projection_control=options.automation_projection_control,
+              automation_reopen_control=options.automation_reopen_control)
         if out:
             print(dist)
         elif options.find:
@@ -738,7 +749,8 @@ if __name__ == "__main__":
                                      *(["--negative-control"] if options.automation_negative_control else [])])
             if result.returncode == 0:
                 for name, key in (("automation-consent.png", "AUTOMATION_SCREENSHOT"),
-                                  ("automation-layers.png", "AUTOMATION_LAYERS_SCREENSHOT")):
+                                  ("automation-layers.png", "AUTOMATION_LAYERS_SCREENSHOT"),
+                                  ("automation-reopen.png", "AUTOMATION_REOPEN_SCREENSHOT")):
                     if key in os.environ:
                         shutil.copyfile(capture / name, os.environ[key])
             sys.exit(result.returncode)
