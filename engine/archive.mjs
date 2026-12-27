@@ -16,10 +16,16 @@ import { recordOwner } from "../node_modules/@open-pencil/core/dist/io/formats/f
 import { guidToString } from "@open-pencil/kiwi/fig/guid";
 import { figArchive, registerFigArchive } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/access.js";
 import { archiveBaseline, archiveChanges } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/changes.js";
-import { readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
+import { loadReaderVariant } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
+import { parseFigBuffer, readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
 import { parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
 
 const MiB = 1024 * 1024;
+const componentReaders = new WeakMap();
+
+export function resolveFigComponent(graph, id) {
+  return graph.getNode(id) ?? componentReaders.get(graph)?.(id);
+}
 
 async function inflatedSize(bytes, limit, signal) {
   const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
@@ -272,6 +278,15 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   const graph = await parseFigFile(bytes, {
     populate: "first-page", signal, onPages: pages => { manifest = pages; },
   });
+  let definitions;
+  componentReaders.set(graph, id => {
+    if (typeof id !== "string" || !graph.getPages(true).some(page => isFigPagePending(graph, page.id))) return;
+    definitions ??= new Set(parseFigBuffer(bytes.buffer, undefined, {
+      NodeChange: ["type", "guid", "phase"],
+    }).nodeChanges.flatMap(record =>
+      record.type === "SYMBOL" && record.phase !== "REMOVED" && record.guid ? [guidToString(record.guid)] : []));
+    if (definitions.has(id)) return graph.getNode(loadReaderVariant(graph, id));
+  });
   const written = new Set();
   interceptPatches(graph, written);
   graph.emitter.on("node:updated", (id, changes) => {
@@ -317,6 +332,9 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
       return populateFigPage(graph, id);
     },
     save: () => saveDocument(graph, bytes, metadata, background, written),
-    close: () => stopFigReaderWorker(graph),
+    close() {
+      componentReaders.delete(graph);
+      stopFigReaderWorker(graph);
+    },
   };
 }

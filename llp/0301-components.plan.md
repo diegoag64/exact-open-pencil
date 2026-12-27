@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/components.mjs`, `engine/session.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
+**Governs:** `engine/archive.mjs`, `engine/components.mjs`, `engine/session.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
 **Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/fixtures/slots.fig`
 **Related:** LLP 0300, LLP 0209
 
@@ -29,4 +29,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 1 evidence](../evidence/0301.md) shows that the session flushes Core component propagation before projecting revisions. Snapshots and incremental updates reflect edits, undo and redo on the same page and across pages. The session uses Core to create components and sets, create instances, and swap, reset or detach instances. The checks cover one-step undo and redo, journal replay, protected-definition refusals and a FIG round trip.
 
-`0301/components` remains `unmeasured`: nested overrides and local library updates are not covered by this slice. Next: resolve component definitions on unopened FIG pages, then exercise nested swaps and resets with text, variable and slot overrides before wiring the commands into the FIG workspace.
+[Step 2 evidence](../evidence/0301.md#step-2-unopened-definitions-and-nested-overrides) shows that instance creation and swapping resolve definitions without visiting their FIG page. The reader loads the requested definition and its dependencies, not the rest of the page. Nested swaps and resets match pinned Core for effective text, variable modes, bound paint and slot content through edit, undo, redo, replay and FIG reopen.
+
+`0301/components` remains `unmeasured`: local library updates and protected-source identity across an archive round trip are not covered. Next: wire the component commands into the FIG workspace, then verify local library updates, stale-update refusal and source identity through reopen.
