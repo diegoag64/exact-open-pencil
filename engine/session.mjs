@@ -39,6 +39,7 @@ import { boardEdits, boardError, editBoard, remapBoard, trackConnectorRouting } 
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController } from "./vector.mjs";
+import { sampleMotion } from "./motion.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 
 const uuid = () => crypto.randomUUID();
@@ -1621,6 +1622,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       resolveVariable(nodeId, variableId) {
         if (!active()) return refuse("detached");
         const result = resolveOnPage(graph, view.page, nodeId, variableId);
+        return result.reason ? refuse(result.reason) : { ...header(), ...result };
+      },
+      sampleMotion(frameId, time) {
+        if (!active()) return refuse("detached");
+        const result = sampleMotion(graph, view.page, frameId, time, resizesText);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
       },
       exportDesignTokens() {
