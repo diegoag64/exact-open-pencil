@@ -1,5 +1,8 @@
 import { isEqual } from "es-toolkit/predicate";
 import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
+// The icons barrel also loads symbol fonts, which this worker does not use.
+import { createIconifyProvider } from "../node_modules/@open-pencil/core/dist/icons/provider.js";
+import { placeIcon } from "../node_modules/@open-pencil/core/dist/icons/render.js";
 import { materializeFigFragment } from "@open-pencil/fig";
 import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
 import { convertFontFeatures, FONT_FEATURE_DEFAULTS, forEachImageReference } from "@open-pencil/fig/node-change";
@@ -8,6 +11,7 @@ import { figFileKind, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/c
 import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { convertColor } from "@open-pencil/scene-graph/color";
+import { BLACK } from "@open-pencil/scene-graph/constants";
 import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
@@ -17,7 +21,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { inflateSync } from "fflate";
 import { preflight } from "./archive.mjs";
 import { checkSize, decodeFigmaHtmlPayload, wrapFigmaClipboardHtml } from "./transfer-format.mjs";
-import { visibleImageFillIndex } from "./transfer-media.mjs";
+import { fetchIconSet, visibleImageFillIndex } from "./transfer-media.mjs";
 import { TransferError } from "./transfer.mjs";
 
 const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
@@ -33,6 +37,7 @@ const textClaims = new Set(["text", "styleRuns", "textParagraphs"]);
 const notCopied = new Set(["id", "parentId", "childIds", "type", "x", "y", "source", "expanded",
   "derivedLayout", "textPicture", "derivedTextGlyphs", "derivedTextHeight"]);
 const clipboardFileKey = "exact-open-pencil";
+const iconSize = 24;
 const clipboardFontDefaults = new Map(convertFontFeatures(FONT_FEATURE_DEFAULTS).map(({ tag, enabled }) => [tag, enabled]));
 const bad = () => new TransferError("MALFORMED_PAYLOAD");
 const unsupported = () => new TransferError("UNSUPPORTED_FLAVOR");
@@ -405,6 +410,22 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       }
       if (imageHandleId !== undefined) handleStore.release(imageHandleId);
       return group;
+    },
+    async insertIcon({ name, point, fetchImpl, signal: fetchSignal }) {
+      ensureActive();
+      if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) throw bad();
+      const provider = createIconifyProvider({
+        fetchCollection: () => fetchIconSet({ name, fetchImpl, signal: fetchSignal }),
+      });
+      const icon = (await provider.icons([name], iconSize)).get(name);
+      ensureActive();
+      if (!icon?.paths.length) throw new TransferError("FETCH_FAILED");
+      return view.recordTransfer(state, "Insert icon", () => {
+        const frame = placeIcon(graph, page, icon, { size: iconSize, color: BLACK,
+          overrides: { x: Math.round(point.x - iconSize / 2), y: Math.round(point.y - iconSize / 2) } });
+        validatePage?.();
+        return [frame.id];
+      });
     },
     async commitBatch(label, inserted) {
       const images = new Map(), created = new Map(), roots = [], handles = [], claims = new Map();

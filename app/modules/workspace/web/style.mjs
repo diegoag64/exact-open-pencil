@@ -227,6 +227,12 @@ button:disabled {cursor:default;color:var(--muted)}
 .text-link input[aria-invalid] {outline:2px solid var(--error)}
 .text-link button {display:grid;place-items:center}
 .fields {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#icon-picker {margin-block:8px 12px}
+#icon-picker input {box-sizing:border-box;width:100%}
+#icon-picker p {margin-block:8px 0}
+#icon-picker > div {display:grid;grid-template-columns:repeat(auto-fill,minmax(36px,1fr));gap:4px;margin-top:8px;max-height:176px;overflow:auto}
+#icon-picker > div button {display:grid;place-items:center;height:36px;padding:0;background:#fff}
+#icon-picker img {width:24px;height:24px}
 #image-crop {margin-block:8px 12px}
 #image-crop label {min-width:0}
 :is([data-layout-field=gridColumnGap],[data-layout-field=gridRowGap]) {min-width:0;overflow-wrap:anywhere}

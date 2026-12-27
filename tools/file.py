@@ -33,7 +33,8 @@ def bundle_web_helpers(folder):
                    cwd=ROOT / "engine", check=True,
                    input=(b'export { bindWebWorkspace } from "./transfer-workspace.mjs";'
                           b'export { DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";'
-                          b'export { captureWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'))
+                          b'export { captureWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'
+                          b'export { iconPreviewUrl, searchIcons } from "./transfer-media.mjs";'))
     # This browser-only module has no Vue dependency. Load it on demand.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
                     "packages/vue/src/canvas/surface/shader/rasterizer.ts",
@@ -206,11 +207,14 @@ def restore_fig_bindings(script):
     # Map only that replay back to graph indexes, preserving unmodeled
     # records, native Figma shaders and the normal new-effect writer.
     source = script.read_text()
-    anchor = """function bindKiwiEffects(context, node2, effects2, keepUnresolved = !1) {
-  let alias = (variableId) => variableAlias(context.graph, variableId, context.varIdToGuid), indexes = modeledEffectIndexes(effects2);"""
-    if source.count(anchor) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
+    # esbuild renames the context parameter when a bundled module claims
+    # that name.
+    anchor = re.search(r"function bindKiwiEffects\((context\d*), node2, effects2, keepUnresolved = !1\) \{\n"
+                       r"  let alias = \(variableId\) => variableAlias\(\1\.graph, variableId, \1\.varIdToGuid\), "
+                       r"indexes = modeledEffectIndexes\(effects2\);", source)
+    if not anchor or source.count("function isFigmaShaderEffect(effect)") != 1:
         raise ValueError("Check Fig's saved effect binding indexes")
-    source = source.replace(anchor, anchor + """
+    source = source.replace(anchor[0], anchor[0] + """
   if (keepUnresolved && node2.effects.some(effect => effect.type === "SHADER" && effect.shader)) {
     const positions = node2.effects.flatMap((effect, i) =>
       effect.type === "SHADER" && effect.shader && !isFigmaShaderEffect(effect) ? [] : [i]);

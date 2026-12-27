@@ -28,6 +28,7 @@ import demo from "./demo.fig";
 import { indexedPathGlyphs, openArchive } from "./archive.mjs";
 import { createDocumentGraph, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
+import { readIcon } from "@open-pencil/scene-graph/icons";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { layOutPreparedText } from "@open-pencil/core/layout";
 import { renderToBytes } from "raster-surface";
@@ -296,19 +297,22 @@ function pageLeaf(node) {
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
 }
 
-function emptyPageFrame(node, scene = graph) {
+// Empty frames and placed icons move as one layer on any page.
+function wholePageFrame(node, scene = graph) {
   return node && container(node) && !node.isMask && !node.internalOnly &&
     !node.rotation && !node.skew && !node.flipX && !node.flipY && node.visible &&
-    node.layoutMode === "NONE" && node.childIds.length === 0 && scene.getNode(node.parentId)?.type === "CANVAS";
+    node.layoutMode === "NONE" && scene.getNode(node.parentId)?.type === "CANVAS" &&
+    (node.childIds.length === 0 ||
+      (!!readIcon(node) && scene.getChildren(node.id).every(child => child.type === "VECTOR" && vectorLayer(child))));
 }
 
 function movableLayer(node, scene = graph) {
-  return pageLeaf(node) || emptyPageFrame(node, scene);
+  return pageLeaf(node) || wholePageFrame(node, scene);
 }
 
 function framedPage(page) {
   const [first] = graph.getChildren(page);
-  return container(first) && !emptyPageFrame(first);
+  return container(first) && !wholePageFrame(first);
 }
 
 function supportedBox(n) {
@@ -482,7 +486,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     // each simple section for read-only navigation.
     if (sectionDepth && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
-    if (emptyPageFrame(n)) row.movableFrame = true;
+    if (wholePageFrame(n)) row.movableFrame = true;
     if (!row.nested && frameTypes.has(n.type) &&
         (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL" || n.layoutMode === "GRID")) {
       row.layoutMode = n.layoutMode;
@@ -1838,6 +1842,8 @@ async function transfer(message, state, native, rasterizer) {
         : (await controller.replaceImageAsset({ ...options, nodeId, bytes, mimeType, resetCrop: resetCrop === true })).undoGroupId;
       if (undoGroupId && rasterizer?.effectInput && graph.closest(nodeId, layer => !!shaderEffectChain(layer)))
         await refreshShaders(state.page, rasterizer);
+    } else if (action === "insertIcon") {
+      await doc.insertIcon({ name: message.name, point, signal: transferSignal });
     } else if (action === "drop") {
       const { deferredDocuments, inserted } = await controller.drop({
         ...options, dataTransfer: data, files: transferFiles, point,
