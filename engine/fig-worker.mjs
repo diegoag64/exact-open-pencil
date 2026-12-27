@@ -122,7 +122,9 @@ self.onmessage = ({ data, ports }) => {
         // Keep this request cancellable until dispatch consumes the setting.
         waiting.delete(data);
         const result = await module.dispatch(data, pageRasterizer(data.effectInput), progress => self.postMessage({ progress }));
-        self.postMessage({ result });
+        if (data.op === "prepareVectorizeImage" && result) {
+          self.postMessage({ result }, [result.pngBytes.buffer]);
+        } else self.postMessage({ result });
       } catch (error) {
         waiting.delete(data);
         self.postMessage({ error: error.message, unsupportedPage: error instanceof module.UnsupportedPage });

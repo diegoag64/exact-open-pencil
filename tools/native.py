@@ -3048,6 +3048,17 @@ def verify_welcome_language(product, folder):
 
 def verify_vectors(product, folder, bun, visual_out=None):
     (folder / "welcome.done").touch()
+    image_folder = folder / "vectorize-image"
+    image_folder.mkdir()
+    (image_folder / "welcome.done").touch()
+    web.vectorize_fixture(bun, image_folder / "vectorize.fig")
+    result = launch(product, image_folder, "vectorize-image", "wait:6500", "light")
+    screenshot = image_folder / "native-image-vectorized.png"
+    assert "Passed background canvas image vectorization, refusals and history" in result and screenshot.exists(), result
+    assert "Passed background nested vectorization sibling and transformed path hits" in result, result
+    if visual_out is not None:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(screenshot, visual_out / screenshot.name)
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     result = launch(product, folder, "vector-gestures", "wait:6000", "light")
     assert "Passed background vector gestures" in result, result
