@@ -199,6 +199,18 @@ try {
   await canvas.click({ position: await position({ x: center.x - 40, y: center.y + 40, width: 0, height: 0 }) });
   await idle();
   assert.equal((await select()).id, sticky.id);
+  await page.evaluate(({ x, y }) => workspace.apply({
+    kind: "connectorCreate", lineType: "STRAIGHT", text: "A wide connector label",
+    start: { position: { x: x - 120, y: y - 80 } },
+    end: { position: { x: x + 120, y: y - 80 } },
+  }), center);
+  const labeled = await select();
+  await press("Escape");
+  assert.equal(await select(), undefined);
+  await canvas.click({ position: await position(labeled.connector.label) });
+  await idle();
+  assert.equal((await select()).id, labeled.id);
+  console.log("Connector hits follow the routed stroke and label; empty bounding-box space selects the sticky behind it");
   assert.deepEqual(errors, []);
   console.log("Board R/S/X/Shift+S draw board nodes; connector bindings survive move, delete/undo and JAM reopen; typing - Space starts a list");
 } finally {

@@ -7966,7 +7966,9 @@ class Workspace {
     const hits = r => {
       if (r.hidden || (!includeLocked && r.locked)) return false;
       if (r.connector) {
-        const { path, weight } = r.connector;
+        const { path, weight, label } = r.connector;
+        if (label && x >= label.x - pad && x <= label.x + label.width + pad &&
+            y >= label.y - pad && y <= label.y + label.height + pad) return true;
         if (!path) return false;
         const reach = weight / 2 + 4 + pad;
         if (x < r.x - reach || x > r.x + r.width + reach ||
