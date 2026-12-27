@@ -206,16 +206,17 @@ def restore_fig_bindings(script):
     # Map only that replay back to graph indexes, preserving unmodeled
     # records, native Figma shaders and the normal new-effect writer.
     source = script.read_text()
-    anchor = """function bindKiwiEffects(context2, node2, effects2, keepUnresolved = !1) {
-  let alias = (variableId) => variableAlias(context2.graph, variableId, context2.varIdToGuid), indexes = modeledEffectIndexes(effects2);"""
-    if source.count(anchor) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
+    anchors = list(re.finditer(r"""function bindKiwiEffects\(context2, node2, effects2, (keepUnresolved\d*) = !1\) \{
+  let alias = \(variableId\) => variableAlias\(context2\.graph, variableId, context2\.varIdToGuid\), indexes = modeledEffectIndexes\(effects2\);""", source))
+    if len(anchors) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
         raise ValueError("Check Fig's saved effect binding indexes")
-    source = source.replace(anchor, anchor + """
-  if (keepUnresolved && node2.effects.some(effect => effect.type === "SHADER" && effect.shader)) {
+    anchor = anchors[0].group()
+    source = source.replace(anchor, anchor + r"""
+  if (KEEP_UNRESOLVED && node2.effects.some(effect => effect.type === "SHADER" && effect.shader)) {
     const positions = node2.effects.flatMap((effect, i) =>
       effect.type === "SHADER" && effect.shader && !isFigmaShaderEffect(effect) ? [] : [i]);
     indexes = indexes.map(i => i === null ? null : positions[i] ?? null);
-  }""")
+  }""".replace("KEEP_UNRESOLVED", anchors[0][1]))
     # Fig shifts variable IDs when inserting baked effects, but leaves
     # their multipliers at the raw record positions. Shift both maps
     # together in the same update, including for lazily loaded pages.
