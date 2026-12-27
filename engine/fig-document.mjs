@@ -3,6 +3,7 @@ import { fontVerticalMetricsSync, shapedAdvancesSync } from "../node_modules/@op
 import { alignedInk, measureInk } from "./text-ink.mjs";
 import { pathTextEditChanges } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { renderShaderEffectInput } from "../node_modules/@open-pencil/core/dist/editor/shaders/input.js";
+import { variantPropertyValues } from "../node_modules/@open-pencil/core/dist/editor/components/variants/saved.js";
 import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/layout/text/auto-resize.js";
 import { withTextBaselineMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
@@ -20,6 +21,7 @@ import { detectTextDirection, resolveNodeLayoutDirection } from "@open-pencil/sc
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
+import { instanceMainComponent } from "@open-pencil/scene-graph/instances";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { connectorSublayers } from "@open-pencil/scene-graph/connectors";
@@ -52,7 +54,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { boardEdits, boardProfile } from "./boards.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
-  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, unchangedComponent,
+  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, switchedVariant, unchangedComponent,
 } from "./components.mjs";
 import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -388,14 +390,25 @@ function supported(page, scene = graph) {
 function projectComponentProperties(node) {
   const instance = node.type === "INSTANCE";
   const definitions = instance ? componentPropertyDefinitions(graph, node) : node.componentPropertyDefinitions;
+  const main = instance ? instanceMainComponent(graph, node) : undefined;
   const supportedDefinitions = definitions.filter(def =>
-    def.type === "BOOLEAN" || def.type === "TEXT" || def.type === "INSTANCE_SWAP")
-    .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
+    def.type === "BOOLEAN" || def.type === "TEXT" || def.type === "INSTANCE_SWAP" || def.type === "VARIANT")
+    .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue,
+      // A FIG can keep a property's values only on the variants.
+      ...(type === "VARIANT" && { variantOptions: variantPropertyValues(graph, instance ? main?.parentId : node.id, id) }) }));
   const properties = { componentPropertyDefinitions: supportedDefinitions };
   if (instance) {
-    properties.componentPropertyAssignments = Object.fromEntries(supportedDefinitions
-      .filter(({ id }) => Object.hasOwn(node.componentPropertyAssignments, id))
-      .map(({ id }) => [id, node.componentPropertyAssignments[id]]));
+    // A variant instance shows its component's values, not an assignment.
+    const values = main?.componentPropertyValues;
+    properties.componentPropertyAssignments = Object.fromEntries(supportedDefinitions.flatMap(({ id, name, type }) => {
+      const source = type === "VARIANT" ? values : node.componentPropertyAssignments;
+      const key = type === "VARIANT" ? name : id;
+      return source && Object.hasOwn(source, key) ? [[id, source[key]]] : [];
+    }));
+  } else if (node.type === "COMPONENT_SET") {
+    // Variants are not selectable layers, so their values are edited from the set.
+    properties.componentVariants = graph.getChildren(node.id).filter(child => child.type === "COMPONENT")
+      .map(({ id, componentPropertyValues }) => ({ id, componentPropertyValues }));
   }
   return properties;
 }
@@ -2260,7 +2273,10 @@ async function applyComponent(request, current, intent) {
   const targets = intent.ids ?? (intent.id ? [intent.id] : selection);
   // A property can change one nested instance, but its raster contains the whole page child.
   const owner = intent.kind === "instancePropertySet" && graph.closest(intent.id, node => node.parentId === page);
-  const componentId = definition?.id ?? intent.componentId;
+  // Variant switches and values validate against the whole set.
+  const variant = inserting ? undefined : switchedVariant(graph, intent);
+  const set = intent.kind === "variantValueSet" ? graph.getNode(intent.id).parentId : variant?.parentId;
+  const componentId = definition?.id ?? set ?? intent.componentId;
   const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : [])];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   const trial = bindDocument(crypto.randomUUID(), preview);
