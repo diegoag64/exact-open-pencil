@@ -1,9 +1,12 @@
 // Mode selection and typed variable values for the document session, with
 // pinned Core's resolution and the reference editor's choice of targets.
 import { isLibraryCollection } from "@open-pencil/scene-graph";
+import { TEXT_SHAPING_FIELDS } from "@open-pencil/scene-graph/fields";
 import {
-  easingSchema, isFormulaOperation, resolveVariableInModes, variableColorExpressionSchema,
-  variableFormulaSchema, VariableFormulaError, variableValueReferences,
+  easingSchema, effectBindableProperties, effectBindingTarget,
+  effectBindingVariableType, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
+  resolveVariableInModes, TEXT_CONTENT_VARIABLE_TYPES, variableColorExpressionSchema,
+  variableFormulaSchema, VariableFormulaError, variableValueReferences, VISIBILITY_VARIABLE_TYPES,
 } from "@open-pencil/scene-graph/variables";
 import { omit } from "es-toolkit/object";
 import { isEqual } from "es-toolkit/predicate";
@@ -123,6 +126,42 @@ export function setValue(editor, intent) {
   editor.updateVariableValue(intent.id, intent.modeId, variableDefinition(editor.graph, intent).value);
 }
 
+// The variable types a binding field takes. A paint or effect the field names must be on the layer.
+function bindingTypes(node, field) {
+  if (isNumericVariableBindingField(field)) return ["FLOAT"];
+  if (field === "text") return TEXT_CONTENT_VARIABLE_TYPES;
+  if (field === "fontFamily") return ["STRING"];
+  if (field === "visible") return VISIBILITY_VARIABLE_TYPES;
+  const paint = paintBindingTarget(field);
+  if (paint) return node[paint.list][paint.index] && ["COLOR"];
+  const effect = effectBindingTarget(field);
+  const type = effect && node.effects[effect.index]?.type;
+  return type && effectBindableProperties(type).includes(effect.property)
+    ? [effectBindingVariableType(effect.property)] : undefined;
+}
+
+// Refuses what Core would throw on. A field lets go of its variable even after
+// the variable, or the paint it colored, is gone.
+export function bindingError(graph, page, { id, field, variableId }) {
+  if (!onPage(graph, page, id)) return "unknown-layer";
+  if (typeof field !== "string") return "unknown-field";
+  const node = graph.getNode(id);
+  if (variableId === null && Object.hasOwn(node.boundVariables, field)) return null;
+  const types = bindingTypes(node, field);
+  if (!types) return "unknown-field";
+  if (variableId === null) return null;
+  // Core's binding drops the path and its glyphs when it reshapes path text.
+  if (node.textPathData && TEXT_SHAPING_FIELDS.includes(field)) return "invalid";
+  const variable = graph.getLiveVariables().find(candidate => candidate.id === variableId);
+  if (!variable) return "unknown-variable";
+  return types.includes(variable.type) ? null : "type";
+}
+
+export function setBinding(editor, { id, field, variableId }) {
+  if (variableId === null) editor.unbindVariable(id, field);
+  else editor.bindVariable(id, field, variableId);
+}
+
 export const collectionEdits = new Set([
   "variableCollectionAdd", "variableCollectionRename", "variableCollectionRemove",
   "variableCollectionModeAdd", "variableCollectionModeDuplicate", "variableCollectionModeRename",
@@ -177,6 +216,8 @@ export function editCollection(editor, { kind, collectionId, modeId, name }) {
 export function unchangedVariable(graph, intent) {
   if (intent.kind === "variableMode")
     return (graph.getNode(intent.id).variableModes[intent.collectionId] ?? null) === intent.modeId;
+  if (intent.kind === "variableBinding")
+    return intent.variableId === null && !Object.hasOwn(graph.getNode(intent.id).boundVariables, intent.field);
   if (collectionEdits.has(intent.kind)) {
     const collection = graph.variableCollections.get(intent.collectionId);
     if (intent.kind === "variableCollectionRename") return collection.name === intent.name.trim();

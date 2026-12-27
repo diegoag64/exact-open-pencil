@@ -5,6 +5,7 @@ import { fuzzySearch } from "./packages/vue/src/shared/search/fuzzy.ts";
 const keywords = {
   "help-docs": ["docs", "guide", "manual", "help"],
   "help-shortcuts": ["help", "hotkeys", "keys", "shortcuts"],
+  "report-problem": ["bug", "issue", "feedback", "crash", "support"],
   "help-community": ["discord", "chat", "community", "ask"],
   "help-github": ["github", "source", "code", "repository"],
 };
