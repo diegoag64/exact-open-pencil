@@ -1731,6 +1731,48 @@ test("create and move a top-level frame in separate undo steps", () => {
   doc.close();
 });
 
+test("create and move a top-level section in separate undo steps", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("section", graph);
+  const view = doc.attach("canvas");
+  send(view, create);
+  const before = view.snapshot();
+  const section = { ...create, shape: "SECTION", name: "Section", x: 296, y: 276, width: 64, height: 48 };
+  const id = send(view, section).created;
+  const created = view.snapshot();
+  const check = () => {
+    const { type, parentId, clipsContent, layoutMode, cornerRadius, fills, strokes, childIds } = graph.getNode(id);
+    equal([type, parentId, clipsContent, layoutMode, cornerRadius], ["SECTION", before.page, false, "NONE", 2]);
+    equal([fills, strokes, childIds], [[
+      { type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true },
+    ], [
+      { type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, weight: 1, opacity: 0.1, visible: true, align: "INSIDE", cap: "NONE", join: "MITER" },
+    ], []]);
+  };
+  check();
+  const { kind, shape, ...bounds } = section;
+  equal(created.rows, [...before.rows, { id, parentId: before.page, ...bounds, opacity: 1, emptyFrame: true }]);
+  equal([created.selection, created.revision, created.undo], [[id], before.revision + 1, "Create section"]);
+  const journal = doc.log();
+  for (const geometry of [{ width: 0 }, { height: 0 }, { height: -1 }, { width: Infinity }, { height: 4097 }]) {
+    reject(view, { ...section, ...geometry }, "invalid");
+    equal(view.snapshot(), created);
+  }
+  equal(doc.log(), journal);
+  send(view, move(id, 320, 276));
+  equal([view.snapshot().rows.at(-1).x, view.snapshot().undo], [320, "Move"]);
+  send(view, undo);
+  equal(view.snapshot().rows, created.rows);
+  send(view, undo);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  equal(view.snapshot().rows, created.rows);
+  send(view, redo);
+  equal(view.snapshot().rows.at(-1).x, 320);
+  doc.close();
+});
+
 test("selection restoration, nested batches, redo branch and replay", () => {
   const doc = openDocument("A", ids());
   const a = doc.attach("a"),
@@ -3307,6 +3349,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 93) throw Error(`incomplete session suite: ${passed.length} of 93`);
+if (passed.length !== 94) throw Error(`incomplete session suite: ${passed.length} of 94`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
