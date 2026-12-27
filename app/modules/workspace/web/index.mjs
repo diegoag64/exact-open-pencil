@@ -2178,7 +2178,8 @@ class Workspace {
         const intent = this.layoutEdit(entry);
         entry.draft = null;
         if (!intent) return this.inspect();
-        this.apply(intent);
+        if (this.editing) this.pendingEdits.push({ layout: intent });
+        else this.apply(intent);
       };
     }
     this.fields.forEach((field, index) => {
@@ -3415,6 +3416,7 @@ class Workspace {
     if (!editing) {
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
+      for (const entry of this.layoutFields) entry.input.disabled = true;
     }
     this.navigating = navigating;
     this.editing = editing;
@@ -4541,7 +4543,12 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout } = this.pendingEdits.shift();
+        if (layout) {
+          const row = findLayer(this.state.rows, layout.id);
+          if (row?.[layout.field] != null && row[layout.field] !== layout.value) await this.applyOnce(layout);
+          continue;
+        }
         if (format) {
           if (this.state.textTarget === format.id) await this.applyOnce(format);
           continue;
@@ -5244,7 +5251,7 @@ class Workspace {
   layoutEdit(entry, row = this.selected()) {
     const draft = entry.draft;
     const value = entry.input.valueAsNumber;
-    if (this.busy || draft?.tab !== this.active || draft?.id !== row?.id ||
+    if ((this.busy && !this.editing) || draft?.tab !== this.active || draft?.id !== row?.id ||
         row?.[entry.field] == null || value === row[entry.field] ||
         !Number.isFinite(Math.fround(value)) || value < 0) return;
     return { kind: "layout", id: row.id, field: entry.field, value };
@@ -5260,9 +5267,11 @@ class Workspace {
     this.updateSelectionName(row);
     for (const entry of this.layoutFields) {
       entry.group.hidden = row?.[entry.field] == null;
-      entry.input.disabled = this.busy || entry.group.hidden;
-      if (entry.input.disabled || entry.draft?.tab !== this.active || entry.draft?.id !== row?.id)
-        entry.input.value = row?.[entry.field] ?? "";
+      entry.input.disabled = (this.busy && !this.editing) || entry.group.hidden;
+      if (entry.input.disabled || entry.draft?.tab !== this.active || entry.draft?.id !== row?.id) {
+        const pending = this.pendingEdits.findLast(edit => edit.layout?.field === entry.field && edit.layout.id === row?.id);
+        entry.input.value = pending ? pending.layout.value : row?.[entry.field] ?? "";
+      }
     }
     this.labelLayout(row);
     this.fields.forEach((field, index) => {
