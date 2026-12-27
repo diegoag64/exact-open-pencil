@@ -9268,6 +9268,8 @@ class Workspace {
       if (snapParent) {
         drag.snapParent = snapParent.id;
         drag.moveOrigin = { x: origin.x - snapParent.x, y: origin.y - snapParent.y };
+        // Transformed rows carry axes. Only the worker can map a page delta into their parent.
+        drag.pageDelta = !!origin.axes;
       }
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const member = selected.includes(hit.id);
@@ -10096,7 +10098,7 @@ class Workspace {
       if (this.drag.movePoint && this.drag.duplicate !== e.altKey) {
         updateMove(this.drag, { ...this.drag.movePoint, altKey: e.altKey, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey });
       }
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate, position } = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate, position, pageDelta } = this.drag;
       const duplicate = canDuplicate && e.altKey;
       this.drag = null;
       if (removeOnClick && !dragStarted) {
@@ -10126,7 +10128,7 @@ class Workspace {
       }
       if (dragStarted) {
         if (duplicate && !dx && !dy) return this.paint();
-        const move = group ? { kind: "translateSelection", ids: [...group], dx, dy }
+        const move = group || pageDelta ? { kind: "translateSelection", ids: group ? [...group] : [id], dx, dy }
           : { kind: duplicate ? "duplicate" : "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
