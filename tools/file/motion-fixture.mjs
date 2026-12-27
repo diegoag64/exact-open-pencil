@@ -102,7 +102,7 @@ if (process.argv.includes("compare")) {
   addSlide(row, "Skipped", 270, solid(1, 0, 1), true);
   addSlide(row, "Green", 20, solid(0, 1, 0));
   addSlide(otherRow, "Red", 40, solid(1, 0, 0));
-  const transition = { ...defaultSlideTransition(), style: "PUSH_FROM_RIGHT", duration: 1 };
+  const transition = { ...defaultSlideTransition(), style: "PUSH_FROM_RIGHT", duration: 1, easing: { easing: "LINEAR" } };
   deck.updateNode(first.id, {
     slide: { ...defaultSlideSettings(), transition },
     timeline: { duration: 1, autoplay: false, loop: false, muted: false },

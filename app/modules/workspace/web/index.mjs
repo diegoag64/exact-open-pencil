@@ -7888,6 +7888,17 @@ class Workspace {
     this.presentationNext.onclick = () => this.stepPresentation(1);
     this.presentationPlay.onclick = () => {
       const pres = this.presentation;
+      if (pres?.transition) {
+        const transition = pres.transition;
+        if (transition.time >= transition.duration) return;
+        transition.playing = !transition.playing;
+        transition.startedAt = null;
+        pres.seek++;
+        this.stopPresentationPlayback(pres);
+        this.syncPresentationControl();
+        this.requestPresentation(pres);
+        return;
+      }
       if (!pres || !pres.slide.duration) return;
       if (pres.startedAt === null) this.startPresentationPlayback(pres);
       else {
@@ -7899,6 +7910,7 @@ class Workspace {
       const pres = this.presentation;
       const time = this.presentationRange.valueAsNumber;
       if (!pres || !Number.isFinite(time)) return;
+      if (pres.transition) this.cancelPresentationTransition(pres);
       this.stopPresentationPlayback(pres);
       pres.time = Math.min(Math.max(time, 0), pres.slide.duration);
       pres.seek++;
@@ -7928,14 +7940,15 @@ class Workspace {
     this.presentationBar.querySelector("label span").textContent = time;
     this.presentationPrev.textContent = prev;
     this.presentationNext.textContent = next;
-    this.presentationPrev.setAttribute("aria-disabled", String(!pres || (pres.buildStartedAt === null &&
+    this.presentationPrev.setAttribute("aria-disabled", String(!pres || (!pres.transition && pres.buildStartedAt === null &&
       pres.slideIndex === 0 && !pres.buildClicks)));
     this.presentationNext.setAttribute("aria-disabled", String(!pres || (pres.buildStartedAt === null && pres.slideIndex === slides.length - 1 &&
       pres.buildClicks + 1 >= (pres.slide.buildDurations?.length ?? 0))));
     const indicator = pres ? `${slide} ${(pres.slideIndex + 1).toLocaleString(language)} / ${slides.length.toLocaleString(language)}` : "";
     if (this.presentationSlide.textContent !== indicator) this.presentationSlide.textContent = indicator;
-    this.presentationPlay.textContent = pres && pres.startedAt !== null ? pause : play;
-    this.presentationPlay.disabled = this.presentationRange.disabled = !pres?.slide.duration;
+    this.presentationPlay.textContent = (pres?.transition ? pres.transition.playing : pres && pres.startedAt !== null) ? pause : play;
+    this.presentationPlay.disabled = pres?.transition ? pres.transition.time >= pres.transition.duration : !pres?.slide.duration;
+    this.presentationRange.disabled = !pres?.slide.duration;
     this.presentationRange.max = pres?.slide.duration ?? 0;
     this.presentationRange.value = pres?.time ?? 0;
   }
@@ -7961,18 +7974,22 @@ class Workspace {
     this.goToPresentationSlide(0);
     this.presentationBar.focus();
   }
-  goToPresentationSlide(index, completeBuild = false) {
+  goToPresentationSlide(index, completeBuild = false, keepBitmap = false) {
     const pres = this.presentation;
     if (!pres) return;
     const { slides } = this.state.presentationSlides;
     const slideIndex = Math.min(Math.max(index, 0), slides.length - 1);
     if (slideIndex === pres.slideIndex) return;
+    pres.transition = null;
     pres.buildStartedAt = null;
     this.stopPresentationPlayback(pres);
-    pres.bitmap?.close();
-    pres.bitmap = null;
+    if (!keepBitmap) {
+      pres.bitmap?.close();
+      pres.bitmap = null;
+    }
     delete this.presentationBar.dataset.slide;
     delete this.presentationBar.dataset.time;
+    delete this.presentationBar.dataset.transitionTime;
     pres.slideIndex = slideIndex;
     pres.slide = slides[slideIndex];
     pres.time = 0;
@@ -7989,6 +8006,15 @@ class Workspace {
   stepPresentation(delta) {
     const pres = this.presentation;
     if (!pres || !this.currentPresentation(pres)) return;
+    if (pres.transition) {
+      if (delta > 0) this.goToPresentationSlide(pres.transition.slideIndex);
+      else if (this.cancelPresentationTransition(pres)) this.startPresentationPlayback(pres);
+      else {
+        this.syncPresentationControl();
+        this.requestPresentation(pres);
+      }
+      return;
+    }
     const count = pres.slide.buildDurations?.length ?? 0;
     const clicks = pres.buildClicks + delta;
     if (clicks >= 0 && clicks < count) {
@@ -7996,6 +8022,12 @@ class Workspace {
     } else {
       const target = pres.slideIndex + delta;
       if (target >= 0 && target < this.state.presentationSlides.slides.length) {
+        const transition = pres.slide.transition;
+        if (delta > 0 && transition && transition.type !== "NONE" &&
+            Number.isFinite(transition.duration) && transition.duration > 0) {
+          this.startPresentationTransition(pres, target, transition.duration);
+          return;
+        }
         this.goToPresentationSlide(target, delta < 0);
         return;
       }
@@ -8005,6 +8037,32 @@ class Workspace {
     this.syncPresentationControl();
     this.schedulePresentationFrame(pres);
     this.requestPresentation(pres);
+  }
+  startPresentationTransition(pres, slideIndex, duration) {
+    const outgoingTimelinePlaying = pres.startedAt !== null;
+    if (pres.buildStartedAt !== null) this.setPresentationBuild(pres, pres.buildClicks, false);
+    this.stopPresentationPlayback(pres);
+    pres.transition = {
+      slideIndex, toSlideId: this.state.presentationSlides.slides[slideIndex].id,
+      duration, time: 0, startedAt: null, playing: true,
+      options: { outgoingTimelineTime: pres.time, outgoingTimelinePlaying },
+    };
+    pres.seek++;
+    this.syncPresentationControl();
+    this.requestPresentation(pres);
+  }
+  cancelPresentationTransition(pres) {
+    const { outgoingTimelinePlaying } = pres.transition.options;
+    pres.transition = null;
+    this.stopPresentationPlayback(pres);
+    pres.seek++;
+    pres.bitmap?.close();
+    pres.bitmap = null;
+    delete this.presentationBar.dataset.slide;
+    delete this.presentationBar.dataset.time;
+    delete this.presentationBar.dataset.transitionTime;
+    this.paint();
+    return outgoingTimelinePlaying;
   }
   setPresentationBuild(pres, clicks, play) {
     const duration = pres.slide.buildDurations?.[clicks] ?? 0;
@@ -8028,11 +8086,23 @@ class Workspace {
   }
   schedulePresentationFrame(pres) {
     if (pres.frame !== null) return;
-    if (pres.startedAt === null && pres.buildStartedAt === null) return;
+    if (pres.startedAt === null && pres.buildStartedAt === null && pres.transition?.startedAt == null) return;
     pres.frame = requestAnimationFrame(() => {
       pres.frame = null;
       if (!this.currentPresentation(pres)) return;
       const now = performance.now();
+      const transition = pres.transition;
+      if (transition) {
+        transition.time = Math.min(Math.max(0, (now - transition.startedAt) / 1000), transition.duration);
+        if (transition.time === transition.duration) {
+          transition.startedAt = null;
+          transition.playing = false;
+          this.syncPresentationControl();
+        }
+        this.schedulePresentationFrame(pres);
+        this.requestPresentation(pres);
+        return;
+      }
       if (pres.startedAt !== null) {
         const { duration, loop } = pres.slide;
         const elapsed = Math.max(0, (now - pres.startedAt) / 1000);
@@ -8067,36 +8137,55 @@ class Workspace {
     const pres = this.presentation;
     if (!pres) return;
     this.presentation = null;
+    pres.transition = null;
     pres.buildStartedAt = null;
     this.stopPresentationPlayback(pres);
     pres.bitmap?.close();
     delete this.presentationBar.dataset.slide;
     delete this.presentationBar.dataset.time;
+    delete this.presentationBar.dataset.transitionTime;
     this.syncPresentationControl();
     if (repaint) this.paint();
   }
   async requestPresentation(pres) {
-    const { time, seek, viewport, slide, slideIndex, revision, visit, activePane, worker, buildTime, buildClicks } = pres;
+    const { time, seek, viewport, slide, slideIndex, revision, visit, activePane, worker, buildTime, buildClicks, transition } = pres;
     const buildClock = slide?.buildDurations ? { clicks: buildClicks, time: buildTime } : undefined;
     if (worker.motionPending || !this.currentPresentation(pres)) return;
+    const transitionTime = transition?.time;
     worker.motionPending = true;
     const currentSample = () => this.currentPresentation(pres) && pres.seek === seek &&
       (pres.startedAt !== null || pres.time === time) &&
-      (pres.buildStartedAt !== null || pres.buildTime === buildTime);
+      (pres.buildStartedAt !== null || pres.buildTime === buildTime) &&
+      (!transition || transition.startedAt !== null || transition.time === transitionTime);
     try {
-      const result = await this.ask(worker, {
-        op: "samplePresentation", slideIndex, revision, visit, activePane, time, viewport, ...(buildClock && { buildClock }),
-      });
+      const result = await this.ask(worker, transition ? {
+        op: "samplePresentationTransition", fromSlideId: slide.id, time: transitionTime, options: transition.options,
+        revision, visit, activePane, viewport,
+      } : { op: "samplePresentation", slideIndex, revision, visit, activePane, time, viewport, ...(buildClock && { buildClock }) });
       if (!currentSample()) return;
-      if (result.slideIndex !== slideIndex || result.slideId !== slide.id ||
-          result.revision !== revision || result.visit !== visit || result.time !== time ||
-          result.buildClock?.clicks !== buildClock?.clicks || result.buildClock?.time !== buildClock?.time)
+      if (result.revision !== revision || result.visit !== visit || (transition
+        ? result.fromSlideId !== slide.id || result.toSlideId !== transition.toSlideId ||
+          result.slideIndex !== transition.slideIndex || result.time !== transitionTime ||
+          result.duration !== transition.duration || result.completed !== (transitionTime === transition.duration)
+        : result.slideIndex !== slideIndex || result.slideId !== slide.id || result.time !== time ||
+          result.buildClock?.clicks !== buildClock?.clicks || result.buildClock?.time !== buildClock?.time))
         throw Error("Stale presentation sample");
       const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
       if (!currentSample()) return bitmap.close();
       pres.bitmap?.close();
       pres.bitmap = bitmap;
-      this.presentationBar.dataset.slide = result.slideNumber;
+      if (transition && result.completed) {
+        this.goToPresentationSlide(transition.slideIndex, false, true);
+        return;
+      }
+      if (transition) {
+        this.presentationBar.dataset.transitionTime = transitionTime;
+        if (transition.playing && transition.startedAt === null) {
+          transition.startedAt = performance.now() - transitionTime * 1000;
+          this.schedulePresentationFrame(pres);
+        }
+      }
+      this.presentationBar.dataset.slide = transition ? slideIndex + 1 : result.slideNumber;
       this.presentationBar.dataset.time = time;
       this.paint();
     } catch (error) {
@@ -8106,13 +8195,14 @@ class Workspace {
       }
     } finally {
       worker.motionPending = false;
-      this.resumeMotionSampling(worker, pres, seek, time, buildTime);
+      this.resumeMotionSampling(worker, pres, seek, time, buildTime, transitionTime);
     }
   }
-  resumeMotionSampling(worker, sampled, seek, time, buildTime) {
+  resumeMotionSampling(worker, sampled, seek, time, buildTime, transitionTime) {
     const current = this.presentation ?? this.motionScrub;
     if (current?.worker !== worker ||
-        (current === sampled && current.seek === seek && current.time === time && current.buildTime === buildTime)) return;
+        (current === sampled && current.seek === seek && current.time === time && current.buildTime === buildTime &&
+          current.transition?.time === transitionTime)) return;
     if (this.presentation) this.requestPresentation(current);
     else this.requestMotion(current);
   }
