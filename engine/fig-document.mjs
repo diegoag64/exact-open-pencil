@@ -68,7 +68,7 @@ import { presentationSlides } from "./presentation.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { childOrderParent, movableNestedFrame, movableNestedRectangle, nestedSizingParent, resizableLayer, selectionTranslation } from "./session.mjs";
+import { childOrderParent, movableNestedFrame, movableNestedRectangle, nestedSizingParent, resizableLayer, selectionTranslation, transformedSection } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
@@ -282,18 +282,6 @@ function container(node) {
   return ["FRAME", "SECTION", "COMPONENT", "COMPONENT_SET", "INSTANCE", "SLIDE"].includes(node?.type);
 }
 
-// A transformed section can expose ordinary frames and rectangle leaves.
-// Keep other rotated container trees outside the editable page subset.
-function transformedSection(n, scene = graph) {
-  if (n.type !== "SECTION" || n.skew || n.isMask || n.internalOnly || n.layoutMode !== "NONE") return false;
-  const frames = scene.getChildren(n.id);
-  return frames.length > 0 && (n.rotation || n.flipX || n.flipY ||
-    frames.some(f => f.rotation || f.flipX || f.flipY)) &&
-    frames.every(f => f.type === "FRAME" && !f.skew && !f.isMask && !f.internalOnly &&
-      f.layoutMode === "NONE" && scene.getChildren(f.id).every(c =>
-        c.type === "RECTANGLE" && !c.skew && !c.isMask && !c.internalOnly));
-}
-
 function simpleEllipse(node) {
   return node?.type === "ELLIPSE" && !node.isMask && !node.internalOnly &&
     isWholeEllipse(node) && !node.fillGeometry.length && !node.strokes.some(paintShows);
@@ -391,11 +379,11 @@ function supported(page, scene = graph) {
     !layers ||
     layers.some(
       (n, i) =>
-        (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !(n.type === "GROUP" && vectorArtworkChildren(scene, n)) &&
+        (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !vectorArtworkChildren(scene, n) &&
           !wholePageFrame(n, scene) && !shapeFrame(n, scene) &&
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
-            (n.rotation && !(i === 0 && transformedSection(n, scene))))) ||
+            (n.rotation && !(i === 0 && transformedSection(scene, n))))) ||
         !supportedBox(n),
     )
   );
@@ -607,6 +595,18 @@ function canvasPaddingMarks(node) {
     field: "paddingTop", horizontal: false, direction: 1, index: 0,
     rect: { x: 0, y: 0, width: node.width, height: top },
     tick: { x: node.width / 2, y: top / 2 },
+  });
+  const bottom = Math.min(node.paddingBottom, node.height);
+  if (bottom > 0) marks.push({
+    field: "paddingBottom", horizontal: false, direction: -1, index: 0,
+    rect: { x: 0, y: node.height - bottom, width: node.width, height: bottom },
+    tick: { x: node.width / 2, y: node.height - bottom / 2 },
+  });
+  const left = Math.min(node.paddingLeft, node.width);
+  if (left > 0) marks.push({
+    field: "paddingLeft", horizontal: true, direction: 1, index: 0,
+    rect: { x: 0, y: 0, width: left, height: node.height },
+    tick: { x: left / 2, y: node.height / 2 },
   });
   const right = Math.min(node.paddingRight, node.width);
   if (right > 0) marks.push({
@@ -828,7 +828,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         continue;
       }
     }
-    const world = transformed || (n.type === "SECTION" && transformedSection(n));
+    const artwork = vectorArtworkChildren(graph, n);
+    const world = transformed || (n.type === "SECTION" && transformedSection(graph, n)) ||
+      (artwork && isTransformed(n));
     if (world) {
       // Raster offsets remain relative to the saved origin. Store the
       // complete local-to-page placement relative to that same origin.
@@ -838,7 +840,6 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const label = frameLabelPlacement(n, graph, undefined, { x: 0.5, y: 1 });
       row.sizeAnchor = [label.x - row.x, label.y - row.y, label.rotation];
     }
-    const artwork = vectorArtworkChildren(graph, n);
     if (artwork && (n.type !== "FRAME" || !artwork.every(frameShape))) {
       row.frame = true;
       row.hidden = row.hidden || !n.visible;
@@ -877,7 +878,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!sectionDepth && !row.nested && simpleFrame(n) && (n.layoutMode !== "NONE" || row !== rows[0])) {
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
-      if (children.length && supportedCardChildren(children, auto, true)) {
+      if (children.length && (auto ? supportedCardChildren(children, true, true) : children.every(c =>
+        frameShape(c) || (c.type === "FRAME" && vectorArtworkChildren(graph, c))))) {
         row.clip = clipsChildren(n);
         row.ownsGaps = auto;
         if (!auto) row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
@@ -906,6 +908,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       // Keep deeper or unsupported subtrees atomic.
       const enclosing = root ?? n;
       const supportedChild = c => !c.isMask && !c.internalOnly && (frameShape(c) ||
+        (c.type === "FRAME" && vectorArtworkChildren(graph, c)) ||
         (sectionDepth && c.type === "TEXT" && !c.skew) ||
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
           c.visible && c.layoutMode === "NONE" &&
@@ -946,6 +949,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     const line = simpleLine(n) && graph.getNode(n.parentId)?.type === "CANVAS";
     if (vectorLayer(n)) {
       if (!n.visible) row.hidden = true;
+      else if (n.type === "VECTOR" && world) row.boxHit = true;
       else if (n.type === "VECTOR" && (n.width === 0 || n.height === 0) && n.strokes.some(paintShows)) {
         if (!world && (n.rotation || n.skew)) Object.assign(row, projectedBox(n, graph, row));
         row.boxHit = true;
@@ -1837,6 +1841,8 @@ function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, pa
       const marks = [...canvasGapMarks(frame, preview), ...canvasPaddingMarks(frame)];
       const tick = marks.find(mark => mark.field === field && mark.index === index)?.tick ??
         (field === "paddingTop" ? { x: width / 2, y: 0 }
+          : field === "paddingBottom" ? { x: width / 2, y: height }
+          : field === "paddingLeft" ? { x: 0, y: height / 2 }
           : field === "paddingRight" ? { x: width, y: height / 2 }
           : field === "itemSpacing" ? gapTick(frame, preview, index)
           : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
@@ -1887,7 +1893,8 @@ async function checkNestedPlacement(current, intent) {
     if (result.reason) throw Error(result.reason);
     if (!result.revision) return;
     const leading = graph.getNode(current.rows[0]?.id);
-    if (leading && roots.has(leading.id)) {
+    // Section hit testing does not need a frame to contain its layers.
+    if (leading && leading.type !== "SECTION" && roots.has(leading.id)) {
       const next = preview.getNode(leading.id);
       for (const child of graph.getChildren(leading.id)) {
         if (!child.clipsContent && containedFrame(graph, child, 2, leading, child.x, child.y) &&
@@ -2764,9 +2771,23 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   if (message.op === "snapshot") return { data: await serialize() };
   if (ticket) throw Error("Save in progress");
   if (message.op === "automationSnapshot") return projection();
+  if (message.op === "prepareVectorizeImage" && !view) throw Error("No document view");
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "prepareVectorizeImage") {
+    const target = view;
+    return withHeadlessExport(async (renderer, ck) => {
+      if (view !== target) throw Error("Page changed");
+      const state = target.snapshot();
+      if (state.revision !== current.revision) throw Error("Revision changed");
+      if (state.visit !== current.visit) throw Error("Page changed");
+      const prepared = target.prepareVectorizeImage(message.id, { renderer, ck });
+      if (!prepared) return null;
+      const { id, imageHash, pngBytes } = prepared;
+      return { id, imageHash, pngBytes };
+    });
+  }
   if (message.op === "find") {
     const result = view.find(message.options);
     if (result.reason) throw Error(result.reason);
@@ -2980,7 +3001,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
       !boardEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
       !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
-      !["formatText", "editText", "replaceText", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
@@ -3041,12 +3062,16 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       if (result.reason) return result;
       if (!supported(preview.getNode(current.page), preview)) throw new UnsupportedPage();
       const ids = result.created ? [result.created]
-        : ["closeOpenPath", "reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
+        : ["closeOpenPath", "reverseOpenPath", "setVertexCornerRadius", "vectorizeImage"].includes(intent.op) ? [intent.id] : intent.ids;
       for (const id of ids) {
         const node = preview.getNode(id);
         if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))
           throw new UnsupportedPage();
         checkRasterBounds(rasterBounds(preview, node));
+        if (intent.op === "vectorizeImage" && node.parentId !== current.page) {
+          const root = preview.closest(node.parentId, ancestor => ancestor.parentId === current.page);
+          checkRasterBounds(rasterBounds(preview, root));
+        }
       }
     } finally {
       trial.close();

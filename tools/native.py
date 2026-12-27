@@ -16,12 +16,13 @@ from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, ch
 
 
 def package(work, out, test, scoped_files=False, automation=False, vectors=False, board_specs=False,
-            negative_control=False, automation_projection_control=False, image_crop_negative_control=False):
+            negative_control=False, automation_projection_control=False, automation_reopen_control=False,
+            image_crop_negative_control=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
     assets = module / "Resources/Engine.bundle"
-    bundle(work, assets, test, "mac-host.mjs", "engine.js")
+    bundle(work, assets, test, "mac-host.mjs", "engine.js", constant_credential=automation_reopen_control)
     web.bundle_web_helpers(app / "modules/workspace/web")
     for cursor in ("hand", "hand-grab", "zoom-in", "zoom-out"):
         shutil.copy(SOURCE / "packages/vue/src/shared/assets/cursors" / (cursor + ".svg"), assets)
@@ -360,11 +361,14 @@ def verify_scoped_file_races(product, capture):
         assert (folder / "scoped-files-restored.png").stat().st_size > 0
 
 
-def verify_automation(product, folder, negative_control, projection_control):
+def verify_automation(product, folder, negative_control, projection_control, reopen_control):
     (folder / "welcome.done").touch()
-    trial = ("automation-projection-control" if projection_control else
+    subprocess.run([runtime(), "-e", (ROOT / "tools/automation/fixture.mjs").read_text()], cwd=SOURCE, check=True,
+                   env={**os.environ, "AUTOMATION_FIXTURE": str(folder / "draft.fig")})
+    trial = ("automation-reopen-control" if reopen_control else
+             "automation-projection-control" if projection_control else
              "automation-negative-control" if negative_control else "automation")
-    script = "wait:10000" if negative_control or projection_control else "wait:12000;press:close-discard;wait:4500"
+    script = "wait:10000" if negative_control or projection_control else "wait:12000;press:close-discard;wait:10000"
     output = launch(product, folder, trial, script, "light")
     assert "automation workspace passed" in output, next(
         (line for line in output.splitlines() if line.startswith("automation workspace failed")), output)
@@ -1155,7 +1159,7 @@ def verify_view_menu(product, folder):
             assert report["focused_test_id"] == expected, trial
 
 
-def verify_workspace_scenario(product, folder):
+def verify_workspace_scenario(product, folder, visual_out=None):
     work = folder / "workspace-scenario"
     work.mkdir()
     (work / "welcome.done").touch()
@@ -1164,16 +1168,14 @@ def verify_workspace_scenario(product, folder):
     geometry = work / "Plan.fig"
     subprocess.run([runtime(), "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
-    # Move from File to Edit after discarding the dirty split document.
-    # The restored clean document has no history, so focus skips to Select all.
-    script = ("wait:4800;press:undo;wait:1000;press:close;wait:550;press:close-cancel;"
-              "wait:500;press:close;wait:550;press:close-discard;wait:900;"
-              "press:file-menu;wait:500;key:\uf703:124;wait:450")
-    result = launch(product, work, "workspace-scenario", script, "light")
+    result = launch(product, work, "workspace-scenario", "wait:12000", "light")
     assert "workspace scenario passed" in result, result
     report = json.loads((work / "workspace-scenario.json").read_text())
-    assert report["dialogs_presented"] == 4 and report["dialogs_open"] == 1, report
+    assert report["dialogs_presented"] == 19 and report["dialogs_open"] == 1, report
     assert report["focused_test_id"] == "edit-select-all", report["focused_test_id"]
+    if visual_out is not None:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(work / "workspace-scenario-host.png", visual_out / "workspace-scenario-host.png")
 
 
 def verify_minimap_marker(folder):
@@ -3063,6 +3065,17 @@ def verify_welcome_language(product, folder):
 
 def verify_vectors(product, folder, bun, visual_out=None):
     (folder / "welcome.done").touch()
+    image_folder = folder / "vectorize-image"
+    image_folder.mkdir()
+    (image_folder / "welcome.done").touch()
+    web.vectorize_fixture(bun, image_folder / "vectorize.fig")
+    result = launch(product, image_folder, "vectorize-image", "wait:6500", "light")
+    screenshot = image_folder / "native-image-vectorized.png"
+    assert "Passed background canvas image vectorization, refusals and history" in result and screenshot.exists(), result
+    assert "Passed background nested vectorization sibling and transformed path hits" in result, result
+    if visual_out is not None:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(screenshot, visual_out / screenshot.name)
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     result = launch(product, folder, "vector-gestures", "wait:6000", "light")
     assert "Passed background vector gestures" in result, result
@@ -3395,11 +3408,13 @@ if __name__ == "__main__":
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
     mode.add_argument("--vectors", action="store_true", help="run only the background vector drawing and command tests")
     mode.add_argument("--workspace-keys", action="store_true", help="run the background workspace menu and file keys")
+    mode.add_argument("--workspace-scenario", action="store_true", help="run the background two-document workspace scenario")
     mode.add_argument("--board-specs", action="store_true", help="run the background board and Markdown spec workflows")
     mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
     mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
     mode.add_argument("--automation-projection-control", action="store_true", help="drop the reparent workspace refresh")
+    mode.add_argument("--automation-reopen-control", action="store_true", help="mint the same credential after reopen")
     mode.add_argument("--transfer", action="store_true", help="run background canvas and File Open drop tests")
     mode.add_argument("--image-crop", action="store_true", help="verify background image cropping")
     mode.add_argument("--image-crop-negative-control", action="store_true", help="drop the image crop Apply dispatch")
@@ -3411,7 +3426,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     FOREGROUND = args.foreground or args.check_panel
     out = args.build
-    automation = args.automation or args.automation_negative_control or args.automation_projection_control
+    automation = (args.automation or args.automation_negative_control or args.automation_projection_control
+                  or args.automation_reopen_control)
     image_crop = args.image_crop or args.image_crop_negative_control
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
@@ -3422,11 +3438,13 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring or args.vectors or args.workspace_keys or args.board_specs or args.scoped_files or args.transfer or automation or image_crop:
+        if (args.viewport or args.paint or args.authoring or args.vectors or args.workspace_keys or args.workspace_scenario
+                or args.board_specs or args.scoped_files or args.transfer or automation or image_crop):
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
                           automation_projection_control=args.automation_projection_control,
+                          automation_reopen_control=args.automation_reopen_control,
                           image_crop_negative_control=args.image_crop_negative_control)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
@@ -3434,7 +3452,8 @@ if __name__ == "__main__":
             if args.scoped_files:
                 verify_scoped_files(product, folder)
             elif automation:
-                verify_automation(product, folder, args.automation_negative_control, args.automation_projection_control)
+                verify_automation(product, folder, args.automation_negative_control, args.automation_projection_control,
+                                  args.automation_reopen_control)
             elif args.paint:
                 verify_paint(product, folder)
             elif args.authoring:
@@ -3443,6 +3462,8 @@ if __name__ == "__main__":
                 verify_vectors(product, folder, bun, visual_out=args.visual_out.resolve() if args.visual_out else None)
             elif args.workspace_keys:
                 verify_workspace_keys(product, folder, args.visual_out.resolve() if args.visual_out else None)
+            elif args.workspace_scenario:
+                verify_workspace_scenario(product, folder, args.visual_out.resolve() if args.visual_out else None)
             elif args.board_specs:
                 verify_board_specs(product, folder, args.visual_out.resolve() if args.visual_out else None)
             elif args.transfer:

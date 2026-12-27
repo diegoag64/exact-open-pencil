@@ -2,14 +2,22 @@ import AppKit
 import JavaScriptCore
 import ExactAppModules
 
+typealias VectorizeProvider = @MainActor (Data) async throws -> String
+
 final class WorkspaceModule: ExactModule {
+  @MainActor static var vectorizeProvider: VectorizeProvider?
+
   override class var views: [String: ExactNativeFactory] {
     [Drawing.tag: Drawing.factory { _, events in Drawing(events: events) }]
   }
 }
 
 private final class Drawing: LocalWorkspace_DrawingView {
-  private let board = Board()
+  private let board: Board = {
+    let board = Board()
+    board.vectorizeProvider = { WorkspaceModule.vectorizeProvider }
+    return board
+  }()
   private lazy var workspace = WorkspaceView(board: board)
   private lazy var rank: JSValue? = {
     let script = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle/palette.js")

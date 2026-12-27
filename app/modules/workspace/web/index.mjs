@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -25,6 +25,7 @@ const imageCropFields = ["x", "y", "width", "height"];
 const boardTools = ["SHAPE_WITH_TEXT", "STICKY", "CONNECTOR", "SECTION", "TEXT"];
 const drawingTools = new Set([...boardTools, "RECTANGLE", "ELLIPSE", "LINE", "FRAME", "POLYGON", "STAR", "PEN", "PENCIL", "SPEC"]);
 const workspaceFile = /\.(fig|jam|deck)$/i;
+const findKinds = ["all", "text", "frame", "component", "instance", "image", "shape", "other"];
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -732,6 +733,7 @@ function strokeLine(ctx, x, y, endX, endY) {
 const canvasSpacingTickHalf = 12;
 const paddingPriorityTickReach = 8;
 const paddingPriorityBandReach = 20;
+const paddingHitOrder = ["paddingTop", "paddingBottom", "paddingLeft", "paddingRight"];
 
 function canvasSpacingMarks(row) {
   return [...(row.canvasGaps ?? []), ...(row.canvasPadding ?? [])];
@@ -742,15 +744,17 @@ function hitCanvasSpacing(row, x, y, scale) {
     x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height &&
     Math.abs(x - tick.x) * scale <= (horizontal ? 8 : canvasSpacingTickHalf) &&
     Math.abs(y - tick.y) * scale <= (horizontal ? canvasSpacingTickHalf : 8);
-  const mark = canvasSpacingMarks(row).find(hits);
-  if (mark?.field !== "paddingTop") return mark;
-  const right = row.canvasPadding.find(candidate => candidate.field === "paddingRight" && hits(candidate));
-  if (!right) return mark;
+  const gap = row.canvasGaps?.find(hits);
+  if (gap) return gap;
+  const padding = row.canvasPadding?.filter(hits) ?? [];
+  if (padding.length < 2) return padding[0];
+  padding.sort((a, b) => paddingHitOrder.indexOf(a.field) - paddingHitOrder.indexOf(b.field));
   const near = tick => Math.abs(x - tick.x) <= paddingPriorityTickReach && Math.abs(y - tick.y) <= paddingPriorityTickReach;
-  if (near(mark.tick) || y <= Math.min(mark.rect.height, paddingPriorityBandReach)) return mark;
-  if (near(right.tick) || row.width - x <= Math.min(right.rect.width, paddingPriorityBandReach))
-    return right;
-  return mark;
+  return padding.find(({ horizontal, direction, rect, tick }) => {
+    const distance = horizontal ? (direction > 0 ? x : row.width - x) : (direction > 0 ? y : row.height - y);
+    const depth = horizontal ? rect.width : rect.height;
+    return near(tick) || distance <= Math.min(depth, paddingPriorityBandReach);
+  }) ?? padding[0];
 }
 
 function drawCanvasSpacing(ctx, row, marks, tick, value, scale) {
@@ -1330,9 +1334,18 @@ class Workspace {
           <button class="find-toggle" aria-controls="workspace-find" aria-expanded="false"></button>
           <div id="workspace-find" role="search" hidden>
             <input type="search" autocomplete="off" />
-            <select><option value="page"></option><option value="document"></option></select>
+            <select class="find-scope"><option value="page"></option><option value="document"></option></select>
+            <select class="find-kind">${findKinds.map(kind => `<option value="${kind}"></option>`).join("")}</select>
             <label><input type="checkbox" class="find-case" /><span></span></label>
             <label><input type="checkbox" class="find-word" /><span></span></label>
+            <label><input type="checkbox" class="find-replace-toggle" /><span></span></label>
+            <div class="find-replace-controls" hidden>
+              <input type="text" class="find-replacement" autocomplete="off" />
+              <div class="find-replace-actions">
+                <button class="find-replace"></button>
+                <button class="find-replace-all"></button>
+              </div>
+            </div>
             <div class="find-navigation">
               <button class="find-previous">↑</button><span role="status"></span><button class="find-next">↓</button>
             </div>
@@ -1399,6 +1412,7 @@ class Workspace {
               <svg class="rulers" aria-hidden="true"></svg>
               <div class="minimap" hidden role="img"><canvas aria-hidden="true"></canvas><div></div></div>
               <div class="map-menu" role="menu" popover="auto"><button role="menuitem"></button></div>
+              <div class="vectorize-menu" role="menu" popover="manual"><button role="menuitem">Convert to vector</button></div>
             </section>`).join("")}
         </main>
         <div class="drawer">
@@ -1750,7 +1764,7 @@ class Workspace {
     this.bindFileMenu();
     // Chromium does not always light-dismiss a popover on secondary press.
     this.dismissMapMenu = e => {
-      const menu = this.find(".map-menu:popover-open");
+      const menu = this.find(".map-menu:popover-open, .vectorize-menu:popover-open");
       if (menu && !e.composedPath().includes(menu)) menu.hidePopover();
     };
     document.addEventListener("pointerdown", this.dismissMapMenu, true);
@@ -5399,7 +5413,7 @@ class Workspace {
     if (this.busy || this.drag || this.resizing || this.closed) return;
     if (name === "contextSelect") {
       this.activeCanvas().focus();
-      if (args.ids !== this.state.selection) this.apply({ kind: "select", ids: args.ids });
+      if (args.ids !== this.state.selection) return this.apply({ kind: "select", ids: args.ids });
       return;
     }
     if (name === "newTab") {
@@ -5715,16 +5729,32 @@ class Workspace {
     const panel = this.find("#workspace-find");
     const field = panel.querySelector("input[type=search]");
     this.findControls = {
-      panel, field, toggle: this.find(".find-toggle"), scope: panel.querySelector("select"),
+      panel, field, toggle: this.find(".find-toggle"), scope: panel.querySelector(".find-scope"),
+      kind: panel.querySelector(".find-kind"),
       matchCase: panel.querySelector(".find-case"), wholeWord: panel.querySelector(".find-word"),
+      replaceToggle: panel.querySelector(".find-replace-toggle"),
+      replaceControls: panel.querySelector(".find-replace-controls"),
+      replacement: panel.querySelector(".find-replacement"),
+      replaceOne: panel.querySelector(".find-replace"),
+      replaceAll: panel.querySelector(".find-replace-all"),
       status: panel.querySelector("[role=status]"), results: panel.querySelector(".find-results"),
       previous: panel.querySelector(".find-previous"), next: panel.querySelector(".find-next"),
     };
-    const { toggle, previous, next } = this.findControls;
+    const { toggle, kind, replaceToggle, replaceControls, replacement, replaceOne, replaceAll, previous, next } = this.findControls;
     toggle.onclick = () => this.documentFind ? this.closeFind(toggle) : this.openFind();
     field.oninput = event => { if (!event.isComposing) this.searchDocument(); };
     field.oncompositionend = () => this.searchDocument();
-    panel.onchange = event => { if (event.target !== field) this.searchDocument(); };
+    replacement.oninput = () => {
+      if (this.documentFind) this.documentFind.tab.findOptions = { ...this.documentFind.tab.findOptions, replacement: replacement.value };
+    };
+    panel.onchange = event => {
+      if (event.target === replaceToggle) {
+        replaceControls.hidden = !replaceToggle.checked;
+        kind.hidden = replaceToggle.checked;
+        if (replaceToggle.checked) replacement.focus({ preventScroll: true });
+      }
+      if (event.target !== field && event.target !== replacement) this.searchDocument();
+    };
     panel.onkeydown = event => {
       if (event.isComposing) return;
       if (event.key === "Escape") {
@@ -5734,14 +5764,19 @@ class Workspace {
       } else if (event.target === field && event.key === "Enter") {
         event.preventDefault();
         this.stepFind(event.shiftKey ? -1 : 1);
+      } else if (event.target === replacement && event.key === "Enter") {
+        event.preventDefault();
+        this.replaceFind(false);
       }
     };
     previous.onclick = () => this.stepFind(-1);
     next.onclick = () => this.stepFind(1);
+    replaceOne.onclick = () => this.replaceFind(false);
+    replaceAll.onclick = () => this.replaceFind(true);
   }
   labelFind() {
-    const { panel, toggle, field, scope, matchCase, wholeWord, previous, next } = this.findControls;
-    const [find, searchIn, page, document, match, word, back, forward] = findLabels[this.language].split("|");
+    const { panel, toggle, field, scope, kind, matchCase, wholeWord, replaceToggle, replacement, replaceOne, replaceAll, previous, next } = this.findControls;
+    const [find, searchIn, page, document, match, word, back, forward, , , replace, replaceWith, replaceAllLabel] = findLabels[this.language].split("|");
     toggle.textContent = find;
     panel.setAttribute("aria-label", find);
     field.setAttribute("aria-label", find);
@@ -5749,8 +5784,14 @@ class Workspace {
     scope.setAttribute("aria-label", searchIn);
     scope.options[0].textContent = page;
     scope.options[1].textContent = document;
+    kind.setAttribute("aria-label", findKindLabels[this.language].split("|")[0]);
     matchCase.nextElementSibling.textContent = match;
     wholeWord.nextElementSibling.textContent = word;
+    replaceToggle.nextElementSibling.textContent = replace;
+    replacement.setAttribute("aria-label", replaceWith);
+    replacement.placeholder = replaceWith;
+    replaceOne.textContent = replace;
+    replaceAll.textContent = replaceAllLabel;
     previous.setAttribute("aria-label", back);
     previous.title = back;
     next.setAttribute("aria-label", forward);
@@ -5759,7 +5800,7 @@ class Workspace {
   }
   openFind() {
     if (!this.state || this.state.tour || this.presentation) return;
-    const { panel, toggle, field, scope, matchCase, wholeWord } = this.findControls;
+    const { panel, toggle, field, scope, kind, matchCase, wholeWord, replaceToggle, replaceControls, replacement } = this.findControls;
     const tab = this.tabs.get(this.active);
     if (this.compact.matches) this.setDrawer("layer-panel");
     else if (tab.collapsed) this.command("toggleUI");
@@ -5768,8 +5809,13 @@ class Workspace {
       const options = tab.findOptions;
       field.value = options?.query ?? "";
       scope.value = options?.scope ?? "page";
+      kind.value = options?.kind ?? "all";
       matchCase.checked = options?.matchCase ?? false;
       wholeWord.checked = options?.wholeWord ?? false;
+      replaceToggle.checked = options?.replace ?? false;
+      kind.hidden = replaceToggle.checked;
+      replaceControls.hidden = !replaceToggle.checked;
+      replacement.value = options?.replacement ?? "";
       panel.hidden = false;
       toggle.setAttribute("aria-expanded", "true");
       this.searchDocument();
@@ -5796,16 +5842,22 @@ class Workspace {
   }
   searchDocument() {
     const search = this.documentFind;
-    const { field, scope, matchCase, wholeWord, results } = this.findControls;
-    const options = { query: field.value, scope: scope.value, matchCase: matchCase.checked, wholeWord: wholeWord.checked };
+    const { field, scope, kind, matchCase, wholeWord, replaceToggle, replacement, results } = this.findControls;
+    const selectedKind = kind.value;
+    const options = {
+      query: field.value, scope: scope.value, matchCase: matchCase.checked,
+      wholeWord: wholeWord.checked, names: !replaceToggle.checked,
+    };
     clearTimeout(search.timer);
-    search.options = search.tab.findOptions = options;
+    search.options = options;
+    search.tab.findOptions = { ...options, kind: selectedKind, replace: replaceToggle.checked, replacement: replacement.value };
     search.context = this.findContext(options.scope);
     if (search.mark) {
       search.mark = null;
       this.paint();
     }
     search.matches = [];
+    search.kindCounts = null;
     search.index = -1;
     search.pending = !!options.query;
     search.error = false;
@@ -5821,8 +5873,15 @@ class Workspace {
       }
       const { revision, visit } = this.state;
       try {
-        const matches = await this.ask(search.tab.worker, { op: "find", options, revision, visit });
+        const allMatches = await this.ask(search.tab.worker, { op: "find", options, revision, visit });
         if (!current()) return;
+        const matches = !options.names || selectedKind === "all"
+          ? allMatches : allMatches.filter(match => match.kind === selectedKind);
+        if (options.names) {
+          const counts = new Map([["all", allMatches.length]]);
+          for (const { kind } of allMatches) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+          search.kindCounts = counts;
+        }
         search.matches = matches;
         search.pending = false;
         const items = document.createDocumentFragment();
@@ -5861,11 +5920,20 @@ class Workspace {
     search.timer = setTimeout(query, 120);
   }
   showFindStatus() {
-    const { status, previous, next, results } = this.findControls;
+    const { status, previous, next, kind, replaceToggle, replaceOne, replaceAll, results } = this.findControls;
     const search = this.documentFind;
     const [, , , , , , , , count, empty] = findLabels[this.language].split("|");
     const total = search?.matches.length ?? 0;
+    const [, ...kindNames] = findKindLabels[this.language].split("|");
+    for (const [index, option] of Array.from(kind.options).entries()) {
+      const matches = search?.kindCounts?.get(option.value);
+      const label = matches ? `${kindNames[index]} (${matches.toLocaleString(this.language)})` : kindNames[index];
+      if (option.textContent !== label) option.textContent = label;
+    }
+    const canReplace = replaceToggle.checked && !search?.pending && total > 0;
     previous.disabled = next.disabled = !total;
+    replaceOne.disabled = !canReplace || search?.matches[search.index]?.field !== "text";
+    replaceAll.disabled = !canReplace || !search?.matches.some(match => match.field === "text");
     status.textContent = search?.error ? operationLabels[this.language].page
       : search?.pending ? operationLabels[this.language].working
       : total ? count.replace("{current}", (search.index + 1).toLocaleString(this.language))
@@ -5874,6 +5942,29 @@ class Workspace {
       if (index === search?.index) button.setAttribute("aria-current", "true");
       else button.removeAttribute("aria-current");
     }
+  }
+  replaceFind(all) {
+    const search = this.documentFind;
+    if (!search || this.busy || search.pending || !search.matches.length) return;
+    const targets = all ? search.matches.filter(match => match.field === "text")
+      : [search.matches[search.index]].filter(match => match?.field === "text");
+    if (!targets.length) return;
+    const { replacement } = this.findControls;
+    this.cancelMove();
+    return this.run(async () => {
+      try {
+        await this.applyOnce({
+          kind: "replaceFindMatches",
+          matches: targets,
+          replacement: replacement.value,
+          keepCase: !search.options.matchCase,
+        });
+      } catch {
+        if (this.documentFind !== search) return;
+        search.error = true;
+        this.showFindStatus();
+      }
+    }, false, true);
   }
   stepFind(direction) {
     const search = this.documentFind;
@@ -5953,7 +6044,7 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -9181,6 +9272,20 @@ class Workspace {
       // Frame children are already in page coordinates.
       return hitsShape(null, { ...r.outline, x: r.x, y: r.y }, x, y, pad);
     };
+    const drillContents = child => {
+      const selected = pendingSelection ?? this.state.paneSelections?.[index] ?? this.state.selection;
+      const deep = !includeLocked && (e.metaKey || e.ctrlKey);
+      let current = child, enter = drill;
+      while (!guide && current.contents && !current.locked) {
+        const open = current.contents.some(part => layerRows(part).some(item => selected.includes(item.id)));
+        if (!enter && !deep && !open) break;
+        const next = current.contents.findLast(hits);
+        if (!next) break;
+        current = next;
+        enter = enter && open;
+      }
+      return current;
+    };
     const rows = (this.state.panePages?.[index] ?? this.state).rows;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
@@ -9190,10 +9295,9 @@ class Workspace {
             (x >= row.x - pad && x <= row.x + row.width + pad &&
              y >= row.y - pad && y <= row.y + row.height + pad))) {
         const item = row.firstOnTop ? row.contents.find(hits) : row.contents.findLast(hits);
-        if (item) return row.locked ? row : item;
+        if (item) return row.locked ? row : row.layoutMode === "NONE" ? drillContents(item) : item;
       }
-      if (row.parts && (includeLocked || !row.locked) && (!row.clip ||
-          (x >= row.x && x <= row.x + row.width && y >= row.y && y <= row.y + row.height))) {
+      if (row.parts && (includeLocked || !row.locked) && (!row.clip || hits(row))) {
         // A frame in a section is already open. Its empty interior starts
         // a local marquee, while a secondary press selects the frame.
         if (row.section) {
@@ -9274,18 +9378,7 @@ class Workspace {
           if (row.locked) return row;
           // Keep ancestors of the selection open. A double-click enters
           // the first closed frame, while Command follows the full path.
-          const selected = pendingSelection ?? this.state.paneSelections?.[index] ?? this.state.selection;
-          const deep = !includeLocked && (e.metaKey || e.ctrlKey);
-          let current = child, enter = drill;
-          while (!guide && current.contents && !current.locked) {
-            const open = current.contents.some(part => layerRows(part).some(item => selected.includes(item.id)));
-            if (!enter && !deep && !open) break;
-            const next = current.contents.findLast(hits);
-            if (!next) break;
-            current = next;
-            enter = enter && open;
-          }
-          return current;
+          return drillContents(child);
         }
       }
       if (hits(row)) {
@@ -9587,6 +9680,33 @@ class Workspace {
     try { localStorage.setItem(minimapKey, hidden ? "off" : "on"); } catch {}
     this.labelPanes();
     this.paint();
+  }
+  vectorizeCurrent(tab, snapshot) {
+    const current = this.state;
+    return !this.closed && this.tabs.get(this.active) === tab && current?.incarnation === snapshot.incarnation &&
+      current.visit === snapshot.visit && current.page === snapshot.page && current.activePane === snapshot.activePane &&
+      current.revision === snapshot.revision && current.canVectorizeImage &&
+      current.selection.length === 1 && current.selection[0] === snapshot.selection[0];
+  }
+  async convertToVector(tab, snapshot) {
+    const provider = globalThis.openPencilVectorizeProvider;
+    if (typeof provider !== "function" || tab.vectorizing || this.busy || !this.vectorizeCurrent(tab, snapshot)) return;
+    tab.vectorizing = true;
+    try {
+      const prepared = await this.ask(tab.worker, { op: "prepareVectorizeImage", id: snapshot.selection[0],
+        revision: snapshot.revision, visit: snapshot.visit });
+      if (!prepared || !this.vectorizeCurrent(tab, snapshot)) return;
+      const svg = await provider(prepared.pngBytes);
+      if (this.busy || !this.vectorizeCurrent(tab, snapshot)) return;
+      await this.run(() => {
+        if (this.vectorizeCurrent(tab, snapshot)) return this.applyOnce({ kind: "vector", op: "vectorizeImage",
+          id: prepared.id, imageHash: prepared.imageHash, svg });
+      });
+    } catch (error) {
+      if (this.vectorizeCurrent(tab, snapshot)) this.notice(error.message ?? String(error), true);
+    } finally {
+      delete tab.vectorizing;
+    }
   }
   bindMinimap(pane, index) {
     const { canvas, map } = pane;
@@ -9968,14 +10088,40 @@ class Workspace {
         else this.apply({ kind: "select", ids });
       }
     };
-    c.oncontextmenu = e => {
+    const vectorizeMenu = pane.section.querySelector(".vectorize-menu");
+    const convert = vectorizeMenu.firstElementChild;
+    vectorizeMenu.onkeydown = e => {
+      if (e.key === "Escape" || e.key === "Tab") {
+        if (e.key === "Escape") e.preventDefault();
+        vectorizeMenu.hidePopover();
+        c.focus({ preventScroll: true });
+      }
+    };
+    c.oncontextmenu = async e => {
       if (e.button !== 2 || !this.state || this.state.tour || this.drag || this.resizing) return;
+      e.preventDefault();
       this.cancelWheel();
       const hit = this.canvasHit(index, e, true, true);
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const ids = !hit ? [] : selected.includes(hit.id) ? selected : [hit.id];
+      const tab = this.tabs.get(this.active);
+      const page = (this.state.panePages?.[index] ?? this.state).page;
+      const { clientX, clientY } = e;
       this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
-      this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
+      await this.command(this.state.paneSelections ? "focusPane" : "contextSelect", { index, ids });
+      const snapshot = this.state;
+      if (!hit || (snapshot?.activePane ?? 0) !== index || snapshot?.page !== page ||
+          snapshot.selection[0] !== hit.id || this.busy || !this.vectorizeCurrent(tab, snapshot) ||
+          tab.vectorizing || typeof globalThis.openPencilVectorizeProvider !== "function") return;
+      convert.onclick = () => {
+        vectorizeMenu.hidePopover();
+        c.focus({ preventScroll: true });
+        void this.convertToVector(tab, snapshot);
+      };
+      if (!vectorizeMenu.matches(":popover-open")) vectorizeMenu.showPopover();
+      vectorizeMenu.style.left = Math.max(4, Math.min(clientX, innerWidth - vectorizeMenu.offsetWidth - 4)) + "px";
+      vectorizeMenu.style.top = Math.max(4, Math.min(clientY, innerHeight - vectorizeMenu.offsetHeight - 4)) + "px";
+      convert.focus({ preventScroll: true });
     };
     const beginMove = (e, hit, activate, origin = hit, reorderDraft, snapParent) => {
       c.setPointerCapture(e.pointerId);
@@ -9985,6 +10131,8 @@ class Workspace {
       if (snapParent) {
         drag.snapParent = snapParent.id;
         drag.moveOrigin = { x: origin.x - snapParent.x, y: origin.y - snapParent.y };
+        // Transformed rows carry axes. Only the worker can map a page delta into their parent.
+        drag.pageDelta = !!origin.axes;
       }
       const selected = this.state.paneSelections?.[index] ?? this.state.selection;
       const member = selected.includes(hit.id);
@@ -10075,7 +10223,7 @@ class Workspace {
             draft.preview = null;
           } else {
             const { id } = row;
-            const op = field === "paddingTop" || field === "paddingRight" ? "draftCanvasPadding" : "draftCanvasGap";
+            const op = field.startsWith("padding") ? "draftCanvasPadding" : "draftCanvasGap";
             const result = await this.ask(worker, { op, id, field, index, value: sample, revision, visit });
             if (!live() || draft.value !== sample) continue;
             const raster = (await this.decode(result)).get(id);
@@ -10855,7 +11003,7 @@ class Workspace {
       if (this.drag.movePoint && this.drag.duplicate !== e.altKey) {
         updateMove(this.drag, { ...this.drag.movePoint, altKey: e.altKey, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey });
       }
-      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate, position } = this.drag;
+      const { x, y, id, pan, tap, zoomTool, dragStarted, removeOnClick, toggleOnly, group, dx, dy, moveOrigin, canDuplicate, position, pageDelta } = this.drag;
       const duplicate = canDuplicate && e.altKey;
       this.drag = null;
       if (removeOnClick && !dragStarted) {
@@ -10885,7 +11033,7 @@ class Workspace {
       }
       if (dragStarted) {
         if (duplicate && !dx && !dy) return this.paint();
-        const move = group ? { kind: "translateSelection", ids: [...group], dx, dy }
+        const move = group || pageDelta ? { kind: "translateSelection", ids: group ? [...group] : [id], dx, dy }
           : { kind: duplicate ? "duplicate" : "move", id, x: moveOrigin ? moveOrigin.x + dx : x, y: moveOrigin ? moveOrigin.y + dy : y };
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
