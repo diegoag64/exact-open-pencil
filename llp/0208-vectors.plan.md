@@ -19,7 +19,11 @@
 
 ## Verification
 
-3. Draw an open curve, swap unequal caps, reverse and close a path. Exercise a nested subtraction and vectorized alpha edge. Compare vertices, segment adjacency, fill regions, hit tests, undo and pixels after FIG and SVG exchange. Cancel mid-handle without a dangling point. The vector suite now verifies the Step 1 SVG hole topology and hits, the shortened curve and separate cap shapes, and bounded edge drift. It also verifies all nine Flatten SVG hit samples and overlapping paints in draw order. `exportVectorSVG` and `importVectorSVG` keep full path precision for Boolean outlines and vector fills without changing image vectorization, and the straight-edged Boolean and Flatten fixtures now exchange with zero pixel differences. The FIG and image-vectorization checks still pass. The six earlier negative controls and a seventh, which puts either half of the SVG exchange back on Core's rounding path, exit 1. Next: a subtraction of two ellipses still differs after exact exchange (215 pixels); find the cause and either preserve the curve or record the threshold and its reason. Workspace vector editing is still not wired, so `0208/vectors` stays unmeasured.
+3. Draw an open curve, swap unequal caps, reverse and close a path. Exercise a nested subtraction and vectorized alpha edge. Compare vertices, segment adjacency, fill regions, hit tests, undo and pixels after FIG and SVG exchange. Cancel mid-handle without a dangling point. The vector suite now verifies the Step 1 SVG hole topology and hits, the shortened curve and separate cap shapes, and bounded edge drift. It also verifies all nine Flatten SVG hit samples and overlapping paints in draw order. `exportVectorSVG` and `importVectorSVG` keep full path precision for Boolean outlines and vector fills without changing image vectorization, and the straight-edged Boolean and Flatten fixtures now exchange with zero pixel differences. The FIG and image-vectorization checks still pass. The six earlier negative controls and a seventh, which puts either half of the SVG exchange back on Core's rounding path, exit 1.
+
+   Step 7 bounds edge drift for ellipse subtraction. Out of 19,200 pixels per comparison, the 0° case differs by 215 before SVG, 215 after round-trip, and 0 between Flatten and the SVG reimport. At 30° the counts are 244, 241, and 11 respectively; the 11 pixels have a maximum channel delta of 2 because Core rounds the rotation pivot. Flatten approximates Skia's weighted conics with cubics before SVG serialization. Moving the cutter in the negative control changes 433 round-trip pixels and fails the gate.
+
+   Next: wire workspace vector editing to the controller. Until the workspace workflow is exercised, `0208/vectors` stays unmeasured.
 
 ## Proof
 
@@ -29,3 +33,4 @@
 - [Step 2 image vectorization](../evidence/0208.md#step-2-image-vectorization): failing-before and passing-after runs, negative control, alpha edge, placement and FIG/SVG results.
 - [Step 3 SVG verification](../evidence/0208.md#step-3-svg-verification): topology, hit tests, full-frame edge drift, captures and negative controls.
 - [Step 3 precise SVG exchange](../evidence/0208.md#step-3-precise-svg-exchange): failing-before and passing-after runs, negative controls, captures and curved-outline limit.
+- [Step 7 curved Boolean SVG exchange](../evidence/0208.md#step-7-curved-boolean-svg-exchange): per-fixture limits, isolation of conic conversion and pivot rounding, negative control and capture.
