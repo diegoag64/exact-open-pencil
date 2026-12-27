@@ -215,6 +215,106 @@ test("move a nested frame in its parent without moving its children locally", ()
   doc.close();
 });
 
+test("reverse parent frames while preserving world bounds, order and cycle rejection", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const board = graph.createNode("FRAME", page.id, { name: "Board", x: 100, y: 100, width: 300, height: 300 });
+  const grid = graph.createNode("FRAME", board.id, { name: "Grid", x: 20, y: 20, width: 260, height: 260 });
+  const cell = graph.createNode("FRAME", grid.id, { name: "Cell", x: 40, y: 40, width: 80, height: 80 });
+  const label = graph.createNode("RECTANGLE", cell.id, { name: "Label", x: 20, y: 20, width: 40, height: 40 });
+  const locked = graph.createNode("FRAME", board.id, { name: "Locked", x: 10, y: 10, width: 50, height: 50, locked: true });
+  const chip = graph.createNode("RECTANGLE", board.id, { name: "Chip", x: 200, y: 10, width: 20, height: 20 });
+  const doc = bindDocument("parent-reversal", graph);
+  const view = doc.attach("canvas");
+  const state = () => ({
+    page: [...graph.getNode(page.id).childIds],
+    nodes: [board.id, grid.id, cell.id, label.id, locked.id, chip.id].map(id => {
+      const { parentId, childIds, x, y, width, height } = graph.getNode(id);
+      const abs = graph.getAbsolutePosition(id);
+      return { parentId, childIds: [...childIds], x, y, width, height, world: [abs.x, abs.y] };
+    }),
+  });
+  send(view, select(cell.id));
+  const initial = state();
+  const logBefore = doc.log().length;
+  // Reject cycles, locked layers/targets, non-containers and invalid indices with zero delta.
+  reject(view, { kind: "reparent", id: grid.id, parentId: cell.id }, "cycle");
+  reject(view, { kind: "reparent", id: board.id, parentId: cell.id }, "cycle");
+  reject(view, { kind: "reparent", id: grid.id, parentId: grid.id }, "cycle");
+  reject(view, { kind: "reparent", id: locked.id, parentId: grid.id }, "locked");
+  reject(view, { kind: "reparent", id: cell.id, parentId: locked.id }, "locked");
+  reject(view, { kind: "reparent", id: cell.id, parentId: chip.id }, "unknown-layer");
+  reject(view, { kind: "reparent", id: cell.id, parentId: board.id, index: -1 }, "invalid");
+  reject(view, { kind: "reparent", id: cell.id, parentId: board.id, index: 1.5 }, "invalid");
+  equal(state(), initial);
+  equal(view.snapshot().revision, 0);
+  equal(doc.log().length, logBefore);
+  equal(view.snapshot().undo, null);
+  // No-op reparent into the current parent and index leaves revision and history untouched.
+  send(view, { kind: "reparent", id: cell.id, parentId: grid.id, index: 0 });
+  equal(view.snapshot().revision, 0);
+  equal(view.snapshot().undo, null);
+  // Promote Cell to Board at index 0, preserving world bounds.
+  send(view, { kind: "reparent", id: cell.id, parentId: board.id, index: 0 });
+  const promoted = state();
+  equal(promoted.nodes[0].childIds, [cell.id, grid.id, locked.id, chip.id]);
+  equal(promoted.nodes[1].childIds, []);
+  equal(promoted.nodes[2].parentId, board.id);
+  equal([promoted.nodes[2].x, promoted.nodes[2].y], [60, 60]);
+  equal(promoted.nodes[2].world, [160, 160]);
+  equal(promoted.nodes[3].world, [180, 180]);
+  equal(view.snapshot().selection, [cell.id]);
+  equal(view.snapshot().revision, 1);
+  // Reverse parent: move Grid into Cell at index 0 (before Label), preserving world bounds.
+  send(view, { kind: "reparent", id: grid.id, parentId: cell.id, index: 0 });
+  const reversed = state();
+  equal(reversed.nodes[0].childIds, [cell.id, locked.id, chip.id]);
+  equal(reversed.nodes[2].childIds, [grid.id, label.id]);
+  equal(reversed.nodes[1].parentId, cell.id);
+  equal([reversed.nodes[1].x, reversed.nodes[1].y], [-40, -40]);
+  equal(reversed.nodes[1].world, [120, 120]);
+  equal(reversed.nodes[2].world, [160, 160]);
+  equal(reversed.nodes[3].world, [180, 180]);
+  equal(view.snapshot().revision, 2);
+  // After reversal, Cell -> Grid is now a cycle and must be rejected with zero delta.
+  reject(view, { kind: "reparent", id: cell.id, parentId: grid.id }, "cycle");
+  equal(state(), reversed);
+  equal(view.snapshot().revision, 2);
+  // Reorder sibling Grid after Label within Cell without moving world bounds.
+  send(view, { kind: "reparent", id: grid.id, parentId: cell.id, index: 1 });
+  const reordered = state();
+  equal(reordered.nodes[2].childIds, [label.id, grid.id]);
+  equal(reordered.nodes[1].world, [120, 120]);
+  equal(view.snapshot().revision, 3);
+  // Undo all three steps cleanly and redo back to the reversed state.
+  send(view, undo);
+  equal(state(), reversed);
+  send(view, undo);
+  equal(state(), promoted);
+  send(view, undo);
+  equal(state(), initial);
+  equal(view.snapshot().undo, null);
+  send(view, redo);
+  equal(state(), promoted);
+  send(view, redo);
+  equal(state(), reversed);
+  send(view, redo);
+  equal(state(), reordered);
+  doc.close();
+  // Replay a fresh openDocument journal containing reparent to frame and back to page.
+  const src = openDocument("reparent-replay", ids());
+  const sv = src.attach("canvas");
+  const outer = send(sv, { kind: "create", shape: "FRAME", name: "Outer", x: 100, y: 100, width: 200, height: 200 }).created;
+  const inner = send(sv, { kind: "create", shape: "FRAME", name: "Inner", x: 140, y: 140, width: 80, height: 80 }).created;
+  send(sv, { kind: "reparent", id: inner, parentId: outer, index: 0 });
+  send(sv, { kind: "reparent", id: inner, parentId: src.ready().pageIds[0], index: 0 });
+  const replayed = replay("reparent-replay-copy", src.log(), ids());
+  equal(replayed.views.get("canvas").snapshot().rows.map(r => [r.name, r.x, r.y]),
+    sv.snapshot().rows.map(r => [r.name, r.x, r.y]));
+  replayed.session.close();
+  src.close();
+});
+
 test("frames in nested sections can be selected for navigation only", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -3960,11 +4060,11 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 113 : 112;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 114 : 113;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
-const expected = typeof WorkerGlobalScope === "undefined" ? 124 : 119;
+const expected = typeof WorkerGlobalScope === "undefined" ? 125 : 120;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");

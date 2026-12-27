@@ -12453,6 +12453,137 @@ async function moveNestedFrame(browser, engine) {
   }
 }
 
+async function reverseParent(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.nestedRows = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.nested-board.fig");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const idle = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`);
+    const scene = () => tab.evaluate(() => {
+      const read = (row, parent) => ({
+        id: row.id, name: row.name, parent: row.parentId ?? parent?.id ?? null,
+        local: [row.x - (parent?.x ?? 0), row.y - (parent?.y ?? 0)],
+        world: [row.x, row.y], size: [row.width, row.height],
+        children: (row.parts ?? row.contents ?? []).map(child => read(child, row)),
+      });
+      return read(window.nestedRows[0]);
+    });
+    const layers = () => tab.locator(".layers button").evaluateAll(buttons =>
+      buttons.map(b => [b.textContent, Number(b.dataset.depth)]));
+    const pixel = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const ctx = c.getContext("2d"), m = ctx.getTransform();
+      return ctx.getImageData(m.e + x * m.a, m.f + y * m.d, 1, 1).data[0];
+    }, [x, y]);
+    const dragLayer = async (from, to, ratio = 0.5, cancel = false) => {
+      const src = await tab.locator(".layers button", { hasText: from }).boundingBox();
+      const dst = await tab.locator(".layers button", { hasText: to }).boundingBox();
+      await tab.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+      await tab.mouse.down();
+      await tab.mouse.move(dst.x + dst.width / 2, dst.y + dst.height * ratio, { steps: 4 });
+      if (cancel) await tab.keyboard.press("Escape");
+      await tab.mouse.up();
+    };
+    await idle(0).waitFor();
+    const initial = await scene();
+    const grid = initial.children[0], cell = grid.children[0], label = cell.children[0];
+    const cellBefore = await pixel(168, 168);
+    assert.ok(cellBefore < 80, "Cell fill is dark before reversal");
+    assert.deepEqual(await layers(), [["Board", 0], ["Grid", 1], ["Cell", 2], ["Label", 3]]);
+    // Negative control: Escape cancels a layer drag with zero delta.
+    await dragLayer("Cell", "Board", 0.5, true);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "Escape cancels layer drag");
+    // Negative control: cycle attempts (Grid -> Cell, Board -> Cell) are rejected with zero delta.
+    await dragLayer("Grid", "Cell", 0.5);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "Grid -> Cell cycle rejected");
+    assert.equal(await idle(0).getAttribute("data-undo"), "");
+    await dragLayer("Board", "Cell", 0.5);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "Board -> Cell cycle rejected");
+    // Select Cell and promote it from Grid to Board at index 0.
+    await tab.locator(".layers button", { hasText: "Cell" }).click();
+    await idle(0).and(tab.locator(`[data-selection="${cell.id}"]`)).waitFor();
+    await dragLayer("Cell", "Board", 0.5);
+    await idle(1).and(tab.locator(`[data-selection="${cell.id}"]`)).waitFor();
+    const promoted = await scene();
+    assert.deepEqual(await layers(), [["Board", 0], ["Cell", 1], ["Label", 2], ["Grid", 1]]);
+    assert.deepEqual(promoted.children.map(c => c.name), ["Cell", "Grid"]);
+    assert.deepEqual(promoted.children[0].local, [60, 60]);
+    assert.deepEqual(promoted.children[0].world, [160, 160]);
+    assert.deepEqual(promoted.children[0].children[0].world, [180, 180]);
+    // Reverse parent: drag Grid into Cell at index 0 (before Label).
+    await dragLayer("Grid", "Cell", 0.5);
+    await idle(2).waitFor();
+    const reversed = await scene();
+    assert.deepEqual(await layers(), [["Board", 0], ["Cell", 1], ["Grid", 2], ["Label", 2]]);
+    assert.deepEqual(reversed.children.map(c => c.name), ["Cell"]);
+    assert.deepEqual(reversed.children[0].children.map(c => c.name), ["Grid", "Label"]);
+    assert.deepEqual(reversed.children[0].children[0].local, [-40, -40]);
+    assert.deepEqual(reversed.children[0].children[0].world, [120, 120]);
+    assert.deepEqual(reversed.children[0].children[1].world, [180, 180]);
+    const cellAfter = await pixel(168, 168);
+    assert.ok(cellAfter > 200, "Grid paints on top of Cell once reparented inside Cell");
+    // Negative control after reversal: Cell -> Grid is now a cycle and leaves no delta.
+    await dragLayer("Cell", "Grid", 0.5);
+    await idle(2).waitFor();
+    assert.deepEqual(await scene(), reversed, "Cell -> Grid cycle rejected after reversal");
+    // Undo twice to initial, then redo twice to reversed.
+    await tab.getByTestId("undo").click();
+    await idle(3).waitFor();
+    assert.deepEqual(await scene(), promoted);
+    await tab.getByTestId("undo").click();
+    await idle(4).waitFor();
+    assert.deepEqual(await scene(), initial);
+    assert.equal(await idle(4).getAttribute("data-undo"), "");
+    assert.equal(await pixel(168, 168), cellBefore, "undo restores original z-order raster");
+    await tab.getByTestId("redo").click();
+    await idle(5).waitFor();
+    assert.deepEqual(await scene(), promoted);
+    await tab.getByTestId("redo").click();
+    await idle(6).waitFor();
+    assert.deepEqual(await scene(), reversed);
+    await tab.screenshot({ path: capture + "/" + engine + "-parent-reversal.png" });
+    // Save Copy and reopen FIG: verify parentage, sibling order and world bounds persist.
+    await tab.getByTestId("save").click();
+    await idle(6).and(tab.locator('[data-saved="6"]')).waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-parent-reversal.fig";
+    await (await download).saveAs(copy);
+    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), reversed);
+    assert.deepEqual(await layers(), [["Board", 0], ["Cell", 1], ["Grid", 2], ["Label", 2]]);
+    if (engine === "chromium" && process.env.PENCIL_PARENT_REVERSAL_PNG)
+      await writeFile(process.env.PENCIL_PARENT_REVERSAL_PNG,
+        await readFile(capture + "/" + engine + "-parent-reversal.png"));
+    console.log("Passed parent reversal, cycle rejection, undo/redo and FIG reopen", engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function roundCard(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   tab.setDefaultTimeout(8000);
@@ -27776,6 +27907,7 @@ async function drawRectangle(browser, engine) {
 
 async function viewportTests(browser, engine) {
   if (process.env.PENCIL_NESTED_FRAME_MOVE === "1") return moveNestedFrame(browser, engine);
+  if (process.env.PENCIL_PARENT_REVERSAL === "1") return reverseParent(browser, engine);
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
   await frameCards(browser, engine);

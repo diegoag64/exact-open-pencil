@@ -163,6 +163,10 @@ button:disabled {cursor:default;color:var(--muted)}
 .layers button[aria-pressed=true]{background:var(--selected);color:var(--surface)}
 .layers button::before {content:"□";margin-right:8px}
 .layers button.frame::before {content:"#"}
+.layers button[data-depth]:not([data-depth="0"]) {padding-inline-start:calc(8px + var(--depth) * 14px)}
+.layers button[data-drop="into"] {outline:2px solid var(--primary);outline-offset:-2px}
+.layers button[data-drop="before"] {box-shadow:inset 0 2px 0 0 var(--primary)}
+.layers button[data-drop="after"] {box-shadow:inset 0 -2px 0 0 var(--primary)}
 .decorations {display:flex;gap:4px;margin-top:8px}
 .decorations button {width:32px;height:32px;text-align:center;font-weight:600}
 .decorations button[aria-pressed=true] {background:var(--selected);color:var(--surface)}
@@ -234,6 +238,12 @@ button:disabled {cursor:default;color:var(--muted)}
 .text-link input[aria-invalid] {outline:2px solid var(--error)}
 .text-link button {display:grid;place-items:center}
 .fields {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#icon-picker {margin-block:8px 12px}
+#icon-picker input {box-sizing:border-box;width:100%}
+#icon-picker p {margin-block:8px 0}
+#icon-picker > div {display:grid;grid-template-columns:repeat(auto-fill,minmax(36px,1fr));gap:4px;margin-top:8px;max-height:176px;overflow:auto}
+#icon-picker > div button {display:grid;place-items:center;height:36px;padding:0;background:#fff}
+#icon-picker img {width:24px;height:24px}
 #image-crop {margin-block:8px 12px}
 #image-crop label {min-width:0}
 :is([data-layout-field=gridColumnGap],[data-layout-field=gridRowGap]) {min-width:0;overflow-wrap:anywhere}

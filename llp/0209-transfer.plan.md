@@ -95,13 +95,24 @@ fill, leaving earlier hidden fills unchanged.
 image-space window of a selected image fill from the web inspector. The
 FIG worker applies the crop as a single undoable edit.
 
-Next open step: connect scoped stock photo and icon acquisition to the
-workspace pickers, including editable icon insertion, then verify live
-services. The native media controls remain open. For the outstanding
-clipboard verification, run
+[Step 12 web icon insertion](../evidence/0209.md#step-12): search Iconify
+from the web inspector and insert the chosen icon as editable vector layers
+in one undo step, using the pinned OpenPencil provider and placement. A
+placed icon moves and reopens as one layer on any page. Clipboard copy and
+cut refuse it, because the transfer codec has no vector layers yet. The web
+workspace selects only the icon's frame, as with other frames that contain
+vectors, so its artwork cannot be selected or recolored there.
+
+Next open step: add stock photo search, selection and placement to the web
+workspace. The pinned providers need an Unsplash or Pexels key, so decide how
+a user supplies one, and keep keys out of documents and tests. Selecting and
+editing vectors inside frames, vector layers in the clipboard codec, the
+native icon picker, native media controls and
+verification against live Figma remain open. For the outstanding clipboard
+verification, run
 `python3 tools/parity/scratch.py run python3 tools/native.py --transfer`
 for the packaged cross-document proof, then exercise the component scene
-against live Figma. If the previously observed Swift
-signal 9 recurs, compare a production-only package with a transfer-only
-witness build. Broader instance features and packaged media workflows
-remain open; `0209/transfer` remains unmeasured.
+against live Figma. On this host the Swift compile of that test package
+still stops with signal 9, so compare it with a production-only package.
+Broader instance features and packaged media workflows remain open;
+`0209/transfer` remains unmeasured.
