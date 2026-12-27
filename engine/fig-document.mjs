@@ -2373,8 +2373,9 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     const textEffect = rasterizer.effectInput && textChanged && shaderEffectChain(node);
     const changedGeometry = layoutOrHistory &&
       ("width" in changes || "height" in changes || "x" in changes || "y" in changes);
+    const changedLook = layoutOrHistory && Object.keys(changes).some(key => key === "visible" || rasterFields.has(key));
     const changedEffectInput = rasterizer.effectInput &&
-      ("fills" in changes || "strokes" in changes || "effects" in changes || "pluginData" in changes || changedGeometry || textChanged) &&
+      ("fills" in changes || "strokes" in changes || "effects" in changes || "pluginData" in changes || changedGeometry || changedLook || textChanged) &&
       graph.closest(id, layer => !!shaderEffectChain(layer));
     const changedPaint = (paintEdit || layoutOrHistory) && redrawLists.some(list =>
       (list in changes || "pluginData" in changes || "width" in changes || "height" in changes) &&

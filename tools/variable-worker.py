@@ -63,7 +63,8 @@ def main():
         if args.base_admission:
             command.append("--base-admission")
         if args.values:
-            shutil.copyfile(work / "values.fig", work / "site/values.fig")
+            for name in ("values.fig", "effects.fig"):
+                shutil.copyfile(work / name, work / "site" / name)
         subprocess.run(command, check=True)
 
 

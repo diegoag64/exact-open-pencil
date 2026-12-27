@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 
 const [, work] = process.argv;
 const graph = new SceneGraph();
@@ -42,3 +43,20 @@ const text = graph.createNode("TEXT", page.id, { name: "Label", x: 0, y: 140, te
 graph.bindVariable(text.id, "text", "910:8");
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "values.fig"), data);
+
+// A shader effect over a layer whose corner radius and visibility are bound.
+const effects = new SceneGraph();
+effects.addCollection({ id: theme, name: "Theme", defaultModeId: day,
+  modes: [{ modeId: day, name: "Day" }], variableIds: [] });
+for (const [id, name, type, value] of [["910:9", "Radius", "FLOAT", 0], ["910:7", "Shown", "BOOLEAN", true]])
+  effects.addVariable({ id, name, type, collectionId: theme, description: "", hiddenFromPublishing: false,
+    valuesByMode: { [day]: value } });
+const shaded = effects.createNode("FRAME", effects.getPages()[0].id, { name: "Shaded", width: 100, height: 100,
+  fills: solid(white) });
+const corner = effects.createNode("RECTANGLE", shaded.id, { name: "Corner", width: 40, height: 40, fills: solid(gray) });
+effects.bindVariable(corner.id, "topLeftRadius", "910:9");
+effects.bindVariable(corner.id, "visible", "910:7");
+const { shader, effect } = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+effects.updateNode(shaded.id, { effects: [effect],
+  pluginData: withShaderPaints(shaded, shaded.fills, [shader], [effect]) });
+await Bun.write(join(work, "effects.fig"), (await figFormat.writeDocument(effects)).data);

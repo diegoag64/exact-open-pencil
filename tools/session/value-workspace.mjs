@@ -219,6 +219,42 @@ try {
   // Without it the worker keeps stale shader effects after an edit moves their input.
   const effectRequests = await tab.evaluate(() => window.effectRequests);
   assert.ok(effectRequests.length && effectRequests.every(Boolean), "value edits request shader effects");
+  const redraws = await tab.evaluate(async () => {
+    const worker = new Worker("/engine/worker.js", { type: "module" });
+    let state, draws = 0;
+    const ask = (op, args) => new Promise((resolve, reject) => {
+      worker.onerror = event => reject(Error(event.message));
+      worker.onmessage = ({ data, ports }) => {
+        if (data.procedural) {
+          draws++;
+          return ports[0].postMessage(data.procedural.input);
+        }
+        if (data.progress) return;
+        if (data.error) return reject(Error(data.error));
+        resolve(data.result);
+      };
+      worker.postMessage({ op, requestId: crypto.randomUUID(), revision: state?.revision, visit: state?.visit,
+        effectInput: true, ...args });
+    });
+    try {
+      state = await ask("open", { name: "Effects.fig", data: await (await fetch("/effects.fig")).arrayBuffer() });
+      const counts = [];
+      for (const intent of [
+        { kind: "variableValue", id: "910:9", modeId: "910:2", value: 12 },
+        { kind: "undo" }, { kind: "redo" },
+        { kind: "variableValue", id: "910:7", modeId: "910:2", value: false },
+      ]) {
+        const before = draws;
+        state = await ask("apply", { intent });
+        counts.push(draws - before);
+      }
+      return counts;
+    } finally {
+      worker.terminate();
+    }
+  });
+  assert.deepEqual(redraws, [1, 1, 1, 1], "radius and visibility edits redraw the enclosing shader effect");
+  console.log("Radius, undo, redo and visibility edits redrew the enclosing shader effect");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log("Chromium", browser.version(), "· web workspace variable value editing passed");
