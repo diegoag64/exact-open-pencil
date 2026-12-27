@@ -7,6 +7,17 @@ extension Board {
     completion(svgExportDestination)
   }
 
+  fileprivate func captureSVGExport(to destination: URL) async throws {
+    guard let button = inspectorContent.subviews.first(where: {
+      $0.accessibilityIdentifier() == "export-svg"
+    }) as? NSButton, !button.isHidden, button.isEnabled else { throw Failure("SVG export action unavailable") }
+    svgExportDestination = destination
+    defer { svgExportDestination = nil }
+    guard button.sendAction(button.action, to: button.target) else { throw Failure("SVG export action not wired") }
+    while busy { try await Task.sleep(for: .milliseconds(10)) }
+    guard try !Data(contentsOf: destination).isEmpty else { throw Failure("Host did not export SVG") }
+  }
+
   private func verifySVGExport(_ folder: URL) async throws {
     guard let button = inspectorContent.subviews.first(where: {
       $0.accessibilityIdentifier() == "export-svg"
