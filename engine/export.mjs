@@ -15,7 +15,8 @@ const SCOPES = {
   node: "exportNode",
 };
 
-const SINGLE_LAYER_EXPORTS = new Set(["lottie", "dotlottie", "md", "design-md", "spec"]);
+const animationFormats = new Set(["lottie", "dotlottie"]);
+const SINGLE_LAYER_EXPORTS = new Set([...animationFormats, "md", "design-md", "spec"]);
 
 const COLOR_SPACES = new Map([
   ["DOCUMENT", undefined],
@@ -42,7 +43,7 @@ export const EXPORT_ADAPTER_MATRIX = Object.freeze([...adapters.values()].map((a
 
 const byFormat = new Map(EXPORT_ADAPTER_MATRIX.map((entry) => [entry.format, entry]));
 
-const fixedDrawingFormats = new Set(["pdf", "pptx"]);
+const fixedDrawingFormats = new Set(["pdf", "pptx", ...animationFormats]);
 const specFormats = new Set(["md", "design-md", "spec"]);
 function isRunnable(format, scope, nodes) {
   if (specFormats.has(format))
@@ -121,7 +122,8 @@ export function projectExportSettings(graph, pageId, selectedIds = []) {
     target,
     formats,
     settings: firstRows.map(normalizeExportSetting),
-    exportable: firstRows.length > 0 && firstRows.every(({ format }) => isRunnable(format, target.scope, nodes)),
+    exportable: firstRows.length > 0 && firstRows.every(({ format }) =>
+      formats.includes(format) && isRunnable(format, target.scope, nodes)),
     mixed: otherRows.some((rows) => !isEqual(firstRows, rows)),
   };
 }
@@ -302,6 +304,13 @@ export async function exportAssets(graph, target, settings) {
   const nodes = nodeIds.map(id => graph.getNode(id));
   if (!settings.length || !settings.every(({ format }) => isRunnable(format, target.scope, nodes)))
     throw new Error("No supported export setting");
+  const animation = settings.find(({ format }) => animationFormats.has(format));
+  if (animation) {
+    if (!byFormat.get(animation.format).scopes.includes(target.scope) || nodeIds.length !== 1)
+      throw new Error("Lottie exports one layer at a time");
+    if (!adapters.get(animation.format).exportsNode(graph.getNode(nodeIds[0])))
+      throw new Error("Lottie exports a layer, not a page");
+  }
   const targets = target.scope === "selection"
     ? target.nodeIds.map((nodeId) => ({ scope: "node", nodeId })) : [target];
   // Core lays out the page it draws. Draw a copy so that the saved positions stay.
