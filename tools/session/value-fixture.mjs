@@ -1,0 +1,42 @@
+import { join } from "node:path";
+import { figFormat } from "@open-pencil/core/io";
+import { SceneGraph } from "@open-pencil/scene-graph";
+
+const [, work] = process.argv;
+const graph = new SceneGraph();
+const [page] = graph.getPages();
+const red = { r: 1, g: 0, b: 0, a: 1 }, blue = { r: 0, g: 0, b: 1, a: 1 };
+const gray = { r: 0.5, g: 0.5, b: 0.5, a: 1 }, white = { r: 1, g: 1, b: 1, a: 1 };
+const day = "910:2", night = "910:3", theme = "910:1";
+graph.addCollection({ id: theme, name: "Theme", defaultModeId: day,
+  modes: [{ modeId: day, name: "Day" }, { modeId: night, name: "Night" }], variableIds: [] });
+const add = (id, name, type, dayValue, nightValue = dayValue, collectionId = theme, extra = {}) =>
+  graph.addVariable({ id, name, type, collectionId, description: "", hiddenFromPublishing: false,
+    valuesByMode: collectionId === theme ? { [day]: dayValue, [night]: nightValue } : { "920:2": dayValue }, ...extra });
+add("910:4", "Brand", "COLOR", red, blue);
+add("910:5", "Accent", "COLOR", { aliasId: "910:4" });
+add("910:6", "CardWidth", "FLOAT", 24, 32);
+add("910:7", "Shown", "BOOLEAN", true);
+add("910:8", "Title", "STRING", "Hi", "Go");
+graph.addCollection({ id: "920:1", name: "Library", key: "library-collection", defaultModeId: "920:2",
+  modes: [{ modeId: "920:2", name: "Default" }], variableIds: [] });
+add("920:3", "Locked", "COLOR", gray, gray, "920:1", { key: "library-variable" });
+
+const solid = color => [{ type: "SOLID", color, opacity: 1, visible: true }];
+const frame = graph.createNode("FRAME", page.id, { name: "Parent", width: 120, height: 120,
+  variableModes: { [theme]: night }, fills: solid(white) });
+const shape = (name, y, variableId) => {
+  const node = graph.createNode("RECTANGLE", frame.id, { name, x: 10, y, width: 32, height: 20, fills: solid(gray) });
+  graph.bindVariable(node.id, "fills/0/color", variableId);
+  return node;
+};
+const child = shape("Child", 10, "910:5");
+graph.bindVariable(child.id, "width", "910:6");
+graph.bindVariable(child.id, "visible", "910:7");
+shape("Sibling", 40, "910:4");
+shape("Fixed", 70, "920:3");
+const text = graph.createNode("TEXT", page.id, { name: "Label", x: 0, y: 140, text: "Go",
+  textAutoResize: "WIDTH_AND_HEIGHT", width: 20, height: 16, fills: solid({ r: 0, g: 0, b: 0, a: 1 }) });
+graph.bindVariable(text.id, "text", "910:8");
+const { data } = await figFormat.writeDocument(graph);
+await Bun.write(join(work, "values.fig"), data);

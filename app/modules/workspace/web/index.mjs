@@ -1007,6 +1007,23 @@ class DocumentFailure extends Error {
   }
 }
 
+function variableInputText(type, value) {
+  if (type === "FLOAT") return String(Number(value.toPrecision(7)));
+  if (type !== "COLOR") return value;
+  const hex = "#" + colorToHexRaw(value).toUpperCase();
+  const alpha = Math.round(value.a * 255);
+  return alpha === 255 ? hex : hex + alpha.toString(16).padStart(2, "0").toUpperCase();
+}
+
+// The value an input holds, or nothing when it does not spell one.
+function variableInputValue(type, input) {
+  if (type === "BOOLEAN") return input.checked;
+  if (type === "STRING") return input.value;
+  if (type === "FLOAT") return input.value.trim() === "" ? undefined : Number(input.value);
+  const text = input.value.trim().replace(/^#/, "");
+  return /^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(text) ? parseColor("#" + text) : undefined;
+}
+
 class Workspace {
   constructor({ element, events }) {
     this.events = events;
@@ -1156,6 +1173,7 @@ class Workspace {
           </div>
           <div class="fields variable-modes" hidden></div>
           <div class="fields variable-bindings" hidden></div>
+          <div class="fields variable-values" hidden></div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
             <button type="button" data-property="remove-text-link" hidden>
@@ -2337,6 +2355,20 @@ class Workspace {
       }
       if (variableId !== choice.boundVariableId)
         this.apply({ kind: "variableBinding", id: row.id, field, variableId });
+    };
+    this.variableValueGroup = this.find(".variable-values");
+    this.variableValueGroup.oninput = ({ target }) => { this.valueDraft = target; };
+    this.variableValueGroup.onfocusout = ({ target }) => { if (this.valueDraft === target) this.valueDraft = null; };
+    this.variableValueGroup.onchange = ({ target }) => {
+      this.valueDraft = null;
+      const { variableId, modeId } = target.dataset;
+      const variable = this.state.variableValues?.find(entry => entry.id === variableId);
+      const mode = variable?.modes.find(entry => entry.id === modeId);
+      const value = mode && !target.disabled ? variableInputValue(variable.type, target) : undefined;
+      if (value === undefined) return this.inspectVariableValues();
+      const intent = { kind: "variableValue", id: variableId, modeId, value };
+      if (this.editing) this.pendingEdits.push({ variableValue: intent });
+      else this.apply(intent);
     };
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
@@ -4016,6 +4048,7 @@ class Workspace {
     this.labelLayout();
     this.inspectVariableModes();
     this.inspectVariableBindings();
+    this.inspectVariableValues();
     if (!this.state) this.find("#page").textContent = this.panelText.pages;
     this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
@@ -5049,7 +5082,11 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, alignment } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, alignment, variableValue } = this.pendingEdits.shift();
+        if (variableValue) {
+          await this.applyOnce(variableValue);
+          continue;
+        }
         if (alignment) {
           const intent = flexAlignmentIntent(this.selected(), alignment);
           if (intent) await this.applyOnce(intent);
@@ -5917,6 +5954,51 @@ class Workspace {
       select.disabled = this.busy;
     });
   }
+  inspectVariableValues(row = this.selected()) {
+    const group = this.variableValueGroup;
+    const choices = (row ? this.state?.variableValues ?? [] : []).flatMap(variable =>
+      variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type]) })));
+    group.hidden = !choices.length;
+    if (group.children.length !== choices.length ||
+        choices.some(({ key }, index) => group.children[index].dataset.key !== key)) {
+      group.replaceChildren(...choices.map(({ variable, mode, key }) => {
+        const label = document.createElement("label");
+        label.dataset.key = key;
+        const name = document.createElement("span");
+        name.dir = "auto";
+        // A one-line input would drop a string's line breaks.
+        const input = document.createElement(variable.type === "STRING" ? "textarea" : "input");
+        if (variable.type === "BOOLEAN") input.type = "checkbox";
+        else if (variable.type === "FLOAT") {
+          input.type = "number";
+          input.step = "any";
+        }
+        input.dir = variable.type === "STRING" ? "auto" : "ltr";
+        input.dataset.variableId = variable.id;
+        input.dataset.modeId = mode.id;
+        label.append(name, input);
+        return label;
+      }));
+    }
+    choices.forEach(({ variable, mode }, index) => {
+      const [name, input] = group.children[index].children;
+      name.textContent = [variable.collectionName, variable.name, mode.name].join(" / ");
+      const literal = mode.value !== null;
+      // An alias or formula is shown by what it reads; its target has its own inputs.
+      input.disabled = (this.busy && !this.editing) || variable.readOnly || !literal;
+      if (!input.disabled && this.valueDraft === input) return;
+      const pending = this.pendingEdits.findLast(edit =>
+        edit.variableValue?.id === variable.id && edit.variableValue.modeId === mode.id);
+      const value = pending ? pending.variableValue.value : mode.value;
+      if (variable.type === "BOOLEAN") {
+        input.checked = value === true;
+        input.indeterminate = !literal;
+      } else {
+        input.placeholder = literal ? "" : "= " + mode.references.join(", ");
+        input.value = literal ? variableInputText(variable.type, value) : "";
+      }
+    });
+  }
   inspect() {
     this.inspectExport();
     this.inspectLink();
@@ -5939,6 +6021,7 @@ class Workspace {
     this.updateSelectionName(row);
     this.inspectVariableModes(row);
     this.inspectVariableBindings(row);
+    this.inspectVariableValues(row);
     this.inspectLayoutSizing(row);
     const automatic = this.inspectFlexAlignment(row);
     const paired = !this.individualPadding &&
@@ -7633,7 +7716,8 @@ class Workspace {
       const field = this.draft?.field;
       const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
       const focused = this.host.shadowRoot.activeElement;
-      const commitsOnBlur = focused === this.linkInput || this.layoutFields.some(entry => entry.input === focused);
+      const commitsOnBlur = focused === this.linkInput || this.variableValueGroup.contains(focused) ||
+        this.layoutFields.some(entry => entry.input === focused);
       c.focus();
       if (commitsOnBlur && this.editing) {
         // Preserve the click that ended the edit.
