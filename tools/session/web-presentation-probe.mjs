@@ -17,6 +17,7 @@ const mutations = {
   "timed-build": ["this.advancePresentation(pres, target, pres.buildClicks + Number(pres.slide.automaticBuild === true));",
     "this.advancePresentation(pres, target);"],
   "keyboard-routes": ['event.key === " " || event.key === "Enter"', 'event.key === "Enter"'],
+  notes: ["this.presentationNotes.hidden = !notes;", "this.presentationNotes.hidden = true;"],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
@@ -83,8 +84,11 @@ function element() {
 }
 const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".restore-panels bdi", ".inspector",
   "#page", ".layers", "toggle", ".presentation-prev", ".presentation-next", ".presentation-slide",
-  ".presentation-play", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form"].map(key => [key, element()]));
+  ".presentation-play", ".presentation-notes", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form"]
+  .map(key => [key, element()]));
 const find = key => els.get(key);
+const notes = find(".presentation-notes");
+notes.hidden = true;
 find(".mode-tools").replaceChildren = noOp;
 find(".spec-source").close = noOp;
 find(".spec-source form").querySelector = element;
@@ -710,3 +714,59 @@ for (const [language, labels] of Object.entries(copyLabels)) {
 await assert.rejects(deckWorkspace.open({ name: "Roadmap.txt" }), { kind: "unsupported" });
 assert.equal(openRequests.length, 1, "an unsupported extension does not reach the worker");
 console.log("PASS localized copy captions and file type guidance for FIG, JAM and DECK");
+
+const openingNotes = "Opening cue\n<strong>Read this literally.</strong>";
+const finalNotes = "Closing cue";
+slides = [
+  { id: "blue", duration: 0, notes: openingNotes, transition: { type: "PUSH_FROM_RIGHT", duration: 1, delay: 0.5 } },
+  { id: "green", duration: 0 },
+  { id: "red", duration: 0, notes: finalNotes },
+  { id: "invalid-notes", duration: 0, notes: { text: "Not a string" } },
+];
+const noted = projection(slides);
+const beforeNotes = structuredClone(noted);
+function shownNotes(text, label = "Speaker notes") {
+  assert.equal(notes.hidden, text === "", "speaker notes visibility follows the current slide");
+  assert.equal(notes.textContent, text, "speaker notes show plain text for the current slide");
+  assert.equal(notes.attrs["aria-label"], label, "speaker notes use the localized accessible label");
+}
+ws.update(noted);
+toggle.onclick();
+shownNotes(openingNotes);
+for (const [language, labels] of Object.entries(presentationLabels)) {
+  assert.equal(typeof labels[8], "string");
+  assert(labels[8].length > 0);
+  ws.language = language;
+  ws.syncPresentationControl();
+  shownNotes(openingNotes, labels[8]);
+}
+ws.language = "en";
+ws.syncPresentationControl();
+await reply(0, 0);
+clock.advance(500);
+await replyTransition(0, { outgoingTimelineTime: 0, outgoingBuildPlayed: 0 });
+shownNotes(openingNotes);
+clock.advance(500);
+await replyTransition(0.5, { outgoingTimelineTime: 0, outgoingBuildPlayed: 0 });
+shownNotes(openingNotes);
+clock.advance(500);
+await replyTransition(1, { outgoingTimelineTime: 0, outgoingBuildPlayed: 0 });
+await reply(1, 0);
+shownNotes("");
+next.onclick();
+await reply(2, 0);
+shownNotes(finalNotes);
+key("End");
+await reply(3, 0);
+shownNotes("");
+key("Home");
+await reply(0, 0);
+shownNotes(openingNotes);
+key("Escape");
+shownNotes("");
+assert.equal(focused, toggle);
+assert.equal(frames.size, 0);
+assert.equal(timers.size, 0);
+assert.equal(requests.length, 0, "showing notes sends no additional worker messages");
+assert.deepEqual(noted, beforeNotes, "showing notes does not mutate the document projection");
+console.log("PASS localized read-only notes through timed transitions, navigation and Escape without edits");

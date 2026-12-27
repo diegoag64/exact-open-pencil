@@ -321,6 +321,7 @@ strong,header {display:block;overflow-wrap:anywhere}
 select {width:100%}
 a {display:inline-block;margin:10px 0;color:var(--primary)}
 [hidden] {display:none!important}
+.presentation-notes {white-space:pre-wrap;overflow-wrap:anywhere}
 .drawer,.mobile-history {display:none}
 
   .compact:not(.home,.tour,.drawer-full,.short) .mobile-history {

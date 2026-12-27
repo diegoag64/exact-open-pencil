@@ -1343,6 +1343,7 @@ class Workspace {
               <button type="button" class="presentation-next"></button>
               <button type="button" class="presentation-play"></button>
               <label><span></span><input type="range" min="0" step="0.01" dir="ltr"></label>
+              <p class="presentation-notes" role="group" dir="auto" hidden></p>
             </div>
           </div>
           <h3 id="position-heading"></h3>
@@ -7903,6 +7904,7 @@ class Workspace {
     this.presentationSlide = this.presentationBar.querySelector(".presentation-slide");
     this.presentationPlay = this.presentationBar.querySelector(".presentation-play");
     this.presentationRange = this.presentationBar.querySelector("input");
+    this.presentationNotes = this.presentationBar.querySelector(".presentation-notes");
     this.presentationButton.onclick = () => {
       if (this.presentation) this.endPresentation();
       else this.startPresentation();
@@ -7964,7 +7966,7 @@ class Workspace {
   }
   syncPresentationControl() {
     const language = this.language ?? "en";
-    const [open, close, prev, next, slide, time, play, pause] = presentationLabels[language];
+    const [open, close, prev, next, slide, time, play, pause, speakerNotes] = presentationLabels[language];
     const pres = this.presentation;
     const slides = this.state?.presentationSlides?.slides ?? [];
     this.presentationControl.hidden = !slides.length;
@@ -7985,6 +7987,10 @@ class Workspace {
     this.presentationRange.disabled = !pres?.slide.duration;
     this.presentationRange.max = pres?.slide.duration ?? 0;
     this.presentationRange.value = pres?.time ?? 0;
+    const notes = typeof pres?.slide.notes === "string" ? pres.slide.notes : "";
+    this.presentationNotes.setAttribute("aria-label", speakerNotes);
+    this.presentationNotes.hidden = !notes;
+    if (this.presentationNotes.textContent !== notes) this.presentationNotes.textContent = notes;
   }
   currentPresentation(pres) {
     const { state } = this;
