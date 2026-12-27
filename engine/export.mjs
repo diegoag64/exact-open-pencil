@@ -227,8 +227,11 @@ async function rasterScale(graph, target, { scale, size }) {
     return withTextInkMeasurer((node) => renderer.measureTextInk(node), () => exportBounds(graph, nodeIds));
   });
   if (!bounds) throw new Error("Nothing to export");
-  const fitted = size.value / (size.type === "WIDTH" ? bounds.maxX - bounds.minX : bounds.maxY - bounds.minY);
+  const extent = size.type === "WIDTH" ? bounds.maxX - bounds.minX : bounds.maxY - bounds.minY;
+  let fitted = size.value / extent;
   if (!isValidExportScale(fitted)) throw new RangeError("Export size is out of range");
+  // Core rounds the drawn size up, so rounding error would add a pixel.
+  while (Math.ceil(extent * fitted) > Math.ceil(size.value)) fitted *= 1 - Number.EPSILON;
   return fitted;
 }
 

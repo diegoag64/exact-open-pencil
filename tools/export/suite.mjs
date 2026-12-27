@@ -355,6 +355,16 @@ for (const [row, expected] of [
 }
 console.log("PASS fixed-size page exports keep transparent margins; scaled ones are trimmed as the source does");
 
+// 147 * (640 / 147) and 11 * (100 / 11) both come out just above the requested size.
+for (const [type, width, height, value, expected] of [
+  ["WIDTH", 147, 49, 640, [640, 214]], ["HEIGHT", 22, 11, 100, [200, 100]],
+]) {
+  const inexact = graph.createNode("RECTANGLE", marginPage.id, { name: "Inexact", width, height, fills: [paint(1, 0, 0)] });
+  const image = decode((await one({ scope: "node", nodeId: inexact.id }, { format: "png", size: { type, value } })).data);
+  assert.deepEqual([image.width, image.height], expected, `${type} ${value} of ${width}×${height}`);
+}
+console.log("PASS fixed widths and heights are not rounded up by a pixel");
+
 const fixture = new SceneGraph();
 fixture.createNode("RECTANGLE", fixture.getPages()[0].id, { name: "Export card",
   x: 24, y: 24, width: 160, height: 96, fills: [paint(0.2, 0.82, 0.7)], effects: [glass] });
@@ -387,4 +397,4 @@ if (visualOut) {
     await browser.close();
   }
 }
-console.log("10 export checks passed");
+console.log("11 export checks passed");
