@@ -170,6 +170,11 @@ try {
   await history("undo");
   console.log("Save while typing committed the value");
 
+  await select("Sibling");
+  assert.deepEqual(await tab.locator(".variable-values span").allTextContents(),
+    ["Brand", "Radius"].flatMap(name => ["Day", "Night"].map(mode => `Theme / ${name} / ${mode}`)));
+  console.log("A variable bound outside the binding menu has value inputs");
+
   await select("Fixed");
   const locked = await field("Locked", "Default");
   assert.deepEqual([await locked.isDisabled(), await locked.inputValue()], [true, "#808080"]);

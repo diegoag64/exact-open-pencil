@@ -234,7 +234,9 @@ const editableTypes = ["COLOR", "FLOAT", "STRING", "BOOLEAN"];
 // The variables a layer's fields are bound to and, after them, the ones their values refer to.
 export function layerVariableValues(graph, node) {
   const live = new Map(graph.getLiveVariables().map(variable => [variable.id, variable]));
-  const ids = new Set(layerVariableBindings(graph, node).map(binding => binding.boundVariableId));
+  // In the binding menu's order, then fields it does not offer.
+  const ids = new Set([...layerVariableBindings(graph, node).map(binding => binding.boundVariableId),
+    ...Object.values(node.boundVariables)]);
   const values = [];
   // A set visits the references added while it is being walked.
   for (const id of ids) {

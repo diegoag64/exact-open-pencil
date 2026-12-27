@@ -18,6 +18,7 @@ add("910:5", "Accent", "COLOR", { aliasId: "910:4" });
 add("910:6", "CardWidth", "FLOAT", 24, 32);
 add("910:7", "Shown", "BOOLEAN", true);
 add("910:8", "Title", "STRING", "Hi", "Go");
+add("910:9", "Radius", "FLOAT", 0);
 graph.addCollection({ id: "920:1", name: "Library", key: "library-collection", defaultModeId: "920:2",
   modes: [{ modeId: "920:2", name: "Default" }], variableIds: [] });
 add("920:3", "Locked", "COLOR", gray, gray, "920:1", { key: "library-variable" });
@@ -33,7 +34,8 @@ const shape = (name, y, variableId) => {
 const child = shape("Child", 10, "910:5");
 graph.bindVariable(child.id, "width", "910:6");
 graph.bindVariable(child.id, "visible", "910:7");
-shape("Sibling", 40, "910:4");
+const sibling = shape("Sibling", 40, "910:4");
+graph.bindVariable(sibling.id, "topLeftRadius", "910:9");
 shape("Fixed", 70, "920:3");
 const text = graph.createNode("TEXT", page.id, { name: "Label", x: 0, y: 140, text: "Go",
   textAutoResize: "WIDTH_AND_HEIGHT", width: 20, height: 16, fills: solid({ r: 0, g: 0, b: 0, a: 1 }) });
