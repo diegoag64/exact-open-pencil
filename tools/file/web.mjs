@@ -22207,7 +22207,9 @@ async function labelPaintPicker(browser, engine) {
     if (await design.getAttribute("aria-expanded") !== "true") await design.click();
     await trigger.click();
     await dialog.waitFor();
-    await tab.getByTestId("color-format-select").focus();
+    const format = dialog.getByRole("combobox", { name: "RGB / HSL / HSB", exact: true });
+    await format.focus();
+    await expect(format).toBeFocused();
     await tab.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await design.getAttribute("aria-expanded"), "true");
