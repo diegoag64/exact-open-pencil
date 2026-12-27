@@ -23,6 +23,6 @@
 
 ## Proof
 
-[Evidence](../evidence/0400.md) records the pinned source inventory, the Step 1 session adapter checks and the Step 2 transport probes through the fifth delivery: browser MessagePort transport, cancellation and scoped roots. The full `0400/automation` claim remains unmeasured.
+[Evidence](../evidence/0400.md) records the pinned source inventory, the Step 1 session adapter checks and the Step 2 transport probes. Step 6 wires browser automation into the live web workspace's trusted tab lifecycle and Contract consent dialog. Headless Chromium verified targeted permissions across two live workspace tabs. Step 7 verified the Step 3 rectangle creation, refusal, discovery, CLI JSON and one-step batch undo checks through the five concrete surfaces with the real session engine. Step 8 verified the native macOS live route with a background two-document consent, create and refusal probe. The full `0400/automation` claim remains unmeasured.
 
-Next: wire the browser transport into the workspace's trusted tab lifecycle and consent UI, then verify targeted permissions with live workspace tabs. Keep the 0204 prerequisite for broader layer editing and compare the remaining SDK and tool surface in Step 3. Leave Cloud pairing, hosted MCP and Cloud OAuth to 0403.
+Next: extend the adapter comparison to broader layer editing after 0204; recheck later domain tools at 0502. Cloud pairing, hosted MCP and Cloud OAuth remain deferred to 0403.
