@@ -7941,12 +7941,23 @@ class Workspace {
       this.requestPresentation(pres);
     };
     this.presentationBar.onkeydown = event => {
+      const onRange = event.target === this.presentationRange;
       if (event.key === "Escape") {
         this.endPresentation();
         this.presentationButton.focus();
-      } else if (event.key === "ArrowRight" || event.key === "PageDown") this.stepPresentation(1);
-      else if (event.key === "ArrowLeft" || event.key === "PageUp") this.stepPresentation(-1);
-      else return;
+      } else if (event.altKey || event.ctrlKey || event.metaKey) return;
+      else if (event.key === "ArrowRight" || event.key === "PageDown" || (!onRange && event.key === "ArrowDown"))
+        this.stepPresentation(1);
+      else if (event.key === "ArrowLeft" || event.key === "PageUp" || (!onRange && event.key === "ArrowUp"))
+        this.stepPresentation(-1);
+      else if (event.key === " " || event.key === "Enter") {
+        if (onRange || event.target?.tagName === "BUTTON" || event.target?.tagName === "INPUT") return;
+        this.stepPresentation(1);
+      } else if (!onRange && (event.key === "Home" || event.key === "End")) {
+        const pres = this.presentation;
+        if (!pres || !this.currentPresentation(pres)) return;
+        this.goToPresentationSlide(event.key === "Home" ? 0 : this.state.presentationSlides.slides.length - 1);
+      } else return;
       event.preventDefault();
       event.stopPropagation();
     };
@@ -8002,8 +8013,16 @@ class Workspace {
     if (!pres) return;
     const { slides } = this.state.presentationSlides;
     const slideIndex = Math.min(Math.max(index, 0), slides.length - 1);
-    if (slideIndex === pres.slideIndex) return;
     this.clearPresentationDeadline(pres);
+    if (slideIndex === pres.slideIndex) {
+      if (!pres.transition) return;
+      if (this.cancelPresentationTransition(pres)) this.startPresentationPlayback(pres);
+      else {
+        this.syncPresentationControl();
+        this.requestPresentation(pres);
+      }
+      return;
+    }
     pres.deadline = undefined;
     pres.transition = null;
     pres.buildStartedAt = null;
@@ -8053,16 +8072,12 @@ class Workspace {
   stepPresentation(delta) {
     const pres = this.presentation;
     if (!pres || !this.currentPresentation(pres)) return;
-    this.clearPresentationDeadline(pres);
     if (pres.transition) {
       if (delta > 0) this.goToPresentationSlide(pres.transition.slideIndex);
-      else if (this.cancelPresentationTransition(pres)) this.startPresentationPlayback(pres);
-      else {
-        this.syncPresentationControl();
-        this.requestPresentation(pres);
-      }
+      else this.goToPresentationSlide(pres.slideIndex);
       return;
     }
+    this.clearPresentationDeadline(pres);
     const count = pres.slide.buildDurations?.length ?? 0;
     const clicks = pres.buildClicks + delta;
     if (clicks >= 0 && clicks < count) {

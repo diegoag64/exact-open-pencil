@@ -16,6 +16,7 @@ const mutations = {
   "timed-advance": ["const delay = pres.slide.transition?.delay;", "const delay = null;"],
   "timed-build": ["this.advancePresentation(pres, target, pres.buildClicks + Number(pres.slide.automaticBuild === true));",
     "this.advancePresentation(pres, target);"],
+  "keyboard-routes": ['event.key === " " || event.key === "Enter"', 'event.key === "Enter"'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
@@ -154,10 +155,10 @@ function shown(index, time) {
   assert.equal(ws.presentationSlide.textContent, `Slide ${index + 1} / ${slides.length}`);
   assert.deepEqual(bar.dataset, { slide: index + 1, time });
 }
-function key(key) {
+function key(key, { handled = true, target = bar, ...modifiers } = {}) {
   let prevented = false, stopped = false;
-  bar.onkeydown({ key, preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } });
-  assert(prevented && stopped);
+  bar.onkeydown({ key, target, ...modifiers, preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } });
+  assert.deepEqual([prevented, stopped], [handled, handled], `presenter keyboard default and propagation for ${JSON.stringify(key)}`);
 }
 
 toggle.onclick();
@@ -622,6 +623,78 @@ assert.equal(frames.size, 0);
 assert(bitmaps.every(bitmap => bitmap.closed));
 assert.deepEqual(timed, beforeTimed, "timed playback leaves the document projection and history unchanged");
 console.log("PASS timed advance at the deadline, unplayed build, static cut, final slide and stale timers without edits");
+
+slides = slides.map(({ id }) => ({ id, duration: 0 }));
+const keyboard = projection(slides);
+const beforeKeyboard = structuredClone(keyboard);
+next.tagName = "BUTTON";
+range.tagName = "INPUT";
+key("Home", { handled: false });
+key("End", { handled: false });
+assert.equal(requests.length, 0, "boundary keys cannot open a closed presenter");
+ws.update(keyboard);
+toggle.onclick();
+await reply(0, 0);
+for (const [route, target] of [[" ", 1], ["Enter", 2], ["ArrowUp", 1], ["ArrowDown", 2], ["Home", 0], ["End", 2]]) {
+  key(route);
+  await reply(target, 0);
+  shown(target, 0);
+}
+key("Home");
+await reply(0, 0);
+for (const route of [" ", "Enter"]) {
+  key(route, { target: next, handled: false });
+  key(route, { target: range, handled: false });
+}
+for (const route of ["ArrowUp", "ArrowDown", "Home", "End"]) key(route, { target: range, handled: false });
+for (const modifier of ["metaKey", "ctrlKey", "altKey"]) {
+  for (const route of ["ArrowRight", "PageDown", "ArrowLeft", "PageUp", "ArrowDown", "ArrowUp", " ", "Enter", "Home", "End"])
+    key(route, { [modifier]: true, handled: false });
+}
+key("Tab", { handled: false });
+assert.equal(requests.length, 0, "unhandled keys do not sample another slide");
+shown(0, 0);
+key("Escape");
+assert.equal(focused, toggle);
+assert.deepEqual(keyboard, beforeKeyboard, "keyboard navigation leaves the document projection and history unchanged");
+
+slides = timed.presentationSlides.slides;
+const canceledByHome = await enterTimed();
+key("Home");
+assert.equal(timers.size, 0, "Home clears the armed deadline even on the first slide");
+canceledByHome();
+assert.equal(requests.length, 0);
+next.onclick();
+await reply(0, 0, built(1, 0));
+next.onclick();
+await replyTransition(0, { outgoingTimelineTime: 0 });
+const transitionBitmap = bitmaps.at(-1);
+key("Home");
+assert.equal(ws.presentation.transition, null, "Home cancels the active transition on the first slide");
+assert(transitionBitmap.closed);
+assert.equal(frames.size, 0);
+await reply(0, 0, outgoing);
+shown(0, 0);
+assert.equal(timers.size, 0, "restoring the slide does not re-arm its canceled deadline");
+next.onclick();
+await replyTransition(0, { outgoingTimelineTime: 0 });
+key("End");
+await reply(2, 0);
+shown(2, 0);
+assert.equal(ws.presentation.transition, null, "End jumps directly to the last slide during a transition");
+assert.equal(frames.size, 0);
+key("Home");
+await reply(0, 0, built(0, 0));
+const canceledByEnd = pendingDeadline();
+key("End");
+await reply(2, 0);
+canceledByEnd();
+assert.equal(timers.size, 0, "End clears the outgoing timed deadline");
+assert.equal(requests.length, 0);
+key("Escape");
+assert(bitmaps.every(bitmap => bitmap.closed));
+assert.deepEqual(timed, beforeTimed, "keyboard interruption leaves the document projection and history unchanged");
+console.log("PASS keyboard routes, interactive controls and modifiers, transition and deadline cancellation without edits");
 
 const copyLink = {};
 deckWorkspace.find = () => copyLink;
