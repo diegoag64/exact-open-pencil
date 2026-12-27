@@ -667,9 +667,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             height === 0 && Math.abs(intent.rotation) <= 180 ? null : "invalid";
         }
         return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" ||
-          intent.shape === "FRAME" || intent.shape === "SECTION") &&
+          intent.shape === "FRAME" || intent.shape === "SECTION" || intent.shape === "POLYGON") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
-          ((intent.shape !== "ELLIPSE" && intent.shape !== "FRAME" && intent.shape !== "SECTION") ||
+          ((intent.shape === undefined || intent.shape === "RECTANGLE") ||
             (width <= 4096 && height <= 4096)) &&
           canCreateShape(intent)
           ? null
