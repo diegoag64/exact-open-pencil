@@ -341,6 +341,20 @@ assert.deepEqual(decode((await one({ scope: "node", nodeId: row.id }, { format: 
   [255, 0, 0, 255], "the drawn copy takes the auto layout the canvas shows");
 console.log("PASS raster export lays out a copy and keeps saved auto-layout positions");
 
+const marginPage = graph.createNode("CANVAS", graph.rootId, { name: "Margins" });
+const margin = graph.createNode("FRAME", marginPage.id, { name: "Margin", width: 100, height: 50, fills: [] });
+graph.createNode("RECTANGLE", margin.id, { x: 40, y: 20, width: 20, height: 10, fills: [paint(1, 0, 0)] });
+const marginTarget = { scope: "page", pageId: marginPage.id };
+for (const [row, expected] of [
+  [{ format: "png", size: { type: "WIDTH", value: 200 } }, [200, 100]],
+  [{ format: "png", size: { type: "HEIGHT", value: 100 } }, [200, 100]],
+  [{ format: "png", scale: 2 }, [40, 20]],
+]) {
+  const image = decode((await one(marginTarget, row)).data);
+  assert.deepEqual([image.width, image.height], expected, `page margins: ${JSON.stringify(row)}`);
+}
+console.log("PASS fixed-size page exports keep transparent margins; scaled ones are trimmed as the source does");
+
 const fixture = new SceneGraph();
 fixture.createNode("RECTANGLE", fixture.getPages()[0].id, { name: "Export card",
   x: 24, y: 24, width: 160, height: 96, fills: [paint(0.2, 0.82, 0.7)], effects: [glass] });
@@ -373,4 +387,4 @@ if (visualOut) {
     await browser.close();
   }
 }
-console.log("9 export checks passed");
+console.log("10 export checks passed");

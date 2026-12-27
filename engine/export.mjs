@@ -234,8 +234,10 @@ async function rasterScale(graph, target, { scale, size }) {
 
 async function exportRaster(graph, target, setting) {
   const normalized = normalizeExportSetting(setting);
-  resolveExportTarget(graph, target);
-  const result = await adapters.get(normalized.format).exportContent({ graph, target }, {
+  const { nodeIds } = resolveExportTarget(graph, target);
+  // Core trims a page or document to what it draws, which would miss a requested width or height.
+  const drawn = normalized.size ? { scope: "selection", nodeIds } : target;
+  const result = await adapters.get(normalized.format).exportContent({ graph, target: drawn }, {
     scale: await rasterScale(graph, target, normalized),
     quality: normalized.quality,
   });
