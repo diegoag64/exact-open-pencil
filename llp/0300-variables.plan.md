@@ -27,4 +27,4 @@
 
 Done in step 1: collection and mode editing, inherited mode selection, typed values, aliases, composed colors, formulas, easing and timing values, unresolved diagnostics, and layer variable binding and unbinding, as session commands.
 
-Next open step, still in step 1: shared styles (create, apply, update and detach as session commands), then variable binding on selected characters and text styles, and the TS and Rust comparison. No interface or host sends the variable commands, and the session delta does not report paint changes. Step 2 must install the text measurer for them in the FIG worker.
+Next open step, still in step 1: shared styles (create, apply, update and detach as session commands), then variable binding on selected characters and text styles, and the TS and Rust comparison. No interface or host sends the variable commands, and the session delta does not report paint changes. Step 2 must install the text measurer for them in the FIG worker. Value and mode edits clear the lettering of path text that a file already binds, as Core's do. Lay the path out again or refuse them before a host sends them.

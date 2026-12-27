@@ -2525,6 +2525,34 @@ test("variable bindings refuse unfit targets and keep detaching possible", () =>
   doc.close();
 });
 
+test("variable bindings refuse to reshape path lettering", () => {
+  const { graph, page } = variables();
+  const id = graph.createNode("TEXT", page, { text: "Arc", textAutoResize: "NONE" }).id;
+  graph.updateNode(id, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 14 }],
+  });
+  const doc = bindDocument("path binding", graph);
+  const view = doc.attach("writer");
+  const lettering = () => {
+    const { text, fontSize, textPathData, derivedTextGlyphs, boundVariables } = graph.getNode(id);
+    return structuredClone({ text, fontSize, textPathData, derivedTextGlyphs, boundVariables });
+  };
+  const before = lettering();
+  measured(() => {
+    for (const [field, variableId] of [["text", "label"], ["fontSize", "size"], ["fontFamily", "label"],
+      ["letterSpacing", "space"], ["lineHeight", "size"]])
+      reject(view, setBinding(id, field, variableId), "invalid");
+    send(view, setBinding(id, "opacity", "size"));
+    send(view, setBinding(id, "opacity", null));
+  });
+  equal({ ...lettering(), boundVariables: before.boundVariables }, before);
+  graph.updateNode(id, { boundVariables: { fontSize: "size" } });
+  measured(() => send(view, setBinding(id, "fontSize", null)));
+  equal(lettering(), before);
+  doc.close();
+});
+
 test("variable bindings and their history require a text measurer", () => {
   const { graph, leaf, label } = bindable();
   graph.updateNode(label, { textAutoResize: "HEIGHT" });
@@ -2806,6 +2834,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 79) throw Error(`incomplete session suite: ${passed.length} of 79`);
+if (passed.length !== 80) throw Error(`incomplete session suite: ${passed.length} of 80`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

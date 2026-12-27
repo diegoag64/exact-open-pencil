@@ -1,6 +1,7 @@
 // Mode selection and typed variable values for the document session, with
 // pinned Core's resolution and the reference editor's choice of targets.
 import { isLibraryCollection } from "@open-pencil/scene-graph";
+import { TEXT_SHAPING_FIELDS } from "@open-pencil/scene-graph/fields";
 import {
   easingSchema, effectBindableProperties, effectBindingTarget,
   effectBindingVariableType, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
@@ -149,6 +150,8 @@ export function bindingError(graph, page, { id, field, variableId }) {
   const types = bindingTypes(node, field);
   if (!types) return "unknown-field";
   if (variableId === null) return null;
+  // Core's binding drops the path and its glyphs when it reshapes path text.
+  if (node.textPathData && TEXT_SHAPING_FIELDS.includes(field)) return "invalid";
   const variable = graph.getLiveVariables().find(candidate => candidate.id === variableId);
   if (!variable) return "unknown-variable";
   return types.includes(variable.type) ? null : "type";
