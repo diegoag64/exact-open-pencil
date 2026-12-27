@@ -482,6 +482,26 @@ try {
   await setVariable(coral, { r: 0, g: 0, b: 1, a: 1 });
   assert.equal((await captureRange()).image, released.image, "None unbinds every character");
   console.log("Range bindings: Enter's whole-text selection bound and unbound characters");
+
+  await tab.evaluate(() => workspace.open(window.beforeRangeStyles));
+  await select("Range label");
+  await bindRange(fill, coral);
+  await bindRange(size, displaySize);
+  await leave();
+  await apply({ kind: "variableCollectionRemove", collectionId: "910:1" });
+  for (const menu of [fill, size]) {
+    assert.equal(await menu.count(), 1, "a character binding without a live variable keeps its control");
+    const before = await revision();
+    await selectCharacters();
+    await menu.focus();
+    await menu.selectOption("");
+    await settled();
+    assert.equal(await editor.count(), 1, "removing the chosen menu keeps the character selection active");
+    await leave();
+    assert.equal(await revision(), before + 1, "None detaches the deleted variable from the characters");
+    assert.equal(await menu.count(), 0, "a detached field with no variables has no control");
+  }
+  console.log("Range bindings: characters detached from deleted variables");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log("Chromium", browser.version(), "· web workspace shared style editing passed");

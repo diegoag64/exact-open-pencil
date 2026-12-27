@@ -7043,6 +7043,8 @@ class Workspace {
     group.hidden = !choices.length;
     if (group.children.length !== choices.length ||
         choices.some(({ field }, index) => group.children[index].dataset.field !== field)) {
+      // Removing a focused menu would blur it and end the text edit.
+      if (group.contains(this.host.shadowRoot.activeElement)) this.textSelection?.input.focus({ preventScroll: true });
       group.replaceChildren(...choices.map(({ field }) => {
         const label = document.createElement("label");
         label.dataset.field = field;
