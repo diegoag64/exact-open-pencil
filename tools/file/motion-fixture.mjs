@@ -35,6 +35,8 @@ if (process.argv.includes("compare")) {
   }
   assert.deepEqual(await savedDeck("deck-before"), await savedDeck("deck"));
   assert.deepEqual(await savedDeck("deck-after"), await savedDeck("deck"));
+  assert.deepEqual(await savedDeck("timed-deck-before"), await savedDeck("timed-deck"));
+  assert.deepEqual(await savedDeck("timed-deck-after"), await savedDeck("timed-deck"));
   console.log("PASS saved DECK hierarchy, order, skip flags, paints, builds, timeline and transition are unchanged");
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
@@ -100,8 +102,8 @@ if (process.argv.includes("compare")) {
   });
   const first = addSlide(row, "Blue", 9000, solid(0, 0, 1));
   addSlide(row, "Skipped", 270, solid(1, 0, 1), true);
-  addSlide(row, "Green", 20, solid(0, 1, 0));
-  addSlide(otherRow, "Red", 40, solid(1, 0, 0));
+  const green = addSlide(row, "Green", 20, solid(0, 1, 0));
+  const red = addSlide(otherRow, "Red", 40, solid(1, 0, 0));
   const transition = { ...defaultSlideTransition(), style: "PUSH_FROM_RIGHT", duration: 1, easing: { easing: "LINEAR" } };
   deck.updateNode(first.id, {
     slide: { ...defaultSlideSettings(), transition },
@@ -119,6 +121,15 @@ if (process.argv.includes("compare")) {
   assert.deepEqual(reopenedSlides.map(slide => slide.name), ["Blue", "Green", "Red"]);
   assert.deepEqual(reopenedSlides[0].slide.transition, transition);
   await Bun.write(fig("deck", "deck"), deckFile.data);
+  const afterDelay = (settings, delay) => ({ ...settings, timing: { type: "AFTER_DELAY", delay } });
+  deck.updateNode(first.id, { slide: { ...first.slide, transition: afterDelay(transition, 2) } });
+  for (const slide of [green, red])
+    deck.updateNode(slide.id, { slide: { ...slide.slide,
+      transition: afterDelay({ ...defaultSlideTransition(), style: "NONE" }, 0.5) } });
+  deck.createNode("RECTANGLE", first.id, { name: "Click build", x: 60, y: 25, width: 30, height: 50,
+    fills: [solid(1, 1, 1)], animation: { ...defaultLayerAnimation(1), trigger: "ON_CLICK",
+      style: "FADE", duration: 1, easing: { easing: "LINEAR" } } });
+  await Bun.write(fig("timed-deck", "deck"), (await figFormat.writeDocument(deck)).data);
   const { addMotionVariants } = await import(process.env.MOTION_VARIANTS_FIXTURE);
   const variants = new SceneGraph();
   const { frame: variantsFrame } = addMotionVariants(variants);

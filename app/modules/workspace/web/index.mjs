@@ -8079,6 +8079,8 @@ class Workspace {
     const { slides } = this.state.presentationSlides;
     const slideIndex = Math.min(Math.max(index, 0), slides.length - 1);
     if (slideIndex === pres.slideIndex) return;
+    this.clearPresentationDeadline(pres);
+    pres.deadline = undefined;
     pres.transition = null;
     pres.buildStartedAt = null;
     this.stopPresentationPlayback(pres);
@@ -8101,10 +8103,33 @@ class Workspace {
       this.requestPresentation(pres);
     }
     this.paint();
+    if (keepBitmap) this.armPresentationDeadline(pres);
+  }
+  clearPresentationDeadline(pres) {
+    if (pres.deadline) clearTimeout(pres.deadline.timer);
+    pres.deadline = null;
+  }
+  armPresentationDeadline(pres) {
+    if (pres.deadline !== undefined || pres.transition || !this.currentPresentation(pres)) return;
+    const delay = pres.slide.transition?.delay;
+    const target = pres.slideIndex + 1;
+    if (!Number.isFinite(delay) || delay < 0 || target >= this.state.presentationSlides.slides.length) return;
+    const deadline = pres.deadline = { at: performance.now() + delay * 1000 };
+    const advance = () => {
+      if (pres.deadline !== deadline || !this.currentPresentation(pres)) return;
+      const remaining = deadline.at - performance.now();
+      if (remaining > 0) {
+        deadline.timer = setTimeout(advance, Math.min(Math.ceil(remaining), 0x7fffffff));
+        return;
+      }
+      this.advancePresentation(pres, target, pres.buildClicks + Number(pres.slide.automaticBuild === true));
+    };
+    deadline.timer = setTimeout(advance, Math.min(Math.ceil(delay * 1000), 0x7fffffff));
   }
   stepPresentation(delta) {
     const pres = this.presentation;
     if (!pres || !this.currentPresentation(pres)) return;
+    this.clearPresentationDeadline(pres);
     if (pres.transition) {
       if (delta > 0) this.goToPresentationSlide(pres.transition.slideIndex);
       else if (this.cancelPresentationTransition(pres)) this.startPresentationPlayback(pres);
@@ -8121,13 +8146,8 @@ class Workspace {
     } else {
       const target = pres.slideIndex + delta;
       if (target >= 0 && target < this.state.presentationSlides.slides.length) {
-        const transition = pres.slide.transition;
-        if (delta > 0 && transition && transition.type !== "NONE" &&
-            Number.isFinite(transition.duration) && transition.duration > 0) {
-          this.startPresentationTransition(pres, target, transition.duration);
-          return;
-        }
-        this.goToPresentationSlide(target, delta < 0);
+        if (delta > 0) this.advancePresentation(pres, target);
+        else this.goToPresentationSlide(target, true);
         return;
       }
       if (pres.buildStartedAt === null) return;
@@ -8137,14 +8157,22 @@ class Workspace {
     this.schedulePresentationFrame(pres);
     this.requestPresentation(pres);
   }
-  startPresentationTransition(pres, slideIndex, duration) {
+  advancePresentation(pres, target, outgoingBuildPlayed) {
+    const transition = pres.slide.transition;
+    if (transition && transition.type !== "NONE" && Number.isFinite(transition.duration) && transition.duration > 0)
+      this.startPresentationTransition(pres, target, transition.duration, outgoingBuildPlayed);
+    else this.goToPresentationSlide(target);
+  }
+  startPresentationTransition(pres, slideIndex, duration, outgoingBuildPlayed) {
+    this.clearPresentationDeadline(pres);
     const outgoingTimelinePlaying = pres.startedAt !== null;
     if (pres.buildStartedAt !== null) this.setPresentationBuild(pres, pres.buildClicks, false);
     this.stopPresentationPlayback(pres);
     pres.transition = {
       slideIndex, toSlideId: this.state.presentationSlides.slides[slideIndex].id,
       duration, time: 0, startedAt: null, playing: true,
-      options: { outgoingTimelineTime: pres.time, outgoingTimelinePlaying },
+      options: { outgoingTimelineTime: pres.time, outgoingTimelinePlaying,
+        ...(outgoingBuildPlayed !== undefined && { outgoingBuildPlayed }) },
     };
     pres.seek++;
     this.syncPresentationControl();
@@ -8236,6 +8264,7 @@ class Workspace {
     const pres = this.presentation;
     if (!pres) return;
     this.presentation = null;
+    this.clearPresentationDeadline(pres);
     pres.transition = null;
     pres.buildStartedAt = null;
     this.stopPresentationPlayback(pres);
@@ -8287,6 +8316,7 @@ class Workspace {
       this.presentationBar.dataset.slide = transition ? slideIndex + 1 : result.slideNumber;
       this.presentationBar.dataset.time = time;
       this.paint();
+      if (!transition) this.armPresentationDeadline(pres);
     } catch (error) {
       if (currentSample()) {
         this.endPresentation();

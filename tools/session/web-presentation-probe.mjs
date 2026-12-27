@@ -13,6 +13,9 @@ const mutations = {
   transition: ['op: "samplePresentationTransition"', 'op: "samplePresentation"'],
   "transition-interrupt": ["if (delta > 0) this.goToPresentationSlide(pres.transition.slideIndex);",
     "if (delta > 0) this.goToPresentationSlide(pres.transition.slideIndex + 1);"],
+  "timed-advance": ["const delay = pres.slide.transition?.delay;", "const delay = null;"],
+  "timed-build": ["this.advancePresentation(pres, target, pres.buildClicks + Number(pres.slide.automaticBuild === true));",
+    "this.advancePresentation(pres, target);"],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
@@ -51,9 +54,13 @@ hooks.deregister();
 const noOp = () => {};
 let now = 0, frameId = 0, focused;
 const frames = new Map();
+const timers = new Map();
+let timerId = 0;
 Object.defineProperty(globalThis, "performance", { value: { now: () => now } });
 globalThis.requestAnimationFrame = callback => { frames.set(++frameId, callback); return frameId; };
 globalThis.cancelAnimationFrame = id => frames.delete(id);
+globalThis.setTimeout = (callback, ms) => { timers.set(++timerId, { at: now + ms, callback }); return timerId; };
+globalThis.clearTimeout = id => timers.delete(id);
 const bitmaps = [];
 globalThis.createImageBitmap = async blob => {
   assert.equal(blob.type, "image/png");
@@ -66,6 +73,7 @@ const clock = {
   advance(ms) {
     now += ms;
     for (const [id, frame] of [...frames]) if (frames.delete(id)) frame(now);
+    for (const [id, { at, callback }] of [...timers]) if (at <= now && timers.delete(id)) callback();
   },
 };
 function element() {
@@ -411,14 +419,16 @@ async function enterTransition({ playing = false } = {}) {
   }
   next.onclick();
 }
-async function replyTransition(time, { playing = false, wrongTarget = false } = {}) {
+async function replyTransition(time, { playing = false, wrongTarget = false,
+  outgoingTimelineTime = 0.75, outgoingBuildPlayed } = {}) {
   assert.equal(requests.length, 1, "at most one transition sample is in flight");
   const { worker: target, message } = requests.shift();
   const { onlineFonts, fontList, ...sample } = message;
   assert.equal(sample.op, "samplePresentationTransition", "forward navigation samples the outgoing transition");
   assert.deepEqual(sample, {
     op: "samplePresentationTransition", fromSlideId: "blue", revision: 7, visit: 2, activePane: 0, time,
-    options: { outgoingTimelineTime: 0.75, outgoingTimelinePlaying: playing },
+    options: { outgoingTimelineTime, outgoingTimelinePlaying: playing,
+      ...(outgoingBuildPlayed !== undefined && { outgoingBuildPlayed }) },
     viewport: { x: -15, y: -10, scale: 2, width: 640, height: 480 },
   });
   target.onmessage({ data: { result: {
@@ -514,6 +524,104 @@ assert(bitmaps.every(bitmap => bitmap.closed));
 assert.deepEqual(transitioning, beforeTransitioning, "transitions do not dirty or mutate the document projection");
 assert.deepEqual({ left: ws.panes[0].left, top: ws.panes[0].top, scale: ws.panes[0].scale }, camera);
 console.log("PASS transition Next/Previous, pause/resume, scrub, dismissal, stale replies and unchanged editing state");
+
+slides = [
+  { ...slides[0], transition: { ...slides[0].transition, delay: 0.5 } },
+  { ...slides[1], buildDurations: undefined, transition: { type: "NONE", duration: 0, delay: 0.25 } },
+  { ...slides[2], transition: { type: "NONE", duration: 0, delay: 0.25 } },
+];
+const timed = projection(slides);
+const beforeTimed = structuredClone(timed);
+function pendingDeadline() {
+  assert.equal(timers.size, 1, "the first painted frame arms the timed slide deadline");
+  return [...timers.values()][0].callback;
+}
+async function enterTimed() {
+  ws.update(timed);
+  toggle.onclick();
+  assert.equal(timers.size, 0, "a pending initial bitmap does not consume the delay");
+  clock.advance(1000);
+  await reply(0, 0, built(0, 0));
+  return pendingDeadline();
+}
+await enterTimed();
+clock.advance(200);
+play.onclick();
+await reply(0, 0, built(0, 0));
+play.onclick();
+range.valueAsNumber = 0.75;
+range.oninput();
+await reply(0, 0.75, built(0, 0));
+clock.advance(299);
+assert.equal(requests.length, 0, "just before the deadline the slide is still held");
+shown(0, 0.75);
+clock.advance(1);
+assert.equal(requests.length, 1, "at the deadline the transition starts despite the pending click build");
+assert.equal(requests[0].message.options?.outgoingBuildPlayed, 0, "timed departure keeps the click build unplayed");
+await replyTransition(0, { outgoingBuildPlayed: 0 });
+clock.advance(1000);
+await replyTransition(1, { outgoingBuildPlayed: 0 });
+await reply(1, 0);
+shown(1, 0);
+clock.advance(249);
+assert.equal(requests.length, 0, "the static slide holds until its own deadline");
+clock.advance(1);
+await reply(2, 0);
+shown(2, 0);
+assert.equal(timers.size, 0, "the final slide does not arm a deadline");
+clock.advance(1000);
+assert.equal(requests.length, 0);
+toggle.onclick();
+
+const clickOnly = slides[0];
+slides[0] = { ...clickOnly, duration: 0, buildDurations: undefined,
+  transition: { type: "NONE", duration: 0, delay: 0 } };
+ws.update(timed);
+toggle.onclick();
+await reply(0, 0);
+shown(0, 0);
+assert.equal(timers.size, 1, "the first painted frame arms a zero-delay deadline");
+clock.advance(0);
+await reply(1, 0);
+shown(1, 0);
+toggle.onclick();
+console.log("PASS zero-delay DECK advances after its first frame without waiting");
+
+slides[0] = { ...clickOnly, autoplay: true, automaticBuild: true };
+ws.update(timed);
+toggle.onclick();
+await reply(0, 0, built(0, 0));
+clock.advance(500);
+await reply(0, 0.5, built(0, 0));
+await replyTransition(0, { outgoingTimelineTime: 0.5, playing: true, outgoingBuildPlayed: 1 });
+toggle.onclick();
+slides[0] = clickOnly;
+
+const canceledByNext = await enterTimed();
+next.onclick();
+assert.equal(timers.size, 0);
+canceledByNext();
+await reply(0, 0, built(1, 0));
+clock.advance(1000);
+await reply(0, 0, built(1, 1));
+assert.equal(timers.size, 0, "later frames do not re-arm a canceled deadline");
+assert.equal(ws.presentation.slide.id, "blue");
+toggle.onclick();
+
+for (const dismiss of [() => prev.onclick(), () => key("Escape"), () => toggle.onclick(),
+  () => ws.update({ ...timed, page: "other", visit: 3 }), () => ws.activate("two", true)]) {
+  const canceled = await enterTimed();
+  dismiss();
+  assert.equal(timers.size, 0);
+  canceled();
+  assert.equal(requests.length, 0, "an invalidated timer callback has no effect");
+  if (ws.presentation) toggle.onclick();
+  if (ws.active === "two") ws.activate("one", true);
+}
+assert.equal(frames.size, 0);
+assert(bitmaps.every(bitmap => bitmap.closed));
+assert.deepEqual(timed, beforeTimed, "timed playback leaves the document projection and history unchanged");
+console.log("PASS timed advance at the deadline, unplayed build, static cut, final slide and stale timers without edits");
 
 const copyLink = {};
 deckWorkspace.find = () => copyLink;
