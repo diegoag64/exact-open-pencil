@@ -340,9 +340,9 @@ function movableLayer(node, scene = graph) {
   return pageLeaf(node) || movableFrame(node, scene);
 }
 
-function positionableLayer(node, page) {
-  return node?.parentId === page ? !node.internalOnly && !node.isMask && movableLayer(node)
-    : movableNestedRectangle(graph, node, page);
+function positionableLayer(node, page, scene = graph) {
+  return node?.parentId === page ? !node.internalOnly && !node.isMask && movableLayer(node, scene)
+    : movableNestedRectangle(scene, node, page);
 }
 
 function canNudge(node, page) {
@@ -1768,6 +1768,38 @@ function checkRasterBounds(bounds) {
     throw new UnsupportedPage();
 }
 
+async function checkNestedPlacement(current, intent) {
+  const ids = intent.kind === "positionSelection" ? current.selection
+    : intent.kind === "batch" ? intent.items.map(item => item.id)
+    : intent.kind === "move" ? [intent.id] : [];
+  const nested = ids.map(id => graph.getNode(id)).filter(node => movableNestedRectangle(graph, node, current.page));
+  if (!nested.length) return;
+  const roots = new Set(nested.map(node => graph.closest(node.id, ancestor => ancestor.parentId === current.page).id));
+  const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [...roots,
+    ...current.selection.map(id => graph.closest(id, node => node.parentId === current.page)?.id).filter(Boolean)] });
+  const trial = bindDocument(crypto.randomUUID(), preview, undefined, false, undefined,
+    (node, page) => positionableLayer(node, page, preview));
+  try {
+    const draft = trial.attach("canvas");
+    visit(draft, current.page);
+    const select = draft.apply(draft.request({ kind: "select", ids: current.selection }));
+    if (select.reason) throw Error(select.reason);
+    const result = draft.apply(draft.request(intent));
+    if (result.reason) throw Error(result.reason);
+    if (!result.revision) return;
+    await withHeadlessExport(async renderer => {
+      await prepareGraphFonts(preview, [...roots], { treatUnknownCoverageAsMissing: true });
+      for (const id of roots) {
+        const node = preview.getNode(id);
+        await renderer.prepareForExport(preview, node.parentId, [id]);
+        withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
+      }
+    });
+  } finally {
+    trial.close();
+  }
+}
+
 // Frame navigation and the font notice can select layers inside closed
 // containers. Expose their outlines without changing the pointer hit tree.
 function pickRows(rows, ids) {
@@ -2737,6 +2769,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   if (intent.kind === "translateSelection") {
     intent = selectionTranslation(graph, current, intent, canNudge, movableLayer);
   }
+  await checkNestedPlacement(current, intent);
   const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
   const layoutRoot = !layoutTarget ? null : intent.kind === "layout" && intent.field === "childOrder"
     ? childOrderParent(graph, layoutTarget, current.page)

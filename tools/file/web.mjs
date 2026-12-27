@@ -30769,6 +30769,7 @@ async function equivalentPlacement(browser, engine, nested = false) {
             super(...args);
             this.addEventListener("message", ({ data }) => {
               if (data.result?.rows) window.placementRows = data.result.rows;
+              if (data.error) window.placementError = data.error;
             });
           }
         };
@@ -30904,6 +30905,12 @@ async function equivalentPlacement(browser, engine, nested = false) {
       }
       const settled = await check(revision, selected, negative ? 171 : 170, done);
       if (nested) assert.equal(await field.inputValue(), "80", engine + " settled frame-local Y");
+      if (nested && method === "properties") {
+        await field.fill("10000");
+        await field.press("Enter");
+        await tab.waitForFunction(() => window.placementError === "Unsupported page contents");
+        await check(revision, selected, 170, done);
+      }
       await action("undo");
       const undone = await check(revision + 1, selected, 150, [false, true]);
       await action("redo");
