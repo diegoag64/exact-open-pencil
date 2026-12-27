@@ -483,7 +483,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
         return capture
     position_only = os.environ.get("PENCIL_MIXED_POSITION") == "1"
     placement_only = any(os.environ.get(scope) == "1" for scope in
-                         ("PENCIL_EQUIVALENT_PLACEMENT", "PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE"))
+                         ("PENCIL_EQUIVALENT_PLACEMENT", "PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE",
+                          "PENCIL_NESTED_PLACEMENT", "PENCIL_NESTED_PLACEMENT_NEGATIVE"))
     if authoring and not (position_only or placement_only):
         subprocess.run([bun, "-e", (ROOT / "tools/file/component-visibility.mjs").read_text(),
                         str(capture / "component-visibility.fig")], cwd=SOURCE, check=True)
@@ -568,17 +569,32 @@ await Bun.write(process.env.POSITION_FIXTURE, (await figFormat.writeDocument(gra
         subprocess.run([bun, "-e", """
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { figFormat } from "@open-pencil/core/io";
-const graph = new SceneGraph(), page = graph.getPages()[0].id;
-for (const [name, x, y, width, height, [r, g, b]] of [
+const rects = [
   ["Blue", 120, 150, 66, 67, [0.15, 0.40, 0.89]],
   ["Green", 260, 150, 114, 73, [0.15, 0.70, 0.48]],
   ["Snap Target", 430, 170, 90, 95, [0.86, 0.42, 0.26]],
-]) {
-  graph.createNode("RECTANGLE", page, { name, x, y, width, height,
-    fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+];
+for (const fixture of ["placement", "nested-placement", "overflow-placement"]) {
+  const nested = fixture !== "placement", overflow = fixture === "overflow-placement";
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  let ox = nested ? 80 : 0, oy = nested ? 90 : 0;
+  let parent = nested ? graph.createNode("FRAME", page, { name: "Placement Frame", x: ox, y: oy,
+    width: 480, height: 240, fills: [] }).id : page;
+  if (overflow) {
+    parent = graph.createNode("FRAME", parent, { name: "Inner Frame", x: 20, y: 20, clipsContent: false,
+      width: 440, height: 100, fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 },
+        opacity: 1, visible: true }] }).id;
+    ox += 20;
+    oy += 20;
+  }
+  for (const [name, x, y, width, height, [r, g, b]] of rects) {
+    graph.createNode("RECTANGLE", parent, { name, x: x - ox, y: y - oy, width, height,
+      fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+  }
+  await Bun.write(process.env.PLACEMENT_CAPTURE + "/" + fixture + ".fig",
+    (await figFormat.writeDocument(graph)).data);
 }
-await Bun.write(process.env.PLACEMENT_FIXTURE, (await figFormat.writeDocument(graph)).data);
-"""], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_FIXTURE": str(capture / "placement.fig")})
+"""], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_CAPTURE": str(capture)})
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
             else "--paint-content-redraw" if content_redraw
             else "--paint-settle-frame" if settle_frame
@@ -683,6 +699,8 @@ if __name__ == "__main__":
                 shutil.copyfile(capture / "presentation-build.png", os.environ["PRESENTATION_BUILD_SCREENSHOT"])
             if "PRESENTATION_DECK_SCREENSHOT" in os.environ:
                 shutil.copyfile(capture / "presentation-deck.png", os.environ["PRESENTATION_DECK_SCREENSHOT"])
+            if "PRESENTATION_TRANSITION_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "presentation-deck-transition.png", os.environ["PRESENTATION_TRANSITION_SCREENSHOT"])
         elif automation:
             capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
             print("Capture", capture, flush=True)
