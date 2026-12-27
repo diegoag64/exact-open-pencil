@@ -1671,11 +1671,12 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   });
 }
 
-async function transfer(message, state) {
+async function transfer(message, state, native) {
   if ((message.pane ?? 0) !== (tree ? leaves(tree).indexOf(view) : 0)) throw Error("Pane changed");
   const { action, input, point, transferPort } = message;
+  const { provider: transferProvider, files: transferFiles, signal: transferSignal } = native ?? {};
   const data = input && restoreWebTransfer(input);
-  const provider = new BrowserTransferProvider({ clipboardData: data });
+  const provider = transferProvider ?? new BrowserTransferProvider({ clipboardData: data });
   if (transferPort) provider.writeTransfer = representations => new Promise((resolve, reject) => {
     transferPort.onmessage = ({ data: written }) => {
       if (written === true) resolve();
@@ -1685,7 +1686,7 @@ async function transfer(message, state) {
   });
   const controller = new WorkspaceTransferController({ provider });
   const doc = figTransferDocument({
-    graph, view, state, handleStore: controller.getHandleStore(state.doc),
+    graph, view, state, signal: transferSignal, handleStore: controller.getHandleStore(state.doc),
     validatePage() {
       if (!supported(graph.getNode(state.page))) throw new UnsupportedPage();
     },
@@ -1703,16 +1704,18 @@ async function transfer(message, state) {
       bitmap.close();
     },
   });
-  const options = { doc, pageId: state.page, selectionIds: state.selection };
+  const options = { doc, pageId: state.page, selectionIds: state.selection, signal: transferSignal };
   try {
     if (action === "copy" || action === "cut") {
-      if (!transferPort || !state.selection.length) throw Error("No clipboard target");
+      if ((!transferPort && !transferProvider) || !state.selection.length) throw Error("No clipboard target");
       await controller[action](options);
       if (action === "copy") return {};
     } else if (action === "paste") {
       await controller.paste(options);
     } else if (action === "drop") {
-      const { deferredDocuments, inserted } = await controller.drop({ ...options, dataTransfer: data, point });
+      const { deferredDocuments, inserted } = await controller.drop({
+        ...options, dataTransfer: data, files: transferFiles, point,
+      });
       return { deferredDocuments, ...(inserted.length && { state: await projection() }) };
     } else throw Error("Unsupported transfer action");
     return { state: await projection() };
@@ -1722,7 +1725,7 @@ async function transfer(message, state) {
   }
 }
 
-export async function dispatch(message, rasterizer, onProgress) {
+export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
   // Turning online fonts on draws every layer again, in case it lacked one.
   if (allowOnlineFonts(message.onlineFonts === true) && message.onlineFonts && !chapters) rendered.clear();
   await keptFonts?.();
@@ -1764,7 +1767,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
-  if (message.op === "transfer") return transfer(message, current);
+  if (message.op === "transfer") return transfer(message, current, nativeTransfer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
     const { x, y, scale, page } = message;
     if (page !== current.page || !Number.isFinite(x) || !Number.isFinite(y) ||
