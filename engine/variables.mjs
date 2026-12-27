@@ -1,7 +1,9 @@
 // Mode selection and typed variable values for the document session, with
 // pinned Core's resolution and the reference editor's choice of targets.
-import { executeAtomicTool } from "@open-pencil/core";
+import { createEditor, executeAtomicTool } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
+import { extractExportGraph } from "@open-pencil/core/io";
+import { defaultTokenImportOptions, planTokenImport, readDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
 import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { rangePaintBindingRuns } from "../node_modules/@open-pencil/core/dist/text/character/bindings.js";
@@ -133,6 +135,55 @@ export function setValue(editor, intent) {
   editor.updateVariableValue(intent.id, intent.modeId, variableDefinition(editor.graph, intent).value);
 }
 
+export function validDesignTokenFiles(files) {
+  if (!Array.isArray(files) || files.length === 0) return false;
+  for (const file of files)
+    if (!file || typeof file !== "object" || Array.isArray(file) ||
+        typeof file.path !== "string" || typeof file.text !== "string") return false;
+  return true;
+}
+
+export function planDesignTokens(graph, files) {
+  const bundle = readDesignTokens(files);
+  const plan = planTokenImport(graph, bundle, defaultTokenImportOptions(graph, bundle));
+  return { plan, issues: bundle.issues };
+}
+
+export function importedTokenIds(graph, result) {
+  return [
+    result.collectionIds,
+    result.variableIds,
+    result.styleNodeIds,
+    result.styleNodeIds.map(id => graph.getNode(id).source.id),
+    ...result.collectionIds.map(id => graph.variableCollections.get(id).modes.map(mode => mode.modeId)),
+  ];
+}
+
+export function losesPathLettering(graph, intent, page) {
+  const lettering = [...graph.getAllNodes()].filter(node => node.textPathData);
+  if (!lettering.length) return false;
+  // Rehearse Core's edit off the live graph so its binding, layout and
+  // instance rules make the same decision without touching the saved lettering.
+  const { graph: draft } = extractExportGraph(graph, { scope: "document" });
+  draft.variables = structuredClone(graph.variables);
+  draft.variableCollections = structuredClone(graph.variableCollections);
+  const editor = createEditor({ graph: draft });
+  try {
+    editor.state.currentPageId = page;
+    if (intent.kind === "variableValue") setValue(editor, intent);
+    else if (intent.kind === "designTokensImport") editor.importDesignTokens(intent.plan);
+    else setMode(editor, editor.undo, intent);
+    editor.flushComponentSync();
+    return lettering.some(node => {
+      const changed = draft.getNode(node.id);
+      return !isEqual(changed?.textPathData, node.textPathData) ||
+        !isEqual(changed?.derivedTextGlyphs, node.derivedTextGlyphs);
+    });
+  } finally {
+    editor.dispose();
+  }
+}
+
 // The variable types a binding field takes. A paint or effect the field names must be on the layer.
 function bindingTypes(node, field) {
   if (isNumericVariableBindingField(field)) return ["FLOAT"];
@@ -145,6 +196,69 @@ function bindingTypes(node, field) {
   const type = effect && node.effects[effect.index]?.type;
   return type && effectBindableProperties(type).includes(effect.property)
     ? [effectBindingVariableType(effect.property)] : undefined;
+}
+
+const workspaceBindingFields = [
+  "fills/0/color", "strokes/0/color", "opacity", "cornerRadius",
+  "width", "height", "itemSpacing", "text", "fontSize", "visible",
+];
+
+function applicableBindingField(node, field) {
+  if (field === "fills/0/color") return node.fills.length > 0;
+  if (field === "strokes/0/color") return node.strokes.length > 0;
+  if (field === "cornerRadius") return !["TEXT", "LINE", "GROUP", "SLICE", "CONNECTOR"].includes(node.type);
+  if (field === "itemSpacing") return node.layoutMode === "HORIZONTAL" || node.layoutMode === "VERTICAL";
+  if (field === "text" || field === "fontSize") return node.type === "TEXT";
+  return true;
+}
+
+export function layerVariableBindings(graph, node) {
+  if (!node || node.internalOnly || node.type === "CANVAS") return [];
+  const collections = new Map(graph.getLiveCollections().map(collection => [collection.id, collection.name]));
+  const live = graph.getLiveVariables();
+  const bindings = [];
+  for (const field of workspaceBindingFields) {
+    const boundVariableId = node.boundVariables[field] ?? null;
+    const canBind = applicableBindingField(node, field) && !(node.textPathData && TEXT_SHAPING_FIELDS.includes(field));
+    const types = canBind ? bindingTypes(node, field) : undefined;
+    const variables = types ? live
+      .filter(variable => types.includes(variable.type))
+      .map(({ id, name, collectionId }) => ({ id, name, collectionName: collections.get(collectionId) ?? "" })) : [];
+    if (variables.length || boundVariableId !== null) bindings.push({ field, boundVariableId, variables });
+  }
+  return bindings;
+}
+
+const editableTypes = ["COLOR", "FLOAT", "STRING", "BOOLEAN"];
+
+// The variables a layer's fields are bound to and, after them, the ones their values refer to.
+export function layerVariableValues(graph, node) {
+  const live = new Map(graph.getLiveVariables().map(variable => [variable.id, variable]));
+  // In the binding menu's order, then fields it does not offer.
+  const ids = new Set([...layerVariableBindings(graph, node).map(binding => binding.boundVariableId),
+    ...Object.values(node.boundVariables)]);
+  const values = [];
+  // A set visits the references added while it is being walked.
+  for (const id of ids) {
+    const variable = live.get(id);
+    if (!variable) continue;
+    for (const value of Object.values(variable.valuesByMode))
+      for (const target of variableValueReferences(value)) ids.add(target);
+    if (!editableTypes.includes(variable.type)) continue;
+    const collection = graph.variableCollections.get(variable.collectionId);
+    values.push({
+      id, name: variable.name, type: variable.type, collectionName: collection.name,
+      readOnly: Boolean(variable.key) && isLibraryCollection(collection),
+      modes: collection.modes.map(({ modeId, name }) => {
+        const value = variable.valuesByMode[modeId];
+        const references = variableValueReferences(value);
+        return references.length || value === undefined || value.expression
+          ? { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?") }
+          : { id: modeId, name, value };
+      }),
+    });
+  }
+  return values;
 }
 
 // Refuses what Core would throw on. A field lets go of its variable even after

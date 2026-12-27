@@ -23,7 +23,15 @@
 
    Step 7 bounds edge drift for ellipse subtraction. Out of 19,200 pixels per comparison, the 0° case differs by 215 before SVG, 215 after round-trip, and 0 between Flatten and the SVG reimport. At 30° the counts are 244, 241, and 11 respectively; the 11 pixels have a maximum channel delta of 2 because Core rounds the rotation pivot. Flatten approximates Skia's weighted conics with cubics before SVG serialization. Moving the cutter in the negative control changes 433 round-trip pixels and fails the gate.
 
-   Next: wire workspace vector editing to the controller. Until the workspace workflow is exercised, `0208/vectors` stays unmeasured.
+8. Done: route workspace document intents for pen, pencil, Boolean operations, Flatten, endpoint caps, open path reversal and vertex radii through the vector controller. The workspace worker renders the edits and writes them back to FIG; the vector suite checks session refusals, history and journal replay.
+
+9. Done for web: Pen and Pencil canvas gestures preview locally and submit one vector intent on commit. The web Edit menu and command palette expose the drawing tools, Boolean operations, Flatten, endpoint swapping and open-path reversal. The workspace command dispatcher also accepts setting an endpoint cap and a vertex radius; those two operations do not have inspector controls yet.
+
+10. Done for native macOS: `Workspace.swift` emits localized `vectorLabels` and routes `pen`, `pencil`, `booleanUnion`, `booleanSubtract`, `booleanIntersect`, `booleanExclude`, `flatten`, `swapStrokeEndpoints`, and `reverseOpenPath` to `Board`. `Board.swift` handles `P` / `Shift+P` tool activation, local AppKit Pen and Pencil draft previews (cubic tangent handles, rubber-band cursor guide, Shift-constrained straight preview), Escape/stale-context cancellation, Enter open-path commit, near-first-anchor closed-path commit, and one-intent-per-gesture submission with undo/redo. Verified in background macOS probes (`tools/native.py --vectors`) with visual captures and a negative control (`--negative-control`).
+
+11. The web and native macOS Design inspectors expose start and end caps and Swap for simple open paths, a shared cap for branched open selections, and a radius for each vertex of a single editable vector. Both hosts use the same session projection and undoable intents.
+
+   Next: repair the inherited FIG picker locator in the browser authoring probe and exercise branched and mixed selections through both host inspectors. Then replay the complete workflow (including FIG/SVG exchange) against the pinned source on the advertised hosts before changing the `0208/vectors` verdict.
 
 ## Proof
 
@@ -34,3 +42,7 @@
 - [Step 3 SVG verification](../evidence/0208.md#step-3-svg-verification): topology, hit tests, full-frame edge drift, captures and negative controls.
 - [Step 3 precise SVG exchange](../evidence/0208.md#step-3-precise-svg-exchange): failing-before and passing-after runs, negative controls, captures and curved-outline limit.
 - [Step 7 curved Boolean SVG exchange](../evidence/0208.md#step-7-curved-boolean-svg-exchange): per-fixture limits, isolation of conic conversion and pivot rounding, negative control and capture.
+- [Step 8 workspace vector intents](../evidence/0208.md#step-8-workspace-vector-intents): failing-before, session and worker checks, FIG pixels, negative control and capture.
+- [Step 9 web workspace vectors](../evidence/0208.md#step-9-web-workspace-vectors): browser authoring, cancellation, command dispatch, undo and preview capture.
+- [Step 10 native macOS workspace vectors](../evidence/0208.md#step-10-native-macos-workspace-vectors): background AppKit authoring, cancellation, command palette dispatch, negative control and captures.
+- [Step 11 vector inspector controls](../evidence/0208.md#step-11-vector-inspector-controls): requirements, verification and host limits.

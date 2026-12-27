@@ -14,7 +14,10 @@ import {
   decodeTransferDocument, encodeTransferDocument,
 } from "../../engine/transfer-providers.mjs";
 import { createNamedMacOSPasteboard } from "../../engine/transfer-pasteboard.mjs";
-import { assertScopedUrl, createPreviewSession, normalizeCropRect } from "../../engine/transfer-media.mjs";
+import {
+  ICONIFY_ORIGIN, MAX_ICON_BYTES, assertScopedUrl, createPreviewSession, fetchIconSet, iconPreviewUrl,
+  normalizeCropRect, searchIcons,
+} from "../../engine/transfer-media.mjs";
 import { WorkspaceTransferController, bindWebWorkspace } from "../../engine/transfer-workspace.mjs";
 
 const tests = [];
@@ -999,6 +1002,36 @@ test("preview supersession and disposal abort old requests even if the provider 
   assert.equal(await session.request(previewUrl), null);
 });
 
+test("icon search and collection requests stay on Iconify with bounded JSON answers", async () => {
+  const urls = [];
+  const answer = (body, type = "application/json") => (url, init) => {
+    urls.push(url);
+    assert.ok(init.signal);
+    return Promise.resolve(new Response(body, { headers: { "Content-Type": type } }));
+  };
+  assert.deepEqual(await searchIcons({ query: "a&b=c d", limit: 2, fetchImpl: answer(JSON.stringify({
+    icons: ["lucide:heart", "../x:y", "LUCIDE:heart", 7, "mdi:home-outline", "mdi:star"],
+  })) }), ["lucide:heart", "mdi:home-outline"]);
+  assert.deepEqual(await fetchIconSet({ name: "lucide:heart", fetchImpl: answer('{"prefix":"lucide"}') }),
+    { prefix: "lucide" });
+  assert.deepEqual(urls, [ICONIFY_ORIGIN + "/search?query=a%26b%3Dc+d&limit=2",
+    ICONIFY_ORIGIN + "/lucide.json?icons=heart"]);
+  assert.equal(iconPreviewUrl("lucide:heart"), ICONIFY_ORIGIN + "/lucide/heart.svg");
+  for (const name of ["heart", "lucide:", "lucide:a/b", "../lucide:heart", "lucide:heart?x", null]) {
+    assert.throws(() => iconPreviewUrl(name), error("MALFORMED_PAYLOAD"));
+    assert.throws(() => fetchIconSet({ name, fetchImpl: answer("{}") }), error("MALFORMED_PAYLOAD"));
+  }
+  assert.equal(urls.length, 2, "Invalid names must not reach the network");
+  for (const [body, type, code] of [["{}", "application/json", "MALFORMED_PAYLOAD"],
+    ["[]", "application/json", "MALFORMED_PAYLOAD"], ["not json", "application/json", "MALFORMED_PAYLOAD"],
+    ['{"icons":[]}', "text/html", "UNSUPPORTED_FLAVOR"],
+    [" ".repeat(MAX_ICON_BYTES + 1), "application/json", "PAYLOAD_TOO_LARGE"]])
+    await assert.rejects(searchIcons({ query: "a", fetchImpl: answer(body, type) }), error(code));
+  const aborted = AbortSignal.abort();
+  await assert.rejects(searchIcons({ query: "a", signal: aborted,
+    fetchImpl: (url, { signal }) => Promise.reject(signal.reason) }));
+});
+
 test("crop affects only the first image fill and undoes as one edit", () => {
   const crop = { x: 0.25, y: 0.125, width: 0.75, height: 0.5 };
   const imageTransform = { m00: 0.75, m01: 0, m02: 0.25, m10: 0, m11: 0.5, m12: 0.125 };
@@ -1019,6 +1052,9 @@ test("crop affects only the first image fill and undoes as one edit", () => {
   assert.throws(() => controller.applyImageCrop({ doc, nodeId: "missing", crop }), error("MALFORMED_PAYLOAD"));
   assert.throws(() => controller.applyImageCrop({ doc: mediaDocument(), nodeId: "target", crop }),
     error("MALFORMED_PAYLOAD"));
+  assert.throws(() => controller.applyImageCrop({
+    doc: mediaDocument([{ ...original, visible: false }]), nodeId: "target", crop,
+  }), error("MALFORMED_PAYLOAD"));
   assert.throws(() => controller.applyImageCrop({ doc, nodeId: "target", crop, signal: AbortSignal.abort() }),
     error("CANCELLED"));
   assert.deepEqual(doc.snapshot(), before);
@@ -1048,6 +1084,7 @@ test("replacement deduplicates, preserves crop by default and retains the origin
   assert.deepEqual([imageScaleMode, imageTransform, cropRect], ["FILL", undefined, undefined]);
   doc.undo();
   for (const [patch, code] of [[{ bytes: bytes("") }, "MALFORMED_PAYLOAD"],
+    [{ doc: mediaDocument([{ type: "IMAGE", visible: false }]) }, "MALFORMED_PAYLOAD"],
     [{ bytes: bytes("oversized") }, "PAYLOAD_TOO_LARGE"], [{ mimeType: "text/html" }, "UNSUPPORTED_FLAVOR"],
     [{ nodeId: "missing" }, "MALFORMED_PAYLOAD"], [{ signal: AbortSignal.abort() }, "CANCELLED"],
     [{ editableLink: { url: "javascript:run()" } }, "PERMISSION_DENIED"]]) {

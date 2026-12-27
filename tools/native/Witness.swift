@@ -157,7 +157,7 @@ extension Board {
   }
 
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
-    if trial == "small-caps-save" || trial == "small-caps-edit" {
+    if ["small-caps-save", "small-caps-edit", "small-caps-range"].contains(trial) {
       completion(folder.appendingPathComponent("saved.fig"))
       return
     }
@@ -211,7 +211,7 @@ extension Board {
     }
     let name = trial.hasPrefix("rtl-close-") ? "Design-تصميم-42.fig" :
       (["restart", "firstUndo"].contains(trial) ? "copy.fig" : "gold-preview.fig")
-    let source = ["small-caps-reopen", "small-caps-edit-reopen"].contains(trial)
+    let source = ["small-caps-reopen", "small-caps-edit-reopen", "small-caps-range-reopen"].contains(trial)
       ? folder.deletingLastPathComponent().appendingPathComponent("saved.fig") : folder.appendingPathComponent(name)
     open(source)
     if trial == "close-real-panel" { return }
@@ -231,7 +231,7 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
-        if trial == "authoring-rectangle" || trial == "authoring-polygon" {
+        if ["authoring-rectangle", "authoring-polygon", "authoring-star", "authoring-nested-rectangle"].contains(trial) {
           newDesign()
           try await settle()
           insert()
@@ -253,41 +253,88 @@ extension Board {
             else if type == .leftMouseDragged { mouseDragged(with: event) }
             else { mouseUp(with: event) }
           }
-          if trial == "authoring-polygon" {
-            armPolygon()
+          if trial == "authoring-nested-rectangle" {
+            key(3, "f")
+            pointer(.leftMouseDown, 300, 120)
+            pointer(.leftMouseDragged, 420, 220)
+            pointer(.leftMouseUp, 420, 220)
+            try await settle()
+            guard let framed = state, let frame = framed.selected, frame.frame == true,
+                  framed.rows.map(\.id) == [first.id, frame.id] else { throw Failure("Nested rectangle frame") }
+            key(15, "r")
+            pointer(.leftMouseDown, 330, 150)
+            pointer(.leftMouseDragged, 450, 190)
+            guard state?.revision == framed.revision else { throw Failure("Nested rectangle draft committed") }
+            pointer(.leftMouseUp, 450, 190)
+            try await settle()
+            guard let drawn = state, let selected = drawn.selected,
+                  drawn.revision == framed.revision + 1, drawn.undo == "Create rectangle",
+                  drawn.rows.map(\.id) == [first.id, frame.id],
+                  drawn.rows.parentOf(selected.id)?.id == frame.id, selected.parentId == frame.id,
+                  selected.box == CGRect(x: 330, y: 150, width: 120, height: 40),
+                  let panel = selected.panel, panel.x + panel.dx == 30, panel.y + panel.dy == 30
+            else { throw Failure("Nested rectangle creation") }
+            history("undo")
+            try await settle()
+            guard state?.rows.layer(selected.id) == nil,
+                  state?.rows.last?.emptyFrame == true else { throw Failure("Nested rectangle creation undo") }
+            history("redo")
+            try await settle()
+            guard state?.rows.parentOf(selected.id)?.id == frame.id else { throw Failure("Nested rectangle creation redo") }
+            key(15, "r")
+            pointer(.leftMouseDown, 450, 190)
+            pointer(.leftMouseDragged, 330, 150)
+            pointer(.leftMouseUp, 330, 150)
+            try await settle()
+            guard let control = state?.selected, control.parentId == drawn.page, control.box == selected.box,
+                  state?.rows.map(\.id) == [first.id, frame.id, control.id]
+            else { throw Failure("Nested rectangle negative control") }
+            print("Passed background nested rectangle authoring")
+            return
+          }
+          if trial == "authoring-polygon" || trial == "authoring-star" {
+            let star = trial == "authoring-star"
+            let shape = star ? "Star" : "Polygon"
+            let arm = star ? armStar : armPolygon
+            arm()
             pointer(.leftMouseDown, 480, 320)
             pointer(.leftMouseDragged, 400, 270)
             try await settle()
-            guard state?.revision == before.revision else { throw Failure("Polygon draft committed") }
+            guard state?.revision == before.revision else { throw Failure("\(shape) draft committed") }
             pointer(.leftMouseUp, 400, 270, .shift)
             try await settle()
             let square = CGRect(x: 400, y: 240, width: 80, height: 80)
-            guard let polygon = state?.selected, polygon.outline?.type == "POLYGON", polygon.name == "Polygon",
-                  state?.rows.map(\.id) == [first.id, polygon.id],
-                  state?.revision == before.revision + 1, state?.undo == "Create polygon",
-                  polygon.box == square else { throw Failure("Polygon creation") }
-            for (x, y, expected) in [(407.0, 248.0, [String]()), (440.0, 277.0, [polygon.id])] {
+            guard let drawn = state?.selected, drawn.outline?.type == shape.uppercased(), drawn.name == shape,
+                  state?.rows.map(\.id) == [first.id, drawn.id],
+                  state?.revision == before.revision + 1, state?.undo == "Create \(shape.lowercased())",
+                  drawn.box == square else { throw Failure("\(shape) creation") }
+            if star {
+              guard drawn.outline?.pointCount == 5, drawn.outline?.starInnerRadius == (3 - sqrt(CGFloat(5))) / 2
+                else { throw Failure("Star defaults") }
+            }
+            let outside = star ? (467.0, 280.0) : (407.0, 248.0)
+            for (x, y, expected) in [(outside.0, outside.1, [String]()), (440.0, 277.0, [drawn.id])] {
               pointer(.leftMouseDown, x, y)
               pointer(.leftMouseUp, x, y)
               try await settle()
-              guard state?.selection == expected else { throw Failure("Polygon canvas hit") }
+              guard state?.selection == expected else { throw Failure("\(shape) canvas hit") }
             }
             history("undo")
             try await settle()
-            guard state?.rows.map(\.id) == [first.id] else { throw Failure("Polygon creation undo") }
+            guard state?.rows.map(\.id) == [first.id] else { throw Failure("\(shape) creation undo") }
             history("redo")
             try await settle()
-            guard state?.rows.last?.box == square else { throw Failure("Polygon creation redo") }
+            guard state?.rows.last?.box == square else { throw Failure("\(shape) creation redo") }
             for cancel in [true, false] {
-              armPolygon()
+              arm()
               pointer(.leftMouseDown, 430, 330)
               pointer(.leftMouseDragged, cancel ? 470 : 430, 360)
               if cancel { key(53, "\u{1b}") }
               pointer(.leftMouseUp, cancel ? 470 : 430, 360)
               try await settle()
-              guard state?.revision == before.revision + 3 else { throw Failure("Cancelled or empty polygon") }
+              guard state?.revision == before.revision + 3 else { throw Failure("Cancelled or empty \(shape.lowercased())") }
             }
-            print("Passed background polygon authoring")
+            print("Passed background \(shape.lowercased()) authoring")
             return
           }
           key(15, "r")
@@ -3701,6 +3748,10 @@ extension Board {
         }
         if trial == "small-caps-edit" || trial == "small-caps-edit-reopen" {
           try await testSmallCapsEdit(reopen: trial == "small-caps-edit-reopen")
+          return
+        }
+        if trial == "small-caps-range" || trial == "small-caps-range-reopen" {
+          try await testSmallCapsRange(reopen: trial == "small-caps-range-reopen")
           return
         }
         if ["paint-roots", "paint-modes", "small-caps-save", "small-caps-reopen"].contains(trial)
@@ -7154,6 +7205,57 @@ extension Board {
     print("small caps draft, commit, undo and redo captured")
   }
 
+  private func testSmallCapsRange(reopen: Bool) async throws {
+    guard let window, let engine, let rows = state?.rows, rows.count == 5
+      else { throw Failure("Small caps range fixture") }
+    let id = rows[0].id
+    @MainActor func check(_ stage: String, revision: Int, dirty: Bool) async throws {
+      try await settle()
+      let label: [String] = try await engine.request(["op": "testLabelCase", "id": id])
+      guard state?.revision == revision, state?.dirty == dirty, label == ["abc", "ORIGINAL"],
+            selectedText == nil
+        else { throw Failure("Small caps range \(stage): revision \(state?.revision ?? -1), label \(label)") }
+      let target = reopen ? folder : folder.appendingPathComponent(stage)
+      if !reopen { try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false) }
+      try capturePaint(in: target)
+      print("small caps range", stage, revision, dirty, label)
+    }
+    if reopen {
+      try await check("reopen", revision: 0, dirty: false)
+      print("small caps copy reopened")
+      return
+    }
+
+    try await check("open", revision: 0, dirty: false)
+    apply(["kind": "select", "ids": [id]])
+    try await settle()
+    guard window.makeFirstResponder(self) else { throw Failure("Small caps range focus") }
+    openLabel(id, in: state?.activePane ?? 0)
+    requestLabelSelection(id, engine: engine, edit: .move("start", false))
+    requestLabelSelection(id, engine: engine, edit: .move("right", false))
+    requestLabelSelection(id, engine: engine, edit: .move("right", true))
+    try await settle()
+    guard selectedText?.start == 1, selectedText?.end == 2, selectedText?.selectedString == "b",
+          !caseMenu.isHidden, caseMenu.isEnabled, caseMenu.item(at: 4)?.isEnabled == true,
+          caseMenu.indexOfSelectedItem == 0
+      else { throw Failure("Small caps range selection and menu") }
+    caseMenu.selectItem(at: 4)
+    _ = caseMenu.sendAction(caseMenu.action, to: caseMenu.target)
+    try await settle()
+    guard selectedText?.selectedString == "b", selectedText?.caseStyle?.textCase == "SMALL_CAPS",
+          window.firstResponder === self, caseMenu.indexOfSelectedItem == 4
+      else { throw Failure("Small caps range action") }
+    keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)!)
+    try await check("commit", revision: 1, dirty: true)
+    history("undo")
+    try await check("undo", revision: 2, dirty: false)
+    history("redo")
+    try await check("redo", revision: 3, dirty: true)
+    print("small caps range commit, undo and redo captured")
+  }
+
   private func testPaintCycles() async throws {
     let images = NSHashTable<NSImage>.weakObjects()
     let engines = NSHashTable<Engine>.weakObjects()
@@ -8580,8 +8682,8 @@ extension Board {
     }
     Task { @MainActor in
       do {
-        if trial == "small-caps-save" || trial == "small-caps-edit" {
-          let revision = trial == "small-caps-edit" ? 3 : 1
+        if ["small-caps-save", "small-caps-edit", "small-caps-range"].contains(trial) {
+          let revision = trial == "small-caps-save" ? 1 : 3
           guard state?.revision == revision, state?.dirty == true else { throw Failure("Small caps edit before Save Copy") }
           saveCopy()
           try await settle()

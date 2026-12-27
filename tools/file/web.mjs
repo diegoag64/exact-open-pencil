@@ -2115,7 +2115,9 @@ async function editMenu(browser, engine) {
     }
     await opener.press("Enter");
     await focused("edit-undo");
-    for (const id of ["edit-select-all", "edit-select-inverse", "edit-polygon", "edit-undo"]) {
+    for (const id of ["edit-select-all", "edit-select-inverse", "edit-polygon", "edit-star", "edit-pen", "edit-pencil",
+      "edit-booleanUnion", "edit-booleanSubtract", "edit-booleanIntersect", "edit-booleanExclude",
+      "edit-flatten", "edit-swapStrokeEndpoints", "edit-reverseOpenPath", "edit-undo"]) {
       await tab.keyboard.press("ArrowDown");
       await focused(id);
     }
@@ -2124,7 +2126,8 @@ async function editMenu(browser, engine) {
     await ready(3);
     await opener.press("Enter");
     await focused("edit-undo");
-    for (const id of ["edit-polygon", "edit-select-inverse", "edit-select-all", "edit-redo"]) {
+    assert(await byId("edit-reverseOpenPath").isDisabled());
+    for (const id of ["edit-pencil", "edit-pen", "edit-star", "edit-polygon", "edit-select-inverse", "edit-select-all", "edit-redo"]) {
       await tab.keyboard.press("ArrowUp");
       await focused(id);
     }
@@ -12274,6 +12277,8 @@ async function nestedBoard(browser, engine) {
     await tab.mouse.move(rect.x + position.x + 1, rect.y + position.y);
     await tab.mouse.up();
     await stationary("one pixel drift");
+    await canvas.press("Escape");
+    await check("");
     await tab.mouse.move(rect.x + position.x, rect.y + position.y);
     await tab.mouse.down();
     await check("Grid");
@@ -12339,6 +12344,246 @@ async function nestedBoard(browser, engine) {
   }
 }
 
+async function moveNestedFrame(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.nestedRows = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.nested-board.fig");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const idle = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`);
+    const scene = () => tab.evaluate(() => {
+      const read = (row, parent) => ({
+        id: row.id, name: row.name, parent: row.parentId ?? parent?.id ?? null,
+        local: [row.x - (parent?.x ?? 0), row.y - (parent?.y ?? 0)],
+        world: [row.x, row.y], size: [row.width, row.height],
+        children: (row.parts ?? row.contents ?? []).map(child => read(child, row)),
+      });
+      return read(window.nestedRows[0]);
+    });
+    const at = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const m = c.getContext("2d").getTransform();
+      return { x: m.e + x * m.a, y: m.f + y * m.d };
+    }, [x, y]);
+    const pixel = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const ctx = c.getContext("2d"), m = ctx.getTransform();
+      return ctx.getImageData(m.e + x * m.a, m.f + y * m.d, 1, 1).data[0];
+    }, [x, y]);
+    const drag = async (x, y, dx, dy) => {
+      const start = await at(x, y), end = await at(x + dx, y + dy);
+      const bounds = await canvas.boundingBox();
+      await tab.mouse.move(bounds.x + start.x, bounds.y + start.y);
+      await tab.mouse.down();
+      await tab.mouse.move(bounds.x + end.x, bounds.y + end.y, { steps: 4 });
+    };
+    const selected = id => tab.locator(`[data-selection="${id}"]`);
+    await idle(0).waitFor();
+    const initial = await scene();
+    const cell = initial.children[0].children[0], label = cell.children[0];
+    assert.deepEqual([initial.name, cell.name, label.name, cell.local, cell.world],
+      ["Board", "Cell", "Label", [40, 40], [160, 160]]);
+    await canvas.click({ position: await at(200, 200), modifiers: ["Meta"] });
+    await idle(0).and(selected(label.id)).waitFor();
+    await drag(200, 200, 60, 30);
+    await tab.mouse.up();
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "nested rectangle is not movable");
+    await canvas.press("Escape");
+    await canvas.click({ position: await at(168, 168), modifiers: ["Meta"] });
+    await idle(0).and(selected(cell.id)).waitFor();
+    await drag(168, 168, 60, 30);
+    assert.deepEqual(await scene(), initial, "preview does not modify the graph");
+    await canvas.press("Escape");
+    await tab.mouse.up();
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "Escape leaves the nested frame in place");
+    await drag(168, 168, 60, 30);
+    await tab.mouse.up();
+    await tab.locator('[data-revision][aria-busy="false"]').and(selected(cell.id)).waitFor();
+    const moved = structuredClone(initial);
+    const movedCell = moved.children[0].children[0];
+    movedCell.local = [100, 70];
+    movedCell.world = [220, 190];
+    movedCell.children[0].world = [240, 210];
+    assert.deepEqual((await scene()).children[0].children[0].world, movedCell.world, "nested frame drag translates Cell");
+    await idle(1).waitFor();
+    assert.deepEqual(await scene(), moved);
+    assert.ok(await pixel(168, 168) > 200 && await pixel(228, 198) < 80, "parent raster repaints");
+    await tab.getByTestId("undo").click();
+    await idle(2).and(selected(cell.id)).waitFor();
+    assert.deepEqual(await scene(), initial);
+    assert.equal(await idle(2).getAttribute("data-undo"), "");
+    await tab.getByTestId("redo").click();
+    await idle(3).and(selected(cell.id)).waitFor();
+    assert.deepEqual(await scene(), moved);
+    await tab.screenshot({ path: capture + "/" + engine + "-nested-frame-move.png" });
+    await tab.getByTestId("save").click();
+    await idle(3).and(tab.locator('[data-saved="3"]')).waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-nested-frame-move.fig";
+    await (await download).saveAs(copy);
+    await tab.locator("#open-fig-file").setInputFiles(copy);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), moved);
+    if (engine === "chromium" && process.env.PENCIL_NESTED_FRAME_MOVE_PNG)
+      await writeFile(process.env.PENCIL_NESTED_FRAME_MOVE_PNG,
+        await readFile(capture + "/" + engine + "-nested-frame-move.png"));
+    console.log("Passed nested frame move, cancellation, undo/redo and FIG reopen", engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
+async function reverseParent(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.nestedRows = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const pending = tab.waitForEvent("filechooser");
+    await tab.getByTestId("home-open").click();
+    await (await pending).setFiles(capture + "/geometry.fig.nested-board.fig");
+    const canvas = tab.locator("canvas[tabindex]:visible");
+    const idle = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`);
+    const scene = () => tab.evaluate(() => {
+      const read = (row, parent) => ({
+        id: row.id, name: row.name, parent: row.parentId ?? parent?.id ?? null,
+        local: [row.x - (parent?.x ?? 0), row.y - (parent?.y ?? 0)],
+        world: [row.x, row.y], size: [row.width, row.height],
+        children: (row.parts ?? row.contents ?? []).map(child => read(child, row)),
+      });
+      return read(window.nestedRows[0]);
+    });
+    const layers = () => tab.locator(".layers button").evaluateAll(buttons =>
+      buttons.map(b => [b.textContent, Number(b.dataset.depth)]));
+    const pixel = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const ctx = c.getContext("2d"), m = ctx.getTransform();
+      return ctx.getImageData(m.e + x * m.a, m.f + y * m.d, 1, 1).data[0];
+    }, [x, y]);
+    const dragLayer = async (from, to, ratio = 0.5, cancel = false) => {
+      const src = await tab.locator(".layers button", { hasText: from }).boundingBox();
+      const dst = await tab.locator(".layers button", { hasText: to }).boundingBox();
+      await tab.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+      await tab.mouse.down();
+      await tab.mouse.move(dst.x + dst.width / 2, dst.y + dst.height * ratio, { steps: 4 });
+      if (cancel) await tab.keyboard.press("Escape");
+      await tab.mouse.up();
+    };
+    await idle(0).waitFor();
+    const initial = await scene();
+    const grid = initial.children[0], cell = grid.children[0], label = cell.children[0];
+    const cellBefore = await pixel(168, 168);
+    assert.ok(cellBefore < 80, "Cell fill is dark before reversal");
+    assert.deepEqual(await layers(), [["Board", 0], ["Grid", 1], ["Cell", 2], ["Label", 3]]);
+    // Negative control: Escape cancels a layer drag with zero delta.
+    await dragLayer("Cell", "Board", 0.5, true);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "Escape cancels layer drag");
+    // Negative control: cycle attempts (Grid -> Cell, Board -> Cell) are rejected with zero delta.
+    await dragLayer("Grid", "Cell", 0.5);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "Grid -> Cell cycle rejected");
+    assert.equal(await idle(0).getAttribute("data-undo"), "");
+    await dragLayer("Board", "Cell", 0.5);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), initial, "Board -> Cell cycle rejected");
+    // Select Cell and promote it from Grid to Board at index 0.
+    await tab.locator(".layers button", { hasText: "Cell" }).click();
+    await idle(0).and(tab.locator(`[data-selection="${cell.id}"]`)).waitFor();
+    await dragLayer("Cell", "Board", 0.5);
+    await idle(1).and(tab.locator(`[data-selection="${cell.id}"]`)).waitFor();
+    const promoted = await scene();
+    assert.deepEqual(await layers(), [["Board", 0], ["Cell", 1], ["Label", 2], ["Grid", 1]]);
+    assert.deepEqual(promoted.children.map(c => c.name), ["Cell", "Grid"]);
+    assert.deepEqual(promoted.children[0].local, [60, 60]);
+    assert.deepEqual(promoted.children[0].world, [160, 160]);
+    assert.deepEqual(promoted.children[0].children[0].world, [180, 180]);
+    // Reverse parent: drag Grid into Cell at index 0 (before Label).
+    await dragLayer("Grid", "Cell", 0.5);
+    await idle(2).waitFor();
+    const reversed = await scene();
+    assert.deepEqual(await layers(), [["Board", 0], ["Cell", 1], ["Grid", 2], ["Label", 2]]);
+    assert.deepEqual(reversed.children.map(c => c.name), ["Cell"]);
+    assert.deepEqual(reversed.children[0].children.map(c => c.name), ["Grid", "Label"]);
+    assert.deepEqual(reversed.children[0].children[0].local, [-40, -40]);
+    assert.deepEqual(reversed.children[0].children[0].world, [120, 120]);
+    assert.deepEqual(reversed.children[0].children[1].world, [180, 180]);
+    const cellAfter = await pixel(168, 168);
+    assert.ok(cellAfter > 200, "Grid paints on top of Cell once reparented inside Cell");
+    // Negative control after reversal: Cell -> Grid is now a cycle and leaves no delta.
+    await dragLayer("Cell", "Grid", 0.5);
+    await idle(2).waitFor();
+    assert.deepEqual(await scene(), reversed, "Cell -> Grid cycle rejected after reversal");
+    // Undo twice to initial, then redo twice to reversed.
+    await tab.getByTestId("undo").click();
+    await idle(3).waitFor();
+    assert.deepEqual(await scene(), promoted);
+    await tab.getByTestId("undo").click();
+    await idle(4).waitFor();
+    assert.deepEqual(await scene(), initial);
+    assert.equal(await idle(4).getAttribute("data-undo"), "");
+    assert.equal(await pixel(168, 168), cellBefore, "undo restores original z-order raster");
+    await tab.getByTestId("redo").click();
+    await idle(5).waitFor();
+    assert.deepEqual(await scene(), promoted);
+    await tab.getByTestId("redo").click();
+    await idle(6).waitFor();
+    assert.deepEqual(await scene(), reversed);
+    await tab.screenshot({ path: capture + "/" + engine + "-parent-reversal.png" });
+    // Save Copy and reopen FIG: verify parentage, sibling order and world bounds persist.
+    await tab.getByTestId("save").click();
+    await idle(6).and(tab.locator('[data-saved="6"]')).waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-parent-reversal.fig";
+    await (await download).saveAs(copy);
+    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await idle(0).waitFor();
+    assert.deepEqual(await scene(), reversed);
+    assert.deepEqual(await layers(), [["Board", 0], ["Cell", 1], ["Grid", 2], ["Label", 2]]);
+    if (engine === "chromium" && process.env.PENCIL_PARENT_REVERSAL_PNG)
+      await writeFile(process.env.PENCIL_PARENT_REVERSAL_PNG,
+        await readFile(capture + "/" + engine + "-parent-reversal.png"));
+    console.log("Passed parent reversal, cycle rejection, undo/redo and FIG reopen", engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function roundCard(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   tab.setDefaultTimeout(8000);
@@ -12377,9 +12622,22 @@ async function roundCard(browser, engine) {
 }
 
 async function clickCards(browser, engine) {
-  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
   tab.setDefaultTimeout(8000);
   try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.cardRows = data.result.rows;
+          });
+        }
+      };
+    });
     await tab.route("**/*", localOnly);
     tab.on("pageerror", error => errors.push(error.message));
     await tab.goto(origin);
@@ -12441,8 +12699,81 @@ async function clickCards(browser, engine) {
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), "");
     }
+
+    const idleCard = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`);
+    const card = id => tab.evaluate(id => {
+      const row = window.cardRows.find(row => row.id === id);
+      return {
+        position: [row.x, row.y], size: [row.width, row.height], ownsGaps: row.ownsGaps,
+        children: row.contents.map(child => ({
+          id: child.id, name: child.name, parent: child.parentId,
+          local: [child.x - row.x, child.y - row.y],
+          world: [child.x, child.y],
+          size: [child.width, child.height],
+        })),
+      };
+    }, id);
+    assert.deepEqual((await card(plain)).position, [400, 100], "plain gap drag leaves the frame at its origin");
+    const initial = await card(auto);
+    assert.deepEqual(initial.position, [100, 100]);
+    assert.equal(initial.ownsGaps, true);
+    assert.deepEqual(initial.children.map(child => [child.parent, child.local]),
+      [[auto, [24, 24]], [auto, [24, 88]]]);
+    const start = await at(200, 300);
+    const destination = await at(260, 340);
+    const pressGap = async () => {
+      await tab.mouse.move(bounds.x + start.x, bounds.y + start.y);
+      await tab.mouse.down();
+      await tab.mouse.move(bounds.x + destination.x, bounds.y + destination.y, { steps: 4 });
+    };
+    await pressGap();
+    await idleCard(0).waitFor();
+    assert.deepEqual(await card(auto), initial, "preview does not edit the document");
+    await canvas.press("Escape");
+    await tab.mouse.up();
+    await idleCard(0).waitFor();
+    assert.deepEqual(await card(auto), initial, "cancelled drag does not move the card");
+    await canvas.press("Escape");
+    await idleCard(0).and(tab.locator('[data-selection=""]')).waitFor();
+
+    await pressGap();
+    await tab.mouse.up();
+    const moved = {
+      ...initial,
+      position: [160, 140],
+      children: initial.children.map(child => ({ ...child, world: [child.world[0] + 60, child.world[1] + 40] })),
+    };
+    const selected = tab.locator(`[data-selection="${auto}"]`);
+    await tab.locator('[data-revision][aria-busy="false"]').and(selected).waitFor();
+    assert.deepEqual((await card(auto)).position, moved.position, "auto-layout gap drag moves the frame");
+    await idleCard(1).and(selected).waitFor();
+    assert.deepEqual(await card(auto), moved);
+    assert.equal(await idleCard(1).getAttribute("data-undo"), "Move");
+    await tab.getByTestId("undo").click();
+    await idleCard(2).and(selected).waitFor();
+    assert.deepEqual(await card(auto), initial);
+    assert.equal(await idleCard(2).getAttribute("data-undo"), "");
+    await tab.getByTestId("redo").click();
+    await idleCard(3).and(selected).waitFor();
+    assert.deepEqual(await card(auto), moved);
+    await tab.screenshot({ path: capture + "/" + engine + "-viewport-depth-move.png" });
+
+    await tab.getByTestId("save").click();
+    const saved = idleCard(3).and(tab.locator('[data-saved="3"]'));
+    const failure = tab.locator("output.error:visible");
+    await saved.or(failure).first().waitFor();
+    assert.ok(await saved.isVisible(), await failure.allTextContents());
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-viewport-depth-move.fig";
+    await (await download).saveAs(copy);
+    await tab.locator("#open-fig-file").setInputFiles(copy);
+    await idleCard(0).waitFor();
+    assert.deepEqual(await card(auto), moved);
+    assert.deepEqual((await card(plain)).position, [400, 100]);
+    console.log("Passed auto-layout gap move, plain gap control, undo/redo and FIG reopen", engine, browser.version());
   } finally {
-    await tab.close();
+    await profile.close();
   }
 }
 
@@ -27176,6 +27507,361 @@ async function paintOverlap(browser, engine, { paintHooks = false } = {}) {
   }
 }
 
+async function authorComponents(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.componentProjection = data.result;
+          });
+        }
+      };
+    });
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const edit = () => tab.getByTestId("edit-menu").click();
+    const command = async name => {
+      await edit();
+      await tab.getByTestId("edit-" + name).click();
+    };
+    const selected = () => tab.evaluate(() => {
+      const { selection, rows } = window.componentProjection;
+      return rows.find(row => row.id === selection[0]);
+    });
+    await ready(0);
+    await edit();
+    assert(await tab.getByTestId("edit-componentCreate").isDisabled(), "No selection cannot become a component");
+    await tab.keyboard.press("Escape");
+    await tab.getByTestId("insert").click();
+    await ready(1);
+    await command("componentCreate");
+    await ready(2);
+    const definition = await selected();
+    assert.equal(definition.type, "COMPONENT");
+    await command("instanceCreate");
+    await ready(3);
+    const instance = await selected();
+    assert.deepEqual([instance.type, instance.componentId], ["INSTANCE", definition.id]);
+    assert(instance.x > definition.x + definition.width, "Instance should not overlap its component");
+    await tab.screenshot({ path: capture + "/" + engine + "-components.png" });
+    await command("instanceDetach");
+    await ready(4);
+    const frame = await selected();
+    assert.deepEqual([frame.id, frame.frame, frame.componentId], [instance.id, true, undefined]);
+    console.log("Passed FIG workspace component authoring", engine, browser.version());
+  } finally {
+    await tab.close();
+  }
+}
+
+async function updateLibrary(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.libraryProjection = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const panel = tab.locator("#library-panel");
+    const check = panel.getByRole("button", { name: "Check library file…" });
+    const update = panel.getByRole("button", { name: "Update selected" });
+    const disconnect = panel.getByRole("button", { name: "Disconnect", exact: true });
+    const choose = async (button, inputId, file) => {
+      const chooser = tab.waitForEvent("filechooser");
+      await button.click();
+      const picker = await chooser;
+      assert.equal(await picker.element().getAttribute("id"), inputId, "Use the correct FIG picker");
+      await picker.setFiles(capture + "/" + file);
+    };
+    const sizes = () => tab.evaluate(() => ["Primary Button", "Status Chip"].map(name => {
+      const { width, height } = window.libraryProjection.find(row => row.name === name);
+      return [width, height];
+    }));
+    await choose(tab.getByTestId("open"), "open-fig-file", "library-consumer.fig");
+    await expect(panel.getByText("Design Kit", { exact: true })).toBeVisible();
+    await ready(0);
+    assert.deepEqual(await sizes(), [[80, 40], [64, 32]]);
+
+    await choose(check, "library-file", "library-plain.fig");
+    await expect(tab.locator("output.error")).toHaveText("Choose a published .fig library file.");
+    await ready(0);
+    await choose(check, "library-file", "library-v2.fig");
+    const button = panel.getByRole("checkbox", { name: "Button (Modified, 1)" });
+    const chip = panel.getByRole("checkbox", { name: "Chip (Modified, 1)" });
+    await expect(button).toBeChecked();
+    await expect(chip).toBeChecked();
+    for (const [caption, dimensions] of [["Current", [160, 80]], ["Updated", [240, 96]]]) {
+      const image = panel.getByRole("img", { name: "Button " + caption });
+      await expect.poll(() => image.evaluate(img => [img.naturalWidth, img.naturalHeight])).toEqual(dimensions);
+    }
+    await chip.uncheck();
+    await expect(button).toBeChecked();
+    if (engine === "chromium") await panel.screenshot({ path: capture + "/chromium-library-review.png" });
+    await update.click();
+    await ready(1);
+    await expect(update).toBeHidden();
+    assert.deepEqual(await sizes(), [[120, 48], [64, 32]], "Only the selected asset should update");
+
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    assert.deepEqual(await sizes(), [[80, 40], [64, 32]]);
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    assert.deepEqual(await sizes(), [[120, 48], [64, 32]]);
+    await disconnect.click();
+    await ready(4);
+    await expect(panel.getByText("· Disconnected", { exact: true })).toBeVisible();
+    await expect(disconnect).toBeHidden();
+    assert.deepEqual(await sizes(), [[120, 48], [64, 32]], "Disconnect should keep held assets");
+
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="4"][aria-busy="false"]').waitFor()
+      .catch(async error => { throw Error(`Library save: ${await tab.locator("output").textContent()}`, { cause: error }); });
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-library-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await choose(tab.getByTestId("open"), "open-fig-file", copy);
+    await ready(0);
+    await expect(tab.getByTestId("document")).toContainText(copy);
+    await expect(panel.getByText("· Disconnected", { exact: true })).toBeVisible();
+    assert.deepEqual(await sizes(), [[120, 48], [64, 32]]);
+    console.log("Passed workspace Libraries: open, preview, selective update, undo/redo, disconnect and FIG reopen",
+      engine, browser.version());
+
+    await choose(tab.getByTestId("open"), "open-fig-file", "library-plain.fig");
+    await ready(0);
+    const publish = panel.getByRole("button", { name: "Publish local library" });
+    await publish.click();
+    await expect(tab.locator("output.error")).toHaveText("This document has no publishable library assets.");
+    await tab.locator("button[data-layer]").filter({ hasText: "Plain" }).click();
+    await tab.getByTestId("edit-menu").click();
+    await tab.getByTestId("edit-componentCreate").click();
+    await ready(1);
+    const published = tab.waitForEvent("download");
+    await publish.click();
+    const publication = engine + "-published-library.fig";
+    const file = await published;
+    assert.equal(file.suggestedFilename(), "library-plain-library.fig");
+    await file.saveAs(capture + "/" + publication);
+    await expect(tab.locator("output")).toHaveText("Published local library: library-plain");
+    await ready(1);
+
+    const consumer = engine + "-unbound-consumer.fig";
+    await writeFile(capture + "/" + consumer, await readFile(capture + "/library-plain.fig"));
+    await choose(tab.getByTestId("open"), "open-fig-file", consumer);
+    await ready(0);
+    await choose(check, "library-file", publication);
+    await expect(panel.getByRole("heading", { name: "Assets" })).toBeVisible();
+    const insert = panel.locator("[data-library-asset]").filter({ hasText: "Plain" })
+      .getByRole("button", { name: "Insert" });
+    await expect(insert).toBeEnabled();
+    if (engine === "chromium") await panel.screenshot({ path: capture + "/chromium-library-assets.png" });
+    await insert.click();
+    await ready(1);
+    const instances = () => tab.evaluate(() => window.libraryProjection
+      .filter(row => row.type === "INSTANCE").map(({ width, height }) => [width, height]));
+    assert.deepEqual(await instances(), [[48, 48]]);
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    assert.deepEqual(await instances(), []);
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    assert.deepEqual(await instances(), [[48, 48]]);
+    console.log("Passed workspace local FIG library publishing, browsing, insertion and undo/redo",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
+async function drawVectors(browser, engine) {
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.addInitScript(() => {
+      window.vectorIntents = [];
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message?.intent?.kind === "vector") window.vectorIntents.push(structuredClone(message.intent));
+        return post.call(this, message, ...args);
+      };
+    });
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    const canvas = tab.getByLabel("Drawing", { exact: true });
+    const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+    const command = async name => {
+      await tab.getByTestId("edit-menu").click();
+      await tab.getByTestId("edit-" + name).click();
+    };
+    const vectors = () => tab.evaluate(() => window.vectorIntents);
+    await ready(0);
+    const { x, y } = await canvas.boundingBox();
+    const move = (a, b) => tab.mouse.move(x + a, y + b);
+    const click = (a, b) => tab.mouse.click(x + a, y + b);
+    const pixels = () => canvas.evaluate(el => el.toDataURL());
+    const blank = await pixels();
+    const painted = async message => assert.notEqual(await pixels(), blank, message);
+
+    await canvas.press("p");
+    await click(90, 90);
+    await move(145, 135);
+    await painted("Pen draft did not paint");
+    await canvas.press("Escape");
+    assert.equal(await pixels(), blank, "Escape left a pen preview");
+    await canvas.press("p");
+    await click(90, 90);
+    await canvas.press("Enter");
+    assert.deepEqual(await vectors(), [], "Cancelled and incomplete pen paths must not dispatch");
+
+    await command("pen");
+    await move(90, 90);
+    await tab.mouse.down();
+    await move(110, 130);
+    await tab.mouse.up();
+    await click(190, 110);
+    await tab.screenshot({ path: capture + "/" + engine + "-vector-pen-preview.png" });
+    assert.deepEqual(await vectors(), [], "Pen anchors committed before Enter");
+    await canvas.press("Enter");
+    await ready(1);
+    let [path] = await vectors();
+    assert.equal(path.op, "penCommit");
+    assert.equal(path.closed, false);
+    assert.equal(path.points.length, 2);
+    assert.ok(path.points[0].tangent?.dx > 0 && path.points[0].tangent?.dy > 0, "Pen tangent missing");
+    await command("reverseOpenPath");
+    await ready(2);
+    assert.equal((await vectors()).at(-1).op, "reverseOpenPath");
+
+    await canvas.press("p");
+    await click(270, 100);
+    await click(345, 110);
+    await click(305, 175);
+    await click(275, 102);
+    await ready(3);
+    path = (await vectors()).at(-1);
+    assert.equal(path.op, "penCommit");
+    assert.equal(path.closed, true);
+    assert.equal(path.points.length, 3);
+
+    await canvas.press("Shift+p");
+    await canvas.evaluate(el => el.addEventListener("pointerdown", event => {
+      window.vectorPointer = event.pointerId;
+    }, { once: true }));
+    await move(150, 240);
+    await tab.mouse.down();
+    await move(220, 265);
+    await canvas.dispatchEvent("pointercancel", { pointerId: await tab.evaluate(() => window.vectorPointer) });
+    await tab.mouse.up();
+    await ready(3);
+    assert.equal((await vectors()).length, 3, "Cancelled pencil sent a vector intent");
+    await command("pencil");
+    await click(150, 240);
+    assert.equal((await vectors()).length, 3, "An empty pencil stroke sent a vector intent");
+    await tab.keyboard.down("Shift");
+    await move(150, 240);
+    await tab.mouse.down();
+    await move(190, 260);
+    await move(270, 265);
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    await ready(4);
+    const stroke = (await vectors()).at(-1);
+    assert.equal(stroke.op, "pencilCommit");
+    assert.equal(stroke.points.length, 3);
+    assert.equal(stroke.straight, true);
+    await tab.screenshot({ path: capture + "/" + engine + "-vector-drawing.png" });
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    await canvas.press("Control+a");
+    await tab.locator('[data-selection*=","][aria-busy="false"]').waitFor();
+    await command("booleanUnion");
+    await ready(6);
+    const union = (await vectors()).at(-1);
+    assert.equal(union.op, "boolean");
+    assert.equal(union.operation, "UNION");
+    assert.equal(union.ids.length, 2);
+    await command("flatten");
+    await ready(7);
+    assert.equal((await vectors()).at(-1).op, "flatten");
+
+    await canvas.press("p");
+    await click(380, 230);
+    await click(450, 175);
+    await click(520, 230);
+    await canvas.press("Enter");
+    await ready(8);
+    const startCap = tab.getByLabel("Start cap", { exact: true });
+    const endCap = tab.getByLabel("End cap", { exact: true });
+    const swap = tab.getByRole("button", { name: "Swap start and end points", exact: true });
+    const vertex = tab.getByLabel("Vertex", { exact: true });
+    const radius = tab.getByLabel("Vertex radius", { exact: true });
+    await startCap.waitFor({ timeout: 3000 });
+    assert.equal(await swap.isDisabled(), true);
+    await startCap.selectOption("ROUND");
+    await ready(9);
+    assert.equal((await vectors()).at(-1).end, "start");
+    await endCap.selectOption("ARROW_EQUILATERAL");
+    await ready(10);
+    assert.equal((await vectors()).at(-1).end, "end");
+    await swap.click();
+    await ready(11);
+    assert.equal((await vectors()).at(-1).op, "swapStrokeEndpoints");
+    assert.equal(await startCap.inputValue(), "ARROW_EQUILATERAL");
+    assert.equal(await endCap.inputValue(), "ROUND");
+    await vertex.selectOption({ value: "1" });
+    assert.equal(await vertex.inputValue(), "1");
+    await radius.fill("-1");
+    await radius.press("Enter");
+    assert.equal(await radius.inputValue(), "0");
+    assert.equal((await vectors()).at(-1).op, "swapStrokeEndpoints");
+    const unrounded = await pixels();
+    await radius.fill("12");
+    await radius.press("Enter");
+    await ready(12);
+    assert.deepEqual(Object.entries((await vectors()).at(-1)).filter(([name]) => name !== "id")
+      .sort(), Object.entries({ kind: "vector", op: "setVertexCornerRadius", vertexIndex: 1, radius: 12 }).sort());
+    const rounded = await pixels();
+    assert.notEqual(rounded, unrounded, "Vertex radius did not change the canvas");
+    await tab.getByTestId("undo").click();
+    await ready(13);
+    assert.equal(await radius.inputValue(), "0");
+    assert.equal(await pixels(), unrounded);
+    await tab.getByTestId("redo").click();
+    await ready(14);
+    assert.equal(await radius.inputValue(), "12");
+    assert.equal(await pixels(), rounded);
+    await tab.screenshot({ path: capture + "/" + engine + "-vector-inspector.png" });
+    console.log("Passed canvas vector authoring", engine, browser.version());
+  } finally {
+    await tab.close();
+  }
+}
+
 async function drawRectangle(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   try {
@@ -27410,6 +28096,8 @@ async function drawRectangle(browser, engine) {
 }
 
 async function viewportTests(browser, engine) {
+  if (process.env.PENCIL_NESTED_FRAME_MOVE === "1") return moveNestedFrame(browser, engine);
+  if (process.env.PENCIL_PARENT_REVERSAL === "1") return reverseParent(browser, engine);
   await pageWorker(browser, engine);
   await pageCanvas(browser, engine);
   await frameCards(browser, engine);
@@ -27450,6 +28138,7 @@ async function viewportTests(browser, engine) {
   await cardTap(browser, engine, true);
   await reflectedSection(browser, engine);
   await nestedBoard(browser, engine);
+  await moveNestedFrame(browser, engine);
   await roundCard(browser, engine);
   await clickCards(browser, engine);
   await stackedCards(browser, engine);
@@ -28515,7 +29204,7 @@ async function resizeDuringOpen(revision, geometry) {
   assert.equal(edited.dirty, "true");
 
   // Hold this one read until the pointer is down, regardless of file size or host speed.
-  await page.locator('input[type="file"]').evaluate(input => {
+  await page.locator("#open-fig-file").evaluate(input => {
     input.addEventListener("change", () => {
       const file = input.files[0];
       const read = file.arrayBuffer.bind(file);
@@ -29032,13 +29721,13 @@ async function drawAdditionalShapes(browser, engine) {
     await tab.keyboard.up("Shift");
     assert.equal(await image(), freePolygon);
     const points = [[440, 277], [407, 248]];
-    const pixels = () => canvas.evaluate((c, points) => {
+    const pixels = (samples = points) => canvas.evaluate((c, points) => {
       const ctx = c.getContext("2d");
       return points.map(([x, y]) => {
         const p = ctx.getTransform().transformPoint({ x, y });
         return [...ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data];
       });
-    }, points);
+    }, samples);
     await tab.keyboard.down("Shift");
     const draft = await pixels();
     assert.deepEqual(draft[0], [217, 217, 217, 255]);
@@ -29102,13 +29791,282 @@ async function drawAdditionalShapes(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-authoring-polygon.fig";
     await (await download).saveAs(copy);
-    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await tab.locator("#open-fig-file").setInputFiles(copy);
     await snapshot(0);
     const reopenedPolygon = await row(polygon.selection);
     assert.deepEqual([reopenedPolygon.name, reopenedPolygon.outline.type, reopenedPolygon.outline.pointCount,
       reopenedPolygon.x, reopenedPolygon.y, reopenedPolygon.width, reopenedPolygon.height],
     ["Polygon", "POLYGON", 3, 424, 240, 80, 80]);
     console.log("Passed polygon authoring and FIG reopen", engine, browser.version());
+
+    const beforeStar = await snapshot(0);
+    const starTool = tab.getByRole("button", { name: "Star", exact: true });
+    await tab.getByTestId("edit-menu").press("Enter");
+    await tab.getByTestId("edit-star").press("Enter");
+    assert.equal(await canvas.evaluate(c => c.matches(":focus")), true);
+    await press([290.2, 350.2], [210.2, 300.2]);
+    const freeStar = await image();
+    await tab.keyboard.down("Shift");
+    assert.notEqual(await image(), freeStar, "Shift constrains the stationary star draft");
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), freeStar);
+    const starCenter = [250, 310], starNotch = [277, 310];
+    await tab.keyboard.down("Shift");
+    const [center, notch] = await pixels([starCenter, starNotch]);
+    assert.deepEqual(center, [217, 217, 217, 255]);
+    assert.notDeepEqual(notch, center, "The draft leaves an interior concavity empty");
+    assert.deepEqual(await snapshot(0), beforeStar, "Star preview never commits");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const star = await snapshot(1);
+    const layerStar = await row(star.selection);
+    assert.equal(star.undo, "Create star");
+    assert.equal(star.children, beforeStar.children + "," + star.selection);
+    assert.deepEqual([layerStar.name, layerStar.parentId, layerStar.outline.type, layerStar.outline.pointCount],
+      ["Star", layerPolygon.parentId, "STAR", 5]);
+    const ratio = (3 - Math.sqrt(5)) / 2;
+    assert.equal(layerStar.outline.starInnerRadius, ratio);
+    const starBounds = [layerStar.x, layerStar.y, layerStar.width, layerStar.height];
+    assert.deepEqual(starBounds, [210, 270, 80, 80]);
+    assert.throws(() => assert.deepEqual(starBounds, [210, 300, 80, 50]), assert.AssertionError);
+    console.log("Star negative control caught unconstrained bounds", engine);
+    await action("undo");
+    assert.equal((await snapshot(2)).children, beforeStar.children);
+    await action("redo");
+    assert.equal((await snapshot(3)).children, star.children);
+    await selectLayer(polygon.selection);
+    await point(...starNotch);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator('[data-selection=""][aria-busy="false"]')).waitFor();
+    assert.deepEqual(await pixels([starCenter, starNotch]), [center, notch], "Committed star preserves its concavity");
+    const withoutHover = await image();
+    await point(...starCenter);
+    assert.notEqual(await image(), withoutHover, "Hovering the star draws an outline");
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator(`[data-selection="${star.selection}"][aria-busy="false"]`)).waitFor();
+    await selectLayer(polygon.selection);
+    await selectLayer(star.selection);
+    const selectedStar = await snapshot(3);
+    assert.equal(selectedStar.undo, "Create star", "Layers selection adds no history");
+    assert.deepEqual(await tab.getByRole("spinbutton").evaluateAll(inputs =>
+      inputs.map(input => [input.valueAsNumber, input.disabled])), [[210, false], [270, false]]);
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-star.png" });
+    for (const [end, cancel] of [[[470, 420], true], [[430, 420], false], [[470, 380], false]]) {
+      await starTool.press("Enter");
+      await press([430, 380], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(3), selectedStar, "Cancelled and empty stars leave history alone");
+    }
+    await press(starCenter, [274, 310]);
+    await tab.mouse.up();
+    assert.equal((await snapshot(4)).undo, "Move");
+    const movedStar = await row(star.selection);
+    assert.equal(movedStar.x, 234);
+    await action("save");
+    await board.and(tab.locator('[data-saved="4"][aria-busy="false"]')).waitFor();
+    const starDownload = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const starCopy = capture + "/" + engine + "-authoring-star.fig";
+    await (await starDownload).saveAs(starCopy);
+    await tab.locator("#open-fig-file").setInputFiles(starCopy);
+    await snapshot(0);
+    const reopenedStar = await row(star.selection);
+    assert.deepEqual([reopenedStar.name, reopenedStar.parentId, reopenedStar.outline.type, reopenedStar.outline.pointCount,
+      reopenedStar.x, reopenedStar.y, reopenedStar.width, reopenedStar.height],
+    ["Star", layerStar.parentId, "STAR", 5, movedStar.x, movedStar.y, 80, 80]);
+    assert.ok(Math.abs(reopenedStar.outline.starInnerRadius - ratio) < 1e-7, "FIG preserves the star ratio");
+    console.log("Passed star authoring and FIG reopen", engine, browser.version());
+
+    const beforeParent = await snapshot(0);
+    await canvas.press("f");
+    await press([390, 90], [510, 190]);
+    await tab.mouse.up();
+    const parent = await snapshot(1);
+    assert.equal(parent.children, beforeParent.children + "," + parent.selection);
+    const parentRow = await row(parent.selection);
+    assert.deepEqual([parentRow.x, parentRow.y, parentRow.width, parentRow.height], [390, 90, 120, 100]);
+    const inside = [420, 120], outside = [540, 160];
+    await canvas.press("r");
+    await press(inside, outside);
+    assert.deepEqual(await snapshot(1), parent, "The nested draft leaves the graph alone");
+    await tab.mouse.up();
+    const nested = await snapshot(2);
+    const checkNested = async () => {
+      const frame = await row(parent.selection);
+      const child = frame.contents?.find(candidate => candidate.id === nested.selection);
+      assert.ok(child, "An inside press keeps the rectangle under the frame even after releasing outside");
+      assert.deepEqual([child.parentId, child.x, child.y, child.width, child.height],
+        [frame.id, 420, 120, 120, 40]);
+      assert.deepEqual([child.panel.x + child.panel.dx, child.panel.y + child.panel.dy], [30, 30]);
+    };
+    assert.equal(nested.undo, "Create rectangle");
+    await checkNested();
+    assert.equal(nested.children, parent.children);
+    await canvas.press("r");
+    await press(outside, inside);
+    await tab.mouse.up();
+    const outsideDraw = await snapshot(3);
+    const topLevel = await row(outsideDraw.selection);
+    assert.equal(outsideDraw.children, parent.children + "," + outsideDraw.selection);
+    assert.deepEqual([topLevel.parentId, topLevel.x, topLevel.y, topLevel.width, topLevel.height],
+      [parentRow.parentId, 420, 120, 120, 40]);
+    console.log("Nested rectangle negative control stayed on the page when the drag started outside", engine);
+    await action("undo");
+    assert.equal((await snapshot(4)).children, parent.children);
+    await action("save");
+    await board.and(tab.locator('[data-saved="4"][aria-busy="false"]')).waitFor();
+    const nestedDownload = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const nestedCopy = capture + "/" + engine + "-authoring-nested-rectangle.fig";
+    await (await nestedDownload).saveAs(nestedCopy);
+    await tab.locator("#open-fig-file").setInputFiles(nestedCopy);
+    assert.equal((await snapshot(0)).children, parent.children);
+    await checkNested();
+    await point(450, 140);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator(`[data-selection="${nested.selection}"][aria-busy="false"]`)).waitFor();
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-nested-rectangle.png" });
+    console.log("Passed nested rectangle authoring and FIG reopen", engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
+async function shiftResize(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.resizeRows = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    const action = id => tab.getByTestId(id).click();
+    await action("welcome-skip");
+    await action("home-new-design");
+    const canvas = tab.getByLabel("Drawing");
+    const idle = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`);
+    const point = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const m = c.getContext("2d").getTransform(), rect = c.getBoundingClientRect();
+      return [rect.left + (m.e + x * m.a) / devicePixelRatio,
+        rect.top + (m.f + y * m.d) / devicePixelRatio];
+    }, [x, y]);
+    const move = async (x, y) => tab.mouse.move(...await point(x, y));
+    const drag = async (x, y, dx, dy) => {
+      await move(x, y);
+      await tab.mouse.down();
+      await move(x + dx, y + dy);
+    };
+    const pixels = (x, y) => canvas.evaluate((c, [x, y]) => {
+      const ctx = c.getContext("2d"), m = ctx.getTransform();
+      const px = Math.round(m.e + x * m.a), py = Math.round(m.f + y * m.d);
+      return [Array.from(ctx.getImageData(px, py, 1, 1).data),
+        Array.from(ctx.getImageData(px + 3, py + 3, 1, 1).data)];
+    }, [x, y]);
+    const handle = async (x, y) => assert.deepEqual(await pixels(x, y),
+      [[255, 255, 255, 255], [59, 130, 245, 255]], `transform handle at (${x}, ${y})`);
+    const row = () => tab.evaluate(() => window.resizeRows[0]);
+    const bounds = async expected => {
+      const { x, y, width, height, resizeAspect } = await row();
+      assert.deepEqual([x, y, width, height], expected, "committed resize bounds");
+      assert.equal(resizeAspect, undefined, "Shift must not persist an aspect-ratio lock");
+    };
+    const original = [200, 150, 200, 100], free = [200, 150, 260, 140];
+    const corner = [200, 150, 280, 140], edge = [200, 125, 300, 150];
+    await idle(0).waitFor();
+    await canvas.press("r");
+    await drag(200, 150, 200, 100);
+    await tab.mouse.up();
+    await idle(1).waitFor();
+    await bounds(original);
+    const selection = (await row()).id;
+    for (const [x, y] of [[200, 150], [300, 150], [400, 150], [400, 200],
+      [400, 250], [300, 250], [200, 250], [200, 200]]) await handle(x, y);
+
+    await drag(400, 250, 60, 40);
+    await tab.mouse.up();
+    await idle(2).waitFor();
+    await bounds(free);
+    assert.equal(await idle(2).getAttribute("data-undo"), "Resize");
+    await action("undo");
+    await idle(3).waitFor();
+    await bounds(original);
+    assert.equal(await idle(3).getAttribute("data-undo"), "Create rectangle");
+
+    await drag(400, 250, 60, 40);
+    await handle(460, 290);
+    await tab.keyboard.down("Shift");
+    await handle(480, 290);
+    await tab.keyboard.up("Shift");
+    await handle(460, 290);
+    await tab.keyboard.down("Shift");
+    await bounds(original);
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    await idle(4).waitFor();
+    await bounds(corner);
+    assert.equal(await idle(4).getAttribute("data-selection"), selection);
+    await action("undo");
+    await idle(5).waitFor();
+    await bounds(original);
+
+    await tab.keyboard.down("Shift");
+    await drag(400, 200, 100, 0);
+    await handle(500, 200);
+    await tab.keyboard.press("Escape");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    await idle(5).waitFor();
+    await bounds(original);
+    await handle(400, 200);
+    assert.equal(await idle(5).getAttribute("data-redo"), "Resize");
+    await tab.keyboard.down("Shift");
+    await drag(400, 200, 100, 0);
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    await idle(6).waitFor();
+    await bounds(edge);
+    await action("undo");
+    await idle(7).waitFor();
+    await bounds(original);
+    await action("redo");
+    await idle(8).waitFor();
+    await bounds(edge);
+    await handle(500, 200);
+    const png = capture + "/" + engine + "-shift-resize.png";
+    await tab.screenshot({ path: png });
+
+    await action("save");
+    await idle(8).and(tab.locator('[data-saved="8"]')).waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-shift-resize.fig";
+    await (await download).saveAs(copy);
+    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await idle(0).waitFor();
+    await bounds(edge);
+    await tab.locator(`[data-layer="${(await row()).id}"]`).click();
+    await idle(0).and(tab.locator(`[data-selection="${(await row()).id}"]`)).waitFor();
+    await handle(500, 200);
+    if (engine === "chromium" && process.env.PENCIL_SHIFT_RESIZE_PNG)
+      await writeFile(process.env.PENCIL_SHIFT_RESIZE_PNG, await readFile(png));
+    console.log("Passed Shift resize handles, free/corner/edge geometry, cancellation, undo/redo and FIG reopen",
+      engine, browser.version());
   } finally {
     await profile.close();
   }
@@ -29160,8 +30118,14 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
         else if (authoringOnly) {
-          await drawRectangle(client, engine);
-          await drawAdditionalShapes(client, engine);
+          await authorComponents(client, engine);
+          await updateLibrary(client, engine);
+          await drawVectors(client, engine);
+          if (process.env.PENCIL_SHIFT_RESIZE !== "1") {
+            await drawRectangle(client, engine);
+            await drawAdditionalShapes(client, engine);
+          }
+          await shiftResize(client, engine);
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);

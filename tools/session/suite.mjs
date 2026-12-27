@@ -13,6 +13,9 @@ import { receive } from "../../engine/projection.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
+import { componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase } from "./components.mjs";
+import { boardArchiveCase, boardCases } from "./boards.mjs";
+import { motionArchiveCase, motionCases } from "./motion.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -85,6 +88,32 @@ test("page discovery preserves document order and skips internal canvases", () =
   equal(session.ready().reason, "closed");
 });
 
+test("export settings follow the active target and replay as one undoable edit", () => {
+  const session = openDocument("exports", ids());
+  const view = session.attach("canvas");
+  const reader = session.attach("reader", "read");
+  const edit = (op, options) => ({
+    kind: "exportSetting", target: view.snapshot().exportSettings.target, op, ...options,
+  });
+  equal(view.snapshot().exportSettings.settings, []);
+  const addPage = edit("add");
+  reject(reader, addPage, "forbidden");
+  equal(send(view, addPage).exportSettings.settings, [{ format: "png", scale: 1 }]);
+  const { created } = send(view, create);
+  send(view, select(created));
+  reject(view, addPage, "stale");
+  send(view, edit("add"));
+  reject(view, edit("scale", { index: 1, scale: 2 }), "invalid");
+  const updated = send(view, edit("format", { index: 0, format: "svg" }));
+  equal(updated.exportSettings.settings, [{ format: "svg" }]);
+  equal(send(view, undo).exportSettings.settings, [{ format: "png", scale: 1 }]);
+  equal(send(view, redo).exportSettings.settings, [{ format: "svg" }]);
+  const restored = replay("exports-replay", session.log(), ids(4243));
+  equal(restored.views.get("canvas").snapshot().exportSettings.settings, updated.exportSettings.settings);
+  restored.session.close();
+  session.close();
+});
+
 test("selection can reach a frame child without granting nested edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -146,6 +175,196 @@ test("direct section frames can be selected without gaining edit rights", () => 
   reject(b, select(frame.id), "unknown-layer");
   reject(b, select(leaf.id), "unknown-layer");
   session.close();
+});
+
+test("move a nested frame in its parent without moving its children locally", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const parent = graph.createNode("FRAME", page.id, { x: 100, y: 100, width: 300, height: 300 });
+  const frame = graph.createNode("FRAME", parent.id, { x: 40, y: 40, width: 80, height: 80 });
+  const child = graph.createNode("RECTANGLE", frame.id, { x: 20, y: 20, width: 40, height: 40 });
+  const locked = graph.createNode("FRAME", parent.id, { locked: true });
+  const doc = bindDocument("nested-move", graph);
+  const view = doc.attach("canvas");
+  const state = () => [parent.id, frame.id, child.id, locked.id].map(id => {
+    const { parentId, childIds, x, y, width, height } = graph.getNode(id);
+    return { parentId, childIds: [...childIds], x, y, width, height };
+  });
+  send(view, select(frame.id));
+  const initial = state();
+  reject(view, move(locked.id, 10, 20), "unknown-layer");
+  equal(view.beginDrag(locked.id), null);
+  equal(state(), initial);
+  equal(view.snapshot().revision, 0);
+  send(view, move(frame.id, 40, 40));
+  equal(view.snapshot().revision, 0);
+  const draft = view.beginDrag(frame.id);
+  equal(draft.sample(100, 70), true);
+  draft.cancel();
+  equal(state(), initial);
+  equal(view.snapshot().revision, 0);
+  send(view, move(frame.id, 100, 70));
+  const moved = initial.map((node, i) => i === 1 ? { ...node, x: 100, y: 70 } : node);
+  equal(state(), moved);
+  equal(view.snapshot().selection, [frame.id]);
+  equal(view.snapshot().revision, 1);
+  send(view, undo);
+  equal(state(), initial);
+  equal(view.snapshot().undo, null);
+  send(view, redo);
+  equal(state(), moved);
+  doc.close();
+});
+
+test("resize a layer with one undo step and replay the journal", () => {
+  const doc = openDocument("resize", ids());
+  const view = doc.attach("canvas");
+  const moveOnly = doc.attach("move-only", "move");
+  const [page] = doc.ready().pageIds;
+  const initial = { x: 200, y: 150, width: 200, height: 100 };
+  const resized = { x: 200, y: 125, width: 300, height: 150 };
+  const { created: id } = send(view, { ...create, ...initial });
+  const edit = { kind: "resize", id, ...resized };
+  const bounds = ({ x, y, width, height }) => ({ x, y, width, height });
+  const start = view.snapshot(), originalLog = doc.log();
+  equal(bounds(start.rows[0]), initial);
+  send(view, { ...edit, ...initial });
+  reject(view, { ...edit, id: "missing" }, "unknown-layer");
+  reject(view, { ...edit, id: page }, "unknown-layer");
+  reject(view, { ...edit, width: 0 }, "invalid");
+  reject(view, { ...edit, height: -1 }, "invalid");
+  reject(view, { ...edit, x: Infinity }, "invalid");
+  reject(moveOnly, edit, "forbidden");
+  equal(view.snapshot(), start);
+  equal(doc.log(), originalLog);
+  send(view, edit);
+  const changed = view.snapshot();
+  equal(bounds(changed.rows[0]), resized);
+  equal(changed.selection, start.selection);
+  equal(changed.rows[0].parentId, start.rows[0].parentId);
+  equal([changed.revision, changed.undo], [start.revision + 1, "Resize"]);
+  send(view, undo);
+  equal(bounds(view.snapshot().rows[0]), initial);
+  equal(view.snapshot().undo, start.undo);
+  send(view, redo);
+  equal(bounds(view.snapshot().rows[0]), resized);
+  const copy = replay("resize-copy", doc.log(), ids(5252));
+  const reopened = copy.views.get("canvas").snapshot();
+  equal(bounds(reopened.rows[0]), resized);
+  equal(reopened.selection, [reopened.rows[0].id]);
+  equal(reopened.revision, view.snapshot().revision);
+  copy.session.close();
+  doc.close();
+
+  const graph = new SceneGraph(ids());
+  const locked = graph.createNode("RECTANGLE", graph.getPages()[0].id, { ...initial, locked: true });
+  const imported = bindDocument("locked-resize", graph);
+  const other = imported.attach("canvas");
+  const lockedStart = other.snapshot(), lockedLog = imported.log();
+  reject(other, { ...edit, id: locked.id }, "locked");
+  equal(other.snapshot(), lockedStart);
+  equal(imported.log(), lockedLog);
+  imported.close();
+});
+
+test("reverse parent frames while preserving world bounds, order and cycle rejection", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const board = graph.createNode("FRAME", page.id, { name: "Board", x: 100, y: 100, width: 300, height: 300 });
+  const grid = graph.createNode("FRAME", board.id, { name: "Grid", x: 20, y: 20, width: 260, height: 260 });
+  const cell = graph.createNode("FRAME", grid.id, { name: "Cell", x: 40, y: 40, width: 80, height: 80 });
+  const label = graph.createNode("RECTANGLE", cell.id, { name: "Label", x: 20, y: 20, width: 40, height: 40 });
+  const locked = graph.createNode("FRAME", board.id, { name: "Locked", x: 10, y: 10, width: 50, height: 50, locked: true });
+  const chip = graph.createNode("RECTANGLE", board.id, { name: "Chip", x: 200, y: 10, width: 20, height: 20 });
+  const doc = bindDocument("parent-reversal", graph);
+  const view = doc.attach("canvas");
+  const state = () => ({
+    page: [...graph.getNode(page.id).childIds],
+    nodes: [board.id, grid.id, cell.id, label.id, locked.id, chip.id].map(id => {
+      const { parentId, childIds, x, y, width, height } = graph.getNode(id);
+      const abs = graph.getAbsolutePosition(id);
+      return { parentId, childIds: [...childIds], x, y, width, height, world: [abs.x, abs.y] };
+    }),
+  });
+  send(view, select(cell.id));
+  const initial = state();
+  const logBefore = doc.log().length;
+  // Reject cycles, locked layers/targets, non-containers and invalid indices with zero delta.
+  reject(view, { kind: "reparent", id: grid.id, parentId: cell.id }, "cycle");
+  reject(view, { kind: "reparent", id: board.id, parentId: cell.id }, "cycle");
+  reject(view, { kind: "reparent", id: grid.id, parentId: grid.id }, "cycle");
+  reject(view, { kind: "reparent", id: locked.id, parentId: grid.id }, "locked");
+  reject(view, { kind: "reparent", id: cell.id, parentId: locked.id }, "locked");
+  reject(view, { kind: "reparent", id: cell.id, parentId: chip.id }, "unknown-layer");
+  reject(view, { kind: "reparent", id: cell.id, parentId: board.id, index: -1 }, "invalid");
+  reject(view, { kind: "reparent", id: cell.id, parentId: board.id, index: 1.5 }, "invalid");
+  equal(state(), initial);
+  equal(view.snapshot().revision, 0);
+  equal(doc.log().length, logBefore);
+  equal(view.snapshot().undo, null);
+  // No-op reparent into the current parent and index leaves revision and history untouched.
+  send(view, { kind: "reparent", id: cell.id, parentId: grid.id, index: 0 });
+  equal(view.snapshot().revision, 0);
+  equal(view.snapshot().undo, null);
+  // Promote Cell to Board at index 0, preserving world bounds.
+  send(view, { kind: "reparent", id: cell.id, parentId: board.id, index: 0 });
+  const promoted = state();
+  equal(promoted.nodes[0].childIds, [cell.id, grid.id, locked.id, chip.id]);
+  equal(promoted.nodes[1].childIds, []);
+  equal(promoted.nodes[2].parentId, board.id);
+  equal([promoted.nodes[2].x, promoted.nodes[2].y], [60, 60]);
+  equal(promoted.nodes[2].world, [160, 160]);
+  equal(promoted.nodes[3].world, [180, 180]);
+  equal(view.snapshot().selection, [cell.id]);
+  equal(view.snapshot().revision, 1);
+  // Reverse parent: move Grid into Cell at index 0 (before Label), preserving world bounds.
+  send(view, { kind: "reparent", id: grid.id, parentId: cell.id, index: 0 });
+  const reversed = state();
+  equal(reversed.nodes[0].childIds, [cell.id, locked.id, chip.id]);
+  equal(reversed.nodes[2].childIds, [grid.id, label.id]);
+  equal(reversed.nodes[1].parentId, cell.id);
+  equal([reversed.nodes[1].x, reversed.nodes[1].y], [-40, -40]);
+  equal(reversed.nodes[1].world, [120, 120]);
+  equal(reversed.nodes[2].world, [160, 160]);
+  equal(reversed.nodes[3].world, [180, 180]);
+  equal(view.snapshot().revision, 2);
+  // After reversal, Cell -> Grid is now a cycle and must be rejected with zero delta.
+  reject(view, { kind: "reparent", id: cell.id, parentId: grid.id }, "cycle");
+  equal(state(), reversed);
+  equal(view.snapshot().revision, 2);
+  // Reorder sibling Grid after Label within Cell without moving world bounds.
+  send(view, { kind: "reparent", id: grid.id, parentId: cell.id, index: 1 });
+  const reordered = state();
+  equal(reordered.nodes[2].childIds, [label.id, grid.id]);
+  equal(reordered.nodes[1].world, [120, 120]);
+  equal(view.snapshot().revision, 3);
+  // Undo all three steps cleanly and redo back to the reversed state.
+  send(view, undo);
+  equal(state(), reversed);
+  send(view, undo);
+  equal(state(), promoted);
+  send(view, undo);
+  equal(state(), initial);
+  equal(view.snapshot().undo, null);
+  send(view, redo);
+  equal(state(), promoted);
+  send(view, redo);
+  equal(state(), reversed);
+  send(view, redo);
+  equal(state(), reordered);
+  doc.close();
+  // Replay a fresh openDocument journal containing reparent to frame and back to page.
+  const src = openDocument("reparent-replay", ids());
+  const sv = src.attach("canvas");
+  const outer = send(sv, { kind: "create", shape: "FRAME", name: "Outer", x: 100, y: 100, width: 200, height: 200 }).created;
+  const inner = send(sv, { kind: "create", shape: "FRAME", name: "Inner", x: 140, y: 140, width: 80, height: 80 }).created;
+  send(sv, { kind: "reparent", id: inner, parentId: outer, index: 0 });
+  send(sv, { kind: "reparent", id: inner, parentId: src.ready().pageIds[0], index: 0 });
+  const replayed = replay("reparent-replay-copy", src.log(), ids());
+  equal(replayed.views.get("canvas").snapshot().rows.map(r => [r.name, r.x, r.y]),
+    sv.snapshot().rows.map(r => [r.name, r.x, r.y]));
+  replayed.session.close();
+  src.close();
 });
 
 test("frames in nested sections can be selected for navigation only", () => {
@@ -1315,7 +1534,7 @@ test("selection reaches swatches through section rows without granting edits", (
   session.close();
 });
 
-test("deeper frame selection follows ancestry without changing edit ownership", () => {
+test("deeper frame selection follows ancestry without granting paint or structural edits", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
   const top = graph.createNode("FRAME", page.id, {});
@@ -1335,10 +1554,10 @@ test("deeper frame selection follows ancestry without changing edit ownership", 
     reject(a, select(id), "unknown-layer");
   }
   for (const id of [inner.id, leaf.id]) {
-    reject(a, move(id, 10), "unknown-layer");
+    if (id === leaf.id) reject(a, move(id, 10), "unknown-layer");
     reject(a, pick(id, 0.5), "unknown-layer");
     reject(a, { kind: "delete", id }, "unknown-layer");
-    equal(a.beginDrag(id), null);
+    if (id === leaf.id) equal(a.beginDrag(id), null);
   }
   equal(a.snapshot().revision, 0);
   equal(a.snapshot().dirty, false);
@@ -1863,6 +2082,51 @@ test("create a directed line in one edit and reject invalid geometry", () => {
   doc.close();
 });
 
+test("create a rectangle in a frame and replay its parent through history", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("nested", graph);
+  const view = doc.attach("canvas");
+  const leaf = send(view, create).created;
+  const frame = send(view, { ...create, shape: "FRAME", x: 300, y: 120 }).created;
+  const before = view.snapshot();
+  const rectangle = { ...create, shape: "RECTANGLE", parentId: frame, x: -6, y: 12 };
+  const result = send(view, rectangle);
+  const child = result.created;
+  const check = () => {
+    const { parentId, x, y, width, height } = graph.getNode(child);
+    equal([parentId, x, y, width, height], [frame, -6, 12, 80, 60]);
+    equal(graph.getNode(frame).childIds, [child]);
+    equal(view.snapshot().rows.map(row => row.id), [leaf, frame]);
+  };
+  check();
+  equal([result.selection, result.revision, result.undo],
+    [[child], before.revision + 1, "Create rectangle"]);
+  send(view, undo);
+  equal(graph.getNode(frame).childIds, []);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  const played = replay("nested-copy", doc.log(), ids(6363));
+  equal(played.views.get("canvas").snapshot().rows.map(row => row.emptyFrame), [undefined, undefined]);
+  played.session.close();
+
+  const hidden = graph.createNode("FRAME", before.page, { visible: false });
+  const locked = graph.createNode("FRAME", before.page, { locked: true });
+  const hiddenChild = graph.createNode("FRAME", hidden.id, {});
+  const other = graph.createNode("FRAME", graph.addPage("Other").id, {});
+  const stable = view.snapshot(), journal = doc.log(), count = graph.nodes.size;
+  for (const parentId of [undefined, null, "", 1, "missing", leaf, before.page,
+    hidden.id, locked.id, hiddenChild.id, other.id]) {
+    reject(view, { ...rectangle, parentId }, "invalid");
+    equal(view.snapshot(), stable);
+  }
+  reject(view, { ...rectangle, shape: "ELLIPSE" }, "invalid");
+  reject(view, move(child, 1, 2), "unknown-layer");
+  equal(graph.nodes.size, count);
+  equal(doc.log(), journal);
+  doc.close();
+});
+
 test("create and move a top-level frame in separate undo steps", () => {
   const graph = new SceneGraph(ids());
   const doc = bindDocument("frame", graph);
@@ -1968,6 +2232,46 @@ test("create and move a top-level polygon in separate undo steps", () => {
   const journal = doc.log();
   for (const geometry of [{ width: 0 }, { height: 0 }, { width: Infinity }, { height: 4097 }]) {
     reject(view, { ...polygon, ...geometry }, "invalid");
+    equal(view.snapshot(), created);
+  }
+  equal(doc.log(), journal);
+  send(view, move(id, 404, 220));
+  equal([view.snapshot().rows.at(-1).x, view.snapshot().undo], [404, "Move"]);
+  send(view, undo);
+  equal(view.snapshot().rows, created.rows);
+  send(view, undo);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  equal(view.snapshot().rows, created.rows);
+  send(view, redo);
+  equal(view.snapshot().rows.at(-1).x, 404);
+  doc.close();
+});
+
+test("create a top-level star with independent move and creation history", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("star", graph);
+  const view = doc.attach("canvas");
+  send(view, create);
+  const before = view.snapshot();
+  const star = { ...create, shape: "STAR", name: "Star", x: 380, y: 220, width: 80, height: 60 };
+  const id = send(view, star).created;
+  const created = view.snapshot();
+  const check = () => {
+    const node = graph.getNode(id);
+    equal([node.type, node.pointCount, node.starInnerRadius, node.parentId, node.name, node.strokes, node.childIds],
+      ["STAR", 5, (3 - Math.sqrt(5)) / 2, before.page, "Star", [], []]);
+    equal(node.fills, [{ type: "SOLID", color: { r: 217 / 255, g: 217 / 255, b: 217 / 255, a: 1 },
+      opacity: 1, visible: true }]);
+  };
+  check();
+  const { kind, shape, ...bounds } = star;
+  equal(created.rows, [...before.rows, { id, parentId: before.page, ...bounds, opacity: 1 }]);
+  equal([created.selection, created.revision, created.undo], [[id], before.revision + 1, "Create star"]);
+  const journal = doc.log();
+  for (const geometry of [{ width: 0 }, { height: 0 }, { width: Infinity }, { height: 4097 }]) {
+    reject(view, { ...star, ...geometry }, "invalid");
     equal(view.snapshot(), created);
   }
   equal(doc.log(), journal);
@@ -2850,6 +3154,73 @@ test("variable bindings refuse to reshape path lettering", () => {
   doc.close();
 });
 
+test("variable values and modes cannot erase pre-bound path lettering", () => {
+  const results = [];
+  for (const kind of ["variableValue", "variableMode"]) {
+    const { graph, outer, inner, variable } = variables();
+    variable("path-size", "FLOAT", "primitives", { base: { aliasId: "size" } });
+    const id = graph.createNode("TEXT", inner, {
+      text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "path-size" },
+    }).id;
+    graph.updateNode(id, {
+      textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+      derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+    });
+    const doc = bindDocument("path variable", graph);
+    const view = doc.attach("writer");
+    send(view, create);
+    send(view, undo);
+    const state = () => {
+      const { revision, undo, redo, dirty } = view.snapshot();
+      const { fontSize, textPathData, derivedTextGlyphs } = graph.getNode(id);
+      return structuredClone({ revision, undo, redo, dirty, fontSize,
+        path: !!textPathData, glyphs: derivedTextGlyphs?.length ?? 0,
+        value: graph.variables.get("size").valuesByMode.light, modes: graph.getNode(outer).variableModes,
+        textPathData, derivedTextGlyphs });
+    };
+    const before = state();
+    const intent = kind === "variableValue" ? setValue("size", "light", 52) : setMode(outer, "dark");
+    const reason = measured(() => view.apply(view.request(intent))).reason ?? null;
+    results.push({ kind, reason, actual: state(), expected: before });
+    doc.close();
+  }
+  equal(results.map(({ kind, reason, actual }) => ({ kind, reason, ...actual })),
+    results.map(({ kind, expected }) => ({ kind, reason: "invalid", ...expected })));
+});
+
+test("unaffected variable values and modes still apply with path lettering present", () => {
+  const { graph, page, outer, leaf } = variables();
+  const ordinary = graph.createNode("TEXT", outer, {
+    text: "Go", textAutoResize: "NONE", boundVariables: { text: "label" },
+  }).id;
+  const path = graph.createNode("TEXT", page, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "size" },
+  }).id;
+  graph.updateNode(path, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const { textPathData, derivedTextGlyphs } = graph.getNode(path);
+  graph.updateNode(leaf, { boundVariables: { width: "size" } });
+  const doc = bindDocument("unaffected path variable", graph);
+  const view = doc.attach("writer");
+  const initial = view.snapshot();
+  measured(() => {
+    send(view, setValue("size", "light", 40));
+    send(view, setMode(outer, null));
+  });
+  equal(view.snapshot(), initial);
+  measured(() => {
+    send(view, setValue("size", "dark", 64));
+    send(view, setValue("label", "base", "Stop"));
+    send(view, setMode(outer, "dark"));
+  });
+  equal([view.snapshot().revision, graph.getNode(ordinary).text, graph.getNode(leaf).width,
+    graph.getNode(path).textPathData, graph.getNode(path).derivedTextGlyphs],
+  [3, "Stop", 64, textPathData, derivedTextGlyphs]);
+  doc.close();
+});
+
 test("variable bindings and their history require a text measurer", () => {
   const { graph, leaf, label } = bindable();
   graph.updateNode(label, { textAutoResize: "HEIGHT" });
@@ -3582,6 +3953,193 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 101) throw Error(`incomplete session suite: ${passed.length} of 101`);
+{
+  const { graph, page } = variables();
+  const component = graph.createNode("COMPONENT", page);
+  const source = graph.createNode("TEXT", component.id, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: "size" },
+  });
+  const instance = graph.createInstance(component.id, page);
+  const copy = graph.getNode(instance.childIds[0]);
+  graph.updateNode(copy.id, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const doc = bindDocument("instance path variable", graph);
+  const view = doc.attach("writer");
+  const state = () => structuredClone({
+    snapshot: view.snapshot(), modes: source.variableModes, size: source.fontSize,
+    copySize: copy.fontSize, path: copy.textPathData, glyphs: copy.derivedTextGlyphs,
+  });
+  const before = state();
+  const { reason } = measured(() => view.apply(view.request(setMode(source.id, "dark"))));
+  await Promise.resolve();
+  test("a variable mode cannot erase path lettering during component sync", () =>
+    equal([reason, state()], ["invalid", before]));
+  doc.close();
+}
+
+const tokenFiles = (...documents) => documents.map((content, index) => ({
+  path: `Theme/${["Light", "Dark"][index]}.tokens.json`, text: JSON.stringify(content),
+}));
+const tokenColor = (r, g, b) => ({ $type: "color", $value: { colorSpace: "srgb", components: [r, g, b] } });
+const aliasToken = { $type: "color", $value: "{brand.primary}" };
+const tokenImport = { kind: "designTokensImport", files: tokenFiles(
+  { brand: { primary: tokenColor(1, 0, 0) }, semantic: { accent: aliasToken } },
+  { brand: { primary: tokenColor(0, 0, 1) }, semantic: { accent: aliasToken } },
+) };
+
+test("design tokens preserve two modes and aliases through one import step, export and replay", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("tokens", graph);
+  const view = doc.attach("writer"), reader = doc.attach("reader", "read");
+  const result = send(view, tokenImport);
+  const { collectionIds: [collection], variableIds: [primary, accent], counts, skipped, issues } = result;
+  const [light, dark] = graph.variableCollections.get(collection).modes;
+  equal([light.name, dark.name, counts, skipped, issues], ["Light", "Dark", { added: 2, updated: 0, skipped: 0 }, [], []]);
+  equal(graph.variables.get(accent).valuesByMode, { [light.modeId]: { aliasId: primary }, [dark.modeId]: { aliasId: primary } });
+  equal([reader.snapshot().revision, reader.snapshot().undo], [1, null]);
+  equal(view.snapshot().undo, "Import design tokens");
+  const output = reader.exportDesignTokens();
+  equal(output.files.length, 3);
+  equal(output.issues, []);
+  equal([...output.variables.values()], [primary, accent, primary, accent]);
+  const exported = { kind: "designTokensImport", files: output.files.map(({ path, content }) => ({ path, text: JSON.stringify(content) })) };
+  const other = bindDocument("round trip", new SceneGraph(ids(94)));
+  const copy = other.attach("writer");
+  send(copy, exported);
+  equal(copy.exportDesignTokens().files, output.files);
+  other.close();
+  send(view, undo);
+  equal([view.snapshot().undo, view.snapshot().redo, reader.exportDesignTokens().files],
+    [null, "Import design tokens", []]);
+  send(view, redo);
+  equal(reader.exportDesignTokens().files, output.files);
+  const before = view.snapshot();
+  send(view, tokenImport);
+  equal(view.snapshot().revision, before.revision);
+  send(view, { kind: "variableValue", id: primary, modeId: dark.modeId, value: { r: 0, g: 1, b: 0, a: 1 } });
+  const replayed = replay("tokens", doc.log(), ids(95));
+  equal(replayed.views.get("writer").exportDesignTokens().files, reader.exportDesignTokens().files);
+  replayed.session.close();
+  reader.detach();
+  equal(reader.exportDesignTokens().reason, "detached");
+  doc.close();
+});
+
+test("token import reports missing targets and rejects restricted or malformed requests", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("token refusals", graph);
+  const view = doc.attach("writer");
+  const broken = { kind: "designTokensImport", files: tokenFiles({ ghost: { ...aliasToken, $value: "{missing}" } }) };
+  const { skipped } = send(view, broken);
+  equal(skipped, [{ name: "ghost", collection: "Theme", reason: "missing-alias" }]);
+  const before = view.snapshot();
+  const bad = send(view, { kind: "designTokensImport", files: [{ path: "invalid.json", text: "{" }] });
+  equal([bad.counts, bad.issues, view.snapshot().revision], [
+    { added: 0, updated: 0, skipped: 0 }, [{ kind: "invalid-file", file: "invalid.json" }], before.revision,
+  ]);
+  for (const files of [undefined, {}, [], [null], [undefined], new Array(1), [{ path: 4, text: "" }], [{ path: "x", text: false }]])
+    reject(view, { kind: "designTokensImport", files }, "invalid");
+  for (const access of ["read", "move"]) reject(doc.attach(access, access), tokenImport, "forbidden");
+  const page = graph.getPages()[0];
+  graph.createNode("TEXT", page.id, { text: "No measurer", textAutoResize: "HEIGHT" });
+  reject(view, tokenImport, "unmeasured-text");
+  reject(view, undo, "unmeasured-text");
+  doc.close();
+});
+
+test("token import cannot erase baked path lettering", () => {
+  const graph = new SceneGraph(ids());
+  const collection = graph.createCollection("Theme");
+  graph.renameMode(collection.id, collection.defaultModeId, "Light");
+  const size = graph.createVariable("size", "FLOAT", collection.id, 40);
+  const path = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: size.id },
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const doc = bindDocument("token path", graph), view = doc.attach("writer");
+  const before = structuredClone([path.textPathData, path.derivedTextGlyphs, view.snapshot()]);
+  reject(view, { kind: "designTokensImport", files: tokenFiles({ size: { $type: "number", $value: 80 } }) }, "invalid");
+  equal([path.textPathData, path.derivedTextGlyphs, view.snapshot()], before);
+  equal(graph.variables.get(size.id).valuesByMode[collection.defaultModeId], 40);
+  doc.close();
+});
+
+{
+  const doc = bindDocument("token stylesheet", new SceneGraph(ids()));
+  const view = doc.attach("writer"), reader = doc.attach("reader", "read");
+  equal(await reader.exportTokenStylesheet(), { css: "", issues: [] });
+  send(view, tokenImport);
+  const { css, issues } = await reader.exportTokenStylesheet();
+  equal(issues, []);
+  equal(css.startsWith(":root {"), true);
+  equal(css.split("--color-semantic-accent: var(--color-brand-primary);").length, 3);
+  equal(css.includes('[data-theme="dark"]'), true);
+  equal((await reader.exportTokenStylesheet({ format: "tailwind" })).css.startsWith("@theme {"), true);
+  reader.detach();
+  equal((await reader.exportTokenStylesheet()).reason, "detached");
+  doc.close();
+  passed.push("read-only token stylesheet exports CSS and Tailwind without changing history");
+}
+
+if (typeof WorkerGlobalScope === "undefined") {
+  const session = openDocument("pdf", ids());
+  const view = session.attach("canvas");
+  const page = view.snapshot().exportSettings.target;
+  const { created } = send(view, create);
+  send(view, select());
+  send(view, { kind: "exportSetting", target: page, op: "add" });
+  send(view, { kind: "exportSetting", target: page, op: "format", index: 0, format: "pdf" });
+  const before = view.snapshot();
+  equal(before.exportSettings.exportable, true);
+  const file = await view.exportCurrent(page);
+  const raw = new TextDecoder().decode(file.data);
+  equal(file.mimeType, "application/pdf");
+  equal(raw.slice(0, 5), "%PDF-");
+  equal(raw.match(/\/Count\s+(\d+)/)?.[1], "1");
+  equal(raw.match(/\/MediaBox\s*\[([^\]]+)\]/)?.[1].trim().split(/\s+/).map(Number), [0, 0, 80, 60]);
+  equal(view.snapshot(), before);
+  send(view, select(created));
+  for (const [target, message] of [[page, "stale"], [undefined, "No supported export setting"]]) {
+    await view.exportCurrent(target).then(
+      () => { throw Error("export should have refused"); },
+      error => equal(error.message, message),
+    );
+  }
+  send(view, select());
+  send(view, { kind: "exportSetting", target: page, op: "format", index: 0, format: "pptx" });
+  const beforePPTX = view.snapshot();
+  equal(beforePPTX.exportSettings.settings, [{ format: "pptx" }]);
+  equal(beforePPTX.exportSettings.exportable, true);
+  const pptx = await view.exportCurrent(page);
+  equal(pptx.mimeType, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+  equal(pptx.fileName.endsWith(".pptx"), true);
+  equal([...pptx.data.slice(0, 4)], [80, 75, 3, 4]);
+  equal(view.snapshot(), beforePPTX);
+  session.close();
+  passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
+}
+
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 115 : 114;
+if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
+componentCases(test, equal, ids, send);
+boardCases(test, equal, ids, send, reject);
+motionCases(test, equal, ids, send);
+const expected = typeof WorkerGlobalScope === "undefined" ? 133 : 127;
+if (typeof WorkerGlobalScope === "undefined") {
+  await componentArchiveCase(equal, ids, send);
+  passed.push("component swaps and overrides survive FIG save and reopen");
+  await nestedComponentArchiveCase(equal, ids, send);
+  passed.push("nested swaps and resets match Core with text, variable and slot overrides");
+  await libraryComponentArchiveCase(equal, ids, send);
+  passed.push("local library updates and protected provenance survive FIG reopen");
+  await boardArchiveCase(equal, ids, send);
+  passed.push("board JAM save and reopen preserves document kind, board nodes, and connector bindings");
+  await motionArchiveCase(equal, ids);
+  passed.push("motion samples survive FIG save and reopen");
+}
+if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

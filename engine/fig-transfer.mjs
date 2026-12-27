@@ -1,5 +1,8 @@
 import { isEqual } from "es-toolkit/predicate";
 import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
+// The icons barrel also loads symbol fonts, which this worker does not use.
+import { createIconifyProvider } from "../node_modules/@open-pencil/core/dist/icons/provider.js";
+import { placeIcon } from "../node_modules/@open-pencil/core/dist/icons/render.js";
 import { materializeFigFragment } from "@open-pencil/fig";
 import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
 import { convertFontFeatures, FONT_FEATURE_DEFAULTS, forEachImageReference } from "@open-pencil/fig/node-change";
@@ -7,20 +10,28 @@ import { initCodec } from "@open-pencil/kiwi/fig/codec";
 import { figFileKind, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/container";
 import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
 import { convertColor } from "@open-pencil/scene-graph/color";
-import { computeImageHash, imageHeader } from "@open-pencil/scene-graph/images";
+import { BLACK } from "@open-pencil/scene-graph/constants";
+import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
 import { createDefaultNode } from "@open-pencil/scene-graph/node-defaults";
-import { OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
+import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
+import { copyVariableTables, layerDependencies, libraryModeOf, matchLibraryResources,
+  withoutLibraryKey } from "@open-pencil/scene-graph/transfer";
+import { mapVariableValueReferences, variableValueReferences } from "@open-pencil/scene-graph/variables";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { inflateSync } from "fflate";
 import { preflight } from "./archive.mjs";
 import { checkSize, decodeFigmaHtmlPayload, wrapFigmaClipboardHtml } from "./transfer-format.mjs";
+import { fetchIconSet, visibleImageFillIndex } from "./transfer-media.mjs";
 import { TransferError } from "./transfer.mjs";
 
 const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
 const types = new Set(["RECTANGLE", "TEXT", ...containers]);
+const pageContainers = new Set([...containers, "COMPONENT_SET"]);
+const variableTypes = new Set(["VARIABLE", "VARIABLE_SET"]);
 const numeric = ["width", "height", "opacity", "rotation", "cornerRadius", "fontSize", "fontWeight"];
 const flags = ["visible", "locked", "flipX", "flipY", "clipsContent", "italic", "autoRename"];
 const strings = ["name", "text", "fontFamily", "fontStyle", "textAlignHorizontal", "textAlignVertical",
@@ -32,6 +43,7 @@ const textClaims = new Set(["text", "styleRuns", "textParagraphs"]);
 const notCopied = new Set(["id", "parentId", "childIds", "type", "x", "y", "source", "expanded",
   "derivedLayout", "textPicture", "derivedTextGlyphs", "derivedTextHeight"]);
 const clipboardFileKey = "exact-open-pencil";
+const iconSize = 24;
 const clipboardFontDefaults = new Map(convertFontFeatures(FONT_FEATURE_DEFAULTS).map(({ tag, enabled }) => [tag, enabled]));
 const bad = () => new TransferError("MALFORMED_PAYLOAD");
 const unsupported = () => new TransferError("UNSUPPORTED_FLAVOR");
@@ -44,6 +56,11 @@ function fields(node, keys, accepts) {
     return [[key, node[key]]];
   }));
 }
+
+const recordOf = accepts => value => value && typeof value === "object" && !Array.isArray(value) &&
+  Object.values(value).every(accepts);
+const referenceRecord = recordOf(value => typeof value === "string" && !!value);
+const bindingFields = ["boundVariables", "variableModes", "variableBindingScales"];
 
 function paint(fill) {
   if (!fill || !["SOLID", "IMAGE"].includes(fill.type)) throw unsupported();
@@ -71,6 +88,8 @@ function layer(node) {
     ...fields(node, numeric, Number.isFinite),
     ...fields(node, flags, x => typeof x === "boolean"),
     ...fields(node, strings, x => typeof x === "string" || x === null),
+    ...fields(node, ["boundVariables", "variableModes"], referenceRecord),
+    ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
   if (!fits(result.width, result.height) || !Array.isArray(node.fills)) throw bad();
   if (result.opacity !== undefined && (result.opacity < 0 || result.opacity > 1)) throw bad();
@@ -102,7 +121,8 @@ function capture(node, graph) {
     throw unsupported();
   const mirroredCorners = !node.independentCorners && cornerKeys.every(key => node[key] === node.cornerRadius);
   const pluginData = node.pluginData.filter(entry => entry.pluginId !== OPEN_PENCIL_PLUGIN_ID ||
-    !((entry.key === "textDirection" && entry.value === node.textDirection) ||
+    !(entry.key === OPEN_PENCIL_PLUGIN_DATA.boundVariables.key ||
+      (entry.key === "textDirection" && entry.value === node.textDirection) ||
       (entry.key === "layoutDirection" && entry.value === "AUTO")));
   const fontFeatures = node.fontFeatures.filter(({ tag, enabled }) => clipboardFontDefaults.get(tag) !== enabled);
   if (Object.entries({ ...node, pluginData, fontFeatures }).some(([key, value]) =>
@@ -120,6 +140,82 @@ function capture(node, graph) {
       return { name, bytes, mimeType: header.type };
     });
   return { kind: "layer", type: node.type, props, assets, claims: claims && [...claims.keys()] };
+}
+
+function reuseOriginals(incoming, existing, assetKey) {
+  const local = new Map();
+  for (const item of existing.values()) if (!item.key) local.set(assetKey(item), item);
+  return incoming.flatMap(item => {
+    const direct = existing.get(item.id);
+    const original = direct && assetKey(direct) === item.key &&
+      (!direct.key || direct.version === item.version) ? direct : local.get(item.key);
+    return original ? [[item, original]] : [];
+  });
+}
+
+function planVariables(graph, { variables, collections }, sameDocument, issued) {
+  const reuse = matchLibraryResources(graph, { variables, collections, styles: [] });
+  if (sameDocument) {
+    for (const [source, original] of reuseOriginals(collections, graph.variableCollections, collectionAssetKey)) {
+      reuse.collections.set(source.id, original.id);
+      for (const mode of source.modes) {
+        const originalMode = original.modes.find(candidate => candidate.modeId === mode.modeId) ??
+          original.modes.find(candidate => libraryModeOf(candidate) === libraryModeOf(mode)) ??
+          original.modes.find(candidate => candidate.name === mode.name);
+        if (originalMode) reuse.modes.set(mode.modeId, originalMode.modeId);
+      }
+    }
+    for (const [source, original] of reuseOriginals(variables, graph.variables, variableAssetKey))
+      reuse.variables.set(source.id, original.id);
+  }
+  // Leave dangling aliases dangling, even if the foreign GUID names something here.
+  const present = new Set(variables.map(variable => variable.id));
+  const missing = new Set();
+  for (const variable of variables)
+    for (const value of Object.values(variable.valuesByMode))
+      for (const id of variableValueReferences(value))
+        if (!present.has(id)) missing.add(id);
+  const reserved = new Set([...issued, ...missing]);
+  const nextId = () => graph.nextNodeId(reserved);
+  const variableIds = new Map(variables.map(({ id }) => [id, reuse.variables.get(id) ?? nextId()]));
+  const collectionIds = new Map(collections.map(({ id }) => [id, reuse.collections.get(id) ?? nextId()]));
+  const modeIds = new Map(collections.flatMap(({ modes }) => modes.map(({ modeId }) =>
+    [modeId, reuse.modes.get(modeId) ?? nextId()])));
+  for (const id of missing)
+    if (graph.isEntityIdTaken(id) || issued.has(id)) variableIds.set(id, nextId());
+  const variable = id => variableIds.get(id) ?? id;
+  const collection = id => collectionIds.get(id) ?? id;
+  const mode = id => modeIds.get(id) ?? id;
+  const own = item => reuse.local.has(item.id) ? withoutLibraryKey(item) : item;
+  return {
+    collections: collections.filter(item => !reuse.collections.has(item.id)).map(item => ({
+      ...own(item), id: collection(item.id), defaultModeId: mode(item.defaultModeId),
+      modes: item.modes.map(entry => ({ ...entry, modeId: mode(entry.modeId),
+        ...(item.key && !reuse.local.has(item.id) && { libraryModeId: libraryModeOf(entry) }),
+      })),
+      variableIds: item.variableIds.map(variable),
+    })),
+    variables: variables.filter(item => !reuse.variables.has(item.id)).map(item => ({
+      ...own(item), id: variable(item.id), collectionId: collection(item.collectionId),
+      valuesByMode: Object.fromEntries(Object.entries(item.valuesByMode).map(([id, value]) =>
+        [mode(id), mapVariableValueReferences(value, variable, mode)])),
+    })),
+    remap(props) {
+      if (props.boundVariables) props.boundVariables = Object.fromEntries(
+        Object.entries(props.boundVariables).map(([field, id]) => [field, variable(id)]));
+      if (props.variableModes) props.variableModes = Object.fromEntries(
+        Object.entries(props.variableModes).map(([id, modeId]) => [collection(id), mode(modeId)]));
+    },
+  };
+}
+
+function copyTransferVariables(source, target, nodes) {
+  const { variables, collections } = layerDependencies(source, nodes);
+  copyVariableTables(target, variables, collections, () => [source]);
+  for (const id of variables) {
+    const variable = source.variables.get(id);
+    if (variable.deleted) target.addVariable(structuredClone(variable));
+  }
 }
 
 function clipboardChunks(binary) {
@@ -168,7 +264,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
     if (message.pasteAssetType != null && message.pasteAssetType !== "UNKNOWN") throw unsupported();
     for (const change of message.nodeChanges) {
       if ((change.type === "COMPONENT" || !types.has(change.type)) &&
-          !["SYMBOL", "DOCUMENT", "CANVAS"].includes(change.type))
+          !variableTypes.has(change.type) && !["SYMBOL", "DOCUMENT", "CANVAS"].includes(change.type))
         throw unsupported();
       if (change.type === "INSTANCE" && !change.symbolData?.symbolID) throw bad();
     }
@@ -217,15 +313,41 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
     nodes.push({ id, parentId, x, y, childIds, name, text, dependencyIds, ...captured });
     for (let i = childIds.length - 1; i >= 0; i--) pending.push([childIds[i], id]);
   }
-  return { sourcePageId, sourceDocId, nodes };
+  const variableResources = graph.variables.size || graph.variableCollections.size ? {
+    collections: [...graph.variableCollections.values()], variables: [...graph.variables.values()],
+  } : undefined;
+  return { sourcePageId, sourceDocId, nodes, variableResources };
 }
 
-export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage }) {
+export function editableImageFillIndex(graph, node, page) {
+  if (!node || graph.pageOf(node.id) !== page || overrideTarget(graph, node) ||
+      graph.closest(node.id, ancestor => ancestor.locked || ancestor.internalOnly || ancestor.isMask)) return;
+  return visibleImageFillIndex(node.fills);
+}
+
+export function imageCropWindow(graph, node, index) {
+  const fill = node.fills[index];
+  const bytes = graph.images.get(fill.imageHash);
+  const image = bytes && imageHeader(bytes);
+  if (!image || node.width <= 0 || node.height <= 0) return;
+  const transform = (fill.imageScaleMode === "CROP" && fill.imageTransform) ||
+    coverImageTransform(node.width, node.height, image.width, image.height);
+  const { m00: width, m01, m02: x, m10, m11: height, m12: y } = transform;
+  if (m01 !== 0 || m10 !== 0 || width <= 0 || height <= 0 ||
+      ![x, y, width, height].every(Number.isFinite)) return;
+  return { x, y, width, height };
+}
+
+export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage,
+  isWholeLayer }) {
   const { doc: id, page } = state;
   const issued = new Set();
   const ensureActive = () => {
     if (signal?.aborted || handleStore.disposed) throw new TransferError("CANCELLED");
   };
+  const framing = node => pageContainers.has(node.type) && !isWholeLayer?.(node);
+  // As the page validator does: only a section that does not stand alone needs a container first.
+  const needsFramedPage = node => node.type === "SECTION" && !isWholeLayer?.(node);
   const validateRemove = ids => {
     ensureActive();
     const selected = new Set(ids);
@@ -245,16 +367,18 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       }
     }
     const remaining = graph.getChildren(page).filter(node => !selected.has(node.id));
-    if (!containers.has(remaining[0]?.type) && remaining.some(node => containers.has(node.type)))
+    if (!pageContainers.has(remaining[0]?.type) && remaining.some(needsFramedPage))
       throw unsupported();
     return roots;
   };
-  const preservePageOrder = () => {
+  const preservePageOrder = inserted => {
     const layers = graph.getChildren(page);
-    if (!containers.has(layers[0]?.type)) {
-      const firstContainer = layers.find(node => containers.has(node.type));
-      if (firstContainer) graph.insertChildAt(firstContainer.id, page, 0);
-    }
+    if (pageContainers.has(layers[0]?.type)) return;
+    const added = new Set(inserted);
+    // A pasted frame leads a page that had none; otherwise move only what the validator requires.
+    const lead = layers.find(layers.some(node => !added.has(node.id) && framing(node))
+      ? node => added.has(node.id) && needsFramedPage(node) : framing);
+    if (lead) graph.insertChildAt(lead.id, page, 0);
   };
   const transferNodes = () => {
     const nodes = [], queue = [...graph.getChildren(page)].reverse();
@@ -316,6 +440,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
           for (const child of graph.getChildren(node.id).reverse()) subtree.push([child, node.id]);
         }
       }
+      copyTransferVariables(graph, scene, scene.getAllNodes());
       await initCodec();
       const html = await buildFigmaClipboardHTML(roots, scene);
       ensureActive();
@@ -349,9 +474,8 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
     async updateNode(id, { fills }, label, { signal: editSignal, mimeType } = {}) {
       ensureActive();
       const node = graph.getNode(id);
-      if (!node || graph.pageOf(id) !== page || overrideTarget(graph, node) ||
-          graph.closest(id, ancestor => ancestor.locked || ancestor.internalOnly || ancestor.isMask)) throw unsupported();
-      const index = node.fills.findIndex(fill => fill.type === "IMAGE");
+      const index = editableImageFillIndex(graph, node, page);
+      if (index === undefined) throw unsupported();
       if (index < 0 || fills[index]?.type !== "IMAGE") throw bad();
       const { imageHandleId, imageDigest, editableLink, cropRect, ...fill } = fills[index];
       const bytes = imageHandleId === undefined ? graph.images.get(fill.imageHash) : handleStore.read(imageHandleId);
@@ -387,7 +511,23 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       if (imageHandleId !== undefined) handleStore.release(imageHandleId);
       return group;
     },
-    async commitBatch(label, inserted) {
+    async insertIcon({ name, point, fetchImpl, signal: fetchSignal }) {
+      ensureActive();
+      if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) throw bad();
+      const provider = createIconifyProvider({
+        fetchCollection: () => fetchIconSet({ name, fetchImpl, signal: fetchSignal }),
+      });
+      const icon = (await provider.icons([name], iconSize)).get(name);
+      ensureActive();
+      if (!icon?.paths.length) throw new TransferError("FETCH_FAILED");
+      return view.recordTransfer(state, "Insert icon", () => {
+        const frame = placeIcon(graph, page, icon, { size: iconSize, color: BLACK,
+          overrides: { x: Math.round(point.x - iconSize / 2), y: Math.round(point.y - iconSize / 2) } });
+        validatePage?.();
+        return [frame.id];
+      });
+    },
+    async commitBatch(label, inserted, payload) {
       const images = new Map(), created = new Map(), roots = [], handles = [], claims = new Map();
       for (const node of inserted) {
         ensureActive();
@@ -421,6 +561,8 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         if (node.kind === "layer") {
           type = node.type;
           props = layer({ ...node.props, type });
+          if (!payload?.variableResources && bindingFields.some(field => Object.keys(props[field] ?? {}).length))
+            throw bad();
           if (node.claims !== undefined) {
             const address = parseInstanceLayerId(node.id);
             if (type !== "TEXT" || !Array.isArray(node.claims) ||
@@ -453,11 +595,16 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       for (const { type, props } of created.values()) {
         if (type === "INSTANCE" && created.get(props.componentId)?.type !== "COMPONENT") throw bad();
       }
-      await validateRaster?.(created, images);
+      const resources = payload?.variableResources && planVariables(
+        graph, payload.variableResources, payload.sourceDocId === id, issued);
+      if (resources) for (const { props } of created.values()) resources.remap(props);
+      await validateRaster?.(created, images, resources);
       ensureActive();
       const addedImages = [];
       try {
         const group = view.recordTransfer(state, label, () => {
+          for (const collection of resources?.collections ?? []) graph.addCollection(collection);
+          for (const variable of resources?.variables ?? []) graph.addVariable(variable);
           for (const [hash, { bytes }] of images) if (!graph.images.has(hash)) {
             graph.images.set(hash, bytes);
             addedImages.push(hash);
@@ -467,7 +614,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
             const node = graph.getNode(id);
             for (const field of fields) setLayerOverride(graph, node, field);
           }
-          preservePageOrder();
+          preservePageOrder(roots);
           validatePage?.();
           return roots;
         });

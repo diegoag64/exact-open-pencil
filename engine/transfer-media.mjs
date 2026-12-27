@@ -167,6 +167,50 @@ export async function acquireIcon({
   return { kind: "svg", markup: validateSafeSvg(markup, { maxBytes }), editableLink };
 }
 
+export const ICONIFY_ORIGIN = "https://api.iconify.design";
+export const MAX_ICON_BYTES = 1024 * 1024;
+const iconTimeout = 15_000;
+const iconName = /^([a-z0-9]+(?:-[a-z0-9]+)*):([a-z0-9]+(?:-[a-z0-9]+)*)$/;
+
+function parseIconifyName(name) {
+  const match = typeof name === "string" && name.length <= 128 && iconName.exec(name);
+  if (!match) throw malformed();
+  return { name, prefix: match[1], iconName: match[2] };
+}
+
+async function fetchJson(url, { fetchImpl, signal }) {
+  const timeout = AbortSignal.timeout(iconTimeout);
+  const { bytes } = await fetchBytes(url, {
+    fetchImpl, allowedOrigins: [ICONIFY_ORIGIN], maxBytes: MAX_ICON_BYTES,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  }, new Set(["application/json"]));
+  try {
+    const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (isObject(value)) return value;
+  } catch {
+    // Any unreadable body has the same outcome.
+  }
+  throw malformed();
+}
+
+export async function searchIcons({ query, limit = 32, fetchImpl = globalThis.fetch, signal }) {
+  const url = new URL("/search", ICONIFY_ORIGIN);
+  url.search = new URLSearchParams({ query, limit });
+  const { icons } = await fetchJson(url.href, { fetchImpl, signal });
+  if (!Array.isArray(icons)) throw malformed();
+  return icons.filter(name => typeof name === "string" && name.length <= 128 && iconName.test(name)).slice(0, limit);
+}
+
+export function fetchIconSet({ name, fetchImpl = globalThis.fetch, signal }) {
+  const { prefix, iconName } = parseIconifyName(name);
+  return fetchJson(`${ICONIFY_ORIGIN}/${prefix}.json?icons=${iconName}`, { fetchImpl, signal });
+}
+
+export function iconPreviewUrl(name) {
+  const { prefix, iconName } = parseIconifyName(name);
+  return `${ICONIFY_ORIGIN}/${prefix}/${iconName}.svg`;
+}
+
 export function createPreviewSession({
   fetchImpl = globalThis.fetch, allowedOrigins, maxBytes = DEFAULT_MAX_PAYLOAD_BYTES,
 } = {}) {
@@ -208,9 +252,13 @@ export function cropRectToImageTransform(crop) {
   return { m00: width, m01: 0, m02: x, m10: 0, m11: height, m12: y };
 }
 
+export function visibleImageFillIndex(fills) {
+  return Array.isArray(fills) ? fills.findIndex(fill => fill?.type === "IMAGE" && fill.visible !== false) : -1;
+}
+
 function imageTarget(doc, nodeId) {
   const fills = doc.nodes.find(node => node.id === nodeId)?.fills;
-  const index = Array.isArray(fills) ? fills.findIndex(fill => fill?.type === "IMAGE") : -1;
+  const index = visibleImageFillIndex(fills);
   if (index < 0 || typeof doc.updateNode !== "function") throw malformed();
   return { fills, index };
 }

@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -31,7 +32,9 @@ def bundle_web_helpers(folder):
                     "--outfile=" + str(folder / "transfer.mjs")],
                    cwd=ROOT / "engine", check=True,
                    input=(b'export { bindWebWorkspace } from "./transfer-workspace.mjs";'
-                          b'export { captureWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'))
+                          b'export { DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";'
+                          b'export { captureWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'
+                          b'export { iconPreviewUrl, searchIcons } from "./transfer-media.mjs";'))
     # This browser-only module has no Vue dependency. Load it on demand.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
                     "packages/vue/src/canvas/surface/shader/rasterizer.ts",
@@ -204,53 +207,54 @@ def restore_fig_bindings(script):
     # Map only that replay back to graph indexes, preserving unmodeled
     # records, native Figma shaders and the normal new-effect writer.
     source = script.read_text()
-    anchor = """function bindKiwiEffects(context, node2, effects2, keepUnresolved = !1) {
-  let alias = (variableId) => variableAlias(context.graph, variableId, context.varIdToGuid), indexes = modeledEffectIndexes(effects2);"""
-    if source.count(anchor) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
+    anchors = list(re.finditer(
+        r"function bindKiwiEffects\((context\d*), node2, effects2, (keepUnresolved\d*) = !1\) \{\n"
+        r"  let alias = \(variableId\) => variableAlias\(\1\.graph, variableId, \1\.varIdToGuid\), indexes = modeledEffectIndexes\(effects2\);",
+        source))
+    if len(anchors) != 1 or source.count("function isFigmaShaderEffect(effect)") != 1:
         raise ValueError("Check Fig's saved effect binding indexes")
+    anchor = anchors[0][0]
     source = source.replace(anchor, anchor + """
-  if (keepUnresolved && node2.effects.some(effect => effect.type === "SHADER" && effect.shader)) {
+  if (KEEP_UNRESOLVED && node2.effects.some(effect => effect.type === "SHADER" && effect.shader)) {
     const positions = node2.effects.flatMap((effect, i) =>
       effect.type === "SHADER" && effect.shader && !isFigmaShaderEffect(effect) ? [] : [i]);
     indexes = indexes.map(i => i === null ? null : positions[i] ?? null);
-  }""")
+  }""".replace("KEEP_UNRESOLVED", anchors[0][2]))
     # Fig shifts variable IDs when inserting baked effects, but leaves
     # their multipliers at the raw record positions. Shift both maps
     # together in the same update, including for lazily loaded pages.
-    fields = [field for field in ("field", "field2")
-              if f"let updates = resolvedNumericBindingUpdate({field}, effectiveValue);" in source]
-    if len(fields) != 1:
-        raise ValueError("Check Fig's restored numeric binding layout")
-    field = fields[0]
     shifts = {
-        "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables;":
+        re.escape("let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables;"):
             "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables, scales = node2.variableBindingScales;",
-        "boundVariables2 = withEffectBindingsShifted(boundVariables2, at3);":
-            "boundVariables2 = withEffectBindingsShifted(boundVariables2, at3); scales = withEffectBindingsShifted(scales, at3);",
+        r"boundVariables2 = withEffectBindingsShifted\(boundVariables2, (at\d*)\);":
+            r"\g<0> scales = withEffectBindingsShifted(scales, \1);",
         # The stand-in owns the opacity expression while the original
         # layer is hidden. Restore its conversion along with the alias.
-        "let frameOpacity = frame3?.boundVariables.opacity;":
+        re.escape("let frameOpacity = frame3?.boundVariables.opacity;"):
             """let frameOpacity = frame3?.boundVariables.opacity;
     let frameScale = frame3?.variableBindingScales.opacity;
     if (frameOpacity && frameScale !== undefined) scales = { ...scales, opacity: frameScale };""",
         # The original layer may already have a plain alias. If the
         # frame owns the expression, take its resolved opacity as well.
-        "...node2.boundVariables.opacity ? {} : { opacity },":
-            "...node2.boundVariables.opacity && !frameOpacity ? {} : { opacity },",
+        r"\.\.\.node2\.boundVariables\.opacity \? \{\} : \{ (?:opacity: )?(opacity\d*) \},":
+            r"...node2.boundVariables.opacity && !frameOpacity ? {} : { opacity: \1 },",
         # Fig stores the percentage conversion in scales.opacity, which
         # also includes the expression multiplier. Apply it once in the
         # layout pass so ordinary layers and shader frames agree.
-        f"let updates = resolvedNumericBindingUpdate({field}, effectiveValue);":
-            f"""let updates = {field} === "opacity" && scales.opacity !== undefined
-        ? {{ opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }}
-        : resolvedNumericBindingUpdate({field}, effectiveValue);""",
-        "effects: effects2,\n      boundVariables: boundVariables2,":
+        re.escape("effects: effects2,\n      boundVariables: boundVariables2,"):
             "effects: effects2,\n      boundVariables: boundVariables2, variableBindingScales: scales,",
     }
     for lookup, replacement in shifts.items():
-        if source.count(lookup) != 1:
+        source, count = re.subn(lookup, replacement, source)
+        if count != 1:
             raise ValueError("Check Fig's restored variable bindings: " + lookup)
-        source = source.replace(lookup, replacement)
+    source, count = re.subn(
+        r"let updates = resolvedNumericBindingUpdate\((field\d*), effectiveValue\);",
+        r'''let updates = \1 === "opacity" && scales.opacity !== undefined
+        ? { opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }
+        : resolvedNumericBindingUpdate(\1, effectiveValue);''', source)
+    if count != 1:
+        raise ValueError("Check Fig's restored numeric variable bindings")
     script.write_text(source)
 
 
@@ -343,7 +347,7 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
         # miss try the pack key too, still filtering files by the actual text.
         # Never accept a partial download as a prepared pack.
         edits = {
-            "async loadFromProvider({ family, style, provider, characters, reach }, signal) {": """
+            r"async loadFromProvider\(\{ family, (style(?:: style\d+)?), provider, characters, reach \}, signal\) \{": r"""
       async loadFromProvider(request, signal) {
         const pack = !!self.loadingFallbackPack;
         const found = await this.loadSubset(request, signal, pack);
@@ -351,13 +355,17 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
             !self.fallbackFamilies.has(request.family)) return found;
         return this.loadSubset(request, signal, true);
       }
-      async loadSubset({ family, style, provider, characters, reach }, signal, pack) {""",
+      async loadSubset({ family, \1, provider, characters, reach }, signal, pack) {""",
             "subsets: webFontSubsetsForText(characters),":
                 'subsets: webFontSubsetsForText(pack ? "中あ한ا" : characters),',
             'reach === "stored" && !buffers.every(isArrayBuffer)':
                 '(pack || reach === "stored") && !buffers.every(isArrayBuffer)',
         }
-        for lookup, replacement in edits.items():
+        lookup, replacement = next(iter(edits.items()))
+        source, count = re.subn(lookup, replacement, source)
+        if count != 1:
+            raise ValueError("Check Core's fallback pack lookup: " + lookup)
+        for lookup, replacement in list(edits.items())[1:]:
             if source.count(lookup) != 1:
                 raise ValueError("Check Core's fallback pack lookup: " + lookup)
             source = source.replace(lookup, replacement)
@@ -468,6 +476,10 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
                         *(["--negative-control"] if drafts_negative else [])], check=True)
         check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
         return capture
+    if authoring:
+        subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
+                        str(capture / "library-consumer.fig"), str(capture / "library-v2.fig"),
+                        str(capture / "library-plain.fig")], cwd=SOURCE, check=True)
     if not (viewport or focused):
         caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
         check_asset(SOURCE / caps, LEDGER["sha256"][caps])
@@ -525,7 +537,7 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser()
     mode = args.add_mutually_exclusive_group()
     mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
-    mode.add_argument("--authoring", action="store_true", help="run only shape drawing tests on Chromium and WebKit")
+    mode.add_argument("--authoring", action="store_true", help="check shape, component and library authoring on Chromium and WebKit")
     mode.add_argument("--help-menu", action="store_true", help="run only Help and menu keyboard tests on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")

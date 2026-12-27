@@ -10,10 +10,18 @@ const { values, positionals: [source, work, visual] } = parseArgs({
   allowPositionals: true,
   options: { "suppress-gap-paint": { type: "boolean" }, "stale-save-bytes": { type: "boolean" },
     "suppress-padding-paint": { type: "boolean" }, "padding-sides": { type: "boolean" },
+    "padding-pairs": { type: "boolean" }, alignment: { type: "boolean" },
+    "suppress-alignment-paint": { type: "boolean" },
+    sizing: { type: "boolean" }, "suppress-sizing-paint": { type: "boolean" },
+    "grid-gaps": { type: "boolean" }, "grid-reopen": { type: "boolean" },
+    "grid-mode": { type: "boolean" }, "suppress-grid-mode-paint": { type: "boolean" },
+    wrap: { type: "boolean" }, "suppress-wrap-paint": { type: "boolean" },
+    "fill-sizing": { type: "boolean" }, "suppress-fill-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const expected = JSON.parse(await readFile(join(work, "expected.json"), "utf8"));
+const gridOracle = join(work, "grid-expected.json");
 const dist = join(work, "dist");
 const mime = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript",
   ".wasm": "application/wasm", ".ttf": "font/ttf", ".woff2": "font/woff2" };
@@ -34,19 +42,35 @@ try {
   await once(server, "listening");
   const origin = "http://127.0.0.1:" + server.address().port;
   const errors = [];
-  async function openWorkspace(file, staleBytes) {
+  async function openWorkspace(file, staleBytes, gridId) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
       locale: "en", colorScheme: "light", reducedMotion: "reduce" });
     page.setDefaultTimeout(15000);
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", route => new URL(route.request().url()).origin === origin
       ? route.continue() : route.abort());
-    await page.addInitScript(staleBytes => {
+    await page.addInitScript(({ staleBytes, gridId, trackRows }) => {
       localStorage.setItem("pencil.welcome.v1", "done");
       const post = Worker.prototype.postMessage;
       window.workspaceIntents = [];
       Worker.prototype.postMessage = function (message, ...args) {
         if (message?.op === "apply") window.workspaceIntents.push(structuredClone(message.intent));
+        if (trackRows && message?.op === "open") this.addEventListener("message", ({ data }) => {
+          if (data.result?.rows) window.workspaceRows = data.result.rows;
+        });
+        // FIG cannot carry grid layout at this pin. Seed it using the real worker
+        // transaction before the workspace receives its initial document state.
+        if (gridId && message?.op === "open") {
+          const receive = this.onmessage;
+          this.onmessage = event => {
+            const state = event.data.result;
+            if (!state) return receive.call(this, event);
+            this.onmessage = receive;
+            post.call(this, { op: "apply", revision: state.revision, visit: state.visit,
+              requestId: crypto.randomUUID(), missingImages: state.images.map(image => image.id),
+              intent: { kind: "layout", id: gridId, field: "layoutMode", value: "GRID" } });
+          };
+        }
         return post.call(this, message, ...args);
       };
       if (staleBytes) {
@@ -58,7 +82,7 @@ try {
           return add.call(this, file, ...args);
         };
       }
-    }, staleBytes);
+    }, { staleBytes, gridId, trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"]) });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -75,10 +99,12 @@ try {
     return { page, board, idle, column, gap, paddingTop, canvas };
   }
   const fixture = join(work, "layout.fig");
+  const seedGrid = values["grid-gaps"] || values["grid-reopen"];
   const original = await openWorkspace(fixture,
-    values["stale-save-bytes"] ? (await readFile(fixture)).toString("base64") : undefined);
+    values["stale-save-bytes"] ? (await readFile(fixture)).toString("base64") : undefined,
+    seedGrid ? expected[0][0].id : undefined);
   const { page, board, idle, column, gap, paddingTop, canvas } = original;
-  await idle(0);
+  await idle(seedGrid ? 1 : 0);
   const measure = canvas => canvas.evaluate(canvas => {
     const { width, height } = canvas;
     const data = canvas.getContext("2d").getImageData(0, 0, width, height).data;
@@ -104,35 +130,22 @@ try {
       orangeTop: orangeTop === height ? null : orangeTop,
     };
   });
-  const siblingPoint = () => canvas.evaluate(canvas => {
+  const colorPoint = color => canvas.evaluate((canvas, [r, g, b]) => {
     const { width, height, clientWidth, clientHeight } = canvas;
     const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
     for (let y = 2; y < height - 2; y++) {
       for (let x = 2; x < width - 2; x++) {
         const i = 4 * (y * width + x);
-        if (data[i] === 0 && data[i + 1] === 255 && data[i + 2] === 0 && data[i + 3] === 255)
+        if (data[i] === r && data[i + 1] === g && data[i + 2] === b && data[i + 3] === 255)
           return { x: (x + 2) * clientWidth / width, y: (y + 2) * clientHeight / height };
       }
     }
-  });
+  }, color);
+  const siblingPoint = () => colorPoint([0, 255, 0]);
   const intents = () => page.evaluate(() => window.workspaceIntents.filter(intent =>
     ["layout", "undo", "redo"].includes(intent.kind)));
-  if (values["padding-sides"]) {
-    const sides = [
-      ["paddingRight", "Right padding", 0, 19],
-      ["paddingBottom", "Bottom padding", 8, 21],
-      ["paddingLeft", "Left padding", 12, 27],
-    ].map(([field, name, start, end]) => ({
-      field, name, start, end, input: page.getByRole("spinbutton", { name, exact: true }),
-    }));
-    for (const { input, name } of sides) assert.equal(await input.count(), 0, name + " without selection");
-    await column.click();
-    await expect(column).toHaveAttribute("aria-pressed", "true");
-    await idle(0);
-    for (const { input, name } of sides) {
-      assert.equal(await input.count(), 1, "Selected auto-layout frame has no inspector " + name + " control");
-    }
-    const pixelBoxes = () => canvas.evaluate(canvas => {
+  async function checkPixels(stage, revision, boxes, drawing = canvas) {
+    const pixels = await drawing.evaluate(canvas => {
       const { width, height } = canvas;
       const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
       const boxes = [null, null, null];
@@ -152,30 +165,651 @@ try {
       }
       return boxes;
     });
-    const checkSides = async (stage, revision, editCount) => {
+    assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
+    const [frame, blue] = pixels;
+    const scale = values["grid-mode"] || values.wrap || values["fill-sizing"]
+      ? await drawing.evaluate(canvas => canvas.getContext("2d").getTransform().a)
+      : (blue.bottom - blue.top + 1) / boxes[1].height;
+    for (const [index, { left, top, right, bottom }] of pixels.entries()) {
+      const box = boxes[index];
+      const actual = [left - frame.left, top - frame.top, right - left + 1, bottom - top + 1];
+      const target = [box.x - boxes[0].x, box.y - boxes[0].y, box.width, box.height];
+      for (const [axis, value] of actual.entries()) {
+        assert.ok(Math.abs(value / scale - target[axis]) <= 2,
+          stage + ": " + box.name + " " + ["x", "y", "width", "height"][axis] +
+          " " + value / scale + ", expected " + target[axis]);
+      }
+    }
+    console.log(stage + ": revision " + revision + ", frame " + boxes[0].width + " × " + boxes[0].height +
+      ", blue left offset " + (boxes[1].x - boxes[0].x) +
+      (values["padding-pairs"] || values.alignment || values.sizing || values["grid-mode"] || values.wrap || seedGrid
+        ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
+  }
+  if (values["fill-sizing"]) {
+    const width = page.getByRole("combobox", { name: "Width", exact: true });
+    const height = page.getByRole("combobox", { name: "Height", exact: true });
+    const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
+    const [root, child] = expected[0];
+    const options = async choices => {
+      for (const menu of [width, height]) {
+        await expect(menu).toBeVisible();
+        assert.deepEqual(await menu.locator("option:not([hidden]):not([disabled])").allTextContents(), choices);
+      }
+    };
+    await expect(width).toBeHidden();
+    await column.click();
+    await options(["Fixed", "Hug"]);
+    const plain = page.locator(".layers button").filter({ hasText: /^Plain$/ });
+    await plain.click();
+    const freeformPoint = await colorPoint([255, 0, 255]);
+    assert.ok(freeformPoint, "Missing freeform child on the canvas");
+    await canvas.click({ position: freeformPoint });
+    await expect(page.locator(".layers button").filter({ hasText: /^Freeform child$/ }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect(width).toBeHidden();
+    await column.click();
+    const point = await colorPoint([0, 128, 255]);
+    assert.ok(point, "Missing auto-layout child on the canvas");
+    await canvas.click({ position: point });
+    await expect(board).toHaveAttribute("data-selection", child.id);
+    assert.equal(await width.count(), 1, "Selected auto-layout child has no inspector Width sizing control");
+    assert.equal(await width.isVisible(), true, "Selected auto-layout child has no visible Width sizing control");
+    await options(["Fixed", "Fill"]);
+    const history = [], modes = [["FIXED", "FIXED"]];
+    const checkFill = async (stage, state) => {
+      const revision = history.length;
+      await idle(revision);
+      await expect(width).toHaveValue(modes[state][0]);
+      await expect(height).toHaveValue(modes[state][1]);
+      await expect(board).toHaveAttribute("data-dirty", String(state !== 0));
+      const projected = await page.evaluate(id => {
+        const row = window.workspaceRows.find(row => row.id === id);
+        return [row, ...row.contents].map(({ id, name, x, y, width, height }) => ({ id, name, x, y, width, height }));
+      }, root.id);
+      assert.deepEqual(projected, expected[revision], stage + ": settled worker boxes");
+      assert.deepEqual(await intents(), history);
+      await checkPixels(stage, revision, expected[revision]);
+      console.log("  Blue " + projected[1].width + " × " + projected[1].height);
+    };
+    await width.selectOption("FIXED");
+    await checkFill("Open fixed child", 0);
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
+    if (values["suppress-fill-paint"]) await canvas.evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => {};
+    });
+    for (const [axis, menu, field, value] of [[0, width, "widthSizing", "FILL"], [1, height, "heightSizing", "FILL"],
+      [0, width, "widthSizing", "FIXED"], [1, height, "heightSizing", "FIXED"]]) {
+      const next = [...modes.at(-1)];
+      next[axis] = value;
+      modes.push(next);
+      await menu.selectOption(value);
+      history.push({ kind: "layout", id: child.id, field, value });
+      await checkFill(field + " " + value, modes.length - 1);
+      if (visual && modes.length === 3) await page.screenshot({ path: visual });
+    }
+    for (let state = 3; state >= 0; state--) {
+      await undo.click();
+      history.push({ kind: "undo" });
+      await checkFill("Undo to edit " + state, state);
+    }
+    await expect(undo).toBeDisabled();
+    for (let state = 1; state <= 4; state++) {
+      await redo.click();
+      history.push({ kind: "redo" });
+      await checkFill("Redo edit " + state, state);
+    }
+    await expect(redo).toBeDisabled();
+    const nested = page.locator(".layers button").filter({ hasText: /^Nested layout child$/ });
+    await nested.click();
+    await expect(nested).toHaveAttribute("aria-pressed", "true");
+    await options(["Fixed", "Hug", "Fill"]);
+    assert.deepEqual(errors, []);
+    console.log("Passed workspace child Fill and Fixed sizing, canvas repaint and one-step history · Chromium " + browser.version());
+  } else if (values.wrap) {
+    const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
+    const wrap = page.getByRole("button", { name: "Wrap layout", exact: true });
+    const auto = page.getByRole("button", { name: "Horizontal gap: Auto", exact: true });
+    const horizontalGap = page.getByRole("spinbutton", { name: "Horizontal gap", exact: true });
+    const verticalGap = page.getByRole("spinbutton", { name: "Vertical gap", exact: true });
+    const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
+    const rowLayer = layer("Row");
+    const id = expected[0][0].id;
+    await expect(wrap).toBeHidden();
+    await expect(verticalGap).toBeHidden();
+    for (const name of ["Sibling", "Plain", "Grid"]) {
+      const target = layer(name);
+      await target.click();
+      await expect(target).toHaveAttribute("aria-pressed", "true");
+      await expect(wrap).toBeHidden();
+      if (name !== "Grid") await expect(verticalGap).toBeHidden();
+    }
+    await rowLayer.click();
+    await expect(rowLayer).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await wrap.count(), 1, "Selected flex frame has no inspector Wrap layout control");
+    const point = await colorPoint([0, 128, 255]);
+    assert.ok(point, "Missing blue child on the canvas");
+    await canvas.click({ position: point });
+    await expect(board).toHaveAttribute("data-selection", expected[0][1].id);
+    await expect(wrap).toBeHidden();
+    await expect(verticalGap).toBeHidden();
+    await rowLayer.click();
+    await expect(rowLayer).toHaveAttribute("aria-pressed", "true");
+    const history = [];
+    const checkWrap = async (stage, revision, wrapped, autoState, counterGap) => {
+      await idle(revision);
+      await expect(board).toHaveAttribute("data-dirty", String(revision !== 0 && revision !== 4));
+      await expect(wrap).toHaveAttribute("aria-pressed", String(wrapped));
+      if (wrapped) {
+        await expect(auto).toBeHidden();
+        await expect(horizontalGap).toBeVisible();
+        await expect(horizontalGap).toHaveValue("8");
+        await expect(verticalGap).toBeVisible();
+        if (counterGap != null) await expect(verticalGap).toHaveValue(String(counterGap));
+      } else {
+        await expect(verticalGap).toBeHidden();
+        await expect(auto).toBeVisible();
+        await expect(auto).toHaveAttribute("aria-pressed", String(autoState));
+        await (autoState ? expect(horizontalGap).toBeHidden() : expect(horizontalGap).toBeVisible());
+      }
+      const projected = await page.evaluate(id => {
+        const row = window.workspaceRows.find(row => row.id === id);
+        return [row, ...(row.parts ?? row.contents ?? [])].map(({ id, name, x, y, width, height }) =>
+          ({ id, name, x, y, width, height }));
+      }, id);
+      assert.deepEqual(projected, expected[revision], stage + ": settled worker boxes");
+      assert.deepEqual(await intents(), history);
+      await checkPixels(stage, revision, expected[revision]);
+    };
+    await checkWrap("Open no-wrap", 0, false, true);
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
+    if (values["suppress-wrap-paint"]) await canvas.evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => {};
+    });
+    await wrap.click();
+    history.push({ kind: "layout", id, field: "layoutWrap", value: "WRAP" });
+    await checkWrap("Enable wrap", 1, true, false, 6);
+    for (const value of ["", "-1", "6"]) {
+      await verticalGap.fill(value);
+      await verticalGap.press("Tab");
+      await expect(verticalGap).toHaveValue("6");
+    }
+    await verticalGap.fill("20");
+    await verticalGap.press("Escape");
+    await expect(verticalGap).toHaveValue("6");
+    assert.deepEqual(await intents(), history);
+    await verticalGap.fill("20");
+    await verticalGap.press("Enter");
+    history.push({ kind: "layout", id, field: "counterAxisSpacing", value: 20 });
+    await checkWrap("Set counter-axis gap", 2, true, false, 20);
+    await undo.click();
+    history.push({ kind: "undo" });
+    await checkWrap("Undo counter-axis gap", 3, true, false, 6);
+    await undo.click();
+    history.push({ kind: "undo" });
+    await checkWrap("Undo wrap", 4, false, true);
+    await expect(undo).toBeDisabled();
+    await redo.click();
+    history.push({ kind: "redo" });
+    await checkWrap("Redo wrap", 5, true, false, 6);
+    await redo.click();
+    history.push({ kind: "redo" });
+    await checkWrap("Redo counter-axis gap", 6, true, false, 20);
+    await expect(redo).toBeDisabled();
+    if (visual) await page.screenshot({ path: visual });
+    await wrap.click();
+    history.push({ kind: "layout", id, field: "layoutWrap", value: "NO_WRAP" });
+    await checkWrap("Disable wrap", 7, false, false);
+    assert.deepEqual(errors, []);
+    console.log("Passed workspace flex wrap, counter-axis gap, canvas repaint and one-step history · Chromium " + browser.version());
+  } else if (values["grid-mode"]) {
+    const flow = page.getByRole("combobox", { name: "Flow", exact: true });
+    const horizontalGap = page.getByRole("spinbutton", { name: "Horizontal gap", exact: true });
+    const verticalGap = page.getByRole("spinbutton", { name: "Vertical gap", exact: true });
+    const padding = page.getByRole("button", { name: "Individual padding", exact: true });
+    const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
+    const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
+    const id = expected[0][0].id;
+    await expect(flow).toBeHidden();
+    await sibling.click();
+    await expect(sibling).toHaveAttribute("aria-pressed", "true");
+    await expect(flow).toBeHidden();
+    await column.click();
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await flow.count(), 1, "Selected freeform frame has no inspector Flow control");
+    const point = await colorPoint([0, 128, 255]);
+    assert.ok(point, "Missing blue child on the canvas");
+    await canvas.click({ position: point });
+    await expect(board).toHaveAttribute("data-selection", expected[0][1].id);
+    await expect(flow).toBeHidden();
+    await column.click();
+    await expect(flow.locator("option")).toHaveText(["Freeform", "Vertical layout", "Horizontal layout", "Grid layout"]);
+    const history = [];
+    const checkMode = async (stage, revision, mode) => {
+      await idle(revision);
+      await expect(flow).toHaveValue(mode);
+      await expect(board).toHaveAttribute("data-dirty", String(revision !== 0 && revision !== 2));
+      await (mode === "GRID" || mode === "HORIZONTAL" ? expect(horizontalGap).toBeVisible() : expect(horizontalGap).toBeHidden());
+      await (mode === "GRID" || mode === "VERTICAL" ? expect(verticalGap).toBeVisible() : expect(verticalGap).toBeHidden());
+      await (mode === "NONE" ? expect(padding).toBeHidden() : expect(padding).toBeVisible());
+      const projected = await page.evaluate(id => {
+        const row = window.workspaceRows.find(row => row.id === id);
+        return [row, ...(row.parts ?? row.contents ?? [])].map(({ id, name, x, y, width, height }) =>
+          ({ id, name, x, y, width, height }));
+      }, id);
+      assert.deepEqual(projected, expected[revision], stage + ": settled worker boxes");
+      assert.deepEqual(await intents(), history);
+      await checkPixels(stage, revision, expected[revision]);
+    };
+    const setMode = async (mode, revision, stage) => {
+      await flow.selectOption(mode);
+      history.push({ kind: "layout", id, field: "layoutMode", value: mode });
+      await checkMode(stage, revision, mode);
+    };
+    await checkMode("Open freeform", 0, "NONE");
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
+    await flow.selectOption("NONE");
+    assert.deepEqual(await intents(), []);
+    if (values["suppress-grid-mode-paint"]) await canvas.evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => {};
+    });
+    await setMode("GRID", 1, "Create grid");
+    await undo.click();
+    history.push({ kind: "undo" });
+    await checkMode("Undo grid", 2, "NONE");
+    await expect(undo).toBeDisabled();
+    await redo.click();
+    history.push({ kind: "redo" });
+    await checkMode("Redo grid", 3, "GRID");
+    await expect(redo).toBeDisabled();
+    if (visual) await page.screenshot({ path: visual });
+    await setMode("VERTICAL", 4, "Switch to vertical");
+    await setMode("HORIZONTAL", 5, "Switch to horizontal");
+    await setMode("NONE", 6, "Switch to freeform");
+    assert.deepEqual(errors, []);
+    console.log("Passed workspace Flow modes, canvas repaint and one-step grid history · Chromium " + browser.version());
+  } else if (values["grid-reopen"]) {
+    const { edits, boxes: [frame, orange, blue] } = JSON.parse(await readFile(gridOracle, "utf8"));
+    let revision = 1;
+    for (const [id, changes] of edits) {
+      await page.evaluate(({ id, changes }) => window.testEditContent(id, changes), { id, changes });
+      await idle(++revision);
+    }
+    const selectGrid = async tab => {
+      const grid = tab.locator(".layers button").filter({ hasText: /^Grid$/ });
+      await grid.click();
+      await expect(grid).toHaveAttribute("aria-pressed", "true");
+      return ["Horizontal gap", "Vertical gap"].map(name => tab.getByRole("spinbutton", { name, exact: true }));
+    };
+    const inputs = await selectGrid(page);
+    for (const [index, value] of ["18", "24"].entries()) {
+      await inputs[index].fill(value);
+      await inputs[index].press("Enter");
+      await idle(++revision);
+    }
+    const boxes = [frame, blue, orange];
+    await checkPixels("Edited grid", revision, boxes);
+    await page.getByTestId("save").click();
+    await expect(board).toHaveAttribute("data-saved", String(revision));
+    const pending = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Download FIG" }).click();
+    const download = await pending;
+    const copy = join(work, "layout copy.fig");
+    await download.saveAs(copy);
+    const decoder = await readFile(new URL("./fig-grid-reopen.mjs", import.meta.url), "utf8");
+    execFileSync(values.bun, ["-e", decoder, copy, gridOracle, join(work, "engine/archive.mjs")],
+      { cwd: source, stdio: "inherit" });
+    await page.close();
+    const reopened = await openWorkspace(copy);
+    await reopened.idle(0);
+    const [columnGap, rowGap] = await selectGrid(reopened.page);
+    await expect(columnGap).toHaveValue("18");
+    await expect(rowGap).toHaveValue("24");
+    await expect(reopened.board).toHaveAttribute("data-dirty", "false");
+    await expect(reopened.page.getByTestId("undo")).toBeDisabled();
+    await expect(reopened.page.getByTestId("redo")).toBeDisabled();
+    await checkPixels("Reopened grid", 0, boxes, reopened.canvas);
+    assert.deepEqual(errors, []);
+    if (visual) await reopened.page.screenshot({ path: visual });
+    console.log("Passed workspace grid FIG save and fresh reopen · Chromium " + browser.version());
+  } else if (values["grid-gaps"]) {
+    const columnGap = page.getByRole("spinbutton", { name: "Horizontal gap", exact: true });
+    const rowGap = page.getByRole("spinbutton", { name: "Vertical gap", exact: true });
+    const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
+    const grid = layer("Grid"), sibling = layer("Sibling"), flex = layer("Flex");
+    const hidden = async () => {
+      await expect(columnGap).toBeHidden();
+      await expect(rowGap).toBeHidden();
+    };
+    await hidden();
+    await flex.click();
+    await expect(columnGap).toBeVisible();
+    await expect(rowGap).toBeHidden();
+    await sibling.click();
+    await hidden();
+    await grid.click();
+    await expect(grid).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await columnGap.count(), 1, "Selected grid frame has no inspector column gap control");
+    assert.equal(await rowGap.count(), 1, "Selected grid frame has no inspector row gap control");
+    const point = await siblingPoint();
+    assert.ok(point, "Missing green sibling on the canvas");
+    await canvas.click({ position: point, modifiers: ["Shift"] });
+    await expect(grid).toHaveAttribute("aria-pressed", "true");
+    await expect(sibling).toHaveAttribute("aria-pressed", "true");
+    await hidden();
+    await grid.click();
+    const childPoint = await colorPoint([0, 128, 255]);
+    assert.ok(childPoint, "Missing blue grid child on the canvas");
+    await canvas.click({ position: childPoint });
+    await expect(board).toHaveAttribute("data-selection", expected[0][1].id);
+    await hidden();
+    await grid.click();
+    const history = [];
+    const checkGaps = async (stage, index, horizontal, vertical) => {
+      await idle(index + 1);
+      await expect(columnGap).toHaveValue(String(horizontal));
+      await expect(rowGap).toHaveValue(String(vertical));
+      await checkPixels(stage, index + 1, expected[index]);
+      assert.deepEqual(await intents(), history);
+    };
+    await checkGaps("Open grid", 0, 0, 0);
+    for (const [input, value, key] of [[columnGap, "", "Enter"], [rowGap, "-1", "Enter"],
+      [columnGap, "0", "Enter"], [rowGap, "12", "Escape"]]) {
+      await input.fill(value);
+      await input.press(key);
+      await expect(input).toHaveValue("0");
+    }
+    assert.deepEqual(await intents(), []);
+    if (values["suppress-gap-paint"]) await canvas.evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => {};
+    });
+    await columnGap.fill("18");
+    await columnGap.press("Tab");
+    history.push({ kind: "layout", id: expected[0][0].id, field: "gridColumnGap", value: 18 });
+    await checkGaps("Column gap edit", 1, 18, 0);
+    await expect(rowGap).toBeFocused();
+    await rowGap.fill("24");
+    await rowGap.press("Enter");
+    history.push({ kind: "layout", id: expected[0][0].id, field: "gridRowGap", value: 24 });
+    await checkGaps("Row gap edit", 2, 18, 24);
+    for (const [kind, stage, index, horizontal, vertical] of [
+      ["undo", "Undo row gap", 3, 18, 0], ["undo", "Undo column gap", 4, 0, 0],
+      ["redo", "Redo column gap", 5, 18, 0], ["redo", "Redo row gap", 6, 18, 24],
+    ]) {
+      await page.getByTestId(kind).click();
+      history.push({ kind });
+      await checkGaps(stage, index, horizontal, vertical);
+    }
+    await expect(page.getByTestId("redo")).toBeDisabled();
+    if (visual) await page.screenshot({ path: visual });
+    assert.deepEqual(errors, []);
+    console.log("Passed workspace grid gaps, canvas repaint and one-step history · Chromium " + browser.version());
+  } else if (values.sizing) {
+    const width = page.getByRole("combobox", { name: "Width", exact: true });
+    const height = page.getByRole("combobox", { name: "Height", exact: true });
+    const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
+    const hidden = async () => {
+      await expect(width).toBeHidden();
+      await expect(height).toBeHidden();
+    };
+    const modes = async (w, h) => {
+      await expect(width).toHaveValue(w);
+      await expect(height).toHaveValue(h);
+    };
+    await hidden();
+    await column.click();
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    await idle(0);
+    assert.equal(await width.count(), 1, "Selected auto-layout frame has no inspector Width sizing control");
+    assert.equal(await height.count(), 1, "Selected auto-layout frame has no inspector Height sizing control");
+    const sibling = layer("Sibling");
+    const point = await siblingPoint();
+    assert.ok(point, "Missing green sibling on the canvas");
+    await canvas.click({ position: point, modifiers: ["Shift"] });
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    await expect(sibling).toHaveAttribute("aria-pressed", "true");
+    await hidden();
+    for (const name of ["Sibling", "Plain frame"]) {
+      const item = layer(name);
+      await item.click();
+      await expect(item).toHaveAttribute("aria-pressed", "true");
+      await hidden();
+    }
+    await column.click();
+    await modes("FIXED", "FIXED");
+    const childPoint = await colorPoint([0, 128, 255]);
+    assert.ok(childPoint, "Missing blue child on the canvas");
+    await canvas.click({ position: childPoint });
+    await expect(board).toHaveAttribute("data-selection", expected[0][1].id);
+    await modes("FIXED", "FIXED");
+    await layer("Row").click();
+    await modes("HUG", "FIXED");
+    await column.click();
+    await modes("FIXED", "FIXED");
+    await checkPixels("Open", 0, expected[0]);
+    await width.selectOption("FIXED");
+    await height.selectOption("FIXED");
+    assert.deepEqual(await intents(), []);
+    if (values["suppress-sizing-paint"]) await canvas.evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => {};
+    });
+    const changes = [
+      [width, "widthSizing", "HUG", "HUG", "FIXED"],
+      [height, "heightSizing", "HUG", "HUG", "HUG"],
+      [width, "widthSizing", "FIXED", "FIXED", "HUG"],
+      [height, "heightSizing", "FIXED", "FIXED", "FIXED"],
+    ];
+    const history = [];
+    const checkSizing = async (stage, revision, editCount) => {
+      await idle(revision);
+      const edit = changes[editCount - 1];
+      await modes(edit?.[3] ?? "FIXED", edit?.[4] ?? "FIXED");
+      await expect(board).toHaveAttribute("data-dirty", String(editCount > 0));
+      await checkPixels(stage, revision, expected[revision]);
+      assert.deepEqual(await intents(), history);
+    };
+    for (const [i, [control, field, value]] of changes.entries()) {
+      if (i === 0) {
+        await height.focus();
+        await page.keyboard.press("Shift+Tab");
+        await expect(width).toBeFocused();
+        await page.keyboard.press("h");
+      } else await control.selectOption(value);
+      history.push({ kind: "layout", id: expected[0][0].id, field, value });
+      await checkSizing("Sizing edit " + (i + 1), i + 1, i + 1);
+      if (i === 0) {
+        await expect(width).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(height).toBeFocused();
+      }
+      if (i === 1 && visual) await page.screenshot({ path: visual });
+    }
+    const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
+    for (let i = 0; i < changes.length; i++) {
+      await undo.click();
+      history.push({ kind: "undo" });
+      await checkSizing("Undo sizing " + (i + 1), i + 5, 3 - i);
+    }
+    await expect(undo).toBeDisabled();
+    for (let i = 0; i < changes.length; i++) {
+      await redo.click();
+      history.push({ kind: "redo" });
+      await checkSizing("Redo sizing " + (i + 1), i + 9, i + 1);
+    }
+    await expect(redo).toBeDisabled();
+    const relativeFrame = layer("Relative frame");
+    await relativeFrame.click();
+    await modes("RELATIVE", "FIXED");
+    await expect(width.locator('option[value="RELATIVE"]')).toBeDisabled();
+    await width.selectOption("FIXED");
+    await idle(13);
+    await modes("FIXED", "FIXED");
+    history.push({ kind: "layout", id: await relativeFrame.getAttribute("data-layer"), field: "widthSizing", value: "FIXED" });
+    await undo.click();
+    await idle(14);
+    await modes("RELATIVE", "FIXED");
+    assert.deepEqual(await intents(), [...history, { kind: "undo" }]);
+    assert.deepEqual(errors, []);
+    console.log("Passed workspace Hug/Fixed sizing, canvas repaint and one-step history · Chromium " + browser.version());
+  } else if (values.alignment) {
+    const group = page.getByRole("group", { name: "Alignment", exact: true });
+    const cell = (vertical, horizontal) =>
+      group.getByRole("button", { name: vertical + ", " + horizontal, exact: true });
+    const auto = page.getByRole("button", { name: / gap: Auto$/ });
+    const start = cell("Align top", "Align left");
+    const bottomCenter = cell("Align bottom", "Align center horizontally");
+    const middleRight = cell("Align center vertically", "Align right");
+    const pressed = control => expect(control).toHaveAttribute("aria-pressed", "true");
+    const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
+    await expect(group).toBeHidden();
+    await column.click();
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    await idle(0);
+    assert.equal(await group.count(), 1, "Selected flex frame has no inspector Alignment group");
+    const sibling = layer("Sibling");
+    const point = await siblingPoint();
+    assert.ok(point, "Missing green sibling on the canvas");
+    await canvas.click({ position: point, modifiers: ["Shift"] });
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    await expect(sibling).toHaveAttribute("aria-pressed", "true");
+    await expect(group).toBeHidden();
+    for (const name of ["Sibling", "Grid"]) {
+      const control = layer(name);
+      await control.click();
+      await expect(control).toHaveAttribute("aria-pressed", "true");
+      await expect(group).toBeHidden();
+      await expect(auto).toBeHidden();
+    }
+    await column.click();
+    await idle(0);
+    await pressed(start);
+    await expect(auto).toHaveAttribute("aria-pressed", "false");
+    await checkPixels("Open", 0, expected[0]);
+    await start.click();
+    assert.deepEqual(await intents(), []);
+    if (values["suppress-alignment-paint"]) await canvas.evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => {};
+    });
+    const changes = [
+      [bottomCenter, "MAX", "CENTER", bottomCenter],
+      [auto, "SPACE_BETWEEN", "CENTER", cell("Align center vertically", "Align center horizontally")],
+      [middleRight, "SPACE_BETWEEN", "MAX", middleRight],
+    ];
+    const history = [];
+    const checkAlignment = async (stage, revision, editCount) => {
       await idle(revision);
       await expect(board).toHaveAttribute("data-dirty", String(editCount > 0));
-      await expect(paddingTop).toHaveValue("8");
+      await pressed(editCount ? changes[editCount - 1][3] : start);
+      await expect(auto).toHaveAttribute("aria-pressed", String(editCount >= 2));
+      if (editCount >= 2) await expect(gap).toBeHidden();
+      else await expect(gap).toHaveValue("4");
+      await checkPixels(stage, revision, expected[revision]);
+    };
+    for (const [index, [control, primary, counter]] of changes.entries()) {
+      if (index === 0) {
+        await start.focus();
+        for (const key of ["ArrowDown", "ArrowDown", "ArrowRight"]) await page.keyboard.press(key);
+        await expect(bottomCenter).toBeFocused();
+        await expect(bottomCenter).toHaveAttribute("tabindex", "0");
+        await page.keyboard.press("Tab");
+        await expect(gap).toBeFocused();
+        await page.keyboard.press("Shift+Tab");
+        await expect(start).toBeFocused();
+        await page.keyboard.press("End");
+        await page.keyboard.press("ArrowLeft");
+        await expect(bottomCenter).toBeFocused();
+        assert.deepEqual(await intents(), []);
+        await page.keyboard.press("Enter");
+      } else await control.click();
+      await checkAlignment("Alignment edit " + (index + 1), index + 1, index + 1);
+      history.push({ kind: "layout", id: expected[0][0].id, field: "alignment", value: { primary, counter } });
+      assert.deepEqual(await intents(), history);
+    }
+    const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
+    for (let i = 0; i < changes.length; i++) {
+      await undo.click();
+      await checkAlignment("Undo alignment " + (i + 1), i + 4, changes.length - i - 1);
+      history.push({ kind: "undo" });
+    }
+    await expect(undo).toBeDisabled();
+    for (let i = 0; i < changes.length; i++) {
+      await redo.click();
+      await checkAlignment("Redo alignment " + (i + 1), i + 7, i + 1);
+      history.push({ kind: "redo" });
+    }
+    await expect(redo).toBeDisabled();
+    if (visual) await page.screenshot({ path: visual });
+    const topRight = cell("Align top", "Align right");
+    await auto.click();
+    await idle(10);
+    await pressed(topRight);
+    await expect(auto).toHaveAttribute("aria-pressed", "false");
+    await expect(gap).toHaveValue("4");
+    await checkPixels("Fixed gap restored", 10, expected[10]);
+    history.push({ kind: "layout", id: expected[0][0].id, field: "alignment",
+      value: { primary: "MIN", counter: "MAX" } });
+    const row = layer("Row");
+    await row.click();
+    await expect(row).toHaveAttribute("aria-pressed", "true");
+    await idle(10);
+    await expect(auto).toBeHidden();
+    await topRight.click();
+    await idle(11);
+    await pressed(topRight);
+    history.push({ kind: "layout", id: await row.getAttribute("data-layer"), field: "alignment",
+      value: { primary: "MAX", counter: "MIN" } });
+    await column.click();
+    await page.setViewportSize({ width: 800, height: 800 });
+    const splitter = page.getByTestId("right-splitter-handle");
+    await splitter.press("End");
+    await expect(splitter).toHaveAttribute("aria-valuenow", "10");
+    await expect(gap).toHaveValue("4");
+    const gapWidth = await gap.evaluate(input => input.clientWidth);
+    assert.ok(gapWidth >= 32, "Gap field is too narrow at the sidebar minimum: " + gapWidth + "px");
+    console.log("Fixed gap field at the sidebar minimum: " + gapWidth + "px");
+    assert.deepEqual(await intents(), history);
+    assert.deepEqual(errors, []);
+    console.log("Passed workspace flex alignment, canvas repaint and one-step history · Chromium " + browser.version());
+  } else if (values["padding-sides"] || values["padding-pairs"]) {
+    const paired = values["padding-pairs"];
+    const sides = (paired
+      ? [["paddingHorizontal", "Horizontal padding", 12, 24], ["paddingVertical", "Vertical padding", 8, 16]]
+      : [["paddingRight", "Right padding", 0, 19], ["paddingBottom", "Bottom padding", 8, 21],
+         ["paddingLeft", "Left padding", 12, 27]]
+    ).map(([field, name, start, end]) => ({
+      field, name, start, end, input: page.getByRole("spinbutton", { name, exact: true }),
+    }));
+    const toggle = page.getByRole("button", { name: "Individual padding", exact: true });
+    const individual = ["Top", "Right", "Bottom", "Left"].map(side =>
+      page.getByRole("spinbutton", { name: side + " padding", exact: true }));
+    if (paired) await expect(toggle).toBeHidden();
+    for (const { input, name } of sides) assert.equal(await input.count(), 0, name + " without selection");
+    await column.click();
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    await idle(0);
+    for (const { input, name } of sides) {
+      assert.equal(await input.count(), 1, "Selected auto-layout frame has no inspector " + name + " control");
+    }
+    if (paired) {
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      for (const input of individual) await expect(input).toBeHidden();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      for (const { input } of sides) await expect(input).toBeHidden();
+      for (const [index, input] of individual.entries()) await expect(input).toHaveValue(index % 2 ? "12" : "8");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    }
+    const checkSides = async (stage, revision, editCount, boxes = expected[revision]) => {
+      await idle(revision);
+      await expect(board).toHaveAttribute("data-dirty", String(editCount > 0));
+      if (!paired) await expect(paddingTop).toHaveValue("8");
       for (const [index, { input, start, end }] of sides.entries()) {
         await expect(input).toHaveValue(String(index < editCount ? end : start));
       }
-      const pixels = await pixelBoxes();
-      assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
-      const [frame, blue] = pixels;
-      const boxes = expected[revision];
-      const scale = (blue.bottom - blue.top + 1) / boxes[1].height;
-      for (const [index, { left, top, right, bottom }] of pixels.entries()) {
-        const box = boxes[index];
-        const actual = [left - frame.left, top - frame.top, right - left + 1, bottom - top + 1];
-        const target = [box.x - boxes[0].x, box.y - boxes[0].y, box.width, box.height];
-        for (const [axis, value] of actual.entries()) {
-          assert.ok(Math.abs(value / scale - target[axis]) <= 2,
-            stage + ": " + box.name + " " + ["x", "y", "width", "height"][axis] +
-            " " + value / scale + ", expected " + target[axis]);
-        }
-      }
-      console.log(stage + ": revision " + revision + ", frame " + boxes[0].width + " × " + boxes[0].height +
-        ", blue left offset " + (boxes[1].x - boxes[0].x));
+      await checkPixels(stage, revision, boxes);
     };
     await checkSides("Open", 0, 0);
     for (const { input, start, end } of sides) {
@@ -204,31 +838,60 @@ try {
     }
     for (let index = 0; index < sides.length; index++) {
       await undoButton.click();
-      await checkSides("Undo " + sides[2 - index].name, index + 4, 2 - index);
+      await checkSides("Undo " + sides[sides.length - 1 - index].name, index + sides.length + 1, sides.length - 1 - index);
       history.push({ kind: "undo" });
     }
     await expect(undoButton).toBeDisabled();
     for (const [index, { name }] of sides.entries()) {
       await redoButton.click();
-      await checkSides("Redo " + name, index + 7, index + 1);
+      await checkSides("Redo " + name, index + 2 * sides.length + 1, index + 1);
       history.push({ kind: "redo" });
     }
     await expect(redoButton).toBeDisabled();
     assert.deepEqual(await intents(), history);
     if (visual) await page.screenshot({ path: visual });
+    if (paired) {
+      await toggle.click();
+      await individual[1].fill("19");
+      await individual[1].press("Enter");
+      await idle(7);
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      for (const { input } of sides) await expect(input).toBeHidden();
+      for (const [index, value] of ["16", "19", "16", "24"].entries()) await expect(individual[index]).toHaveValue(value);
+      await undoButton.click();
+      await checkSides("Undo asymmetry", 8, 2, expected[6]);
+      await undoButton.click();
+      await checkSides("Undo vertical padding again", 9, 1, expected[1]);
+      await undoButton.click();
+      await checkSides("Back to clean", 10, 0, expected[0]);
+      await expect(undoButton).toBeDisabled();
+      await sides[0].input.fill("24");
+      await undoButton.click();
+      await checkSides("Undo from focused horizontal padding", 12, 0, expected[0]);
+      history.push({ kind: "layout", id: expected[0][0].id, field: "paddingRight", value: 19 },
+        { kind: "undo" }, { kind: "undo" }, { kind: "undo" },
+        { kind: "layout", id: expected[0][0].id, field: sides[0].field, value: 24 }, { kind: "undo" });
+    }
     const point = await siblingPoint();
     assert.ok(point, "Missing green sibling on the canvas");
-    const left = sides[2];
-    await left.input.fill("30");
+    const last = sides.at(-1);
+    const value = paired ? 16 : 30;
+    await last.input.fill(String(value));
     await canvas.click({ position: point });
-    await idle(10);
+    await idle(paired ? 13 : 10);
     const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
     await expect(sibling).toHaveAttribute("aria-pressed", "true");
     for (const { input, name } of sides) assert.equal(await input.count(), 0, name + " on a non-layout layer");
-    history.push({ kind: "layout", id: expected[0][0].id, field: left.field, value: 30 });
+    if (paired) {
+      await expect(toggle).toBeHidden();
+      for (const input of individual) await expect(input).toBeHidden();
+    }
+    history.push({ kind: "layout", id: expected[0][0].id, field: last.field, value });
     assert.deepEqual(await intents(), history);
     assert.deepEqual(errors, []);
-    console.log("Passed workspace right, bottom and left padding, canvas repaint and one-step history · Chromium " + browser.version());
+    console.log("Passed workspace " + (paired ? "paired padding" : "right, bottom and left padding") +
+      ", canvas repaint and one-step history · Chromium " + browser.version());
   } else if (values.padding) {
     assert.equal(await paddingTop.count(), 0, "Top padding should not be shown without a selection");
     await column.click();
