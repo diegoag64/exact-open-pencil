@@ -395,7 +395,9 @@ On macOS arm64, `cd app && exact verify` stops with `verify.incomplete` at `@loc
 
 [Check for Updates…](../evidence/0201.md#check-for-updates) remains open and is not exposed. The browser correctly has no self-updater. The next macOS check needs an approved Exact-port update channel and a matching signed test release; the pinned Tauri updater serves a different app, and Exact's plan delivery does not replace the native executable.
 
-[Diagnostics…](../evidence/0201.md#diagnostics) remains open until the local Diagnostics Settings page and recorder are available from [LLP 0404](0404-distribution-surfaces.plan.md). The next independent Help step is Support OpenPencil…; first check its donation-link configuration against the pinned source.
+[Diagnostics…](../evidence/0201.md#diagnostics) remains open until the local Diagnostics Settings page and recorder are available from [LLP 0404](0404-distribution-surfaces.plan.md).
+
+[Support OpenPencil…](../evidence/0201.md#support-openpencil) opens the pinned funding page from Help and Commands. Locales and keyboard activation pass in the browser. Next, verify Support OpenPencil… and What’s New activation in a background macOS app with a stubbed URL opener. Check for Updates… and Diagnostics… keep their separate prerequisites.
 
 [Rulers, layout guides and pixel grid](../evidence/0201.md#rulers-layout-guides-and-pixel-grid) covers their View menu and Commands entries on both hosts.
 
