@@ -584,7 +584,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private var marquee: Marquee?
   private enum DrawShape: String {
-    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME", section = "SECTION"
+    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME", section = "SECTION", polygon = "POLYGON"
 
     var name: String { rawValue.capitalized }
   }
@@ -3727,9 +3727,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         line.lineWidth = 1
         line.stroke()
       } else if let rect = draft.map({ $0.pane.project($0.box) }) ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
-        (draft?.shape == .frame || draft?.shape == .section ? NSColor.white : Self.selectionColor.withAlphaComponent(0.08)).setFill()
-        let border = draft?.shape == .ellipse ? NSBezierPath(ovalIn: rect) : NSBezierPath(rect: rect)
-        if draft?.shape == .ellipse { border.fill() } else { rect.fill() }
+        let border: NSBezierPath
+        switch draft?.shape {
+        case .polygon:
+          NSColor(srgbRed: 217.0 / 255, green: 217.0 / 255, blue: 217.0 / 255, alpha: 1).setFill()
+          border = NSBezierPath(cgPath: trianglePath(in: rect))
+        case .ellipse:
+          Self.selectionColor.withAlphaComponent(0.08).setFill()
+          border = NSBezierPath(ovalIn: rect)
+        default:
+          (draft?.shape == .frame || draft?.shape == .section ? NSColor.white : Self.selectionColor.withAlphaComponent(0.08)).setFill()
+          border = NSBezierPath(rect: rect)
+        }
+        border.fill()
         Self.selectionColor.setStroke()
         border.lineWidth = 1
         border.stroke()
@@ -4391,6 +4401,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func insert() {
     guard state?.tour != true else { return }
     apply(["kind": "create", "name": "Port witness", "x": 16, "y": 20, "width": 80, "height": 60])
+  }
+  func armPolygon() {
+    guard state?.tour == false, !busy, start == nil, !hand, zoomKey == nil, resizing == nil, !canReplaceText,
+          window?.makeFirstResponder(self) == true, !busy else { return }
+    clearHover()
+    drawTool = .polygon
   }
   func queueLabelHistory(_ kind: String) -> Bool {
     finishMarkedInput()

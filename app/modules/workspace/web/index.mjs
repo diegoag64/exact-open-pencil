@@ -2,7 +2,7 @@ import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
-import { hitsShape, nodeCornerRadii, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
+import { hitsShape, nodeCornerRadii, polygonVertices, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
 import { IS_WEBKITGTK, openHand, closedHand, zoomIn, zoomOut } from "./cursors.mjs";
 import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_FONT_SIZE, SIZE_PILL_PADDING_X, SIZE_PILL_PADDING_Y,
   SIZE_PILL_HEIGHT, SIZE_PILL_RADIUS, SIZE_PILL_TEXT_OFFSET_Y } from "./zoom.mjs";
@@ -609,6 +609,16 @@ function drawLetterPath(ctx, { box, points, closed, start }, scale) {
   ctx.fillStyle = "white";
   ctx.fillRect(start.x - arm / 2, start.y - arm / 2, arm, arm);
   ctx.strokeRect(start.x - arm / 2, start.y - arm / 2, arm, arm);
+}
+
+function polygonPath(x, y, node) {
+  const path = new Path2D();
+  polygonVertices(node).forEach((point, index) => {
+    if (index === 0) path.moveTo(x + point.x, y + point.y);
+    else path.lineTo(x + point.x, y + point.y);
+  });
+  path.closePath();
+  return path;
 }
 
 function strokeLine(ctx, x, y, endX, endY) {
@@ -3665,6 +3675,7 @@ class Workspace {
     this.events.emit("canvasAidLabels", canvasAidLabels[code]);
     this.events.emit("minimapShown", !this.hideMinimap);
     this.events.emit("rectangleLabel", editLabels[code].rectangle);
+    this.events.emit("polygonLabel", editLabels[code].polygon);
     for (const button of this.mobileHistory) {
       button.title = editLabels[code][button.dataset.action];
       button.setAttribute("aria-label", button.title);
@@ -4001,6 +4012,13 @@ class Workspace {
     if (this.state.tour) {
       if (name === "nextChapter" || name === "previousChapter")
         return this.apply(null, { op: "chapter", forward: name === "nextChapter" });
+      return;
+    }
+    if (name === "polygon") {
+      if (this.busy || this.drag || this.hand || this.zoomKey || this.textSelection) return;
+      this.activeCanvas().focus();
+      this.clearHover();
+      this.drawTool = "POLYGON";
       return;
     }
     if (name === "toggleMinimap") {
@@ -5582,6 +5600,8 @@ class Workspace {
         ctx.stroke();
       } else if (outline?.type === "LINE") {
         strokeLine(ctx, 0, 0, width, 0);
+      } else if (outline?.type === "POLYGON") {
+        ctx.stroke(polygonPath(0, 0, outline));
       } else if (radii?.some(Boolean)) {
         if (outline.cornerSmoothing > 0) ctx.stroke(smoothOutline(outline));
         else {
@@ -5624,6 +5644,11 @@ class Workspace {
         ctx.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
         ctx.fill();
         ctx.stroke();
+      } else if (shapeDraft?.shape === "POLYGON") {
+        const path = polygonPath(x, y, { width, height, type: "POLYGON", pointCount: 3 });
+        ctx.fillStyle = "#d9d9d9";
+        ctx.fill(path);
+        ctx.stroke(path);
       } else {
         ctx.fillRect(x, y, width, height);
         ctx.strokeRect(x, y, width, height);
@@ -6891,7 +6916,7 @@ class Workspace {
             this.state.visit !== shapeDraft.visit || this.state.revision !== shapeDraft.revision ||
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
             !(shape === "LINE" ? box.width > 0 : box.width >= 1 && box.height >= 1)) return;
-        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", RECTANGLE: "Rectangle", SECTION: "Section" }[shape],
+        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", POLYGON: "Polygon", RECTANGLE: "Rectangle", SECTION: "Section" }[shape],
           ...box });
       }
       if (this.drag.tick) {

@@ -58,6 +58,7 @@ def bundle_web_helpers(folder):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "hits.mjs")], cwd=SOURCE, check=True,
                    input=(b'export { hitsShape, strokeReach } from "./packages/scene-graph/src/outline/hit.ts";'
+                          b'export { polygonVertices } from "./packages/scene-graph/src/geometry.ts";'
                           b'export { traceSmoothRect } from "./packages/scene-graph/src/paths/smooth-corners.ts";'
                           b'export { svgPathSink } from "./packages/scene-graph/src/paths/sink.ts";'
                           b'export { nodeCornerRadii } from "./packages/scene-graph/src/corners.ts";'

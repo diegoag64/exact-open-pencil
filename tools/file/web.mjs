@@ -1990,7 +1990,7 @@ async function editMenu(browser, engine) {
     }
     await opener.press("Enter");
     await focused("edit-undo");
-    for (const id of ["edit-select-all", "edit-select-inverse", "edit-undo"]) {
+    for (const id of ["edit-select-all", "edit-select-inverse", "edit-polygon", "edit-undo"]) {
       await tab.keyboard.press("ArrowDown");
       await focused(id);
     }
@@ -1999,7 +1999,7 @@ async function editMenu(browser, engine) {
     await ready(3);
     await opener.press("Enter");
     await focused("edit-undo");
-    for (const id of ["edit-select-inverse", "edit-select-all", "edit-redo"]) {
+    for (const id of ["edit-polygon", "edit-select-inverse", "edit-select-all", "edit-redo"]) {
       await tab.keyboard.press("ArrowUp");
       await focused(id);
     }
@@ -27904,7 +27904,10 @@ async function wideZoom() {
 }
 
 async function drawAdditionalShapes(browser, engine) {
-  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  const tab = await profile.newPage();
   try {
     await tab.addInitScript(() => {
       window.Worker = class extends Worker {
@@ -28210,8 +28213,98 @@ async function drawAdditionalShapes(browser, engine) {
       assert.deepEqual(await snapshot(16), movedSection, "Cancelled and empty sections leave history alone");
     }
     console.log("Passed section authoring", engine, browser.version());
+
+    const polygonTool = tab.getByRole("button", { name: "Polygon", exact: true });
+    await tab.getByTestId("edit-menu").press("Enter");
+    await tab.getByTestId("edit-polygon").press("Enter");
+    assert.equal(await canvas.evaluate(c => c.matches(":focus")), true);
+    assert.deepEqual(await snapshot(16), movedSection, "Arming Polygon does not edit the document");
+    await press([480.2, 320.2], [400.2, 270.2]);
+    const freePolygon = await image();
+    await tab.keyboard.down("Shift");
+    assert.notEqual(await image(), freePolygon, "Shift constrains the stationary polygon draft");
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), freePolygon);
+    const points = [[440, 277], [407, 248]];
+    const pixels = () => canvas.evaluate((c, points) => {
+      const ctx = c.getContext("2d");
+      return points.map(([x, y]) => {
+        const p = ctx.getTransform().transformPoint({ x, y });
+        return [...ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data];
+      });
+    }, points);
+    await tab.keyboard.down("Shift");
+    const draft = await pixels();
+    assert.deepEqual(draft[0], [217, 217, 217, 255]);
+    assert.notDeepEqual(draft[1], draft[0], "Draft does not paint the triangle's bounding-box corner");
+    assert.deepEqual(await snapshot(16), movedSection, "Polygon preview never commits");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const polygon = await snapshot(17);
+    const layerPolygon = await row(polygon.selection);
+    assert.equal(polygon.undo, "Create polygon");
+    assert.equal(polygon.children, movedSection.children + "," + polygon.selection);
+    assert.deepEqual([layerPolygon.name, layerPolygon.parentId, layerPolygon.outline.type, layerPolygon.outline.pointCount],
+      ["Polygon", layerSection.parentId, "POLYGON", 3]);
+    const polygonBounds = [layerPolygon.x, layerPolygon.y, layerPolygon.width, layerPolygon.height];
+    assert.deepEqual(polygonBounds, [400, 240, 80, 80]);
+    assert.throws(() => assert.deepEqual(polygonBounds, [400, 270, 80, 50]), assert.AssertionError);
+    console.log("Polygon negative control caught the unconstrained bounds", engine);
+    await action("undo");
+    assert.equal((await snapshot(18)).children, movedSection.children);
+    await action("redo");
+    assert.equal((await snapshot(19)).children, polygon.children);
+    await selectLayer(section.selection);
+    await point(...points[1]);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator('[data-selection=""][aria-busy="false"]')).waitFor();
+    await tab.waitForFunction(([c, points]) => {
+      const ctx = c.getContext("2d");
+      const [inside, outside] = points.map(([x, y]) => {
+        const p = ctx.getTransform().transformPoint({ x, y });
+        return [...ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data].join(",");
+      });
+      return inside === "217,217,217,255" && outside !== inside;
+    }, [await canvas.elementHandle(), points]);
+    await point(...points[0]);
+    await tab.mouse.down();
+    await tab.mouse.up();
+    await board.and(tab.locator(`[data-selection="${polygon.selection}"][aria-busy="false"]`)).waitFor();
+    await selectLayer(section.selection);
+    await selectLayer(polygon.selection);
+    const selectedPolygon = await snapshot(19);
+    assert.equal(selectedPolygon.undo, "Create polygon", "Layers selection adds no history");
+    assert.deepEqual(await tab.getByRole("spinbutton").evaluateAll(inputs =>
+      inputs.map(input => [input.valueAsNumber, input.disabled])), [[400, false], [240, false]]);
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-polygon.png" });
+    for (const [end, cancel] of [[[470, 360], true], [[430, 360], false], [[470, 330], false]]) {
+      await polygonTool.press("Enter");
+      await press([430, 330], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(19), selectedPolygon, "Cancelled and empty polygons leave history alone");
+    }
+    await press(points[0], [464, 277]);
+    await tab.mouse.up();
+    assert.equal((await snapshot(20)).undo, "Move");
+    assert.equal((await row(polygon.selection)).x, 424);
+    await action("save");
+    await board.and(tab.locator('[data-saved="20"][aria-busy="false"]')).waitFor({ timeout: 8000 })
+      .catch(async error => { throw Error(`Polygon save: ${await tab.locator("output").textContent()}`, { cause: error }); });
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-authoring-polygon.fig";
+    await (await download).saveAs(copy);
+    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await snapshot(0);
+    const reopenedPolygon = await row(polygon.selection);
+    assert.deepEqual([reopenedPolygon.name, reopenedPolygon.outline.type, reopenedPolygon.outline.pointCount,
+      reopenedPolygon.x, reopenedPolygon.y, reopenedPolygon.width, reopenedPolygon.height],
+    ["Polygon", "POLYGON", 3, 424, 240, 80, 80]);
+    console.log("Passed polygon authoring and FIG reopen", engine, browser.version());
   } finally {
-    await tab.close();
+    await profile.close();
   }
 }
 

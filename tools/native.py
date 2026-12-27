@@ -2747,6 +2747,8 @@ def verify_authoring(product, folder):
     assert "Passed background line authoring" in result, result
     assert "Passed background frame authoring" in result, result
     assert "Passed background section authoring" in result, result
+    result = launch(product, folder, "authoring-polygon", "wait:9000", "light")
+    assert "Passed background polygon authoring" in result, result
 
 
 def verify(product, folder, bun):
