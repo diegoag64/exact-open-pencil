@@ -1857,7 +1857,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var changedLength: NSTextField? {
     didSet { if changedLength == nil { workingSize = nil; workingUnit = nil; clearDecorationPreview() } }
   }
-  private var decorationPicture: (id: String, picture: (NSImage, CGPoint)?, box: LabelDraft.Box, selection: LabelSelection?)?
+  private var decorationPicture: (id: String, rasterId: String, picture: (NSImage, CGPoint)?, box: LabelDraft.Box, selection: LabelSelection?)?
   private func previewBox(_ id: String) -> LabelDraft.Box? {
     if decorationPicture?.id == id { return decorationPicture?.box }
     return markedPreview?.id == id ? markedPreview?.box : nil
@@ -1915,7 +1915,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             LabelSelection(caseStyle: $0.caseStyle, textLink: $0.textLink, caret: draft.caret,
               offset: $0.offset, anchor: $0.anchor, text: $0.text, axes: draft.box.axes ?? $0.axes, rects: draft.rects)
           }
-          self.decorationPicture = (id, picture, draft.box, selection)
+          self.decorationPicture = (id, draft.rasterId ?? id, picture, draft.box, selection)
           self.needsDisplay = true
         } catch {
           if generation == self.decorationGeneration, self.nextDecorationPreview == nil, !self.closed { self.showNotice(error.localizedDescription) }
@@ -5714,8 +5714,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var markedPreview: LabelPreview?
   private var markedPicture: (NSImage, CGPoint)?
   private func picture(_ id: String) -> (NSImage, CGPoint)? {
-    if let decorationPicture, decorationPicture.id == id { return decorationPicture.picture }
-    return markedPreview?.id == id ? markedPicture : pictures[id]
+    if let decorationPicture, decorationPicture.rasterId == id { return decorationPicture.picture }
+    return markedPreview?.rasterId == id ? markedPicture : pictures[id]
   }
   private func discardPreview() {
     markedInput = nil
@@ -6825,7 +6825,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func placeLabelCaret(_ event: NSEvent, preview: LabelPreview?) -> Bool {
     guard canReplaceText, !hand, zoomKey == nil, panDrag == nil, resizing == nil,
           !sendingWheel || resumeWheelLabel != nil || afterEdit == nil,
-          let state, let id = destinationLabel ?? state.labelTarget, let row = state.rows.first(where: { $0.id == id }),
+          let state, let id = destinationLabel ?? state.labelTarget, let row = state.rows.layer(id),
           let engine else { return false }
     let index = state.activePane ?? 0
     let surfaces = panes.isEmpty ? [singlePane] : panes
@@ -6843,7 +6843,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let axes = preview?.id == id ? preview?.selection.axes : nil
     if !localBox.contains(world.applying(row.transform(at: row.box.origin, using: axes).inverted())) {
       guard let target = state.layerHit(in: index, at: world, scale: pane.scale),
-            target.id != id, target.editableText == true, target.nested != true,
+            target.id != id, target.editableText == true,
             event.modifierFlags.contains(.shift) || checklistHit(world, target: target, rows: state.rows) == nil else { return false }
       clearHover()
       destinationLabel = target.id
@@ -7132,7 +7132,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     let selected = state.paneSelections?[index] ?? state.selection
     let rows = state.panePages?[index].rows ?? state.rows
-    if doubleClick, let hit, hit.nested != true, state.labelTarget == hit.id,
+    if doubleClick, let hit, (hit.nested != true || hit.editableText == true), state.labelTarget == hit.id,
        index == (state.activePane ?? 0), window?.makeFirstResponder(self) == true {
       openLabel(hit.id, in: index)
       return
@@ -7242,8 +7242,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     } else {
       apply(["kind": "select", "ids": pressIDs])
       if busy, let hit, hit.nested == true {
-        hoverLocation = event.locationInWindow
-        nestedPress = (index, hit.id)
+        if hit.editableText == true, event.clickCount == 1,
+           event.modifierFlags.isDisjoint(with: [.shift, .command, .option, .control]) {
+          labelPress = (index, hit.id)
+        } else {
+          hoverLocation = event.locationInWindow
+          nestedPress = (index, hit.id)
+        }
       }
     }
   }

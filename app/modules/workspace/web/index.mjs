@@ -10,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableAliasLabels, variableBindingLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -513,13 +513,14 @@ function layerRows(row) {
   return [row, ...children.flatMap(layerRows)];
 }
 
-function layerTree(rows, pageId) {
+function layerTree(rows, pageId, collapsed) {
   const items = [];
   const walk = (list, parentId, depth) => {
     list.forEach((row, index) => {
-      items.push({ row, parentId, index, depth });
       const children = row.parts ?? row.contents;
-      if (children?.length) walk(children, row.id, depth + 1);
+      const hasChildren = !!children?.length, closed = collapsed.has(row.id);
+      items.push({ row, parentId, index, depth, hasChildren, collapsed: closed });
+      if (hasChildren && !closed) walk(children, row.id, depth + 1);
     });
   };
   walk(rows, pageId, 0);
@@ -651,7 +652,7 @@ function drawScene(ctx, snapshot, rows, images, moving, selection, color, wide, 
     const { x, y } = moving?.group?.has(row.id)
       ? { x: row.x + (moving.dx ?? 0), y: row.y + (moving.dy ?? 0) }
       : moving?.id === row.id ? moving : row;
-    const raster = draft?.ready && draft.id === row.id ? draft.raster : images.get(row.id);
+    const raster = draft?.ready && (draft.rasterId ?? draft.id) === row.id ? draft.raster : images.get(row.id);
     if (moving?.duplicate && moving.id === row.id && (x !== row.x || y !== row.y)) {
       draw(row, raster, row.x, row.y);
       copy = { row, raster, x, y };
@@ -711,6 +712,44 @@ function strokeLine(ctx, x, y, endX, endY) {
   ctx.moveTo(x, y);
   ctx.lineTo(endX, endY);
   ctx.stroke();
+}
+
+const canvasGapTickHalf = 12;
+
+function hitCanvasGap(row, x, y, scale) {
+  const horizontal = row.layoutMode === "HORIZONTAL";
+  return row.canvasGaps.find(({ rect, tick }) =>
+    x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height &&
+    Math.abs(x - tick.x) * scale <= (horizontal ? 8 : canvasGapTickHalf) &&
+    Math.abs(y - tick.y) * scale <= (horizontal ? canvasGapTickHalf : 8));
+}
+
+function drawCanvasGaps(ctx, row, gaps, tick, value, scale) {
+  const horizontal = row.layoutMode === "HORIZONTAL";
+  ctx.save();
+  ctx.strokeStyle = "#ff52ad";
+  ctx.lineWidth = 1.5 / scale;
+  for (const gap of gaps) {
+    const x = row.x + gap.tick.x, y = row.y + gap.tick.y;
+    const half = Math.min(canvasGapTickHalf / scale, (horizontal ? gap.rect.height : gap.rect.width) / 2);
+    if (horizontal) strokeLine(ctx, x, y - half, x, y + half);
+    else strokeLine(ctx, x - half, y, x + half, y);
+  }
+  if (tick) {
+    const x = row.x + tick.x + 18 / scale, y = row.y + tick.y - 18 / scale;
+    const text = String(Math.round(value));
+    ctx.font = `${11 / scale}px system-ui`;
+    const width = ctx.measureText(text).width + 9 / scale;
+    ctx.fillStyle = "#e245af";
+    ctx.beginPath();
+    ctx.roundRect(x - width / 2, y - 8.25 / scale, width, 16.5 / scale, 2.5 / scale);
+    ctx.fill();
+    ctx.fillStyle = "white";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x, y);
+  }
+  ctx.restore();
 }
 
 function flowPlacement(parent, source, dx, dy, x, y) {
@@ -1389,6 +1428,11 @@ class Workspace {
             <label hidden><span></span><select data-vertex disabled></select></label>
             <label hidden><span></span><input type="number" min="0" step="1" disabled></label>
           </div>
+          <div class="variable-browser" hidden>
+            <label><span></span><input type="search" dir="auto" autocomplete="off" spellcheck="false"></label>
+            <label><span></span><select dir="auto"></select></label>
+            <small role="status"></small>
+          </div>
           <div class="fields variable-values" hidden></div>
           <select class="variable-formula-menu" hidden></select>
           <div class="shared-styles" hidden></div>
@@ -1849,7 +1893,7 @@ class Workspace {
         for (const el of this.find(".layers").querySelectorAll("[data-drop]")) delete el.dataset.drop;
       };
       const dropIntent = (target, mode) => {
-        const tree = layerTree(this.state.rows, this.state.page);
+        const tree = layerTree(this.state.rows, this.state.page, this.tabs.get(this.active).collapsedLayers);
         const sourceItem = tree.find(item => item.row.id === drag.id);
         const targetItem = tree.find(item => item.row.id === target);
         if (!sourceItem || !targetItem) return;
@@ -2837,6 +2881,20 @@ class Workspace {
         this.command("setVertexCornerRadius", { vertexIndex, radius: value });
       this.inspectVector();
     };
+    this.variableBrowser = this.find(".variable-browser");
+    this.variableSearch = this.variableBrowser.querySelector("input");
+    this.variablePicker = this.variableBrowser.querySelector("select");
+    this.variableSearch.oninput = ({ target }) => {
+      const tab = this.tabs.get(this.active);
+      if (!tab?.worker) return;
+      tab.variableQuery = target.value;
+      this.inspectVariableBrowser();
+    };
+    this.variablePicker.onchange = ({ target }) => {
+      const id = target.value || null;
+      if (this.editing) this.pendingEdits.push({ browseVariable: { id } });
+      else this.apply(null, { op: "browseVariable", id, revision: this.state.revision });
+    };
     this.variableValueGroup = this.find(".variable-values");
     this.variableValueGroup.oninput = ({ target }) => {
       if (target.matches("input,textarea")) this.valueDraft = target;
@@ -3071,7 +3129,8 @@ class Workspace {
       const { canvas, pointer, mapPane } = this.drag;
       const capture = mapPane?.map ?? canvas;
       if (mapPane?.overview) delete mapPane.overview.grab;
-      if (this.drag.pan || this.drag.guideAxis || this.drag.resizeDraft) canvas.style.cursor = "";
+      if (this.drag.pan || this.drag.guideAxis || this.drag.resizeDraft || this.drag.canvasGap) canvas.style.cursor = "";
+      this.drag.canvasGap?.preview?.raster?.bitmap.close();
       this.drag.zoomTool?.cancel();
       this.drag = null;
       if (pointer !== undefined && capture.hasPointerCapture(pointer)) capture.releasePointerCapture(pointer);
@@ -3832,13 +3891,13 @@ class Workspace {
             text, changes: original ? undefined : label && labelChanges(label, text), start: original ? 0 : label?.input.selectionStart ?? 0,
             end: original ? text.length : label?.input.selectionEnd ?? 0, [key === "decorationColor" ? "colorPreview" : "lengthPreview"]: { toggle: key, input, layer: !label } });
           if (!current() || draft.next !== undefined) continue;
-          const raster = (await this.decode(result, true)).get(id);
+          const raster = (await this.decode(result, true)).get(result.rasterId ?? id);
           if (!current() || draft.next !== undefined) {
             raster?.bitmap.close();
             continue;
           }
           draft.raster?.bitmap.close();
-          Object.assign(draft, { ready: true, raster, box: result.box, caret: result.caret, rects: result.rects });
+          Object.assign(draft, { ready: true, raster, rasterId: result.rasterId, box: result.box, caret: result.caret, rects: result.rects });
           this.paint();
         } catch (error) {
           if (current() && draft.next === undefined) this.notice(error.message, true);
@@ -3927,13 +3986,13 @@ class Workspace {
             continue;
           }
           if (this.textSelection !== selection || !selection.changed || input.hasAttribute("aria-invalid") || selection.next) continue;
-          const raster = (await this.decode(result, true)).get(id);
+          const raster = (await this.decode(result, true)).get(result.rasterId ?? id);
           if (this.textSelection !== selection || !selection.changed || input.hasAttribute("aria-invalid") || selection.next) {
             raster?.bitmap.close();
             continue;
           }
           selection.raster?.bitmap.close();
-          Object.assign(selection, { raster, ready: true, box: result.box, caret: result.caret, rects: result.rects,
+          Object.assign(selection, { raster, rasterId: result.rasterId, ready: true, box: result.box, caret: result.caret, rects: result.rects,
             pathCaret: result.pathCaret, pathQuads: result.pathQuads });
           selection.caseStyle = result.caseStyle;
           if (!selection.formats) delete selection.pendingPaint;
@@ -4803,7 +4862,7 @@ class Workspace {
     // Layer rows are uniform. Measure from the first row because the panel
     // also scrolls the page title, zoom control and section heading.
     const panel = this.state && this.find("#layer-panel");
-    const first = panel?.querySelector(".layers button");
+    const first = panel?.querySelector(".layers button[data-layer]");
     const before = first?.getBoundingClientRect();
     const position = before?.height ? (panel.getBoundingClientRect().top - before.top) / before.height : -1;
     this.keepDrawing(() => {
@@ -5402,7 +5461,7 @@ class Workspace {
         else resolve(data.result);
       };
       worker.onerror = () => reject(Error("Document worker failed"));
-      if (navigator.gpu && (pageSwitch || message.op === "open" ||
+      if (navigator.gpu && (pageSwitch || message.op === "open" || message.op === "draftCanvasGap" ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "styleApply", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
@@ -5465,11 +5524,12 @@ class Workspace {
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
-      if (this.drawTool) this.cancelMove();
+      if (this.drawTool || this.drag?.canvasGap) this.cancelMove();
       this.find(".spec-source").close();
       this.endMotionScrub(false);
       this.endPresentation(false);
       this.clearTextSelection(false);
+      if (this.hover?.gap) this.panes[this.hover.index].canvas.style.cursor = "";
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
       this.closeFileMenu();
@@ -5761,9 +5821,13 @@ class Workspace {
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
         const edit = this.pendingEdits.shift();
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, gridTrackCount, alignment, variableValue, detachAlias, nudge } = edit;
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, gridTrackCount, alignment, variableValue, detachAlias, browseVariable, nudge } = edit;
         if (nudge) {
           await this.applyNudge(edit);
+          continue;
+        }
+        if (browseVariable) {
+          await this.applyOnce(null, { op: "browseVariable", id: browseVariable.id, revision: this.state.revision });
           continue;
         }
         if (variableValue) {
@@ -5911,7 +5975,7 @@ class Workspace {
       const guides = from ? state.rows.find(row => row.id === from)?.guides : state.guides;
       const index = intent.kind === "moveGuide" && intent.from === from ? intent.index : guides.length - 1;
       tab.selectedGuide = { from, index, revision: state.revision };
-    } else if (!keepGuide && (intent || !["zoomPane", "zoomSelection"].includes(request?.op) || state.activePane !== this.state.activePane)) {
+    } else if (!keepGuide && (intent || !["zoomPane", "zoomSelection", "browseVariable"].includes(request?.op) || state.activePane !== this.state.activePane)) {
       delete tab.selectedGuide;
     }
     if (preview && preview === this.styleCommitPreview) {
@@ -5922,6 +5986,8 @@ class Workspace {
       }
       this.releaseStylePreview(false);
     }
+    if (intent?.kind === "reparent" && state.revision !== this.state.revision)
+      tab.collapsedLayers?.delete(intent.parentId);
     this.update(state);
     if (decodeError) throw decodeError;
   }
@@ -6065,9 +6131,11 @@ class Workspace {
   }
   update(state) {
     if (this.closed) return;
+    const sameDocument = this.state?.incarnation === state.incarnation;
+    const selectionChanged = sameDocument && (this.state.selection.length !== state.selection.length ||
+      state.selection.some((id, i) => id !== this.state.selection[i]));
     if (this.state?.page !== state.page || this.state?.visit !== state.visit ||
-        this.state?.activePane !== state.activePane || this.state?.selection.length !== state.selection.length ||
-        state.selection.some((id, i) => id !== this.state.selection[i])) this.clearNudge();
+        this.state?.activePane !== state.activePane || !sameDocument || selectionChanged) this.clearNudge();
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane ||
         ((this.penDraft || this.drag?.pencilDraft) && this.state?.revision !== state.revision))) this.cancelMove();
@@ -6079,11 +6147,16 @@ class Workspace {
     if (reorder && (reorder.page !== state.page || reorder.visit !== state.visit ||
         reorder.revision !== state.revision || this.state.activePane !== state.activePane ||
         state.selection.length !== 1 || state.selection[0] !== this.drag.id)) this.cancelMove();
+    const gap = this.drag?.canvasGap;
+    if (gap && (gap.page !== state.page || gap.visit !== state.visit ||
+        gap.revision !== state.revision || this.state.activePane !== state.activePane ||
+        state.selection.length !== 1 || state.selection[0] !== gap.row.id)) this.cancelMove();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
     this.trackDraft(this.active);
     this.previews.updated(this.active);
+    if (this.hover?.gap) this.panes[this.hover.index].canvas.style.cursor = "";
     this.hover = null;
     if (this.state?.page !== state.page || this.state?.revision !== state.revision ||
         this.state?.activePane !== state.activePane || this.state?.visit !== state.visit)
@@ -6118,39 +6191,82 @@ class Workspace {
     this.find(".inspector").setAttribute("aria-labelledby", "design-heading");
     this.find("#page").textContent = pageName;
     this.layoutPanes();
+    this.renderLayers(selectionChanged);
+    if (!this.navigating) this.showRevision();
+    this.inspect();
+    this.paint();
+  }
+  renderLayers(revealSelection = false) {
+    const { rows, page, selection } = this.state;
     const layers = this.find(".layers");
-    const focused = layers.querySelector("button:focus")?.dataset.layer;
-    const tree = layerTree(rows, state.page);
+    const collapsed = this.tabs.get(this.active).collapsedLayers ??= new Set();
+    if (revealSelection && selection.length && collapsed.size) {
+      const reveal = row => {
+        const children = row.parts ?? row.contents ?? [];
+        let selectedBelow = false;
+        for (const child of children) if (reveal(child)) selectedBelow = true;
+        if (selectedBelow) collapsed.delete(row.id);
+        return selectedBelow || selection.includes(row.id);
+      };
+      rows.forEach(reveal);
+    }
+    const tree = layerTree(rows, page, collapsed);
+    const focused = layers.querySelector("button:focus");
+    const focusedId = focused?.parentElement.firstElementChild.dataset.layer;
+    const focusedDisclosure = focused?.classList.contains("layer-disclosure");
     // A blur can commit and redraw between pointerdown and click on
     // another layer. Keep its button mounted when the order is unchanged.
     if (tree.length !== layers.children.length ||
-        tree.some(({ row }, i) => layers.children[i].dataset.layer !== row.id)) {
+        tree.some(({ row }, i) => layers.children[i].firstElementChild.dataset.layer !== row.id)) {
       layers.replaceChildren(...tree.map(({ row: { id } }) => {
-        const button = document.createElement("button");
+        const entry = document.createElement("div"), button = document.createElement("button");
+        entry.className = "layer-row";
+        button.type = "button";
         button.dataset.layer = id;
         button.onclick = () => {
           if (this.suppressLayerClick) return;
           if (this.editing) this.pendingEdits.push({ selection: [id] });
           else this.apply({ kind: "select", ids: [id] });
         };
-        return button;
+        entry.append(button);
+        return entry;
       }));
-      if (focused) ([...layers.children].find(button => button.dataset.layer === focused) || this.activeCanvas()).focus();
     }
-    tree.forEach(({ row, parentId, index, depth }, i) => {
-      const button = layers.children[i];
+    tree.forEach(({ row, parentId, index, depth, hasChildren, collapsed: closed }, i) => {
+      const entry = layers.children[i], button = entry.firstElementChild;
       button.classList.toggle("frame", !!row.frame);
       button.dataset.parent = parentId;
       button.dataset.index = String(index);
       button.dataset.depth = String(depth);
-      if (depth > 0) button.style.setProperty("--depth", String(depth));
-      else button.style.removeProperty("--depth");
+      if (depth > 0) entry.style.setProperty("--depth", String(depth));
+      else entry.style.removeProperty("--depth");
       if (button.textContent !== row.name) button.textContent = row.name;
       button.setAttribute("aria-pressed", selection.includes(row.id));
+      let disclosure = button.nextElementSibling;
+      if (hasChildren) {
+        if (!disclosure) {
+          disclosure = document.createElement("button");
+          disclosure.type = "button";
+          disclosure.className = "layer-disclosure";
+          disclosure.onclick = () => {
+            disclosure.focus({ preventScroll: true });
+            const current = this.tabs.get(this.active).collapsedLayers;
+            if (!current.delete(row.id)) current.add(row.id);
+            this.renderLayers();
+          };
+          entry.append(disclosure);
+        }
+        disclosure.setAttribute("aria-label", row.name);
+        disclosure.setAttribute("aria-expanded", String(!closed));
+      } else {
+        disclosure?.remove();
+      }
     });
-    if (!this.navigating) this.showRevision();
-    this.inspect();
-    this.paint();
+    if (focused && !focused.isConnected) {
+      const entry = layers.children[tree.findIndex(({ row }) => row.id === focusedId)];
+      const button = entry?.firstElementChild;
+      (focusedDisclosure && button?.nextElementSibling || button || this.activeCanvas()).focus({ preventScroll: true });
+    }
   }
   armDrawTool(tool) {
     const { state } = this;
@@ -6390,6 +6506,7 @@ class Workspace {
   }
   get inspectorInputs() {
     return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
+      this.variableSearch,
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
   }
@@ -6931,7 +7048,8 @@ class Workspace {
       this.vectorRadius.value = vertex?.cornerRadius ?? "";
   }
   variableValueIntent(id, modeId, readValue) {
-    const variable = this.state?.variableValues?.find(entry => entry.id === id);
+    const browsed = this.state?.browsedVariable;
+    const variable = browsed?.id === id ? browsed : this.state?.variableValues?.find(entry => entry.id === id);
     const mode = variable?.modes.find(entry => entry.id === modeId);
     if (!mode || variable.readOnly) return;
     const value = readValue ? readValue(variable, mode) : mode.alias?.detachValue;
@@ -6944,12 +7062,46 @@ class Workspace {
     if (this.editing) this.pendingEdits.push({ variableValue: intent, detachAlias: !readValue });
     else this.apply(intent);
   }
-  inspectVariableValues(row = this.selected()) {
+  inspectVariableBrowser() {
+    const [search, picker, layer, empty] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
+    const catalog = this.state?.variableCatalog ?? [];
+    this.variableBrowser.hidden = !catalog.length;
+    if (!catalog.length) return;
+    this.variableSearch.previousElementSibling.textContent = search;
+    this.variablePicker.previousElementSibling.textContent = picker;
+    const query = this.tabs.get(this.active)?.variableQuery ?? "";
+    if (this.variableSearch.value !== query) this.variableSearch.value = query;
+    const normalize = text => text.normalize().toLocaleLowerCase(this.language);
+    const term = normalize(query.trim());
+    const current = this.pendingEdits.findLast(edit => edit.browseVariable)?.browseVariable;
+    const selected = (current ? current.id : this.state.browsedVariable?.id) ?? "";
+    const options = [[layer, ""]];
+    let found = false;
+    for (const { id, name, collectionName } of catalog) {
+      const label = [collectionName, name].join(" / ");
+      const match = normalize(label).includes(term);
+      if (match) found = true;
+      if (match || id === selected) options.push([label, id]);
+    }
+    const status = found ? "" : empty;
+    if (this.variableBrowser.lastElementChild.textContent !== status)
+      this.variableBrowser.lastElementChild.textContent = status;
+    const key = JSON.stringify(options);
+    if (this.variablePicker.dataset.options !== key) {
+      this.variablePicker.dataset.options = key;
+      this.variablePicker.replaceChildren(...options.map(([label, id]) => new Option(label, id)));
+    }
+    this.variablePicker.value = selected;
+    this.variablePicker.disabled = this.busy && !this.editing;
+  }
+  inspectVariableValues() {
+    this.inspectVariableBrowser();
     const group = this.variableValueGroup;
     const [retarget, detach] = variableAliasLabels[this.language] ?? variableAliasLabels.en;
     const [formulaLabel, editFormula] = variableFormulaLabels[this.language] ?? variableFormulaLabels.en;
     const [, , unavailable] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
-    const choices = (row ? this.state?.variableValues ?? [] : []).flatMap(variable =>
+    const browsed = this.state?.browsedVariable;
+    const choices = (browsed ? [browsed] : this.state?.variableValues ?? []).flatMap(variable =>
       variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type, !!mode.alias]) })));
     group.hidden = !choices.length;
     if (group.children.length !== choices.length ||
@@ -7177,7 +7329,7 @@ class Workspace {
     this.inspectVariableModes(row);
     this.inspectVariableBindings(row);
     this.inspectVector();
-    this.inspectVariableValues(row);
+    this.inspectVariableValues();
     this.inspectSharedStyles(row);
     this.layoutWrap.hidden = row?.layoutWrap == null;
     this.layoutWrap.disabled = this.layoutWrap.hidden || (this.busy && !this.editing);
@@ -7871,9 +8023,10 @@ class Workspace {
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
     const style = this.styleDraft?.ready ? this.styleDraft : this.styleCommitPreview;
-    const draft = style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
+    const canvasGap = this.drag?.canvas === canvas && this.drag.canvasGap;
+    const draft = canvasGap?.preview ?? (style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
       style.label === this.textSelection && canvas === this.activeCanvas()
-      ? style : this.textSelection?.canvas === canvas ? this.textSelection : null;
+      ? style : this.textSelection?.canvas === canvas ? this.textSelection : null);
     let outlines = [];
     let sample = this.presentation ?? this.motionScrub;
     if (sample?.activePane === index) {
@@ -8031,6 +8184,15 @@ class Workspace {
       else strokeLine(ctx, start, position, start + length, position);
       ctx.restore();
     }
+    const gapHover = this.hover?.index === index && this.hover.gapRow && this.hover;
+    if (canvasGap) {
+      const { row, mark, preview } = canvasGap;
+      drawCanvasGaps(ctx, row, preview?.gaps ?? row.canvasGaps,
+        preview ? preview.tick ?? mark.tick : mark.tick, preview?.value ?? row.itemSpacing, displayScale);
+    } else if (gapHover && !this.drag) {
+      const { gapRow, gap } = gapHover;
+      drawCanvasGaps(ctx, gapRow, gapRow.canvasGaps, gap?.tick, gapRow.itemSpacing, displayScale);
+    }
     const vector = this.penDraft ?? this.drag?.pencilDraft;
     if (vector?.index === index) drawVectorDraft(ctx, vector, ratio);
     const shapeDraft = this.drag?.shapeDraft;
@@ -8070,16 +8232,19 @@ class Workspace {
       ctx.restore();
     }
   }
-  hoverLayer(index, event) {
-    const row = this.canvasHit(index, event);
+  hoverLayer(index, event, gap) {
+    const row = !gap?.mark && this.canvasHit(index, event);
     const selected = this.state.paneSelections?.[index] ?? this.state.selection;
     const show = row && (!row.frame || row.movableFrame || row.ownsGaps || (row.nested && row.contents) ||
       (row.hasPaint && (event.metaKey || event.ctrlKey))) &&
       !selected.includes(row.id);
-    if (!show || this.hover?.index !== index || this.hover.row !== row) {
+    const hovered = show ? row : undefined;
+    if ((!hovered && !gap) || this.hover?.index !== index || this.hover.row !== hovered ||
+        this.hover.gapRow !== gap?.row || this.hover.gap !== gap?.mark) {
       this.clearHover();
-      if (show) {
-        this.hover = { index, row };
+      if (hovered || gap) {
+        this.hover = { index, row: hovered, gapRow: gap?.row, gap: gap?.mark };
+        if (gap?.mark) this.panes[index].canvas.style.cursor = gap.row.layoutMode === "HORIZONTAL" ? "ew-resize" : "ns-resize";
         this.paintPane(this.panes[index], index);
       }
     }
@@ -8089,6 +8254,7 @@ class Workspace {
     this.hoverPoint = null;
     if (!this.hover) return;
     const { index } = this.hover;
+    if (this.hover.gap) this.panes[index].canvas.style.cursor = "";
     this.hover = null;
     if (!this.closed && this.state) this.paintPane(this.panes[index], index);
   }
@@ -8146,7 +8312,8 @@ class Workspace {
     const rows = (this.state.panePages?.[index] ?? this.state).rows;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
-      if (!guide && row.contents && !row.hidden && (includeLocked || !row.locked) &&
+      if (!guide && !(includeLocked && row.boundTextContents) &&
+          row.contents && !row.hidden && (includeLocked || !row.locked) &&
           (row.clip ? hits(row) : !row.childrenInside ||
             (x >= row.x - pad && x <= row.x + row.width + pad &&
              y >= row.y - pad && y <= row.y + row.height + pad))) {
@@ -8826,9 +8993,12 @@ class Workspace {
       if (e.button || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || this.drag || this.hand ||
           this.zoomKey || !this.state || this.state.tour || this.resizing || guideTarget(e)) return;
       const hit = this.canvasHit(index, e, false, true);
-      if (!hit || hit.nested || hit.frame) return;
+      if (!hit || (hit.nested && !hit.editableText) || hit.frame) return;
       // A fast second click can land while the first is still selecting.
-      if (choosingLayer && choosingLayer.id === hit.id) {
+      if (hit.nested && this.labelTarget() !== hit.id && !this.busy) {
+        if (index === (this.state?.activePane ?? 0) && this.host.shadowRoot.activeElement === c)
+          await this.apply({ kind: "select", ids: [hit.id] });
+      } else if (choosingLayer && choosingLayer.id === hit.id) {
         this.selectingText = c;
         await choosingLayer.selection;
         if (this.selectingText !== c) return;
@@ -8957,6 +9127,61 @@ class Workspace {
       this.tickingCanvas = c;
       if (this.editing) this.pendingEdits.push({ tick });
       else return this.apply(tick);
+    };
+    const gapTarget = e => {
+      if (e.pointerType !== "mouse" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+          this.busy || this.drawTool || this.textSelection || index !== (this.state.activePane ?? 0) ||
+          pane.scale < minZoom) return;
+      const row = this.selected();
+      if (!row?.canvasGaps?.length || row.primaryAxisAlign === "SPACE_BETWEEN") return;
+      const x = (e.offsetX - pane.left) / pane.scale - row.x;
+      const y = (e.offsetY - pane.top) / pane.scale - row.y;
+      if (x >= 0 && y >= 0 && x <= row.width && y <= row.height)
+        return { row, mark: hitCanvasGap(row, x, y, pane.scale) };
+    };
+    const currentGap = draft => !this.closed && this.active === draft.tab && this.worker === draft.worker &&
+      index === (this.state.activePane ?? 0) && this.state.page === draft.page &&
+      this.state.visit === draft.visit && this.state.revision === draft.revision && this.selected()?.id === draft.row.id;
+    const gapValue = (draft, e) => {
+      const { row, horizontal, start, scale } = draft;
+      const delta = (horizontal ? e.clientX : e.clientY) - start;
+      if (!draft.started && Math.abs(delta) <= 2) return row.itemSpacing;
+      draft.started = true;
+      return Math.max(0, row.itemSpacing + Math.round(delta / scale * (horizontal && row.layoutRTL ? -1 : 1)));
+    };
+    const scrubGap = async (draft, value) => {
+      draft.value = value;
+      if (draft.drawing) return;
+      const live = () => this.drag?.canvasGap === draft && currentGap(draft);
+      draft.drawing = true;
+      try {
+        while (live() && draft.sampled !== draft.value) {
+          const sample = draft.sampled = draft.value;
+          const { row, worker, revision, visit } = draft;
+          if (sample === row.itemSpacing) {
+            draft.preview?.raster?.bitmap.close();
+            draft.preview = null;
+          } else {
+            const { id } = row;
+            const result = await this.ask(worker, { op: "draftCanvasGap", id, value: sample,
+              index: draft.mark.index, revision, visit });
+            if (!live() || draft.value !== sample) continue;
+            const raster = (await this.decode(result)).get(id);
+            if (!live() || draft.value !== sample) {
+              raster?.bitmap.close();
+              continue;
+            }
+            draft.preview?.raster?.bitmap.close();
+            draft.preview = { ready: true, id, raster, box: result.box, gaps: result.gaps, tick: result.tick, value: sample };
+          }
+          this.paintPane(pane, index);
+        }
+      } catch (error) {
+        if (live() && draft.sampled === draft.value) this.notice(error.message, true);
+      } finally {
+        draft.drawing = false;
+        if (live() && draft.sampled !== draft.value) void scrubGap(draft, draft.value);
+      }
     };
     c.onpointerdown = (e) => {
       this.endMotionScrub();
@@ -9162,6 +9387,20 @@ class Workspace {
           return;
         }
       }
+      const gap = gapTarget(e);
+      if (gap?.mark) {
+        c.focus({ preventScroll: true });
+        if (this.busy || this.selected()?.id !== gap.row.id) return;
+        e.preventDefault();
+        c.setPointerCapture(e.pointerId);
+        const { page, visit, revision } = this.state;
+        const horizontal = gap.row.layoutMode === "HORIZONTAL";
+        c.style.cursor = horizontal ? "ew-resize" : "ns-resize";
+        this.drag = { canvas: c, pointer: e.pointerId, canvasGap: { ...gap, page, visit, revision,
+          worker: this.worker, tab: this.active, horizontal, scale: pane.scale,
+          start: horizontal ? e.clientX : e.clientY, sampled: gap.row.itemSpacing } };
+        return this.paintPane(pane, index);
+      }
       if (this.tabs.get(this.active)?.selectedGuide) {
         delete this.tabs.get(this.active).selectedGuide;
         this.paint();
@@ -9307,8 +9546,14 @@ class Workspace {
           this.drag = { canvas: c, pointer: e.pointerId, touch: true, tap: ids };
         } else if (hit?.nested && e.pointerType === "mouse") {
           this.hoverPoint = { index, offsetX: e.offsetX, offsetY: e.offsetY };
-          nestedPress = hit.id;
-          this.apply({ kind: "select", ids }).finally(() => { nestedPress = null; });
+          if (hit.editableText) {
+            const selection = this.apply({ kind: "select", ids });
+            choosingLayer = { id: hit.id, selection };
+            selection.finally(() => { if (choosingLayer?.selection === selection) choosingLayer = null; });
+          } else {
+            nestedPress = hit.id;
+            this.apply({ kind: "select", ids }).finally(() => { nestedPress = null; });
+          }
         } else this.apply({ kind: "select", ids });
         return;
       }
@@ -9438,9 +9683,15 @@ class Workspace {
           return this.paintPane(pane, index);
         }
         delete c.dataset.guideAxis;
-        return this.hoverLayer(index, e);
+        const gap = gapTarget(e);
+        const resize = gap?.row.resizable && hitResizeHandle(gap.row, pane, e.offsetX, e.offsetY);
+        return this.hoverLayer(index, e, resize ? undefined : gap);
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.canvasGap) {
+        const draft = this.drag.canvasGap;
+        return scrubGap(draft, gapValue(draft, e));
+      }
       if (this.drag.resizeDraft) {
         const { resizeDraft } = this.drag;
         resizeDraft.point = [e.clientX, e.clientY];
@@ -9518,6 +9769,14 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.canvasGap) {
+        const draft = this.drag.canvasGap;
+        const value = gapValue(draft, e);
+        this.cancelMove();
+        if (!this.busy && currentGap(draft) && value !== draft.row.itemSpacing)
+          return this.apply({ kind: "layout", id: draft.row.id, field: "itemSpacing", value });
+        return;
+      }
       if (this.drag.penAnchor) {
         this.drag = null;
         return;
@@ -9780,7 +10039,7 @@ class Workspace {
         updateResizeConstraint(e.shiftKey);
       }
       if (e.key === "Escape" && !e.isComposing && this.drag) {
-        if (this.drag.penAnchor || this.drag.pencilDraft) e.preventDefault();
+        if (this.drag.penAnchor || this.drag.pencilDraft || this.drag.canvasGap) e.preventDefault();
         return cancelPreview();
       }
       if (e.key === "Escape" && !e.isComposing && this.drawTool) {
