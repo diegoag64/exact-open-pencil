@@ -1,16 +1,23 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 const [source, dist, capture, mode] = process.argv.slice(2);
 const { chromium, expect } = await import(pathToFileURL(join(source, "node_modules/@playwright/test/index.mjs")));
 const clientSource = await readFile(new URL("../../engine/automation-browser.mjs", import.meta.url));
+const cli = fileURLToPath(new URL("../../engine/automation-cli.mjs", import.meta.url));
+const run = promisify(execFile);
 const mime = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm" };
+let sharedMcp;
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
+  if (path === "/mcp")
+    return sharedMcp && req.method === "POST" ? sharedMcp(req, res) : res.writeHead(404).end();
   try {
     const file = resolve(dist, path === "/" ? "index.html" : "." + path);
     if (!file.startsWith(dist + sep)) return res.writeHead(404).end();
@@ -326,6 +333,101 @@ try {
   await expect(page.locator(`button[data-layer="${accepted.created}"]`)).toHaveText(shape.name);
   await page.screenshot({ path: join(capture, "automation-reopen.png") });
   console.log("Step 12 reopen passed: old target wrong_session; stale credential invalid_credential; fresh grant revision 1");
+
+  sharedMcp = async (req, res) => {
+    let id;
+    const send = (status, body) => res.writeHead(status, { "Content-Type": "application/json" })
+      .end(JSON.stringify({ jsonrpc: "2.0", id: id ?? null, ...body }));
+    const refuse = (status, code, reason) => send(status, { error: { code, message: reason, data: { code: reason } } });
+    try {
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 16384) return refuse(413, -32600, "invalid_request");
+        chunks.push(chunk);
+      }
+      const rpc = JSON.parse(Buffer.concat(chunks));
+      id = rpc?.id;
+      if (rpc?.jsonrpc !== "2.0" || typeof id !== "string") return refuse(400, -32600, "invalid_request");
+      if (req.headers.origin !== origin) return refuse(403, -32000, "wrong_origin");
+      const credential = /^Bearer (\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
+      if (!credential) return refuse(403, -32000, "invalid_credential");
+      let reply;
+      if (rpc.method === "tools/list") reply = await request("reopened", "listTools", credential);
+      else if (rpc.method === "tools/call" && typeof rpc.params?.name === "string")
+        reply = await request("reopened", "call", credential, rpc.params.name, rpc.params.arguments ?? {});
+      else return refuse(400, -32601, "invalid_usage");
+      if (!reply.ok) return refuse(403, -32000, reply.error.code);
+      if (mode === "--shared-control" && rpc.method === "tools/call" && rpc.params.name === "inspect")
+        reply.result.incarnation += "-control";
+      send(200, { result: reply.result });
+    } catch {
+      refuse(500, -32603, "transport_error");
+    }
+  };
+  const headless = async (args, from = origin, credential = fresh.credential) => {
+    try {
+      const { stdout } = await run(process.execPath, [cli, "--url", origin + "/mcp", "--origin", from, ...args],
+        { env: { ...process.env, OPENPENCIL_AUTOMATION_CREDENTIAL: credential }, timeout: 15000 });
+      return { code: 0, reply: JSON.parse(stdout) };
+    } catch (error) {
+      if (typeof error.code !== "number") throw error;
+      return { code: error.code, reply: JSON.parse(error.stdout) };
+    }
+  };
+  const headlessSuccess = async (...args) => {
+    const { code, reply } = await headless(args);
+    assert.equal(code, 0, reply.error?.code);
+    return success(reply);
+  };
+  const sharedIdentity = (headless, live) => {
+    assert.equal(headless.docId, live.docId, "Step 13 shared document ID mismatch");
+    assert.equal(headless.incarnation, live.incarnation, "Step 13 shared document incarnation mismatch");
+  };
+  const list = success(await request("reopened", "listTools", fresh.credential));
+  assert.ok(list.tools.some(tool => tool.name === "create"));
+  assert.deepEqual(await headlessSuccess("tools"), list);
+  const beforeShared = await inspect();
+  const cliInspect = await headlessSuccess("call", "inspect");
+  sharedIdentity(beforeShared, newTarget);
+  sharedIdentity(cliInspect, beforeShared);
+  assert.equal(cliInspect.revision, beforeShared.revision, "Step 13 shared document revision mismatch");
+  const nodeIds = state => state.rows.map(row => row.id);
+  assert.deepEqual(nodeIds(cliInspect), nodeIds(beforeShared), "Step 13 shared document node IDs mismatch");
+
+  const sharedShape = { ...shape, name: "Headless CLI witness", x: 110 };
+  const createArgs = ["call", "create", JSON.stringify(sharedShape)];
+  const cliCreated = await headlessSuccess(...createArgs);
+  const afterShared = await inspect();
+  sharedIdentity(cliCreated, beforeShared);
+  sharedIdentity(afterShared, beforeShared);
+  assert.equal(afterShared.revision, beforeShared.revision + 1);
+  assert.equal(cliCreated.revision, afterShared.revision);
+  assert.ok(!nodeIds(beforeShared).includes(cliCreated.created));
+  assert.deepEqual(nodeIds(cliCreated), nodeIds(afterShared));
+  assert.deepEqual(nodeIds(afterShared).filter(id => id !== cliCreated.created), nodeIds(beforeShared));
+  assert.equal(afterShared.rows.find(row => row.id === cliCreated.created)?.name, sharedShape.name);
+  await checkRevision(afterShared.revision);
+  const sharedLayer = page.locator(`button[data-layer="${cliCreated.created}"]`);
+  await expect(sharedLayer).toHaveText(sharedShape.name);
+
+  const afterProjection = await projection(reopenedTab);
+  const renderedNodeCount = await layerButtons.count();
+  for (const [from, credential, expected] of [
+    [foreign, fresh.credential, "wrong_origin"],
+    [origin, fresh.credential + "-invalid", "invalid_credential"],
+  ]) {
+    const { code, reply } = await headless(createArgs, from, credential);
+    assert.equal(code, 1, "Expected denied CLI create to exit 1");
+    denied(reply, expected);
+    assert.deepEqual(await inspect(), afterShared, expected + " changed the live document");
+    assert.deepEqual(await projection(reopenedTab), afterProjection, expected + " changed the workspace projection");
+    await checkRevision(afterShared.revision);
+    await expect(layerButtons).toHaveCount(renderedNodeCount);
+  }
+  await page.screenshot({ path: join(capture, "automation-shared.png") });
+  console.log(`Step 13 shared-document passed: headless CLI and live web share ${afterShared.docId}/${afterShared.incarnation} at revision ${afterShared.revision}; denied CLI calls had no side effects`);
 
   assert.deepEqual(errors, []);
   console.log("Wrong origin: wrong_origin; close: transport_error; Tab B still at revision 0");

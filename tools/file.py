@@ -714,6 +714,7 @@ if __name__ == "__main__":
     mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
     mode.add_argument("--automation-projection-control", action="store_true", help="drop the reparent workspace refresh")
     mode.add_argument("--automation-reopen-control", action="store_true", help="mint the same credential after reopen")
+    mode.add_argument("--automation-shared-control", action="store_true", help="report a different document incarnation to the headless CLI")
     options = args.parse_args()
     out = options.build
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
@@ -725,7 +726,7 @@ if __name__ == "__main__":
         work = Path(tmp)
         dist = out.resolve() if out else work / "dist"
         automation = (options.automation or options.automation_negative_control or options.automation_projection_control
-                      or options.automation_reopen_control)
+                      or options.automation_reopen_control or options.automation_shared_control)
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
               or options.paint_hidden_effects, fill_undo=options.paint_fill_undo or options.paint_preset_redraw
               or options.paint_multi_fill or options.paint_stroke_weight or options.paint_previous_paint,
@@ -777,11 +778,13 @@ if __name__ == "__main__":
                                cwd=SOURCE, check=True,
                                env={**os.environ, "AUTOMATION_FIXTURE": str(capture / "draft.fig")})
             result = subprocess.run(["node", ROOT / "tools/automation/workspace.mjs", SOURCE, dist, capture,
-                                     *(["--negative-control"] if options.automation_negative_control else [])])
+                                     *(["--negative-control"] if options.automation_negative_control else []),
+                                     *(["--shared-control"] if options.automation_shared_control else [])])
             if result.returncode == 0:
                 for name, key in (("automation-consent.png", "AUTOMATION_SCREENSHOT"),
                                   ("automation-layers.png", "AUTOMATION_LAYERS_SCREENSHOT"),
-                                  ("automation-reopen.png", "AUTOMATION_REOPEN_SCREENSHOT")):
+                                  ("automation-reopen.png", "AUTOMATION_REOPEN_SCREENSHOT"),
+                                  ("automation-shared.png", "AUTOMATION_SHARED_SCREENSHOT")):
                     if key in os.environ:
                         shutil.copyfile(capture / name, os.environ[key])
             sys.exit(result.returncode)
