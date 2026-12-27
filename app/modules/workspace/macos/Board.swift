@@ -4193,13 +4193,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func transferCanvas(_ action: String, board: NSPasteboard? = nil, files: [URL] = [],
-                              drop: (pane: Int, page: String, point: CGPoint)? = nil) {
+                              drop: (pane: Int, page: String, point: CGPoint)? = nil,
+                              opening: [URL] = []) {
     guard canTransferCanvas, let state, let engine else { return }
     let id = UUID().uuidString
     let owner = active
     let pasteboardVersion = action == "paste" ? board?.changeCount : nil
     run { [self] in
-      defer { canvasTransfer = nil }
+      defer {
+        canvasTransfer = nil
+        if !closed, afterTransfer == nil, active == owner, self.engine === engine {
+          drops += opening
+        }
+      }
       guard !closed, afterTransfer == nil else { return }
       var message: [String: Any] = ["op": "transfer", "action": action, "transferId": id,
         "revision": state.revision, "visit": state.visit, "pane": state.activePane ?? 0]
@@ -4271,9 +4277,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     let files = droppedFiles(sender)
     guard !files.isEmpty else { return false }
-    if files.contains(where: CanvasPasteboard.isMedia) {
+    let media = files.filter(CanvasPasteboard.isMedia)
+    if !media.isEmpty {
       guard let target = mediaDropTarget(at: sender.draggingLocation) else { return false }
-      transferCanvas("drop", files: files, drop: target)
+      transferCanvas("drop", files: media, drop: target, opening: files.filter { !CanvasPasteboard.isMedia($0) })
     } else if canDropMedia, files.allSatisfy(CanvasPasteboard.isDesign) {
       transferCanvas("drop", files: files)
     } else {
