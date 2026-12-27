@@ -1,6 +1,21 @@
 import Foundation
 
 @main struct ScopedFilesTest {
+  static func expectRevokedScope(_ label: String, _ action: () async throws -> Void) async -> Bool {
+    do {
+      try await action()
+      print("FAIL \(label): expected revoked-scope, got success")
+      return false
+    } catch ScopedFileError.revokedScope {
+      print("PASS \(label) returns revoked-scope")
+      return true
+    } catch {
+      let failure = error as NSError
+      print("FAIL \(label): expected revoked-scope, got \(failure.domain):\(failure.code)")
+      return false
+    }
+  }
+
   static func main() async throws {
     let negative = CommandLine.arguments.contains("--negative-control")
     let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
@@ -88,5 +103,53 @@ import Foundation
     try await store.remove("draft")
     guard try await reopened.get("draft") == nil else { fatalError("draft resurrected") }
     print("PASS created a complete copy and removed the private draft")
+
+    let files = FileManager.default
+    guard let sourcePermissions = try files.attributesOfItem(atPath: source.path)[.posixPermissions] else {
+      fatalError("could not read source permissions")
+    }
+    let deniedRead: Bool
+    do {
+      defer { try? files.setAttributes([.posixPermissions: sourcePermissions], ofItemAtPath: source.path) }
+      try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: source.path)
+      deniedRead = await expectRevokedScope("chmod 000 source read") {
+        _ = try await store.read(readGrant)
+      }
+    }
+
+    let destinationParent = root.appendingPathComponent("destination")
+    try files.createDirectory(at: destinationParent, withIntermediateDirectories: false,
+                              attributes: [.posixPermissions: 0o700])
+    let retryGrant = ScopedFile(destinationParent.appendingPathComponent("copy.fig"), access: .create)
+    try await store.put(id, bytes: edited, name: "Drawing.fig")
+    let deniedSave: Bool
+    do {
+      defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: destinationParent.path) }
+      try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: destinationParent.path)
+      deniedSave = await expectRevokedScope("chmod 500 parent Save Copy") {
+        try await store.replace(retryGrant, expected: nil, bytes: edited)
+      }
+    }
+    guard deniedRead, deniedSave else { exit(1) }
+    guard try files.contentsOfDirectory(atPath: destinationParent.path).isEmpty,
+          try Data(contentsOf: source) == original, try await reopened.get(id) == edited else {
+      fatalError("denied Save Copy changed the source or draft, or left destination or staging bytes")
+    }
+    print("PASS denied Save Copy leaves the source and draft intact without publishing or staging bytes")
+    try await store.replace(retryGrant, expected: nil, bytes: edited)
+    guard try Data(contentsOf: retryGrant.url) == edited, try Data(contentsOf: source) == original else {
+      fatalError("retry with the same grant changed the source or lost copy bytes")
+    }
+    try await store.remove(id)
+    guard try await reopened.get(id) == nil else { fatalError("retry draft was not cleared") }
+    print("PASS retry with the same grant creates the copy and clears the private draft")
+
+    let deniedPOSIXRead = await expectRevokedScope("POSIX EACCES") {
+      try readGrant.withAccess { throw POSIXError(.EACCES) }
+    }
+    let deniedPOSIXWrite = await expectRevokedScope("POSIX EPERM") {
+      try retryGrant.withAccess { throw POSIXError(.EPERM) }
+    }
+    guard deniedPOSIXRead, deniedPOSIXWrite else { exit(1) }
   }
 }

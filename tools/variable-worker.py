@@ -15,6 +15,8 @@ from file import bundle, bundle_web_helpers
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write-visual", type=Path, metavar="PNG")
+    parser.add_argument("--write-range-visual", type=Path, metavar="PNG")
+    parser.add_argument("--write-binding-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-formula-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-document-variable-visual", type=Path, metavar="PNG")
     control = parser.add_mutually_exclusive_group()
@@ -25,6 +27,10 @@ def main():
     control.add_argument("--values", action="store_true", help="edit variable values in the web workspace through undo and reopen")
     control.add_argument("--styles", action="store_true", help="edit shared styles in the web workspace through undo and reopen")
     args = parser.parse_args()
+    if args.write_range_visual and not args.styles:
+        parser.error("--write-range-visual requires --styles")
+    if args.write_binding_visual and not args.styles:
+        parser.error("--write-binding-visual requires --styles")
     if args.write_formula_visual and not args.values:
         parser.error("--write-formula-visual requires --values")
     if args.write_document_variable_visual and not args.values:
@@ -41,7 +47,7 @@ def main():
                 module = destination / "fig-document.mjs"
                 script = module.read_text()
                 if args.base_admission:
-                    anchor = "await applyVariables(request)"
+                    anchor = "await applyVariableOrStyleEdit(request)"
                     replacement = "view.apply(request)"
                 else:
                     anchor = "const size = renderer.measureTextNode(node, width);"
@@ -69,6 +75,10 @@ def main():
         command = ["node", scripts / probe, SOURCE, work]
         if args.write_visual:
             command.extend(["--write-visual", args.write_visual.resolve()])
+        if args.write_range_visual:
+            command.extend(["--write-range-visual", args.write_range_visual.resolve()])
+        if args.write_binding_visual:
+            command.extend(["--write-binding-visual", args.write_binding_visual.resolve()])
         if args.write_formula_visual:
             command.extend(["--write-formula-visual", args.write_formula_visual.resolve()])
         if args.write_document_variable_visual:

@@ -75,6 +75,12 @@ process kills on both sides of publication. A second edit during a draft
 write stays dirty and is recovered. Concurrent same-name browser saves
 produce distinct copies, and macOS refuses a racing destination writer.
 
-Next open step: verify real file panels, OS-level scope revocation and
-sandboxed distribution on macOS, and repeat applicable checks on non-macOS
-desktop hosts.
+[Step 8 macOS filesystem permission-loss handling](../evidence/0202.md#step-8-macos-filesystem-permission-loss):
+the native provider reports Cocoa and POSIX permission denials as
+`revoked-scope`. The background witness checks denied reads, a denied Save
+Copy that preserves the original and draft without publishing or staging
+bytes, and a successful retry with the same grant after restoring permissions.
+
+Next open step: verify real file panels, true App Sandbox scope revocation
+and sandboxed distribution on macOS, and repeat applicable checks on
+non-macOS desktop hosts.
