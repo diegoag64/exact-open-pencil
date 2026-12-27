@@ -458,6 +458,11 @@ def verify_aurora_photo(capture):
             print(name, "Aurora photo bytes preserved:", len(png))
 
 
+def vector_inspector_fixture(bun, path):
+    subprocess.run([bun, "-e", (ROOT / "tools/file/vector-inspector.mjs").read_text(), path],
+                   cwd=SOURCE, check=True)
+
+
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
            cancellation=False, effect_undo=False, fill_undo=False, preset_redraw=False, multi_fill=False, stroke_weight=False,
            previous_paint=False, split_effects=False, hidden_effects=False,
@@ -480,6 +485,7 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
                         str(capture / "library-consumer.fig"), str(capture / "library-v2.fig"),
                         str(capture / "library-plain.fig")], cwd=SOURCE, check=True)
+        vector_inspector_fixture(bun, capture / "vector-inspector.fig")
     if not (viewport or focused):
         caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
         check_asset(SOURCE / caps, LEDGER["sha256"][caps])
