@@ -85,19 +85,21 @@ async function local({ name, args }) {
   }
 }
 
-export async function requestMcpHttp({ url, origin, credential, doc, incarnation }, method, params) {
+export async function requestMcpHttp({ url, origin, credential, doc, incarnation }, method, params, { signal } = {}) {
+  const id = crypto.randomUUID();
+  const timeout = AbortSignal.timeout(10000);
   const response = await fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json", Origin: origin, Authorization: "Bearer " + credential,
       ...(doc && incarnation && { "X-OpenPencil-Doc": doc, "X-OpenPencil-Incarnation": incarnation }),
     },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
     redirect: "error",
-    signal: AbortSignal.timeout(10000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   const reply = await response.json();
-  if (reply?.jsonrpc !== "2.0" || reply.id !== 1) return refuse("transport_error");
+  if (reply?.jsonrpc !== "2.0" || reply.id !== id) return refuse("transport_error");
   const code = reply.error?.data?.code;
   if (typeof code === "string") return refuse(code);
   if (response.ok && Object.hasOwn(reply, "result")) return { ok: true, result: reply.result };
