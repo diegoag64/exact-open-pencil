@@ -120,7 +120,8 @@ def palette_notices(folder):
 
 
 def build(work, dist, fixed, *, effect_undo=False, fill_undo=False, settle_frame=False, edit_content=False,
-          automation=False, automation_projection_control=False, automation_reopen_control=False):
+          automation=False, automation_projection_control=False, automation_reopen_control=False,
+          agents=False, agents_refresh_control=False):
     app = shutil.copytree(ROOT / "app", work / "app")
     if effect_undo or fill_undo or settle_frame or edit_content:
         workspace = app / "modules/workspace/web/index.mjs"
@@ -143,6 +144,30 @@ def build(work, dist, fixed, *, effect_undo=False, fill_undo=False, settle_frame
                          '  }\n'
                          '};\n')
     bundle_web_helpers(app / "modules/workspace/web")
+    if agents:
+        workspace = app / "modules/workspace/web/index.mjs"
+        if agents_refresh_control:
+            source = workspace.read_text()
+            anchor = "if (data.agentChanged) this.refreshAutomationTab(tabId, tab);"
+            assert source.count(anchor) == 1
+            workspace.write_text(source.replace(anchor, ""))
+        with workspace.open("a") as module:
+            module.write("""
+roster["drawing-view"].view = class extends Workspace {
+  constructor(...args) {
+    super(...args);
+    window.testCreate = intent => this.apply(intent);
+    window.testCommand = (name, args) => this.command(name, args);
+    window.testAttachAgent = (id, port) => this.attachAgentPort(id, port);
+    window.testAgentControl = (id, action, prompt) => this.agentControl(id, action, prompt);
+    window.testAgentState = id => this.tabs.get(id)?.agent;
+    window.testAutomationProjection = id => {
+      const { revision, rows } = this.tabs.get(id).state;
+      return { revision, rows: rows.map(({ id, x, y }) => ({ id, x, y })) };
+    };
+  }
+};
+""")
     if automation:
         workspace = app / "modules/workspace/web/index.mjs"
         if automation_projection_control:
@@ -728,6 +753,8 @@ if __name__ == "__main__":
     mode.add_argument("--automation-projection-control", action="store_true", help="drop the reparent workspace refresh")
     mode.add_argument("--automation-reopen-control", action="store_true", help="mint the same credential after reopen")
     mode.add_argument("--automation-shared-control", action="store_true", help="report a different document incarnation to the headless CLI")
+    mode.add_argument("--agents", action="store_true", help="check agent host wiring in live workspace tabs on Chromium and WebKit")
+    mode.add_argument("--agents-negative-control", action="store_true", help="drop the workspace refresh after an agent edit")
     options = args.parse_args()
     out = options.build
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
@@ -747,7 +774,9 @@ if __name__ == "__main__":
               edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image
               or options.paint_copy_stale,
               automation=automation, automation_projection_control=options.automation_projection_control,
-              automation_reopen_control=options.automation_reopen_control)
+              automation_reopen_control=options.automation_reopen_control,
+              agents=options.agents or options.agents_negative_control,
+              agents_refresh_control=options.agents_negative_control)
         if out:
             print(dist)
         elif options.find:
@@ -783,6 +812,13 @@ if __name__ == "__main__":
                 shutil.copyfile(capture / "presentation-deck.png", os.environ["PRESENTATION_DECK_SCREENSHOT"])
             if "PRESENTATION_TRANSITION_SCREENSHOT" in os.environ:
                 shutil.copyfile(capture / "presentation-deck-transition.png", os.environ["PRESENTATION_TRANSITION_SCREENSHOT"])
+        elif options.agents or options.agents_negative_control:
+            capture = Path(tempfile.mkdtemp(prefix="agents-", dir=WORK))
+            print("Capture", capture, flush=True)
+            result = subprocess.run(["node", ROOT / "tools/agents/workspace.mjs", SOURCE, dist, capture])
+            if "AGENTS_SCREENSHOTS" in os.environ:
+                shutil.copytree(capture, os.environ["AGENTS_SCREENSHOTS"], dirs_exist_ok=True)
+            sys.exit(result.returncode)
         elif automation:
             capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
             print("Capture", capture, flush=True)

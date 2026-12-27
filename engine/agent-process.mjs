@@ -1,9 +1,11 @@
 import { Buffer } from "node:buffer";
 import { isAbsolute, parse, sep } from "node:path";
 import { acpAgentFor } from "@open-pencil/core/constants";
+import { redactText } from "./redact.mjs";
+
+export { redactText };
 
 const maxRetainedBytes = 1024 * 1024;
-const redacted = "[redacted]";
 const failure = (code, message) => Object.assign(new Error(message), { code });
 const sessionOpeners = new Set(["session/new", "session/load", "session/resume", "session/fork"]);
 const ownServer = "open-pencil";
@@ -19,19 +21,6 @@ function acpResumeFailure(error, agentID) {
   if (error.code === -32002 || (agentID === "codex" && error.code === -32603 &&
       (missingRollout(error.message) || missingRollout(error.data?.details)))) return "resume_unavailable";
   return error.code === -32000 ? "auth_required" : "resume_retryable";
-}
-
-export function redactText(text, secrets = []) {
-  const known = [...new Set(secrets.filter(secret => typeof secret === "string" && secret))]
-    .sort((a, b) => b.length - a.length);
-  for (const secret of known) text = text.replaceAll(secret, redacted);
-  return text
-    .replace(/(\b[a-z][a-z\d+.-]*:\/\/)[^/@\s]+:[^/@\s]+@/gi, `$1${redacted}@`)
-    .replace(/(\bAuthorization["']?\s*[:=]\s*["']?(?:(?:Bearer|Basic|Token)\s+)?)(?!\[redacted\])[^\s"',;]+/gi, `$1${redacted}`)
-    .replace(/(\bBearer\s+)(?!\[redacted\])[^\s"',;]+/gi, `$1${redacted}`)
-    .replace(/(\b(?:api[_-]?key|(?:access[_-]?|refresh[_-]?)?token)["']?\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s&,"';]+)/gi, `$1${redacted}`)
-    .replace(/(\bapi[_-]?key["']?\s*:\s*)(?:"[^"]*"|'[^']*'|[^\s&,"';]+)/gi, `$1${redacted}`)
-    .replace(/\b(?:sk|pk|rk|key|token)[-_][\w-]+/gi, redacted);
 }
 
 function launchSpec(session) {

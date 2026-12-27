@@ -1,4 +1,4 @@
-import { redactText } from "./agent-process.mjs";
+import { redactText } from "./redact.mjs";
 
 const stopped = Symbol();
 const maxText = 64 * 1024;
@@ -27,7 +27,7 @@ function sameTarget(left, right) {
     left.incarnation === right.incarnation && left.page === right.page;
 }
 
-export function createAgentEdits({ view, resolveCredential, openStream }) {
+export function createAgentEdits({ view, resolveCredential, openStream, schedule = work => work() }) {
   if (!["move", "edit"].includes(view.sync(-1).access)) throw new TypeError("Agent edit attachment required");
   let granted = true;
   let credentialRevision = 0;
@@ -147,8 +147,9 @@ export function createAgentEdits({ view, resolveCredential, openStream }) {
           return !reason;
         }
         const event = next.value;
-        if (event?.type === "preview" || event?.type === "commit") updateCall(turn, event);
-        else if (event?.type === "text" && typeof event.text === "string") {
+        if (event?.type === "preview" || event?.type === "commit") {
+          await schedule(() => { if (current === turn) updateCall(turn, event); });
+        } else if (event?.type === "text" && typeof event.text === "string") {
           if (turn.text.length + event.text.length > maxText) {
             diagnostics.push("text_limit");
             finish(turn, "failed");

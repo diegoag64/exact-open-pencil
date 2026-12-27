@@ -127,7 +127,7 @@ async function fonts() {
   }
 }
 
-let archive, graph, session, view, ticket;
+let archive, graph, session, view, agentView, ticket;
 // Views share the document writer and raster cache. Each attachment owns its selection.
 let tree;
 // Until a zoom is chosen the host fits content to its available canvas.
@@ -2573,6 +2573,8 @@ async function inspectLocalLibrary(data) {
 
 export const automationSession = () => chapters ? null : session;
 export const canRunAutomation = () => !ticket;
+export const agentViews = () => chapters ? null
+  : { view: agentView ??= session.attach("agent", "move"), visible: () => view };
 
 function motionViewport(viewport = {}) {
   const { x, y, width, height, scale } = viewport;

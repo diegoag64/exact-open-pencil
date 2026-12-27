@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { bindDocument } from "../../engine/session.mjs";
+
+const wiring = await import("../../engine/agent-host.mjs").catch(error => {
+  if (error.code !== "ERR_MODULE_NOT_FOUND" || !error.message.includes("agent-host.mjs")) throw error;
+  assert.fail("Step 6 agent host wiring is missing");
+});
+const { createAgentHost } = wiring;
+
+async function until(done, label) {
+  for (let turns = 0; !done(); turns++) {
+    assert.ok(turns < 1000, "Timed out waiting for " + label);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+}
+
+function provider() {
+  const { port1, port2 } = new MessageChannel();
+  const received = [];
+  let read = 0;
+  port2.onmessage = ({ data }) => received.push(data);
+  return {
+    host: port1,
+    port: port2,
+    received,
+    async next(type) {
+      await until(() => received.length > read, type);
+      const message = received[read++];
+      assert.equal(message.type, type);
+      return message;
+    },
+    async turn(credential = "planted secret") {
+      const { id } = await this.next("credential");
+      port2.postMessage({ id, type: "credential", credential });
+      const open = await this.next("open");
+      return {
+        open,
+        preview: (callId, intent) => port2.postMessage({ id, type: "event", event: { type: "preview", callId, intent } }),
+        commit: (callId, intent) => port2.postMessage({ id, type: "event", event: { type: "commit", callId, intent } }),
+        say: text => port2.postMessage({ id, type: "event", event: { type: "text", text } }),
+        done: () => port2.postMessage({ id, type: "done" }),
+        fail: () => port2.postMessage({ id, type: "error" }),
+      };
+    },
+  };
+}
+
+const open = [];
+
+function fixture() {
+  const graph = new SceneGraph();
+  const other = graph.addPage("Other").id;
+  const session = bindDocument("original", graph);
+  const canvas = session.attach("canvas");
+  const create = () => canvas.apply(canvas.request({ kind: "create", name: "Card", x: 0, y: 0, width: 20, height: 10 })).created;
+  const id = create();
+  const first = canvas.sync(-1).page;
+  let queue = Promise.resolve();
+  const state = { ready: true, published: undefined, changes: 0 };
+  const enqueue = work => {
+    const done = queue.then(work);
+    queue = done.catch(() => {});
+    return done;
+  };
+  const host = createAgentHost({
+    view: session.attach("agent", "move"),
+    visible: () => canvas,
+    enqueue,
+    ready: () => state.ready,
+    publish: snapshot => { state.published = snapshot; },
+    changed: () => { state.changes++; },
+  });
+  const connect = () => {
+    const next = provider();
+    open.push(next.port);
+    host.connect(next.host);
+    return next;
+  };
+  return {
+    canvas, create, id, first, other, host, state, connect,
+    show(page) {
+      assert.equal(canvas.apply(canvas.request({ kind: "page", id: page })).reason, undefined);
+    },
+    block() {
+      let release;
+      enqueue(() => new Promise(resolve => { release = resolve; }));
+      return async () => {
+        await until(() => release, "the queue");
+        release();
+      };
+    },
+    x: (layer = id) => canvas.sync(-1).rows.find(row => row.id === layer).x,
+    move: (x, layer = id) => ({ kind: "move", id: layer, x, y: 0 }),
+    turns: () => (state.published?.conversation ?? []).map(turn => ({
+      state: turn.state,
+      calls: turn.calls.map(call => call.reason ? call.state + ":" + call.reason : call.state),
+    })),
+    settled(count, label) {
+      return until(() => state.published?.conversation.length === count &&
+        state.published.conversation.at(-1).state !== "streaming", label);
+    },
+  };
+}
+
+let checks = 0;
+async function check(action) {
+  await action();
+  checks++;
+}
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Move the card");
+  const turn = await agent.turn();
+  assert.deepEqual([turn.open.prompt, turn.open.credential, turn.open.credentialRevision],
+    ["Move the card", "planted secret", 0]);
+  turn.preview("first", f.move(10));
+  await until(() => f.state.published.preview, "a preview");
+  assert.equal(f.x(), 0);
+  assert.equal(f.state.changes, 0);
+  turn.commit("first", f.move(10));
+  turn.say("Moved with planted secret");
+  turn.done();
+  await f.settled(1, "the turn");
+  assert.equal(f.x(), 10);
+  assert.equal(f.state.changes, 1);
+  assert.deepEqual(f.turns(), [{ state: "completed", calls: ["committed"] }]);
+  assert.ok(!JSON.stringify(f.state.published).includes("planted secret"));
+  await f.host.control("undo");
+  assert.equal(f.x(), 0);
+  assert.equal(f.state.changes, 2);
+  assert.deepEqual(f.turns(), [{ state: "completed", calls: ["undone"] }]);
+  await f.host.control("rotateCredential");
+  await f.host.control("regenerate");
+  const again = await agent.turn("rotated secret");
+  assert.deepEqual([again.open.prompt, again.open.credentialRevision], ["Move the card", 1]);
+  again.commit("first", f.move(30));
+  again.done();
+  await f.settled(2, "the regenerated turn");
+  assert.equal(f.x(), 30);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  f.show(f.other);
+  const layer = f.create();
+  await f.host.control("send", "Move on the second page");
+  const turn = await agent.turn();
+  turn.commit("first", f.move(40, layer));
+  await until(() => f.state.changes === 1, "the commit");
+  assert.equal(f.x(layer), 40);
+  f.show(f.first);
+  turn.preview("second", f.move(50, layer));
+  turn.commit("third", f.move(60, layer));
+  turn.done();
+  await f.settled(1, "the turn");
+  assert.equal(f.state.published.preview, null);
+  assert.equal(f.x(), 0);
+  f.show(f.other);
+  assert.equal(f.x(layer), 60);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Stop before the queued commit");
+  const turn = await agent.turn();
+  const release = f.block();
+  turn.commit("first", f.move(10));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const stopped = f.host.control("stop");
+  await agent.next("abort");
+  await release();
+  await stopped;
+  assert.equal(f.x(), 0);
+  assert.equal(f.state.changes, 0);
+  assert.deepEqual(f.turns(), [{ state: "stopped", calls: [] }]);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  const release = f.block();
+  const sent = f.host.control("send", "Never opens");
+  const stopped = f.host.control("stop");
+  await release();
+  await Promise.all([sent, stopped]);
+  await f.settled(1, "the stopped turn");
+  assert.deepEqual(f.turns(), [{ state: "stopped", calls: [] }]);
+  assert.deepEqual(agent.received, []);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Move during a save");
+  const turn = await agent.turn();
+  turn.commit("first", f.move(10));
+  await until(() => f.x() === 10, "the first commit");
+  f.state.ready = false;
+  turn.commit("second", f.move(20));
+  turn.done();
+  await f.settled(1, "the turn");
+  await f.host.control("undo");
+  await f.host.control("regenerate");
+  assert.equal(f.x(), 10);
+  assert.deepEqual(f.turns(), [{ state: "completed", calls: ["committed", "refused:busy"] }]);
+  f.state.ready = true;
+  await f.host.control("undo");
+  assert.equal(f.x(), 0);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Revoke me");
+  const turn = await agent.turn();
+  turn.preview("first", f.move(10));
+  await until(() => f.state.published.preview, "a preview");
+  const revoked = f.host.control("revoke");
+  turn.commit("first", f.move(10));
+  await revoked;
+  await agent.next("abort");
+  await f.host.control("send", "Refused");
+  assert.equal(f.x(), 0);
+  assert.deepEqual(f.turns(), [{ state: "revoked", calls: ["refused:revoked"] }]);
+});
+
+await check(async () => {
+  const f = fixture(), crashed = f.connect();
+  await f.host.control("send", "Crash");
+  const turn = await crashed.turn();
+  turn.commit("first", f.move(10));
+  await until(() => f.x() === 10, "the commit");
+  crashed.port.close();
+  await f.settled(1, "the disconnect");
+  assert.deepEqual(f.turns(), [{ state: "failed", calls: ["committed"] }]);
+  const replacement = f.connect();
+  await f.host.control("send", "Again");
+  const again = await replacement.turn();
+  again.fail();
+  await f.settled(2, "the provider error");
+  assert.equal(f.turns()[1].state, "failed");
+  await f.host.control("send", "Once more");
+  const last = await replacement.turn();
+  last.commit("first", f.move(20));
+  last.done();
+  await f.settled(3, "the last turn");
+  assert.equal(f.x(), 20);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Close the tab");
+  const turn = await agent.turn();
+  f.host.close();
+  await agent.next("abort");
+  turn.commit("first", f.move(10));
+  await f.host.control("send", "Refused");
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(f.x(), 0);
+  assert.equal(agent.received.length, 3);
+});
+
+for (const port of open) port.close();
+console.log("Agent host wiring checks passed:", checks);
