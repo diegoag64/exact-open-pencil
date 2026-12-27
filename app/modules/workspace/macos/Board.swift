@@ -4192,7 +4192,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       state?.tour == false && engine != nil
   }
 
-  private func transferCanvas(_ action: String, board: NSPasteboard? = nil, files: [URL] = []) {
+  private func transferCanvas(_ action: String, board: NSPasteboard? = nil, files: [URL] = [],
+                              drop: (pane: Int, page: String, point: CGPoint)? = nil) {
     guard canTransferCanvas, let state, let engine else { return }
     let id = UUID().uuidString
     let owner = active
@@ -4202,6 +4203,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard !closed, afterTransfer == nil else { return }
       var message: [String: Any] = ["op": "transfer", "action": action, "transferId": id,
         "revision": state.revision, "visit": state.visit, "pane": state.activePane ?? 0]
+      if let drop {
+        message["dropPane"] = drop.pane
+        message["dropPage"] = drop.page
+        message["point"] = ["x": drop.point.x, "y": drop.point.y]
+      }
       var urls = files
       if action == "paste", let board {
         guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
@@ -4243,18 +4249,32 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    acceptsDrop(droppedFiles(sender)) ? .copy : []
+    acceptsDrop(droppedFiles(sender), at: sender.draggingLocation) ? .copy : []
   }
-  private func acceptsDrop(_ files: [URL]) -> Bool {
-    !files.isEmpty && (!files.contains(where: CanvasPasteboard.isMedia) || canDropMedia)
+  private func acceptsDrop(_ files: [URL], at location: CGPoint) -> Bool {
+    !files.isEmpty && (!files.contains(where: CanvasPasteboard.isMedia) || mediaDropTarget(at: location) != nil)
+  }
+  private func mediaDropTarget(at location: CGPoint) -> (pane: Int, page: String, point: CGPoint)? {
+    guard canDropMedia, let state else { return nil }
+    layoutSubtreeIfNeeded()
+    let p = convert(location, from: nil)
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard let index = surfaces.firstIndex(where: { $0.bounds.contains(p) }) else { return nil }
+    let pane = surfaces[index], delta = displayedPan(in: index)
+    let point = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
+                        y: (p.y - pane.origin.y - delta.y) / pane.scale)
+    return (index, state.panePages?[index].page ?? state.page, point)
   }
   private var canDropMedia: Bool {
     canTransferCanvas && !inspectorFocused && !canReplaceText
   }
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     let files = droppedFiles(sender)
-    guard acceptsDrop(files) else { return false }
-    if canDropMedia, files.allSatisfy(CanvasPasteboard.isDesign) || files.contains(where: CanvasPasteboard.isMedia) {
+    guard !files.isEmpty else { return false }
+    if files.contains(where: CanvasPasteboard.isMedia) {
+      guard let target = mediaDropTarget(at: sender.draggingLocation) else { return false }
+      transferCanvas("drop", files: files, drop: target)
+    } else if canDropMedia, files.allSatisfy(CanvasPasteboard.isDesign) {
       transferCanvas("drop", files: files)
     } else {
       drops += files

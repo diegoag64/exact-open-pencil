@@ -1672,9 +1672,17 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
 }
 
 async function transfer(message, state, native) {
-  if ((message.pane ?? 0) !== (tree ? leaves(tree).indexOf(view) : 0)) throw Error("Pane changed");
+  const panes = tree ? leaves(tree) : [view];
+  if ((message.pane ?? 0) !== panes.indexOf(view)) throw Error("Pane changed");
   const { action, input, point, transferPort } = message;
   const { provider: transferProvider, files: transferFiles, signal: transferSignal } = native ?? {};
+  let target = view;
+  if (native && action === "drop" && message.dropPane !== undefined) {
+    target = Number.isInteger(message.dropPane) && panes[message.dropPane];
+    if (!target) throw Error("Unknown pane");
+    state = target.snapshot();
+    if (state.page !== message.dropPage) throw Error("Page changed");
+  }
   const data = input && restoreWebTransfer(input);
   const provider = transferProvider ?? new BrowserTransferProvider({ clipboardData: data });
   if (transferPort) provider.writeTransfer = representations => new Promise((resolve, reject) => {
@@ -1686,7 +1694,7 @@ async function transfer(message, state, native) {
   });
   const controller = new WorkspaceTransferController({ provider });
   const doc = figTransferDocument({
-    graph, view, state, signal: transferSignal, handleStore: controller.getHandleStore(state.doc),
+    graph, view: target, state, signal: transferSignal, handleStore: controller.getHandleStore(state.doc),
     validatePage() {
       if (!supported(graph.getNode(state.page))) throw new UnsupportedPage();
     },
@@ -1716,6 +1724,7 @@ async function transfer(message, state, native) {
       const { deferredDocuments, inserted } = await controller.drop({
         ...options, dataTransfer: data, files: transferFiles, point,
       });
+      if (inserted.length) view = target;
       return { deferredDocuments, ...(inserted.length && { state: await projection() }) };
     } else throw Error("Unsupported transfer action");
     return { state: await projection() };

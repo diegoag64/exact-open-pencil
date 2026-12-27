@@ -8936,11 +8936,20 @@ extension Board {
     try await settle()
     let source = active
     try expect(window.makeFirstResponder(self), "source focus")
+    split(down: false)
+    try await settle()
+    try expect(state?.activePane == 1 && panes.count == 2, "split before drop")
     let drag = transferDrag(["photo.png", "photo.png"])
     defer { drag.draggingPasteboard.releaseGlobally() }
+    let pane = panes[0]
+    let dropPoint = CGPoint(x: 44, y: 52)
+    drag.draggingLocation = convert(pane.project(CGRect(origin: dropPoint, size: .zero)).origin, to: nil)
     try expect(draggingEntered(drag) == .copy && performDragOperation(drag), "media drop")
     try await settle()
     guard let engine, let photoLayer = state?.rows.first else { throw Failure("Drop did not insert: " + notice.stringValue) }
+    try expect(state?.activePane == 0 && photoLayer.box.origin == dropPoint, "drop position and pane")
+    paneCommand("closePane", index: 1)
+    try await settle()
     try expect(state?.rows.count == 1 && state?.undo == "Drop files", "deduplicated drop and one history entry")
     let root: String = try await engine.request(["op": "testTransferFixture", "photo": photoLayer.id])
     apply(["kind": "select", "ids": [root]])
