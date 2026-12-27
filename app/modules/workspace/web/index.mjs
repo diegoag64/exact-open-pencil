@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -1442,6 +1442,7 @@ class Workspace {
           <div class="slide-notes-editor" hidden>
             <label><span></span><select></select></label>
             <label><span></span><textarea rows="3" dir="auto"></textarea></label>
+            <button type="button" hidden></button>
           </div>
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
@@ -4483,7 +4484,7 @@ class Workspace {
     this.inspectPropertyControls();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
-      this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
+      this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
@@ -8515,6 +8516,7 @@ class Workspace {
     this.slideNotesEditor = this.find(".slide-notes-editor");
     this.slideNotesPicker = this.find(".slide-notes-editor select");
     this.slideNotesField = this.find(".slide-notes-editor textarea");
+    this.slideSkipButton = this.find(".slide-notes-editor button");
     this.slideNotesPicker.onchange = () => this.syncSlideNotesEditor(this.slideNotesPicker.value);
     this.slideNotesField.onchange = async () => {
       const target = this.slideNotesTarget;
@@ -8526,6 +8528,15 @@ class Workspace {
       this.slideNotesCommit = commit;
       try { await commit; }
       finally { if (this.slideNotesCommit === commit) this.slideNotesCommit = null; }
+    };
+    this.slideSkipButton.onclick = async () => {
+      const target = this.slideNotesTarget;
+      if (this.slideNotesCommit) await this.slideNotesCommit;
+      const current = this.slideNotesTarget;
+      if (target?.tab !== current?.tab || target?.page !== current?.page || target?.visit !== current?.visit ||
+          target?.id !== current?.id || target?.skipped !== current?.skipped) return;
+      if (typeof target?.skipped !== "boolean" || this.presentation || this.busy || this.slideSkipButton.disabled) return;
+      return this.apply({ kind: "slideSkip", id: target.id, skipped: !target.skipped });
     };
     this.presentationButton.onclick = async () => {
       const tab = this.active;
@@ -8591,7 +8602,9 @@ class Workspace {
   }
   syncSlideNotesEditor(picked) {
     const state = this.state;
-    const slides = this.presentation ? [] : state?.presentationSlides?.slides.filter(slide => slide.notesEditable) ?? [];
+    const deck = state?.deckSlideEditorRows;
+    const slides = this.presentation ? [] : deck?.length ? deck :
+      state?.presentationSlides?.slides.filter(slide => slide.notesEditable) ?? [];
     const editor = this.slideNotesEditor, picker = this.slideNotesPicker, field = this.slideNotesField;
     editor.hidden = !slides.length;
     if (editor.hidden) {
@@ -8600,7 +8613,7 @@ class Workspace {
     }
     const { slideLabel, notesLabel } = speakerNotesLabels(this.language ?? "en");
     this.find(".slide-notes-editor label:first-child span").textContent = slideLabel;
-    this.find(".slide-notes-editor label:last-child span").textContent = notesLabel;
+    this.find(".slide-notes-editor label:nth-child(2) span").textContent = notesLabel;
     picker.setAttribute("aria-label", slideLabel);
     field.setAttribute("aria-label", notesLabel);
     this.find(".slide-notes-editor label:first-child").hidden = slides.length === 1;
@@ -8618,7 +8631,15 @@ class Workspace {
     picker.value = slide.id;
     const notes = typeof slide.notes === "string" ? slide.notes : "";
     if (!samePage || previous.id !== slide.id || previous.notes !== notes) field.value = notes;
-    this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected, id: slide.id, notes };
+    const { skipped } = slide;
+    const skip = this.slideSkipButton;
+    skip.hidden = typeof skipped !== "boolean";
+    skip.disabled = skip.hidden || !!this.busy;
+    if (!skip.hidden) {
+      const labels = slideSkipLabels[this.language] ?? slideSkipLabels.en;
+      skip.textContent = labels[Number(skipped)];
+    }
+    this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected, id: slide.id, notes, skipped };
   }
   syncPresentationControl() {
     const language = this.language ?? "en";

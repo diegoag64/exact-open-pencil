@@ -54,7 +54,9 @@ Step 17 ran the packaged held-clock DECK probe with the pinned Exact SDK and Ope
 
 Step 18 adds reversible speaker notes editing in the web inspector for imported DECK and top-level slides. The presenter still displays notes without editing them. The session and packaged browser probes verify Undo/Redo and save/reopen, and the decoded DECK comparison shows that only the target slide's notes changed.
 
-Next open step: add a reversible DECK slide skip/unskip edit and verify presenter order and the saved skip flag after reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 19 adds reversible skip and unskip to the web inspector. Its slide picker includes skipped slides without changing the presenter's filtering or transition order. The edit changes only the chosen slide's skip setting.
+
+Next open step: add reversible reordering within a DECK row and verify presenter order and saved sibling order after reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -79,3 +81,4 @@ Next open step: add a reversible DECK slide skip/unskip edit and verify presente
 - [Step 16: live slide counter and speaker notes during transitions](../evidence/0303.md#step-16-live-slide-counter-and-speaker-notes-during-transitions)
 - [Step 17: packaged DECK transitions and WebKit presenter keyboard routes](../evidence/0303.md#step-17-packaged-deck-transitions-and-webkit-presenter-keyboard-routes)
 - [Step 18: reversible DECK speaker notes editing](../evidence/0303.md#step-18-reversible-deck-speaker-notes-editing)
+- [Step 19: reversible DECK slide skip editing](../evidence/0303.md#step-19-reversible-deck-slide-skip-editing)

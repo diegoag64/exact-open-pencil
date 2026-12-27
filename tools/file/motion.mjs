@@ -584,6 +584,53 @@ try {
   assert.deepEqual(notesErrors, []);
   console.log("PASS DECK inspector edits, Undo/Redo, presenter display, and saved notes after reopening");
 
+  const { page: skipPage, open: openSkip, errors: skipErrors } = await openWorkspace(browser);
+  await openSkip("deck", "deck");
+  const skipBoard = skipPage.locator("[data-page][data-revision]");
+  const skipEditor = skipPage.locator(".slide-notes-editor");
+  const skipPicker = skipEditor.getByRole("combobox", { name: "Slide" });
+  const skipSlide = skipEditor.getByRole("button", { name: "Skip slide", exact: true });
+  const unskipSlide = skipEditor.getByRole("button", { name: "Unskip slide", exact: true });
+  const presentSkip = skipPage.getByRole("button", { name: "Present", exact: true });
+  const skipBar = skipPage.locator("#presentation-bar");
+  const { expectNotes: expectSkipNotes } = presentationNotes(skipBar);
+  async function expectOrderStart(count, notes) {
+    await presentSkip.click();
+    await expect(skipEditor).toBeHidden();
+    await expect(skipBar.getByRole("status")).toHaveText(`Slide 1 / ${count}`);
+    await expectSkipNotes(notes);
+    await skipPage.keyboard.press("Escape");
+    await expect(skipEditor).toBeVisible();
+  }
+  await expect(skipPicker.locator("option")).toHaveText(["Blue", "Skipped", "Green", "Red"]);
+  await skipPicker.selectOption({ label: "Blue" });
+  await skipSlide.click();
+  await expect(skipBoard).toHaveAttribute("data-revision", "1");
+  await expect(unskipSlide).toBeVisible();
+  await expect(skipEditor.getByRole("textbox", { name: "Speaker notes" })).toHaveValue(blueNotes);
+  await skipPage.screenshot({ path: process.env.PRESENTATION_SKIP_EDITOR_SCREENSHOT ?? capture + "/presentation-skip-editor.png" });
+  await expectOrderStart(2, greenNotes);
+  await skipPage.getByTestId("undo").click();
+  await expect(skipSlide).toBeVisible();
+  await expect(skipBoard).toHaveAttribute("data-dirty", "false");
+  await expectOrderStart(3, blueNotes);
+  await skipPage.getByTestId("redo").click();
+  await expect(unskipSlide).toBeVisible();
+  await skipPicker.selectOption({ label: "Skipped" });
+  await unskipSlide.click();
+  await expect(skipSlide).toBeVisible();
+  await expectOrderStart(3, "");
+  await save("deck-skip", "deck", 4, skipPage);
+  await openSkip("deck-skip", "deck");
+  await expect(skipBoard).toHaveAttribute("data-revision", "0");
+  await skipPicker.selectOption({ label: "Blue" });
+  await expect(unskipSlide).toBeVisible();
+  await skipPicker.selectOption({ label: "Skipped" });
+  await expect(skipSlide).toBeVisible();
+  await expectOrderStart(3, "");
+  assert.deepEqual(skipErrors, []);
+  console.log("PASS DECK inspector skip/unskip, Undo/Redo, presenter order and saved flags after reopening");
+
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
 

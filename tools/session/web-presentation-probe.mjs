@@ -22,6 +22,7 @@ const mutations = {
     "const displayedIndex = pres?.slideIndex;"],
   "notes-edit": ['this.apply({ kind: "slideNotes", id, notes })', 'this.apply({ kind: "slideNotes", id, notes: "" })'],
   "notes-reload": ["working || notesDraft ||", "working ||"],
+  "skip-edit": ["skipped: !target.skipped", "skipped: target.skipped"],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
@@ -95,7 +96,7 @@ const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".r
   ".presentation-play", ".presentation-notes", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form",
   ".slide-notes-editor", ".slide-notes-editor select", ".slide-notes-editor textarea",
   ".slide-notes-editor label:first-child", ".slide-notes-editor label:first-child span",
-  ".slide-notes-editor label:last-child span"]
+  ".slide-notes-editor label:nth-child(2) span", ".slide-notes-editor button"]
   .map(key => [key, element()]));
 const find = key => els.get(key);
 const notes = find(".presentation-notes");
@@ -870,3 +871,38 @@ ws.update({ ...editBefore, page: "next", selection: ["green"] });
 assert.equal(picker.value, "green");
 assert.equal(field.value, "");
 console.log("PASS inspector notes editor submits through applyOnce, hides during playback and refreshes on undo and page change");
+
+const skip = find(".slide-notes-editor button");
+assert.equal(skip.hidden, true, "non-DECK notes editor has no skip button");
+const deckRows = [{ ...editableSlides[0], skipped: false }, { ...editableSlides[1], skipped: true }];
+const deckProjection = (rows, revision = 9) => ({
+  ...projection(rows.filter(slide => !slide.skipped)), revision, deckSlideEditorRows: rows,
+});
+ws.update(deckProjection(deckRows));
+assert.deepEqual(picker.children.map(option => option.value), ["blue", "green"]);
+picker.value = "green";
+picker.onchange();
+assert.equal(skip.textContent, "Unskip slide");
+ws.applyOnce = async intent => {
+  edits.push(intent);
+  ws.update(deckProjection(intent.kind === "undo" ? deckRows :
+    deckRows.map(slide => slide.id === intent.id ? { ...slide, skipped: intent.skipped } : slide), 9 + edits.length));
+};
+await skip.onclick();
+assert.deepEqual(edits.at(-1), { kind: "slideSkip", id: "green", skipped: false }, "skip editor sends the reversed flag");
+assert.equal(picker.value, "green");
+assert.equal(skip.textContent, "Skip slide");
+await ws.apply({ kind: "undo" });
+assert.equal(skip.textContent, "Unskip slide");
+toggle.onclick();
+assert.equal(editor.hidden, true);
+const beforeBlockedSkip = edits.length;
+await skip.onclick();
+assert.equal(edits.length, beforeBlockedSkip);
+toggle.onclick();
+ws.update(deckProjection(deckRows.map(slide => ({ ...slide, skipped: true }))));
+assert.equal(editor.hidden, false, "an all-skipped deck remains editable");
+assert.equal(skip.textContent, "Unskip slide");
+ws.update({ ...projection([]), page: "empty", deckSlideEditorRows: [] });
+assert.equal(editor.hidden, true);
+console.log("PASS DECK inspector can unskip, refreshes on history and page change, and is read-only during playback");
