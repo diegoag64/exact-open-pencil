@@ -196,22 +196,33 @@ function parseJson(bytes) {
   }
 }
 
+function providerKey(apiKey) {
+  const key = typeof apiKey === "string" ? apiKey.trim() : "";
+  if (!key || /[^!-~]/.test(key)) throw malformed();
+  return key;
+}
+
+function providerHeaders(provider, key) {
+  return provider === "unsplash"
+    ? { Authorization: `Client-ID ${key}`, "Accept-Version": "v1" }
+    : { Authorization: key };
+}
+
 export async function searchStockPhotos({
   provider, apiKey, query = "", page = 1, perPage = 24, fetchImpl = globalThis.fetch, signal,
 }) {
   const service = STOCK_PHOTO_PROVIDERS.get(provider);
-  const key = typeof apiKey === "string" ? apiKey.trim() : "";
-  if (!service || !key || /[^!-~]/.test(key) || typeof query !== "string" ||
+  if (!service || typeof query !== "string" ||
       !Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(perPage) || perPage < 1)
     throw malformed();
+  const key = providerKey(apiKey);
   const unsplash = provider === "unsplash";
   const term = query.trim();
   const url = new URL(term ? service.search : service.browse, service.api);
   url.search = new URLSearchParams({ page, per_page: perPage, ...(term && { query: term }) });
-  const headers = unsplash ? { Authorization: `Client-ID ${key}`, "Accept-Version": "v1" } : { Authorization: key };
   const { bytes } = await fetchBytes(url.href, {
-    fetchImpl, headers, followRedirects: false, allowedOrigins: [service.api], maxBytes: MAX_STOCK_PHOTO_JSON_BYTES,
-    signal: providerSignal(signal),
+    fetchImpl, headers: providerHeaders(provider, key), followRedirects: false,
+    allowedOrigins: [service.api], maxBytes: MAX_STOCK_PHOTO_JSON_BYTES, signal: providerSignal(signal),
   }, jsonTypes);
   const body = parseJson(bytes);
   const photos = unsplash ? (term ? body?.results : body) : body?.photos;
@@ -239,6 +250,7 @@ export async function searchStockPhotos({
         assetUrl: assertScopedUrl(unsplash ? photo.urls?.regular : photo.src?.large, [service.image]),
         linkUrl: assertScopedUrl(unsplash ? photo.links?.html : photo.url, service.links),
         authorUrl: authorUrl.href, author: author.trim(), alt: typeof alt === "string" ? alt.trim() : "",
+        ...(unsplash && { reportUrl: assertScopedUrl(photo.links.download_location, [service.api]) }),
       });
     } catch {
       continue;
@@ -257,6 +269,16 @@ export function fetchStockPhotoBytes({
   return fetchBytes(item.assetUrl, {
     fetchImpl, allowedOrigins: [service.image], maxBytes, signal: providerSignal(signal), followRedirects: false,
   }, rasterTypes);
+}
+
+// Unsplash's API terms require reporting each photo that is placed.
+export async function reportStockPhotoUse({ item, apiKey, fetchImpl = globalThis.fetch, signal }) {
+  if (item?.provider !== "unsplash") return;
+  const service = STOCK_PHOTO_PROVIDERS.get(item.provider);
+  await fetchBytes(item.reportUrl, {
+    fetchImpl, headers: providerHeaders(item.provider, providerKey(apiKey)), followRedirects: false,
+    allowedOrigins: [service.api], maxBytes: MAX_STOCK_PHOTO_JSON_BYTES, signal: providerSignal(signal),
+  }, jsonTypes);
 }
 
 export const ICONIFY_ORIGIN = "https://api.iconify.design";

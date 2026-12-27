@@ -74,6 +74,7 @@ try {
       body: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#000">${heart}</svg>` };
   };
   const photoRequests = [];
+  const photoReports = [];
   let stockBytes;
   const stock = async (route, url) => {
     const headers = { "Access-Control-Allow-Origin": "*",
@@ -88,6 +89,11 @@ try {
     const unsplash = url.hostname === "api.unsplash.com";
     assert.equal(request.authorization, unsplash ? `Client-ID ${photoKeys.unsplash}` : photoKeys.pexels);
     assert.equal(request["accept-version"], unsplash ? "v1" : undefined);
+    // A refused report must leave the placed photo alone.
+    if (url.pathname === "/photos/reef/download") {
+      photoReports.push(url.search);
+      return route.fulfill({ headers, status: 503 });
+    }
     const query = url.searchParams.get("query");
     if (query === "offline") return route.fulfill({ headers, status: 503 });
     const cdn = unsplash ? "https://images.unsplash.com" : "https://images.pexels.com";
@@ -96,7 +102,8 @@ try {
     const item = unsplash
       ? { ...dimensions, id: "reef", alt_description: "Reef", urls: { small: preview, regular: asset },
         user: { name: "Ada", links: { html: "https://unsplash.com/@ada" } },
-        links: { html: "https://unsplash.com/photos/reef" } }
+        links: { html: "https://unsplash.com/photos/reef",
+          download_location: "https://api.unsplash.com/photos/reef/download?ixid=probe" } }
       : { ...dimensions, id: 1, alt: "Forest", src: { medium: preview, large: asset },
         photographer: "Lin", photographer_url: "https://www.pexels.com/@lin/", url: "https://www.pexels.com/photo/1/" };
     const results = query === "nothing" ? [] : [item];
@@ -209,7 +216,7 @@ try {
     await expect(picker.getByRole("link", { name: "Ada" })).toHaveAttribute("href",
       "https://unsplash.com/@ada?utm_source=openpencil&utm_medium=referral");
     await expect.poll(() => reef.locator("img").evaluate(img => img.naturalWidth)).toBe(120);
-    await page.screenshot({ path: "/tmp/llp-0209-step13-picker.png", animations: "disabled" });
+    await page.screenshot({ path: proof.replace(/\.png$/, "-picker.png"), animations: "disabled" });
     console.log("PASS photo key, provider switch, empty and error results, native field keys and Escape");
 
     const [centerX, centerY] = await canvas.evaluate(element => {
@@ -217,6 +224,15 @@ try {
         .matrixTransform(element.getContext("2d").getTransform().inverse());
       return [center.x, center.y];
     });
+    const decodable = stockBytes;
+    stockBytes = Buffer.from("not an image");
+    await reef.click();
+    await page.locator('output[role="status"].error').filter({ hasText: "Photo could not be inserted." }).waitFor();
+    assert.deepEqual((await snapshot(1)).children, initial.children);
+    assert.deepEqual(photoReports, [], "A refused photo was not used");
+    stockBytes = decodable;
+    await insert.click();
+    await search.fill("reef");
     await reef.click();
     const inserted = await snapshot(2);
     assert.equal(inserted.children.split(",").length, 2);
@@ -232,6 +248,7 @@ try {
       return false;
     });
     await expect.poll(hasPixels).toBe(true);
+    await expect.poll(() => photoReports).toEqual(["?ixid=probe"]);
     await canvas.focus();
     await page.keyboard.press(mod + "+z");
     assert.equal((await snapshot(3)).children, initial.children);
@@ -264,7 +281,7 @@ try {
     assert.equal(entries.filter(entry => /^images\/[^/]+$/.test(entry)).length, 1, "Two photos with the same bytes must share one FIG asset");
     const contents = execFileSync("unzip", ["-p", path]);
     for (const secret of Object.values(photoKeys)) assert.ok(!raw.includes(secret) && !contents.includes(secret));
-    assert.deepEqual(await page.evaluate(() => window.photoIntents), [false, false], "No API key can reach the worker");
+    assert.deepEqual(await page.evaluate(() => window.photoIntents), [false, false, false], "No API key can reach the worker");
     assert.equal((await drop([{ name: "Photos.fig", bytes: raw.toString("base64") }])).accepted, true);
     await page.locator("#workspace-tabs").getByRole("button", { name: /^Photos\.fig/ }).waitFor();
     assert.equal((await snapshot(0)).children.split(",").length, 3);
@@ -272,6 +289,8 @@ try {
     assert.equal(await rows.count(), 2);
     await expect.poll(hasPixels).toBe(true);
     await page.screenshot({ path: proof, animations: "disabled" });
+    assert.deepEqual(photoReports, ["?ixid=probe"], "Only the one placed Unsplash photo is reported");
+    console.log("PASS one Unsplash report per placement, none for refused, repeated or Pexels edits");
     assert.deepEqual(errors, []);
     console.log("PASS Pexels placement, deduplicated FIG assets, key exclusion, and FIG reopen");
   }
