@@ -16,6 +16,15 @@ const frame = graph.createNode("FRAME", page.id, {
 });
 graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
 graph.createNode("RECTANGLE", frame.id, { name: "Orange", width: 68, height: 16, fills: fill(1, 0.5, 0) });
+const textFrame = graph.createNode("FRAME", page.id, {
+  name: "Ink overflow", x: 160, y: 16, width: 400, height: 400, layoutMode: "VERTICAL",
+  fills: fill(0.2, 0.25, 0.3),
+});
+graph.createNode("RECTANGLE", textFrame.id, { width: 20, height: 20, fills: fill(0, 0.5, 1) });
+graph.createNode("TEXT", textFrame.id, {
+  width: 350, height: 16, text: "H", textAutoResize: "NONE", fontFamily: "Inter",
+  fontSize: 300, fills: fill(0, 0, 0),
+});
 computeAllLayouts(graph);
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "layout.fig"), data);

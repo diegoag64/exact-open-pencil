@@ -1254,8 +1254,7 @@ async function render(rows) {
       }
       await renderer.prepareForExport(graph, node.parentId, ids);
       withTextInkMeasurer(text => measureInk(renderer, text), () => {
-        const ink = exportBounds(graph, ids);
-        const bounds = node.type === "TEXT" ? alignedInk(ink) : ink;
+        const bounds = rasterBounds(graph, node);
         // Keep unpainted layers selectable without an empty PNG.
         if (!bounds && (pageLeaf(node) || container(node))) {
           // The host may still hold the layer's previous painted image.
@@ -1263,8 +1262,7 @@ async function render(rows) {
           return;
         }
         if (!bounds) throw Error("Layer has no render bounds");
-        if (!chapters && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))
-          throw new UnsupportedPage();
+        if (!chapters) checkRasterBounds(bounds);
         const data = node.type === "TEXT" ? renderLabel(ck, renderer, ids, bounds) : renderNodesToImage(ck, renderer, graph, node.parentId, ids, {
           scale: 1, format: "PNG", trimTransparent: false,
         });
@@ -1275,6 +1273,16 @@ async function render(rows) {
     });
   }
   return { images, clearedImages };
+}
+
+function rasterBounds(scene, node) {
+  const ink = exportBounds(scene, [node.id]);
+  return node.type === "TEXT" ? alignedInk(ink) : ink;
+}
+
+function checkRasterBounds(bounds) {
+  if (bounds && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))
+    throw new UnsupportedPage();
 }
 
 // Frame navigation and the font notice can select layers inside closed
@@ -1887,9 +1895,12 @@ export async function dispatch(message, rasterizer, onProgress) {
       visit(draft, current.page);
       const result = draft.apply(draft.request(intent));
       if (result.reason) throw Error(result.reason);
-      const bounds = exportBounds(preview, [intent.id]);
-      if (bounds && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY))
-        throw new UnsupportedPage();
+      await withHeadlessExport(async renderer => {
+        const node = preview.getNode(intent.id);
+        await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
+        await renderer.prepareForExport(preview, node.parentId, [node.id]);
+        withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
+      });
     } finally {
       trial.close();
     }

@@ -121,6 +121,18 @@ try {
         const stage = labels[i + 1];
         await capture(stage, await ask(stage, "apply", { intent }));
       }
+      const inkFrame = state.rows.find(row => row.name === "Ink overflow");
+      let inkError;
+      try {
+        await ask("Ink overflow", "apply", {
+          intent: { kind: "layout", id: inkFrame.id, field: "itemSpacing", value: 8030 },
+        });
+      } catch (error) {
+        inkError = error.message;
+      }
+      if (inkError !== "Ink overflow: Unsupported page contents") throw Error(inkError ?? "Ink overflow was accepted");
+      const undone = await ask("Undo after ink overflow", "apply", { intent: { kind: "undo" } });
+      if (undone.revision !== 7 || undone.rows[0].height !== 104) throw Error("Ink overflow changed history");
       return { trace, png: visual && strip.toDataURL("image/png").split(",")[1] };
     } finally {
       worker.terminate();
@@ -140,6 +152,7 @@ try {
   if (visual) await writeFile(visual, Buffer.from(png, "base64"));
   console.log("Chromium", browser.version(), "· .fig worker: 7 projections and rasters matched Core");
   console.log("Overflowing gap rejected without advancing revision or history");
+  console.log("Overflowing fixed text ink rejected without advancing revision or history");
 } finally {
   await browser.close();
   server.close();
