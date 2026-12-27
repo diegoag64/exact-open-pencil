@@ -15,7 +15,8 @@ const SCOPES = {
   node: "exportNode",
 };
 
-const SINGLE_LAYER_EXPORTS = new Set(["lottie", "dotlottie", "md", "design-md", "spec"]);
+const animationFormats = new Set(["lottie", "dotlottie"]);
+const SINGLE_LAYER_EXPORTS = new Set([...animationFormats, "md", "design-md", "spec"]);
 
 const COLOR_SPACES = new Map([
   ["DOCUMENT", undefined],
@@ -42,9 +43,14 @@ export const EXPORT_ADAPTER_MATRIX = Object.freeze([...adapters.values()].map((a
 
 const byFormat = new Map(EXPORT_ADAPTER_MATRIX.map((entry) => [entry.format, entry]));
 
-const fixedDrawingFormats = new Set(["pdf", "pptx"]);
-const isRunnable = (format) => format === "svg" || fixedDrawingFormats.has(format) ||
-  adapters.get(format)?.category === "raster";
+const fixedDrawingFormats = new Set(["pdf", "pptx", ...animationFormats]);
+const specFormats = new Set(["md", "design-md", "spec"]);
+function isRunnable(format, scope, nodes) {
+  if (specFormats.has(format))
+    return (scope === "selection" || scope === "node") && nodes.length === 1 &&
+      !!nodes[0] && adapters.get(format).exportsNode(nodes[0]);
+  return format === "svg" || fixedDrawingFormats.has(format) || adapters.get(format)?.category === "raster";
+}
 
 function exportAdapter(format) {
   const adapter = byFormat.get(format);
@@ -116,7 +122,8 @@ export function projectExportSettings(graph, pageId, selectedIds = []) {
     target,
     formats,
     settings: firstRows.map(normalizeExportSetting),
-    exportable: firstRows.length > 0 && firstRows.every(({ format }) => isRunnable(format)),
+    exportable: firstRows.length > 0 && firstRows.every(({ format }) =>
+      formats.includes(format) && isRunnable(format, target.scope, nodes)),
     mixed: otherRows.some((rows) => !isEqual(firstRows, rows)),
   };
 }
@@ -210,7 +217,7 @@ async function writeDrawing(graph, target, setting) {
   const result = await adapters.get(setting.format).exportContent({ graph, target });
   return {
     ...result,
-    fileName: exportFileName(exportBaseName(graph, target), setting),
+    fileName: setting.format === "design-md" ? "DESIGN.md" : exportFileName(exportBaseName(graph, target), setting),
     warnings: result.warnings ?? [],
   };
 }
@@ -267,11 +274,57 @@ async function exportRaster(graph, target, setting) {
   return { ...result, fileName: exportFileName(exportBaseName(graph, target), normalized), warnings: result.warnings ?? [] };
 }
 
+const zipEntry = (data) => typeof data === "string" ? new TextEncoder().encode(data) : [data, { level: 0 }];
+
+// HTML is no Export panel row in the source; its export command writes it. A deck page's whole
+// content as a standalone page presents the deck.
+export async function exportHTML(graph, target, options = {}) {
+  const { pageId } = resolveExportTarget(graph, target);
+  const htmlName = exportFileName(exportBaseName(graph, target), { format: "html" });
+  // Core links external files by a path made from this name, which a URL must read as written.
+  const { data, mimeType, assets } = await adapters.get("html").exportContent(
+    { graph: copyDrawingGraph(graph, target, pageId), target, fileName: htmlName.replace(/[#%?:]/g, "_") },
+    options);
+  const report = { warnings: [], warningSummary: [] };
+  if (!assets.length) return { data, mimeType, fileName: htmlName, ...report };
+  return {
+    data: zipSync(Object.fromEntries([
+      [htmlName, zipEntry(data)],
+      ...assets.map(({ path, content }) => [path, zipEntry(content)]),
+    ])),
+    fileName: fileName(exportBaseName(graph, target), { tail: ".zip", fallback: "export" }),
+    mimeType: "application/zip",
+    ...report,
+  };
+}
+
+export async function exportJSX(graph, target, { format = "jsx" } = {}) {
+  if (format !== "jsx" && format !== "tailwind-jsx") throw new Error(`Unknown JSX export format: ${format}`);
+  if (!exportAdapter(format).scopes.includes(target.scope))
+    throw new Error(`${format} does not support ${target.scope} export`);
+  resolveExportTarget(graph, target);
+  const result = await adapters.get(format).exportContent({ graph, target });
+  return {
+    ...result,
+    fileName: exportFileName(exportBaseName(graph, target), { format }),
+    warnings: [],
+    warningSummary: [],
+  };
+}
+
 // As the source Export button does: every row for each selected layer, zipped when there are several files.
 export async function exportAssets(graph, target, settings) {
-  const { pageId } = resolveExportTarget(graph, target);
-  if (!settings.length || !settings.every(({ format }) => isRunnable(format)))
+  const { pageId, nodeIds } = resolveExportTarget(graph, target);
+  const nodes = nodeIds.map(id => graph.getNode(id));
+  if (!settings.length || !settings.every(({ format }) => isRunnable(format, target.scope, nodes)))
     throw new Error("No supported export setting");
+  const animation = settings.find(({ format }) => animationFormats.has(format));
+  if (animation) {
+    if (!byFormat.get(animation.format).scopes.includes(target.scope) || nodeIds.length !== 1)
+      throw new Error("Lottie exports one layer at a time");
+    if (!adapters.get(animation.format).exportsNode(graph.getNode(nodeIds[0])))
+      throw new Error("Lottie exports a layer, not a page");
+  }
   const targets = target.scope === "selection"
     ? target.nodeIds.map((nodeId) => ({ scope: "node", nodeId })) : [target];
   // Core lays out the page it draws. Draw a copy so that the saved positions stay.
@@ -279,11 +332,19 @@ export async function exportAssets(graph, target, settings) {
     ? extractExportGraph(graph, { scope: "page", pageId }).graph : null;
   const drawingGraph = settings.some(({ format }) => fixedDrawingFormats.has(format))
     ? (target.scope !== "document" && rasterGraph) || copyDrawingGraph(graph, target, pageId) : null;
+  const bundleGraph = settings.some(({ format }) => format === "spec")
+    ? extractExportGraph(graph, target).graph : null;
+  if (bundleGraph) {
+    bundleGraph.variables = graph.variables;
+    bundleGraph.variableCollections = graph.variableCollections;
+  }
   const files = [];
   for (const each of targets) {
     for (const setting of settings) {
       if (setting.format === "svg") files.push(await exportSVG(graph, each, setting));
       else if (fixedDrawingFormats.has(setting.format)) files.push(await writeDrawing(drawingGraph, each, setting));
+      else if (specFormats.has(setting.format))
+        files.push(await writeDrawing(setting.format === "spec" ? bundleGraph : graph, each, setting));
       else files.push(await exportRaster(rasterGraph, each, setting));
     }
   }
@@ -298,8 +359,7 @@ export async function exportAssets(graph, target, settings) {
   if (files.length === 1) return { ...files[0], ...report };
   const baseNames = new Set(targets.map((each) => exportBaseName(graph, each)));
   return {
-    data: zipSync(Object.fromEntries(files.map((file) => [file.fileName,
-      typeof file.data === "string" ? new TextEncoder().encode(file.data) : [file.data, { level: 0 }]]))),
+    data: zipSync(Object.fromEntries(files.map((file) => [file.fileName, zipEntry(file.data)]))),
     fileName: fileName(baseNames.size === 1 ? [...baseNames][0] : "export", { tail: ".zip", fallback: "export" }),
     mimeType: "application/zip",
     ...report,

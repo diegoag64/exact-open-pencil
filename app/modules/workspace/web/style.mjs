@@ -1,5 +1,22 @@
 export const style = `
 * { box-sizing:border-box }
+.mode-tools {
+  position:absolute; inset:auto 50% 16px auto; transform:translateX(50%); z-index:1;
+  display:flex; flex-wrap:wrap; justify-content:center; gap:4px; width:max-content; max-width:calc(100% - 16px);
+  padding:4px; border:1px solid var(--border); border-radius:10px; background:var(--panel)
+}
+.mode-tools button[aria-pressed=true] {background:var(--primary); color:var(--panel)}
+.spec-source {
+  width:min(40rem,calc(100% - 24px)); padding:16px; color:var(--surface); background:var(--panel);
+  border:1px solid var(--border); border-radius:12px
+}
+.spec-source h2 {font-size:1rem; margin:0 0 8px}
+.spec-source textarea {
+  display:block; width:100%; min-height:min(40vh,20rem); margin-bottom:8px; resize:vertical;
+  font:inherit; font-family:monospace; color:var(--surface); background:var(--field)
+}
+.spec-source [role=alert] {color:var(--error)}
+.spec-source button {margin-inline-end:4px}
 .label-input { position:fixed; top:0; left:0; width:1px; height:1px; opacity:0; pointer-events:none; font-size:16px }
 .label-input[aria-invalid] {
   left:50%; top:50%; transform:translate(-50%,-50%); width:min(28rem,90vw); height:min(10rem,50vh);
@@ -273,9 +290,20 @@ button:disabled {cursor:default;color:var(--muted)}
 .padding-toggle[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 input:enabled {color:var(--surface)}
 input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums}
-.variable-values label {min-width:0;overflow-wrap:anywhere}
+.variable-alias,.variable-expression {min-width:0;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
+.variable-expression label {display:block}
+.variable-alias select,.variable-alias button {display:block;margin-top:4px}
+.variable-alias select {text-overflow:ellipsis}
+.variable-alias button {max-width:100%;font-size:inherit;overflow-wrap:anywhere}
+.variable-formula-menu {display:block;margin-top:8px;text-overflow:ellipsis}
 .variable-values textarea {display:block;width:100%;margin-top:4px;resize:vertical;font:inherit;color:var(--surface);background:var(--field);border:0;border-radius:6px;padding:8px}
 .variable-values input[type=checkbox] {width:auto}
+.shared-styles {margin-block:12px}
+.shared-styles > div {margin-block:8px}
+.shared-styles select {display:block;margin-top:4px;text-overflow:ellipsis}
+.shared-styles form {display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.shared-styles form input {margin-top:0}
+.shared-styles form button {font-size:12px;overflow-wrap:anywhere;max-width:100%}
 small,label,output {color:var(--muted);font-size:12px}
 output {display:block;margin:14px 0}
 output.error {overflow-wrap:anywhere;color:var(--error)}

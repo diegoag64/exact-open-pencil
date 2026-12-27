@@ -4,13 +4,13 @@
 **Status:** Active
 **Source:** `packages/core/src/io/targets.ts`, `packages/core/src/io/code.ts`, `packages/design-jsx/src`, `packages/dom-css/src`, `packages/emit/src`, `packages/core/tests/io/export-formats.test.ts`, `tests/e2e/export`, `tests/e2e/code`
 **Related:** LLP 0302, LLP 0303, LLP 0304
-**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/pdf.mjs`, `tools/export/pptx.mjs`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`, `evidence/0305-step4.png`, `evidence/0305-step5.png`
+**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/jsx.mjs`, `tools/export/lottie.mjs`, `tools/export/pdf.mjs`, `tools/export/pptx.mjs`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`, `evidence/0305-step4.png`, `evidence/0305-step5.png`, `evidence/0305-step6.png`, `evidence/0305-step7.png`, `evidence/0305-step8.png`
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0305/exports` | Every advertised format and target pair produces a consumable artifact with source-equivalent content. (Step 5) | — | unmeasured |
+| `0305/exports` | Every advertised format and target pair produces a consumable artifact with source-equivalent content. (Step 8) | — | unmeasured |
 
 ## Implementation
 
@@ -53,5 +53,25 @@ slide order and editable text, and link each slide to its own raster fallback.
 The engine matches Core's deck order across pages and keeps skipped slides
 hidden. Export leaves the open document unchanged.
 
-Next open step in item 2: wire HTML deck export and verify the deck's slide
-order and bundled assets. The full property remains unmeasured.
+[Step 6 HTML deck export](../evidence/0305.md#step-6-html-deck-export): the
+engine's `exportHTML` writes the page that presents a deck, with its pictures
+inline or in a ZIP with their stylesheet. Headless Chromium verifies slide
+order, skipped and hidden slides, inert design text and that the deck loads
+nothing from the network. The source's Export panel offers no HTML row, so the
+workspace has no control for it. The source reaches it with `openpencil export
+-f html --html standalone`, which the port does not have yet. Bundled font
+files (`fonts: "assets"`) are untested.
+
+[Step 7 Lottie and dotLottie export](../evidence/0305.md#step-7-lottie-and-dotlottie-export):
+the same button downloads Lottie JSON and dotLottie archives for one layer,
+including in mixed ZIPs. The probe checks motion keyframes, image assets and
+warnings against Core, and verifies target refusals and unchanged document state.
+
+[Step 8 JSX and Tailwind JSX export](../evidence/0305.md#step-8-jsx-and-tailwind-jsx-export):
+the engine's `exportJSX` writes Design JSX for a node or selection and Tailwind
+JSX for a node, selection, page or the document's first page. Neither is a
+saved Export panel row. The probe round-trips Design JSX and compiles and
+renders Tailwind JSX, checking selection order, inert strings and motion.
+
+Next open step in item 2: HTML layer/code and Vue/React exports with motion.
+The full property remains unmeasured.
