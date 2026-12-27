@@ -2,8 +2,8 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/agents.mjs`, `tools/agents.py`, `tools/agents/`
-**Source:** `packages/core/src/ai`, `src/app/ai/transports`, `src/app/ai/skills`, `packages/harness/src`, `desktop/src/agents`, `tests/e2e/chat`, `packages/harness/tests`, `tests/e2e/native/agents.spec.ts`
+**Governs:** `engine/agents.mjs`, `engine/agent-process.mjs`, `tools/agents.py`, `tools/agents/`
+**Source:** `packages/core/src/ai`, `src/app/ai/agents/process.ts`, `src/app/ai/transports`, `src/app/ai/skills`, `packages/harness/src`, `desktop/src/agents`, `desktop/src/host`, `tests/e2e/chat`, `packages/harness/tests`, `tests/e2e/native/agents.spec.ts`
 **Related:** LLP 0400, LLP 0201
 
 ## Properties
@@ -25,4 +25,6 @@
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
 
-Next: Step 2, starting with the ACP and Harness process lifecycle (start, bounded output, cancel) over provider doubles, consuming `describeSession`. LLP 0400 and 0201 are still Active, so this plan cannot complete before them.
+[Step 2 evidence](../evidence/0401.md#step-2-process-lifecycle) verifies ACP and Harness startup, bounded JSONL, cancellation, exit handling, and diagnostic redaction over provider doubles consuming `describeSession`. No native launcher, credential store, or chat UI is wired.
+
+Next in Step 2: verify the project-trust gate at the host launch boundary before enabling real companions; then port nested agents and reconnect. LLP 0400 and 0201 are still Active, so this plan cannot complete before them.
