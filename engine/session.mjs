@@ -168,6 +168,14 @@ const layoutLengths = new Map([
 ]);
 const visibleSolid = fill => fill.visible && fill.type === "SOLID";
 
+export function nestedSizingParent(graph, node, page) {
+  if (!node?.visible || node.locked || node.internalOnly || node.isMask ||
+      node.layoutPositioning === "ABSOLUTE" || !getNodeEditCapability(graph, node.id).editable) return null;
+  const parent = graph.getNode(node.parentId);
+  return parent && parent.parentId === page && frameTypes.has(parent.type) && autoModes.includes(parent.layoutMode) &&
+    parent.visible && !parent.locked && !parent.internalOnly && !parent.isMask ? parent : null;
+}
+
 export function decorationColor(fills) {
   const fill = fills.find(visibleSolid);
   return fill ? { ...fill.color, a: fill.opacity } : null;
@@ -924,10 +932,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleBinding":
         return styleError(graph, intent, target => onPage(graph, page, target));
       case "layout": {
+        const node = graph.getNode(id);
+        const { field } = intent;
+        if (sizingAxes.has(field) && nestedSizingParent(graph, node, page))
+          return value === "FIXED" || value === "FILL" || (value === "HUG" && autoModes.includes(node.layoutMode))
+            ? null : "invalid";
         const error = liveError(page, id);
         if (error) return error;
-        const { type, layoutMode, layoutWrap } = graph.getNode(id);
-        const { field } = intent;
+        const { type, layoutMode, layoutWrap } = node;
         if (!frameTypes.has(type)) return "invalid";
         if (field === "layoutMode") return layoutModes.includes(value) ? null : "invalid";
         if (field === "layoutWrap")
@@ -953,7 +965,6 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
   }
 
-  // A layout edit targets a page child, so its subtree is everything Core lays out.
   function resizesText(id) {
     const pending = [graph.getNode(id)];
     while (pending.length) {
@@ -1251,7 +1262,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         : sides ? Object.fromEntries(sides.map(side => [side, value])) : { [field]: value };
       if (Object.entries(layoutChange).every(([prop, next]) => node[prop] === next)) return metadata(view);
       // Core would estimate the size of any auto-resizing text it lays out again.
-      if (!getTextMeasurer() && resizesText(id)) return refuse("unmeasured-text");
+      const root = nestedSizingParent(graph, node, page)?.id ?? id;
+      if (!getTextMeasurer() && resizesText(root)) return refuse("unmeasured-text");
     }
     sequence++;
     if (kind === "camera") {
