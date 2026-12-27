@@ -7,15 +7,19 @@ import { sharedStyleDetachPatch, sharedStylePatch } from "@open-pencil/scene-gra
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { createShaderPaint, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
-import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
+import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay, selectionTranslation } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
 import { receive } from "../../engine/projection.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
-import { componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase } from "./components.mjs";
+import {
+  boundTextCase, componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase, variantArchiveCase,
+  nestedExposureCase, propertyRenameDeleteArchiveCase, slotArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
+} from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
-import { motionArchiveCase, motionCases } from "./motion.mjs";
+import { specArchiveCase, specExchangeCase, specParityCase, specRefusalCase } from "./specs.mjs";
+import { motionArchiveCase, motionCases, motionVariantsArchiveCase } from "./motion.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -265,6 +269,294 @@ test("resize a layer with one undo step and replay the journal", () => {
   equal(other.snapshot(), lockedStart);
   equal(imported.log(), lockedLog);
   imported.close();
+});
+
+test("nudge gestures group adjacent moves of the same layers and replay with the same history", () => {
+  const doc = openDocument("nudge", ids());
+  const view = doc.attach("canvas", "move"), editor = doc.attach("editor");
+  const { created: id } = send(editor, create);
+  const { created: sibling } = send(editor, { ...create, x: 100 });
+  send(view, select(id));
+  const start = view.snapshot(), log = doc.log();
+  const nudge = (x, gesture = "first") => ({ ...move(id, x, 20), gesture });
+  const group = (items, gesture) => ({ kind: "batch", items, gesture });
+  for (const gesture of [null, 1, "", {}, []]) {
+    reject(view, nudge(17, gesture), "invalid");
+    reject(view, group([move(id, 17, 20)], gesture), "invalid");
+  }
+  equal(view.snapshot(), start);
+  equal(doc.log(), log);
+  send(view, nudge(17));
+  send(editor, pick(sibling, 1));
+  send(view, group([move(id, 18, 20)], "first"));
+  send(view, nudge(28));
+  const x = v => v.snapshot().rows[0].x;
+  equal([x(view), view.snapshot().selection, view.snapshot().revision], [28, [id], start.revision + 3]);
+  send(view, undo);
+  equal(x(view), 16);
+  reject(view, undo, "forbidden");
+  send(view, redo);
+  equal([x(view), view.snapshot().selection], [28, [id]]);
+
+  send(view, nudge(29, "second"));
+  send(editor, pick(sibling, 0.5));
+  send(view, nudge(30, "second"));
+  send(view, group([move(id, 31, 20), move(sibling, 101, 20)], "second"));
+  send(view, group([move(sibling, 102, 20), move(id, 32, 20)], "second"));
+  const foreign = doc.attach("foreign", "move");
+  send(foreign, group([move(id, 33, 20), move(sibling, 103, 20)], "second"));
+  reject(view, undo, "forbidden");
+  send(foreign, undo);
+  equal(x(view), 32);
+
+  const copy = replay("nudge-copy", doc.log(), ids(5252));
+  const reopened = copy.views.get("canvas"), restored = copy.views.get("editor");
+  equal([x(reopened), reopened.snapshot().selection, reopened.snapshot().revision],
+    [32, [reopened.snapshot().rows[0].id], view.snapshot().revision]);
+  for (const [candidate, owner] of [[view, editor], [reopened, restored]]) {
+    send(candidate, undo);
+    equal(candidate.snapshot().rows.map(row => row.x), [30, 100]);
+    send(candidate, undo);
+    equal(x(candidate), 29);
+    reject(candidate, undo, "forbidden");
+    send(owner, undo);
+    equal([x(candidate), candidate.snapshot().rows[1].opacity], [29, 1]);
+    send(candidate, undo);
+    equal(x(candidate), 28);
+    send(candidate, undo);
+    equal(x(candidate), 16);
+    reject(candidate, undo, "forbidden");
+  }
+  copy.session.close();
+  doc.close();
+});
+
+test("absolute selection position is one step and skips locked layers", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const a = graph.createNode("RECTANGLE", page.id, { x: 0.004, y: 20 });
+  const b = graph.createNode("RECTANGLE", page.id, { x: 31, y: 20 });
+  const locked = graph.createNode("RECTANGLE", page.id, { x: 48, y: 20, locked: true });
+  const doc = bindDocument("absolute-position", graph);
+  const view = doc.attach("inspector", "move");
+  const position = (axis, value, ...ids) => ({ kind: "positionSelection", ids, axis, value });
+  const check = (origin, delta, points) => {
+    const { rows, revision, selection } = view.snapshot();
+    equal([revision, selection, rows.map(row => row.id), rows.map(row => [row.x, row.y])],
+      [origin.revision + delta, origin.selection, [a.id, b.id, locked.id], points]);
+  };
+  send(view, select(a.id, b.id));
+  const original = view.snapshot();
+  const sparse = position("x", 0, a.id, b.id);
+  delete sparse.ids[0];
+  reject(view, sparse, "invalid");
+  equal(view.snapshot(), original);
+  send(view, position("x", 0, a.id, b.id));
+  check(original, 1, [[0, 20], [0, 20], [48, 20]]);
+  let negative;
+  try {
+    check(original, 1, [[1, 20], [0, 20], [48, 20]]);
+  } catch (error) {
+    negative = JSON.parse(error.message);
+  }
+  equal(negative?.actual[3][0][0], 0);
+  equal(negative?.expected[3][0][0], 1);
+  send(view, undo);
+  check(original, 2, [[0.004, 20], [31, 20], [48, 20]]);
+  equal(view.snapshot().undo, null);
+  send(view, redo);
+  check(original, 3, [[0, 20], [0, 20], [48, 20]]);
+
+  send(view, select(locked.id));
+  const lockedBefore = view.snapshot(), log = doc.log();
+  reject(view, position("x", 8, locked.id), "locked");
+  equal(view.snapshot(), lockedBefore);
+  equal(doc.log(), log);
+
+  send(view, select(a.id, b.id, locked.id));
+  const mixed = view.snapshot();
+  reject(view, position("y", 14, a.id), "invalid");
+  reject(view, position("y", NaN, ...mixed.selection), "invalid");
+  send(view, position("y", 20, ...mixed.selection));
+  equal(view.snapshot(), mixed);
+  send(view, position("y", 14, ...mixed.selection));
+  check(mixed, 1, [[0, 14], [0, 14], [48, 20]]);
+  send(view, undo);
+  check(mixed, 2, [[0, 20], [0, 20], [48, 20]]);
+  send(view, redo);
+  check(mixed, 3, [[0, 14], [0, 14], [48, 20]]);
+  doc.close();
+});
+
+test("canvas translation, keyboard placement and Properties position have equivalent history", () => {
+  const placement = route => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const add = (x, y) => graph.createNode("RECTANGLE", page.id, { x, y, width: 50, height: 40 }).id;
+    const a = add(120, 150), b = add(260, 150), target = add(430, 170);
+    const selected = [a, b];
+    const doc = bindDocument("placement", graph);
+    const view = doc.attach("canvas");
+    const project = () => {
+      const { rows, selection, undo, redo } = view.snapshot();
+      return { boxes: rows.map(({ id, parentId, x, y, width, height }) => [id, parentId, x, y, width, height]),
+        selection, history: [!!undo, !!redo] };
+    };
+    const movable = node => node?.type === "RECTANGLE";
+    const translate = (dy, gesture) => send(view, selectionTranslation(graph, view.snapshot(),
+      { kind: "translateSelection", ids: selected, dx: 0, dy, ...(gesture && { gesture }) },
+      node => movable(node) && !node.locked, movable));
+    send(view, select(...selected));
+    const boxes = y => [[a, page.id, 120, y, 50, 40], [b, page.id, 260, y, 50, 40],
+      [target, page.id, 430, 170, 50, 40]];
+    equal(project(), { boxes: boxes(150), selection: selected, history: [false, false] });
+    if (route === "canvas") translate(20);
+    else if (route === "layers") {
+      translate(10, "placement");
+      translate(10, "placement");
+    } else send(view, { kind: "positionSelection", ids: selected, axis: "y", value: 170 });
+    const settled = project();
+    equal(settled, { boxes: boxes(170), selection: selected, history: [true, false] });
+    send(view, undo);
+    const undone = project();
+    equal(undone, { boxes: boxes(150), selection: selected, history: [false, true] });
+    send(view, redo);
+    const redone = project();
+    equal(redone, settled);
+    doc.close();
+    return [settled, undone, redone];
+  };
+  const canvas = placement("canvas");
+  equal(placement("layers"), canvas);
+  equal(placement("properties"), canvas);
+});
+
+test("locked nudge batches do not change the graph and an opposite nudge drops the history step", () => {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const layer = graph.createNode("RECTANGLE", page.id, { x: 16, y: 20 });
+  const locked = graph.createNode("RECTANGLE", page.id, { locked: true });
+  const doc = bindDocument("locked-nudge", graph);
+  const view = doc.attach("canvas", "move");
+  send(view, select(layer.id, locked.id));
+  const before = view.snapshot(), log = doc.log(), gesture = "nudge";
+  const edited = layer.source.editedFields.slice();
+  reject(view, { ...move(locked.id, 17, 20), gesture }, "locked");
+  reject(view, { kind: "batch", gesture, items: [move(layer.id, 17, 20), move(locked.id, 17, 20)] }, "locked");
+  equal(view.snapshot(), before);
+  equal(doc.log(), log);
+  send(view, { ...move(layer.id, 17, 20), gesture });
+  send(view, { ...move(layer.id, 16, 20), gesture });
+  const after = view.snapshot();
+  equal([after.rows, after.selection, after.undo, after.dirty, after.revision],
+    [before.rows, before.selection, before.undo, before.dirty, before.revision + 2]);
+  equal(layer.source.editedFields, edited);
+  doc.close();
+});
+
+test("duplicate into the source parent with one undo step and remap the journal", () => {
+  const doc = openDocument("duplicate", ids());
+  const view = doc.attach("canvas");
+  const mover = doc.attach("move-only", "move"), reader = doc.attach("reader", "read");
+  const [page] = doc.ready().pageIds;
+  const { created: parent } = send(view, { ...create, shape: "FRAME", width: 300, height: 300 });
+  const { created: id } = send(view, { ...create, parentId: parent });
+  send(view, { ...create, parentId: parent, name: "Next" });
+  send(view, select(id));
+  const intent = { kind: "duplicate", id, x: 116, y: 120 };
+  const start = view.snapshot(), log = doc.log();
+  reject(view, { ...intent, id: "missing" }, "unknown-layer");
+  reject(view, { ...intent, id: page }, "unknown-layer");
+  reject(view, { ...intent, y: NaN }, "invalid");
+  reject(mover, intent, "forbidden");
+  reject(reader, intent, "forbidden");
+  equal(view.snapshot(), start);
+  equal(doc.log(), log);
+  const { created, selection, revision, undo: label } = send(view, intent);
+  equal([selection, revision, label], [[created], start.revision + 1, "Duplicate"]);
+  equal(doc.log().slice(log.length).map(entry => [entry.intent, entry.created]), [[intent, created]]);
+
+  send(view, undo);
+  equal(view.snapshot().selection, [id]);
+  equal(view.snapshot().undo, start.undo);
+  send(view, redo);
+  equal(view.snapshot().selection, [created]);
+  // Refer to the created layer in a later replayed edit.
+  send(view, select(created));
+  const copy = replay("duplicate-copy", doc.log(), ids(5252));
+  const reopened = copy.views.get("canvas").snapshot();
+  equal(reopened.revision, view.snapshot().revision);
+  equal(reopened.selection.length, 1);
+  equal(reopened.selection[0].startsWith("5252:"), true);
+  copy.session.close();
+  doc.close();
+
+  const graph = new SceneGraph(ids());
+  const parentNode = graph.createNode("FRAME", graph.getPages()[0].id);
+  const source = graph.createNode("FRAME", parentNode.id, { x: 10, y: 15, width: 80, height: 60, opacity: 0.75 });
+  const child = graph.createNode("ELLIPSE", source.id, { x: 5, y: 7, width: 20, height: 25 });
+  const locked = graph.createNode("RECTANGLE", parentNode.id, { locked: true });
+  const imported = bindDocument("imported-duplicate", graph), other = imported.attach("canvas");
+  send(other, select(source.id));
+  const initial = other.snapshot(), originalLog = imported.log();
+  reject(other, { ...intent, id: graph.rootId }, "unknown-layer");
+  reject(other, { ...intent, id: locked.id }, "locked");
+  equal(other.snapshot(), initial);
+  equal(imported.log(), originalLog);
+  const { created: duplicate } = send(other, { ...intent, id: source.id });
+  const box = ({ type, parentId, x, y, width, height, opacity }) => [type, parentId, x, y, width, height, opacity];
+  const order = () => graph.getChildren(parentNode.id).map(node => node.id);
+  const checkCopy = () => {
+    equal(order(), [source.id, locked.id, duplicate]);
+    equal(box(graph.getNode(source.id)), ["FRAME", parentNode.id, 10, 15, 80, 60, 0.75]);
+    equal(box(graph.getNode(duplicate)), ["FRAME", parentNode.id, 116, 120, 80, 60, 0.75]);
+    const [clonedChild] = graph.getChildren(duplicate);
+    equal(box(clonedChild), ["ELLIPSE", duplicate, 5, 7, 20, 25, child.opacity]);
+    equal(clonedChild.id === child.id, false);
+  };
+  checkCopy();
+  send(other, undo);
+  equal(order(), [source.id, locked.id]);
+  equal(graph.getNode(duplicate), undefined);
+  send(other, redo);
+  checkCopy();
+  imported.close();
+});
+
+test("duplicate a main component as a linked instance through history and replay", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("duplicate-component", graph), view = doc.attach("canvas");
+  const { created: main } = send(view, { ...create, shape: "FRAME", name: "Button" });
+  send(view, { kind: "componentCreate", ids: [main] });
+  send(view, select(main));
+  const intent = { kind: "duplicate", id: main, x: 116, y: 120 };
+  const { created: copy, selection, undo: label } = send(view, intent);
+  const check = (scene, mainId, copyId, opacity) => {
+    const source = scene.getNode(mainId), instance = scene.getNode(copyId);
+    equal(source.type, "COMPONENT");
+    equal([instance.type, instance.componentId, instance.parentId, instance.x, instance.y, instance.opacity],
+      ["INSTANCE", source.id, source.parentId, 116, 120, opacity]);
+  };
+  check(graph, main, copy, 1);
+  equal([selection, label], [[copy], "Duplicate"]);
+  send(view, undo);
+  equal(graph.getNode(copy), undefined);
+  equal(view.snapshot().selection, [main]);
+  send(view, redo);
+  check(graph, main, copy, 1);
+  equal(view.snapshot().selection, [copy]);
+  send(view, pick(main, 0.5));
+  check(graph, main, copy, 0.5);
+  send(view, select(copy));
+
+  const replayIds = ids(5252), replayGraph = new SceneGraph(replayIds);
+  const replayed = replay("duplicate-component-replay", doc.log(), replayIds, replayGraph);
+  const [replayedCopy] = replayed.views.get("canvas").snapshot().selection;
+  const [replayedMain] = replayGraph.getChildren(replayGraph.getPages()[0].id);
+  equal(replayedMain.id !== main && replayedCopy !== copy, true);
+  check(replayGraph, replayedMain.id, replayedCopy, 0.5);
+  replayed.session.close();
+  doc.close();
 });
 
 test("reverse parent frames while preserving world bounds, order and cycle rejection", () => {
@@ -3239,7 +3531,10 @@ test("variable bindings and their history require a text measurer", () => {
 
 const createStyle = (id, styleType, name) => ({ kind: "styleCreate", id, styleType, name });
 const applyStyle = (id, styleKind, styleId) => ({ kind: "styleApply", id, styleKind, styleId });
+const applyRangeStyle = (id, styleKind, styleId, start, end) =>
+  ({ kind: "styleApplyRange", id, styleKind, styleId, start, end });
 const updateStyle = (styleId, changes) => ({ kind: "styleUpdate", styleId, ...changes });
+const removeStyle = styleId => ({ kind: "styleRemove", styleId });
 const bindStyle = (styleId, field, variableId) => ({ kind: "styleBinding", styleId, field, variableId });
 const styleNames = { FILL: "createPaintStyle", TEXT: "createTextStyle", EFFECT: "createEffectStyle", GRID: "createGridStyle" };
 function styled() {
@@ -3266,7 +3561,7 @@ const styleId = (graph, name) => [...graph.getAllNodes()].find(node => node.shar
 // Everything a style command may touch, with random style IDs replaced by names.
 function styleState(graph, fixture) {
   const nodes = [...graph.getAllNodes()];
-  const styles = nodes.filter(node => node.sharedStyleType);
+  const styles = nodes.filter(node => node.sharedStyleType).sort((a, b) => a.name.localeCompare(b.name));
   const state = [...["outer", "leaf", "other", "label", "heading"].map(key => graph.getNode(fixture[key])), ...styles]
     .map(node => Object.fromEntries(["name", "fills", "strokes", "effects", "layoutGrids", "fontSize", "fontFamily",
       "styleRuns", "boundVariables", "fillStyleId", "strokeStyleId", "textStyleId", "effectStyleId", "gridStyleId",
@@ -3340,6 +3635,80 @@ styleTest("shared styles are created, applied, updated and detached as pinned Co
     equal(styleState(port.graph, port), final);
   });
   doc.close();
+});
+
+styleTest("removing shared styles keeps their users' values and is one undo step per style", () => {
+  const setup = () => {
+    const fixture = styled();
+    const { graph, other, label, outer } = fixture;
+    const figma = new FigmaAPI(graph);
+    const styles = Object.fromEntries(layerStyles.map(([, , type, name]) => {
+      const style = figma[styleNames[type]]();
+      style.name = name;
+      return [type, style];
+    }));
+    const unused = figma.createPaintStyle();
+    unused.name = "Unused";
+    graph.updateNode(other, { fillStyleId: styles.FILL.id, strokeStyleId: styles.FILL.id,
+      effectStyleId: styles.EFFECT.id, boundVariables: { "fills/0/color": "accent" } });
+    graph.updateNode(label, { textStyleId: styles.TEXT.id, styleRuns: [
+      { start: 0, length: 1, style: { fontSize: 30, textStyleId: styles.TEXT.id } },
+      { start: 1, length: 1, style: { fills: [paint], fillStyleId: styles.FILL.id } },
+    ] });
+    graph.updateNode(outer, { gridStyleId: styles.GRID.id });
+    return { ...fixture, figma, styles: { ...styles, unused } };
+  };
+  const port = setup(), core = setup();
+  const doc = bindDocument("remove styles", port.graph);
+  const view = doc.attach("writer");
+  const reader = doc.attach("reader", "read"), mover = doc.attach("mover", "move");
+  for (const [i, type] of ["FILL", "TEXT", "EFFECT", "GRID", "unused"].entries()) {
+    const id = port.styles[type].id, intent = removeStyle(id);
+    if (i === 1) send(view, select(port.other));
+    const before = styleState(port.graph, port), initial = view.snapshot();
+    reject(reader, intent, "forbidden");
+    reject(mover, intent, "forbidden");
+    reject(view, removeStyle("S:missing,"), "unknown-style");
+    equal(view.snapshot(), initial);
+    equal(styleState(port.graph, port), before);
+
+    measured(() => send(view, intent));
+    measured(() => core.styles[type].remove());
+    const after = view.snapshot();
+    equal([after.revision, after.undo, after.selection], [initial.revision + 1, "Remove style", initial.selection]);
+    equal(port.figma.getStyleById(id), null);
+    equal(styleState(port.graph, port), styleState(core.graph, core));
+    equal(port.graph.getNode(port.other).boundVariables, { "fills/0/color": "accent" });
+    reject(view, intent, "unknown-style");
+    equal(view.snapshot(), after);
+    measured(() => send(view, undo));
+    equal(styleState(port.graph, port), before);
+    equal(view.snapshot().selection, initial.selection);
+    measured(() => send(view, redo));
+    equal(styleState(port.graph, port), styleState(core.graph, core));
+  }
+  doc.close();
+});
+
+styleTest("removing a range style cannot erase baked path lettering", () => {
+  for (const [kind, make] of [["text", "createTextStyle"], ["fill", "createPaintStyle"]]) {
+    const { graph, label } = styled();
+    const style = new FigmaAPI(graph)[make]();
+    graph.updateNode(label, { styleRuns: [{ start: 0, length: 1, style: { [kind + "StyleId"]: style.id } }] });
+    graph.updateNode(label, {
+      textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+      derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 14 }],
+    });
+    const doc = bindDocument("path style", graph);
+    const view = doc.attach("writer");
+    const initial = view.snapshot(), before = structuredClone(graph.getNode(label));
+    measured(() => reject(view, removeStyle(style.id), "invalid"));
+    equal(view.snapshot(), initial);
+    equal(graph.getNode(label), before);
+    style.remove();
+    equal([graph.getNode(label).textPathData, graph.getNode(label).derivedTextGlyphs], [null, null]);
+    doc.close();
+  }
 });
 
 styleTest("shared style commands refuse what they cannot apply and record no no-op", () => {
@@ -3493,17 +3862,121 @@ styleTest("shared style journal replays with fresh style and layer IDs", () => {
   const view = doc.attach("writer");
   const { created: layer } = send(view, create);
   const { created } = measured(() => send(view, createStyle(layer, "FILL", "Brand")));
+  const removed = measured(() => send(view, createStyle(layer, "FILL", "Removed"))).created;
   measured(() => {
     send(view, applyStyle(layer, "stroke", created));
     send(view, updateStyle(created, { name: "Ink" }));
+    send(view, removeStyle(removed));
   });
   const copy = styled().graph;
   const playback = measured(() => replay("style journal copy", doc.log(), undefined, copy));
   const copied = styleId(copy, "Ink");
+  equal([...copy.getAllNodes()].some(node => node.sharedStyleType && node.name === "Removed"), false);
   equal(copied === created, false);
   const [page] = copy.getPages();
   equal(copy.getChildren(page.id).find(node => node.name === create.name).strokeStyleId, copied);
   playback.session.close();
+  doc.close();
+});
+
+styleTest("shared text and fill styles affect only selected UTF-16 characters", () => {
+  const { graph, label, heading, leaf, inner, page, blue } = styled();
+  const text = "a😀bc";
+  graph.reparentNode(label, inner);
+  graph.updateNode(label, { text, fontSize: 16, fills: [paint], paragraphSpacing: 5,
+    variableModes: { theme: "dark" } });
+  graph.updateNode(heading, { paragraphSpacing: 14 });
+  graph.updateNode(leaf, { fills: [{ ...paint, color: blue }], boundVariables: {} });
+  const copy = structuredClone(graph.getNode(label));
+  const doc = bindDocument("range styles", graph), view = doc.attach("writer");
+  const colorsAndSizes = () => {
+    const node = graph.getNode(label);
+    return [0, 1, 2, 3, 4].map(i => {
+      const style = getStyleAt(node.styleRuns, i);
+      return [(style.fills ?? node.fills)[0].color, style.fontSize ?? node.fontSize];
+    });
+  };
+  measured(() => {
+    const type = send(view, createStyle(heading, "TEXT", "Range type")).created;
+    const ink = send(view, createStyle(leaf, "FILL", "Range ink")).created;
+    send(view, bindStyle(type, "fontSize", "size"));
+    send(view, select(label));
+    send(view, applyRangeStyle(label, "text", type, 1, 3));
+    send(view, applyRangeStyle(label, "fill", ink, 1, 4));
+    const expected = [[paint.color, 16], [blue, 60], [blue, 60], [blue, 16], [paint.color, 16]];
+    const actual = colorsAndSizes();
+    if (!isEqual([actual[0], actual[4]], [expected[0], expected[4]]))
+      throw Error("untouched characters keep their original styles: " + JSON.stringify(actual));
+    equal(actual, expected);
+    const node = graph.getNode(label);
+    equal([node.text, node.fontSize, node.paragraphSpacing, node.textStyleId, node.fillStyleId],
+      [text, 16, 5, null, null]);
+    equal([getStyleAt(node.styleRuns, 1).textStyleId, getStyleAt(node.styleRuns, 3).fillStyleId], [type, ink]);
+    equal(view.snapshot().selection, [label]);
+    send(view, undo);
+    equal(colorsAndSizes()[3], [paint.color, 16]);
+    send(view, undo);
+    equal(graph.getNode(label).styleRuns, copy.styleRuns);
+    send(view, redo);
+    send(view, redo);
+    equal(colorsAndSizes(), expected);
+
+    const component = graph.createNode("COMPONENT", page, { librarySource: {
+      readOnly: true, sourceNodeId: "source",
+      identity: { libraryId: "library", assetKey: "range", revisionId: "v1" },
+    } });
+    const protectedLabel = graph.createNode("TEXT", component.id, { text: "Protected", textAutoResize: "NONE" });
+    const before = view.snapshot();
+    for (const [intent, reason] of [
+      [applyRangeStyle(label, "text", type, 1, 1), "invalid"],
+      [applyRangeStyle(label, "text", type, -1, 3), "invalid"],
+      [applyRangeStyle(label, "text", type, 1.5, 3), "invalid"],
+      [applyRangeStyle(label, "text", type, 1, text.length + 1), "invalid"],
+      [applyRangeStyle(leaf, "fill", ink, 1, 3), "invalid"],
+      [applyRangeStyle(label, "stroke", ink, 1, 3), "invalid"],
+      [applyRangeStyle(label, "fill", type, 1, 3), "type"],
+      [applyRangeStyle("missing", "text", type, 1, 3), "unknown-layer"],
+      [applyRangeStyle(label, "text", "missing", 1, 3), "unknown-style"],
+      [applyRangeStyle(protectedLabel.id, "text", type, 1, 3), "library-definition"],
+    ]) reject(view, intent, reason);
+    for (const access of ["read", "move"]) {
+      const reader = doc.attach(access, access);
+      reject(reader, applyRangeStyle(label, "text", type, 1, 3), "forbidden");
+    }
+    equal(view.snapshot(), before);
+    equal(colorsAndSizes(), expected);
+
+    const path = graph.createNode("TEXT", page, { text: "Arc", textAutoResize: "NONE",
+      textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+      derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 14 }] });
+    const lettering = structuredClone(path);
+    for (const [kind, id] of [["text", type], ["fill", ink]])
+      reject(view, applyRangeStyle(path.id, kind, id, 0, 2), "invalid");
+    equal(graph.getNode(path.id), lettering);
+    send(view, applyRangeStyle(label, "text", null, 1, 3));
+    send(view, applyRangeStyle(label, "fill", null, 1, 4));
+    const detached = graph.getNode(label).styleRuns;
+    equal([getStyleAt(detached, 1).textStyleId, getStyleAt(detached, 3).fillStyleId].map(id => id ?? null), [null, null]);
+    equal(colorsAndSizes(), expected);
+  });
+  doc.close();
+});
+
+styleTest("shared range styles replay with a fresh style ID", () => {
+  const { graph, label, leaf } = styled();
+  const doc = bindDocument("range style journal", graph), view = doc.attach("writer");
+  measured(() => {
+    const { created } = send(view, createStyle(leaf, "FILL", "Range replay"));
+    send(view, applyRangeStyle(label, "fill", created, 1, 3));
+    const copy = styled();
+    const playback = replay("range style journal copy", doc.log(), undefined, copy.graph);
+    const copied = styleId(copy.graph, "Range replay");
+    equal(copied === created, false);
+    const runs = copy.graph.getNode(copy.label).styleRuns;
+    equal([getStyleAt(runs, 0).fillStyleId, getStyleAt(runs, 1).fillStyleId,
+      getStyleAt(runs, 3).fillStyleId], [undefined, copied, undefined]);
+    playback.session.close();
+  });
   doc.close();
 });
 
@@ -4122,12 +4595,18 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 115 : 114;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 125 : 124;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
 motionCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 133 : 127;
+await specParityCase(equal, ids, send);
+passed.push("spec placement and source rebuild match Core through undo, redo, and async replay");
+await specRefusalCase(equal, ids, send);
+passed.push("spec transactions refuse invalid requests and isolate competing document access");
+await specExchangeCase(equal, ids, send);
+passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
+const expected = typeof WorkerGlobalScope === "undefined" ? 170 : 155;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
@@ -4137,9 +4616,27 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("local library updates and protected provenance survive FIG reopen");
   await boardArchiveCase(equal, ids, send);
   passed.push("board JAM save and reopen preserves document kind, board nodes, and connector bindings");
+  await specArchiveCase(equal, ids, send);
+  passed.push("spec rebuild preserves imported FIG provenance and exports Markdown, DESIGN.md, and bundles");
   await motionArchiveCase(equal, ids);
   passed.push("motion samples survive FIG save and reopen");
+  await motionVariantsArchiveCase(equal, ids);
+  passed.push("held presets and stroke trims survive FIG save and reopen");
+  await visibilityArchiveCase(equal, ids, send);
+  passed.push("Boolean visibility definitions, bindings and overrides survive FIG reopen");
+  await textPropertyArchiveCase(equal, ids, send);
+  passed.push("Text property definitions, bindings and overrides survive FIG reopen");
+  await variantArchiveCase(equal, ids, send);
+  passed.push("variant axes, values and compatible overrides survive FIG reopen");
+  await slotArchiveCase(equal, ids, send);
+  passed.push("slot definitions and removal on unopened pages survive FIG reopen");
+  await boundTextCase(equal, ids, send, true);
+  passed.push("Direct bound-text edits survive FIG reopen");
+  await propertyRenameDeleteArchiveCase(equal, ids, send);
+  passed.push("Component property rename and delete survive FIG reopen");
+  await nestedExposureCase(equal, ids, send, true);
+  passed.push("Exposed nested instances and their assignments survive FIG reopen");
 }
 if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
-else console.log("Bun", passed);
+else console.log("Bun", { passed: passed.length }, passed);

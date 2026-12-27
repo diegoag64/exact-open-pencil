@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-library.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
+**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-exposure.mjs`, `tools/session/component-library.mjs`, `tools/session/component-slot.mjs`, `tools/session/component-text.mjs`, `tools/session/component-variant.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
 **Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/fixtures/slots.fig`
 **Related:** LLP 0300, LLP 0209
 
@@ -41,4 +41,20 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 7 evidence](../evidence/0301.md#step-7-publish-browse-and-insert-local-fig-libraries) verifies the FIG worker publication and insertion flow, including unopened pages, republishing, revision and disconnect refusals, one-step undo and redo, and definition reuse after reopen.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next: run the Step 7 workspace authoring probe with the pinned Exact SDK to verify publishing, browsing and insertion in Chromium and WebKit. Native workspace parity remains unverified.
+[Step 8 evidence](../evidence/0301.md#step-8-author-boolean-visibility-properties) shows that the session and FIG worker can create and link a Boolean visibility property, edit its default and override it on an instance. History, replay, refusal and FIG reopen checks pass; a Chromium worker raster distinguishes inheriting and overriding instances.
+
+[Step 9 evidence](../evidence/0301.md#step-9-author-text-definition-properties) extends property authoring to `TEXT` definitions: exposing a text layer's `TEXT` field, editing the default value while preserving explicit instance overrides, and overriding text on an instance. Session, Core parity, history, replay, refusal, Chromium worker raster and FIG reopen checks pass.
+
+[Step 10 evidence](../evidence/0301.md#step-10-expose-nested-instances) shows that the session exposes a nested instance on a definition and edits its text property from an outer occurrence without changing the definition. Hiding and re-exposing the nested instance preserves its assignment. Core parity, history, replay, refusals, Chromium worker raster and FIG reopen checks pass.
+
+[Step 11 evidence](../evidence/0301.md#step-11-rename-and-delete-component-properties) shows that rename keeps the property identity, bindings and assignments. Delete removes the definition, bindings and assignments, including on unopened FIG pages. Core parity, history, replay, refusals, Chromium worker raster and FIG reopen checks pass. The worker trace records different effective lettering immediately after deletion and after reopening the saved copy.
+
+[Step 12 evidence](../evidence/0301.md#step-12-synchronize-direct-bound-text-edits) shows that editing bound text in a main component updates the default, linked layers and inheriting instances without changing explicit assignments. Editing an instance updates only its assignment and linked layers. The session and Chromium FIG worker verify history, reopen and refusals; the worker also checks draft isolation and raster changes.
+
+[Step 13 evidence](../evidence/0301.md#step-13-author-variant-axes-and-values) shows that the session and FIG worker add, rename and remove variant axes and values on a component set and switch an instance's variant through its `VARIANT` property. A compatible text override survives switching, undo, redo and FIG reopen. Core parity, replay and refusal checks pass, with a Chromium worker raster.
+
+[Step 14 evidence](../evidence/0301.md#step-14-author-component-slots) shows that the session and FIG worker convert frames into slots, wrap sibling layers, update slot definitions and remove them. Removal clears assignments even on unopened pages; undo restores owned and explicitly empty content. Core parity, replay, refusals, FIG reopen and Chromium worker raster checks pass.
+
+[Step 15 evidence](../evidence/0301.md#step-15-verify-local-library-and-bound-text-workspace-flows) verifies local FIG library publication, browsing and insertion (Step 7) and direct bound-text editing (Step 12) in Chromium and WebKit with the pinned Exact SDK. The direct edit check covers default and instance propagation, explicit overrides, an uncommitted draft, undo and redo, and FIG reopen.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next: wire the Step 8 Boolean visibility property authoring controls into the workspace and verify default and override editing. Step 9–11 property controls, Step 13 variant controls and Step 14 slot controls also remain unwired, and native workspace parity remains unverified.

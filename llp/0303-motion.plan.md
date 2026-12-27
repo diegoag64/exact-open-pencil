@@ -2,15 +2,15 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
+**Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/scene-graph/src/slides`, `packages/fig/src/node-change/slides`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
 **Related:** LLP 0301, LLP 0205
-**Governs:** `engine/motion.mjs`, `tools/session/motion.mjs`
+**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `tools/session/motion.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0303/motion` | A fixed playback clock produces the same state, sampled frames and slide order across preview and presentation. (Step 3) | — | unmeasured |
+| `0303/motion` | A fixed playback clock produces the same state, sampled frames and slide order across preview and presentation. | — | unmeasured |
 
 ## Implementation
 
@@ -18,9 +18,27 @@
 2. Implement DECK creation and editing, grid, filmstrip, reorder, skipped slides, size, notes, presentation, speaker window and keyboard routes. Persist authored tracks and slide settings independently of current playback.
 
 ## Progress
-Step 1 is partly done. A session view's `sampleMotion(frameId, time)` reads a top-level frame on its page at a fixed time, using Core's track evaluation and motion layout. It returns the time, the duration and each animated or moved layer. As with Core's timeline playhead, time is held to the timeline and never loops; the presentation player loops its own elapsed clock. The call changes no document, history or id state. It refuses a frame whose animated layout would estimate auto-resizing text without a text measurer. No workspace host calls it yet.
+Step 1 added the read-only session seek, `sampleMotion(frameId, time)`. It samples a top-level frame using Core's track evaluator and motion layout, clamps the clock without looping, and refuses layout-dependent text samples without a measurer.
 
-Next open step: draw a sample in the web workspace behind a host message and a scrub control, with a text measurer, leaving saved layers unchanged. Playback (autoplay and loop), easing variations, presets and trim coverage, interactive states, overlays, transitions, builds and Lottie remain open.
+Step 2 added a scrub control for a selected top-level frame with motion. The FIG worker samples with the renderer's text measurer and draws transient pixels instead of changing document layers. The Chromium probe checks three clocks and compares saved layers before and after.
+
+Step 3 adds fixed-clock playback to the same web preview, using the frame's autoplay and loop settings without writing document state. Play and Pause share the scrub playhead, and scrubbing stops playback.
+
+Step 4 projects visible, unskipped top-level frames and slides in document order. A read-only presentation controller navigates and seeks that order at a fixed clock. Attached views list slides and sample the chosen slide through the existing motion seek. The standalone Node probe passed with expected failures in both negative controls; the Bun session and SDK browser checks could not start on the verification VM.
+
+Step 5 connects the projected slide order to a web presenter. It fits the current top-level slide in the active canvas, uses the FIG worker's measured motion raster, and leaves the editing camera and document unchanged. The inspector provides keyboard and pointer navigation, play/pause, and a fixed-clock seek. Static slides do not run the playback clock. This is not the separate presenter/speaker window or a nested DECK filmstrip.
+
+Step 6 compares held-clock easing variants, ordered presets and stroke trim against the pinned Core slide player and headless renderer. The session suite verifies read-only sampling and FIG reopening. The Step 7 rerun with the pinned Exact SDK verified the workspace FIG scrub and saved-copy comparison.
+
+Step 7 adds read-only build samples to top-level presentation slides. The build clock measures seconds from slide entry or from the last click, separately from the existing timeline clock. Held samples match Core for an automatic entrance, click-triggered steps, sequential layers and an exit. The merged session suite passed 160 Bun cases and 147 Chromium worker cases. The session and headless renderer checks do not exercise presenter controls or imported nested DECK slides.
+
+Step 8 connects top-level slide builds to the web presenter. Automatic steps play on entry; Next plays pending click steps before advancing and settles an interrupted step. Previous undoes the last click step or enters the previous slide with its build complete. Chromium verified the rendered build pixels, pointer and keyboard navigation, restoration of the editing canvas and unchanged saved FIG layers.
+
+Step 9 admits imported DECKs to the web workspace and presents the slides in the first grid's row and child order, omitting skipped slides. The Node probes verify deck order and workspace navigation; the real-file browser and session checks are blocked on the verification host's missing runtimes.
+
+Step 10 adds read-only, held-clock sampling from an imported DECK slide to the next presented slide. It uses the outgoing slide's transition and returns ordered frames and build and timeline overlays. The standalone Node probes passed; the Core comparison and imported-file browser checks remain blocked on this host. This does not play transitions in the web presenter.
+
+Next open step: run the DECK session and browser checks on a host with the pinned runtimes, then connect transition sampling to the web presenter and verify composited pixels and interruption. Interactive states, overlays, Lottie, DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -28,3 +46,12 @@ Next open step: draw a sample in the web workspace behind a host message and a s
 
 ## Proof
 - [Step 1: fixed-clock timeline seek](../evidence/0303.md)
+- [Step 2: web workspace timeline scrub](../evidence/0303.md#step-2-web-workspace-timeline-scrub)
+- [Step 3: fixed-clock web playback](../evidence/0303.md#step-3-fixed-clock-web-playback)
+- [Step 4: fixed-clock slide order and navigation](../evidence/0303.md#step-4-fixed-clock-slide-order-and-navigation)
+- [Step 5: web presentation controls](../evidence/0303.md#step-5-web-presentation-controls)
+- [Step 6: held-clock easing, presets and stroke trim](../evidence/0303.md#step-6)
+- [Step 7: held-clock slide builds](../evidence/0303.md#step-7-held-clock-slide-builds)
+- [Step 8: web presenter build playback](../evidence/0303.md#step-8-web-presenter-build-playback)
+- [Step 9: imported DECK order](../evidence/0303.md#step-9-imported-deck-order)
+- [Step 10: held-clock imported slide transitions](../evidence/0303.md#step-10-held-clock-imported-slide-transitions)

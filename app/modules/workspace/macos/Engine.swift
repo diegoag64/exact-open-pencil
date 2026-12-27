@@ -47,6 +47,12 @@ extension Array where Element == Layer {
 }
 
 struct Layer: Decodable {
+  struct Connector: Decodable {
+    struct Endpoint: Decodable { let nodeId: String? }
+    let start, end: Endpoint?
+    let path: String?
+  }
+  let connector: Connector?
   let blendMode: String?
   let p3Blend: String?
   let guides: [CanvasGuide]?
@@ -74,6 +80,7 @@ struct Layer: Decodable {
   let savedCircle: [[CGFloat]]?
   // Selected frames in a closed section have no part of their own.
   let parts, contents, coverage, picked: [Layer]?
+  let boundTextContents: Bool?
   let selectionParent: String?
   var opened: Bool { parts != nil || contents != nil || picked != nil }
   var selectionRows: [Layer] {
@@ -238,7 +245,7 @@ struct Layer: Decodable {
   func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false,
            deep: Bool = false, drill: Bool = false, selected: [String] = []) -> Layer? {
     guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
-    if !guide, nested != true, let contents {
+    if !guide, !(secondary && boundTextContents == true), nested != true, let contents {
       let pad = clip == true ? 0 : 3.5 / scale
       if (clip != true && childrenInside != true) ||
           (point.x >= box.minX - pad && point.x <= box.maxX + pad &&
@@ -591,6 +598,7 @@ struct LabelDraft: Decodable {
     var size: CGSize { CGSize(width: width, height: height) }
   }
   let box: Box
+  let rasterId: String?
   let caret: LabelSelection.Caret?
   let rects: [LabelSelection.Highlight]
   let pathCaret: LabelSelection.Segment?
@@ -602,6 +610,7 @@ struct LabelPreview {
   let box: LabelDraft.Box
   var size: CGSize { box.size }
   let id: String
+  let rasterId: String
   let selection: LabelSelection
   let image: Raster?
 }
@@ -683,6 +692,17 @@ struct VectorVertex: Decodable {
 }
 
 struct Snapshot: Decodable {
+  struct ToolProfile: Decodable {
+    let tools: [String]?
+    let toolKeys: [String: String]
+    let snapGrid: CGFloat?
+
+    func allows(_ tool: String) -> Bool { tools?.contains(tool) ?? true }
+  }
+  let documentKind, specTarget: String?
+  let toolProfile: ToolProfile?
+  var boardMode: Bool { documentKind == "board" }
+  var fileExtension: String { boardMode ? "jam" : "fig" }
   struct TextLink: Decodable { let type, value: String }
   struct Paragraph: Decodable { let listType: String }
   let listParagraphs: [Paragraph]?
@@ -735,9 +755,11 @@ struct Snapshot: Decodable {
   // Layer.hit rejects hidden rows. Scan front to back without first
   // copying every visible layer, including for a hit on the front card.
   func layerHit(in index: Int, at point: CGPoint, scale: CGFloat, secondary: Bool = false,
-                deep: Bool = false, drill: Bool = false, pendingSelection: [String]? = nil) -> Layer? {
+                deep: Bool = false, drill: Bool = false, pendingSelection: [String]? = nil,
+                skipConnectors: Bool = false) -> Layer? {
     // Double-click searches inside the plain hit. Only Command looks through it.
     for row in (panePages?[index].rows ?? rows).reversed() {
+      if skipConnectors && row.connector != nil { continue }
       let ids = pendingSelection ?? paneSelections?[index] ?? selection
       guard let hit = row.hit(at: point, scale: scale, secondary: secondary, deep: deep,
                               drill: drill, selected: ids) else {
@@ -895,7 +917,7 @@ private struct FontFile: Encodable {
 // Only packaged resources, the font files macOS lists and, while allowed, online
 // fonts are addressable. No other user paths or network bridge.
 private final class Assets: NSObject, WKURLSchemeHandler {
-  static let files = ["engine.js", "canvaskit.wasm", "taffy.wasm", "harfbuzz.wasm",
+  static let files = ["engine.js", "canvaskit.wasm", "taffy.wasm", "harfbuzz.wasm", "html-engine.wasm",
                       "InterVariable.ttf", "InterVariable-Italic.ttf", "Inter-SemiBold.ttf", "CaveatVariable.woff2",
                       "OpenPencilEmojiMetrics-Regular.ttf", "NotoNaskhArabic-Regular.ttf"]
   static let folder = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle")
@@ -1253,7 +1275,8 @@ struct CanvasTransferReply: Decodable {
     let draft: LabelDraft = try await request(message)
     let selection = LabelSelection(caseStyle: nil, textLink: nil, caret: draft.caret, offset: end, anchor: start,
       text: text, axes: draft.box.axes ?? base.axes, rects: draft.rects, pathCaret: draft.pathCaret, pathQuads: draft.pathQuads)
-    return LabelPreview(box: draft.box, id: id, selection: selection, image: draft.images.first)
+    return LabelPreview(box: draft.box, id: id, rasterId: draft.rasterId ?? id,
+                        selection: selection, image: draft.images.first)
   }
 
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {

@@ -507,6 +507,51 @@ export const variableBindingLabels = {
   }],
 };
 
+export const variableAliasLabels = {
+  "en": ["Retarget alias", "Detach alias"],
+  "ar": ["تغيير مرجع الاسم المستعار", "فصل الاسم المستعار"],
+  "de": ["Aliasziel ändern", "Alias lösen"],
+  "es": ["Cambiar destino del alias", "Desvincular alias"],
+  "fr": ["Changer la cible de l’alias", "Détacher l’alias"],
+  "it": ["Cambia destinazione alias", "Scollega alias"],
+  "ja": ["エイリアスの参照先を変更", "エイリアスを解除"],
+  "ko": ["별칭 대상 변경", "별칭 분리"],
+  "pl": ["Zmień cel aliasu", "Odłącz alias"],
+  "pt-BR": ["Alterar destino do alias", "Desvincular alias"],
+  "ru": ["Изменить цель псевдонима", "Отсоединить псевдоним"],
+  "zh-CN": ["更改别名目标", "解除别名"],
+};
+
+export const variableBrowserLabels = {
+  "en": ["Find document variables", "Document variable", "Selected layer variables", "No matching variables"],
+  "ar": ["البحث عن متغيرات المستند", "متغير المستند", "متغيرات الطبقة المحددة", "لا توجد متغيرات مطابقة"],
+  "de": ["Dokumentvariablen suchen", "Dokumentvariable", "Variablen der ausgewählten Ebene", "Keine passenden Variablen"],
+  "es": ["Buscar variables del documento", "Variable del documento", "Variables de la capa seleccionada", "No hay variables coincidentes"],
+  "fr": ["Rechercher des variables du document", "Variable du document", "Variables du calque sélectionné", "Aucune variable correspondante"],
+  "it": ["Cerca variabili del documento", "Variabile del documento", "Variabili del livello selezionato", "Nessuna variabile corrispondente"],
+  "ja": ["ドキュメントの変数を検索", "ドキュメントの変数", "選択したレイヤーの変数", "一致する変数がありません"],
+  "ko": ["문서 변수 찾기", "문서 변수", "선택한 레이어의 변수", "일치하는 변수가 없습니다"],
+  "pl": ["Znajdź zmienne dokumentu", "Zmienna dokumentu", "Zmienne wybranej warstwy", "Brak pasujących zmiennych"],
+  "pt-BR": ["Buscar variáveis do documento", "Variável do documento", "Variáveis da camada selecionada", "Nenhuma variável correspondente"],
+  "ru": ["Поиск переменных документа", "Переменная документа", "Переменные выбранного слоя", "Нет подходящих переменных"],
+  "zh-CN": ["查找文档变量", "文档变量", "所选图层的变量", "没有匹配的变量"],
+};
+
+export const variableFormulaLabels = {
+  "en": ["Formula", "Edit formula", "The formula could not be applied."],
+  "ar": ["الصيغة", "تحرير الصيغة", "تعذر تطبيق الصيغة."],
+  "de": ["Formel", "Formel bearbeiten", "Die Formel konnte nicht angewendet werden."],
+  "es": ["Fórmula", "Editar fórmula", "No se pudo aplicar la fórmula."],
+  "fr": ["Formule", "Modifier la formule", "Impossible d’appliquer la formule."],
+  "it": ["Formula", "Modifica formula", "Impossibile applicare la formula."],
+  "ja": ["数式", "数式を編集", "数式を適用できませんでした。"],
+  "ko": ["수식", "수식 편집", "수식을 적용할 수 없습니다."],
+  "pl": ["Formuła", "Edytuj formułę", "Nie można zastosować formuły."],
+  "pt-BR": ["Fórmula", "Editar fórmula", "Não foi possível aplicar a fórmula."],
+  "ru": ["Формула", "Изменить формулу", "Не удалось применить формулу."],
+  "zh-CN": ["公式", "编辑公式", "无法应用公式。"],
+};
+
 export const sharedStyleLabels = {
   "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Fill", "Stroke", "Text", "Effect", "Grid"],
   "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
@@ -580,6 +625,21 @@ export const sizingLabels = {
   "pt-BR": ["Largura", "Altura", "Fixo", "Ajustar", "Relativo", "Preencher"],
   "ru": ["Ширина", "Высота", "Фиксированный", "По содержимому", "Относительный", "Заполнить"],
   "zh-CN": ["宽度", "高度", "固定", "适应内容", "相对", "填充"],
+};
+
+export const gridTrackLabels = {
+  "en": ["Columns", "Rows", "Add column", "Add row", "Remove column", "Remove row", "Fill (fr)", "Fixed (px)", "Auto"],
+  "ar": ["الأعمدة", "الصفوف", "إضافة عمود", "إضافة صف", "إزالة العمود", "إزالة الصف", "ملء (fr)", "ثابت (px)", "تلقائي"],
+  "de": ["Spalten", "Zeilen", "Spalte hinzufügen", "Zeile hinzufügen", "Spalte entfernen", "Zeile entfernen", "Füllen (fr)", "Fest (px)", "Automatisch"],
+  "es": ["Columnas", "Filas", "Añadir columna", "Añadir fila", "Quitar columna", "Quitar fila", "Rellenar (fr)", "Fijo (px)", "Auto"],
+  "fr": ["Colonnes", "Lignes", "Ajouter une colonne", "Ajouter une ligne", "Supprimer la colonne", "Supprimer la ligne", "Remplir (fr)", "Fixe (px)", "Auto"],
+  "it": ["Colonne", "Righe", "Aggiungi colonna", "Aggiungi riga", "Rimuovi colonna", "Rimuovi riga", "Riempi (fr)", "Fisso (px)", "Auto"],
+  "ja": ["列", "行", "列を追加", "行を追加", "列を削除", "行を削除", "満たす (fr)", "固定 (px)", "自動"],
+  "ko": ["열", "행", "열 추가", "행 추가", "열 제거", "행 제거", "채우기 (fr)", "고정 (px)", "자동"],
+  "pl": ["Kolumny", "Wiersze", "Dodaj kolumnę", "Dodaj wiersz", "Usuń kolumnę", "Usuń wiersz", "Wypełnij (fr)", "Stały (px)", "Auto"],
+  "pt-BR": ["Colunas", "Linhas", "Adicionar coluna", "Adicionar linha", "Remover coluna", "Remover linha", "Preencher (fr)", "Fixo (px)", "Automático"],
+  "ru": ["Столбцы", "Строки", "Добавить столбец", "Добавить строку", "Удалить столбец", "Удалить строку", "Заполнить (fr)", "Фиксированный (px)", "Авто"],
+  "zh-CN": ["列", "行", "添加列", "添加行", "移除列", "移除行", "填充 (fr)", "固定 (px)", "自动"],
 };
 
 export const paddingLabels = {
@@ -1044,7 +1104,7 @@ export const documentErrors = {
     "recent": "Cannot update recent files.",
     "refresh": "Copy saved, but the list could not refresh.",
     "open": "Could not open FIG.",
-    "unsupported": "Unsupported file. Choose a .fig document."
+    "unsupported": "Unsupported file. Choose a .fig, .jam, or .deck document."
   },
   "ar": {
     "write": "تعذّر الحفظ. أعد محاولة حفظ نسخة.",
@@ -1053,7 +1113,7 @@ export const documentErrors = {
     "recent": "تعذّر تحديث الملفات الأخيرة.",
     "refresh": "حُفظت النسخة، لكن تعذّر تحديث القائمة.",
     "open": "تعذّر فتح ملف FIG.",
-    "unsupported": "نوع الملف غير مدعوم. اختر مستندًا بامتداد ⁦.fig⁩."
+    "unsupported": "نوع الملف غير مدعوم. اختر مستندًا بامتداد ⁦.fig⁩ أو ⁦.jam⁩ أو ⁦.deck⁩."
   },
   "de": {
     "write": "Speichern fehlgeschlagen. Versuche erneut, eine Kopie zu speichern.",
@@ -1062,7 +1122,7 @@ export const documentErrors = {
     "recent": "Zuletzt verwendete Dateien können nicht aktualisiert werden.",
     "refresh": "Kopie gespeichert, aber die Liste konnte nicht aktualisiert werden.",
     "open": "FIG-Datei konnte nicht geöffnet werden.",
-    "unsupported": "Dateityp nicht unterstützt. Wähle eine .fig-Datei."
+    "unsupported": "Dateityp nicht unterstützt. Wähle eine Datei mit der Endung .fig, .jam oder .deck."
   },
   "es": {
     "write": "No se pudo guardar. Intenta guardar una copia de nuevo.",
@@ -1071,7 +1131,7 @@ export const documentErrors = {
     "recent": "No se pudieron actualizar los archivos recientes.",
     "refresh": "Se guardó la copia, pero no se pudo actualizar la lista.",
     "open": "No se pudo abrir el archivo FIG.",
-    "unsupported": "Archivo no compatible. Elige un documento .fig."
+    "unsupported": "Archivo no compatible. Elige un documento .fig, .jam o .deck."
   },
   "fr": {
     "write": "Échec de l’enregistrement. Réessayez d’enregistrer une copie.",
@@ -1080,7 +1140,7 @@ export const documentErrors = {
     "recent": "Impossible de mettre à jour les fichiers récents.",
     "refresh": "Copie enregistrée, mais la liste n’a pas pu être actualisée.",
     "open": "Impossible d’ouvrir le fichier FIG.",
-    "unsupported": "Format non pris en charge. Choisissez un document .fig."
+    "unsupported": "Format non pris en charge. Choisissez un document .fig, .jam ou .deck."
   },
   "it": {
     "write": "Salvataggio non riuscito. Riprova a salvare una copia.",
@@ -1089,7 +1149,7 @@ export const documentErrors = {
     "recent": "Impossibile aggiornare i file recenti.",
     "refresh": "Copia salvata, ma è impossibile aggiornare l’elenco.",
     "open": "Impossibile aprire il file FIG.",
-    "unsupported": "File non supportato. Scegli un documento .fig."
+    "unsupported": "File non supportato. Scegli un documento .fig, .jam o .deck."
   },
   "ja": {
     "write": "保存できませんでした。もう一度コピーを保存してください。",
@@ -1098,7 +1158,7 @@ export const documentErrors = {
     "recent": "最近のファイルを更新できません。",
     "refresh": "コピーは保存されましたが、一覧を更新できませんでした。",
     "open": "FIG ファイルを開けませんでした。",
-    "unsupported": "未対応のファイルです。.fig ファイルを選択してください。"
+    "unsupported": "未対応のファイルです。.fig、.jam、または .deck ファイルを選択してください。"
   },
   "ko": {
     "write": "저장하지 못했습니다. 사본 저장을 다시 시도하세요.",
@@ -1107,7 +1167,7 @@ export const documentErrors = {
     "recent": "최근 파일을 업데이트할 수 없습니다.",
     "refresh": "사본을 저장했지만 목록을 새로 고칠 수 없습니다.",
     "open": "FIG 파일을 열 수 없습니다.",
-    "unsupported": "지원하지 않는 파일입니다. .fig 문서를 선택하세요."
+    "unsupported": "지원하지 않는 파일입니다. .fig, .jam 또는 .deck 문서를 선택하세요."
   },
   "pl": {
     "write": "Zapisywanie nie powiodło się. Spróbuj ponownie zapisać kopię.",
@@ -1116,7 +1176,7 @@ export const documentErrors = {
     "recent": "Nie można zaktualizować ostatnich plików.",
     "refresh": "Zapisano kopię, ale nie udało się odświeżyć listy.",
     "open": "Nie można otworzyć pliku FIG.",
-    "unsupported": "Nieobsługiwany plik. Wybierz dokument .fig."
+    "unsupported": "Nieobsługiwany plik. Wybierz dokument .fig, .jam lub .deck."
   },
   "pt-BR": {
     "write": "Falha ao salvar. Tente salvar uma cópia novamente.",
@@ -1125,7 +1185,7 @@ export const documentErrors = {
     "recent": "Não foi possível atualizar os arquivos recentes.",
     "refresh": "Cópia salva, mas não foi possível atualizar a lista.",
     "open": "Não foi possível abrir o arquivo FIG.",
-    "unsupported": "Arquivo não compatível. Escolha um documento .fig."
+    "unsupported": "Arquivo não compatível. Escolha um documento .fig, .jam ou .deck."
   },
   "ru": {
     "write": "Не удалось сохранить. Попробуйте сохранить копию ещё раз.",
@@ -1134,7 +1194,7 @@ export const documentErrors = {
     "recent": "Не удалось обновить недавние файлы.",
     "refresh": "Копия сохранена, но не удалось обновить список.",
     "open": "Не удалось открыть файл FIG.",
-    "unsupported": "Файл не поддерживается. Выберите документ .fig."
+    "unsupported": "Файл не поддерживается. Выберите документ .fig, .jam или .deck."
   },
   "zh-CN": {
     "write": "保存失败。请重试保存副本。",
@@ -1143,7 +1203,7 @@ export const documentErrors = {
     "recent": "无法更新最近的文件。",
     "refresh": "副本已保存，但无法刷新列表。",
     "open": "无法打开 FIG 文件。",
-    "unsupported": "不支持此文件。请选择 .fig 文档。"
+    "unsupported": "不支持此文件。请选择 .fig、.jam 或 .deck 文档。"
   }
 };
 
@@ -1590,6 +1650,36 @@ export function fontNotice(code, issues) {
   };
 }
 
+export const motionScrubLabels = {
+  en: ["Scrub motion", "End motion preview", "Time (s)", "Play motion", "Pause motion"],
+  ar: ["معاينة الحركة", "إنهاء معاينة الحركة", "الوقت (ث)", "تشغيل الحركة", "إيقاف الحركة مؤقتًا"],
+  de: ["Bewegung prüfen", "Bewegungsvorschau beenden", "Zeit (s)", "Bewegung abspielen", "Bewegung pausieren"],
+  es: ["Explorar movimiento", "Cerrar vista previa de movimiento", "Tiempo (s)", "Reproducir movimiento", "Pausar movimiento"],
+  fr: ["Parcourir l’animation", "Fermer l’aperçu de l’animation", "Temps (s)", "Lire l’animation", "Mettre l’animation en pause"],
+  it: ["Esplora animazione", "Chiudi anteprima animazione", "Tempo (s)", "Riproduci animazione", "Metti in pausa l’animazione"],
+  ja: ["モーションをスクラブ", "モーションのプレビューを終了", "時間（秒）", "モーションを再生", "モーションを一時停止"],
+  ko: ["모션 탐색", "모션 미리보기 종료", "시간(초)", "모션 재생", "모션 일시 정지"],
+  pl: ["Przewiń animację", "Zakończ podgląd animacji", "Czas (s)", "Odtwórz animację", "Wstrzymaj animację"],
+  "pt-BR": ["Percorrer animação", "Encerrar prévia da animação", "Tempo (s)", "Reproduzir animação", "Pausar animação"],
+  ru: ["Прокрутить анимацию", "Закрыть предпросмотр анимации", "Время (с)", "Воспроизвести анимацию", "Приостановить анимацию"],
+  "zh-CN": ["拖动查看动画", "结束动画预览", "时间（秒）", "播放动画", "暂停动画"],
+};
+
+export const presentationLabels = {
+  en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause"],
+  ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت"],
+  de: ["Präsentieren", "Präsentation schließen", "Vorherige Folie", "Nächste Folie", "Folie", "Zeit (s)", "Abspielen", "Pausieren"],
+  es: ["Presentar", "Cerrar presentación", "Diapositiva anterior", "Diapositiva siguiente", "Diapositiva", "Tiempo (s)", "Reproducir", "Pausar"],
+  fr: ["Présenter", "Fermer la présentation", "Diapositive précédente", "Diapositive suivante", "Diapositive", "Temps (s)", "Lire", "Mettre en pause"],
+  it: ["Presenta", "Chiudi presentazione", "Diapositiva precedente", "Diapositiva successiva", "Diapositiva", "Tempo (s)", "Riproduci", "Metti in pausa"],
+  ja: ["プレゼンテーション", "プレゼンテーションを閉じる", "前のスライド", "次のスライド", "スライド", "時間（秒）", "再生", "一時停止"],
+  ko: ["프레젠테이션", "프레젠테이션 닫기", "이전 슬라이드", "다음 슬라이드", "슬라이드", "시간(초)", "재생", "일시 정지"],
+  pl: ["Prezentuj", "Zamknij prezentację", "Poprzedni slajd", "Następny slajd", "Slajd", "Czas (s)", "Odtwórz", "Wstrzymaj"],
+  "pt-BR": ["Apresentar", "Fechar apresentação", "Slide anterior", "Próximo slide", "Slide", "Tempo (s)", "Reproduzir", "Pausar"],
+  ru: ["Показать презентацию", "Закрыть презентацию", "Предыдущий слайд", "Следующий слайд", "Слайд", "Время (с)", "Воспроизвести", "Приостановить"],
+  "zh-CN": ["演示", "关闭演示", "上一张幻灯片", "下一张幻灯片", "幻灯片", "时间（秒）", "播放", "暂停"],
+};
+
 export const motionLabels = {
   "en": "Animations|Follow system|Off",
   "ar": "الحركات|اتباع النظام|إيقاف",
@@ -1673,6 +1763,27 @@ export const editLabels = {
   "pt-BR": { rectangle: "Retângulo", polygon: "Polígono", star: "Estrela", undo: "Desfazer", redo: "Refazer", selectAll: "Selecionar tudo", selectInverse: "Inverter seleção" },
   "ru": { rectangle: "Прямоугольник", polygon: "Многоугольник", star: "Звезда", undo: "Отменить", redo: "Повторить", selectAll: "Выделить всё", selectInverse: "Инвертировать выделение" },
   "zh-CN": { rectangle: "矩形", polygon: "多边形", star: "星形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
+};
+
+export const newBoardLabels = {
+  en: "New board", ar: "لوحة جديدة", de: "Neues Board", es: "Nuevo tablero",
+  fr: "Nouveau tableau", it: "Nuova lavagna", ja: "新規ボード", ko: "새 보드",
+  pl: "Nowa tablica", "pt-BR": "Novo quadro", ru: "Новая доска", "zh-CN": "新建白板",
+};
+
+export const boardWorkspaceLabels = {
+  "en": ["Canvas tools", "Shape", "Sticky note", "Connector", "Section", "Text", "Spec", "Edit Markdown", "Cancel", "Apply"],
+  "ar": ["أدوات اللوحة", "شكل", "ملاحظة لاصقة", "موصّل", "قسم", "نص", "مواصفات", "تحرير Markdown", "إلغاء", "تطبيق"],
+  "de": ["Zeichenwerkzeuge", "Form", "Haftnotiz", "Verbinder", "Abschnitt", "Text", "Spezifikation", "Markdown bearbeiten", "Abbrechen", "Anwenden"],
+  "es": ["Herramientas del lienzo", "Forma", "Nota adhesiva", "Conector", "Sección", "Texto", "Especificación", "Editar Markdown", "Cancelar", "Aplicar"],
+  "fr": ["Outils du canevas", "Forme", "Note adhésive", "Connecteur", "Section", "Texte", "Spécification", "Modifier le Markdown", "Annuler", "Appliquer"],
+  "it": ["Strumenti dell’area di disegno", "Forma", "Nota adesiva", "Connettore", "Sezione", "Testo", "Specifica", "Modifica Markdown", "Annulla", "Applica"],
+  "ja": ["キャンバスツール", "図形", "付箋", "コネクター", "セクション", "テキスト", "仕様", "Markdown を編集", "キャンセル", "適用"],
+  "ko": ["캔버스 도구", "도형", "스티커 메모", "커넥터", "섹션", "텍스트", "명세", "Markdown 편집", "취소", "적용"],
+  "pl": ["Narzędzia obszaru roboczego", "Kształt", "Notatka", "Łącznik", "Sekcja", "Tekst", "Specyfikacja", "Edytuj Markdown", "Anuluj", "Zastosuj"],
+  "pt-BR": ["Ferramentas da tela", "Forma", "Nota adesiva", "Conector", "Seção", "Texto", "Especificação", "Editar Markdown", "Cancelar", "Aplicar"],
+  "ru": ["Инструменты холста", "Фигура", "Стикер", "Соединитель", "Раздел", "Текст", "Спецификация", "Редактировать Markdown", "Отмена", "Применить"],
+  "zh-CN": ["画布工具", "形状", "便签", "连接线", "分区", "文本", "规格", "编辑 Markdown", "取消", "应用"],
 };
 
 export const vectorLabels = {

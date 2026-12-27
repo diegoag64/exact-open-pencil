@@ -3,12 +3,23 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
+import { DOMParser } from "@xmldom/xmldom";
 import { unzipSync } from "fflate";
 import { chromium, expect } from "@playwright/test";
 import { readPDF } from "./pdf.mjs";
 import { readPPTX, withoutPPTXMedia } from "./pptx.mjs";
+import { readDotLottie, readLottie, withoutDotLottieImage } from "./lottie.mjs";
 
 const [work, mode, visual] = process.argv.slice(2);
+const deck = JSON.parse(await readFile(join(work, "deck.json"), "utf8"));
+const deckPage = await readFile(join(work, "deck.html"), "utf8");
+const deckSite = unzipSync(await readFile(join(work, "deck.zip")));
+if (mode === "--html-negative-control") {
+  const [first, second] = deckPage.match(/<section class="op-deck-slide[^"]*"[\s\S]*?<\/section>/g);
+  deckSite["Single.html"] = Buffer.from(deckPage.replace(first + second, second + first));
+} else deckSite["Single.html"] = Buffer.from(deckPage);
+if (mode === "--html-asset-negative-control")
+  for (const name of Object.keys(deckSite)) if (name.endsWith(".png")) delete deckSite[name];
 const html = `<!doctype html><html lang="en"><body style="margin:0;height:100vh">
 <script type="module">
   import { roster } from "/web/index.mjs";
@@ -16,10 +27,13 @@ const html = `<!doctype html><html lang="en"><body style="margin:0;height:100vh"
   workspace.publishLanguage("en");
 </script></body></html>`;
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
-  ".ttf": "font/ttf", ".woff2": "font/woff2", ".fig": "application/octet-stream" };
+  ".ttf": "font/ttf", ".woff2": "font/woff2", ".fig": "application/octet-stream",
+  ".html": "text/html; charset=utf-8", ".css": "text/css", ".png": "image/png" };
 const server = createServer(async ({ url }, res) => {
   if (url === "/") return res.setHeader("content-type", "text/html").end(html);
-  const path = ["/workspace.fig", "/presentation.fig"].includes(url) ? join(work, url)
+  const asset = url.startsWith("/deck/") && deckSite[url.slice("/deck/".length)];
+  if (asset) return res.setHeader("content-type", mime[extname(url)] ?? "application/octet-stream").end(asset);
+  const path = ["/workspace.fig", "/presentation.fig", "/motion.fig"].includes(url) ? join(work, url)
     : /^\/web\/[\w.-]+$/.test(url) ? join(work, url)
       : /^\/engine\/[\w.-]+$/.test(url) ? join(work, "assets", url.slice("/engine/".length)) : null;
   try {
@@ -146,10 +160,48 @@ try {
   checkPDF(mixedEntries["Export card.pdf"]);
   assert.deepEqual(await documentState(), beforeMixed, "mixed PDF export must not edit the document");
   await expect(page.locator(".inspector output")).toContainText("Export card.svg — Unsupported effects: Export card");
-  await format.nth(4).selectOption("drawio");
-  await expect(download).toBeDisabled();
+  const selectDrawio = async row => {
+    const revision = () => page.evaluate(() => workspace.state.revision);
+    const before = await revision();
+    await row.selectOption("drawio");
+    await expect.poll(revision).toBeGreaterThan(before);
+  };
+  await selectDrawio(format.nth(4));
+  const checkDrawio = bytes => {
+    const root = new DOMParser({ onError: (_, message) => { throw Error(message); } })
+      .parseFromString(new TextDecoder().decode(bytes), "application/xml").documentElement;
+    assert.equal(root.tagName, "mxfile");
+    assert.equal(root.getElementsByTagName("diagram").length, 1);
+    const cells = Array.from(root.getElementsByTagName("mxCell")).filter(cell => cell.getAttribute("vertex") === "1");
+    assert.equal(cells.length, 1);
+    const geometry = cells[0].getElementsByTagName("mxGeometry")[0];
+    assert.deepEqual([geometry.getAttribute("width"), geometry.getAttribute("height")], ["160", "96"]);
+  };
+  const beforeDrawioZIP = await documentState();
+  const [diagramZIPName, diagramZIP] = await save();
+  assert.equal(diagramZIPName, "Export card.zip");
+  const diagramEntries = unzipSync(diagramZIP);
+  assert.deepEqual(Object.keys(diagramEntries), [
+    "Export card@2x.png", "Export card.svg", "Export card.pdf", "Export card@1x.jpg", "Export card.drawio",
+  ]);
+  checkDrawio(diagramEntries["Export card.drawio"]);
+  assert.deepEqual(await documentState(), beforeDrawioZIP);
   for (const index of [4, 3, 2, 1]) await remove.nth(index).click();
   await expect(format).toHaveCount(1);
+  await selectDrawio(format);
+  await expect(scale).toHaveCount(0);
+  const beforeDrawio = await documentState();
+  const [diagramName, diagram] = await save();
+  assert.equal(diagramName, "Export card.drawio");
+  checkDrawio(diagram);
+  assert.deepEqual(diagram, Buffer.from(diagramEntries[diagramName]));
+  await expect(page.locator(".inspector output")).toContainText("Export card.drawio — Unsupported effects: Export card");
+  assert.deepEqual(await documentState(), beforeDrawio);
+  if (mode === "--drawio-workspace-out") {
+    await page.screenshot({ path: visual });
+    console.log("PASS captured the verified workspace draw.io row and warning in headless Chromium");
+  }
+  console.log("PASS workspace direct draw.io and mixed ZIP contain editable cells without document edits");
   await format.selectOption("pdf");
   await expect(scale).toHaveCount(0);
   await expect(download).toBeEnabled();
@@ -160,7 +212,7 @@ try {
     await page.screenshot({ path: visual });
     console.log("PASS captured the workspace PDF setting and Export button in headless Chromium");
   }
-  console.log("PASS workspace direct PDF and mixed PDF/PNG/JPEG/WebP/SVG ZIP; unsupported rows stay disabled");
+  console.log("PASS workspace direct PDF and mixed PDF/PNG/JPEG/WebP/SVG ZIP");
   await format.selectOption("svg");
   await panel.getByRole("button", { name: "Remove export" }).click();
   await expect(format).toHaveCount(0);
@@ -239,6 +291,97 @@ try {
   await checkPPTX(deckEntries["Presentation.pptx"]);
   assert.deepEqual(await documentState(), beforeDeckZIP, "mixed PPTX export must not edit the document");
   console.log("PASS workspace direct PPTX and mixed PPTX/PNG/JPEG/WebP/SVG/PDF ZIP, editable slide order and referenced fallback images");
+
+  await page.evaluate(async () => {
+    const data = await (await fetch("/motion.fig")).arrayBuffer();
+    await workspace.open(new File([data], "Motion.fig"));
+  });
+  await add.click();
+  await expect(format.locator('option[value="lottie"], option[value="dotlottie"]')).toHaveCount(0);
+  await page.locator(".layers button").filter({ hasText: "Motion card" }).click();
+  await expect(format).toHaveCount(0);
+  await add.click();
+  const picture = await readFile(join(work, "motion.png"));
+  await format.selectOption("lottie");
+  await expect(format).toHaveValue("lottie");
+  await expect(scale).toHaveCount(0);
+  await expect(download).toBeEnabled();
+  const beforeLottie = await documentState();
+  const [lottieName, lottie] = await save();
+  assert.equal(lottieName, "Motion card.json");
+  assert.deepEqual(readLottie(lottie).picture, picture);
+  assert.deepEqual(await documentState(), beforeLottie);
+  await expect(page.locator(".inspector output")).toContainText("Motion card.json — Unsupported effects: Moving square");
+  await format.selectOption("dotlottie");
+  await expect(format).toHaveValue("dotlottie");
+  await expect(scale).toHaveCount(0);
+  const beforeDot = await documentState();
+  const [dotName, dot] = await save();
+  assert.equal(dotName, "Motion card.lottie");
+  assert.deepEqual(readDotLottie(mode === "--lottie-negative-control" ? withoutDotLottieImage(dot) : dot).picture, picture);
+  assert.deepEqual(await documentState(), beforeDot);
+  await expect(page.locator(".inspector output")).toContainText("Motion card.lottie — Unsupported effects: Moving square");
+  for (const [index, type] of ["lottie", "svg"].entries()) {
+    await add.click();
+    await format.nth(index + 1).selectOption(type);
+    await expect(format.nth(index + 1)).toHaveValue(type);
+  }
+  const beforeMotionZIP = await documentState();
+  const [motionZIPName, motionZIP] = await save();
+  assert.equal(motionZIPName, "Motion card.zip");
+  const motionEntries = unzipSync(motionZIP);
+  assert.deepEqual(Object.keys(motionEntries), [dotName, lottieName, "Motion card.svg"]);
+  assert.deepEqual(unzipSync(motionEntries[dotName]), unzipSync(dot));
+  assert.deepEqual(Buffer.from(motionEntries[lottieName]), lottie);
+  assert.match(Buffer.from(motionEntries["Motion card.svg"]).toString(), /<svg\b/);
+  assert.deepEqual(await documentState(), beforeMotionZIP);
+  if (mode === "--lottie-workspace-out") {
+    await page.screenshot({ path: visual });
+    console.log("PASS captured the verified Lottie and dotLottie workspace rows in headless Chromium");
+  }
+  console.log("PASS workspace direct Lottie and dotLottie downloads, keyframes and picture, mixed ZIP, and unchanged history");
+
+  for (const entry of ["Single.html", "Deck.html"]) {
+    const show = await browser.newPage({ viewport: { width: 320, height: 180 }, reducedMotion: "reduce" });
+    const outside = [];
+    await show.context().route("**/*", route => {
+      const url = route.request().url();
+      if (url.startsWith(origin) || url.startsWith("data:")) return route.continue();
+      outside.push(url);
+      return route.abort();
+    });
+    await show.goto(`${origin}/deck/${entry}`);
+    await expect(show.locator(".op-deck-slide")).toHaveCount(3);
+    const shows = async index => {
+      await expect(show.locator(".op-deck-slide:visible")).toHaveCount(1);
+      await expect(show.locator(".op-deck-slide:visible > [data-open-pencil-node-id]"))
+        .toHaveAttribute("data-open-pencil-node-id", deck.presented[index]);
+      assert.equal(new URL(show.url()).hash, `#${index + 1}`);
+    };
+    await shows(0);
+    const shot = (await show.screenshot()).toString("base64");
+    const pixel = await show.evaluate(async data => {
+      const image = new Image();
+      image.src = "data:image/png;base64," + data;
+      await image.decode();
+      const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      context.drawImage(image, 0, 0);
+      return [...context.getImageData(48, 128, 1, 1).data];
+    }, shot);
+    assert.deepEqual(pixel, [255, 204, 0, 255], `${entry} must draw its bundled picture`);
+    if (mode === "--html-deck-out" && entry === "Single.html") await show.screenshot({ path: visual });
+    for (const [key, index] of [["ArrowRight", 1], ["Space", 2], ["ArrowRight", 2]]) {
+      await show.keyboard.press(key);
+      await shows(index);
+    }
+    await expect(show.locator(".op-deck-slide:visible")).toContainText("<script>window.injected=1</script>");
+    assert.equal(await show.evaluate(() => window.injected), undefined, "design text must stay inert");
+    await show.keyboard.press("ArrowLeft");
+    await shows(1);
+    assert.deepEqual(outside, [], "the deck must not need the network");
+    await show.close();
+  }
+  console.log("PASS HTML deck presents its slides in order in headless Chromium, inline and packaged, with its picture");
 } finally {
   await browser.close();
   server.close();

@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/taffy/release.json`, `packages/core/src/layout`, `packages/scene-graph/src/constraints.ts`, `packages/core/tests/layout`, `tests/e2e/editor/auto-layout`
+**Source:** `packages/taffy/release.json`, `packages/core/src/layout`, `packages/scene-graph/src/constraints.ts`, `packages/core/tests/layout`, `packages/vue/src/shared/input/flow-reorder.ts`, `packages/vue/src/shared/input/auto-layout/insertion.ts`, `packages/vue/src/shared/input/auto-layout/hover.ts`, `packages/vue/src/canvas/auto-layout/value-edit.ts`, `tests/e2e/editor/auto-layout`
 **Related:** LLP 0204, LLP 0206
 **Governs:** `engine/layout.mjs`, `engine/fig-document.mjs`, `engine/fig-grid.mjs`, `tools/layout.py`, `tools/layout`
 
@@ -47,13 +47,33 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 16. Wire width and height Fill/Fixed controls for visible, unlocked, in-flow children of an eligible top-level flex or grid container. Offer Hug for a child that is itself an auto-layout container. Route each change through the document session as one Core undo step, checking the owning frame's raster bounds. Compare settled worker boxes and canvas pixels with Core through each edit, Undo and Redo.
 
-**Next:** Wire the grid track controls for a single eligible top-level grid and compare reflow and history with Core. Deeper nested layers, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+17. Wire localized column and row track controls for a single eligible top-level grid container. Add, remove and change FR, Fixed and Auto tracks through the layout intent, one Core undo step per edit. Compare the projected templates, settled boxes and canvas pixels with Core through each edit, Undo and Redo.
+
+18. Reorder eligible direct in-flow siblings of a single page-level flex container with before and after drops in Layers. Use the full graph child list for the insertion index, preflight the owning frame's raster bounds and record each change as one Core undo step. Compare child order, settled boxes and canvas pixels with Core through edits, Undo and Redo.
+
+19. Reorder one eligible in-flow child within its top-level flex frame by dragging on the canvas. Follow the drag distance in unwrapped flows and the pointer's line and slot in wrapped flows. Draw the insertion marker without changing the document during the drag; commit the settled reflow as one undo step on release.
+
+20. Scrub the primary-axis gap of one eligible top-level flex frame on the canvas. Show a transient reflow without changing the document or revision; commit the new gap as one layout edit on release. Compare the preview, settled reflow and history with the pinned source for vertical, right-to-left and wrapped flows.
+
+21. Scrub the counter-axis gap between wrapped lines of one eligible top-level flex frame on the canvas. Preview the reflow without changing the document or revision and commit one `counterAxisSpacing` edit on release. Compare wrapped rows and columns with the pinned Core layout through preview, settlement, Undo and Redo.
+
+**Next:** Wire a canvas padding control for one eligible top-level auto-layout frame. Compare its preview, settled reflow and one-step history with the source. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 21 evidence](../evidence/0207.md#step-21-workspace-canvas-counter-axis-gap) covers wrapped rows and columns, transient preview, settled reflow and history.
+
+[Step 20 evidence](../evidence/0207.md#step-20-workspace-canvas-primary-axis-gap) covers primary-axis gap preview, settled reflow and history.
+
+[Step 19 evidence](../evidence/0207.md#step-19-workspace-canvas-flex-child-reorder) covers canvas placement, settled reflow and history.
+
+[Step 18 evidence](../evidence/0207.md#step-18-workspace-flex-child-reorder) covers Layers drops, reflow and history.
+
+[Step 17 evidence](../evidence/0207.md#step-17-workspace-grid-track-controls) covers the track inspector, reflow and history.
 
 [Step 16 evidence](../evidence/0207.md#step-16-workspace-child-fill-and-fixed-sizing) covers child sizing and the comparison with pinned Core.
 

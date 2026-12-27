@@ -3,7 +3,9 @@
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { createEditor, getNodeEditCapability } from "@open-pencil/core";
+import { componentAuthoringContext } from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
 import { PEN_CLOSE_MIN_POINTS } from "@open-pencil/core/constants";
+import { panelNumber, panelPosition, panelPositionChange } from "@open-pencil/core/geometry";
 import { exportDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
 import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
@@ -21,11 +23,14 @@ import { isEqual } from "es-toolkit/predicate";
 import { exportAssets, planExportSettingEdit, projectExportSettings } from "./export.mjs";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
-import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
+import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
+import { motionTimeline } from "@open-pencil/scene-graph/motion";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
@@ -38,9 +43,11 @@ import {
 import { boardEdits, boardError, boardListShorthand, editBoard, remapBoard, trackConnectorRouting } from "./boards.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
-import { createVectorController } from "./vector.mjs";
-import { sampleMotion } from "./motion.mjs";
+import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
+import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransition } from "./motion.mjs";
+import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
+import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -63,6 +70,23 @@ function plainFrameAncestry(graph, parentId, page) {
 export function movableNestedFrame(graph, node, page) {
   if (!node || !plainFrame(node) || graph.getNode(node.parentId)?.type !== "FRAME") return false;
   return graph.closest(node.id, frame => !plainFrame(frame))?.id === page;
+}
+
+export function selectionTranslation(graph, { page, selection }, intent, canNudge, movableLayer) {
+  const { ids, dx, dy, gesture } = intent;
+  const nudge = Object.hasOwn(intent, "gesture");
+  if (nudge && (typeof gesture !== "string" || !gesture.length)) throw Error("Invalid selection move");
+  const movable = selection.filter(id => nudge
+    ? canNudge(graph.getNode(id), page) : !graph.getNode(id)?.locked);
+  if (!Array.isArray(ids) || !ids.length || ids.length !== movable.length ||
+      !ids.every((id, i) => id === movable[i]) || !Number.isFinite(dx) || !Number.isFinite(dy))
+    throw Error("Invalid selection move");
+  const items = ids.map(id => {
+    const node = graph.getNode(id);
+    if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
+    return { kind: "move", id, x: node.x + dx, y: node.y + dy };
+  });
+  return { kind: "batch", items, ...(nudge && { gesture }) };
 }
 
 const resizeShapes = new Set(["RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "FRAME", "SECTION"]);
@@ -166,6 +190,9 @@ const autoModes = [...flexModes, "GRID"];
 const layoutModes = ["NONE", ...autoModes];
 const alignments = ["MIN", "CENTER", "MAX"];
 const sizingAxes = new Map([["widthSizing", "HORIZONTAL"], ["heightSizing", "VERTICAL"]]);
+const gridTrackFields = new Set(["gridTemplateColumns", "gridTemplateRows"]);
+const gridTrackDefaults = new Map([["FR", 1], ["FIXED", 100], ["AUTO", 0]]);
+const gridTrackTitles = new Map([["add", "Add grid track"], ["remove", "Remove grid track"]]);
 const paddingPairs = new Map([
   ["paddingHorizontal", ["paddingLeft", "paddingRight"]],
   ["paddingVertical", ["paddingTop", "paddingBottom"]],
@@ -178,12 +205,35 @@ const layoutLengths = new Map([
 ]);
 const visibleSolid = fill => fill.visible && fill.type === "SOLID";
 
+function gridTrackChange(tracks, edit) {
+  if (!edit || typeof edit !== "object" || Array.isArray(edit)) return null;
+  if (edit.op === "add")
+    return tracks.length < MAX_GRID_TRACKS ? [...tracks, { sizing: "FR", value: 1 }] : null;
+  const { index, op, sizing, value } = edit;
+  if (!Number.isInteger(index) || index < 0 || index >= tracks.length) return null;
+  const track = tracks[index];
+  if (op === "remove") return tracks.length > 1 ? tracks.filter((_, i) => index !== i) : null;
+  if (op === "sizing" && gridTrackDefaults.has(sizing))
+    return sizing === track.sizing ? tracks : tracks.with(index, { sizing, value: gridTrackDefaults.get(sizing) });
+  if (op === "value" && track.sizing !== "AUTO" && Number.isFinite(value) &&
+      value >= (track.sizing === "FR" ? 1 : 0) && value <= MAX_LAYOUT_LENGTH)
+    return value === track.value ? tracks : tracks.with(index, { ...track, value });
+  return null;
+}
+
 export function nestedSizingParent(graph, node, page) {
   if (!node?.visible || node.locked || node.internalOnly || node.isMask ||
       node.layoutPositioning === "ABSOLUTE" || !getNodeEditCapability(graph, node.id).editable) return null;
   const parent = graph.getNode(node.parentId);
   return parent && parent.parentId === page && frameTypes.has(parent.type) && autoModes.includes(parent.layoutMode) &&
     parent.visible && !parent.locked && !parent.internalOnly && !parent.isMask ? parent : null;
+}
+
+export function childOrderParent(graph, node, page) {
+  const parent = nestedSizingParent(graph, node, page);
+  return parent && flexModes.includes(parent.layoutMode) && parent.childIds.includes(node.id) &&
+    getNodeEditCapability(graph, parent.id).editable &&
+    slotScope(graph, parent.id).kind !== "locked" ? parent : null;
 }
 
 export function decorationColor(fills) {
@@ -203,7 +253,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -573,11 +623,23 @@ export function validPathText(text) {
   return typeof text === "string" && !!text.trim() && !/[\r\n]/.test(text);
 }
 
-export function editableLabel(node, page) {
-  return node?.type === "TEXT" && node.parentId === page && !node.locked && node.visible &&
+export function editableLabel(node, page, graph) {
+  return node?.type === "TEXT" && !node.locked && node.visible &&
     !node.internalOnly && !node.isMask && !node.textPathData && (node.textAutoResize === "NONE" ||
       ((node.textAutoResize === "HEIGHT" || node.textAutoResize === "WIDTH_AND_HEIGHT") &&
-        canResizeLabel(node)));
+        canResizeLabel(node))) && (node.parentId === page || (graph && boundTextTarget(graph, node, page)));
+}
+
+function boundTextTarget(graph, node, page) {
+  const propertyId = node.componentPropertyReferences.find(reference => reference.field === "TEXT")?.propertyId;
+  if (!propertyId || graph.pageOf(node.id) !== page ||
+      graph.closest(node.id, layer => layer.id !== page &&
+        (layer.locked || !layer.visible || layer.internalOnly || layer.isMask)) ||
+      !getNodeEditCapability(graph, node.id).editable) return false;
+  const defines = definitions => definitions.some(definition => definition.id === propertyId && definition.type === "TEXT");
+  const context = componentAuthoringContext(graph, node.id);
+  return context ? context.owners.some(owner => defines(owner.componentPropertyDefinitions))
+    : !!graph.closest(node.parentId, item => item.type === "INSTANCE" && defines(componentPropertyDefinitions(graph, item)));
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -601,7 +663,8 @@ export function insertLine(editor, page, { name, x, y, width, rotation }, id) {
 }
 
 // Adopt the reader's graph directly so the writer retains its original archive.
-export function bindDocument(doc, graph, insertShape, initiallyDirty = false, canCreateShape = () => true) {
+export function bindDocument(doc, graph, insertShape, initiallyDirty = false, canCreateShape = () => true,
+  canPositionLayer = () => true) {
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
@@ -620,10 +683,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     sequence = 0,
     closed = false,
     picker = null,
-    typing = null;
+    typing = null,
+    moveGesture = null;
   let saved = initiallyDirty ? Symbol("unwritten repair") : null,
     saving = null;
   let shaderDrawQueue = Promise.resolve();
+  let specWork, documentReaders = 0;
   // After Core trims history, undoing every remaining step no longer
   // returns to the original document.
   let floor = null,
@@ -662,6 +727,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
+    if (slotOwner(graph, node)?.parentId === page &&
+      !graph.closest(id, layer => layer.internalOnly)) return true;
+    if (editableLabel(node, page, graph)) return true;
+    if (["GROUP", "VECTOR", "TEXT"].includes(node.type) && !node.isMask && vectorArtworkParent(page, node)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
@@ -697,6 +766,19 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
   const header = () => ({ doc, incarnation, revision, sequence });
   const refuse = (reason) => ({ ...header(), reason });
+  function assertReadable() {
+    if (specWork) throw new Error("spec-busy");
+  }
+
+  async function readDocumentState(read) {
+    assertReadable();
+    documentReaders++;
+    try {
+      return await read();
+    } finally {
+      documentReaders--;
+    }
+  }
   function exportSettings(view) {
     const projection = projectExportSettings(graph, view.page, view.selection);
     const result = view.exportResult;
@@ -745,9 +827,20 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return state;
   }
 
-  function vectorTarget(page, id) {
+  function vectorArtworkParent(page, node, forEdit = false) {
+    const seen = new Set([node.id]);
+    for (let parent = graph.getNode(node.parentId); parent && !seen.has(parent.id); parent = graph.getNode(parent.parentId)) {
+      if ((forEdit && parent.locked) || !vectorArtworkChildren(graph, parent)) return false;
+      if (parent.parentId === page) return true;
+      seen.add(parent.id);
+    }
+    return false;
+  }
+
+  function vectorTarget(page, id, nested = true) {
     const node = graph.getNode(id);
-    return node?.parentId === page && !node.locked && !node.internalOnly && !node.isMask;
+    return node && !node.locked && !node.internalOnly && !node.isMask &&
+      (node.parentId === page || (nested && node.type === "VECTOR" && vectorArtworkParent(page, node, true)));
   }
 
   function guideOwner(page, id) {
@@ -786,15 +879,19 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
         !Array.from(ids).every(key)) return "invalid";
-    return ids.every(id => vectorTarget(page, id)) ? null : "unknown-layer";
+    return ids.every(id => vectorTarget(page, id, op !== "boolean" && op !== "flatten")) ? null : "unknown-layer";
   }
 
   // Validate the whole batch before touching history. Batches group absolute
   // positions, so a malformed inner move cannot leave a partially applied edit.
-  function validate(page, intent, selection, depth = 0) {
+  function validate(page, intent, selection, depth = 0, gestured = false) {
     if (!intent || typeof intent !== "object" || depth > 16) return "invalid";
     const { kind, id, x, y, width, height, name, zoom, value, items } = intent;
     if (depth && kind !== "move" && kind !== "batch") return "invalid";
+    if ((kind === "move" || kind === "batch") && Object.hasOwn(intent, "gesture")) {
+      if (!key(intent.gesture)) return "invalid";
+      gestured = true;
+    }
     switch (kind) {
       case "removeGuide":
       case "moveGuide": {
@@ -825,7 +922,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
         return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" ||
           intent.shape === "FRAME" || intent.shape === "SECTION" || intent.shape === "POLYGON" ||
-          intent.shape === "STAR") &&
+          intent.shape === "STAR" || intent.shape === "TEXT") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
           ((intent.shape === undefined || intent.shape === "RECTANGLE") ||
             (width <= 4096 && height <= 4096)) &&
@@ -848,7 +945,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "editText":
       case "replaceText": {
         const node = graph.getNode(id);
-        if (!editableLabel(node, page) && !(kind === "replaceText" && replaceablePath(node, page)))
+        if (!editableLabel(node, page, graph) && !(kind === "replaceText" && replaceablePath(node, page)))
           return "unknown-layer";
         if (kind === "formatText") {
           const { toggle, start, end } = intent;
@@ -886,7 +983,16 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return null;
       }
       case "move":
+        if (gestured && graph.closest(id, layer => layer.id !== page && layer.locked)) return "locked";
         return moveError(page, id) ?? (finite(x, y) ? null : "invalid");
+      case "duplicate": {
+        const node = graph.getNode(id);
+        if (!node?.parentId || node.type === "CANVAS" || graph.pageOf(id) !== page) return "unknown-layer";
+        if (graph.closest(id, layer => layer.id !== page && layer.locked)) return "locked";
+        if (!node.visible || node.internalOnly || node.isMask || !selectable(page, id) ||
+            !plainFrameAncestry(graph, node.parentId, page)) return "unknown-layer";
+        return finite(x, y) ? null : "invalid";
+      }
       case "resize": {
         const node = graph.getNode(id), { width, height } = intent;
         if (node?.parentId === page && node.locked) return "locked";
@@ -913,7 +1019,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "batch":
         if (!Array.isArray(items) || !items.length) return "invalid";
         for (const item of items) {
-          const error = validate(page, item, selection, depth + 1);
+          const error = validate(page, item, selection, depth + 1, gestured);
           if (error) return error;
         }
         return null;
@@ -955,6 +1061,22 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "instanceDetach":
       case "instanceReset":
       case "instanceSwap":
+      case "componentPropertyExpose":
+      case "componentPropertyDefault":
+      case "componentPropertyRename":
+      case "componentPropertyDelete":
+      case "instancePropertySet":
+      case "instanceExposureSet":
+      case "variantPropertyAdd":
+      case "variantPropertyRename":
+      case "variantPropertyRemove":
+      case "variantValueAdd":
+      case "variantValueRename":
+      case "variantValueRemove":
+      case "variantValueSet":
+      case "slotCreate":
+      case "slotUpdate":
+      case "slotRemove":
         try {
           return componentError(graph, page, intent, selection);
         } catch {
@@ -971,11 +1093,18 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
+      case "styleApplyRange":
       case "styleBinding":
+      case "styleRemove":
         return styleError(graph, intent, target => onPage(graph, page, target));
       case "layout": {
         const node = graph.getNode(id);
         const { field } = intent;
+        if (field === "childOrder") {
+          const parent = childOrderParent(graph, node, page);
+          return parent && intent.parentId === undefined &&
+            Number.isInteger(value) && value >= 0 && value < parent.childIds.length ? null : "invalid";
+        }
         if (sizingAxes.has(field) && nestedSizingParent(graph, node, page))
           return value === "FIXED" || value === "FILL" || (value === "HUG" && autoModes.includes(node.layoutMode))
             ? null : "invalid";
@@ -983,6 +1112,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (error) return error;
         const { type, layoutMode, layoutWrap } = node;
         if (!frameTypes.has(type)) return "invalid";
+        if (gridTrackFields.has(field))
+          return layoutMode === "GRID" && node.visible && !node.locked && !node.internalOnly && !node.isMask &&
+            gridTrackChange(node[field], value) !== null ? null : "invalid";
         if (field === "layoutMode") return layoutModes.includes(value) ? null : "invalid";
         if (field === "layoutWrap")
           return flexModes.includes(layoutMode) && (value === "NO_WRAP" || value === "WRAP") ? null : "invalid";
@@ -998,6 +1130,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           (field !== "counterAxisSpacing" || layoutWrap === "WRAP") &&
           Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value)) ? null : "invalid";
       }
+      case "specCreate":
+        return specError(graph, page, intent);
       case "undo":
         return history.canUndo ? null : "empty-history";
       case "redo":
@@ -1036,6 +1170,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   // A step's edited-field marks, kept across Undo for Redo: pinned position
   // steps record none, and saving an unmarked field keeps the opened value.
   const redoMarks = new WeakMap(), moveMarks = new WeakMap();
+
+  function moveTargets(intent, targets = new Set()) {
+    if (intent.kind === "move") targets.add(intent.id);
+    else for (const item of intent.items) moveTargets(item, targets);
+    return targets;
+  }
 
   function replayHistory(kind) {
     const undoing = kind === "undo";
@@ -1211,8 +1351,41 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return { ...metadata(view), created };
   }
 
+  function positionSelection(view, intent, textBudget, renderContext) {
+    const { ids, axis, value } = intent;
+    const { page, selection } = view;
+    if (!Array.isArray(ids) || !ids.length || ids.length !== selection.length ||
+        !selection.every((id, index) => id === ids[index]) ||
+        (axis !== "x" && axis !== "y") || !Number.isFinite(value)) return refuse("invalid");
+    const items = [];
+    let eligible = false, locked = false, reason;
+    for (const id of ids) {
+      if (graph.closest(id, layer => layer.id !== page && layer.locked)) {
+        locked = true;
+        continue;
+      }
+      const node = graph.getNode(id);
+      const error = moveError(page, id) ?? (!canPositionLayer(node, page) ? "unknown-layer" : null);
+      if (error) {
+        reason ??= error;
+        continue;
+      }
+      eligible = true;
+      const current = panelPosition(node, graph)[axis];
+      if ((ids.length === 1 ? panelNumber(current) : current) !== value)
+        items.push({ kind: "move", id, ...panelPositionChange(node, graph, axis, value) });
+    }
+    if (!eligible) return refuse(reason ?? (locked ? "locked" : "unknown-layer"));
+    if (!items.length) return metadata(view);
+    return execute(view, ids.length === 1 ? items[0] : { kind: "batch", items }, textBudget, renderContext);
+  }
+
   function execute(view, intent, textBudget, renderContext) {
     const { kind, id, x, y } = intent ?? {};
+    if (kind === "positionSelection") {
+      if (!allowed(view, "batch")) return refuse("forbidden");
+      return positionSelection(view, intent, textBudget, renderContext);
+    }
     if (!local.has(kind) && !edits.has(kind)) return refuse("invalid");
     if (!allowed(view, kind)) return refuse("forbidden");
     const page = view.page;
@@ -1233,6 +1406,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       view.draft = null;
       if (picker?.view === view.token) picker = null;
       if (typing?.view === view.token) typing = null;
+      moveGesture = null;
       sequence++;
       journal.push({ view: view.token, intent });
       // Keep only metadata in the retry cache. Sync pulls the new page's rows.
@@ -1254,6 +1428,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (!settingEdit.changes.length) return metadata(view);
     }
     if (kind === "vector") return editVector(view, intent, renderContext);
+    const gesturedMove = (kind === "move" || kind === "batch") && intent.gesture !== undefined;
     // Core's low-level updater records edited fields even for an unchanged value.
     if (kind === "replaceText" && graph.getNode(id).text.slice(intent.start, intent.end) === intent.text) return metadata(view);
     const style = insertionStyle(view, intent);
@@ -1285,9 +1460,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
     const importsTokens = kind === "designTokensImport";
     const mayReshapePath = kind === "variableValue" || kind === "variableMode" || importsTokens;
-    if (kind === "styleBinding" || mayReshapePath) {
+    if (kind === "styleBinding" || kind === "styleRemove" || kind === "componentPropertyDelete" || kind === "slotRemove" || mayReshapePath) {
       try {
-        if (populateAllFigPages(graph)) {
+        let populated = populateAllFigPages(graph);
+        if (kind === "styleRemove") {
+          for (const candidate of graph.getPages(true)) {
+            if (candidate.internalOnly && populateFigPage(graph, candidate.id)) populated = true;
+          }
+        }
+        if (populated) {
           const error = validate(page, intent, view.selection);
           if (error) return refuse(error);
         }
@@ -1303,20 +1484,26 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (kind === "layout") {
       const node = graph.getNode(id);
       const { field, value } = intent;
-      const axis = sizingAxes.get(field);
-      const sides = paddingPairs.get(field);
-      layoutChange = field === "alignment" ? { primaryAxisAlign: value.primary, counterAxisAlign: value.counter }
-        : field === "layoutWrap" ? {
-            layoutWrap: value,
-            ...(value === "WRAP" && node.primaryAxisAlign === "SPACE_BETWEEN" ? { primaryAxisAlign: "MIN" } : {}),
-          }
-        : axis ? axisSizingUpdates(graph, node, axis, value)
-        : sides ? Object.fromEntries(sides.map(side => [side, value])) : { [field]: value };
-      if (Object.entries(layoutChange).every(([prop, next]) => node[prop] === next)) return metadata(view);
+      if (field === "childOrder") {
+        if (graph.getNode(node.parentId).childIds.indexOf(id) === value) return metadata(view);
+      } else {
+        const axis = sizingAxes.get(field);
+        const sides = paddingPairs.get(field);
+        layoutChange = field === "alignment" ? { primaryAxisAlign: value.primary, counterAxisAlign: value.counter }
+          : field === "layoutWrap" ? {
+              layoutWrap: value,
+              ...(value === "WRAP" && node.primaryAxisAlign === "SPACE_BETWEEN" ? { primaryAxisAlign: "MIN" } : {}),
+            }
+          : axis ? axisSizingUpdates(graph, node, axis, value)
+          : gridTrackFields.has(field) ? { [field]: gridTrackChange(node[field], value) }
+          : sides ? Object.fromEntries(sides.map(side => [side, value])) : { [field]: value };
+        if (Object.entries(layoutChange).every(([prop, next]) => node[prop] === next)) return metadata(view);
+      }
       // Core would estimate the size of any auto-resizing text it lays out again.
       const root = nestedSizingParent(graph, node, page)?.id ?? id;
       if (!getTextMeasurer() && resizesText(root)) return refuse("unmeasured-text");
     }
+    if (!gesturedMove) moveGesture = null;
     sequence++;
     if (kind === "camera") {
       view.camera = { x, y, zoom: intent.zoom };
@@ -1389,11 +1576,16 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       case "layout": {
         const { field, value } = intent;
+        if (field === "childOrder") {
+          editor.reorderChildWithUndo(id, graph.getNode(id).parentId, value);
+          break;
+        }
         if (field === "layoutMode") {
           editor.setLayoutMode(id, value);
           break;
         }
-        const title = field === "layoutWrap" ? "Toggle layout wrap"
+        const title = gridTrackFields.has(field) ? gridTrackTitles.get(value.op) ?? "Change grid track"
+          : field === "layoutWrap" ? "Toggle layout wrap"
           : field === "widthSizing" ? "Set width sizing" : field === "heightSizing" ? "Set height sizing" : `Change ${field}`;
         const change = () => editor.updateNodeWithUndo(id, layoutChange, title);
         const bound = graph.getNode(id).boundVariables;
@@ -1457,14 +1649,42 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       }
       case "move":
       case "batch": {
-        const introduced = new Map();
-        move(intent, introduced);
-        if (cursor() !== before) moveMarks.set(history.peekUndo(), introduced);
+        let introduced = new Map();
+        if (gesturedMove) {
+          const targets = JSON.stringify([...moveTargets(intent)].sort());
+          if (moveGesture?.view !== view.token || moveGesture.gesture !== intent.gesture || moveGesture.targets !== targets)
+            moveGesture = { view: view.token, gesture: intent.gesture, targets, key: uuid() };
+          const previous = history.peekUndo();
+          if (previous?.coalesceKey === moveGesture.key) introduced = moveMarks.get(previous) ?? introduced;
+          history.runBatch("Nudge", () => move(intent, introduced), moveGesture.key);
+          if (history.peekUndo()?.coalesceKey === moveGesture.key) {
+            moveMarks.set(history.peekUndo(), introduced);
+          } else if (previous?.coalesceKey === moveGesture.key) {
+            for (const [id, fields] of introduced) {
+              const node = graph.getNode(id);
+              node.source.editedFields = node.source.editedFields.filter(key => !fields.includes(key));
+            }
+          }
+        } else {
+          move(intent, introduced);
+          if (cursor() !== before) moveMarks.set(history.peekUndo(), introduced);
+        }
         break;
       }
       case "resize":
         editor.updateNodeWithUndo(id, { x, y, width: intent.width, height: intent.height }, "Resize");
         break;
+      case "duplicate": {
+        const node = graph.getNode(id), { parentId } = node;
+        editor.recordEdit({ label: "Duplicate", selection: "restore" }, () => {
+          const copy = editor.duplicateNode(node, parentId, { x, y });
+          if (copy) {
+            created = copy.id;
+            editor.select([created]);
+          }
+        });
+        break;
+      }
       case "reparent": {
         const siblings = graph.getNode(intent.parentId).childIds;
         const without = siblings.filter(cid => cid !== id);
@@ -1504,7 +1724,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
+      case "styleApplyRange":
       case "styleBinding":
+      case "styleRemove":
         created = editStyle(editor, history, page, intent);
         break;
       case "setShaderPaint":
@@ -1522,6 +1744,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             editor.updateNodeWithUndo(id, changes, settingEdit.label);
         });
         break;
+      case "specCreate":
+        created = editor.createSpec(page, { x, y }).spec.id;
+        break;
       case "undo":
       case "redo":
         replayHistory(kind);
@@ -1534,48 +1759,99 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
     if (cursor() !== before) {
-      if ((kind === "move" || kind === "batch") && history.peekUndo()) {
-        moveOwners.set(history.peekUndo(), view.token);
+      const step = history.peekUndo();
+      if ((kind === "move" || kind === "batch") && step &&
+          (!gesturedMove || step.coalesceKey === moveGesture.key)) {
+        moveOwners.set(step, view.token);
       }
       if (variableEdits.has(kind)) variableEntries.add(history.peekUndo());
       emptied = removed;
       updateRevision(view, previous, kind === "undo" || kind === "redo" ? null : oldest);
     }
-    const creation = kind === "variableCollectionAdd"
-      ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId } : { created };
+    const creation = kind === "slotCreate" ? created : kind === "variableCollectionAdd"
+      ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId }
+      : kind === "componentPropertyExpose" || kind === "variantPropertyAdd" ? { propertyId: created } : { created };
     journal.push({ view: view.token, intent, ...creation,
       ...(imported && { imported: importedTokenIds(graph, imported) }) });
     return { ...metadata(view), ...creation, ...imported, ...(listEdit && { caret: listEdit.caret }) };
   }
 
-  function apply(view, request, textBudget, renderContext) {
-    if (closed || views.get(view.id) !== view) return refuse("detached");
+  function checkRequest(view, request) {
+    if (closed || views.get(view.id) !== view) return { result: refuse("detached") };
     if (
       !request ||
       request.doc !== doc ||
       request.incarnation !== incarnation ||
       request.attachment !== view.token
     )
-      return refuse("wrong-session");
+      return { result: refuse("wrong-session") };
     const { requestId, baseRevision } = request;
-    if (!key(requestId) || !Number.isSafeInteger(baseRevision)) return refuse("invalid");
+    if (!key(requestId) || !Number.isSafeInteger(baseRevision)) return { result: refuse("invalid") };
     // A document revision alone cannot distinguish leaving and revisiting a page.
     const visit = request.visit === undefined ? 0 : request.visit;
-    if (!Number.isSafeInteger(visit) || visit < 0) return refuse("invalid");
+    if (!Number.isSafeInteger(visit) || visit < 0) return { result: refuse("invalid") };
     const intent = libraryIntent(request.intent);
     const signature = JSON.stringify([view.token, baseRevision, visit, intent]);
     const prior = replies.get(requestId);
-    if (prior)
-      return prior.signature === signature
-        ? structuredClone(prior.result)
-        : refuse("request-conflict");
-    const result =
-      baseRevision !== revision || visit !== view.visit
-        ? refuse("stale")
-        : execute(view, structuredClone(intent), textBudget, renderContext);
+    if (prior) return { result: prior.signature === signature
+      ? structuredClone(prior.result) : refuse("request-conflict") };
+    return { requestId, signature, intent, stale: baseRevision !== revision || visit !== view.visit };
+  }
+
+  function apply(view, request, textBudget, renderContext) {
+    const checked = checkRequest(view, request);
+    if (checked.result) return checked.result;
+    const { requestId, signature, intent, stale } = checked;
+    if (specWork) return refuse(specWork.requestId === requestId && specWork.signature !== signature
+      ? "request-conflict" : "spec-busy");
+    if (asyncSpecEdits.has(intent?.kind)) return refuse("invalid");
+    const result = stale ? refuse("stale") : execute(view, structuredClone(intent), textBudget, renderContext);
     if (result === measureText) return result;
     replies.set(requestId, { signature, result });
     return structuredClone(result);
+  }
+
+  async function applySpec(view, message) {
+    if (!asyncSpecEdits.has(message?.intent?.kind)) return refuse("invalid");
+    const checked = checkRequest(view, message);
+    if (checked.result) return checked.result;
+    const { requestId, signature, stale } = checked;
+    if (specWork?.requestId === requestId)
+      return specWork.signature === signature ? structuredClone(await specWork.result) : refuse("request-conflict");
+    if (specWork || saving || documentReaders) return refuse("spec-busy");
+    const intent = structuredClone(checked.intent);
+    const reason = stale ? "stale" : !allowed(view, intent.kind) ? "forbidden" : specError(graph, view.page, intent);
+    if (reason) {
+      const result = refuse(reason);
+      replies.set(requestId, { signature, result });
+      return structuredClone(result);
+    }
+    const { page } = view;
+    const before = cursor(), oldest = history.stacks.undo[0], previous = rows(page);
+    // Core holds an undo transaction across awaits. Reserve the document before it starts.
+    const result = Promise.resolve().then(async () => {
+      editor.state.currentPageId = page;
+      editor.select(view.selection);
+      let created;
+      try {
+        created = await editSpec(editor, page, intent);
+      } catch {
+        return refuse("spec-edit-failed");
+      }
+      view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
+      if (cursor() !== before) {
+        sequence++;
+        emptied = picker = typing = null;
+        updateRevision(view, previous, oldest);
+        journal.push({ view: view.token, intent, created });
+      }
+      return { ...metadata(view), created };
+    }).then(result => {
+      replies.set(requestId, { signature, result });
+      return result;
+    }).finally(() => { specWork = null; });
+    specWork = { requestId, signature, result };
+    return structuredClone(await result);
   }
 
   function laysVariables(kind) {
@@ -1585,6 +1861,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function attach(id, access = "edit") {
+    assertReadable();
     if (closed || !key(id) || views.has(id) || !["edit", "move", "read"].includes(access)) {
       throw new Error("invalid attachment");
     }
@@ -1614,9 +1891,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return {
       request,
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
+      applySpec: message => applySpec(view, message),
       laysVariables,
       recordTransfer({ revision: expected, page, visit }, label, edit) {
-        if (!active() || access !== "edit" || saving || expected !== revision ||
+        if (!active() || access !== "edit" || specWork || saving || expected !== revision ||
             page !== view.page || visit !== view.visit) throw Error("Transfer target changed");
         const before = cursor(), oldest = history.stacks.undo[0], previous = rows(page);
         editor.state.currentPageId = page;
@@ -1632,7 +1910,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return cursor();
       },
       previewStyle(id, textSession) {
-        if (!active() || !key(textSession)) return;
+        if (!active() || specWork || !key(textSession)) return;
         return structuredClone(insertionStyle(view, { kind: "replaceText", id, textSession }));
       },
       // Only valid, new text edits need fonts. Recheck the attachment,
@@ -1670,37 +1948,71 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           return measure ? withTextMeasurer(measure, commit) : commit();
         }
       },
-      snapshot: () => (active() ? snapshot(view) : refuse("detached")),
-      async exportCurrent(expectedTarget) {
+      snapshot: () => (!active() ? refuse("detached") : specWork ? refuse("spec-busy") : snapshot(view)),
+      async exportCurrent(expectedTarget, format) {
         if (!active()) throw Error("detached");
-        const { target, settings } = exportSettings(view);
-        if (expectedTarget !== undefined && !isEqual(target, expectedTarget)) throw Error("stale");
-        const at = { revision, visit: view.visit };
-        const file = await exportAssets(graph, target, settings);
-        if (active() && at.revision === revision && at.visit === view.visit &&
-            isEqual(target, exportSettings(view).target)) {
-          view.exportResult = { ...at, target, warnings: structuredClone(file.warnings) };
-        }
-        return file;
+        return readDocumentState(async () => {
+          const { target, settings } = exportSettings(view);
+          if (expectedTarget !== undefined && !isEqual(target, expectedTarget)) throw Error("stale");
+          if (format !== undefined && (format !== "SVG" || target.scope !== "selection" || target.nodeIds.length !== 1))
+            throw Error("SVG export requires one selected layer");
+          const at = { revision, visit: view.visit };
+          const file = await exportAssets(graph, target, format === "SVG" ? [{ format: "svg" }] : settings);
+          if (active() && at.revision === revision && at.visit === view.visit &&
+              isEqual(target, exportSettings(view).target)) {
+            view.exportResult = { ...at, target, warnings: structuredClone(file.warnings) };
+          }
+          return file;
+        });
       },
       resolveVariable(nodeId, variableId) {
         if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
         const result = resolveOnPage(graph, view.page, nodeId, variableId);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
       },
       sampleMotion(frameId, time) {
         if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
         const result = sampleMotion(graph, view.page, frameId, time, resizesText);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
       },
+      presentationSlides() {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        return { ...header(), slides: presentationSlides(graph, view.page, { timeline: motionTimeline }) };
+      },
+      samplePresentation(slideIndex, time, buildClock) {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        if (!Number.isFinite(slideIndex)) return refuse("invalid");
+        const slides = presentationSlides(graph, view.page, { timeline: motionTimeline });
+        if (!slides.length) return refuse("no-slides");
+        const index = Math.min(Math.max(0, Math.trunc(slideIndex)), slides.length - 1);
+        const { id } = slides[index];
+        const build = buildClock === undefined ? undefined : sampleSlideBuild(graph, id, buildClock);
+        if (build?.reason) return refuse(build.reason);
+        const result = sampleFrameMotion(graph, graph.getNode(id), time, resizesText);
+        return result.reason ? refuse(result.reason) : {
+          ...header(), slideIndex: index, slideNumber: index + 1, slideCount: slides.length, ...result,
+          ...(build && { build }),
+        };
+      },
+      samplePresentationTransition(fromSlideId, time, options) {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        const result = sampleSlideTransition(graph, view.page, fromSlideId, time, resizesText, options);
+        return result.reason ? refuse(result.reason) : { ...header(), ...result };
+      },
       exportDesignTokens() {
-        return active() ? exportDesignTokens(graph) : refuse("detached");
+        return !active() ? refuse("detached") : specWork ? refuse("spec-busy") : exportDesignTokens(graph);
       },
       async exportTokenStylesheet(options = { format: "css" }) {
-        return active() ? tokenStylesheet(graph, options) : refuse("detached");
+        return active() ? readDocumentState(() => tokenStylesheet(graph, options)) : refuse("detached");
       },
       // The layer itself, or the closest one around it that can be selected.
       selectable(id) {
+        if (!active() || specWork) return;
         const seen = new Set();
         while (id && !seen.has(id) && !selectable(view.page, id)) {
           seen.add(id);
@@ -1711,6 +2023,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       // A single shared delta is enough. A slow consumer pulls a fresh snapshot.
       sync(lastRevision, lastVisit = 0) {
         if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
         if (lastVisit !== view.visit) return snapshot(view);
         if (lastRevision === revision) return metadata(view);
         if (delta?.page === view.page && lastRevision === revision - 1) {
@@ -1719,12 +2032,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return snapshot(view);
       },
       beginDrag(layer, baseRevision = revision, visit = view.visit) {
-        if (baseRevision !== revision || visit !== view.visit || !active() ||
+        if (baseRevision !== revision || visit !== view.visit || !active() || specWork ||
             access === "read" || moveError(view.page, layer))
           return null;
         const draft = { intent: null };
         view.draft = draft;
-        const current = () => active() && view.draft === draft;
+        const current = () => active() && !specWork && view.draft === draft;
         return {
           sample(x, y) {
             if (!current() || !finite(x, y)) return false;
@@ -1745,6 +2058,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       },
       detach() {
         if (!active()) return;
+        assertReadable();
         views.delete(id);
         view.draft = null;
         journal.push({ detach: view.token });
@@ -1763,7 +2077,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       aliases.set(image, next);
     },
     drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress, signal } = {}) {
-      const drawing = shaderDrawQueue.then(async () => {
+      const drawing = readDocumentState(() => shaderDrawQueue.then(async () => {
         if (closed || !rasterizer) return;
         signal?.throwIfAborted();
         const current = editor;
@@ -1778,7 +2092,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           current.setShaderRasterizer(null);
           if (renderer) current.removeCanvasRenderer(renderer);
         }
-      });
+      }));
       shaderDrawQueue = drawing.catch(() => {});
       return drawing;
     },
@@ -1786,9 +2100,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     log: () => structuredClone(journal),
     // Capture the checkpoint before asynchronous I/O. The writer is added in 0103.
     beginSave() {
+      assertReadable();
       if (closed || saving) throw new Error("save unavailable");
       picker = null;
       typing = null;
+      moveGesture = null;
       journal.push({ save: "begin" });
       const ticket = { ...header(), cursor: cursor() };
       saving = ticket;
@@ -1808,6 +2124,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     },
     close() {
       if (closed) return;
+      assertReadable();
       closed = true;
       views.clear();
       replies.clear();
@@ -1822,8 +2139,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
 
 // Rebuild the same logical trace with fresh document, attachment and graph IDs.
 // This is an internal journal of accepted commands, never imported file data.
-export function replay(doc, log, generateId, graph = new SceneGraph(generateId), renderContext) {
-  const session = bindDocument(doc, graph);
+function* replaySteps(session, log, graph) {
   let save;
   const handles = new Map(),
     ids = new Map(),
@@ -1831,7 +2147,10 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
   function remap(intent, handle) {
     if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
     if (boardEdits.has(intent.kind)) return remapBoard(intent, ids);
-    if (intent.kind === "select" || (intent.kind === "setShaderPaint" && intent.ids !== undefined))
+    if (asyncSpecEdits.has(intent.kind)) return remapSpec(intent, ids);
+    if (intent.kind === "select")
+      return { ...intent, ids: intent.ids.map(id => ids.get(id) ?? id) };
+    if (intent.kind === "setShaderPaint" && intent.ids !== undefined)
       return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     if (intent.kind === "exportSetting") {
       const { target } = intent;
@@ -1840,7 +2159,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
         : { ...target, nodeIds: target.nodeIds.map(id => ids.get(id) ?? id) } };
     }
     // A batch can reference the same object more than once.
-    if (["delete", "opacity", "move", "resize", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
+    if (["delete", "opacity", "duplicate", "move", "resize", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "create" && Object.hasOwn(intent, "parentId"))
@@ -1880,9 +2199,10 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
         }
       } else {
         const handle = handles.get(entry.view);
-        const result = handle.apply(handle.request(remap(entry.intent, handle)), renderContext);
+        const result = yield { handle, request: handle.request(remap(entry.intent, handle)) };
         if (result.reason) throw new Error(result.reason);
         if (entry.created) ids.set(entry.created, result.created);
+        if (entry.propertyId) ids.set(entry.propertyId, result.propertyId);
         if (entry.defaultModeId) ids.set(entry.defaultModeId, result.defaultModeId);
         if (entry.imported) {
           const current = importedTokenIds(graph, result);
@@ -1897,4 +2217,40 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
     session.close();
     throw error;
   }
+}
+
+export function replay(doc, log, generateId, graph = new SceneGraph(generateId), renderContext) {
+  const session = bindDocument(doc, graph);
+  const steps = replaySteps(session, log, graph);
+  let step = steps.next();
+  while (!step.done) {
+    const { handle, request } = step.value;
+    let result;
+    try {
+      if (asyncSpecEdits.has(request.intent.kind)) throw new Error("Use replayAsync for spec edits");
+      result = handle.apply(request, renderContext);
+    } catch (error) {
+      steps.throw(error);
+    }
+    step = steps.next(result);
+  }
+  return step.value;
+}
+
+export async function replayAsync(doc, log, generateId, graph = new SceneGraph(generateId), renderContext) {
+  const session = bindDocument(doc, graph);
+  const steps = replaySteps(session, log, graph);
+  let step = steps.next();
+  while (!step.done) {
+    const { handle, request } = step.value;
+    let result;
+    try {
+      result = asyncSpecEdits.has(request.intent.kind) ? await handle.applySpec(request)
+        : handle.apply(request, renderContext);
+    } catch (error) {
+      steps.throw(error);
+    }
+    step = steps.next(result);
+  }
+  return step.value;
 }

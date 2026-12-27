@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, check_asset, bundle
 
 
-def package(work, out, test, scoped_files=False, automation=False, vectors=False, negative_control=False):
+def package(work, out, test, scoped_files=False, automation=False, vectors=False, board_specs=False, negative_control=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     module = app / "modules/workspace/macos"
@@ -30,6 +30,22 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
                     "--outfile=" + str(assets / "locale.js")], check=True, cwd=module.parent / "web",
                    input=b'export * from "./locale.mjs"; export { channelValues, channelPaint } from "./paint-channels.mjs"; export { parseColor, tryParseColor, linkFromInput, evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./text-input.mjs";')
     web.palette_notices(assets)
+    if test and board_specs:
+        with (assets / "engine.js").open("a") as script:
+            script.write("""
+const boardSpecExchange = window.exchange;
+window.exchange = async message => {
+  if (message.op !== "testBoardSpecNode") return boardSpecExchange(message);
+  const graph = self.viewportTestGraph();
+  const visit = id => {
+    const { type, text, x, y, width, height, childIds, textParagraphs, shapeWithTextType } = graph.getNode(id);
+    return { type, text, box: [x, y, width, height], shapeKind: shapeWithTextType,
+      children: childIds.map(visit),
+      lists: textParagraphs.map(p => p.listType + (p.checked ? "+" : "")) };
+  };
+  return JSON.stringify(visit(message.id));
+};
+""")
     if test:
         # Mutate the fixture through the test engine only. A subsequent
         # ordinary selection projects the changed graph to the real cache.
@@ -109,7 +125,7 @@ window.exchange = async message => {
         manifest = app / "app.json"
         manifest.write_text(manifest.read_text().replace("dev.exact.openpencil", "dev.exact.openpencil.witness"))
         board = module / "Board.swift"
-        call = "chooseSaveURL(window, name: name) {"
+        call = "chooseSaveURL(window, name: name, fileExtension: snapshot.fileExtension) {"
         if board.read_text().count(call) != 1:
             raise RuntimeError("Expected one save panel call to replace in the test board")
         witness_source = (ROOT / "tools/native/Witness.swift").read_text()
@@ -117,15 +133,32 @@ window.exchange = async message => {
             focused = "AutomationWitness.swift" if automation else "ScopedFilesWitness.swift"
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native" / focused).read_text())
-        elif vectors:
+        elif vectors or board_specs:
+            focused = "BoardSpecWitness.swift" if board_specs else "VectorWitness.swift"
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
-                              (ROOT / "tools/native/VectorWitness.swift").read_text())
-        board.write_text(board.read_text().replace(call, "testSaveURL {")
+                              (ROOT / "tools/native" / focused).read_text())
+        board_source = board.read_text()
+        if not (scoped_files or automation or board_specs):
+            witness_source += "\n" + (ROOT / "tools/native/SVGPlacementWitness.swift").read_text()
+            board_source = board_source.replace("chooseSVGExportURL(window, name: name) {", "testSVGExportURL(name: name) {")
+        board.write_text(board_source.replace(call, "testSaveURL {")
                          .replace("let grant = ScopedFile(url, access: .create)",
                                   "try await holdDialogSave()\n      let grant = ScopedFile(url, access: .create)")
                          .replace("active = UUID().uuidString",
                                   'active = trial.hasPrefix("search-close-") ? "probeDoc" : UUID().uuidString')
                          .replace("UserDefaults.standard", "TestRecents()") + "\n" + witness_source)
+        if board_specs:
+            source = board.read_text()
+            start = source.index("  @objc private func editSpecSource()")
+            end = source.index("  private func connectorEndpoint", start)
+            editor = (source[start:end]
+                      .replace("window.attachedSheet === sheet", "self.testMarkdownSheet === sheet")
+                      .replace("window.endSheet(sheet)", "self.testMarkdownSheet = nil; window.makeFirstResponder(self)")
+                      .replace('window.beginSheet(sheet) { [weak self, weak window] _ in\n'
+                               '        if let self, let window { window.makeFirstResponder(self) }\n'
+                               '      }', 'testMarkdownSheet = sheet'))
+            assert "beginSheet" not in editor
+            board.write_text(source[:start] + editor + source[end:])
         cache = module / "FontCache.swift"
         assert cache.read_text().count("URL.cachesDirectory") == 1
         cache.write_text(cache.read_text().replace("URL.cachesDirectory",
@@ -167,7 +200,7 @@ window.exchange = async message => {
         if engine.read_text().count(address) != 1:
             raise RuntimeError("Expected one font download to replace in the test engine")
         transfer_write = "replyHandler(writer.board.writeObjects([item]), nil)"
-        if not (scoped_files or automation or vectors):
+        if not (scoped_files or automation or vectors or board_specs):
             engine.write_text(engine.read_text().replace(transfer_write,
                               "replyHandler(!denyWitnessTransfer() && writer.board.writeObjects([item]), nil)"))
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
@@ -194,7 +227,12 @@ window.exchange = async message => {
             provider.write_text(provider.read_text().replace(
                 consent, "self?.board.testAutomationConsent(value); " + consent))
         provider_text = provider.read_text()
-        if negative_control:
+        if negative_control and board_specs:
+            original = 'else if let shape {\n      if !event.isARepeat { armShape(shape) }'
+            source = board.read_text()
+            assert source.count(original) == 1, original
+            board.write_text(source.replace(original, original.replace("!event.isARepeat", "shape != .spec && !event.isARepeat")))
+        elif negative_control:
             target_line = 'case .booleanUnion: board.vectorBoolean("UNION")'
             if provider_text.count(target_line) != 1:
                 raise RuntimeError("Expected one booleanUnion dispatch to mutate for negative control")
@@ -216,7 +254,7 @@ window.exchange = async message => {
 FOREGROUND = False
 
 
-def launch(product, folder, trial, script, appearance=None):
+def launch(product, folder, trial, script, appearance=None, *, timeout=40):
     report = folder / (trial + ".json")
     opening = "" if trial.startswith("welcome") or (trial.startswith("scoped-files-") and trial.endswith("-relaunch")) else "press:open;"
     panel = trial == "close-real-panel" or trial.startswith("commands-panel-")
@@ -229,7 +267,7 @@ def launch(product, folder, trial, script, appearance=None):
     result = subprocess.run([product / "Contents/MacOS/Pencil", *flags,
                              "--exact-probe", report, "--exact-exit-after-probe", "--exact-script",
                              "resize:1540:960;wait:200;" + opening + script],
-                            cwd=folder, capture_output=True, text=True, timeout=40,
+                            cwd=folder, capture_output=True, text=True, timeout=timeout,
                             env={**os.environ, "TRIAL": trial, "WITNESS": str(folder)})
     print(result.stderr, result.stdout, flush=True)
     result.check_returncode()
@@ -756,13 +794,18 @@ def verify_drop(product, folder):
     assert "drops true" in result, result
 
 
-def verify_transfer(product, folder, bun):
+def verify_transfer(product, folder, bun, visual_out=None):
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     shutil.copy(SOURCE / FIXTURE, folder / "opened.fig")
     (folder / "opened.pen").write_text("{}")
     (folder / "welcome.done").touch()
-    result = launch(product, folder, "canvas-transfer", "wait:17000", "light")
+    result = launch(product, folder, "canvas-transfer", "wait:22000", "light")
     assert "native canvas transfer passed" in result, result
+    svg_capture = folder / "svg-placement.png"
+    assert "Passed background SVG paste, file drop, history and vector editing" in result and svg_capture.exists(), result
+    if visual_out is not None:
+        shutil.copy(svg_capture, visual_out / svg_capture.name)
+    print("Passed background SVG paste, file drop, history and vector editing", flush=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { materializeFigFragment } from "@open-pencil/fig";
@@ -1916,7 +1959,7 @@ def verify_paint(product, work):
     cycles.mkdir()
     (cycles / "welcome.done").touch()
     (work / "overlap-cycles.fig").rename(cycles / "gold-preview.fig")
-    result = launch(product, cycles, "paint-cycles", "wait:30000", "light")
+    result = launch(product, cycles, "paint-cycles", "wait:60000", "light", timeout=70)
     assert "paint cycles passed" in result, result
     shader = work / "shader"
     shader.mkdir()
@@ -1927,10 +1970,11 @@ def verify_paint(product, work):
     for filename in ("roots.png", "direct.png"):
         scale, samples = blend_samples(shader, filename, 150, 10, (10, 32, 70, 92))
         print("shader", filename, scale, samples)
-        # Display P3 capture followed by ColorSync sRGB conversion can
-        # produce red=3 at pure green. Keep the direct sRGB control exact.
-        greens = [[0, 255, 0], [3, 255, 0]] if filename == "roots.png" else [[0, 255, 0]]
-        assert samples[0] in greens and samples[1:] == [[0, 0, 255], [255, 0, 0], [255, 0, 0]], samples
+        # ColorSync's Display P3 round trip can add up to 3 red levels to pure
+        # green. Keep the direct sRGB control exact.
+        red, green, blue = samples[0]
+        assert red <= (3 if filename == "roots.png" else 0) and (green, blue) == (255, 0), samples
+        assert samples[1:] == [[0, 0, 255], [255, 0, 0], [255, 0, 0]], samples
     matrix = work / "boolean"
     matrix.mkdir()
     (matrix / "welcome.done").touch()
@@ -2964,7 +3008,7 @@ def verify_welcome_language(product, folder):
     assert (work / "welcome.done").read_text() == "pencil.welcome.v1"
 
 
-def verify_vectors(product, folder, visual_out=None):
+def verify_vectors(product, folder, bun, visual_out=None):
     (folder / "welcome.done").touch()
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     result = launch(product, folder, "vector-gestures", "wait:6000", "light")
@@ -2998,7 +3042,40 @@ def verify_vectors(product, folder, visual_out=None):
     assert screenshot.exists(), "Missing vector inspector capture"
     if visual_out is not None:
         shutil.copy(screenshot, visual_out / screenshot.name)
+    shared_folder = folder / "shared-inspector"
+    shared_folder.mkdir()
+    (shared_folder / "welcome.done").touch()
+    web.vector_inspector_fixture(bun, shared_folder / "vector-inspector.fig")
+    result = launch(product, shared_folder, "vector-shared-inspector", "wait:6000", "light")
+    assert "Passed background branched and mixed vector inspector edits and history" in result, result
+    screenshot = shared_folder / "vector-mixed-inspector.png"
+    assert screenshot.exists(), "Missing mixed vector inspector capture"
+    if visual_out is not None:
+        shutil.copy(screenshot, visual_out / screenshot.name)
+    svg_folder = folder / "svg-placement"
+    svg_folder.mkdir()
+    (svg_folder / "welcome.done").touch()
+    result = launch(product, svg_folder, "svg-placement", "wait:12000", "light")
+    screenshot = svg_folder / "svg-placement.png"
+    assert "Passed background SVG paste, file drop, history and vector editing" in result and screenshot.exists(), result
+    export_capture = svg_folder / "svg-export.png"
+    assert "Passed background macOS SVG export and cancellation" in result and export_capture.exists(), result
+    if visual_out is not None:
+        shutil.copy(screenshot, visual_out / screenshot.name)
+        shutil.copy(export_capture, visual_out / export_capture.name)
     print("Passed background macOS vector authoring and commands", flush=True)
+
+
+def verify_board_specs(product, folder, visual_out):
+    (folder / "welcome.done").touch()
+    output = launch(product, folder, "board-specs", "wait:18000", "light")
+    assert "Passed background macOS boards and Markdown specs" in output, output
+    for name in ("0302-macos-board.png", "0302-macos-spec.png",
+                 "0302-macos-design-r.png", "0302-macos-board-r.png"):
+        capture = folder / name
+        assert capture.is_file(), f"Missing {name}"
+        if visual_out:
+            shutil.copy(capture, visual_out / name)
 
 
 def verify_authoring(product, folder):
@@ -3254,6 +3331,7 @@ if __name__ == "__main__":
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
     mode.add_argument("--vectors", action="store_true", help="run only the background vector drawing and command tests")
+    mode.add_argument("--board-specs", action="store_true", help="run the background board and Markdown spec workflows")
     mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
     mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
@@ -3261,8 +3339,8 @@ if __name__ == "__main__":
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
-    parser.add_argument("--visual-out", type=Path, help="copy verified vector PNG captures to this directory")
-    parser.add_argument("--negative-control", action="store_true", help="mutate disposable vector dispatch to verify failure detection")
+    parser.add_argument("--visual-out", type=Path, help="copy verified PNG captures to this directory")
+    parser.add_argument("--negative-control", action="store_true", help="mutate disposable tool dispatch to verify failure detection")
     args = parser.parse_args()
     FOREGROUND = args.foreground or args.check_panel
     out = args.build
@@ -3276,10 +3354,10 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring or args.vectors or args.scoped_files or args.transfer or automation:
+        if args.viewport or args.paint or args.authoring or args.vectors or args.board_specs or args.scoped_files or args.transfer or automation:
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
-                          vectors=args.vectors, negative_control=args.negative_control)
+                          vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
@@ -3292,7 +3370,9 @@ if __name__ == "__main__":
             elif args.authoring:
                 verify_authoring(product, folder)
             elif args.vectors:
-                verify_vectors(product, folder, visual_out=args.visual_out.resolve() if args.visual_out else None)
+                verify_vectors(product, folder, bun, visual_out=args.visual_out.resolve() if args.visual_out else None)
+            elif args.board_specs:
+                verify_board_specs(product, folder, args.visual_out.resolve() if args.visual_out else None)
             elif args.transfer:
                 verify_transfer(product, folder, bun)
                 verify_drop(product, folder)

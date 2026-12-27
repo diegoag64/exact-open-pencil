@@ -16,6 +16,9 @@ import {
 } from "@open-pencil/scene-graph/vector-network";
 import { createVectorController, exportVectorSVG, importVectorSVG } from "../../engine/vector.mjs";
 import { bindDocument, replay } from "../../engine/session.mjs";
+import { figTransferDocument } from "../../engine/fig-transfer.mjs";
+import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
+import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
@@ -28,6 +31,7 @@ const flattenSVGNegativeControl = process.env.EXACT_VECTOR_FLATTEN_SVG_NEGATIVE_
 const svgPrecisionNegativeControl = process.env.EXACT_VECTOR_SVG_PRECISION_NEGATIVE_CONTROL;
 const imageNegativeControl = process.env.EXACT_VECTOR_IMAGE_NEGATIVE_CONTROL === "1";
 const workspaceNegativeControl = process.env.EXACT_VECTOR_WORKSPACE_NEGATIVE_CONTROL === "1";
+const svgTransferNegativeControl = process.env.EXACT_VECTOR_SVG_TRANSFER_NEGATIVE_CONTROL === "1";
 const visualFlagIndex = args.indexOf("--visual-out");
 const visualOut = visualFlagIndex >= 0 ? args[visualFlagIndex + 1] : null;
 
@@ -186,6 +190,73 @@ async function runCase(name, fn) {
   results.push(name);
   console.log(`PASS ${name}`);
 }
+
+await runCase("svg_transfer_places_editable_layers_in_one_history_entry", async () => {
+  const markup = '<svg id="Badge" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40">' +
+    '<g id="Mark"><path id="Triangle" fill="#1279b0" d="M4 30L30 4L56 30Z"/></g></svg>';
+  const { editor: { graph }, pageId } = makeEditor();
+  const session = bindDocument("svg transfer", graph);
+  const view = session.attach("canvas");
+  const provider = new BrowserTransferProvider();
+  const controller = new WorkspaceTransferController({ provider });
+  const store = controller.getHandleStore(view.snapshot().doc);
+  const target = () => ({
+    doc: figTransferDocument({ graph, view, state: view.snapshot(), handleStore: store }), pageId,
+  });
+  const event = (value, type = "image/svg+xml") => ({ types: [type], files: [], getData: () => value });
+  const paste = value => controller.paste({
+    ...target(), clipboardData: event(value, svgTransferNegativeControl ? "text/plain" : undefined),
+  });
+  const file = (value, name, mimeType = "") => ({ bytes: new TextEncoder().encode(value), name, mimeType });
+  const drop = (files, point = { x: 84, y: 46 }) => controller.drop({ ...target(), point, files });
+  function history(kind) {
+    assert.equal(view.apply(view.request({ kind })).reason, undefined);
+  }
+  function expectArtwork(result, { name, x, y }, undo, previous) {
+    assert.ok(result.undoGroupId);
+    const [root] = result.inserted;
+    assert.deepEqual(view.snapshot().selection, [root.id]);
+    const [layer] = graph.getChildren(pageId).slice(-1);
+    assert.deepEqual([layer.id, layer.type, layer.name, layer.x, layer.y], [root.id, "FRAME", name, x, y],
+      "SVG_TRANSFER_EDITABLE_FRAME");
+    const [group] = graph.getChildren(root.id);
+    assert.deepEqual([group.type, group.name], ["GROUP", "Mark"]);
+    const [path] = graph.getChildren(group.id);
+    assert.deepEqual([path.type, path.name, path.vectorNetwork.vertices.length, path.vectorNetwork.segments.length,
+      path.vectorNetwork.regions.length], ["VECTOR", "Triangle", 3, 3, 1]);
+    assert.equal(graph.images.size, 0);
+    assert.equal(store.stats().totalBytes, 0);
+    assert.equal(view.snapshot().undo, undo);
+    assert.equal(view.snapshot().revision, previous.revision + 1);
+    history("undo");
+    assert.equal(graph.getNode(root.id), undefined);
+    assert.deepEqual(view.snapshot().selection, previous.selection);
+    assert.equal(view.snapshot().undo, previous.undo);
+    history("redo");
+    assert.deepEqual(view.snapshot().selection, [root.id]);
+    assert.deepEqual(graph.getNode(path.id).vectorNetwork, path.vectorNetwork);
+  }
+  try {
+    const before = view.snapshot();
+    const observe = promise => promise.then(value => ({ value }), error => ({ code: error.code ?? error.message }));
+    const pasted = await observe(paste(markup));
+    if (pasted.value) expectArtwork(pasted.value, { name: "Badge", x: 0, y: 0 }, "Paste", before);
+    const previous = view.snapshot();
+    const dropped = await observe(drop([file(markup, "Placed badge.svg")]));
+    if (dropped.value) expectArtwork(dropped.value, { name: "Placed badge", x: 84, y: 46 }, "Drop files", previous);
+    assert.deepEqual([pasted.code, dropped.code], [undefined, undefined], "SVG_TRANSFER_PASTE_AND_DROP");
+    const unchanged = view.snapshot(), layers = graph.getChildren(pageId).map(node => node.id);
+    await assert.rejects(paste("<svg/>"), { code: "MALFORMED_PAYLOAD" });
+    await assert.rejects(paste("<svg><g></svg>"), { code: "MALFORMED_PAYLOAD" });
+    await assert.rejects(drop([file(markup, "first.svg"), file("<svg/>", "empty.svg")]), { code: "MALFORMED_PAYLOAD" });
+    assert.deepEqual(view.snapshot(), unchanged);
+    assert.deepEqual(graph.getChildren(pageId).map(node => node.id), layers);
+    assert.equal(store.stats().totalBytes, 0);
+  } finally {
+    controller.dispose();
+    session.close();
+  }
+});
 
 await runCase("workspace_vector_intents_history_and_fig", async () => {
   const { editor, pageId, vec } = makeEditor();
@@ -922,6 +993,22 @@ await runCase("stroke_endpoints_swap_line_promotion_reverse_and_branch", async (
   apply({ kind: "select", ids: [branch.id, curve.id] });
   assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "MIXED" });
   assert.equal(view.snapshot().vectorVertices, undefined);
+  apply({ kind: "select", ids: [branch.id, line.id] });
+  const setSharedCap = cap => apply({
+    kind: "vector", op: "setStrokeEndpoint", ids: [branch.id, line.id], end: "all", cap,
+  });
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "MIXED" });
+  assert.equal(setSharedCap("SQUARE").reason, undefined);
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "SQUARE" });
+  const sharedLine = editor.graph.getNode(line.id);
+  assert.equal(sharedLine.type, "VECTOR");
+  assert.deepEqual(getNodeLocalMatrix(sharedLine), lineMatrixBefore);
+  apply({ kind: "undo" });
+  assert.equal(editor.graph.getNode(line.id).type, "LINE");
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "MIXED" });
+  apply({ kind: "redo" });
+  assert.equal(editor.graph.getNode(line.id).type, "VECTOR");
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "SQUARE" });
   apply({ kind: "select", ids: [curve.id, mixed.id] });
   assert.deepEqual(view.snapshot().vectorEndpoints,
     { kind: "pair", start: "MIXED", end: "MIXED", canSwap: true });

@@ -29,6 +29,11 @@ const listShorthands = new Map([
 ]);
 
 const finite = (...values) => values.every(Number.isFinite);
+export function supportedShapeWithTextSize(width, height) {
+  return width >= 0 && height >= 0 && (width > 0 || height > 0) &&
+    width <= 4096 && height <= 4096;
+}
+
 const key = value => typeof value === "string" && value.length > 0;
 const validColor = value =>
   value && typeof value === "object" &&
@@ -216,7 +221,7 @@ export function boardError(graph, page, intent, selection) {
     case "shapeWithTextCreate": {
       const w = intent.width ?? SHAPE_WITH_TEXT_SIZE;
       const h = intent.height ?? SHAPE_WITH_TEXT_SIZE;
-      if (!finite(intent.x, intent.y, w, h) || w <= 0 || h <= 0 || w > 4096 || h > 4096) return "invalid";
+      if (!finite(intent.x, intent.y, w, h) || !supportedShapeWithTextSize(w, h)) return "invalid";
       if (intent.shapeType !== undefined && !isShapeWithTextType(intent.shapeType)) return "invalid";
       if (intent.name !== undefined && !key(intent.name)) return "invalid";
       return null;

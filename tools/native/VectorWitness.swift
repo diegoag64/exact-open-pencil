@@ -11,7 +11,11 @@ extension Board {
   func testOpen() {
     Task { @MainActor in
       do {
-        newDesign()
+        if trial == "vector-shared-inspector" {
+          open(folder.appendingPathComponent("vector-inspector.fig"))
+        } else {
+          newDesign()
+        }
         try await settleVector()
         for _ in 0..<100 {
           if superview?.bounds.height == 902 { break }
@@ -20,6 +24,10 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         guard let window, window.makeFirstResponder(self) else { throw Failure("Vector witness responder") }
+        if trial == "svg-placement" {
+          try await verifySVGPlacement()
+          return
+        }
         var intents = [[String: Any]]()
         engine?.witnessNativeReply = { request in
           if let intent = request["intent"] as? [String: Any], intent["kind"] as? String == "vector" {
@@ -59,6 +67,99 @@ extension Board {
 
         guard let before = state else { throw Failure("Missing initial vector state") }
 
+        @MainActor func inspectorControl(_ identifier: String) throws -> NSControl {
+          guard let control = inspectorContent.subviews.first(where: {
+            $0.accessibilityIdentifier() == identifier
+          }) as? NSControl else { throw Failure("Missing vector inspector control: " + identifier) }
+          return control
+        }
+        @MainActor func field<T: NSControl>(_ identifier: String) throws -> T {
+          guard let control = try inspectorControl(identifier) as? T, !control.isHidden else {
+            throw Failure("Unavailable vector inspector control: " + identifier)
+          }
+          return control
+        }
+        @MainActor func choose(_ menu: NSPopUpButton, _ cap: String) throws {
+          guard let item = menu.itemArray.first(where: { $0.representedObject as? String == cap }),
+                item.isEnabled, menu.isEnabled else { throw Failure("Unavailable cap " + cap) }
+          menu.select(item)
+          guard menu.sendAction(menu.action, to: menu.target) else { throw Failure("Cap action not wired") }
+        }
+
+        if trial == "vector-shared-inspector" {
+          guard let branch = before.rows.first(where: { $0.name == "Branched path" })?.id,
+                let line = before.rows.first(where: { $0.name == "Simple line" })?.id else {
+            throw Failure("Missing shared-cap fixture paths")
+          }
+          let start = try inspectorControl("vector-cap-start")
+          let end = try inspectorControl("vector-cap-end")
+          let swap = try inspectorControl("vector-swap")
+          @MainActor func expectShared(_ value: String, revision: Int) throws {
+            let shared: NSPopUpButton = try field("vector-cap-all")
+            guard state?.revision == before.revision + revision, state?.vectorEndpoints?.kind == "all",
+                  shared.selectedItem?.representedObject as? String == value,
+                  start.isHidden, end.isHidden, swap.isHidden else {
+              throw Failure("Expected shared cap \(value) without pair controls at revision \(revision)")
+            }
+          }
+          @MainActor func setShared(_ cap: String, revision: Int, ids: [String]) async throws {
+            let shared: NSPopUpButton = try field("vector-cap-all")
+            try choose(shared, cap)
+            try await settleVector()
+            try expectShared(cap, revision: revision)
+            guard let intent = intents.last, intent["op"] as? String == "setStrokeEndpoint",
+                  intent["end"] as? String == "all", intent["cap"] as? String == cap,
+                  Set(intent["ids"] as? [String] ?? []) == Set(ids) else {
+              throw Failure("Shared cap did not target the selected paths")
+            }
+          }
+          apply(["kind": "select", "ids": [branch]])
+          try await settleVector()
+          try expectShared("NONE", revision: 0)
+          try await setShared("ROUND", revision: 1, ids: [branch])
+          history("undo")
+          try await settleVector()
+          try expectShared("NONE", revision: 2)
+          history("redo")
+          try await settleVector()
+          try expectShared("ROUND", revision: 3)
+
+          selectAll(nil)
+          try await settleVector()
+          try expectShared("MIXED", revision: 3)
+          let shared: NSPopUpButton = try field("vector-cap-all")
+          guard shared.selectedItem?.title == "Mixed", shared.selectedItem?.isEnabled == false,
+                try inspectorControl("vector-vertex").isHidden else {
+            throw Failure("Mixed selection did not display a disabled Mixed option and hide vertices")
+          }
+          if let content = window.contentView {
+            try snapshot(content).write(to: folder.appendingPathComponent("vector-mixed-inspector.png"))
+          }
+          try await setShared("SQUARE", revision: 4, ids: [branch, line])
+          history("undo")
+          try await settleVector()
+          try expectShared("MIXED", revision: 5)
+          history("redo")
+          try await settleVector()
+          try expectShared("SQUARE", revision: 6)
+
+          apply(["kind": "select", "ids": [line]])
+          try await settleVector()
+          let lineStart: NSPopUpButton = try field("vector-cap-start")
+          let lineEnd: NSPopUpButton = try field("vector-cap-end")
+          guard lineStart.selectedItem?.representedObject as? String == "SQUARE",
+                lineEnd.selectedItem?.representedObject as? String == "SQUARE", shared.isHidden else {
+            throw Failure("Both simple line endpoints must be Square after the mixed-selection edit")
+          }
+          apply(["kind": "select", "ids": [String]()])
+          try await settleVector()
+          guard state?.selection.isEmpty == true, start.isHidden, end.isHidden, shared.isHidden, swap.isHidden else {
+            throw Failure("Empty selection left endpoint controls visible")
+          }
+          print("Passed background branched and mixed vector inspector edits and history")
+          return
+        }
+
         if trial == "vector-inspector" {
           key(35, "p")
           for (x, y): (CGFloat, CGFloat) in [(90, 170), (155, 90), (230, 170)] {
@@ -68,23 +169,11 @@ extension Board {
           key(36, "\r")
           try await settleVector()
           layoutSubtreeIfNeeded()
-          @MainActor func field<T: NSControl>(_ identifier: String) throws -> T {
-            guard let control = inspectorContent.subviews.first(where: {
-              $0.accessibilityIdentifier() == identifier
-            }) as? T, !control.isHidden else { throw Failure("Missing vector inspector control: " + identifier) }
-            return control
-          }
           let startCap: NSPopUpButton = try field("vector-cap-start")
           let endCap: NSPopUpButton = try field("vector-cap-end")
           let swap: NSButton = try field("vector-swap")
           let vertex: NSPopUpButton = try field("vector-vertex")
           let radius: NSTextField = try field("vector-radius")
-          @MainActor func choose(_ menu: NSPopUpButton, _ cap: String) throws {
-            guard let item = menu.itemArray.first(where: { $0.representedObject as? String == cap }),
-                  item.isEnabled, menu.isEnabled else { throw Failure("Unavailable cap " + cap) }
-            menu.select(item)
-            guard menu.sendAction(menu.action, to: menu.target) else { throw Failure("Cap action not wired") }
-          }
           @MainActor func enterRadius(_ text: String) throws {
             guard window.makeFirstResponder(radius), let editor = radius.currentEditor() as? NSTextView else {
               throw Failure("Radius did not accept the field editor")

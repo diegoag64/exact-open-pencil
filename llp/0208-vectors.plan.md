@@ -31,7 +31,15 @@
 
 11. The web and native macOS Design inspectors expose start and end caps and Swap for simple open paths, a shared cap for branched open selections, and a radius for each vertex of a single editable vector. Both hosts use the same session projection and undoable intents.
 
-   Next: repair the inherited FIG picker locator in the browser authoring probe and exercise branched and mixed selections through both host inspectors. Then replay the complete workflow (including FIG/SVG exchange) against the pinned source on the advertised hosts before changing the `0208/vectors` verdict.
+12. Repaired the inherited `shiftResize` FIG picker locator in `tools/file/web.mjs`. Fixed `setAllStrokeEndpoints` in `engine/vector.mjs` to promote plain `LINE` nodes in place when changing their cap in mixed selections. Verified the shared cap control, mixed display, edits, and undo/redo through the Chromium, WebKit, and native macOS Design inspectors.
+
+13. Done: replay the workflow through the pinned actions and the port's session and controller with `tools/vector.py --replay`. All 40 structure, hit sample and pixel comparisons match, including FIG and SVG exchange. Also repaired two ambiguous locators in `tools/file/web.mjs` that stopped web authoring.
+
+14. Done: SVG paste (`image/svg+xml` / `public.svg-image`) and `.svg` file drop place editable vector layer trees in one undoable transaction on both web and native macOS (`engine/fig-transfer.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `engine/vector.mjs`, `tools/file.py`, `app/modules/workspace/macos/Engine.swift`). Both hosts package `html-engine.wasm`, expose imported groups and nested editable vectors for selection and vertex editing, and refuse empty or invalid SVG without mutating the document.
+
+15. Done: the macOS Design inspector exports one selected layer to a new SVG file through the shared exporter without changing the document's saved checkpoint. The background native witness checks the exported path and paint, cancellation, and refusal to overwrite an existing file.
+
+    Next: replay the Verification 3 workflow through each host's own FIG and SVG output. Windows and Linux are not run. `0208/vectors` remains `unmeasured`.
 
 ## Proof
 
@@ -46,3 +54,7 @@
 - [Step 9 web workspace vectors](../evidence/0208.md#step-9-web-workspace-vectors): browser authoring, cancellation, command dispatch, undo and preview capture.
 - [Step 10 native macOS workspace vectors](../evidence/0208.md#step-10-native-macos-workspace-vectors): background AppKit authoring, cancellation, command palette dispatch, negative control and captures.
 - [Step 11 vector inspector controls](../evidence/0208.md#step-11-vector-inspector-controls): requirements, verification and host limits.
+- [Step 12 branched and mixed vector inspector](../evidence/0208.md#step-12-branched-and-mixed-vector-inspector): failing-before runs, negative controls, host checks and captures.
+- [Step 13 reference workflow replay](../evidence/0208.md#step-13-reference-workflow-replay): differential comparison, negative control, SVG drift, capture and remaining host gaps.
+- [Step 14 host SVG placement](../evidence/0208.md#step-14-host-svg-placement): failing-before runs, negative control, web and macOS SVG paste/drop checks, captures and remaining host gaps.
+- [Step 15 macOS SVG export](../evidence/0208.md#step-15-macos-svg-export): failing-before, passing-after, negative control and native capture.
