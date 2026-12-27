@@ -23,8 +23,8 @@
 
 ## Proof
 
-The first slice of step 1 adds mode selection and typed variable values to the document session. `python3 tools/session.py` runs its cases in Bun and Chromium and compares both step 3 fixtures with pinned Core in Bun. See [the measurements](../evidence/0300.md). No property is measured yet.
+`python3 tools/session.py` checks session variable edits against pinned Core in Bun and Chromium and compares both step 3 fixtures in Bun. See [the measurements](../evidence/0300.md). No property is measured yet.
 
-Done in step 1: inherited mode selection, typed values, aliases, composed colors, formulas, easing and timing values, and unresolved diagnostics, as session commands.
+Done in step 1: collection and mode editing, inherited mode selection, typed values, aliases, composed colors, formulas, easing and timing values, unresolved diagnostics, and layer variable binding and unbinding, as session commands.
 
-Next open step, still in step 1: collection and mode editing. Binding controls, shared styles and the TS and Rust comparison follow. No interface or host sends the new commands, and the session delta does not report paint changes. Step 2 must install the text measurer for them in the FIG worker.
+Next open step, still in step 1: shared styles (create, apply, update and detach as session commands), then variable binding on selected characters and text styles, and the TS and Rust comparison. No interface or host sends the variable commands, and the session delta does not report paint changes. Step 2 must install the text measurer for them in the FIG worker. Value and mode edits clear the lettering of path text that a file already binds, as Core's do. Lay the path out again or refuse them before a host sends them.

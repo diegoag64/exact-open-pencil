@@ -363,7 +363,7 @@ async function inspectorCommands(tab, engine) {
   await focused(y);
   await tab.keyboard.press("Control+k");
   await search.waitFor();
-  await tab.keyboard.type("help");
+  await tab.keyboard.type("hotkeys");
   await tab.keyboard.press("Enter");
   await byId("shortcuts-done").waitFor();
   await focused(byId("shortcuts-done"));
@@ -1798,9 +1798,9 @@ async function menuKeys(browser, engine) {
       await tab.keyboard.press(forward);
       await focused("zoom-100");
       await tab.keyboard.press(forward);
-      await focused("help-shortcuts");
+      await focused("help-docs");
       await tab.keyboard.press(forward);
-      await focused("help-shortcuts");
+      await focused("help-docs");
       await tab.keyboard.press("Escape");
       await focused("help-menu");
       await byId("insert").click();
@@ -1834,7 +1834,7 @@ async function tourCommand(browser, engine) {
     const x = tab.getByRole("spinbutton", { name: "X", exact: true });
     await x.fill("77");
     await byId("help-menu").press("Enter");
-    await tab.keyboard.press("ArrowUp");
+    for (let i = 0; i < 3; i++) await tab.keyboard.press("ArrowUp");
     await tab.locator('[data-testid="open-tour"]:focus').waitFor();
     assert.equal(await byId("open-tour").innerText(), "Open the Tour");
     await tab.keyboard.press("Enter");
@@ -1876,7 +1876,59 @@ async function helpMenu(browser, engine) {
       await byId("welcome-skip").click();
       await byId("home-new-design").click();
       await tab.locator("canvas:focus").waitFor();
+      const opened = [];
+      await tab.context().route(url => url.origin !== origin, route => {
+        opened.push(route.request().url());
+        return route.fulfill({ body: "" });
+      });
+      const links = locale === "en" ? [
+        ["help-docs", "OpenPencil documentation", "manual", "https://openpencil.dev/getting-started"],
+        ["help-community", "Community on Discord", "chat", "https://discord.gg/4wXc9fuZfm"],
+        ["help-github", "OpenPencil on GitHub", "repository", "https://github.com/open-pencil/open-pencil"]
+      ] : [
+        ["help-docs", "وثائق OpenPencil", "manual", "https://openpencil.dev/getting-started"],
+        ["help-community", "المجتمع على Discord", "chat", "https://discord.gg/4wXc9fuZfm"],
+        ["help-github", "OpenPencil على GitHub", "repository", "https://github.com/open-pencil/open-pencil"]
+      ];
+      const follow = async (url, activate) => {
+        const [popup] = await Promise.all([tab.context().waitForEvent("page"), activate()]);
+        await popup.waitForURL(url);
+        assert.equal(await popup.evaluate(() => window.opener), null);
+        await popup.close();
+      };
       await opener.press("Enter");
+      await focused("help-docs");
+      assert.deepEqual(await byId("help-actions").locator("[data-testid]").evaluateAll(nodes =>
+        nodes.map(node => node.dataset.testid).filter(id => (id.startsWith("help-") && id !== "help-scroll") || id === "open-tour")),
+      ["help-docs", "help-shortcuts", "open-tour", "help-community", "help-github"]);
+      await tab.screenshot({ path: capture + "/" + engine + "-help-links-" + locale + ".png" });
+      await tab.keyboard.press("Escape");
+      for (const [id, label, keyword, url] of links) {
+        await opener.click();
+        assert.equal(await byId(id).innerText(), label);
+        await follow(url, () => byId(id).click());
+        await focused("help-menu");
+        assert.equal(await byId("help-actions").isVisible(), false);
+        await tab.keyboard.press("Control+k");
+        await byId("command-search").fill(keyword);
+        await follow(url, () => byId("palette-" + id).click());
+        await byId("palette").waitFor({ state: "hidden" });
+        await focused("help-menu");
+      }
+      await opener.press("Enter");
+      await focused("help-docs");
+      await follow(links[0][3], () => tab.keyboard.press("Enter"));
+      await focused("help-menu");
+      await tab.keyboard.press("Control+k");
+      await byId("command-search").fill("help");
+      await byId("palette-new-design").waitFor({ state: "detached" });
+      await byId("palette-help-docs").waitFor();
+      assert.equal(await tab.getByRole("listbox").getByText(locale === "en" ? "Help" : "مساعدة", { exact: true }).count(), 1);
+      await tab.screenshot({ path: capture + "/" + engine + "-help-palette-" + locale + ".png" });
+      await tab.keyboard.press("Escape");
+      await opener.press("Enter");
+      await focused("help-docs");
+      await tab.keyboard.press("ArrowDown");
       await focused("help-shortcuts");
       const title = await byId("help-shortcuts").innerText();
       await tab.keyboard.press("Enter");
@@ -1894,8 +1946,9 @@ async function helpMenu(browser, engine) {
       await focused("command-search");
       await tab.keyboard.press("Escape");
       await focused("help-menu");
+      assert.equal(opened.length, links.length * 2 + 1, opened.join("\n"));
     } finally {
-      await tab.close();
+      await tab.context().close();
     }
   }
 }
@@ -4089,7 +4142,7 @@ async function toggleCommand(browser, engine) {
     await restore.waitFor();
     await tab.locator("canvas:focus").waitFor();
     await tab.keyboard.press("Control+k");
-    await search.fill("o");
+    await search.fill("ui");
     await item.waitFor();
     const active = () => search.getAttribute("aria-activedescendant");
     for (let i = 0; i < 12 && await active() !== "choice-toggle-ui"; i++) await search.press("ArrowDown");
@@ -23829,13 +23882,36 @@ async function paintWavePages(browser, engine) {
   });
 }
 
-function captureWaveInputs() {
+function captureWaveInputs(answer = false) {
+  if (answer) Object.defineProperty(navigator, "gpu", { value: {} });
   window.waveInputs = [];
+  window.waveReplies = [];
   window.Worker = class extends Worker {
     constructor(...args) {
       super(...args);
-      this.addEventListener("message", ({ data }) => {
-        if (data?.procedural?.input) window.waveInputs.push(structuredClone(data.procedural));
+      this.addEventListener("message", event => {
+        const request = event.data?.procedural;
+        if (!request?.input) return;
+        window.waveInputs.push(structuredClone(request));
+        if (!answer) return;
+        event.stopImmediatePropagation();
+        let bytes = null;
+        if (!window.rejectWaveInput) {
+          const surface = document.createElement("canvas");
+          surface.width = request.width;
+          surface.height = request.height;
+          const ctx = surface.getContext("2d");
+          ctx.fillStyle = "blue";
+          ctx.fillRect(0, 0, surface.width, surface.height);
+          if (window.waveInputs.length > 1) {
+            ctx.fillStyle = "yellow";
+            ctx.fillRect(0, 0, surface.width / 4, surface.height / 2);
+          }
+          bytes = Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0));
+        }
+        window.waveReplies.push(bytes && [...bytes]);
+        event.ports[0].postMessage(bytes);
+        event.ports[0].close();
       });
     }
   };
@@ -23914,6 +23990,79 @@ async function paintCardRedraw(browser, engine) {
         engine + (recolor ? " redraw after child edit" : " reuse on placement"));
     }
   }, { install: captureWaveInputs });
+}
+
+async function paintContentRedraw(browser, engine) {
+  await withPaintFixture(browser, engine, "redraw", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = () => worker.evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [page] = graph.getPages();
+      const [board] = graph.getChildren(page.id);
+      const [card] = graph.getChildren(board.id);
+      const [child] = graph.getChildren(card.id);
+      const key = self.testShaderOfEffect(card, card.effects[0])?.image;
+      const bytes = graph.images.get(key);
+      return {
+        page: page.id, card: card.id, child: child.id, fill: child.fills[0],
+        placement: [card.x, card.rotation, card.opacity],
+        frame: { key, bytes: bytes ? [...bytes] : null },
+      };
+    });
+    const first = await read();
+    const red = [255, 0, 0, 255], green = [0, 255, 0, 255];
+    const blue = [0, 0, 255, 255], yellow = [255, 255, 0, 255];
+    const original = { ...waveRequest, samples: [red, red] };
+    const changed = { ...waveRequest, samples: [green, red] };
+    const samples = () => waveSamples(tab, [[10, 10], [70, 30]]);
+    const reply = index => tab.evaluate(index => window.waveReplies[index], index);
+    const settled = revision => tab.locator(
+      `[data-page="${first.page}"][data-revision="${revision}"][data-dirty="true"][aria-busy="false"]`).waitFor();
+    const edit = (id, changes) => tab.evaluate(({ id, changes }) => window.testEditContent(id, changes), { id, changes });
+    const pixels = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [[60, 15], [90, 25]].map(([x, y]) => [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+    });
+
+    await tab.locator(`[data-page="${first.page}"][data-revision="0"][aria-busy="false"]`).waitFor();
+    assert(Math.abs(first.placement[0] - 30) < 0.001, engine + " initial card position");
+    assert(Math.abs(first.placement[1] - 30) < 0.001, engine + " initial card rotation");
+    assert.equal(first.placement[2], 0.5, engine + " initial card opacity");
+    assert.deepEqual(await samples(), [original], engine + " initial Wave input");
+    assert(first.frame.key && first.frame.bytes?.length, engine + " initial frame missing");
+    assert.deepEqual(first.frame.bytes, await reply(0), engine + " stored initial frame");
+
+    await edit(first.card, { x: 55, rotation: 0, opacity: 1 });
+    await settled(1);
+    const placed = await read();
+    assert.deepEqual(placed.placement, [55, 0, 1], engine + " committed placement");
+    assert.deepEqual(await samples(), [original], engine + " redraw on placement");
+    assert.deepEqual(placed.frame, first.frame, engine + " frame changed on placement");
+    assert.deepEqual(await pixels(), [blue, blue], engine + " moved canvas");
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-content-moved.png" });
+
+    const color = { r: 0, g: 1, b: 0, a: 1 };
+    await edit(first.child, { fills: [{ ...first.fill, color }] });
+    await settled(2);
+    const recolored = await read();
+    assert.deepEqual(recolored.fill.color, color, engine + " committed child fill");
+    assert.deepEqual(await samples(), [original, changed], engine + " redraw after live child fill edit");
+    assert(recolored.frame.key, engine + " redrawn frame key missing");
+    assert.deepEqual(recolored.frame.bytes, await reply(1), engine + " stored redrawn frame");
+    assert.deepEqual(await pixels(), [yellow, blue], engine + " recolored canvas");
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-content-recolored.png" });
+
+    await tab.evaluate(() => { window.rejectWaveInput = true; });
+    await canvas.press("ControlOrMeta+z");
+    await settled(3);
+    const undone = await read();
+    assert.deepEqual(undone.fill, first.fill, engine + " failed redraw did not commit undo");
+    assert.deepEqual(await samples(), [original, changed, original], engine + " redraw after child fill undo");
+    assert.equal(await reply(2), null, engine + " missing rejected Wave reply");
+    assert.deepEqual(undone.frame, recolored.frame, engine + " null reply replaced the last stored frame");
+    console.log(engine, "live shader child fill: draws 1 → 1 → 2 → 3 (null reply),",
+      recolored.frame.bytes.length, "stored bytes, child input green/red, canvas blue/blue → yellow/blue");
+  }, { install: captureWaveInputs, installArg: true });
 }
 
 async function paintStyledWave(browser, engine) {
@@ -24589,6 +24738,69 @@ async function paintSettleFrame(browser, engine) {
       }
     }, { install: holdFrame });
   }
+}
+
+async function paintCopyImage(browser, engine) {
+  await withPaintFixture(browser, engine, "copy-image", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = () => worker.evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const [page] = graph.getPages();
+      const [board] = graph.getChildren(page.id);
+      return graph.getChildren(board.id).map(node => {
+        const { image, preset } = self.testShaderOfEffect(node, node.effects[0]);
+        const bytes = graph.images.get(image);
+        return { id: node.id, x: node.x, fill: node.fills[0], image, preset,
+          effectImage: node.effects[0].shader.image, bytes: bytes ? [...bytes] : null };
+      });
+    });
+    const red = [255, 0, 0, 255], green = [0, 255, 0, 255];
+    const blue = [0, 0, 255, 255], yellow = [255, 255, 0, 255];
+    const samples = () => waveSamples(tab, [[10, 10], [70, 30]]);
+    const replies = () => tab.evaluate(() => window.waveReplies);
+
+    const [original] = await read();
+    assert.deepEqual(await samples(), [{ ...waveRequest, samples: [red, red] }], engine + " original Wave input");
+    assert(original.image && original.bytes?.length, engine + " original frame missing");
+    assert.equal(original.effectImage, original.image, engine + " original effect key");
+    assert.deepEqual([original.bytes], await replies(), engine + " original frame bytes");
+
+    // Mirror Core's graph copy, not the separate clipboard format.
+    await worker.evaluate(id => {
+      const graph = self.viewportTestGraph(), node = graph.getNode(id);
+      graph.createNode("FRAME", node.parentId, {
+        name: "Copy", x: 70, y: node.y, width: node.width, height: node.height,
+        fills: structuredClone(node.fills), effects: structuredClone(node.effects),
+        pluginData: structuredClone(node.pluginData),
+      });
+    }, original.id);
+    const [, copy] = await read();
+    assert.notEqual(copy.id, original.id, engine + " copy layer identity");
+    assert.deepEqual(copy, { ...original, id: copy.id, x: 70 }, engine + " copy starts with the original frame");
+
+    const fill = { ...copy.fill, color: { r: 0, g: 1, b: 0, a: 1 } };
+    await tab.evaluate(({ id, fill }) => window.testEditContent(id, { fills: [fill] }), { id: copy.id, fill });
+    await tab.locator('[data-revision="1"][data-dirty="true"][aria-busy="false"]').waitFor();
+    const [unchanged, recolored] = await read();
+    assert.deepEqual(await samples(), [{ ...waveRequest, samples: [red, red] },
+      { ...waveRequest, samples: [green, green] }], engine + " only the changed copy redraws");
+    assert(recolored.image && recolored.bytes?.length, engine + " copy frame missing");
+    assert.notEqual(recolored.image, original.image, engine + " copy must draw under its own image key");
+    assert.equal(recolored.effectImage, recolored.image, engine + " copy effect and preset reference different images");
+    assert.deepEqual(recolored.preset, original.preset, engine + " copy preset changed");
+    assert.deepEqual(recolored.fill, fill, engine + " copy fill did not commit");
+    assert.deepEqual(unchanged, original, engine + " copy redraw changed the original");
+    assert.deepEqual([original.bytes, recolored.bytes], await replies(), engine + " independent frame bytes");
+    const pixels = await canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [[15, 25], [75, 25], [100, 35]].map(([x, y]) =>
+        [...ctx.getImageData(e + x * a, f + y * a, 1, 1).data]);
+    });
+    assert.deepEqual(pixels, [blue, yellow, blue], engine + " original and copy canvas pixels");
+    await tab.screenshot({ path: capture + "/" + engine + "-shader-copy-image.png" });
+    console.log(engine, "shader copy shares the original frame, then owns its redraw",
+      "(red → green input; blue original, yellow/blue copy)");
+  }, { install: captureWaveInputs, installArg: true });
 }
 
 async function paintPendingWave(browser, engine) {
@@ -26054,7 +26266,7 @@ async function paintGpuCycles(browser, engine) {
   }
 }
 
-async function paintOverlap(browser, engine, { settleFrame = false } = {}) {
+async function paintOverlap(browser, engine, { paintHooks = false } = {}) {
   await paintAuroraPhoto(browser, engine);
   await paintGpuCycles(browser, engine);
   await paintProcedural(browser, engine);
@@ -26195,10 +26407,12 @@ async function paintOverlap(browser, engine, { settleFrame = false } = {}) {
   await paintWavePages(browser, engine);
   await paintWave(browser, engine);
   await paintCardInputs(browser, engine);
+  if (paintHooks) await paintContentRedraw(browser, engine);
+  if (paintHooks) await paintCopyImage(browser, engine);
   await paintCardRedraw(browser, engine);
   await paintPathClip(browser, engine);
   await paintPendingWave(browser, engine);
-  if (settleFrame) await paintSettleFrame(browser, engine);
+  if (paintHooks) await paintSettleFrame(browser, engine);
   await paintShaderCancellation(browser, engine);
   await paintLiveWave(browser, engine);
   await paintLostWave(browser, engine);
@@ -26994,18 +27208,18 @@ async function shortPalette() {
   await page.setViewportSize({ width: 1800, height: 440 });
   await click("commands");
   await search.press("ArrowUp");
-  await checkSelection("select-inverse");
+  await checkSelection("select-all");
   await search.press("Escape");
   await click("commands");
   await page.screenshot({ path: capture + "/short-palette.png" });
   await checkSelection("new-design");
   await search.press("ArrowUp");
-  await checkSelection("select-inverse");
+  await checkSelection("select-all");
   await search.press("o");
   await checkSelection("open");
   await page.screenshot({ path: capture + "/filtered-palette.png" });
   await search.press("ArrowUp");
-  await checkSelection("help-shortcuts");
+  await checkSelection("help-docs");
   await search.press("Backspace");
   await checkSelection("new-design");
   await search.fill("missing");
@@ -27231,7 +27445,8 @@ const commandHints = [
   ["Zoom to previous frame", "Shift + N"], ["Zoom to next frame", "N"],
   ["Previous page", "Page Up"], ["Next page", "Page Down"],
   ["Toggle UI", "Cmd + Backslash"], ["Rulers", "Shift + R"], ["Layout guides", "Shift + G"],
-  ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard shortcuts"],
+  ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["OpenPencil documentation"],
+  ["Keyboard shortcuts"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -27291,8 +27506,8 @@ async function checkRanking(tab, engine) {
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
     ["new", [0, 1]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
-    ["zoon", []], ["splti", [26, 27]], ["hotkys", [28]], ["help", [28]], ["select", [6, 7, 11, 12, 15]],
-    ["o", [2, 3, 5, 9, 10, 16, 17, 20, 22, 24, 27, 28]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 15]],
+    ["o", [2, 3, 5, 9, 10, 16, 17, 20, 32, 29, 31, 28]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -27903,7 +28118,7 @@ async function wideZoom() {
   log.push({ stage: "wide-zoom" });
 }
 
-async function drawEllipseAndLine(browser, engine) {
+async function drawAdditionalShapes(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   try {
     await tab.addInitScript(() => {
@@ -28090,6 +28305,63 @@ async function drawEllipseAndLine(browser, engine) {
       assert.deepEqual(await snapshot(8), settled, "Cancelled and zero-length lines leave history alone");
     }
     console.log("Passed line authoring", engine, browser.version());
+
+    const beforeFrame = await snapshot(8);
+    const blankFrame = await image();
+    await canvas.press("f");
+    await press([356.2, 260.2], [300.2, 232.2]);
+    const freeFrame = await image();
+    await tab.keyboard.down("Shift");
+    const squareFrame = await image();
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), freeFrame, "Shift release restores the stationary frame draft");
+    await tab.keyboard.down("Shift");
+    assert.deepEqual(await snapshot(8), beforeFrame, "Frame preview never commits");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const frame = await snapshot(9);
+    assert.notEqual(freeFrame, blankFrame, "Frame draft appears before release");
+    assert.notEqual(squareFrame, freeFrame, "Shift constrains the stationary frame draft");
+    assert.equal(frame.undo, "Create frame");
+    assert.equal(frame.children, beforeFrame.children + "," + frame.selection);
+    const layerFrame = await row(frame.selection);
+    assert.deepEqual([layerFrame.name, layerFrame.frame, layerFrame.emptyFrame, layerFrame.movableFrame, layerFrame.parentId],
+      ["Frame", true, true, true, layerLine.parentId]);
+    const frameBounds = [layerFrame.x, layerFrame.y, layerFrame.width, layerFrame.height];
+    assert.deepEqual(frameBounds, [300, 204, 56, 56]);
+    assert.throws(() => assert.deepEqual(frameBounds, [300, 232, 56, 28]), assert.AssertionError);
+    console.log("Frame negative control caught the unconstrained bounds", engine);
+    await action("undo");
+    assert.equal((await snapshot(10)).children, beforeFrame.children);
+    await action("redo");
+    assert.equal((await snapshot(11)).children, frame.children);
+    await selectLayer(line.selection);
+    await selectLayer(frame.selection);
+    assert.equal((await snapshot(11)).undo, "Create frame", "Layers selection adds no history");
+    assert.deepEqual(await tab.getByRole("spinbutton").evaluateAll(inputs =>
+      inputs.map(input => [input.valueAsNumber, input.disabled])), [[300, false], [204, false]]);
+    await tab.waitForFunction(c => {
+      const ctx = c.getContext("2d");
+      const p = ctx.getTransform().transformPoint({ x: 328, y: 232 });
+      const { data: [r, g, b, a] } = ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1);
+      return r === 255 && g === 255 && b === 255 && a === 255;
+    }, await canvas.elementHandle());
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-frame.png" });
+    await selectLayer(line.selection);
+    await press([328, 232], [352, 232]);
+    await tab.mouse.up();
+    const movedFrame = await snapshot(12);
+    assert.equal(movedFrame.selection, frame.selection);
+    assert.equal(movedFrame.undo, "Move");
+    assert.equal((await row(frame.selection)).x, 324);
+    for (const [end, cancel] of [[[370, 300], true], [[330, 300], false], [[370, 280], false]]) {
+      await canvas.press("f");
+      await press([330, 280], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(12), movedFrame, "Cancelled and empty frames leave history alone");
+    }
+    console.log("Passed frame authoring", engine, browser.version());
   } finally {
     await tab.close();
   }
@@ -28103,9 +28375,11 @@ const effectUndoOnly = process.argv[6] === "--paint-effect-undo";
 const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
 const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
+const contentRedrawOnly = process.argv[6] === "--paint-content-redraw";
+const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const viewportOnly = process.argv[6] === "--viewport";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly ||
-    hiddenEffectsOnly || settleFrameOnly || authoringOnly || viewportOnly) {
+    hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || authoringOnly || viewportOnly) {
   try {
     const wk = await webkit.launch();
     try {
@@ -28115,11 +28389,13 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
         else if (settleFrameOnly) await paintSettleFrame(client, engine);
+        else if (contentRedrawOnly) await paintContentRedraw(client, engine);
+        else if (copyImageOnly) await paintCopyImage(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
-        else if (paintOnly) await paintOverlap(client, engine, { settleFrame: true });
+        else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
         else if (authoringOnly) {
           await drawRectangle(client, engine);
-          await drawEllipseAndLine(client, engine);
+          await drawAdditionalShapes(client, engine);
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
@@ -28128,6 +28404,8 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
           splitEffectsOnly ? "Passed paint split-effects" :
           hiddenEffectsOnly ? "Passed paint hidden-effects" :
           settleFrameOnly ? "Passed paint settle-frame" :
+          contentRedrawOnly ? "Passed paint content-redraw" :
+          copyImageOnly ? "Passed paint copy-image" :
           cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
           paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
       }

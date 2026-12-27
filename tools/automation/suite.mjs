@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { PassThrough } from "node:stream";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { PassThrough, Writable } from "node:stream";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { MessageChannel } from "node:worker_threads";
 import {
   AUTOMATION_INVENTORY, createAutomationHost, createBrowserBridgeAdapter, createCliAdapter,
-  createMcpAdapter, createSdkAdapter, listAdapters, listTools,
+  createMcpAdapter, createSdkAdapter, listAdapters, listTools, resolveRootPath,
 } from "../../engine/automation.mjs";
+import { attachBrowserAutomationTransport, createBrowserAutomationClient } from "../../engine/automation-browser.mjs";
 import { serveMcpStdio } from "../../engine/automation-stdio.mjs";
 import { startMcpHttpServer } from "../../engine/automation-transport.mjs";
 
@@ -165,20 +170,29 @@ function replies(text) {
   return text.split("\n").filter(Boolean).map(line => JSON.parse(line));
 }
 
+const drainId = "drain-test-requests";
+function closeAfterReplies(input, onOutput) {
+  onOutput(text => {
+    if (text.includes(`"id":"${drainId}"`)) input.end();
+  });
+  const timeout = setTimeout(() => input.destroy(), 12000);
+  input.once("close", () => clearTimeout(timeout));
+}
+
 async function stdioExchange(f, credential, messages) {
   const adapter = createMcpAdapter(f.host, "stdio", { credential });
   const input = new PassThrough(), output = new PassThrough();
   let text = "";
   output.setEncoding("utf8").on("data", chunk => { text += chunk; });
   const served = serveMcpStdio({
-    request: (method, params) => adapter.request(f.doc, method, params), input, output,
+    request: (method, params, options) => adapter.request(f.doc, method, params, options), input, output,
   });
-  const bytes = Buffer.from(messages.map(message => lineOf(message) + "\n").join(""));
+  closeAfterReplies(input, listen => output.on("data", () => listen(text)));
+  const bytes = Buffer.from([...messages, rpc("ping", {}, drainId)].map(message => lineOf(message) + "\n").join(""));
   const size = bytes.length < 10000 ? 7 : 4096;
   for (let at = 0; at < bytes.length; at += size) input.write(bytes.subarray(at, at + size));
-  input.end();
   await served;
-  return replies(text);
+  return replies(text).filter(message => message.id !== drainId);
 }
 
 function stdioProcess(credential, args, messages) {
@@ -190,9 +204,10 @@ function stdioProcess(credential, args, messages) {
     child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
     child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
     child.on("error", fail);
-    child.on("close", exitCode => done({ exitCode, stderr, replies: replies(stdout) }));
+    child.on("close", exitCode => done({ exitCode, stderr, replies: replies(stdout).filter(message => message.id !== drainId) }));
     child.stdin.on("error", () => {});
-    child.stdin.end(messages.map(message => lineOf(message) + "\n").join(""));
+    closeAfterReplies(child.stdin, listen => child.stdout.on("data", () => listen(stdout)));
+    child.stdin.write([...messages, rpc("ping", {}, drainId)].map(message => lineOf(message) + "\n").join(""));
   });
 }
 
@@ -895,6 +910,352 @@ test("CLI and stdio MCP discover sessions, obtain consent, and edit only the gra
     assert.deepEqual((await f.state()).other, before.other);
   }
 })));
+
+function withBrowser(f, binding, run) {
+  const { port1, port2 } = new MessageChannel();
+  const transport = attachBrowserAutomationTransport({ host: f.host, target: f.tab, origin, tabId: "tab-a",
+    port: port1, ...binding });
+  const client = createBrowserAutomationClient(port2);
+  return Promise.resolve().then(() => run(client, transport)).finally(() => {
+    client.close();
+    transport.close();
+  });
+}
+
+test("browser MessageChannel scopes discovery, consent, tool inventory and edits to the bound tab", () => using({
+  requestConsent: () => true,
+}, async f => {
+  await withBrowser(f, {}, async client => {
+    assert.deepEqual(await success(client.discover()), { sessions: [f.doc] });
+    const grant = { clientName: "browser", target: f.doc, access: "edit" };
+    assert.deepEqual(await client.consent({ ...grant, target: f.nextTab }), denied("wrong_session"));
+    assert.deepEqual(await client.consent({ ...grant, target: f.second }), denied("wrong_session"));
+    const before = await f.state();
+    assert.deepEqual(await client.call("tab-b", "create", shape), denied("wrong_session"));
+    assert.deepEqual(await client.call("bad", "create", shape), denied("invalid_credential"));
+    assert.deepEqual(await client.request("tools/call", { credential: "tab-a", name: "create", arguments: shape,
+      tabId: f.nextTab.tabId }), denied("invalid_usage"));
+    assert.deepEqual(await client.request("tools/call", null), denied("invalid_usage"));
+    assert.deepEqual(await f.state(), before);
+    const { credential, target } = await success(client.consent(grant));
+    assert.deepEqual(target, f.tab);
+    assert.equal(hashDiscovery(await success(client.listTools(credential))), discoveryHash);
+    const created = await success(client.call(credential, "create", shape));
+    const inspected = await success(client.call(credential, "inspect"));
+    matchSession(created, inspected);
+    assert.equal(inspected.docId, f.doc.docId);
+    assert.equal(inspected.rows[0].name, shape.name);
+    assert.deepEqual(await success(client.listRoots(credential)), { roots: [] });
+  });
+}));
+
+test("wrong origin cannot create through the browser MessageChannel", () => using({}, async f => {
+  const before = await f.state();
+  await withBrowser(f, { origin: foreignOrigin }, async client => {
+    const reply = await client.call("tab-a", "create", shape);
+    assert.deepEqual(await f.state(), before, "unauthorized browser origin changed session state");
+    assert.deepEqual(reply, denied("wrong_origin"));
+    assert.deepEqual(await client.discover(), denied("wrong_origin"));
+  });
+}));
+
+const evalParams = { name: "eval", arguments: { code: "wait for cancellation" } };
+const cancelRpc = requestId => ({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId } });
+function waitingEvaluator() {
+  const signals = [];
+  let start;
+  return {
+    signals,
+    next: () => new Promise(resolve => { start = resolve; }),
+    options: {
+      allowEval: true,
+      evaluateIsolated(_input, { signal }) {
+        signals.push(signal);
+        start(signal);
+        return new Promise(() => {});
+      },
+    },
+  };
+}
+function aborted(signal) {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+}
+async function bounded(promise) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("cancellation probe timed out")), 3000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+test("AbortSignal stops SDK eval and create plus other adapter calls without editing", async () => {
+  const evaluator = waitingEvaluator();
+  await using(evaluator.options, async f => {
+    const before = await f.state();
+    const controller = new AbortController();
+    const started = evaluator.next();
+    const call = f.writer.call(f.doc, "eval", evalParams.arguments, { signal: controller.signal });
+    assert.equal(await bounded(started), controller.signal);
+    controller.abort();
+    assert.deepEqual(await bounded(call), denied("cancelled"));
+    const options = { signal: controller.signal };
+    assert.deepEqual(await f.writer.call(f.doc, "create", shape, options), denied("cancelled"));
+    assert.deepEqual(await f.cli.call(f.doc, "create", shape, options), { exitCode: 1, json: denied("cancelled") });
+    assert.deepEqual(await f.browser("tab-a", "tab-a").call(f.tab, "create", shape, options), denied("cancelled"));
+    assert.deepEqual(await f.stdio.request(f.doc, create.method, create.params, options), denied("cancelled"));
+    const authorizing = new AbortController();
+    const editing = f.writer.call(f.doc, "create", shape, { signal: authorizing.signal });
+    await Promise.resolve();
+    authorizing.abort();
+    assert.deepEqual(await bounded(editing), denied("cancelled"));
+    assert.deepEqual(await f.state(), before);
+  });
+});
+
+test("browser abort after an edit commits preserves the successful reply", () => using({}, async f => {
+  const controller = new AbortController();
+  let committed;
+  const host = { ...f.host, async route(...args) {
+    committed = await f.host.route(...args);
+    controller.abort();
+    return committed;
+  } };
+  await withBrowser(f, { host }, async client => {
+    const reply = await bounded(client.call("tab-a", "create", shape, { signal: controller.signal }));
+    assert.equal(controller.signal.aborted, true);
+    assert.deepEqual(reply, committed);
+    const inspected = await success(f.writer.call(f.doc, "inspect"));
+    matchSession(await success(reply), inspected);
+    assert.equal(inspected.rows.length, 1);
+  });
+}));
+
+test("browser cancel and close stop a pending evaluation without mutating the document", async () => {
+  const evaluator = waitingEvaluator();
+  await using(evaluator.options, async f => withBrowser(f, {}, async (client, transport) => {
+    const before = await f.state();
+    const started = evaluator.next();
+    const controller = new AbortController();
+    const pending = client.call("tab-a", "eval", evalParams.arguments, { signal: controller.signal });
+    const hostSignal = await bounded(started);
+    controller.abort();
+    assert.deepEqual(await bounded(pending), denied("cancelled"));
+    await bounded(aborted(hostSignal));
+    const again = evaluator.next();
+    const closing = client.call("tab-a", "eval", evalParams.arguments);
+    const second = await bounded(again);
+    transport.close();
+    await bounded(aborted(second));
+    client.close();
+    assert.deepEqual(await bounded(closing), denied("transport_error"));
+    assert.deepEqual(await f.state(), before);
+  }));
+});
+
+test("stdio MCP does not execute queued edits after stdout fails", () => using({}, async f => {
+  const input = new PassThrough();
+  const failure = new Error("stdout write failed");
+  const output = new Writable({ write(_chunk, _encoding, callback) { callback(failure); } });
+  const failed = new Promise(resolve => {
+    output.once("error", resolve);
+  });
+  const before = await f.state();
+  const served = serveMcpStdio({ request: (method, params, options) => f.stdio.request(f.doc, method, params, options),
+    input, output });
+  const rejected = assert.rejects(served, error => error === failure);
+  try {
+    input.write([rpc("ping", {}, 1), rpc(create.method, create.params, 2)].map(lineOf).join("\n") + "\n");
+    assert.equal(await bounded(failed), failure);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(await f.state(), before);
+  } finally {
+    input.end();
+    await bounded(rejected);
+  }
+}));
+
+test("stdio MCP cancellation interrupts eval without replying and EOF aborts remaining work", async () => {
+  const evaluator = waitingEvaluator();
+  await using(evaluator.options, async f => {
+    const input = new PassThrough(), output = new PassThrough();
+    let text = "";
+    output.setEncoding("utf8").on("data", chunk => { text += chunk; });
+    const served = serveMcpStdio({ request: (method, params, options) => f.stdio.request(f.doc, method, params, options),
+      input, output });
+    const send = message => input.write(lineOf(message) + "\n");
+    const before = await f.state();
+    try {
+      const started = evaluator.next();
+      send(rpc("tools/call", evalParams, 1));
+      const signal = await bounded(started);
+      send(cancelRpc(999));
+      send({ ...cancelRpc(1), params: { requestId: 1, reason: false } });
+      send({ ...cancelRpc(1), id: "not-a-notification" });
+      assert.equal(signal.aborted, false);
+      send(cancelRpc(1));
+      await bounded(aborted(signal));
+      const next = evaluator.next();
+      send(rpc("ping", {}, 3));
+      send(rpc("tools/call", evalParams, 4));
+      const onEof = await bounded(next);
+      input.end();
+      await bounded(served);
+      assert.equal(onEof.aborted, true);
+      assert.deepEqual(replies(text), [stdioError("not-a-notification", -32601, "method_not_found"),
+        { jsonrpc: "2.0", id: 3, result: {} }]);
+      assert.deepEqual(await f.state(), before);
+    } finally {
+      input.end();
+    }
+  });
+});
+
+test("HTTP MCP cancels eval on disconnect or a matching scoped notification", async () => {
+  const evaluator = waitingEvaluator();
+  await using(evaluator.options, async f => withHttp(f, async url => {
+    const headers = { "Content-Type": "application/json", Origin: origin, Authorization: "Bearer edit" };
+    const send = (message, signal, overrides) => fetch(url, { method: "POST", headers: { ...headers, ...overrides },
+      body: JSON.stringify(message), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) :
+        AbortSignal.timeout(5000) });
+    const before = await f.state();
+    for (const byNotification of [false, true]) {
+      const started = evaluator.next();
+      const controller = new AbortController();
+      const pending = send(rpc("tools/call", evalParams, 1), controller.signal);
+      const signal = await bounded(started);
+      if (byNotification) {
+        assert.equal((await send(cancelRpc(1), null, { Authorization: "Bearer read" })).status, 202);
+        assert.equal((await send(cancelRpc(1), null, { Origin: foreignOrigin })).status, 202);
+        assert.equal(signal.aborted, false);
+        assert.equal((await send(cancelRpc(1))).status, 202);
+        const response = await pending;
+        assert.equal(response.status, 202);
+        assert.equal(await response.text(), "");
+      } else {
+        controller.abort();
+        await assert.rejects(pending, { name: "AbortError" });
+      }
+      await bounded(aborted(signal));
+    }
+    assert.deepEqual(await f.state(), before);
+  }));
+});
+
+test("stdio bridge cancellation reaches the live HTTP evaluator", async () => {
+  const evaluator = waitingEvaluator();
+  await using(evaluator.options, async f => withHttp(f, async url => {
+    const child = spawn("node", ["engine/automation-stdio.mjs", "--url", url, "--origin", origin], {
+      env: { ...process.env, OPENPENCIL_AUTOMATION_CREDENTIAL: "edit" },
+    });
+    let stdout = "", stderr = "";
+    child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    const stopped = new Promise((resolve, reject) => {
+      child.once("close", resolve);
+      child.once("error", reject);
+    });
+    const send = message => child.stdin.write(lineOf(message) + "\n");
+    const before = await f.state();
+    try {
+      const started = evaluator.next();
+      send(rpc("tools/call", evalParams, 1));
+      const signal = await bounded(started);
+      send(cancelRpc(1));
+      await bounded(aborted(signal));
+      closeAfterReplies(child.stdin, listen => child.stdout.on("data", () => listen(stdout)));
+      send(rpc("ping", {}, drainId));
+      assert.equal(await bounded(stopped), 0);
+      assert.equal(stderr, "");
+      assert.deepEqual(replies(stdout), [{ jsonrpc: "2.0", id: drainId, result: {} }]);
+      assert.deepEqual(await f.state(), before);
+    } finally {
+      if (child.exitCode === null) child.kill();
+    }
+  }));
+});
+
+test("symlinked roots accept canonical paths returned by relative lookups", async () => {
+  const sandbox = realpathSync(mkdtempSync("automation-roots-"));
+  const root = join(sandbox, "root"), alias = join(sandbox, "alias");
+  try {
+    mkdirSync(root);
+    symlinkSync(root, alias);
+    const expected = { path: join(root, "file") };
+    const result = await success(resolveRootPath([alias], "file"));
+    assert.deepEqual(result, expected);
+    assert.deepEqual(await success(resolveRootPath([alias], result.path)), expected);
+    assert.deepEqual(await success(resolveRootPath([alias], join(alias, "file"))), expected);
+    assert.deepEqual(resolveRootPath([alias], join(sandbox, "root-other", "file")), denied("outside_root"));
+    await using({ allowedRoots: [alias] }, async f => {
+      const context = { credential: "edit" };
+      const result = await success(f.host.resolvePath("sdk", context, f.doc, "file"));
+      assert.deepEqual(result, expected);
+      assert.deepEqual(await success(f.host.resolvePath("sdk", context, f.doc, result.path)), expected);
+    });
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("roots are validated, narrowed by consent, and scoped across browser, HTTP and stdio", async () => {
+  const sandbox = realpathSync(mkdtempSync("automation-roots-"));
+  const first = join(sandbox, "root"), other = join(sandbox, "root-other");
+  mkdirSync(first);
+  mkdirSync(other);
+  symlinkSync(other, join(first, "link"));
+  symlinkSync(join(other, "missing"), join(first, "dangling"));
+  const roots = [first, other], list = { roots: [{ uri: pathToFileURL(first).href, name: "root" }] };
+  try {
+    let decision = { approved: true, roots: [first] };
+    await using({ allowedRoots: roots, requestConsent: () => decision }, async f => {
+      const path = join(first, "new", "file");
+      assert.deepEqual(await success(resolveRootPath([first], path)), { path });
+      assert.deepEqual(await success(resolveRootPath([first], "new/file")), { path });
+      for (const candidate of [join(other, "file"), "../root-other/file", "link/file", "link/../root",
+        "dangling/file", "bad\0path"]) assert.deepEqual(resolveRootPath([first], candidate), denied("outside_root"));
+      assert.deepEqual(resolveRootPath([], path), denied("outside_root"));
+      assert.deepEqual(resolveRootPath([first], 12), denied("invalid_usage"));
+      for (const bad of ["relative", first + "\0", 1]) {
+        assert.throws(() => createAutomationHost({ allowedRoots: [bad] }), /invalid automation roots/);
+        assert.throws(() => f.host.registerClient("bad", f.doc, "read", { roots: [bad] }), /invalid automation roots/);
+      }
+      const request = { clientName: "root client", target: f.doc, access: "read", roots };
+      const grant = await success(f.host.requestGrant("mcp-stdio", {}, request));
+      assert.deepEqual(grant.roots, [first]);
+      const context = { credential: grant.credential };
+      assert.deepEqual(await success(f.host.resolvePath("sdk", context, f.doc, path)), { path });
+      assert.deepEqual(await f.host.resolvePath("sdk", context, f.doc, join(other, "file")), denied("outside_root"));
+      const [stdio] = await stdioExchange(f, grant.credential, [rpc("roots/list", {})]);
+      assert.deepEqual(stdio.result, list);
+      await withHttp(f, async url => {
+        const reply = await http(url, rpc("roots/list", {}), { auth: "Bearer " + grant.credential });
+        assert.deepEqual(reply.message.result, list);
+        rpcRefusal(await http(url, rpc("roots/list", {}), { auth: "Bearer wrong" }), 403, "witness",
+          "invalid_credential", -32000);
+      });
+      await withBrowser(f, {}, async client => {
+        const { credential } = await success(client.consent(request));
+        assert.deepEqual(await success(client.listRoots(credential)), list);
+        assert.deepEqual(await success(client.resolvePath(credential, path)), { path });
+        assert.deepEqual(await client.resolvePath(credential, "link/file"), denied("outside_root"));
+      });
+      decision = { approved: true, roots };
+      assert.deepEqual(await f.host.requestGrant("mcp-stdio", {}, { ...request, roots: [first] }), denied("consent_denied"));
+      decision = { approved: true, roots: [sandbox] };
+      assert.deepEqual(await f.host.requestGrant("mcp-stdio", {}, request), denied("consent_denied"));
+      assert.throws(() => f.host.registerClient("outside", f.doc, "read", { roots: [sandbox] }), /invalid automation roots/);
+      renameSync(first, join(sandbox, "previous-root"));
+      symlinkSync(other, first);
+      assert.deepEqual(await f.host.resolvePath("sdk", context, f.doc, path), denied("outside_root"));
+    });
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
 
 const selected = cases.filter(({ name }) => !control || name.startsWith("wrong origin"));
 let failures = 0;
