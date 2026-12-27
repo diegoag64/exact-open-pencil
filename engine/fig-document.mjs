@@ -18,6 +18,7 @@ import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/c
 import { detectTextDirection } from "@open-pencil/scene-graph/text/direction";
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
+import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
 import { createStillPaint, paintShows, patternSourceIds, stillFramePixels } from "@open-pencil/scene-graph/paints";
@@ -794,6 +795,17 @@ async function projection(index = chapter, prepared) {
     const editable = selected.length && selected.every(node => node?.parentId === state.page &&
       !node.locked && !node.internalOnly && getNodeEditCapability(graph, node.id).editable);
     const single = selected.length === 1 ? selected[0] : undefined;
+    if (single?.type === "COMPONENT" || single?.type === "COMPONENT_SET" || single?.type === "INSTANCE") {
+      const definitions = single.type === "INSTANCE" ? componentPropertyDefinitions(graph, single)
+        : single.componentPropertyDefinitions;
+      state.componentPropertyDefinitions = definitions.filter(def => def.type === "BOOLEAN")
+        .map(({ id, name, type, defaultValue }) => ({ id, name, type, defaultValue }));
+      if (single.type === "INSTANCE") {
+        state.componentPropertyAssignments = Object.fromEntries(state.componentPropertyDefinitions
+          .filter(({ id }) => Object.hasOwn(single.componentPropertyAssignments, id))
+          .map(({ id }) => [id, single.componentPropertyAssignments[id]]));
+      }
+    }
     state.componentCommands = [
       ...(editable && single?.type !== "COMPONENT" ? ["componentCreate"] : []),
       ...(editable && selected.length >= 2 && selected.every(node => node.type === "COMPONENT") ? ["componentSetCreate"] : []),
