@@ -17,7 +17,7 @@
 1. Bind the pinned batched Taffy implementation behind a layout interface. Keep Exact shell layout separate. Connect dirty roots, constraints, nested flex, wrapping, grid tracks, absolute children, min/max and hug/fill/fixed sizing.
 2. Wire inspector and canvas spacing controls, padding, alignment, auto-layout creation/removal, reordering and text remeasurement. Preserve layout-affecting undo transactions. Compare any native alternative against the pinned fork.
 
-Step 2 is in progress. The document session takes a `layout` intent for a top-level frame, component, component set or instance: add or remove auto layout, change one padding side, the flex gap or a grid gap, align both axes of a flex frame, or set an auto-layout frame's width or height to Hug or Fixed. Each change is one Core undo step. Editing a variable-backed gap detaches the binding inside that step.
+Step 2 is in progress. The document session takes a `layout` intent for a top-level frame, component, component set or instance: add or remove auto layout, toggle flex wrap, change one padding side, the flex primary or counter-axis gap or a grid gap, align both axes of a flex frame, or set an auto-layout frame's width or height to Hug or Fixed. Each change is one Core undo step. Editing a variable-backed gap detaches the binding inside that step.
 
 4. Route the existing layout intents through the `.fig` worker. On a synthetic FIG, a gap edit and a Hug height edit match Core's settled frame and child projections and returned rasters through undo and redo.
 
@@ -43,13 +43,17 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 14. Expose Freeform, Vertical, Horizontal and Grid in the localized web inspector for a single eligible top-level frame, component, component set or instance. Route each mode change through the existing layout intent as one Core undo step. Create a grid through the inspector and compare settled boxes and canvas pixels with Core through the change, Undo and Redo.
 
-**Next:** Wire wrap and counter-axis gap for a single top-level flex container and check the reflow and history against Core. Still open in Step 2: nested layers (including Fill sizing), grid track controls, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts.
+15. Wire flex wrap and counter-axis gap in the localized web workspace inspector for a single eligible top-level flex container. Route `layoutWrap` and `counterAxisSpacing` through the document session's `layout` intent as one Core undo step each, resetting `SPACE_BETWEEN` alignment to `MIN` when enabling wrap and showing the counter-axis gap only while wrapped. Compare settled boxes and canvas pixels with Core through wrap toggle, counter-axis gap edit, Undo and Redo.
+
+**Next:** Still open in Step 2: nested layers (including Fill sizing), grid track controls, reordering, live preview while scrubbing, the remaining inspector and canvas controls, and text remeasurement with loaded fonts.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 15 evidence](../evidence/0207.md#step-15-workspace-flex-wrap-and-counter-axis-gap) covers inspector wrap toggle, counter-axis gap edits, reflow and Core geometry through Undo and Redo.
 
 [Step 14 evidence](../evidence/0207.md#step-14-workspace-layout-mode-controls) covers inspector grid creation, switching modes and Core geometry through Undo and Redo.
 

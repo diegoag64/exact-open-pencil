@@ -229,6 +229,38 @@ export function layerVariableBindings(graph, node) {
   return bindings;
 }
 
+const editableTypes = ["COLOR", "FLOAT", "STRING", "BOOLEAN"];
+
+// The variables a layer's fields are bound to and, after them, the ones their values refer to.
+export function layerVariableValues(graph, node) {
+  const live = new Map(graph.getLiveVariables().map(variable => [variable.id, variable]));
+  // In the binding menu's order, then fields it does not offer.
+  const ids = new Set([...layerVariableBindings(graph, node).map(binding => binding.boundVariableId),
+    ...Object.values(node.boundVariables)]);
+  const values = [];
+  // A set visits the references added while it is being walked.
+  for (const id of ids) {
+    const variable = live.get(id);
+    if (!variable) continue;
+    for (const value of Object.values(variable.valuesByMode))
+      for (const target of variableValueReferences(value)) ids.add(target);
+    if (!editableTypes.includes(variable.type)) continue;
+    const collection = graph.variableCollections.get(variable.collectionId);
+    values.push({
+      id, name: variable.name, type: variable.type, collectionName: collection.name,
+      readOnly: Boolean(variable.key) && isLibraryCollection(collection),
+      modes: collection.modes.map(({ modeId, name }) => {
+        const value = variable.valuesByMode[modeId];
+        const references = variableValueReferences(value);
+        return references.length || value === undefined || value.expression
+          ? { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?") }
+          : { id: modeId, name, value };
+      }),
+    });
+  }
+  return values;
+}
+
 // Refuses what Core would throw on. A field lets go of its variable even after
 // the variable, or the paint it colored, is gone.
 const hasRange = ({ start, end }) => start !== undefined || end !== undefined;

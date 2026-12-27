@@ -396,6 +396,21 @@ export const imageCropLabels = {
   "zh-CN": ["裁剪图片", "X (%)", "Y (%)", "宽度 (%)", "高度 (%)", "应用裁剪", "取消", "无法裁剪图片。"],
 };
 
+export const iconLabels = {
+  "en": ["Insert icon", "Search icons", "No icons found.", "Icons could not be loaded.", "The icon could not be inserted."],
+  "ar": ["إدراج أيقونة", "البحث عن أيقونات", "لم يتم العثور على أيقونات.", "تعذّر تحميل الأيقونات.", "تعذّر إدراج الأيقونة."],
+  "de": ["Symbol einfügen", "Symbole suchen", "Keine Symbole gefunden.", "Symbole konnten nicht geladen werden.", "Das Symbol konnte nicht eingefügt werden."],
+  "es": ["Insertar icono", "Buscar iconos", "No se encontraron iconos.", "No se pudieron cargar los iconos.", "No se pudo insertar el icono."],
+  "fr": ["Insérer une icône", "Rechercher des icônes", "Aucune icône trouvée.", "Impossible de charger les icônes.", "Impossible d’insérer l’icône."],
+  "it": ["Inserisci icona", "Cerca icone", "Nessuna icona trovata.", "Impossibile caricare le icone.", "Impossibile inserire l’icona."],
+  "ja": ["アイコンを挿入", "アイコンを検索", "アイコンが見つかりません。", "アイコンを読み込めませんでした。", "アイコンを挿入できませんでした。"],
+  "ko": ["아이콘 삽입", "아이콘 검색", "아이콘을 찾을 수 없습니다.", "아이콘을 불러올 수 없습니다.", "아이콘을 삽입할 수 없습니다."],
+  "pl": ["Wstaw ikonę", "Szukaj ikon", "Nie znaleziono ikon.", "Nie udało się wczytać ikon.", "Nie udało się wstawić ikony."],
+  "pt-BR": ["Inserir ícone", "Pesquisar ícones", "Nenhum ícone encontrado.", "Não foi possível carregar os ícones.", "Não foi possível inserir o ícone."],
+  "ru": ["Вставить значок", "Поиск значков", "Значки не найдены.", "Не удалось загрузить значки.", "Не удалось вставить значок."],
+  "zh-CN": ["插入图标", "搜索图标", "未找到图标。", "无法加载图标。", "无法插入图标。"],
+};
+
 export const imageReplacementLabels = {
   "en": ["Replace image", "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."],
   "ar": ["استبدال الصورة", "تعذّر استبدال الصورة. اختر صورة PNG أو JPEG أو WebP صالحة."],
@@ -520,6 +535,21 @@ export const layoutModeLabels = {
   "pt-BR": ["Fluxo", "Livre", "Layout vertical", "Layout horizontal", "Layout em grade"],
   "ru": ["Поток", "Свободная", "Вертикальная раскладка", "Горизонтальная раскладка", "Сетка"],
   "zh-CN": ["流向", "自由布局", "垂直布局", "水平布局", "网格布局"],
+};
+
+export const layoutWrapLabels = {
+  "en": "Wrap layout",
+  "ar": "تخطيط ملتف",
+  "de": "Layout umbrechen",
+  "es": "Ajustar diseño",
+  "fr": "Retour à la ligne",
+  "it": "Layout a capo",
+  "ja": "折り返しレイアウト",
+  "ko": "줄바꿈 레이아웃",
+  "pl": "Zawijanie układu",
+  "pt-BR": "Layout com quebra",
+  "ru": "Перенос элементов",
+  "zh-CN": "自动换行",
 };
 
 export const sizingLabels = {
