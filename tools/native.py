@@ -38,8 +38,10 @@ window.exchange = async message => {
   if (message.op !== "testBoardSpecNode") return boardSpecExchange(message);
   const graph = self.viewportTestGraph();
   const visit = id => {
-    const { type, text, x, y, width, height, childIds, textParagraphs, shapeWithTextType } = graph.getNode(id);
+    const { type, text, x, y, width, height, childIds, textParagraphs, shapeWithTextType,
+      connectorStart, connectorEnd } = graph.getNode(id);
     return { type, text, box: [x, y, width, height], shapeKind: shapeWithTextType,
+      start: connectorStart, end: connectorEnd,
       children: childIds.map(visit),
       lists: textParagraphs.map(p => p.listType + (p.checked ? "+" : "")) };
   };
@@ -3071,7 +3073,9 @@ def verify_board_specs(product, folder, visual_out):
     output = launch(product, folder, "board-specs", "wait:18000", "light")
     assert "Passed background macOS boards and Markdown specs" in output, output
     for name in ("0302-macos-board.png", "0302-macos-spec.png",
-                 "0302-macos-design-r.png", "0302-macos-board-r.png"):
+                 "0302-macos-design-r.png", "0302-macos-board-r.png",
+                 "0302-macos-connected.png", "0302-macos-moved.png",
+                 "0302-macos-deleted.png", "0302-macos-restored.png"):
         capture = folder / name
         assert capture.is_file(), f"Missing {name}"
         if visual_out:
