@@ -19,6 +19,7 @@ export {
 } from "@open-pencil/core/io/remote";
 
 const io = new IORegistry(BUILTIN_IO_FORMATS);
+const IMAGE_MAX_DIMENSION = 4096;
 
 export function importHTMLHeadless(html, options) {
   return readHTMLDocument(html, options);
@@ -107,6 +108,11 @@ export function placeRasterImage(graph, parentId, { bytes, name, width, height, 
   requirePlacementParent(graph, parentId);
   const header = bytes instanceof Uint8Array ? imageHeader(bytes) : null;
   if (!header) throw new Error("Invalid raster image");
+  if (width == null && height == null && Math.max(header.width, header.height) > IMAGE_MAX_DIMENSION) {
+    const ratio = Math.min(IMAGE_MAX_DIMENSION / header.width, IMAGE_MAX_DIMENSION / header.height);
+    width = Math.round(header.width * ratio);
+    height = Math.round(header.height * ratio);
+  }
   width ??= header.width;
   height ??= header.height;
   if (![width, height, x, y].every(Number.isFinite) || width <= 0 || height <= 0) {

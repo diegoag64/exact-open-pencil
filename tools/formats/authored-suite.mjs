@@ -9,6 +9,7 @@ import { Fragment } from "@open-pencil/design-jsx/jsx-runtime";
 import { setHTMLEngineLocator } from "@open-pencil/html-engine/styles";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { FIXTURES } from "@open-pencil/test-support/paths";
+import { zlibSync } from "fflate";
 import { findDocumentReader, readDocument } from "../../engine/formats.mjs";
 
 const [mode, visualOut] = process.argv.slice(2);
@@ -22,6 +23,25 @@ const layers = (graph) => graph.getChildren(graph.getPages()[0].id);
 const allLayers = (graph) => graph.flattenTree(graph.getPages()[0].id).map(({ node }) => node);
 const box = ({ x, y, width, height }) => [x, y, width, height];
 const rgb = ({ r, g, b }) => [r, g, b].map((value) => Math.round(value * 255));
+
+function grayscalePNG(width, height) {
+  const chunk = (type, data = Buffer.alloc(0)) => {
+    const body = Buffer.concat([bytes(type), data]);
+    const result = Buffer.alloc(data.length + 12);
+    result.writeUInt32BE(data.length);
+    body.copy(result, 4);
+    result.writeUInt32BE(Bun.hash.crc32(body), body.length + 4);
+    return result;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  return Buffer.concat([
+    pixel.subarray(0, 8), chunk("IHDR", header),
+    chunk("IDAT", zlibSync(new Uint8Array((width + 1) * height))), chunk("IEND"),
+  ]);
+}
 
 fontManager.setOnlineFontProviders({});
 const originalFetch = globalThis.fetch;
@@ -218,6 +238,9 @@ assert.deepEqual([raster.type, type, imageScaleMode], ["RECTANGLE", "IMAGE", "FI
 assert.equal(imageHash, duplicate.fills[0].imageHash);
 assert.deepEqual(open.images.get(imageHash), pixel);
 assert.equal(open.images.size, 1);
+const widePNG = grayscalePNG(8192, 7);
+assert.deepEqual(box(placeRasterImage(open, page.id, { bytes: widePNG })), [0, 0, 4096, 4]);
+assert.deepEqual(box(placeRasterImage(open, page.id, { bytes: widePNG, width: 5000, height: 15 })), [0, 0, 5000, 15]);
 assert.equal(findDocumentReader("Tile.png", "image/png"), null);
 assert.equal(findDocumentReader("Mark.svg", "image/svg+xml"), null);
 const children = [...page.childIds];
