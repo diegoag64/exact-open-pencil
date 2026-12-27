@@ -1476,8 +1476,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "duplicate": {
         const node = graph.getNode(id), { parentId } = node;
         editor.recordEdit({ label: "Duplicate", selection: "restore" }, () => {
-          created = graph.cloneTree(id, parentId, { x, y }).id;
-          editor.select([created]);
+          const copy = editor.duplicateNode(node, parentId, { x, y });
+          if (copy) {
+            created = copy.id;
+            editor.select([created]);
+          }
         });
         break;
       }

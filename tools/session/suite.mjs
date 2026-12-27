@@ -336,6 +336,42 @@ test("duplicate into the source parent with one undo step and remap the journal"
   imported.close();
 });
 
+test("duplicate a main component as a linked instance through history and replay", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("duplicate-component", graph), view = doc.attach("canvas");
+  const { created: main } = send(view, { ...create, shape: "FRAME", name: "Button" });
+  send(view, { kind: "componentCreate", ids: [main] });
+  send(view, select(main));
+  const intent = { kind: "duplicate", id: main, x: 116, y: 120 };
+  const { created: copy, selection, undo: label } = send(view, intent);
+  const check = (scene, mainId, copyId, opacity) => {
+    const source = scene.getNode(mainId), instance = scene.getNode(copyId);
+    equal(source.type, "COMPONENT");
+    equal([instance.type, instance.componentId, instance.parentId, instance.x, instance.y, instance.opacity],
+      ["INSTANCE", source.id, source.parentId, 116, 120, opacity]);
+  };
+  check(graph, main, copy, 1);
+  equal([selection, label], [[copy], "Duplicate"]);
+  send(view, undo);
+  equal(graph.getNode(copy), undefined);
+  equal(view.snapshot().selection, [main]);
+  send(view, redo);
+  check(graph, main, copy, 1);
+  equal(view.snapshot().selection, [copy]);
+  send(view, pick(main, 0.5));
+  check(graph, main, copy, 0.5);
+  send(view, select(copy));
+
+  const replayIds = ids(5252), replayGraph = new SceneGraph(replayIds);
+  const replayed = replay("duplicate-component-replay", doc.log(), replayIds, replayGraph);
+  const [replayedCopy] = replayed.views.get("canvas").snapshot().selection;
+  const [replayedMain] = replayGraph.getChildren(replayGraph.getPages()[0].id);
+  equal(replayedMain.id !== main && replayedCopy !== copy, true);
+  check(replayGraph, replayedMain.id, replayedCopy, 0.5);
+  replayed.session.close();
+  doc.close();
+});
+
 test("reverse parent frames while preserving world bounds, order and cycle rejection", () => {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -4191,12 +4227,12 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 116 : 115;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 117 : 116;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
 motionCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 134 : 128;
+const expected = typeof WorkerGlobalScope === "undefined" ? 135 : 129;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
