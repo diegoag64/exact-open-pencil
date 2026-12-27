@@ -147,6 +147,12 @@ def sdk_checks(root, table):
     if not cli.is_file():
         return {"status": "skipped", "reason": f"exact CLI not installed at {cli}", "checks": []}
     require(os.access(cli, os.X_OK), f"Exact CLI is not executable: {cli}")
+    try:
+        revision = subprocess.run(["git", "-C", sdk, "rev-parse", "HEAD"], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ValueError(f"Cannot verify Exact SDK revision at {sdk}: {error}") from error
+    require(revision == PIN, f"Wrong Exact SDK revision: expected {PIN}, found {revision}")
     env = dict(os.environ, EXACT_ROOT=str(sdk))
     checks = []
 
