@@ -153,6 +153,9 @@ await check("ACP refuses malformed session openers and unapproved MCP servers be
   child.launcher.mcpPort = 7600;
   const process = createAgentProcess(acp, { launcher: child.launcher });
   await process.start();
+  for (const message of [null, "invalid", [{ method: "session/new", params: { cwd: unrelated } }]]) {
+    await assert.rejects(process.send(message), { code: "invalid_request" });
+  }
   for (const params of [undefined, null, [], "invalid"]) {
     await assert.rejects(process.send({ method: "session/new", params }), { code: "invalid_request" });
   }

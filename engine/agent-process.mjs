@@ -48,8 +48,11 @@ function isHostWorkspace(path) {
 
 function pinAcpWorkspace(line, workspace, launcher) {
   const message = JSON.parse(line);
-  const opensSession = sessionOpeners.has(message?.method);
-  if (!opensSession && message?.method !== "session/options") return line;
+  if (!message || typeof message !== "object" || Array.isArray(message)) {
+    throw failure("invalid_request", "Expected an ACP message object.");
+  }
+  const opensSession = sessionOpeners.has(message.method);
+  if (!opensSession && message.method !== "session/options") return line;
 
   const { params } = message;
   if (!params || typeof params !== "object" || Array.isArray(params)) {
