@@ -4,6 +4,7 @@ import { readSpecBundle, specBundle } from "@open-pencil/comark";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { isDesignSystemSpec, MAX_SPEC_SOURCE_LENGTH, readSpecBlock } from "@open-pencil/scene-graph/specs";
 import { parseMarkdown } from "comark";
+import { openArchive } from "../../engine/archive.mjs";
 import { findDocumentReader, readDocument, writeDocument } from "../../engine/formats.mjs";
 import { bindDocument, replay, replayAsync } from "../../engine/session.mjs";
 import { bundleSpec, readDesignSpec, readSpec, writeDesignSpec } from "../../engine/specs.mjs";
@@ -221,7 +222,35 @@ export async function specExchangeCase(equal, ids, send) {
   }
 }
 
+async function lazySpecReferences(equal, ids) {
+  const graph = new SceneGraph(ids());
+  const later = graph.addPage("Unopened components");
+  graph.createNode("COMPONENT", later.id, { name: "Badge", width: 40, height: 20 });
+  const { data } = await writeDocument("fig", graph);
+  const markdown = '::instance{component="Badge"}\n::\n';
+  for (const kind of ["specPlaceMarkdown", "specSetMarkdown"]) {
+    const archive = await openArchive(data);
+    const session = bindDocument("lazy-spec", archive.graph);
+    try {
+      const view = session.attach("writer");
+      const page = archive.graph.getPages().find(node => node.name === later.name);
+      const initial = await sendSpec(view, placement);
+      equal(archive.pending(page.id), true);
+      const result = await sendSpec(view, kind === "specPlaceMarkdown"
+        ? { ...placement, markdown } : replacement(initial.created, markdown));
+      equal(archive.graph.getChildren(result.created ?? initial.created).map(node => node.type), ["INSTANCE"]);
+      equal(archive.pending(page.id), false);
+      const [component] = archive.graph.getChildren(page.id);
+      equal(archive.graph.getChildren(result.created ?? initial.created)[0].componentId, component.id);
+    } finally {
+      session.close();
+      archive.close();
+    }
+  }
+}
+
 export async function specArchiveCase(equal, ids, send) {
+  await lazySpecReferences(equal, ids);
   const graph = new SceneGraph(ids());
   const original = bindDocument("spec-pre-archive", graph);
   let input;

@@ -1,6 +1,7 @@
 import { getNodeEditCapability } from "@open-pencil/core";
 import { readDesignMarkdown, writeDesignMarkdown } from "@open-pencil/core/io/formats/design-md";
-import { assertSpecMarkdownLength, exportSpecBundle, readSpecMarkdown } from "@open-pencil/core/specs";
+import { isFigPagePending, populateAllFigPages } from "@open-pencil/core/io/formats/fig";
+import { assertSpecMarkdownLength, exportSpecBundle, readSpecMarkdown, specInstanceElements } from "@open-pencil/core/specs";
 
 export const asyncSpecEdits = new Set(["specPlaceMarkdown", "specSetMarkdown"]);
 
@@ -31,6 +32,11 @@ export function specError(graph, page, intent) {
 
 export async function editSpec(editor, page, intent) {
   const { kind, id, x, y, markdown, name, designSystem } = intent;
+  const { graph } = editor;
+  if (graph.getPages().some(({ id }) => isFigPagePending(graph, id)) &&
+      (await specInstanceElements(markdown)).length) {
+    populateAllFigPages(graph);
+  }
   if (kind === "specPlaceMarkdown") {
     return (await editor.placeSpecMarkdown(page, { x, y }, markdown, { name, designSystem })).id;
   }
