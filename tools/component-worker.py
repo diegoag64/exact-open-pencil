@@ -1,0 +1,19 @@
+"""Exercise component commands through the bundled FIG worker."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+from file import ROOT, SOURCE, WORK, bundle, runtime
+
+
+bun = runtime()
+with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+    work = Path(tmp)
+    bundle(work, work / "assets", False, "fig-worker.mjs", "worker.js")
+    subprocess.run([bun, "-e", (ROOT / "tools/session/component-panes.mjs").read_text(),
+                    str(work / "assets/panes.fig")], cwd=SOURCE, check=True)
+    subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
+                    str(work / "assets/library-consumer.fig"),
+                    str(work / "assets/library-v2.fig"),
+                    str(work / "assets/library-plain.fig")], cwd=SOURCE, check=True)
+    subprocess.run(["node", ROOT / "tools/session/component-worker.mjs", SOURCE, work / "assets"], check=True)

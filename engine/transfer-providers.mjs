@@ -1,6 +1,6 @@
 import {
   DEFAULT_MAX_PAYLOAD_BYTES, TransferError, checkSize, decodeBase64, encodeBase64,
-  encodeFigmaHtmlPayload, isObject, malformed, negotiateClipboardFlavor, normalizeFigmaHtml, validateSafeSvg,
+  isObject, malformed, negotiateClipboardFlavor, normalizeFigmaHtml, validateSafeSvg, wrapFigmaClipboardHtml,
 } from "./transfer-format.mjs";
 
 const htmlType = "text/html", textType = "text/plain", svgType = "image/svg+xml";
@@ -52,10 +52,7 @@ export function encodeTransferDocument(document, { handleStore, maxBytes = DEFAU
   });
   const binary = textEncoder.encode(JSON.stringify(payload));
   checkSize(binary.byteLength, maxBytes);
-  const html = "<meta charset='utf-8'><span data-metadata=\"" +
-    encodeFigmaHtmlPayload({ meta: marker, binary }).replace("--><!--", "-->\"></span><span data-buffer=\"<!--") +
-    "\"></span>";
-  return checkedText(html, maxBytes);
+  return checkedText(wrapFigmaClipboardHtml({ meta: marker, binary }), maxBytes);
 }
 
 export function decodeTransferDocument({ meta, binary }, { maxBytes = DEFAULT_MAX_PAYLOAD_BYTES } = {}) {
@@ -185,12 +182,13 @@ class HostTransferProvider {
     this.decodeForeignFigma = decodeFigma;
   }
 
-  decodeFigma(envelope, { signal } = {}) {
+  decodeFigma(envelope, { signal, maxBytes = this.maxBytes, decodeForeignFigma = this.decodeForeignFigma } = {}) {
     ensureActive(signal);
-    if (envelope.meta?.format !== marker.format && this.decodeForeignFigma) {
-      return interruptible(signal, () => this.decodeForeignFigma(envelope, { signal }));
+    maxBytes = Math.min(this.maxBytes, maxBytes);
+    if (envelope.meta?.format !== marker.format && decodeForeignFigma) {
+      return interruptible(signal, () => decodeForeignFigma(envelope, { signal, maxBytes }));
     }
-    return decodeTransferDocument(envelope, this);
+    return decodeTransferDocument(envelope, { maxBytes });
   }
 
   async readFlavor(flavor, { offers, signal } = {}) {

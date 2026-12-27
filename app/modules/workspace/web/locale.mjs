@@ -263,18 +263,18 @@ export const viewLabels = {
 
 // Save Copy uses a port-specific label. Other fields use menu messages.
 export const fileLabels = {
-  "en": "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy|Open the Tour|Save as…",
-  "ar": "ملف|تحرير|مساعدة|إغلاق علامة التبويب|تحديد علامة التبويب السابقة|تحديد علامة التبويب التالية|الإعدادات…|حفظ نسخة|فتح الجولة التعريفية|حفظ باسم…",
-  "de": "Datei|Bearbeiten|Hilfe|Tab schließen|Vorheriger Tab|Nächster Tab|Einstellungen…|Kopie speichern|Rundgang öffnen|Speichern unter…",
-  "es": "Archivo|Editar|Ayuda|Cerrar pestaña|Pestaña anterior|Pestaña siguiente|Ajustes…|Guardar una copia|Abrir el recorrido|Guardar como…",
-  "fr": "Fichier|Édition|Aide|Fermer l’onglet|Onglet précédent|Onglet suivant|Paramètres…|Enregistrer une copie|Ouvrir la visite|Enregistrer sous…",
-  "it": "File|Modifica|Aiuto|Chiudi scheda|Scheda precedente|Scheda successiva|Impostazioni…|Salva una copia|Apri il tour|Salva con nome…",
-  "ja": "ファイル|編集|ヘルプ|タブを閉じる|前のタブを選択|次のタブを選択|設定…|コピーを保存|ツアーを開く|名前を付けて保存…",
-  "ko": "파일|편집|도움말|탭 닫기|이전 탭 선택|다음 탭 선택|설정…|사본 저장|둘러보기 열기|다른 이름으로 저장…",
-  "pl": "Plik|Edycja|Pomoc|Zamknij kartę|Poprzednia karta|Następna karta|Ustawienia…|Zapisz kopię|Otwórz przewodnik|Zapisz jako…",
-  "pt-BR": "Arquivo|Editar|Ajuda|Fechar aba|Selecionar aba anterior|Selecionar próxima aba|Configurações…|Salvar uma cópia|Abrir o tour|Salvar como…",
-  "ru": "Файл|Правка|Справка|Закрыть вкладку|Предыдущая вкладка|Следующая вкладка|Настройки…|Сохранить копию|Открыть тур|Сохранить как…",
-  "zh-CN": "文件|编辑|帮助|关闭标签页|选择上一个标签页|选择下一个标签页|设置…|保存副本|打开导览|另存为…",
+  "en": "File|Edit|Help|Close tab|Select previous tab|Select next tab|Settings…|Save Copy|Open the Tour|Save as…|OpenPencil documentation|Community on Discord|OpenPencil on GitHub|Report a problem…|What’s new|Support OpenPencil…",
+  "ar": "ملف|تحرير|مساعدة|إغلاق علامة التبويب|تحديد علامة التبويب السابقة|تحديد علامة التبويب التالية|الإعدادات…|حفظ نسخة|فتح الجولة التعريفية|حفظ باسم…|وثائق OpenPencil|المجتمع على Discord|OpenPencil على GitHub|الإبلاغ عن مشكلة…|ما الجديد|ادعم OpenPencil…",
+  "de": "Datei|Bearbeiten|Hilfe|Tab schließen|Vorheriger Tab|Nächster Tab|Einstellungen…|Kopie speichern|Rundgang öffnen|Speichern unter…|OpenPencil-Dokumentation|Community auf Discord|OpenPencil auf GitHub|Problem melden…|Neuigkeiten|OpenPencil unterstützen…",
+  "es": "Archivo|Editar|Ayuda|Cerrar pestaña|Pestaña anterior|Pestaña siguiente|Ajustes…|Guardar una copia|Abrir el recorrido|Guardar como…|Documentación de OpenPencil|Comunidad en Discord|OpenPencil en GitHub|Informar de un problema…|Novedades|Apoyar OpenPencil…",
+  "fr": "Fichier|Édition|Aide|Fermer l’onglet|Onglet précédent|Onglet suivant|Paramètres…|Enregistrer une copie|Ouvrir la visite|Enregistrer sous…|Documentation d’OpenPencil|Communauté sur Discord|OpenPencil sur GitHub|Signaler un problème…|Nouveautés|Soutenir OpenPencil…",
+  "it": "File|Modifica|Aiuto|Chiudi scheda|Scheda precedente|Scheda successiva|Impostazioni…|Salva una copia|Apri il tour|Salva con nome…|Documentazione di OpenPencil|Community su Discord|OpenPencil su GitHub|Segnala un problema…|Novità|Sostieni OpenPencil…",
+  "ja": "ファイル|編集|ヘルプ|タブを閉じる|前のタブを選択|次のタブを選択|設定…|コピーを保存|ツアーを開く|名前を付けて保存…|OpenPencil ドキュメント|Discord コミュニティ|GitHub の OpenPencil|問題を報告…|新機能|OpenPencil を支援…",
+  "ko": "파일|편집|도움말|탭 닫기|이전 탭 선택|다음 탭 선택|설정…|사본 저장|둘러보기 열기|다른 이름으로 저장…|OpenPencil 문서|Discord 커뮤니티|GitHub의 OpenPencil|문제 신고…|새로운 기능|OpenPencil 후원…",
+  "pl": "Plik|Edycja|Pomoc|Zamknij kartę|Poprzednia karta|Następna karta|Ustawienia…|Zapisz kopię|Otwórz przewodnik|Zapisz jako…|Dokumentacja OpenPencil|Społeczność na Discordzie|OpenPencil na GitHubie|Zgłoś problem…|Co nowego|Wesprzyj OpenPencil…",
+  "pt-BR": "Arquivo|Editar|Ajuda|Fechar aba|Selecionar aba anterior|Selecionar próxima aba|Configurações…|Salvar uma cópia|Abrir o tour|Salvar como…|Documentação do OpenPencil|Comunidade no Discord|OpenPencil no GitHub|Relatar um problema…|Novidades|Apoiar o OpenPencil…",
+  "ru": "Файл|Правка|Справка|Закрыть вкладку|Предыдущая вкладка|Следующая вкладка|Настройки…|Сохранить копию|Открыть тур|Сохранить как…|Документация OpenPencil|Сообщество в Discord|OpenPencil на GitHub|Сообщить о проблеме…|Что нового|Поддержать OpenPencil…",
+  "zh-CN": "文件|编辑|帮助|关闭标签页|选择上一个标签页|选择下一个标签页|设置…|保存副本|打开导览|另存为…|OpenPencil 文档|Discord 社区|GitHub 上的 OpenPencil|报告问题…|新功能|支持 OpenPencil…",
 };
 
 // Catalog fields first, then local toolbar and keyboard guidance. Both hosts
@@ -379,6 +379,234 @@ export const panelLabels = {
   "pt-BR": {"navigation": "Navegação de painéis no celular", "layers": "Camadas", "pages": "Páginas", "design": "Design", "position": "Posição", "noSelection": "Nenhuma seleção"},
   "ru": {"navigation": "Навигация мобильной панели", "layers": "Слои", "pages": "Страницы", "design": "Дизайн", "position": "Позиция", "noSelection": "Ничего не выделено"},
   "zh-CN": {"navigation": "移动面板导航", "layers": "图层", "pages": "页面", "design": "设计", "position": "位置", "noSelection": "未选择任何内容"},
+};
+
+export const imageCropLabels = {
+  "en": ["Crop image", "X (%)", "Y (%)", "Width (%)", "Height (%)", "Apply crop", "Cancel", "The image could not be cropped."],
+  "ar": ["اقتصاص الصورة", "X (%)", "Y (%)", "العرض (%)", "الارتفاع (%)", "تطبيق الاقتصاص", "إلغاء", "تعذّر اقتصاص الصورة."],
+  "de": ["Bild zuschneiden", "X (%)", "Y (%)", "Breite (%)", "Höhe (%)", "Zuschnitt anwenden", "Abbrechen", "Das Bild konnte nicht zugeschnitten werden."],
+  "es": ["Recortar imagen", "X (%)", "Y (%)", "Ancho (%)", "Alto (%)", "Aplicar recorte", "Cancelar", "No se pudo recortar la imagen."],
+  "fr": ["Recadrer l’image", "X (%)", "Y (%)", "Largeur (%)", "Hauteur (%)", "Appliquer le recadrage", "Annuler", "Impossible de recadrer l’image."],
+  "it": ["Ritaglia immagine", "X (%)", "Y (%)", "Larghezza (%)", "Altezza (%)", "Applica ritaglio", "Annulla", "Impossibile ritagliare l’immagine."],
+  "ja": ["画像を切り抜く", "X (%)", "Y (%)", "幅 (%)", "高さ (%)", "切り抜きを適用", "キャンセル", "画像を切り抜けませんでした。"],
+  "ko": ["이미지 자르기", "X (%)", "Y (%)", "너비 (%)", "높이 (%)", "자르기 적용", "취소", "이미지를 자를 수 없습니다."],
+  "pl": ["Przytnij obraz", "X (%)", "Y (%)", "Szerokość (%)", "Wysokość (%)", "Zastosuj przycięcie", "Anuluj", "Nie udało się przyciąć obrazu."],
+  "pt-BR": ["Cortar imagem", "X (%)", "Y (%)", "Largura (%)", "Altura (%)", "Aplicar corte", "Cancelar", "Não foi possível cortar a imagem."],
+  "ru": ["Обрезать изображение", "X (%)", "Y (%)", "Ширина (%)", "Высота (%)", "Применить обрезку", "Отмена", "Не удалось обрезать изображение."],
+  "zh-CN": ["裁剪图片", "X (%)", "Y (%)", "宽度 (%)", "高度 (%)", "应用裁剪", "取消", "无法裁剪图片。"],
+};
+
+export const iconLabels = {
+  "en": ["Insert icon", "Search icons", "No icons found.", "Icons could not be loaded.", "The icon could not be inserted."],
+  "ar": ["إدراج أيقونة", "البحث عن أيقونات", "لم يتم العثور على أيقونات.", "تعذّر تحميل الأيقونات.", "تعذّر إدراج الأيقونة."],
+  "de": ["Symbol einfügen", "Symbole suchen", "Keine Symbole gefunden.", "Symbole konnten nicht geladen werden.", "Das Symbol konnte nicht eingefügt werden."],
+  "es": ["Insertar icono", "Buscar iconos", "No se encontraron iconos.", "No se pudieron cargar los iconos.", "No se pudo insertar el icono."],
+  "fr": ["Insérer une icône", "Rechercher des icônes", "Aucune icône trouvée.", "Impossible de charger les icônes.", "Impossible d’insérer l’icône."],
+  "it": ["Inserisci icona", "Cerca icone", "Nessuna icona trovata.", "Impossibile caricare le icone.", "Impossibile inserire l’icona."],
+  "ja": ["アイコンを挿入", "アイコンを検索", "アイコンが見つかりません。", "アイコンを読み込めませんでした。", "アイコンを挿入できませんでした。"],
+  "ko": ["아이콘 삽입", "아이콘 검색", "아이콘을 찾을 수 없습니다.", "아이콘을 불러올 수 없습니다.", "아이콘을 삽입할 수 없습니다."],
+  "pl": ["Wstaw ikonę", "Szukaj ikon", "Nie znaleziono ikon.", "Nie udało się wczytać ikon.", "Nie udało się wstawić ikony."],
+  "pt-BR": ["Inserir ícone", "Pesquisar ícones", "Nenhum ícone encontrado.", "Não foi possível carregar os ícones.", "Não foi possível inserir o ícone."],
+  "ru": ["Вставить значок", "Поиск значков", "Значки не найдены.", "Не удалось загрузить значки.", "Не удалось вставить значок."],
+  "zh-CN": ["插入图标", "搜索图标", "未找到图标。", "无法加载图标。", "无法插入图标。"],
+};
+
+export const imageReplacementLabels = {
+  "en": ["Replace image", "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."],
+  "ar": ["استبدال الصورة", "تعذّر استبدال الصورة. اختر صورة PNG أو JPEG أو WebP صالحة."],
+  "de": ["Bild ersetzen", "Das Bild konnte nicht ersetzt werden. Wähle ein gültiges PNG-, JPEG- oder WebP-Bild."],
+  "es": ["Reemplazar imagen", "No se pudo reemplazar la imagen. Elige una imagen PNG, JPEG o WebP válida."],
+  "fr": ["Remplacer l’image", "Impossible de remplacer l’image. Choisissez une image PNG, JPEG ou WebP valide."],
+  "it": ["Sostituisci immagine", "Impossibile sostituire l’immagine. Scegli un’immagine PNG, JPEG o WebP valida."],
+  "ja": ["画像を置き換え", "画像を置き換えられませんでした。有効な PNG、JPEG、WebP 画像を選択してください。"],
+  "ko": ["이미지 바꾸기", "이미지를 바꿀 수 없습니다. 올바른 PNG, JPEG 또는 WebP 이미지를 선택하세요."],
+  "pl": ["Zastąp obraz", "Nie udało się zastąpić obrazu. Wybierz prawidłowy obraz PNG, JPEG lub WebP."],
+  "pt-BR": ["Substituir imagem", "Não foi possível substituir a imagem. Escolha uma imagem PNG, JPEG ou WebP válida."],
+  "ru": ["Заменить изображение", "Не удалось заменить изображение. Выберите корректный файл PNG, JPEG или WebP."],
+  "zh-CN": ["替换图片", "无法替换图片。请选择有效的 PNG、JPEG 或 WebP 图片。"],
+};
+
+export const gapLabels = {
+  "en": { HORIZONTAL: "Horizontal gap", VERTICAL: "Vertical gap" },
+  "ar": { HORIZONTAL: "المسافة الأفقية", VERTICAL: "المسافة العمودية" },
+  "de": { HORIZONTAL: "Horizontaler Abstand", VERTICAL: "Vertikaler Abstand" },
+  "es": { HORIZONTAL: "Espaciado horizontal", VERTICAL: "Espaciado vertical" },
+  "fr": { HORIZONTAL: "Espacement horizontal", VERTICAL: "Espacement vertical" },
+  "it": { HORIZONTAL: "Spaziatura orizzontale", VERTICAL: "Spaziatura verticale" },
+  "ja": { HORIZONTAL: "水平方向の間隔", VERTICAL: "垂直方向の間隔" },
+  "ko": { HORIZONTAL: "가로 간격", VERTICAL: "세로 간격" },
+  "pl": { HORIZONTAL: "Odstep poziomy", VERTICAL: "Odstep pionowy" },
+  "pt-BR": { HORIZONTAL: "Espaçamento horizontal", VERTICAL: "Espaçamento vertical" },
+  "ru": { HORIZONTAL: "Горизонтальный отступ", VERTICAL: "Вертикальный отступ" },
+  "zh-CN": { HORIZONTAL: "水平间距", VERTICAL: "垂直间距" },
+};
+
+export const variableModeLabels = {
+  "en": ["Variable mode", "Inherit", "Unavailable mode"],
+  "ar": ["وضع المتغير", "وراثة", "وضع غير متاح"],
+  "de": ["Variablenmodus", "Erben", "Nicht verfügbarer Modus"],
+  "es": ["Modo de variable", "Heredar", "Modo no disponible"],
+  "fr": ["Mode de variable", "Hériter", "Mode indisponible"],
+  "it": ["Modalità variabile", "Eredita", "Modalità non disponibile"],
+  "ja": ["変数モード", "継承", "利用できないモード"],
+  "ko": ["변수 모드", "상속", "사용할 수 없는 모드"],
+  "pl": ["Tryb zmiennej", "Dziedzicz", "Niedostępny tryb"],
+  "pt-BR": ["Modo de variável", "Herdar", "Modo indisponível"],
+  "ru": ["Режим переменной", "Наследовать", "Недоступный режим"],
+  "zh-CN": ["变量模式", "继承", "模式不可用"],
+};
+
+export const variableBindingLabels = {
+  "en": ["Variable", "None", "Unavailable variable", {
+    "fills/0/color": "Fill", "strokes/0/color": "Stroke", opacity: "Opacity", cornerRadius: "Corner radius",
+    width: "Width", height: "Height", itemSpacing: "Gap", text: "Text", fontSize: "Font size", visible: "Visible",
+  }],
+  "ar": ["متغير", "بلا", "متغير غير متاح", {
+    "fills/0/color": "تعبئة", "strokes/0/color": "حد", opacity: "الشفافية", cornerRadius: "نصف قطر الزاوية",
+    width: "العرض", height: "الارتفاع", itemSpacing: "المسافة", text: "النص", fontSize: "حجم الخط", visible: "مرئي",
+  }],
+  "de": ["Variable", "Keine", "Nicht verfügbare Variable", {
+    "fills/0/color": "Füllung", "strokes/0/color": "Kontur", opacity: "Deckkraft", cornerRadius: "Eckenradius",
+    width: "Breite", height: "Höhe", itemSpacing: "Abstand", text: "Text", fontSize: "Schriftgröße", visible: "Sichtbar",
+  }],
+  "es": ["Variable", "Ninguna", "Variable no disponible", {
+    "fills/0/color": "Relleno", "strokes/0/color": "Trazo", opacity: "Opacidad", cornerRadius: "Radio de esquina",
+    width: "Ancho", height: "Alto", itemSpacing: "Espacio", text: "Texto", fontSize: "Tamaño de fuente", visible: "Visible",
+  }],
+  "fr": ["Variable", "Aucune", "Variable indisponible", {
+    "fills/0/color": "Remplissage", "strokes/0/color": "Contour", opacity: "Opacité", cornerRadius: "Rayon d’angle",
+    width: "Largeur", height: "Hauteur", itemSpacing: "Espacement", text: "Texte", fontSize: "Taille de police", visible: "Visible",
+  }],
+  "it": ["Variabile", "Nessuna", "Variabile non disponibile", {
+    "fills/0/color": "Riempimento", "strokes/0/color": "Traccia", opacity: "Opacità", cornerRadius: "Raggio angolo",
+    width: "Larghezza", height: "Altezza", itemSpacing: "Spaziatura", text: "Testo", fontSize: "Dimensione font", visible: "Visibile",
+  }],
+  "ja": ["変数", "なし", "利用できない変数", {
+    "fills/0/color": "塗り", "strokes/0/color": "線", opacity: "不透明度", cornerRadius: "角丸",
+    width: "幅", height: "高さ", itemSpacing: "間隔", text: "テキスト", fontSize: "フォントサイズ", visible: "表示",
+  }],
+  "ko": ["변수", "없음", "사용할 수 없는 변수", {
+    "fills/0/color": "채우기", "strokes/0/color": "선", opacity: "불투명도", cornerRadius: "모서리 반경",
+    width: "너비", height: "높이", itemSpacing: "간격", text: "텍스트", fontSize: "글꼴 크기", visible: "표시",
+  }],
+  "pl": ["Zmienna", "Brak", "Niedostępna zmienna", {
+    "fills/0/color": "Wypełnienie", "strokes/0/color": "Obrys", opacity: "Krycie", cornerRadius: "Promień narożnika",
+    width: "Szerokość", height: "Wysokość", itemSpacing: "Odstęp", text: "Tekst", fontSize: "Rozmiar czcionki", visible: "Widoczność",
+  }],
+  "pt-BR": ["Variável", "Nenhuma", "Variável indisponível", {
+    "fills/0/color": "Preenchimento", "strokes/0/color": "Traçado", opacity: "Opacidade", cornerRadius: "Raio do canto",
+    width: "Largura", height: "Altura", itemSpacing: "Espaçamento", text: "Texto", fontSize: "Tamanho da fonte", visible: "Visível",
+  }],
+  "ru": ["Переменная", "Нет", "Недоступная переменная", {
+    "fills/0/color": "Заливка", "strokes/0/color": "Обводка", opacity: "Непрозрачность", cornerRadius: "Радиус скругления",
+    width: "Ширина", height: "Высота", itemSpacing: "Интервал", text: "Текст", fontSize: "Размер шрифта", visible: "Видимость",
+  }],
+  "zh-CN": ["变量", "无", "变量不可用", {
+    "fills/0/color": "填充", "strokes/0/color": "描边", opacity: "不透明度", cornerRadius: "圆角半径",
+    width: "宽度", height: "高度", itemSpacing: "间距", text: "文本", fontSize: "字号", visible: "可见",
+  }],
+};
+
+export const sharedStyleLabels = {
+  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Fill", "Stroke", "Text", "Effect", "Grid"],
+  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
+  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
+  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
+  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
+  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
+  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "塗り", "線", "テキスト", "効果", "グリッド"],
+  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "채우기", "선", "텍스트", "효과", "그리드"],
+  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
+  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
+  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
+  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "填充", "描边", "文本", "效果", "网格"],
+};
+
+export const flexAlignmentLabels = {
+  "en": ["Alignment", "Auto", "Align top", "Align center vertically", "Align bottom", "Align left", "Align center horizontally", "Align right"],
+  "ar": ["المحاذاة", "تلقائي", "محاذاة للأعلى", "توسيط عمودي", "محاذاة للأسفل", "محاذاة لليسار", "توسيط أفقي", "محاذاة لليمين"],
+  "de": ["Ausrichtung", "Automatisch", "Oben ausrichten", "Vertikal zentrieren", "Unten ausrichten", "Links ausrichten", "Horizontal zentrieren", "Rechts ausrichten"],
+  "es": ["Alineación", "Auto", "Alinear arriba", "Centrar verticalmente", "Alinear abajo", "Alinear a la izquierda", "Centrar horizontalmente", "Alinear a la derecha"],
+  "fr": ["Alignement", "Auto", "Aligner en haut", "Centrer verticalement", "Aligner en bas", "Aligner à gauche", "Centrer horizontalement", "Aligner à droite"],
+  "it": ["Allineamento", "Auto", "Allinea in alto", "Centra verticalmente", "Allinea in basso", "Allinea a sinistra", "Centra orizzontalmente", "Allinea a destra"],
+  "ja": ["整列", "自動", "上揃え", "垂直方向の中央揃え", "下揃え", "左揃え", "水平方向の中央揃え", "右揃え"],
+  "ko": ["정렬", "자동", "위쪽 정렬", "세로 가운데 정렬", "아래쪽 정렬", "왼쪽 정렬", "가로 가운데 정렬", "오른쪽 정렬"],
+  "pl": ["Wyrównanie", "Auto", "Wyrównaj do góry", "Wyśrodkuj pionowo", "Wyrównaj do dołu", "Wyrównaj do lewej", "Wyśrodkuj poziomo", "Wyrównaj do prawej"],
+  "pt-BR": ["Alinhamento", "Automático", "Alinhar ao topo", "Centralizar verticalmente", "Alinhar à base", "Alinhar à esquerda", "Centralizar horizontalmente", "Alinhar à direita"],
+  "ru": ["Выравнивание", "Авто", "Выровнять по верхнему краю", "Выровнять по центру по вертикали", "Выровнять по нижнему краю", "Выровнять по левому краю", "Выровнять по центру по горизонтали", "Выровнять по правому краю"],
+  "zh-CN": ["对齐", "自动", "顶部对齐", "垂直居中", "底部对齐", "左对齐", "水平居中", "右对齐"],
+};
+
+export const layoutModeLabels = {
+  "en": ["Flow", "Freeform", "Vertical layout", "Horizontal layout", "Grid layout"],
+  "ar": ["التدفق", "حر", "تخطيط عمودي", "تخطيط أفقي", "تخطيط شبكي"],
+  "de": ["Fluss", "Freiform", "Vertikales Layout", "Horizontales Layout", "Rasterlayout"],
+  "es": ["Flujo", "Forma libre", "Diseño vertical", "Diseño horizontal", "Diseño de cuadrícula"],
+  "fr": ["Flux", "Forme libre", "Disposition verticale", "Disposition horizontale", "Disposition en grille"],
+  "it": ["Flusso", "Forma libera", "Layout verticale", "Layout orizzontale", "Layout a griglia"],
+  "ja": ["フロー", "フリーフォーム", "縦方向レイアウト", "横方向レイアウト", "グリッドレイアウト"],
+  "ko": ["흐름", "자유 배치", "세로 레이아웃", "가로 레이아웃", "그리드 레이아웃"],
+  "pl": ["Przepływ", "Swobodny", "Układ pionowy", "Układ poziomy", "Układ siatki"],
+  "pt-BR": ["Fluxo", "Livre", "Layout vertical", "Layout horizontal", "Layout em grade"],
+  "ru": ["Поток", "Свободная", "Вертикальная раскладка", "Горизонтальная раскладка", "Сетка"],
+  "zh-CN": ["流向", "自由布局", "垂直布局", "水平布局", "网格布局"],
+};
+
+export const layoutWrapLabels = {
+  "en": "Wrap layout",
+  "ar": "تخطيط ملتف",
+  "de": "Layout umbrechen",
+  "es": "Ajustar diseño",
+  "fr": "Retour à la ligne",
+  "it": "Layout a capo",
+  "ja": "折り返しレイアウト",
+  "ko": "줄바꿈 레이아웃",
+  "pl": "Zawijanie układu",
+  "pt-BR": "Layout com quebra",
+  "ru": "Перенос элементов",
+  "zh-CN": "自动换行",
+};
+
+export const sizingLabels = {
+  "en": ["Width", "Height", "Fixed", "Hug", "Relative", "Fill"],
+  "ar": ["العرض", "الارتفاع", "ثابت", "احتواء", "نسبي", "ملء"],
+  "de": ["Breite", "Höhe", "Fest", "An Inhalt anpassen", "Relativ", "Füllen"],
+  "es": ["Anchura", "Altura", "Fijo", "Ajustar al contenido", "Relativo", "Rellenar"],
+  "fr": ["Largeur", "Hauteur", "Fixe", "Ajuster au contenu", "Relatif", "Remplir"],
+  "it": ["Larghezza", "Altezza", "Fisso", "Adatta al contenuto", "Relativo", "Riempi"],
+  "ja": ["幅", "高さ", "固定", "コンテンツに合わせる", "相対", "コンテナを満たす"],
+  "ko": ["너비", "높이", "고정", "맞춤", "상대", "채우기"],
+  "pl": ["Szerokość", "Wysokość", "Stały", "Dopasuj do zawartości", "Względny", "Wypełnij"],
+  "pt-BR": ["Largura", "Altura", "Fixo", "Ajustar", "Relativo", "Preencher"],
+  "ru": ["Ширина", "Высота", "Фиксированный", "По содержимому", "Относительный", "Заполнить"],
+  "zh-CN": ["宽度", "高度", "固定", "适应内容", "相对", "填充"],
+};
+
+export const paddingLabels = {
+  "en": { paddingTop: "Top padding", paddingRight: "Right padding", paddingBottom: "Bottom padding", paddingLeft: "Left padding",
+    paddingHorizontal: "Horizontal padding", paddingVertical: "Vertical padding", individualPadding: "Individual padding" },
+  "ar": { paddingTop: "الحشوة العلوية", paddingRight: "الحشوة اليمنى", paddingBottom: "الحشوة السفلية", paddingLeft: "الحشوة اليسرى",
+    paddingHorizontal: "الحشوة الأفقية", paddingVertical: "الحشوة العمودية", individualPadding: "حشوة منفصلة" },
+  "de": { paddingTop: "Innenabstand oben", paddingRight: "Innenabstand rechts", paddingBottom: "Innenabstand unten", paddingLeft: "Innenabstand links",
+    paddingHorizontal: "Horizontaler Innenabstand", paddingVertical: "Vertikaler Innenabstand", individualPadding: "Individueller Innenabstand" },
+  "es": { paddingTop: "Relleno superior", paddingRight: "Relleno derecho", paddingBottom: "Relleno inferior", paddingLeft: "Relleno izquierdo",
+    paddingHorizontal: "Relleno horizontal", paddingVertical: "Relleno vertical", individualPadding: "Relleno individual" },
+  "fr": { paddingTop: "Marge intérieure en haut", paddingRight: "Marge intérieure à droite", paddingBottom: "Marge intérieure en bas", paddingLeft: "Marge intérieure à gauche",
+    paddingHorizontal: "Marge intérieure horizontale", paddingVertical: "Marge intérieure verticale", individualPadding: "Marges intérieures individuelles" },
+  "it": { paddingTop: "Spaziatura interna superiore", paddingRight: "Spaziatura interna destra", paddingBottom: "Spaziatura interna inferiore", paddingLeft: "Spaziatura interna sinistra",
+    paddingHorizontal: "Spaziatura interna orizzontale", paddingVertical: "Spaziatura interna verticale", individualPadding: "Spaziatura interna individuale" },
+  "ja": { paddingTop: "上パディング", paddingRight: "右パディング", paddingBottom: "下パディング", paddingLeft: "左パディング",
+    paddingHorizontal: "水平パディング", paddingVertical: "垂直パディング", individualPadding: "個別のパディング" },
+  "ko": { paddingTop: "위쪽 패딩", paddingRight: "오른쪽 패딩", paddingBottom: "아래쪽 패딩", paddingLeft: "왼쪽 패딩",
+    paddingHorizontal: "가로 패딩", paddingVertical: "세로 패딩", individualPadding: "개별 패딩" },
+  "pl": { paddingTop: "Dopełnienie górne", paddingRight: "Dopełnienie prawe", paddingBottom: "Dopełnienie dolne", paddingLeft: "Dopełnienie lewe",
+    paddingHorizontal: "Dopełnienie poziome", paddingVertical: "Dopełnienie pionowe", individualPadding: "Indywidualne dopełnienie" },
+  "pt-BR": { paddingTop: "Espaçamento interno superior", paddingRight: "Espaçamento interno direito", paddingBottom: "Espaçamento interno inferior", paddingLeft: "Espaçamento interno esquerdo",
+    paddingHorizontal: "Espaçamento interno horizontal", paddingVertical: "Espaçamento interno vertical", individualPadding: "Espaçamento interno individual" },
+  "ru": { paddingTop: "Отступ сверху", paddingRight: "Отступ справа", paddingBottom: "Отступ снизу", paddingLeft: "Отступ слева",
+    paddingHorizontal: "Отступ по горизонтали", paddingVertical: "Отступ по вертикали", individualPadding: "Отступы по сторонам" },
+  "zh-CN": { paddingTop: "上内边距", paddingRight: "右内边距", paddingBottom: "下内边距", paddingLeft: "左内边距",
+    paddingHorizontal: "水平内边距", paddingVertical: "垂直内边距", individualPadding: "独立内边距" },
 };
 
 // The Mac port saves a separate FIG and refuses to overwrite an existing file.
@@ -1447,6 +1675,51 @@ export const editLabels = {
   "zh-CN": { rectangle: "矩形", polygon: "多边形", star: "星形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
 };
 
+export const vectorLabels = {
+  "en": "Pen|Pencil|Union selection|Subtract selection|Intersect selection|Exclude selection|Flatten|Swap start and end points|Reverse open path",
+  "ar": "القلم|قلم الرصاص|دمج التحديد|طرح التحديد|تقاطع التحديد|استبعاد التحديد|تسطيح|تبديل البداية والنهاية|عكس المسار المفتوح",
+  "de": "Stift|Bleistift|Auswahl vereinen|Auswahl subtrahieren|Auswahl schneiden|Auswahl ausschließen|Abflachen|Start- und Endpunkt tauschen|Offenen Pfad umkehren",
+  "es": "Pluma|Lápiz|Selección de unión|Selección de sustracción|Selección de intersección|Selección de exclusión|Aplanar|Intercambiar inicio y fin|Invertir trazado abierto",
+  "fr": "Plume|Crayon|Union de la sélection|Soustraire la sélection|Intersection de la sélection|Exclure la sélection|Aplatir|Inverser le début et la fin|Inverser le tracé ouvert",
+  "it": "Penna|Matita|Unisci selezione|Sottrai selezione|Interseca selezione|Escludi selezione|Appiattisci|Scambia inizio e fine|Inverti tracciato aperto",
+  "ja": "ペンツール|鉛筆|選択範囲を結合 (合体)|選択範囲を型抜き (型抜き)|選択範囲を交差 (交差)|選択範囲を中抜き (除外)|フラット化|始点と終点を入れ替え|開いたパスを反転",
+  "ko": "펜|연필|선택 항목 합치기|선택 항목 빼기|선택 항목 교차|선택 항목 제외|평탄화|시작점과 끝점 바꾸기|열린 패스 뒤집기",
+  "pl": "Pióro|Ołówek|Połącz zaznaczenie|Odejmij zaznaczenie|Przetnij zaznaczenie|Wyklucz zaznaczenie|Spłaszcz|Zamień początek i koniec|Odwróć otwartą ścieżkę",
+  "pt-BR": "Caneta|Lápis|Unir seleção|Subtrair seleção|Interseccionar seleção|Excluir seleção|Achatar|Trocar início e fim|Inverter caminho aberto",
+  "ru": "Перо|Карандаш|Объединить выделение|Вычесть выделение|Пересечь выделение|Исключить выделение|Сгладить|Поменять начало и конец местами|Развернуть открытый контур",
+  "zh-CN": "钢笔|铅笔|合并所选内容|减去所选内容|相交所选内容|排除所选内容|扁平化|交换起点和终点|反转开放路径",
+};
+
+export const vectorInspectorLabels = {
+  "en": "Start cap|End cap|Endpoint cap|Vertex|Vertex radius|Mixed|None|Round|Square|Open arrow|Equilateral arrow|Filled triangle|Filled circle|Filled diamond",
+  "ar": "شكل البداية|شكل النهاية|شكل نقاط النهاية|الرأس|نصف قطر الرأس|مختلط|بلا|مستدير|مربع|سهم مفتوح|سهم متساوي الأضلاع|مثلث ممتلئ|دائرة ممتلئة|معين ممتلئ",
+  "de": "Startkappe|Endkappe|Endpunktkappe|Knoten|Knotenradius|Gemischt|Keine|Rund|Quadratisch|Offener Pfeil|Gleichseitiger Pfeil|Gefülltes Dreieck|Gefüllter Kreis|Gefüllte Raute",
+  "es": "Remate inicial|Remate final|Remate de extremos|Vértice|Radio del vértice|Mixto|Ninguno|Redondo|Cuadrado|Flecha abierta|Flecha equilátera|Triángulo relleno|Círculo relleno|Rombo relleno",
+  "fr": "Embout de départ|Embout d’arrivée|Embout des extrémités|Sommet|Rayon du sommet|Mixte|Aucun|Rond|Carré|Flèche ouverte|Flèche équilatérale|Triangle plein|Cercle plein|Losange plein",
+  "it": "Estremità iniziale|Estremità finale|Estremità del tracciato|Vertice|Raggio del vertice|Misto|Nessuna|Tonda|Quadrata|Freccia aperta|Freccia equilatera|Triangolo pieno|Cerchio pieno|Rombo pieno",
+  "ja": "始点の形状|終点の形状|端点の形状|頂点|頂点の角丸半径|混在|なし|丸|四角|開いた矢印|正三角形の矢印|塗りつぶし三角形|塗りつぶし円|塗りつぶしひし形",
+  "ko": "시작점 모양|끝점 모양|양 끝점 모양|꼭짓점|꼭짓점 반경|혼합|없음|원형|사각형|열린 화살표|정삼각형 화살표|채운 삼각형|채운 원|채운 마름모",
+  "pl": "Zakończenie początku|Zakończenie końca|Zakończenia ścieżki|Wierzchołek|Promień wierzchołka|Mieszane|Brak|Okrągłe|Kwadratowe|Otwarta strzałka|Strzałka równoboczna|Pełny trójkąt|Pełne koło|Pełny romb",
+  "pt-BR": "Remate inicial|Remate final|Remate das pontas|Vértice|Raio do vértice|Misto|Nenhum|Redondo|Quadrado|Seta aberta|Seta equilátera|Triângulo preenchido|Círculo preenchido|Losango preenchido",
+  "ru": "Форма начала|Форма конца|Форма концов|Вершина|Радиус вершины|Смешанные|Нет|Круглая|Квадратная|Открытая стрелка|Равносторонняя стрелка|Сплошной треугольник|Сплошной круг|Сплошной ромб",
+  "zh-CN": "起点端点样式|终点端点样式|端点样式|顶点|顶点圆角半径|混合|无|圆形|方形|开放箭头|等边箭头|实心三角形|实心圆|实心菱形",
+};
+
+export const componentLabels = {
+  "en": "Create component|Combine as variants|Create instance|Reset instance|Detach instance|Swap instance",
+  "ar": "إنشاء مكوّن|دمج كمتغيرات|إنشاء مثيل|إعادة ضبط المثيل|فصل المثيل|تبديل المثيل",
+  "de": "Komponente erstellen|Als Varianten kombinieren|Instanz erstellen|Instanz zurücksetzen|Instanz lösen|Instanz austauschen",
+  "es": "Crear componente|Combinar como variantes|Crear instancia|Restablecer instancia|Desvincular instancia|Cambiar instancia",
+  "fr": "Créer un composant|Combiner en variantes|Créer une instance|Réinitialiser l’instance|Détacher l’instance|Remplacer l’instance",
+  "it": "Crea componente|Combina come varianti|Crea istanza|Reimposta istanza|Scollega istanza|Sostituisci istanza",
+  "ja": "コンポーネントを作成|バリアントとして結合|インスタンスを作成|インスタンスをリセット|インスタンスを切り離す|インスタンスを入れ替える",
+  "ko": "컴포넌트 만들기|변형으로 결합|인스턴스 만들기|인스턴스 재설정|인스턴스 분리|인스턴스 교체",
+  "pl": "Utwórz komponent|Połącz jako warianty|Utwórz instancję|Zresetuj instancję|Odłącz instancję|Zamień instancję",
+  "pt-BR": "Criar componente|Combinar como variantes|Criar instância|Redefinir instância|Desvincular instância|Trocar instância",
+  "ru": "Создать компонент|Объединить в варианты|Создать экземпляр|Сбросить экземпляр|Отсоединить экземпляр|Заменить экземпляр",
+  "zh-CN": "创建组件|合并为变体|创建实例|重置实例|分离实例|交换实例",
+};
+
 export const homeActions = {
   "en": { newDesign: "New design", open: "Open…", close: "Close", settings: "Settings", tour: "Take the tour" },
   "ar": { newDesign: "تصميم جديد", open: "فتح…", close: "إغلاق", settings: "الإعدادات", tour: "خذ جولة" },
@@ -1573,6 +1846,22 @@ export function zoomSpeedLabels(code) {
   return [speedText[code], ...zoomSpeeds.map(value => format.format(Number(value)) + "×")].join("|");
 }
 
+// OpenPencil panels export controls.
+export const assetExportLabels = {
+  "en": ["Export", "Add export", "Remove export", "Export format", "Export scale", "Mixed", "Unsupported effects"],
+  "ar": ["تصدير", "إضافة تصدير", "إزالة التصدير", "تنسيق التصدير", "مقياس التصدير", "مختلط", "تأثيرات غير مدعومة"],
+  "de": ["Export", "Export hinzufügen", "Export entfernen", "Exportformat", "Exportmaßstab", "Gemischt", "Nicht unterstützte Effekte"],
+  "es": ["Exportar", "Añadir exportación", "Eliminar exportación", "Formato de exportación", "Escala de exportación", "Mixto", "Efectos no compatibles"],
+  "fr": ["Export", "Ajouter un export", "Supprimer l’export", "Format d’export", "Échelle d’export", "Mixte", "Effets non pris en charge"],
+  "it": ["Esporta", "Aggiungi esportazione", "Rimuovi esportazione", "Formato esportazione", "Scala esportazione", "Misto", "Effetti non supportati"],
+  "ja": ["エクスポート", "エクスポートを追加", "エクスポートを削除", "エクスポート形式", "エクスポート倍率", "複数選択", "未対応のエフェクト"],
+  "ko": ["내보내기", "내보내기 추가", "내보내기 제거", "내보내기 형식", "내보내기 배율", "혼합", "지원되지 않는 효과"],
+  "pl": ["Eksport", "Dodaj eksport", "Usuń eksport", "Format eksportu", "Skala eksportu", "Mieszane", "Nieobsługiwane efekty"],
+  "pt-BR": ["Exportar", "Adicionar exportação", "Remover exportação", "Formato de exportação", "Escala de exportação", "Misto", "Efeitos não compatíveis"],
+  "ru": ["Экспорт", "Добавить экспорт", "Удалить экспорт", "Формат экспорта", "Масштаб экспорта", "Смешанное", "Неподдерживаемые эффекты"],
+  "zh-CN": ["导出", "添加导出", "移除导出", "导出格式", "导出缩放", "混合", "不支持的效果"],
+};
+
 export const gamutLabels = {
   "en": ["The canvas previews Display-P3 colors in sRGB. The document keeps its color space.", "Check browser support", "Dismiss"],
   "ar": ["تعرض اللوحة ألوان Display-P3 بمعاينة sRGB. يحتفظ المستند بمساحة ألوانه.", "التحقق من دعم المتصفح", "تجاهل"],
@@ -1587,3 +1876,38 @@ export const gamutLabels = {
   "ru": ["На холсте цвета Display-P3 отображаются в sRGB. Цветовое пространство документа сохраняется.", "Проверить поддержку в браузерах", "Закрыть"],
   "zh-CN": ["画布以 sRGB 预览 Display-P3 颜色。文档保留原有的色彩空间。", "查看浏览器支持情况", "关闭"]
 };
+
+const libraryReviewLabels = {
+  "en": { heading: "Libraries", check: "Check library file…", disconnect: "Disconnect", disconnected: "Disconnected", update: "Update selected", cancel: "Cancel", upToDate: "Library is up to date.", notBound: "This file is not linked to the open document.", notLibrary: "Choose a published .fig library file.", before: "Current", after: "Updated", modified: "Modified", renamed: "Renamed", removed: "Removed", unchanged: "Unchanged" },
+  "ar": { heading: "المكتبات", check: "فحص ملف مكتبة…", disconnect: "فصل", disconnected: "مفصولة", update: "تحديث المحدد", cancel: "إلغاء", upToDate: "المكتبة محدثة.", notBound: "هذا الملف غير مرتبط بالمستند المفتوح.", notLibrary: "اختر ملف مكتبة .fig منشوراً.", before: "الحالي", after: "المحدث", modified: "معدّل", renamed: "أعيدت تسميته", removed: "محذوف", unchanged: "دون تغيير" },
+  "de": { heading: "Bibliotheken", check: "Bibliotheksdatei prüfen…", disconnect: "Trennen", disconnected: "Getrennt", update: "Auswahl aktualisieren", cancel: "Abbrechen", upToDate: "Die Bibliothek ist aktuell.", notBound: "Diese Datei ist nicht mit dem geöffneten Dokument verknüpft.", notLibrary: "Wähle eine veröffentlichte .fig-Bibliotheksdatei.", before: "Aktuell", after: "Neu", modified: "Geändert", renamed: "Umbenannt", removed: "Entfernt", unchanged: "Unverändert" },
+  "es": { heading: "Bibliotecas", check: "Comprobar archivo de biblioteca…", disconnect: "Desconectar", disconnected: "Desconectada", update: "Actualizar selección", cancel: "Cancelar", upToDate: "La biblioteca está actualizada.", notBound: "Este archivo no está vinculado al documento abierto.", notLibrary: "Elige un archivo de biblioteca .fig publicado.", before: "Actual", after: "Nuevo", modified: "Modificado", renamed: "Renombrado", removed: "Eliminado", unchanged: "Sin cambios" },
+  "fr": { heading: "Bibliothèques", check: "Vérifier un fichier de bibliothèque…", disconnect: "Déconnecter", disconnected: "Déconnectée", update: "Mettre à jour la sélection", cancel: "Annuler", upToDate: "La bibliothèque est à jour.", notBound: "Ce fichier n’est pas lié au document ouvert.", notLibrary: "Choisissez un fichier de bibliothèque .fig publié.", before: "Actuel", after: "Nouveau", modified: "Modifié", renamed: "Renommé", removed: "Supprimé", unchanged: "Inchangé" },
+  "it": { heading: "Librerie", check: "Controlla file di libreria…", disconnect: "Disconnetti", disconnected: "Disconnessa", update: "Aggiorna selezionati", cancel: "Annulla", upToDate: "La libreria è aggiornata.", notBound: "Questo file non è collegato al documento aperto.", notLibrary: "Scegli un file di libreria .fig pubblicato.", before: "Attuale", after: "Aggiornato", modified: "Modificato", renamed: "Rinominato", removed: "Rimosso", unchanged: "Invariato" },
+  "ja": { heading: "ライブラリ", check: "ライブラリファイルを確認…", disconnect: "切断", disconnected: "切断済み", update: "選択項目を更新", cancel: "キャンセル", upToDate: "ライブラリは最新です。", notBound: "このファイルは開いているドキュメントにリンクされていません。", notLibrary: "公開された .fig ライブラリファイルを選択してください。", before: "現在", after: "更新後", modified: "変更", renamed: "名前変更", removed: "削除", unchanged: "変更なし" },
+  "ko": { heading: "라이브러리", check: "라이브러리 파일 확인…", disconnect: "연결 해제", disconnected: "연결 해제됨", update: "선택 항목 업데이트", cancel: "취소", upToDate: "라이브러리가 최신 상태입니다.", notBound: "이 파일은 열린 문서에 연결되어 있지 않습니다.", notLibrary: "게시된 .fig 라이브러리 파일을 선택하세요.", before: "현재", after: "업데이트", modified: "수정됨", renamed: "이름 변경", removed: "제거됨", unchanged: "변경 없음" },
+  "pl": { heading: "Biblioteki", check: "Sprawdź plik biblioteki…", disconnect: "Odłącz", disconnected: "Odłączona", update: "Aktualizuj zaznaczone", cancel: "Anuluj", upToDate: "Biblioteka jest aktualna.", notBound: "Ten plik nie jest powiązany z otwartym dokumentem.", notLibrary: "Wybierz opublikowany plik biblioteki .fig.", before: "Obecny", after: "Nowy", modified: "Zmieniono", renamed: "Zmieniono nazwę", removed: "Usunięto", unchanged: "Bez zmian" },
+  "pt-BR": { heading: "Bibliotecas", check: "Verificar arquivo de biblioteca…", disconnect: "Desconectar", disconnected: "Desconectada", update: "Atualizar selecionados", cancel: "Cancelar", upToDate: "A biblioteca está atualizada.", notBound: "Este arquivo não está vinculado ao documento aberto.", notLibrary: "Escolha um arquivo de biblioteca .fig publicado.", before: "Atual", after: "Novo", modified: "Modificado", renamed: "Renomeado", removed: "Removido", unchanged: "Sem alterações" },
+  "ru": { heading: "Библиотеки", check: "Проверить файл библиотеки…", disconnect: "Отключить", disconnected: "Отключена", update: "Обновить выбранные", cancel: "Отмена", upToDate: "Библиотека актуальна.", notBound: "Этот файл не связан с открытым документом.", notLibrary: "Выберите опубликованный файл библиотеки .fig.", before: "Текущий", after: "Новый", modified: "Изменено", renamed: "Переименовано", removed: "Удалено", unchanged: "Без изменений" },
+  "zh-CN": { heading: "组件库", check: "检查组件库文件…", disconnect: "断开连接", disconnected: "已断开", update: "更新所选项", cancel: "取消", upToDate: "组件库已是最新。", notBound: "此文件未关联到当前打开的文档。", notLibrary: "请选择已发布的 .fig 组件库文件。", before: "当前", after: "更新后", modified: "已修改", renamed: "已重命名", removed: "已移除", unchanged: "未变更" }
+};
+
+const libraryAssetLabels = {
+  "en": ["Publish local library", "Published local library:", "This document has no publishable library assets.", "Assets", "Insert", "This library has no components to insert.", "Use the library revision linked to this document."],
+  "ar": ["نشر مكتبة محلية", "نُشرت المكتبة المحلية:", "لا يحتوي هذا المستند على أصول مكتبة قابلة للنشر.", "الأصول", "إدراج", "لا تحتوي هذه المكتبة على مكوّنات قابلة للإدراج.", "استخدم إصدار المكتبة المرتبط بهذا المستند."],
+  "de": ["Lokale Bibliothek veröffentlichen", "Lokale Bibliothek veröffentlicht:", "Dieses Dokument enthält keine veröffentlichbaren Bibliothekselemente.", "Elemente", "Einfügen", "Diese Bibliothek enthält keine Komponenten zum Einfügen.", "Verwende die mit diesem Dokument verknüpfte Bibliotheksversion."],
+  "es": ["Publicar biblioteca local", "Biblioteca local publicada:", "Este documento no tiene recursos de biblioteca que se puedan publicar.", "Recursos", "Insertar", "Esta biblioteca no tiene componentes para insertar.", "Usa la revisión de biblioteca vinculada a este documento."],
+  "fr": ["Publier une bibliothèque locale", "Bibliothèque locale publiée :", "Ce document ne contient aucun élément de bibliothèque publiable.", "Ressources", "Insérer", "Cette bibliothèque ne contient aucun composant à insérer.", "Utilisez la révision de la bibliothèque liée à ce document."],
+  "it": ["Pubblica libreria locale", "Libreria locale pubblicata:", "Questo documento non contiene risorse di libreria pubblicabili.", "Risorse", "Inserisci", "Questa libreria non contiene componenti da inserire.", "Usa la revisione della libreria collegata a questo documento."],
+  "ja": ["ローカルライブラリを公開", "ローカルライブラリを公開しました：", "このドキュメントには公開できるライブラリアセットがありません。", "アセット", "挿入", "このライブラリに挿入できるコンポーネントはありません。", "このドキュメントにリンクされているライブラリのリビジョンを使用してください。"],
+  "ko": ["로컬 라이브러리 게시", "로컬 라이브러리를 게시했습니다:", "이 문서에는 게시할 수 있는 라이브러리 에셋이 없습니다.", "에셋", "삽입", "이 라이브러리에는 삽입할 컴포넌트가 없습니다.", "이 문서에 연결된 라이브러리 리비전을 사용하세요."],
+  "pl": ["Opublikuj lokalną bibliotekę", "Opublikowano lokalną bibliotekę:", "Ten dokument nie zawiera zasobów biblioteki do opublikowania.", "Zasoby", "Wstaw", "Ta biblioteka nie zawiera komponentów do wstawienia.", "Użyj wersji biblioteki powiązanej z tym dokumentem."],
+  "pt-BR": ["Publicar biblioteca local", "Biblioteca local publicada:", "Este documento não tem recursos de biblioteca que possam ser publicados.", "Recursos", "Inserir", "Esta biblioteca não tem componentes para inserir.", "Use a revisão da biblioteca vinculada a este documento."],
+  "ru": ["Опубликовать локальную библиотеку", "Локальная библиотека опубликована:", "В этом документе нет ресурсов библиотеки для публикации.", "Ресурсы", "Вставить", "В этой библиотеке нет компонентов для вставки.", "Используйте версию библиотеки, связанную с этим документом."],
+  "zh-CN": ["发布本地组件库", "已发布本地组件库：", "此文档没有可发布的组件库资源。", "资源", "插入", "此组件库没有可插入的组件。", "请使用与此文档关联的组件库版本。"],
+};
+
+export const libraryLabels = Object.fromEntries(Object.entries(libraryAssetLabels).map(
+  ([code, [publish, published, empty, assets, insert, noAssets, otherRevision]]) =>
+    [code, { ...libraryReviewLabels[code], publish, published, empty, assets, insert, noAssets, otherRevision }]
+));
