@@ -4,15 +4,21 @@ extension Board {
 
   func testFieldTraversal() {}
   func reportEditorStatus() { print("editor-status", notice.stringValue) }
-  func testSaveURL(_ completion: @escaping (URL?) -> Void) { completion(nil) }
+  func testSaveURL(_ completion: @escaping (URL?) -> Void) {
+    completion(trial == "vector-host-replay" ? folder.appendingPathComponent("output.fig") : nil)
+  }
   private func holdDialogSave() async throws {}
-  func testSave() {}
+  func testSave() {
+    if trial == "vector-host-replay" { saveCopy() }
+  }
 
   func testOpen() {
     Task { @MainActor in
       do {
         if trial == "vector-shared-inspector" {
           open(folder.appendingPathComponent("vector-inspector.fig"))
+        } else if trial == "vector-host-replay" {
+          open(folder.appendingPathComponent("input.fig"))
         } else {
           newDesign()
         }
@@ -24,6 +30,10 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         guard let window, window.makeFirstResponder(self) else { throw Failure("Vector witness responder") }
+        if trial == "vector-host-replay" {
+          try await captureVectorOutputs()
+          return
+        }
         if trial == "svg-placement" {
           try await verifySVGPlacement()
           return
@@ -66,6 +76,51 @@ extension Board {
         }
 
         guard let before = state else { throw Failure("Missing initial vector state") }
+
+        if trial == "vector-frame-boolean" {
+          @MainActor func create(_ name: String, _ x: Int, _ y: Int, _ w: Int, _ h: Int,
+                                 parent: String? = nil) async throws -> String {
+            var intent: [String: Any] = ["kind": "create", "shape": parent == nil ? "FRAME" : "RECTANGLE",
+              "name": name, "x": x, "y": y, "width": w, "height": h]
+            if let parent { intent["parentId"] = parent }
+            apply(intent)
+            try await settleVector()
+            guard let id = state?.selection.first else { throw Failure("Missing " + name) }
+            return id
+          }
+          let frame = try await create("Artwork", 120, 100, 220, 160)
+          let base = try await create("Base", 24, 20, 100, 74, parent: frame)
+          let cutter = try await create("Cutter", 56, 40, 44, 34, parent: frame)
+          @MainActor func children() -> [Layer] {
+            let row = state?.rows.first(where: { $0.id == frame })
+            return row?.parts ?? row?.contents ?? []
+          }
+          guard children().map(\.id) == [base, cutter], state?.selection == [cutter]
+          else { throw Failure("Missing sibling rectangle rows") }
+          pointer(.leftMouseDown, 168, 135, .shift)
+          pointer(.leftMouseUp, 168, 135, .shift)
+          try await settleVector()
+          guard state?.selection == [cutter, base] else { throw Failure("Frame sibling selection") }
+          vectorBoolean("SUBTRACT")
+          try await settleVector()
+          guard state?.revision == before.revision + 4, let result = state?.selection.first,
+                children().map(\.id) == [result], let layer = children().first,
+                layer.parentId == frame, [layer.x, layer.y, layer.width, layer.height] == [144, 120, 100, 74]
+          else { throw Failure("Frame Subtract did not create a correctly placed child") }
+          history("undo")
+          try await settleVector()
+          guard state?.selection == [cutter, base], children().map(\.id) == [base, cutter]
+          else { throw Failure("Frame Subtract undo") }
+          history("redo")
+          try await settleVector()
+          guard state?.selection == [result], children().map(\.id) == [result]
+          else { throw Failure("Frame Subtract redo") }
+          if let content = window.contentView {
+            try snapshot(content).write(to: folder.appendingPathComponent("nested-frame-boolean.png"))
+          }
+          print("Passed background nested frame Boolean authoring and history")
+          return
+        }
 
         @MainActor func inspectorControl(_ identifier: String) throws -> NSControl {
           guard let control = inspectorContent.subviews.first(where: {
@@ -380,6 +435,22 @@ extension Board {
         fflush(stdout)
       }
     }
+  }
+
+  private func captureVectorOutputs() async throws {
+    guard let state, state.rows.count == 1, let layer = state.rows.first else {
+      throw Failure("Expected one replay layer")
+    }
+    testSave()
+    try await settleVector()
+    let fig = folder.appendingPathComponent("output.fig")
+    guard try !Data(contentsOf: fig).isEmpty else { throw Failure("Host did not save FIG") }
+    apply(["kind": "select", "ids": [layer.id]])
+    try await settleVector()
+    guard self.state?.selection == [layer.id] else { throw Failure("Replay layer not selected") }
+    let svg = folder.appendingPathComponent("output.svg")
+    try await captureSVGExport(to: svg)
+    print("Captured macOS FIG and SVG")
   }
 
   private func settleVector() async throws {

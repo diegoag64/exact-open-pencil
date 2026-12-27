@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
+import { DOMParser } from "@xmldom/xmldom";
 import { unzipSync } from "fflate";
 import { chromium, expect } from "@playwright/test";
 import { readPDF } from "./pdf.mjs";
@@ -159,10 +160,48 @@ try {
   checkPDF(mixedEntries["Export card.pdf"]);
   assert.deepEqual(await documentState(), beforeMixed, "mixed PDF export must not edit the document");
   await expect(page.locator(".inspector output")).toContainText("Export card.svg — Unsupported effects: Export card");
-  await format.nth(4).selectOption("drawio");
-  await expect(download).toBeDisabled();
+  const selectDrawio = async row => {
+    const revision = () => page.evaluate(() => workspace.state.revision);
+    const before = await revision();
+    await row.selectOption("drawio");
+    await expect.poll(revision).toBeGreaterThan(before);
+  };
+  await selectDrawio(format.nth(4));
+  const checkDrawio = bytes => {
+    const root = new DOMParser({ onError: (_, message) => { throw Error(message); } })
+      .parseFromString(new TextDecoder().decode(bytes), "application/xml").documentElement;
+    assert.equal(root.tagName, "mxfile");
+    assert.equal(root.getElementsByTagName("diagram").length, 1);
+    const cells = Array.from(root.getElementsByTagName("mxCell")).filter(cell => cell.getAttribute("vertex") === "1");
+    assert.equal(cells.length, 1);
+    const geometry = cells[0].getElementsByTagName("mxGeometry")[0];
+    assert.deepEqual([geometry.getAttribute("width"), geometry.getAttribute("height")], ["160", "96"]);
+  };
+  const beforeDrawioZIP = await documentState();
+  const [diagramZIPName, diagramZIP] = await save();
+  assert.equal(diagramZIPName, "Export card.zip");
+  const diagramEntries = unzipSync(diagramZIP);
+  assert.deepEqual(Object.keys(diagramEntries), [
+    "Export card@2x.png", "Export card.svg", "Export card.pdf", "Export card@1x.jpg", "Export card.drawio",
+  ]);
+  checkDrawio(diagramEntries["Export card.drawio"]);
+  assert.deepEqual(await documentState(), beforeDrawioZIP);
   for (const index of [4, 3, 2, 1]) await remove.nth(index).click();
   await expect(format).toHaveCount(1);
+  await selectDrawio(format);
+  await expect(scale).toHaveCount(0);
+  const beforeDrawio = await documentState();
+  const [diagramName, diagram] = await save();
+  assert.equal(diagramName, "Export card.drawio");
+  checkDrawio(diagram);
+  assert.deepEqual(diagram, Buffer.from(diagramEntries[diagramName]));
+  await expect(page.locator(".inspector output")).toContainText("Export card.drawio — Unsupported effects: Export card");
+  assert.deepEqual(await documentState(), beforeDrawio);
+  if (mode === "--drawio-workspace-out") {
+    await page.screenshot({ path: visual });
+    console.log("PASS captured the verified workspace draw.io row and warning in headless Chromium");
+  }
+  console.log("PASS workspace direct draw.io and mixed ZIP contain editable cells without document edits");
   await format.selectOption("pdf");
   await expect(scale).toHaveCount(0);
   await expect(download).toBeEnabled();
@@ -173,7 +212,7 @@ try {
     await page.screenshot({ path: visual });
     console.log("PASS captured the workspace PDF setting and Export button in headless Chromium");
   }
-  console.log("PASS workspace direct PDF and mixed PDF/PNG/JPEG/WebP/SVG ZIP; unsupported rows stay disabled");
+  console.log("PASS workspace direct PDF and mixed PDF/PNG/JPEG/WebP/SVG ZIP");
   await format.selectOption("svg");
   await panel.getByRole("button", { name: "Remove export" }).click();
   await expect(format).toHaveCount(0);

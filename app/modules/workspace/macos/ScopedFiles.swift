@@ -32,8 +32,17 @@ struct ScopedFile: Sendable {
     guard scoped || !requiresScope else { throw ScopedFileError.revokedScope }
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     do { return try action() }
-    catch let error as CocoaError where error.code == .fileReadNoPermission || error.code == .fileWriteNoPermission {
-      throw ScopedFileError.revokedScope
+    catch {
+      let failure = error as NSError
+      switch (failure.domain, failure.code) {
+      case (NSCocoaErrorDomain, CocoaError.fileReadNoPermission.rawValue),
+           (NSCocoaErrorDomain, CocoaError.fileWriteNoPermission.rawValue),
+           (NSPOSIXErrorDomain, Int(EACCES)),
+           (NSPOSIXErrorDomain, Int(EPERM)):
+        throw ScopedFileError.revokedScope
+      default:
+        throw error
+      }
     }
   }
 }
@@ -46,7 +55,8 @@ actor ScopedFileRecords {
 
     var valid: Bool {
       guard let key = try? JSONDecoder().decode([String].self, from: Data(id.utf8)),
-            key.count == 2, key[0] == "draft", !key[1].isEmpty, name.lowercased().hasSuffix(".fig") else {
+            key.count == 2, key[0] == "draft", !key[1].isEmpty,
+            [".fig", ".jam"].contains(where: name.lowercased().hasSuffix) else {
         return false
       }
       return bytes.starts(with: [80, 75, 3, 4]) || bytes.starts(with: "fig-kiwi".utf8)
