@@ -41,7 +41,7 @@ def main():
                 module = destination / "fig-document.mjs"
                 script = module.read_text()
                 if args.base_admission:
-                    anchor = "await applyVariables(request)"
+                    anchor = "await applyVariableOrStyleEdit(request)"
                     replacement = "view.apply(request)"
                 else:
                     anchor = "const size = renderer.measureTextNode(node, width);"

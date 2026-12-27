@@ -1070,6 +1070,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleUpdate":
       case "styleApply":
       case "styleBinding":
+      case "styleRemove":
         return styleError(graph, intent, target => onPage(graph, page, target));
       case "layout": {
         const node = graph.getNode(id);
@@ -1401,9 +1402,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
     const importsTokens = kind === "designTokensImport";
     const mayReshapePath = kind === "variableValue" || kind === "variableMode" || importsTokens;
-    if (kind === "styleBinding" || kind === "componentPropertyDelete" || mayReshapePath) {
+    if (kind === "styleBinding" || kind === "styleRemove" || kind === "componentPropertyDelete" || mayReshapePath) {
       try {
-        if (populateAllFigPages(graph)) {
+        let populated = populateAllFigPages(graph);
+        if (kind === "styleRemove") {
+          for (const candidate of graph.getPages(true)) {
+            if (candidate.internalOnly && populateFigPage(graph, candidate.id)) populated = true;
+          }
+        }
+        if (populated) {
           const error = validate(page, intent, view.selection);
           if (error) return refuse(error);
         }
@@ -1660,6 +1667,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleUpdate":
       case "styleApply":
       case "styleBinding":
+      case "styleRemove":
         created = editStyle(editor, history, page, intent);
         break;
       case "setShaderPaint":
