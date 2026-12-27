@@ -2238,7 +2238,7 @@ async function dropFiles(browser, engine) {
     assert.equal(await output.textContent(), failed);
     await send("body", [text]);
     await output.filter({ hasText: "Unsupported file" }).waitFor();
-    assert.equal(await output.textContent(), "Unsupported file. Choose a .fig document. \u2068notes.txt\u2069");
+    assert.equal(await output.textContent(), "Unsupported file. Choose a .fig, .jam, or .deck document. \u2068notes.txt\u2069");
     assert.equal(await tabs.count(), 4);
     // Drops during a failing save open, and still say that the save failed.
     for (const file of [good("fifth.fig"), text]) {
@@ -2263,7 +2263,7 @@ async function dropFiles(browser, engine) {
       else await tabs.nth(4).waitFor();
       await tab.locator('[data-page][aria-busy="false"]').waitFor();
       assert.match(await output.textContent(), file === text
-        ? /Write cancelled Unsupported file\. Choose a \.fig document\. \u2068notes\.txt\u2069$/ : /Write cancelled$/);
+        ? /Write cancelled Unsupported file\. Choose a \.fig, \.jam, or \.deck document\. \u2068notes\.txt\u2069$/ : /Write cancelled$/);
     }
     if (engine === "chromium") {
       const client = await context.newCDPSession(tab);
@@ -19096,13 +19096,29 @@ async function selectLabelText(browser, engine) {
     await canvas.click({ position });
     const selected = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"][data-selection]:not([data-selection=""])');
     await selected.waitFor();
-    const copy = () => canvas.evaluate((c, host) => {
-      const clipboardData = new DataTransfer();
-      const event = new Event("copy", { bubbles: true, cancelable: true, composed: true });
-      Object.defineProperty(event, "clipboardData", { value: clipboardData });
-      (host ? c.getRootNode().host : c).dispatchEvent(event);
-      return event.defaultPrevented ? clipboardData.getData("text/plain") : null;
-    }, fixture === "turned");
+    const copy = async (stage, expected) => {
+      const result = await canvas.evaluate((c, host) => {
+        const clipboardData = new DataTransfer();
+        const event = new Event("copy", { bubbles: true, cancelable: true, composed: true });
+        Object.defineProperty(event, "clipboardData", { value: clipboardData });
+        const clipboard = navigator.clipboard;
+        const write = clipboard.write;
+        let formats;
+        clipboard.write = async ([item]) => { formats = item.types; };
+        try {
+          (host ? c.getRootNode().host : c).dispatchEvent(event);
+        } finally {
+          clipboard.write = write;
+        }
+        return [event.defaultPrevented, clipboardData.types.includes("text/plain")
+          ? clipboardData.getData("text/plain") : null, formats ?? []];
+      }, fixture === "turned");
+      assert.deepEqual(result, expected, engine + " " + fixture + " copy " + stage);
+      await tab.locator('[data-revision][aria-busy="false"]').waitFor();
+    };
+    const textCopy = [true, expected, []];
+    const layerCopy = [true, null, ["text/html", "text/plain"]];
+    const ignoredCopy = [false, null, []];
     const blue = () => canvas.evaluate((c, turned) => {
       const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
       const { data } = ctx.getImageData(e + (turned ? 64 : 10), f + (turned ? 91 : 48),
@@ -19114,13 +19130,13 @@ async function selectLabelText(browser, engine) {
     const initial = await blue();
     await canvas.dblclick({ position });
     await selected.waitFor();
-    assert.equal(await copy(), expected);
+    await copy("after double-click", textCopy);
     await tab.keyboard.press("Escape");
     await canvas.press("Escape");
     await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
     await canvas.dblclick({ position });
     await selected.waitFor();
-    assert.equal(await copy(), expected);
+    await copy("after double-click from no selection", textCopy);
     await tab.keyboard.press("Escape");
     // Cancel before the worker can return the geometry.
     await canvas.evaluate(c => {
@@ -19129,22 +19145,22 @@ async function selectLabelText(browser, engine) {
     });
     await selected.waitFor();
     assert.equal(await blue(), initial);
-    assert.equal(await copy(), null);
+    await copy("after cancelling pending Enter", layerCopy);
     await canvas.press("Enter");
     await selected.waitFor();
-    assert.equal(await copy(), expected);
+    await copy("after Enter", textCopy);
     const added = await blue() - initial;
     console.log(engine, fixture, "text selection", added);
     assert(added > 1000);
     await canvas.screenshot({ path: capture + "/" + engine + "-" + fixture + "-selected.png" });
     await tab.keyboard.press("Escape");
     await selected.waitFor();
-    assert.equal(await copy(), null);
+    await copy("after Escape", layerCopy);
     assert.equal(await blue(), initial);
     await canvas.press("Enter");
     await selected.waitFor();
     await canvas.evaluate(c => c.getRootNode().activeElement.blur());
-    assert.equal(await copy(), null);
+    await copy("after blur", ignoredCopy);
     assert.equal(await blue(), initial);
     if (fixture === "turned") {
       // WebKit can detach a focused canvas without delivering blur.
@@ -19156,25 +19172,29 @@ async function selectLabelText(browser, engine) {
       await selected.waitFor();
       await canvas.press("Enter");
       await selected.waitFor();
-      assert.equal(await copy(), expected);
+      await copy("before switching to an empty design", textCopy);
       await tab.keyboard.press("Control+Tab");
       await blank.waitFor();
-      assert.equal(await copy(), null);
+      await expect(canvas).toBeFocused();
+      await copy("in the empty design", ignoredCopy);
       await tab.getByTestId("insert").click();
       const rectangle = tab.locator('[data-revision="1"][aria-busy="false"]');
       await rectangle.waitFor();
       await tab.keyboard.press("Control+Shift+Tab");
       await selected.waitFor();
-      assert.equal(await copy(), null);
+      await expect(canvas).toBeFocused();
+      await copy("after returning from the empty design", layerCopy);
       await canvas.press("Enter");
       await selected.waitFor();
-      assert.equal(await copy(), expected);
+      await copy("before switching to a selected rectangle", textCopy);
       await tab.keyboard.press("Control+Tab");
       await rectangle.waitFor();
-      assert.equal(await copy(), null);
+      await expect(canvas).toBeFocused();
+      await copy("with a selected rectangle in another design", layerCopy);
       await tab.keyboard.press("Control+Shift+Tab");
       await selected.waitFor();
-      assert.equal(await copy(), null);
+      await expect(canvas).toBeFocused();
+      await copy("after returning from the rectangle", layerCopy);
     }
     await canvas.press("Escape");
     await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
@@ -27691,6 +27711,108 @@ async function updateLibrary(browser, engine) {
   }
 }
 
+async function editBoundText(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const openFile = async (button, file) => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId(button).click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const canvas = tab.getByLabel("Drawing");
+    const input = tab.locator("textarea.label-input");
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getChildren(graph.getPages()[0].id);
+      const names = ["Bound component", "Inheriting instance", "Overridden instance", "Other inheriting instance"];
+      const [main, ...instances] = names.map(name => roots.find(node => node.name === name));
+      const property = main.componentPropertyDefinitions.find(def => def.name === "Caption" && def.type === "TEXT");
+      return {
+        defaultValue: property.defaultValue,
+        assignments: instances.map(node => node.componentPropertyAssignments?.[property.id] ?? null),
+        texts: [main, ...instances].map(node => {
+          const children = graph.getChildren(node.id);
+          return ["Title", "Caption"].map(name => children.find(child => child.name === name).text);
+        }),
+      };
+    });
+    const check = async (expected, phase) => assert.deepEqual(await snapshot(), expected, engine + " " + phase);
+    const start = async x => {
+      const point = await canvas.evaluate((c, x) => {
+        const rect = c.getBoundingClientRect(), m = c.getContext("2d").getTransform();
+        const p = m.transformPoint({ x, y: 93 });
+        return [rect.left + p.x * rect.width / c.width, rect.top + p.y * rect.height / c.height];
+      }, x);
+      await tab.mouse.dblclick(...point);
+      await expect(input).toHaveAttribute("aria-label", "Title");
+      await expect(input).toBeFocused();
+    };
+    const initial = {
+      defaultValue: "Buy", assignments: [null, "Upgrade", null],
+      texts: [["Buy", "Buy"], ["Buy", "Buy"], ["Upgrade", "Upgrade"], ["Buy", "Buy"]],
+    };
+    const main = {
+      defaultValue: "Buy now", assignments: [null, "Upgrade", null],
+      texts: [["Buy now", "Buy now"], ["Buy now", "Buy now"], ["Upgrade", "Upgrade"], ["Buy now", "Buy now"]],
+    };
+    const occurrence = {
+      ...main, assignments: ["Later", "Upgrade", null],
+      texts: [main.texts[0], ["Later", "Later"], ...main.texts.slice(2)],
+    };
+    await openFile("home-open", "bound-text.fig");
+    await check(initial, "initial bindings");
+    await start(36);
+    await input.fill("Do not save");
+    await expect(input).toHaveValue("Do not save");
+    await ready(0);
+    await check(initial, "uncommitted draft must not change bound text or the default");
+    await input.fill("Buy now");
+    await input.press("Escape");
+    await ready(1);
+    await check(main, "main-component edit must propagate to linked and inheriting layers");
+
+    await start(176);
+    await input.fill("Later");
+    await input.press("Escape");
+    await ready(2);
+    await check(occurrence, "instance edit must be isolated");
+    await tab.screenshot({ path: capture + "/" + engine + "-bound-text.png" });
+    for (const [command, revision, expected] of [
+      ["undo", 3, main], ["undo", 4, initial], ["redo", 5, main], ["redo", 6, occurrence],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(expected, command + " at revision " + revision);
+    }
+
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="6"][aria-busy="false"]').waitFor()
+      .catch(async error => { throw Error(`Bound text save: ${await tab.locator("output").textContent()}`, { cause: error }); });
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-bound-text-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await openFile("home-open", copy);
+    await expect(tab.getByTestId("document")).toContainText(copy);
+    await check(occurrence, "FIG reopen");
+    console.log("Passed workspace direct bound-text editing, draft isolation, undo/redo and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function placeSvgVectors(browser, engine) {
   const markup = '<svg id="Pasted mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">' +
     '<g id="Badge"><path id="Triangle" fill="#1279b0" d="M10 65L50 10L90 65Z"/></g></svg>';
@@ -31005,6 +31127,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
             await authorComponents(client, engine);
             await updateLibrary(client, engine);
+            await editBoundText(client, engine);
             await drawVectors(client, engine);
             await placeSvgVectors(client, engine);
             if (process.env.PENCIL_SHIFT_RESIZE !== "1") {

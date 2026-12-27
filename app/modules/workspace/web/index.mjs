@@ -24,7 +24,7 @@ const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageCropFields = ["x", "y", "width", "height"];
 const boardTools = ["SHAPE_WITH_TEXT", "STICKY", "CONNECTOR", "SECTION", "TEXT"];
 const drawingTools = new Set([...boardTools, "RECTANGLE", "ELLIPSE", "LINE", "FRAME", "POLYGON", "STAR", "PEN", "PENCIL", "SPEC"]);
-const workspaceFile = /\.(fig|jam)$/i;
+const workspaceFile = /\.(fig|jam|deck)$/i;
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -1553,7 +1553,7 @@ class Workspace {
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
           <select class="copies" hidden></select><a class="download-copy" hidden></a>
-          <input type="file" id="open-fig-file" accept=".fig,.jam" hidden>
+          <input type="file" id="open-fig-file" accept=".fig,.jam,.deck" hidden>
         </aside>
       </div>`;
     this.find = (q) => root.querySelector(q);
@@ -2104,7 +2104,7 @@ class Workspace {
         }
       };
       control.onblur = event => {
-        if (root.activeElement === control || this.typography.includes(event.relatedTarget)) return;
+        if (root.activeElement === control || this.isLabelFormatControl(event.relatedTarget)) return;
         const label = this.textSelection;
         if (label && event.relatedTarget !== label.input) this.finishLabelInput();
       };
@@ -3557,7 +3557,9 @@ class Workspace {
     };
     input.addEventListener("compositionend", e => selection.endComposition(e.data));
     input.onselectionchange = () => {
-      if (this.textSelection === selection && selection.changed && !input.hasAttribute("aria-invalid")) this.previewLabel(selection);
+      if (this.textSelection !== selection) return;
+      if (selection.changed && !input.hasAttribute("aria-invalid")) this.previewLabel(selection);
+      this.inspectSharedStyles();
     };
     input.onkeyup = e => {
       if (e.key === "Enter") delete selection.decorationEnter;
@@ -3656,7 +3658,7 @@ class Workspace {
       }
     };
     input.onblur = event => {
-      if (!selection.linking && !this.typography.includes(event.relatedTarget)) this.finishLabelInput();
+      if (!selection.linking && !this.isLabelFormatControl(event.relatedTarget)) this.finishLabelInput();
     };
     this.host.shadowRoot.append(input);
     input.focus({ preventScroll: true });
@@ -4061,7 +4063,7 @@ class Workspace {
     const saved = intent.changes ?? [{ start: 0, end: label.text.length, text }];
     if (label.rich) {
       label.rich.saving = saved;
-      splitLabelTyping(label);
+      splitLabelTyping(label, !!this.formatDestination);
     } else label.replacing = saved[0];
     try {
       await this.applyOnce(intent);
@@ -4244,10 +4246,13 @@ class Workspace {
           }
           continue;
         }
+        if (toggle === "sharedStyle" && input.kind === "styleApplyRange" && label.text !== value) continue;
         const revision = this.state.revision;
         const direction = this.labelDirection(label);
         try {
-          const intent = { kind: "formatText", id: label.id, toggle, start, end, input };
+          const intent = toggle === "sharedStyle"
+            ? input.kind === "styleApplyRange" ? { ...input, start, end } : input
+            : { kind: "formatText", id: label.id, toggle, start, end, input };
           if (preview) preview.intent = intent;
           await this.applyOnce(intent);
         } finally {
@@ -4311,6 +4316,7 @@ class Workspace {
     selection.input.onblur = null;
     selection.input.remove();
     this.inspectLink();
+    this.inspectSharedStyles();
     if (focused && repaint && !this.closed) selection.canvas.focus({ preventScroll: true });
     selection.raster?.bitmap.close();
     if (repaint) this.paint();
@@ -5492,7 +5498,7 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || message.op === "open" || message.op === "draftCanvasGap" ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "styleApply", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -6028,7 +6034,8 @@ class Workspace {
     const tab = this.tabs.get(id);
     const background = id !== this.active;
     // A language switch while the worker serializes must not rename this copy.
-    const extension = tab.state.documentKind === "board" ? ".jam" : ".fig";
+    const extension = /\.deck$/i.test(tab.filename) || tab.state.documentKind === "slides" ? ".deck"
+      : tab.state.documentKind === "board" ? ".jam" : ".fig";
     const name = tab.filename.replace(workspaceFile, "") + savePanelLabels(this.language).suffix + extension;
     const { revision, data } = await this.ask(tab.worker, {
       op: "save",
@@ -6128,7 +6135,8 @@ class Workspace {
   }
   labelCopyDownload() {
     const link = this.find(".download-copy");
-    link.textContent = this.copyText.download.replace("FIG", /\.jam$/i.test(link.download) ? "JAM" : "FIG");
+    const format = link.download?.match(workspaceFile)?.[1].toUpperCase() ?? "FIG";
+    link.textContent = this.copyText.download.replace("FIG", format);
   }
   showFontIssues() {
     const issues = this.state?.fontIssues ?? [];
@@ -7292,6 +7300,14 @@ class Workspace {
     menu.setAttribute("aria-label", editFormula);
     menu.replaceChildren(...formulaOptions);
   }
+  isLabelFormatControl(control) {
+    return this.typography.includes(control) ||
+      !!(control?.matches("select[data-style-kind]") && this.sharedStyleGroup.contains(control));
+  }
+  hasSharedStyleRange(label, kind) {
+    return label?.changed && (kind === "text" || kind === "fill") &&
+      label.input.selectionStart < label.input.selectionEnd;
+  }
   inspectSharedStyles(row = this.selected()) {
     const group = this.sharedStyleGroup;
     const choices = row ? this.state.sharedStyles ?? [] : [];
@@ -7311,12 +7327,36 @@ class Workspace {
         entry.dataset.styleKind = kind;
         const label = document.createElement("label"), select = document.createElement("select");
         select.dataset.styleKind = kind;
+        select.onpointerdown = () => {
+          if (this.textSelection) select.focus({ preventScroll: true });
+        };
+        select.onkeydown = event => {
+          if (event.key === "Escape" && this.textSelection) {
+            event.stopPropagation();
+            this.textSelection.input.focus({ preventScroll: true });
+          }
+        };
+        select.onblur = event => {
+          const draft = this.textSelection;
+          if (draft && this.host.shadowRoot.activeElement !== select &&
+              event.relatedTarget !== draft.input && !this.isLabelFormatControl(event.relatedTarget)) this.finishLabelInput();
+        };
         select.onchange = () => {
           const choice = this.state.sharedStyles.find(style => style.kind === kind);
           const styleId = select.value || null;
-          if (this.busy || !choice || (styleId !== null && !choice.styles.some(style => style.id === styleId)))
+          const draft = this.textSelection?.id === row.id ? this.textSelection : null;
+          const range = this.hasSharedStyleRange(draft, kind);
+          if (this.busy || !choice || draft?.preedit || draft?.point || draft?.linking ||
+              (styleId !== null && !choice.styles.some(style => style.id === styleId)))
             return this.inspectSharedStyles();
-          if (styleId !== choice.styleId) this.apply({ kind: "styleApply", id: row.id, styleKind: kind, styleId });
+          if (!range && styleId === choice.styleId) return;
+          const intent = { kind: range ? "styleApplyRange" : "styleApply", id: row.id, styleKind: kind, styleId };
+          if (draft?.changed) {
+            if (!this.canFormatLabel(draft)) return this.inspectSharedStyles();
+            this.formatDestination = select;
+            return this.formatLabel(draft, "sharedStyle", undefined, intent);
+          }
+          this.apply(intent);
         };
         label.append(document.createElement("span"), select);
         entry.append(label);
@@ -7354,7 +7394,10 @@ class Workspace {
       const [text, select] = label.children;
       text.textContent = kindLabels[kind];
       const options = [{ id: "", name: none }, ...styles];
-      if (styleId !== null && !styles.some(style => style.id === styleId))
+      const draft = this.textSelection?.id === row.id ? this.textSelection : null;
+      const range = this.hasSharedStyleRange(draft, kind);
+      if (range) options.unshift({ id: "__range__", name: "—", disabled: true });
+      else if (styleId !== null && !styles.some(style => style.id === styleId))
         options.push({ id: styleId, name: missing ? unavailable : currentName, disabled: true });
       if (select.options.length !== options.length ||
           options.some(({ id, name, disabled }, i) => select.options[i].value !== id ||
@@ -7364,8 +7407,9 @@ class Workspace {
           option.disabled = !!disabled;
           return option;
         }));
-      select.value = styleId ?? "";
-      select.disabled = this.busy;
+      if (range) select.selectedIndex = 0;
+      else select.value = styleId ?? "";
+      select.disabled = this.busy && !(this.retainingLabel && select === this.formatDestination);
       if (!form) return;
       const [name, create, update] = form.children;
       name.setAttribute("aria-label", nameLabel);
@@ -7898,8 +7942,10 @@ class Workspace {
     this.presentationBar.querySelector("label span").textContent = time;
     this.presentationPrev.textContent = prev;
     this.presentationNext.textContent = next;
-    this.presentationPrev.setAttribute("aria-disabled", String(!pres || pres.slideIndex === 0));
-    this.presentationNext.setAttribute("aria-disabled", String(!pres || pres.slideIndex === slides.length - 1));
+    this.presentationPrev.setAttribute("aria-disabled", String(!pres || (pres.buildStartedAt === null &&
+      pres.slideIndex === 0 && !pres.buildClicks)));
+    this.presentationNext.setAttribute("aria-disabled", String(!pres || (pres.buildStartedAt === null && pres.slideIndex === slides.length - 1 &&
+      pres.buildClicks + 1 >= (pres.slide.buildDurations?.length ?? 0))));
     const indicator = pres ? `${slide} ${(pres.slideIndex + 1).toLocaleString(language)} / ${slides.length.toLocaleString(language)}` : "";
     if (this.presentationSlide.textContent !== indicator) this.presentationSlide.textContent = indicator;
     this.presentationPlay.textContent = pres && pres.startedAt !== null ? pause : play;
@@ -7924,16 +7970,18 @@ class Workspace {
     this.presentation = {
       tab: this.active, worker: this.worker, page, visit, revision, activePane, viewport,
       slideIndex: -1, time: 0, seek: 0, startedAt: null, frame: null,
+      buildClicks: 0, buildTime: 0, buildStartedAt: null,
     };
     this.goToPresentationSlide(0);
     this.presentationBar.focus();
   }
-  goToPresentationSlide(index) {
+  goToPresentationSlide(index, completeBuild = false) {
     const pres = this.presentation;
     if (!pres) return;
     const { slides } = this.state.presentationSlides;
     const slideIndex = Math.min(Math.max(index, 0), slides.length - 1);
     if (slideIndex === pres.slideIndex) return;
+    pres.buildStartedAt = null;
     this.stopPresentationPlayback(pres);
     pres.bitmap?.close();
     pres.bitmap = null;
@@ -7942,49 +7990,98 @@ class Workspace {
     pres.slideIndex = slideIndex;
     pres.slide = slides[slideIndex];
     pres.time = 0;
-    pres.seek++;
+    this.setPresentationBuild(pres, completeBuild ? (pres.slide.buildDurations?.length ?? 1) - 1 : 0,
+      !completeBuild);
     if (pres.slide.duration && pres.slide.autoplay) this.startPresentationPlayback(pres);
     else {
       this.syncPresentationControl();
+      this.schedulePresentationFrame(pres);
       this.requestPresentation(pres);
     }
     this.paint();
   }
   stepPresentation(delta) {
-    if (this.presentation) this.goToPresentationSlide(this.presentation.slideIndex + delta);
+    const pres = this.presentation;
+    if (!pres || !this.currentPresentation(pres)) return;
+    const count = pres.slide.buildDurations?.length ?? 0;
+    const clicks = pres.buildClicks + delta;
+    if (clicks >= 0 && clicks < count) {
+      this.setPresentationBuild(pres, clicks, delta > 0);
+    } else {
+      const target = pres.slideIndex + delta;
+      if (target >= 0 && target < this.state.presentationSlides.slides.length) {
+        this.goToPresentationSlide(target, delta < 0);
+        return;
+      }
+      if (pres.buildStartedAt === null) return;
+      this.setPresentationBuild(pres, pres.buildClicks, false);
+    }
+    this.syncPresentationControl();
+    this.schedulePresentationFrame(pres);
+    this.requestPresentation(pres);
+  }
+  setPresentationBuild(pres, clicks, play) {
+    const duration = pres.slide.buildDurations?.[clicks] ?? 0;
+    pres.buildClicks = clicks;
+    const moving = play && duration > 0;
+    pres.buildTime = moving ? 0 : duration;
+    pres.buildStartedAt = moving ? performance.now() : null;
+    pres.seek++;
   }
   startPresentationPlayback(pres) {
     if (!this.currentPresentation(pres) || !pres.slide.duration) return;
-    const { duration, loop } = pres.slide;
+    const { duration } = pres.slide;
     if (pres.time >= duration) {
       pres.time = 0;
       pres.seek++;
     }
     pres.startedAt = performance.now() - pres.time * 1000;
-    const step = () => {
-      pres.frame = null;
-      if (!this.currentPresentation(pres) || pres.startedAt === null) return;
-      const elapsed = Math.max(0, (performance.now() - pres.startedAt) / 1000);
-      pres.time = loop ? elapsed % duration : Math.min(elapsed, duration);
-      this.presentationRange.value = pres.time;
-      if (!loop && elapsed >= duration) {
-        this.stopPresentationPlayback(pres);
-        this.syncPresentationControl();
-      } else pres.frame = requestAnimationFrame(step);
-      this.requestPresentation(pres);
-    };
     this.syncPresentationControl();
-    pres.frame = requestAnimationFrame(step);
+    this.schedulePresentationFrame(pres);
     this.requestPresentation(pres);
   }
+  schedulePresentationFrame(pres) {
+    if (pres.frame !== null) return;
+    if (pres.startedAt === null && pres.buildStartedAt === null) return;
+    pres.frame = requestAnimationFrame(() => {
+      pres.frame = null;
+      if (!this.currentPresentation(pres)) return;
+      const now = performance.now();
+      if (pres.startedAt !== null) {
+        const { duration, loop } = pres.slide;
+        const elapsed = Math.max(0, (now - pres.startedAt) / 1000);
+        pres.time = loop ? elapsed % duration : Math.min(elapsed, duration);
+        this.presentationRange.value = pres.time;
+        if (!loop && elapsed >= duration) {
+          pres.startedAt = null;
+          this.syncPresentationControl();
+        }
+      }
+      if (pres.buildStartedAt !== null) {
+        const duration = pres.slide.buildDurations[pres.buildClicks];
+        const elapsed = Math.max(0, (now - pres.buildStartedAt) / 1000);
+        pres.buildTime = Math.min(elapsed, duration);
+        if (elapsed >= duration) {
+          pres.buildStartedAt = null;
+          this.syncPresentationControl();
+        }
+      }
+      this.schedulePresentationFrame(pres);
+      this.requestPresentation(pres);
+    });
+  }
   stopPresentationPlayback(pres) {
-    if (pres.frame !== null) cancelAnimationFrame(pres.frame);
-    pres.frame = pres.startedAt = null;
+    pres.startedAt = null;
+    if (pres.buildStartedAt === null && pres.frame !== null) {
+      cancelAnimationFrame(pres.frame);
+      pres.frame = null;
+    }
   }
   endPresentation(repaint = true) {
     const pres = this.presentation;
     if (!pres) return;
     this.presentation = null;
+    pres.buildStartedAt = null;
     this.stopPresentationPlayback(pres);
     pres.bitmap?.close();
     delete this.presentationBar.dataset.slide;
@@ -7993,16 +8090,21 @@ class Workspace {
     if (repaint) this.paint();
   }
   async requestPresentation(pres) {
-    const { time, seek, viewport, slide, slideIndex, revision, visit, activePane, worker } = pres;
+    const { time, seek, viewport, slide, slideIndex, revision, visit, activePane, worker, buildTime, buildClicks } = pres;
+    const buildClock = slide?.buildDurations ? { clicks: buildClicks, time: buildTime } : undefined;
     if (worker.motionPending || !this.currentPresentation(pres)) return;
     worker.motionPending = true;
     const currentSample = () => this.currentPresentation(pres) && pres.seek === seek &&
-      (pres.startedAt !== null || pres.time === time);
+      (pres.startedAt !== null || pres.time === time) &&
+      (pres.buildStartedAt !== null || pres.buildTime === buildTime);
     try {
-      const result = await this.ask(worker, { op: "samplePresentation", slideIndex, revision, visit, activePane, time, viewport });
+      const result = await this.ask(worker, {
+        op: "samplePresentation", slideIndex, revision, visit, activePane, time, viewport, ...(buildClock && { buildClock }),
+      });
       if (!currentSample()) return;
       if (result.slideIndex !== slideIndex || result.slideId !== slide.id ||
-          result.revision !== revision || result.visit !== visit || result.time !== time)
+          result.revision !== revision || result.visit !== visit || result.time !== time ||
+          result.buildClock?.clicks !== buildClock?.clicks || result.buildClock?.time !== buildClock?.time)
         throw Error("Stale presentation sample");
       const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
       if (!currentSample()) return bitmap.close();
@@ -8018,12 +8120,13 @@ class Workspace {
       }
     } finally {
       worker.motionPending = false;
-      this.resumeMotionSampling(worker, pres, seek, time);
+      this.resumeMotionSampling(worker, pres, seek, time, buildTime);
     }
   }
-  resumeMotionSampling(worker, sampled, seek, time) {
+  resumeMotionSampling(worker, sampled, seek, time, buildTime) {
     const current = this.presentation ?? this.motionScrub;
-    if (current?.worker !== worker || (current === sampled && current.seek === seek && current.time === time)) return;
+    if (current?.worker !== worker ||
+        (current === sampled && current.seek === seek && current.time === time && current.buildTime === buildTime)) return;
     if (this.presentation) this.requestPresentation(current);
     else this.requestMotion(current);
   }

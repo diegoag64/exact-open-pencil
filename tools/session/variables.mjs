@@ -424,6 +424,9 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
     const style = figma.createTextStyle();
     style.name = name;
     style.fontSize = 14;
+    const fill = figma.createPaintStyle();
+    fill.name = name + " paint";
+    fill.paints = [{ type: "SOLID", color: { r: 1, g: 0, b: 0 } }];
     figma.getNodeById(layer.id).textStyleId = style.id;
     figma.getNodeById(range.id).setRangeTextStyleId(0, 3, style.id);
     figma.getNodeById(far.id).textStyleId = style.id;
@@ -498,6 +501,46 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
       equal(state(port.graph), state(reference.graph), "undo like Core");
     }
     await roundTrip(original);
+    both({ kind: "styleBinding", styleId: exact.style.id, field: "fontSize", variableId: variable.id },
+      () => source.style.setBoundVariable("fontSize", variable));
+    const rangeState = graph => {
+      const node = named(graph, " range");
+      const styles = new Map([...graph.getAllNodes()].filter(node => node.sharedStyleType)
+        .map(node => [node.source.id, node.name]));
+      return characterStyles(node, 0, node.text.length).map(style => [
+        style.fontSize, style.fills[0]?.color, styles.get(style.textStyleId), styles.get(style.fillStyleId),
+      ]);
+    };
+    const sourceRange = source.figma.getNodeById(source.range.id);
+    const originalRange = rangeState(port.graph);
+    both({ kind: "styleApplyRange", id: exact.range.id, styleKind: "text", styleId: exact.style.id, start: 4, end: 6 },
+      () => sourceRange.setRangeTextStyleId(4, 6, source.style.id));
+    both({ kind: "styleApplyRange", id: exact.range.id, styleKind: "fill",
+      styleId: named(port.graph, " paint").source.id, start: 4, end: 6 },
+    () => sourceRange.setRangeFillStyleId(4, 6, named(reference.graph, " paint").source.id));
+    const appliedRange = rangeState(port.graph);
+    equal(appliedRange, rangeState(reference.graph), "range styles match Core");
+    equal(appliedRange.slice(4, 6), Array(2).fill([24, { r: 1, g: 0, b: 0, a: 1 }, name, name + " paint"]));
+    equal([appliedRange.slice(0, 4), appliedRange[6]], [originalRange.slice(0, 4), originalRange[6]],
+      "untouched characters keep their original styles");
+    for (const [label, expected] of [["apply", appliedRange], ["undo", originalRange]]) {
+      if (label === "undo") {
+        for (let i = 0; i < 2; i++) {
+          send(view, { kind: "undo" });
+          measured(() => editor.undo.undo());
+        }
+      }
+      const reopened = await openArchive((await port.save()).data);
+      const core = await parseFigFile((await figFormat.writeDocument(reference.graph)).data, { populate: "first-page" });
+      try {
+        equal(rangeState(reopened.graph), rangeState(core), label + " matches independently reopened Core FIG");
+        equal(rangeState(reopened.graph), expected, label + " survives FIG reopen");
+      } finally {
+        reopened.close();
+        stopFigReaderWorker(core);
+      }
+    }
+    console.log("range styles: text and fill application and undo match Core after independent FIG reopen");
     session.close();
     console.log("text bindings", JSON.stringify({ bound, undoEdits: 2, reopenedLikeCore: true }));
   } finally {
