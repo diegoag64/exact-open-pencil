@@ -15,19 +15,21 @@ if len(args) == 2 and args[0] in ("--visual-out", "--jsx-out", "--code-out"):
     output = Path(args[1]).resolve()
     args = [args[0], str(output)]
 elif len(args) == 2 and args[0] in ("--workspace-out", "--pptx-workspace-out", "--html-deck-out", "--lottie-workspace-out",
-                                   "--drawio-workspace-out", "--cancel-workspace-out"):
+                                   "--drawio-workspace-out", "--cancel-workspace-out", "--html-font-out"):
     workspace_out = [args[0], str(Path(args[1]).resolve())]
     args = []
 elif args in (["--pptx-negative-control"], ["--html-negative-control"], ["--html-asset-negative-control"],
-              ["--lottie-negative-control"]):
+              ["--lottie-negative-control"], ["--html-font-negative-control"]):
     workspace_out, args = args, []
 elif args not in ([], ["--negative-control"], ["--pdf-negative-control"], ["--jsx-negative-control"],
-                  ["--code-negative-control"], ["--drawio-negative-control"], ["--cancel-negative-control"]):
+                  ["--code-negative-control"], ["--drawio-negative-control"], ["--cancel-negative-control"],
+                  ["--matrix-negative-control"]):
     sys.exit("usage: tools/export.py [--negative-control | --pdf-negative-control | --pptx-negative-control | "
-             "--html-negative-control | --html-asset-negative-control | --lottie-negative-control | --jsx-negative-control | "
-             "--code-negative-control | --drawio-negative-control | --cancel-negative-control | "
+             "--html-negative-control | --html-asset-negative-control | --html-font-negative-control | "
+             "--lottie-negative-control | --jsx-negative-control | "
+             "--code-negative-control | --drawio-negative-control | --cancel-negative-control | --matrix-negative-control | "
              "--visual-out PROOF.png | --workspace-out PROOF.png | --pptx-workspace-out PROOF.png | "
-             "--html-deck-out PROOF.png | --lottie-workspace-out PROOF.png | --jsx-out PROOF.png | "
+             "--html-deck-out PROOF.png | --html-font-out PROOF.png | --lottie-workspace-out PROOF.png | --jsx-out PROOF.png | "
              "--code-out PROOF.png | --drawio-workspace-out PROOF.png | "
              "--cancel-workspace-out PROOF.png]")
 

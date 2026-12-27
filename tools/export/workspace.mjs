@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
 import { DOMParser } from "@xmldom/xmldom";
@@ -14,6 +14,14 @@ const [work, mode, visual] = process.argv.slice(2);
 const deck = JSON.parse(await readFile(join(work, "deck.json"), "utf8"));
 const deckPage = await readFile(join(work, "deck.html"), "utf8");
 const deckSite = unzipSync(await readFile(join(work, "deck.zip")));
+for (const scope of ["node", "selection"]) {
+  const entry = `html-${scope}.html`;
+  deckSite[entry] = await readFile(join(work, entry));
+}
+const fontSite = unzipSync(await readFile(join(work, "deck-fonts.zip")));
+const [fontEntry] = Object.keys(fontSite).filter(name => name.endsWith(".ttf"));
+assert(fontEntry, "font ZIP must contain the test face");
+if (mode === "--html-font-negative-control") delete fontSite[fontEntry];
 if (mode === "--html-negative-control") {
   const [first, second] = deckPage.match(/<section class="op-deck-slide[^"]*"[\s\S]*?<\/section>/g);
   deckSite["Single.html"] = Buffer.from(deckPage.replace(first + second, second + first));
@@ -31,7 +39,8 @@ const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "ap
   ".html": "text/html; charset=utf-8", ".css": "text/css", ".png": "image/png" };
 const server = createServer(async ({ url }, res) => {
   if (url === "/") return res.setHeader("content-type", "text/html").end(html);
-  const asset = url.startsWith("/deck/") && deckSite[url.slice("/deck/".length)];
+  const asset = url.startsWith("/deck/") ? deckSite[url.slice("/deck/".length)]
+    : url.startsWith("/font-deck/") ? fontSite[url.slice("/font-deck/".length)] : undefined;
   if (asset) return res.setHeader("content-type", mime[extname(url)] ?? "application/octet-stream").end(asset);
   const path = ["/workspace.fig", "/presentation.fig", "/motion.fig"].includes(url) ? join(work, url)
     : /^\/web\/[\w.-]+$/.test(url) ? join(work, url)
@@ -410,16 +419,21 @@ try {
   await expect(page.locator(".inspector output")).not.toContainText("abort");
   console.log("PASS workspace closing a tab mid-export releases the workspace");
 
-  for (const entry of ["Single.html", "Deck.html"]) {
+  for (const [folder, entry] of [["deck", "Single.html"], ["deck", "Deck.html"], ["font-deck", "Deck.html"]]) {
     const show = await browser.newPage({ viewport: { width: 320, height: 180 }, reducedMotion: "reduce" });
     const outside = [];
+    const fonts = [];
     await show.context().route("**/*", route => {
-      const url = route.request().url();
-      if (url.startsWith(origin) || url.startsWith("data:")) return route.continue();
-      outside.push(url);
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin === origin || url.protocol === "data:") {
+        if (request.resourceType() === "font") fonts.push(url.pathname);
+        return route.continue();
+      }
+      outside.push(url.href);
       return route.abort();
     });
-    await show.goto(`${origin}/deck/${entry}`);
+    await show.goto(`${origin}/${folder}/${entry}`);
     await expect(show.locator(".op-deck-slide")).toHaveCount(3);
     const shows = async index => {
       await expect(show.locator(".op-deck-slide:visible")).toHaveCount(1);
@@ -428,7 +442,23 @@ try {
       assert.equal(new URL(show.url()).hash, `#${index + 1}`);
     };
     await shows(0);
-    const shot = (await show.screenshot()).toString("base64");
+    if (folder === "font-deck") {
+      await show.evaluate(() => document.fonts.ready.then(() => undefined));
+      assert.deepEqual(fonts, [`/${folder}/${fontEntry}`], "the deck must request its local bundled font");
+      const title = show.locator(".op-deck-slide:visible").getByText("Opener", { exact: true });
+      const cdp = await show.context().newCDPSession(show);
+      await cdp.send("DOM.enable");
+      await cdp.send("CSS.enable");
+      const { root } = await cdp.send("DOM.getDocument");
+      const id = await title.evaluate(element => element.closest("[data-open-pencil-node-id]").dataset.openPencilNodeId);
+      const { nodeId } = await cdp.send("DOM.querySelector", {
+        nodeId: root.nodeId, selector: `[data-open-pencil-node-id="${id}"]`,
+      });
+      const rendered = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
+      assert(rendered.fonts.some(({ isCustomFont, glyphCount }) => isCustomFont && glyphCount > 0),
+        "the deck title must draw with bundled Inter");
+    }
+    const shot = await show.screenshot();
     const pixel = await show.evaluate(async data => {
       const image = new Image();
       image.src = "data:image/png;base64," + data;
@@ -436,7 +466,7 @@ try {
       const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
       context.drawImage(image, 0, 0);
       return [...context.getImageData(48, 128, 1, 1).data];
-    }, shot);
+    }, shot.toString("base64"));
     assert.deepEqual(pixel, [255, 204, 0, 255], `${entry} must draw its bundled picture`);
     if (mode === "--html-deck-out" && entry === "Single.html") await show.screenshot({ path: visual });
     for (const [key, index] of [["ArrowRight", 1], ["Space", 2], ["ArrowRight", 2]]) {
@@ -448,9 +478,20 @@ try {
     await show.keyboard.press("ArrowLeft");
     await shows(1);
     assert.deepEqual(outside, [], "the deck must not need the network");
+    if (mode === "--html-font-out" && folder === "font-deck") await writeFile(visual, shot);
     await show.close();
   }
   console.log("PASS HTML deck presents its slides in order in headless Chromium, inline and packaged, with its picture");
+  console.log("PASS headless Chromium draws the HTML deck title with bundled Inter and makes no external requests");
+  const standalone = await browser.newPage({ viewport: { width: 720, height: 240 } });
+  for (const scope of ["node", "selection"]) {
+    await standalone.goto(`${origin}/deck/html-${scope}.html`);
+    await expect(standalone.getByText("Middle", { exact: true })).toBeVisible();
+    if (scope === "selection") await expect(standalone.getByText("Opener", { exact: true })).toBeVisible();
+    else await expect(standalone.getByText("Opener", { exact: true })).toHaveCount(0);
+  }
+  await standalone.close();
+  console.log("PASS headless Chromium displays the correct HTML selection and node text");
 } finally {
   await browser.close();
   server.close();
