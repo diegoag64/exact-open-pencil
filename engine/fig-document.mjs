@@ -672,6 +672,32 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       row.width = n.width;
       row.height = n.height;
     }
+    if (!row.nested && row.type) {
+      const page = graph.pageOf(n.id);
+      const targets = [];
+      const collect = parent => {
+        const children = graph.getChildren(parent.id);
+        if (parent.itemReverseZIndex) children.reverse();
+        for (const child of children) {
+          if (editableLabel(child, page, graph) && !child.text.includes("\r")) {
+            const [a, c, x, b, d, y] = getWorldMatrix(child, graph);
+            targets.push({ id: child.id, name: child.name, parentId: child.parentId, nested: true,
+              editableText: true, textBox: true, x, y, width: child.width, height: child.height,
+              axes: [a, b, c, d, 0, 0], bounds: getAxisAlignedWorldBounds(child, graph) });
+          } else if (child.childIds.length && child.visible && !child.locked && !child.internalOnly && !child.isMask) {
+            collect(child);
+          }
+        }
+      };
+      if (n.visible && !n.locked && !n.internalOnly && !n.isMask) collect(n);
+      if (targets.length) {
+        row.contents = targets;
+        row.boundTextContents = true;
+        row.clip = clipsChildren(n);
+        row.ownsGaps = true;
+        continue;
+      }
+    }
     const world = transformed || (n.type === "SECTION" && transformedSection(n));
     if (world) {
       // Raster offsets remain relative to the saved origin. Store the
@@ -967,7 +993,7 @@ async function projection(index = chapter, prepared) {
         state.imageCropWindow = imageCropWindow(graph, node, index);
       }
     }
-    if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page)) {
+    if (state.selection.length === 1 && editableLabel(graph.getNode(state.selection[0]), state.page, graph)) {
       state.textTarget = state.selection[0];
       const node = graph.getNode(state.textTarget);
       state.textLink = textLinkAt(node, 0);
@@ -1312,7 +1338,9 @@ async function drawPageFrames(page, rasterizer, { changedTextIds = [], onProgres
 // selection before the session changes history or the original archive.
 async function prepareReplacement(renderer, intent, insertionStyle, decoration) {
   const { id, start, end, text, kind, changes } = intent;
-  const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [id] });
+  const page = graph.pageOf(id);
+  const owner = graph.closest(id, node => node.parentId === page);
+  const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [owner.id] });
   const original = preview.getNode(id);
   const ordered = kind === "editText";
   if (ordered && changedText(original.text, changes) !== text) throw Error("Invalid text draft");
@@ -1351,9 +1379,9 @@ async function prepareReplacement(renderer, intent, insertionStyle, decoration) 
   // The editor measures overflowing lines even on fixed boxes. Core uses
   // this height for the offscreen surfaces that draw shadows.
   if (label.textAutoResize === "NONE" && (changed || decoration)) preview.updateNode(id, { derivedTextHeight: renderer.measureTextNode(label, label.width)?.height || null });
-  const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => alignedInk(exportBounds(preview, [id])));
+  const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => alignedInk(exportBounds(preview, [owner.id])));
   if (bounds && !fitsRaster(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY)) return null;
-  return { preview, bounds, label };
+  return { preview, bounds, label, owner };
 }
 
 function prepareDraft(renderer, node, { text, changes, textSession, lengthPreview, colorPreview, start, end }) {
@@ -1489,10 +1517,9 @@ async function draftLabel(node, request) {
   if (!validTextInput(text) || !Number.isInteger(start) || !Number.isInteger(end) ||
       start < 0 || end < start || end > text.length) throw Error("Invalid text draft");
   return withHeadlessExport(async (renderer, kit) => {
-    const id = node.id;
     const prepared = await prepareDraft(renderer, node, request);
     if (!prepared) throw Error("text-too-large");
-    const { preview, bounds, label } = prepared;
+    const { preview, bounds, label, owner } = prepared;
     const editor = new TextEditor(kit);
     editor.setRenderer(renderer);
     try {
@@ -1513,12 +1540,13 @@ async function draftLabel(node, request) {
       const textLink = textLinkAt(label, offset);
       const caseStyle = await caseAt(label, offset, start, end);
       const box = { width: label.width, height: label.height };
-      if (isTransformed(label)) Object.assign(box, projectedBox(label, preview, label));
-      if (!bounds) return { box, ...ink, textLink, caseStyle, images: [] };
+      if (label.id === owner.id && isTransformed(label)) Object.assign(box, projectedBox(label, preview, label));
+      if (!bounds) return { box, ...ink, textLink, caseStyle, rasterId: owner.id, images: [] };
       const data = withTextInkMeasurer(text => measureInk(renderer, text),
-        () => renderLabel(kit, renderer, [id], bounds, preview));
+        () => renderLabel(kit, renderer, [owner.id], bounds, preview));
       if (!data) throw Error("Cannot render text draft");
-      return { box, ...ink, textLink, caseStyle, images: [{ id, data, dx: bounds.minX - node.x, dy: bounds.minY - node.y }] };
+      return { box, ...ink, textLink, caseStyle, rasterId: owner.id,
+        images: [{ id: owner.id, data, dx: bounds.minX - owner.x, dy: bounds.minY - owner.y }] };
     } finally {
       editor.stop();
     }
@@ -1955,7 +1983,8 @@ function measurePathHit(quads, local) {
 // have different metrics when their original font is unavailable.
 async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   const node = graph.getNode(id);
-  if (node?.type !== "TEXT" || node.parentId !== page || !pageLeaf(node) || !node.visible || node.locked ||
+  const topLevelText = node?.type === "TEXT" && node.parentId === page && pageLeaf(node) && node.visible && !node.locked;
+  if ((!topLevelText && !editableLabel(node, page, graph)) ||
       !Number.isFinite(x) || !Number.isFinite(y)) throw Error("Invalid text point");
   return withHeadlessExport(async (renderer, kit) => {
     let label = node, source = graph;
@@ -2388,7 +2417,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   if (["selectText", "draftText", "draftPoint", "draftMove"].includes(message.op)) {
     const node = graph.getNode(message.id);
     if (chapters || current.selection.length !== 1 || current.selection[0] !== message.id ||
-        !(editableLabel(node, current.page) || replaceablePath(node, current.page))) throw Error("Invalid text selection");
+        !(editableLabel(node, current.page, graph) || replaceablePath(node, current.page))) throw Error("Invalid text selection");
     if (node.textPathData && message.op !== "selectText" &&
         (!validPathText(message.text) || message.changes !== undefined ||
           message.lengthPreview !== undefined || message.colorPreview !== undefined)) throw Error("Invalid text draft");
@@ -2417,7 +2446,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
           }
         } else if (message.position === undefined) editor.selectAll();
         else moveText(editor, node.text, message.position, true);
-        const [a, c, tx, b, d, ty] = getNodeLocalMatrix(node, { x: 0, y: 0 });
+        const [a, c, tx, b, d, ty] = node.parentId === current.page
+          ? getNodeLocalMatrix(node, { x: 0, y: 0 }) : getWorldMatrix(node, graph);
         // Replacing the whole buffer after a partial edit must not flatten
         // existing style runs, paragraph overrides or CRLF offsets.
         const plain = !node.styleRuns.length && !node.textParagraphs.length && !node.text.includes("\r");
@@ -2427,7 +2457,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         return { text: node.text, plain, direction: node.textDirection,
           textLink: textLinkAt(node, offset), caseStyle: await caseAt(node, offset, start, Math.max(editor.caretIndex, anchorIndex)),
           offset: editor.caretIndex, anchor: anchorIndex,
-          ...selectionInk(editor, node, pointCaret), axes: [a, b, c, d, tx, ty] };
+          ...selectionInk(editor, node, pointCaret), axes: node.parentId === current.page
+            ? [a, b, c, d, tx, ty] : [a, b, c, d, 0, 0] };
       } finally {
         editor.stop();
       }
