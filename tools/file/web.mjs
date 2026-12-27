@@ -19096,13 +19096,29 @@ async function selectLabelText(browser, engine) {
     await canvas.click({ position });
     const selected = tab.locator('[data-revision="0"][data-dirty="false"][aria-busy="false"][data-selection]:not([data-selection=""])');
     await selected.waitFor();
-    const copy = () => canvas.evaluate((c, host) => {
-      const clipboardData = new DataTransfer();
-      const event = new Event("copy", { bubbles: true, cancelable: true, composed: true });
-      Object.defineProperty(event, "clipboardData", { value: clipboardData });
-      (host ? c.getRootNode().host : c).dispatchEvent(event);
-      return event.defaultPrevented ? clipboardData.getData("text/plain") : null;
-    }, fixture === "turned");
+    const copy = async (stage, expected) => {
+      const result = await canvas.evaluate((c, host) => {
+        const clipboardData = new DataTransfer();
+        const event = new Event("copy", { bubbles: true, cancelable: true, composed: true });
+        Object.defineProperty(event, "clipboardData", { value: clipboardData });
+        const clipboard = navigator.clipboard;
+        const write = clipboard.write;
+        let formats;
+        clipboard.write = async ([item]) => { formats = item.types; };
+        try {
+          (host ? c.getRootNode().host : c).dispatchEvent(event);
+        } finally {
+          clipboard.write = write;
+        }
+        return [event.defaultPrevented, clipboardData.types.includes("text/plain")
+          ? clipboardData.getData("text/plain") : null, formats ?? []];
+      }, fixture === "turned");
+      assert.deepEqual(result, expected, engine + " " + fixture + " copy " + stage);
+      await tab.locator('[data-revision][aria-busy="false"]').waitFor();
+    };
+    const textCopy = [true, expected, []];
+    const layerCopy = [true, null, ["text/html", "text/plain"]];
+    const ignoredCopy = [false, null, []];
     const blue = () => canvas.evaluate((c, turned) => {
       const ctx = c.getContext("2d"), { e, f } = ctx.getTransform();
       const { data } = ctx.getImageData(e + (turned ? 64 : 10), f + (turned ? 91 : 48),
@@ -19114,13 +19130,13 @@ async function selectLabelText(browser, engine) {
     const initial = await blue();
     await canvas.dblclick({ position });
     await selected.waitFor();
-    assert.equal(await copy(), expected);
+    await copy("after double-click", textCopy);
     await tab.keyboard.press("Escape");
     await canvas.press("Escape");
     await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
     await canvas.dblclick({ position });
     await selected.waitFor();
-    assert.equal(await copy(), expected);
+    await copy("after double-click from no selection", textCopy);
     await tab.keyboard.press("Escape");
     // Cancel before the worker can return the geometry.
     await canvas.evaluate(c => {
@@ -19129,22 +19145,22 @@ async function selectLabelText(browser, engine) {
     });
     await selected.waitFor();
     assert.equal(await blue(), initial);
-    assert.equal(await copy(), null);
+    await copy("after cancelling pending Enter", layerCopy);
     await canvas.press("Enter");
     await selected.waitFor();
-    assert.equal(await copy(), expected);
+    await copy("after Enter", textCopy);
     const added = await blue() - initial;
     console.log(engine, fixture, "text selection", added);
     assert(added > 1000);
     await canvas.screenshot({ path: capture + "/" + engine + "-" + fixture + "-selected.png" });
     await tab.keyboard.press("Escape");
     await selected.waitFor();
-    assert.equal(await copy(), null);
+    await copy("after Escape", layerCopy);
     assert.equal(await blue(), initial);
     await canvas.press("Enter");
     await selected.waitFor();
     await canvas.evaluate(c => c.getRootNode().activeElement.blur());
-    assert.equal(await copy(), null);
+    await copy("after blur", ignoredCopy);
     assert.equal(await blue(), initial);
     if (fixture === "turned") {
       // WebKit can detach a focused canvas without delivering blur.
@@ -19156,25 +19172,29 @@ async function selectLabelText(browser, engine) {
       await selected.waitFor();
       await canvas.press("Enter");
       await selected.waitFor();
-      assert.equal(await copy(), expected);
+      await copy("before switching to an empty design", textCopy);
       await tab.keyboard.press("Control+Tab");
       await blank.waitFor();
-      assert.equal(await copy(), null);
+      await expect(canvas).toBeFocused();
+      await copy("in the empty design", ignoredCopy);
       await tab.getByTestId("insert").click();
       const rectangle = tab.locator('[data-revision="1"][aria-busy="false"]');
       await rectangle.waitFor();
       await tab.keyboard.press("Control+Shift+Tab");
       await selected.waitFor();
-      assert.equal(await copy(), null);
+      await expect(canvas).toBeFocused();
+      await copy("after returning from the empty design", layerCopy);
       await canvas.press("Enter");
       await selected.waitFor();
-      assert.equal(await copy(), expected);
+      await copy("before switching to a selected rectangle", textCopy);
       await tab.keyboard.press("Control+Tab");
       await rectangle.waitFor();
-      assert.equal(await copy(), null);
+      await expect(canvas).toBeFocused();
+      await copy("with a selected rectangle in another design", layerCopy);
       await tab.keyboard.press("Control+Shift+Tab");
       await selected.waitFor();
-      assert.equal(await copy(), null);
+      await expect(canvas).toBeFocused();
+      await copy("after returning from the rectangle", layerCopy);
     }
     await canvas.press("Escape");
     await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
