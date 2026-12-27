@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `app/modules/workspace/macos/LaunchRouting.swift`, `tools/desktop.py`, `tools/desktop/capabilities.json`, `tools/native/FontCacheTest.swift`, `tools/native/LaunchRoutingTest.swift`, `tools/native/MenuRoutingTest.swift`, `tools/native/SystemStateTest.swift`, `evidence/0500.md`
+**Governs:** `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/LaunchRouting.swift`, `app/modules/workspace/macos/Workspace.swift`, `tools/desktop.py`, `tools/desktop/capabilities.json`, `tools/native.py`, `tools/native/FontCacheTest.swift`, `tools/native/LaunchRoutingTest.swift`, `tools/native/MenuRoutingTest.swift`, `tools/native/SystemStateTest.swift`, `evidence/0500.md`
 **Source:** `desktop/AGENTS.md`, `desktop/capabilities`, `desktop/src/launch`, `desktop/src/menu`, `desktop/src/updates.rs`, `packaging`, `tests/e2e/native`
 **Related:** LLP 0104, LLP 0202, LLP 0209
 
@@ -17,16 +17,17 @@
 1. Build a per-host capability table for macOS, Linux GTK and Windows. Prove view admission before filling in each adapter. On a blocked host preserve the smallest reproducer, independent fallback and unresolved parity rows.
 2. Replace Tauri services for windows, file associations, scoped paths, deep links, menu ownership, fonts, system state, credential storage, local network and updater. Rebuild package channels, signing and rollback in test environments.
 
-Next independent step (2): restore the pinned SDK and reference inputs and
-test whether the macOS host can mount two Exact workspaces in one process.
-Verify the generated File menu action and shortcut before and after a real
-key-window change. With the same inputs rerun the background workspace witness
-(`python3 tools/parity/scratch.py run python3 tools/native.py --scoped-files`),
-wire `LaunchRouter` into the packaged workspace delegate, and verify
-appearance, accessibility notifications and preferences in the running
-workspace. Credential storage, local network, updater, real Open and Save
-panels, security-scoped bookmark revival and revocation, and signed sandboxed
-delivery remain open.
+Next independent step (2): integrate the verified file route and document
+declarations into a supported macOS package without changing the shared web
+output, then verify its installed LaunchServices association. The default
+checked-in app manifest still lacks this route; the current proof uses a
+disposable native manifest. Then verify the generated File menu action and
+shortcut across two Exact workspaces and real key-window changes. Appearance,
+accessibility notifications and preferences in the running workspace, real
+Open and Save panels, security-scoped bookmark revival and revocation, signed
+sandboxed delivery, credential storage, local network and updater remain open.
+The `openpencil://open?path=` deep link remains unwired until its absolute-path
+acceptance is reconciled with the reference's relative-only launch guard.
 
 ## Verification
 
@@ -70,5 +71,13 @@ change. macOS system state remains partial.
 adds `LaunchRouting.swift` and verifies `.fig`/`.jam` document declarations,
 the `openpencil` URL scheme, launch URL validation, cold-start FIFO queuing,
 attach/detach delivery and post-dispose rejection in an ad-hoc signed AppKit
-probe bundle. It does not wire the Exact-generated AppDelegate or test live
-LaunchServices launches. macOS file associations and deep links remain partial.
+probe bundle.
+
+[Step 7 packaged macOS file-open delivery](../evidence/0500.md#step-7-packaged-macos-file-open-delivery)
+verifies cold and warm LaunchServices file opens through the packaged Exact
+route and `LaunchRouter`, including `.fig`/`.jam`, encoded filenames and
+existing-tab reuse. The native package probe stages its file route in a
+disposable app manifest before the Exact build and adds document declarations
+to the generated Info.plist; checked-in `app/app.json` remains unchanged and
+this probe does not build web output. Deep links and multi-file opens remain
+partial.

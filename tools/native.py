@@ -5,22 +5,65 @@ import file as web
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 
 from file import CLI, SDK, PIN, WORK, SOURCE, ROOT, FIXTURE, LEDGER, runtime, check_asset, bundle
 
 
+def declare_documents(product):
+    path = product / "Contents/Info.plist"
+    info = plistlib.loads(path.read_bytes())
+    types = [("fig", "Figma Design File", "application/x-figma"), ("jam", "FigJam Board", "application/x-figjam")]
+    info["CFBundleDocumentTypes"] = [
+        {"CFBundleTypeName": name, "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate",
+         "LSItemContentTypes": [f"dev.exact.openpencil.{ext}"]} for ext, name, _ in types]
+    info["UTImportedTypeDeclarations"] = [
+        {"UTTypeIdentifier": f"dev.exact.openpencil.{ext}", "UTTypeDescription": name,
+         "UTTypeConformsTo": ["public.data"],
+         "UTTypeTagSpecification": {"public.filename-extension": [ext], "public.mime-type": mime}}
+        for ext, name, mime in types]
+    for entry in info.get("CFBundleURLTypes", []):
+        entry["CFBundleURLSchemes"] = [scheme for scheme in entry["CFBundleURLSchemes"]
+                                        if scheme != "file"]
+    info["CFBundleURLTypes"] = [entry for entry in info.get("CFBundleURLTypes", [])
+                                if entry["CFBundleURLSchemes"]]
+    if not info["CFBundleURLTypes"]:
+        del info["CFBundleURLTypes"]
+    path.write_bytes(plistlib.dumps(info))
+    subprocess.run(["codesign", "--force", "--sign", "-",
+                    "--preserve-metadata=identifier,entitlements,flags", product], check=True)
+
+
 def package(work, out, test, scoped_files=False, automation=False, vectors=False, board_specs=False,
             negative_control=False, automation_projection_control=False, automation_reopen_control=False,
             image_crop_negative_control=False, image_replace=False, image_replace_negative_control=False,
-            nested_placement=False):
+            nested_placement=False, app_id=None, launch_control=False, file_associations=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
+    if app_id or file_associations:
+        manifest_path = app / "app.json"
+        manifest = json.loads(manifest_path.read_text())
+        if app_id:
+            manifest["app"]["id"] = app_id
+        if file_associations:
+            handlers = manifest.get("protocol_handlers", [])
+            manifest["protocol_handlers"] = [handler for handler in handlers
+                                             if handler.get("protocol") != "file"]
+            manifest["protocol_handlers"].append(
+                {"protocol": "file", "url": "/open?source=%s"})
+        manifest_path.write_text(json.dumps(manifest))
+    if launch_control:
+        workspace = app / "modules/workspace/macos/Workspace.swift"
+        source = workspace.read_text()
+        assert source.count("board.openLaunch(props.launch)") == 1
+        workspace.write_text(source.replace("board.openLaunch(props.launch)", "_ = props.launch"))
     module = app / "modules/workspace/macos"
     assets = module / "Resources/Engine.bundle"
     bundle(work, assets, test, "mac-host.mjs", "engine.js", constant_credential=automation_reopen_control)
@@ -272,6 +315,8 @@ window.exchange = async message => {
                  ["build", "macos", "--out", out]]:
         subprocess.run([CLI, *args], check=True, cwd=app)
     product = out / "Pencil.app"
+    if file_associations:
+        declare_documents(product)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", product], check=True)
     for asset in assets.iterdir():
         assert (product / "Contents/Resources/Engine.bundle" / asset.name).read_bytes() == asset.read_bytes()
@@ -279,6 +324,113 @@ window.exchange = async message => {
 
 
 FOREGROUND = False
+LAUNCH_ID = "dev.exact.openpencil.launchprobe"
+LSREGISTER = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework"
+              "/Support/lsregister")
+
+
+def stop_launch_app(product):
+    executable = str(product / "Contents/MacOS/Pencil")
+    processes = subprocess.check_output(["ps", "-axo", "pid=,command="], text=True)
+    pids = []
+    for line in processes.splitlines():
+        fields = line.strip().split(maxsplit=1)
+        if len(fields) == 2 and fields[1].startswith(executable + " "):
+            pids.append(int(fields[0]))
+    for pid in pids:
+        os.kill(pid, signal.SIGTERM)
+    if pids:
+        time.sleep(0.2)
+        processes = subprocess.check_output(["ps", "-axo", "pid=,command="], text=True)
+        for line in processes.splitlines():
+            fields = line.strip().split(maxsplit=1)
+            if len(fields) == 2 and fields[1].startswith(executable + " "):
+                os.kill(int(fields[0]), signal.SIGKILL)
+
+
+def launch_through_system(product, folder, trial, first, later=(), script=""):
+    report, errors = folder / (trial + ".json"), folder / (trial + ".err")
+    process = subprocess.Popen(
+        ["open", "-W", "-n", "-g", "-j", "-a", product, "--stderr", errors, first, "--args",
+         "--exact-probe", report, "--exact-appearance", "light", "--exact-snapshot-png",
+         folder / (trial + "-host.png"), "--exact-exit-after-probe", "--exact-script",
+         "resize:1540:960;wait:6000;" + script + "wait:8000"])
+    try:
+        for file in later:
+            time.sleep(3)
+            subprocess.run(["open", "-g", "-j", "-a", product, file], check=True)
+        try:
+            process.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"{trial}: the app did not finish its script") from None
+    finally:
+        process.kill()
+        process.wait()
+        stop_launch_app(product)
+    print(errors.read_text(), flush=True)
+    data = json.loads(report.read_text())
+    assert not data["script"]["missed"], data
+    return data["texts"]
+
+
+def tabs_named(texts, path):
+    # macOS hands back decomposed file names.
+    wanted = unicodedata.normalize("NFC", path.name + "  ·  Saved")
+    return sum(unicodedata.normalize("NFC", text) == wanted for text in texts)
+
+
+def verify_launch_files(product, folder, negative=False):
+    # A space, non-ASCII, and the characters a URL would otherwise split on.
+    cold = folder / "Cold ünï #1 & 50%?.fig"
+    warm = folder / "warm.jam"
+    for file in (cold, warm):
+        shutil.copyfile(SOURCE / FIXTURE, file)
+    info = plistlib.loads((product / "Contents/Info.plist").read_bytes())
+    claimed = {uti for entry in info.get("CFBundleDocumentTypes", []) for uti in entry["LSItemContentTypes"]}
+    assert claimed == {"dev.exact.openpencil.fig", "dev.exact.openpencil.jam"}, claimed
+    assert not any("file" in entry["CFBundleURLSchemes"] for entry in info.get("CFBundleURLTypes", []))
+    print("PASS bundle declares .fig and .jam without claiming file: URL links")
+
+    if negative:
+        texts = launch_through_system(product, folder, "negative-control", cold,
+                                      script="press:welcome-skip;")
+        assert tabs_named(texts, cold) == 0, ("negative control unexpectedly opened the file", texts)
+        print("PASS negative control: LaunchServices delivery without workspace routing is rejected")
+        return
+
+    texts = launch_through_system(product, folder, "first-run", cold, script="press:welcome-skip;")
+    assert tabs_named(texts, cold) == 1, ("cold file did not open after the welcome", texts)
+    print("PASS first run opens the launched file once the welcome is dismissed")
+
+    texts = launch_through_system(product, folder, "cold-warm", cold, later=(warm, cold, warm))
+    assert tabs_named(texts, cold) == 1, ("cold file did not open exactly once", texts)
+    assert tabs_named(texts, warm) == 1, ("warm file did not open exactly once", texts)
+    print("PASS cold launch opens the file; a running app opens another and reuses open tabs")
+
+
+def launch_files(negative, visual_out):
+    app_id = LAUNCH_ID + (".negative" if negative else ".positive")
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        work = Path(tmp).resolve()
+        folder = work / "evidence"
+        folder.mkdir()
+        support = Path.home() / "Library/Application Support" / app_id
+        product = None
+        try:
+            subprocess.run(["defaults", "delete", app_id], capture_output=True)
+            shutil.rmtree(support, ignore_errors=True)
+            product = package(work, work / "product", False, app_id=app_id, launch_control=negative,
+                              file_associations=True)
+            verify_launch_files(product, folder, negative)
+        finally:
+            if product:
+                subprocess.run([LSREGISTER, "-u", product])
+            subprocess.run(["defaults", "delete", app_id], capture_output=True)
+            shutil.rmtree(support, ignore_errors=True)
+            if visual_out:
+                visual_out.mkdir(parents=True, exist_ok=True)
+                for capture in folder.glob("*.png"):
+                    shutil.copy(capture, visual_out / ("launch-files-" + capture.name))
 
 
 def launch(product, folder, trial, script, appearance=None, *, timeout=40):
@@ -3461,6 +3613,10 @@ if __name__ == "__main__":
     mode.add_argument("--board-specs", action="store_true", help="run the background board and Markdown spec workflows")
     mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
+    mode.add_argument("--launch-files", action="store_true",
+                      help="open files in the packaged app through LaunchServices, hidden")
+    mode.add_argument("--launch-files-negative-control", action="store_true",
+                      help="drop the workspace's delivery of launched files")
     mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
     mode.add_argument("--automation-projection-control", action="store_true", help="drop the reparent workspace refresh")
     mode.add_argument("--automation-reopen-control", action="store_true", help="mint the same credential after reopen")
@@ -3486,6 +3642,9 @@ if __name__ == "__main__":
     os.environ["EXACT_ROOT"] = str(SDK)
     bun = runtime()
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
+    if args.launch_files or args.launch_files_negative_control:
+        raise SystemExit(launch_files(args.launch_files_negative_control,
+                                      args.visual_out.resolve() if args.visual_out else None))
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         if out and out.exists():
             raise SystemExit("Choose a new output folder")

@@ -372,6 +372,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     ]
     if let query = report.percentEncodedQuery { try? emitReportContext("&" + query) }
     board.startRecents()
+    board.openLaunch(props.launch)
     board.picker = { [weak self] id, focusTab in
       try? self?.emitPicker(id)
       if focusTab { try? self?.emitTabFocus(id) }

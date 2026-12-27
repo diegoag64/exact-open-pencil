@@ -1,5 +1,6 @@
 module:
   view drawing-view:
+    prop launch: string
     event savedTab(value: string)
     event dirtyTab(value: string)
     event tourTab(value: string)
