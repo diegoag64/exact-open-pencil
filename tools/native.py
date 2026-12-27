@@ -407,7 +407,7 @@ def verify_command_key(product, folder):
 
 def verify_file_shortcuts(product, folder):
     original = (folder / "gold-preview.fig").read_bytes()
-    output = launch(product, folder, "shortcuts", "wait:22000", "light")
+    output = launch(product, folder, "shortcuts", "wait-for:view-menu:5000;wait:22000", "light")
     assert "shortcuts true" in output, output
     assert (folder / "gold-preview.fig").read_bytes() == original
     assert (folder / "shortcut-copy-2.fig").is_file()
@@ -939,19 +939,50 @@ def verify_recent_theme(product, folder):
 
 
 def verify_menu_keys(product, folder):
+    help_item = "wait-for:help-menu:5000;press:help-menu;wait:500;key:\uf701:125;wait:450;"
+    enter = "key:\r:36;wait:500;"
+    for name, script, expected in [
+        ("letter", "key:a:0;wait:500", ("help-shortcuts", 1, 1)),
+        ("return", enter, ("shortcuts-done", 1, 2)),
+        ("dismiss", enter + "key:\x1b:53;wait:500", ("help-menu", 0, 2)),
+    ]:
+        trial = "menu-keys-help-" + name
+        launch(product, folder, trial, help_item + script, "light")
+        report = json.loads((folder / (trial + ".json")).read_text())
+        observed = (report["focused_test_id"], report["dialogs_open"], report["dialogs_presented"])
+        assert observed == expected, (trial, observed, expected)
+        print(trial, "focus/open/presented", observed, flush=True)
+
     forward = "key:\uf703:124;wait:450;"
     back = "key:\uf702:123;wait:450;"
-    start = "wait:2600;press:file-menu;wait:500;"
+    start = "wait-for:file-menu:5000;press:file-menu;wait:500;"
     for name, script, focus in [
         ("empty", start + forward, "edit-select-all"),
         ("view", start + forward * 2, "zoom-100"),
         ("help", start + forward * 4, "help-docs"),
-        ("edit", "wait:2600;press:insert;wait:800;press:view-menu;wait:500;" + back, "edit-undo"),
+        ("edit", "wait-for:view-menu:5000;press:insert;wait:800;press:view-menu;wait:500;" + back, "edit-undo"),
     ]:
         trial = "menu-keys-" + name
         launch(product, folder, trial, script + "wait:100", "light")
         report = json.loads((folder / (trial + ".json")).read_text())
-        assert report["dialogs_open"] == 1 and report["focused_test_id"] == focus, trial
+        observed = (report["focused_test_id"], report["dialogs_open"])
+        assert observed == (focus, 1), (trial, observed, (focus, 1))
+
+
+def verify_workspace_keys(product, folder, visual_out):
+    menus = folder / "menus"
+    shortcuts = folder / "shortcuts"
+    for work in (menus, shortcuts):
+        work.mkdir()
+        (work / "welcome.done").touch()
+        shutil.copyfile(SOURCE / FIXTURE, work / "gold-preview.fig")
+    verify_menu_keys(product, menus)
+    verify_file_shortcuts(product, shortcuts)
+    if visual_out is not None:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(menus / "menu-keys-help-return-host.png",
+                        visual_out / "menu-keys-help-return-host.png")
+    print("Passed background macOS workspace menu and file keys", flush=True)
 
 
 def verify_tour_command(product, folder):
@@ -3347,6 +3378,7 @@ if __name__ == "__main__":
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
     mode.add_argument("--vectors", action="store_true", help="run only the background vector drawing and command tests")
+    mode.add_argument("--workspace-keys", action="store_true", help="run the background workspace menu and file keys")
     mode.add_argument("--board-specs", action="store_true", help="run the background board and Markdown spec workflows")
     mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
@@ -3371,7 +3403,7 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if args.viewport or args.paint or args.authoring or args.vectors or args.board_specs or args.scoped_files or args.transfer or automation:
+        if args.viewport or args.paint or args.authoring or args.vectors or args.workspace_keys or args.board_specs or args.scoped_files or args.transfer or automation:
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
@@ -3389,6 +3421,8 @@ if __name__ == "__main__":
                 verify_authoring(product, folder)
             elif args.vectors:
                 verify_vectors(product, folder, bun, visual_out=args.visual_out.resolve() if args.visual_out else None)
+            elif args.workspace_keys:
+                verify_workspace_keys(product, folder, args.visual_out.resolve() if args.visual_out else None)
             elif args.board_specs:
                 verify_board_specs(product, folder, args.visual_out.resolve() if args.visual_out else None)
             elif args.transfer:
