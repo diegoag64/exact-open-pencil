@@ -4,6 +4,7 @@ import { deflateSync } from "fflate";
 import { figFormat } from "@open-pencil/core/io";
 import { getStyleAt } from "@open-pencil/core/text";
 import { parseFigBuffer, writeFigArchive } from "@open-pencil/fig";
+import { encodeVectorNetworkBlob } from "@open-pencil/fig/node-change";
 import { initCodec, getSchemaBytes } from "@open-pencil/kiwi/fig/codec";
 import { compileSchema, decodeBinarySchema, encodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { libraryResourcesPastedTwice } from "@open-pencil/test-support/library";
@@ -476,4 +477,60 @@ for (const late of [true, false]) {
     opened.close();
   }
   console.log("Passed redone moves, text and opacity in saved FIGs");
+}
+
+{
+  // Redoing an older edit alone leaves a still-undone move unmarked, so saved path text keeps its decorations.
+  const source = new SceneGraph(), page = source.getPages()[0].id;
+  const commandsBlob = new Uint8Array(37), coords = new DataView(commandsBlob.buffer);
+  for (const [i, [x, y]] of [[0, 0], [1, 0], [1, 1], [0, 1]].entries()) {
+    coords.setUint8(i * 9, i ? 2 : 1);
+    coords.setFloat32(i * 9 + 1, x, true);
+    coords.setFloat32(i * 9 + 5, y, true);
+  }
+  const zero = { x: 0, y: 0 };
+  const network = { vertices: [{ x: 0, y: 20 }, { x: 60, y: 20 }],
+    segments: [{ start: 0, end: 1, tangentStart: zero, tangentEnd: zero }], regions: [] };
+  const label = source.createNode("TEXT", page, {
+    name: "Along path", text: "I", width: 100, height: 40, textAutoResize: "NONE",
+    textPathData: { network, normalizedSize: { x: 100, y: 40 }, tValue: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob, x: 10, y: 20, fontSize: 20, firstCharacter: 0, advance: 10, rotation: 0 }],
+  });
+  label.source.fig.rawNodeFields = {
+    vectorData: { vectorNetworkBlob: { __openPencilFigmaBlob: encodeVectorNetworkBlob(network) },
+      normalizedSize: { x: 100, y: 40 } },
+    textPathStart: { tValue: 0, forward: true },
+  };
+  const id = label.id;
+  const imported = await openArchive((await figFormat.writeDocument(source)).data);
+  const { fig } = imported.graph.getNode(id).source;
+  const decorations = [{ rects: [{ x: 10, y: 22, w: 10, h: 1 }] }];
+  fig.rawNodeFields = { ...fig.rawNodeFields,
+    derivedTextData: { ...fig.rawNodeFields.derivedTextData, decorations } };
+  const data = (await figFormat.writeDocument(imported.graph)).data;
+  imported.close();
+
+  const opened = await openArchive(data);
+  const doc = bindDocument("path text", opened.graph);
+  const view = doc.attach("writer");
+  const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+  const saved = async () => {
+    const copy = await openArchive((await opened.save()).data);
+    const node = copy.graph.getNode(id);
+    const values = [node.x, node.y, node.opacity, node.source.fig.rawNodeFields.derivedTextData?.decorations];
+    copy.close();
+    return values;
+  };
+  assert.ok(opened.graph.getNode(id).textPathData);
+  const [x, y] = await saved();
+  assert.deepEqual(await saved(), [x, y, 1, decorations]);
+  send({ kind: "opacity", id, value: 0.5, gesture: "picker" });
+  send({ kind: "move", id, x: x + 30, y: y + 20 });
+  send({ kind: "undo" });
+  send({ kind: "undo" });
+  send({ kind: "redo" });
+  assert.deepEqual(await saved(), [x, y, 0.5, decorations], "redone fade beside an undone move");
+  doc.close();
+  opened.close();
+  console.log("Passed saved path text decorations beside an undone move");
 }

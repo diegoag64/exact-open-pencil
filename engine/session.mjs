@@ -819,7 +819,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       for (const { id, fields } of change.change.updated) {
         const node = graph.getNode(id);
         if (!node) continue;
-        if (undoing) marks.set(id, node.source.editedFields);
+        // Undoing a later position step leaves its x and y marked; keep this step's own.
+        if (undoing) marks.set(id, [...(marks.get(id) ?? []),
+          ...node.source.editedFields.filter(key => fields && Object.hasOwn(fields.after, key))]);
         if (!fields?.before.pluginData || !fields.after.pluginData) continue;
         const aliases = shaderFrameAliases.get(id);
         const before = byImage(fields.before, aliases), after = byImage(fields.after, aliases);
