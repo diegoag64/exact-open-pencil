@@ -628,16 +628,20 @@ def verify_transfer(product, folder, bun):
     assert "native canvas transfer passed" in result, result
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
-      import { figmaClipboardPayload, parseFigmaClipboard } from "@open-pencil/fig/clipboard";
+      import { materializeFigFragment } from "@open-pencil/fig";
+      import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
       const html = await Bun.file(process.argv[1]).text();
-      const payload = figmaClipboardPayload(html);
-      assert.ok(payload);
-      assert.deepEqual(JSON.parse(Buffer.from(payload.meta, "base64")),
-        { format: "exact-open-pencil-transfer", version: 1 });
-      const tree = JSON.parse(Buffer.from(payload.buffer, "base64"));
-      assert.deepEqual(tree.nodes.map(n => [n.x, n.y]), [[12, 30], [5, 8], [2, 3]]);
-      assert.equal(await parseFigmaClipboard(html), null);
-      console.log("OpenPencil reader: Figma envelope recognized; private body is not a Figma document");
+      const parsed = await parseFigmaClipboard(html);
+      assert.ok(parsed);
+      const { graph, rootIds } = materializeFigFragment(parsed.nodes, parsed.blobs);
+      const tree = id => {
+        const { name, x, y, childIds } = graph.getNode(id);
+        return [name, x, y, childIds.map(tree)];
+      };
+      assert.deepEqual(rootIds.map(tree), [
+        ["Clipboard Frame", 12, 30, [["Clipboard Nested", 5, 8, [["Clipboard Photo", 2, 3, []]]]]],
+      ]);
+      console.log("OpenPencil reader: Figma Kiwi selection materialized");
     """, folder / "transfer.html"], cwd=SOURCE / "packages/core", check=True)
     root = ET.parse(folder / "transfer.svg").getroot()
     assert root.tag == "{http://www.w3.org/2000/svg}svg" and len(root) == 1
