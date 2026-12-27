@@ -9,6 +9,7 @@ import {
   internalCanvas, newSharedStyleId, sharedStyleDetachPatch, sharedStylePatch,
   sharedStyleRefKey, sharedStyleTypeForKind,
 } from "@open-pencil/scene-graph/shared-styles";
+import { shaderOfPaint } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
 
 export const styleEdits = new Set(["styleCreate", "styleUpdate", "styleApply"]);
@@ -56,10 +57,15 @@ function offered(graph, id, type) {
 const loaded = node => collectNodeFontFaceRefs(node)
   .every(face => fontManager.isStyleLoaded(face.family, face.style));
 
+// Core's style setters take no shader paint.
+const shaderPaint = node => node.fills.some(fill =>
+  (fill.type === "CUSTOM" && fill.customEffectAssetRef) || shaderOfPaint(node, fill));
+
 function sourceError(graph, id, type, onPage) {
   if (!onPage(id)) return "unknown-layer";
   if (!supports[sources[type]](graph.getNode(id))) return "unknown-field";
   if (type === "TEXT" && !loaded(graph.getNode(id))) return "unloaded-font";
+  if (type === "FILL" && shaderPaint(graph.getNode(id))) return "invalid";
   return offered(graph, id, type) ? null : "invalid";
 }
 

@@ -5,7 +5,7 @@ import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layo
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { sharedStyleDetachPatch, sharedStylePatch } from "@open-pencil/scene-graph/shared-styles";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
-import { shaderOfEffect } from "@open-pencil/scene-graph/shaders";
+import { createShaderPaint, shaderOfEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, openDocument, replay } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
@@ -2758,6 +2758,25 @@ styleTest("text styles take a custom underline into a style without characters",
   doc.close();
 });
 
+const figmaShader = { customEffectAssetRef: { key: "shader", version: "1" } };
+const ownShader = () => createShaderPaint({ components: [{ type: "WaveDistortion" }] });
+styleTest("paint styles refuse shader paints", () => {
+  const { graph, leaf, other } = styled();
+  const own = ownShader();
+  graph.updateNode(leaf, { fills: [own.paint], pluginData: withShaderPaints(graph.getNode(leaf), [own.paint], [own.shader]) });
+  const doc = bindDocument("style shader paints", graph);
+  const view = doc.attach("writer");
+  const { created } = measured(() => send(view, createStyle(other, "FILL", "Plain")));
+  const count = [...graph.getAllNodes()].length, { revision } = view.snapshot();
+  for (const fills of [null, [{ type: "CUSTOM", visible: true, opacity: 1, color: paint.color, ...figmaShader }]]) {
+    if (fills) graph.updateNode(leaf, { fills });
+    reject(view, createStyle(leaf, "FILL", "Shader"), "invalid");
+    reject(view, updateStyle(created, { id: leaf }), "invalid");
+  }
+  equal([[...graph.getAllNodes()].length, view.snapshot().revision], [count, revision]);
+  doc.close();
+});
+
 styleTest("shared style edits and their history require a text measurer", () => {
   const { graph, leaf, label } = styled();
   graph.updateNode(label, { textAutoResize: "HEIGHT" });
@@ -3060,6 +3079,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 86) throw Error(`incomplete session suite: ${passed.length} of 86`);
+if (passed.length !== 87) throw Error(`incomplete session suite: ${passed.length} of 87`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);
