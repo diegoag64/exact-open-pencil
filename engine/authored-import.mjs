@@ -103,9 +103,10 @@ export function placeRasterImage(graph, parentId, { bytes, name, width, height, 
   }
   const stored = new Uint8Array(bytes);
   const imageHash = computeImageHash(stored);
+  const layerName = name && filename(name);
   graph.images.set(imageHash, stored);
   return graph.createNode("RECTANGLE", parentId, {
-    name: name ? filename(name) : undefined, x, y, width, height,
+    ...(layerName ? { name: layerName } : {}), x, y, width, height,
     fills: [{ type: "IMAGE", imageHash, imageScaleMode: "FILL", color: TRANSPARENT, opacity: 1, visible: true }],
   });
 }

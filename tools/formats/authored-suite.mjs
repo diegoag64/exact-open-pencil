@@ -189,6 +189,8 @@ assert.deepEqual(box(svg), [14, 48, 36, 36]);
 assert.deepEqual(rgb(open.getChildren(svg.id)[0].fills[0].color), [53, 180, 156]);
 const raster = placeRasterImage(open, page.id, { bytes: pixel, name: "Tile.png", x: 58, y: 48, width: 36, height: 36 });
 const duplicate = await placeMediaAsset(open, page.id, { bytes: pixel, name: "Copy.png", mimeType: "image/png" }, { width: 12, height: 12 });
+const unnamedRaster = placeRasterImage(open, page.id, { bytes: pixel });
+assert.equal(typeof unnamedRaster.name, "string");
 const svgByName = await placeMediaAsset(open, page.id, { bytes: bytes(markup), name: "Mark.svg" });
 assert.equal(svgByName.name, "Mark");
 assert.deepEqual(box(raster), [58, 48, 36, 36]);
