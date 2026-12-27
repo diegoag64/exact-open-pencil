@@ -36,6 +36,10 @@ if (step === "10" || step === "11") {
     ...(step === "11" ? { primaryAxisSizing: "HUG", fills: fill(0.68, 0.38, 0.6) } : {}) });
   graph.createNode("RECTANGLE", row.id, { width: 24, height: 20, fills: fill(0, 0, 1) });
 }
+if (step === "4") {
+  graph.createNode("VECTOR", page.id, { name: "Hidden vector", width: 30, height: 30, visible: false });
+  graph.createNode("BOOLEAN_OPERATION", page.id, { name: "Hidden Boolean", width: 30, height: 30, visible: false });
+}
 if (step === "11") {
   graph.createNode("FRAME", page.id, { name: "Plain frame", x: 148, y: 80, width: 48, height: 40, fills: fill(0.9, 0.6, 0.5) });
   graph.createNode("FRAME", page.id, { name: "Relative frame", x: 212, y: 120, width: 88, height: 40,

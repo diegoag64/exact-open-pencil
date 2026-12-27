@@ -884,11 +884,14 @@ sessionTest("macOS Save Copy keeps a conflicting draft until a new destination a
   const records = new Map();
   const draft = record("draft", "workspace");
   const state = () => ({ revision: session.ready().revision, visit: 1, dirty: dirty() });
-  const adapter = nativeStorage(async ({ op, id, bytes }) => {
+  const adapter = nativeStorage(async ({ op, id, bytes, name }) => {
     switch (op) {
       case "read": return { data: files.get(id) };
       case "get": return { data: records.get(id) };
-      case "put": records.set(id, bytes); break;
+      case "put":
+        assert.equal(name, id === draft ? "Drawing.fig" : undefined);
+        records.set(id, bytes);
+        break;
       case "remove": records.delete(id); break;
       case "replace":
         assert.equal(files.has(id), false);
@@ -901,6 +904,7 @@ sessionTest("macOS Save Copy keeps a conflicting draft until a new destination a
     session, state, projection: state,
     snapshot: async () => bytes("fig-kiwi " + text(capture())),
   }));
+  adapter.opened("Drawing.fig");
   const edited = state();
   await assert.rejects(adapter.save({ ...edited, id: "occupied" }), { code: "conflict" });
   assert.deepEqual(state(), edited);
@@ -911,7 +915,54 @@ sessionTest("macOS Save Copy keeps a conflicting draft until a new destination a
   assert.equal(saved.dirty, false);
   assert.equal(atob(files.get("copy")), "fig-kiwi fixture:16");
   assert.equal(records.has(draft), false);
+
+  await assert.rejects(adapter.save({ ...saved, id: "occupied" }), { code: "conflict" });
+  assert.deepEqual(state(), saved);
+  assert.equal(atob(files.get("occupied")), "fig-kiwi independent");
+  assert.equal(records.has(draft), false, "failed Save Copy on a clean tab left a recoverable draft");
 });
+
+for (const cleanup of ["discard", "clean", "save"]) {
+  sessionTest(`macOS ${cleanup} removes the recovered draft under its original storage ID`, async openDocument => {
+    const { session, dirty, undo } = editedSession(openDocument);
+    const draft = record("draft", "previous-session");
+    const records = new Map([[draft, btoa("fig-kiwi recovered")]]);
+    const files = new Map();
+    const state = () => ({ revision: session.ready().revision, visit: 1, dirty: dirty() });
+    const adapter = nativeStorage(async ({ op, id, bytes, name }) => {
+      switch (op) {
+        case "read": return { data: files.get(id) };
+        case "get": return { data: records.get(id) };
+        case "put":
+          if (name !== undefined) assert.deepEqual([id, name], [draft, "Drawing.fig"]);
+          records.set(id, bytes);
+          break;
+        case "remove": records.delete(id); break;
+        case "replace": files.set(id, bytes); break;
+        default: assert.fail(op);
+      }
+      return {};
+    }, run => run(), () => ({
+      session, state, projection: state,
+      snapshot: async () => bytes("fig-kiwi recovered"),
+    }));
+    adapter.opened("Drawing.fig", draft);
+    await adapter.changed(state());
+    assert.equal(records.get(draft), btoa("fig-kiwi recovered"));
+    if (cleanup === "discard") await adapter.discard();
+    if (cleanup === "clean") {
+      undo();
+      await adapter.changed(state());
+    }
+    if (cleanup === "save") {
+      const saved = await adapter.save({ ...state(), id: "copy" });
+      assert.equal(saved.dirty, false);
+      assert.equal(atob(files.get("copy")), "fig-kiwi recovered");
+    }
+    assert.equal(records.has(draft), false);
+    assert.equal(records.has(record("draft", "workspace")), false);
+  });
+}
 
 for (const closing of [false, true]) {
   sessionTest(`an asynchronous draft snapshot ${closing ? "after close stores nothing" : "is stored"}`, async () => {
@@ -1009,6 +1060,123 @@ sessionTest("a snapshot that arrives after discard does not restore the draft", 
   await wait(10);
   assert.deepEqual(await connect().keys(), []);
   assert.deepEqual(errors, []);
+});
+
+sessionTest("an invalid or out-of-space draft snapshot leaves no orphan name and keeps the previous draft", async () => {
+  const connect = await browserRecords(), locks = lockManager(), errors = [];
+  let failQuota = false;
+  const base = connect();
+  const provider = {
+    ...base,
+    async put(id, data) {
+      if (failQuota && id === record("draft", "tab"))
+        throw Object.assign(new Error("Quota exceeded"), { name: "QuotaExceededError" });
+      return base.put(id, data);
+    },
+  };
+  const drafts = documentDrafts({ provider, locks, delayMs: 0, onError: e => errors.push(e) });
+  const state = { name: "Drawing.fig", revision: 0, dirty: false };
+  let payload = bytes("not-a-fig");
+  const tab = drafts.track("tab", { state: () => state, snapshot: async () => payload });
+  tab.changed();
+  state.revision = 1; state.dirty = true;
+  tab.changed();
+  await tab.flush();
+  assert.deepEqual(await connect().keys(), []);
+  assert.equal(errors.length, 1);
+
+  payload = fig(1);
+  state.revision = 2;
+  tab.changed();
+  await tab.flush();
+  state.name = "Renamed.fig";
+  payload = fig(2);
+  failQuota = true;
+  state.revision = 3;
+  tab.changed();
+  await tab.flush();
+  drafts.dispose();
+  await wait(0);
+  const [found] = await documentDrafts({ provider: connect(), locks }).recover();
+  assert.equal(found.name, "Drawing.fig");
+  checkBytes(found.bytes, fig(1));
+});
+
+sessionTest("an explicit browser draft flush saves an initially dirty revision", async () => {
+  const connect = await browserRecords(), locks = lockManager();
+  const drafts = documentDrafts({ provider: connect(), locks, delayMs: 60_000 });
+  const state = { name: "Repaired.fig", revision: 0, dirty: true };
+  const tab = drafts.track("tab", { state: () => state, snapshot: async () => fig(7) });
+  tab.changed();
+  assert.equal(await connect().get(record("draft", "tab")), null);
+  assert.deepEqual(await tab.flush(), { ok: true });
+  drafts.dispose();
+  await wait(0);
+  const [found] = await documentDrafts({ provider: connect(), locks }).recover();
+  assert.equal(found?.name, "Repaired.fig");
+  checkBytes(found.bytes, fig(7));
+  assert.equal(state.dirty, true);
+});
+
+sessionTest("an explicit browser draft flush reports failure and retries the same revision", async () => {
+  const connect = await browserRecords(), base = connect();
+  let writes = 0;
+  const provider = {
+    ...base,
+    put(id, value) {
+      if (id === record("draft", "tab") && ++writes === 1)
+        throw Object.assign(new Error("Quota exceeded"), { name: "QuotaExceededError" });
+      return base.put(id, value);
+    },
+  };
+  const drafts = documentDrafts({ provider, locks: lockManager(), delayMs: 60_000 });
+  const state = { name: "Drawing.fig", revision: 0, dirty: false };
+  const tab = drafts.track("tab", { state: () => state, snapshot: async () => fig(state.revision) });
+  tab.changed();
+  assert.deepEqual(await tab.flush(), { ok: true });
+  assert.equal(writes, 0);
+  Object.assign(state, { revision: 1, dirty: true });
+  tab.changed();
+  assert.equal((await tab.flush()).status, "out-of-space");
+  assert.equal(await base.get(record("draft", "tab")), null);
+  assert.deepEqual(await tab.flush(), { ok: true });
+  checkBytes(await base.get(record("draft", "tab")), fig(1));
+  assert.deepEqual(await tab.flush(), { ok: true });
+  assert.equal(writes, 2);
+  assert.equal(state.dirty, true);
+  await tab.discard();
+});
+
+sessionTest("recover ignores malformed keys and prunes unowned orphan names", async () => {
+  const connect = await browserRecords(), locks = lockManager();
+  const provider = connect();
+  await provider.put("not-json", bytes("ignored"));
+  await provider.put(record("name", "ghost"), bytes("Ghost.fig"));
+  await provider.put(record("draft", "real"), fig(7));
+  await provider.put(record("name", "real"), bytes("Real.fig"));
+  const first = documentDrafts({ provider: connect(), locks });
+  const found = await first.recover();
+  assert.equal(found.length, 1);
+  assert.equal(found[0].id, "real");
+  assert.equal(found[0].name, "Real.fig");
+  checkBytes(found[0].bytes, fig(7));
+  assert.equal(await connect().get(record("name", "ghost")), null);
+  first.dispose();
+  await wait(0);
+
+  await provider.put(record("name", "stuck"), bytes("Stuck.fig"));
+  const base = connect();
+  const blocked = {
+    ...base,
+    async remove(id) {
+      if (id === record("name", "stuck")) throw new Error("remove blocked");
+      return base.remove(id);
+    },
+  };
+  const recovered = await documentDrafts({ provider: blocked, locks }).recover();
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].id, "real");
+  checkBytes(recovered[0].bytes, fig(7));
 });
 
 const cases = tests.filter(({ name, session }) => mode === "--negative-control"

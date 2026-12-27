@@ -1,9 +1,11 @@
 import CryptoKit
 import Foundation
+import Security
 import WebKit
 
 enum ScopedFileError: String, Error {
   case revokedScope = "revoked-scope"
+  case invalidDraft = "invalid-draft-bytes"
   case conflict
 }
 
@@ -12,11 +14,13 @@ struct ScopedFile: Sendable {
   let url: URL
   let access: Access
   let id: String
+  private let requiresScope: Bool
 
-  init(_ url: URL, access: Access) {
+  init(_ url: URL, access: Access, requiresScope: Bool = false) {
     self.url = url
     self.access = access
     self.id = Self.key(url.standardizedFileURL.path)
+    self.requiresScope = requiresScope
   }
 
   static func key(_ value: String) -> String {
@@ -25,6 +29,7 @@ struct ScopedFile: Sendable {
 
   func withAccess<T>(_ action: () throws -> T) throws -> T {
     let scoped = url.startAccessingSecurityScopedResource()
+    guard scoped || !requiresScope else { throw ScopedFileError.revokedScope }
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     do { return try action() }
     catch let error as CocoaError where error.code == .fileReadNoPermission || error.code == .fileWriteNoPermission {
@@ -34,10 +39,36 @@ struct ScopedFile: Sendable {
 }
 
 actor ScopedFileRecords {
+  struct Draft: Codable, Sendable {
+    let id: String
+    let name: String
+    let bytes: Data
+
+    var valid: Bool {
+      guard let key = try? JSONDecoder().decode([String].self, from: Data(id.utf8)),
+            key.count == 2, key[0] == "draft", !key[1].isEmpty, name.lowercased().hasSuffix(".fig") else {
+        return false
+      }
+      return bytes.starts(with: [80, 75, 3, 4]) || bytes.starts(with: "fig-kiwi".utf8)
+    }
+  }
+
+  private struct Bookmark: Codable {
+    let data: Data
+    let scoped: Bool
+  }
+
   static let shared = ScopedFileRecords(root: URL.applicationSupportDirectory
     .appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.exact.openpencil")
     .appendingPathComponent("storage-v1"))
   private let root: URL
+  private var draftRoot: URL { root.appendingPathComponent("drafts") }
+  private var bookmarkRoot: URL { root.appendingPathComponent("bookmarks") }
+
+  private static let sandboxed: Bool = {
+    guard let task = SecTaskCreateFromSelf(nil) else { return true }
+    return SecTaskCopyValueForEntitlement(task, "com.apple.security.app-sandbox" as CFString, nil) as? Bool == true
+  }()
 
   init(root: URL) { self.root = root }
 
@@ -50,17 +81,95 @@ actor ScopedFileRecords {
     try grant.withAccess { try read(grant.url) }
   }
 
-  func get(_ id: String) throws -> Data? { try read(root.appendingPathComponent(ScopedFile.key(id))) }
+  private func record(_ id: String, in directory: URL) -> URL {
+    directory.appendingPathComponent(ScopedFile.key(id))
+  }
 
-  func put(_ id: String, bytes: Data) throws {
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+  private func write(_ bytes: Data, to url: URL) throws {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                            attributes: [.posixPermissions: 0o700])
-    try bytes.write(to: root.appendingPathComponent(ScopedFile.key(id)), options: .atomic)
+    try bytes.write(to: url, options: .atomic)
+  }
+
+  private func delete(_ url: URL) throws {
+    do { try FileManager.default.removeItem(at: url) }
+    catch CocoaError.fileNoSuchFile {}
+  }
+
+  func get(_ id: String) throws -> Data? {
+    if let stored = try read(record(id, in: draftRoot)) {
+      return try PropertyListDecoder().decode(Draft.self, from: stored).bytes
+    }
+    return try read(record(id, in: root))
+  }
+
+  func put(_ id: String, bytes: Data, name: String? = nil) throws {
+    if let name {
+      let draft = Draft(id: id, name: name, bytes: bytes)
+      guard draft.valid else { throw ScopedFileError.invalidDraft }
+      try write(PropertyListEncoder().encode(draft), to: record(id, in: draftRoot))
+    } else {
+      try write(bytes, to: record(id, in: root))
+    }
   }
 
   func remove(_ id: String) throws {
-    do { try FileManager.default.removeItem(at: root.appendingPathComponent(ScopedFile.key(id))) }
-    catch CocoaError.fileNoSuchFile {}
+    try delete(record(id, in: root))
+    try delete(record(id, in: draftRoot))
+  }
+
+  func drafts() throws -> [Draft] {
+    let files: [URL]
+    do {
+      files = try FileManager.default.contentsOfDirectory(at: draftRoot, includingPropertiesForKeys: nil,
+                                                          options: [.skipsHiddenFiles])
+    } catch CocoaError.fileReadNoSuchFile { return [] }
+    return files.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { file in
+      guard let bytes = try? read(file), let draft = try? PropertyListDecoder().decode(Draft.self, from: bytes),
+            record(draft.id, in: draftRoot) == file, draft.valid else { return nil }
+      return draft
+    }
+  }
+
+  func remember(_ url: URL) throws {
+    let grant = ScopedFile(url, access: .read)
+    try grant.withAccess { try saveBookmark(url, path: url.standardizedFileURL.path) }
+  }
+
+  private func saveBookmark(_ url: URL, path: String) throws {
+    let bookmark: Bookmark
+    do {
+      bookmark = Bookmark(data: try url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess]),
+                          scoped: true)
+    } catch where !Self.sandboxed {
+      bookmark = Bookmark(data: try url.bookmarkData(), scoped: false)
+    }
+    try write(PropertyListEncoder().encode(bookmark), to: record(path, in: bookmarkRoot))
+  }
+
+  func reopen(path: String) throws -> ScopedFile? {
+    guard let bytes = try read(record(path, in: bookmarkRoot)) else { return nil }
+    var stale = false
+    let url: URL
+    do {
+      let bookmark = try PropertyListDecoder().decode(Bookmark.self, from: bytes)
+      guard bookmark.scoped || !Self.sandboxed else { throw ScopedFileError.revokedScope }
+      var options: URL.BookmarkResolutionOptions = [.withoutUI, .withoutMounting]
+      if bookmark.scoped { options.insert(.withSecurityScope) }
+      url = try URL(resolvingBookmarkData: bookmark.data, options: options, relativeTo: nil, bookmarkDataIsStale: &stale)
+    } catch {
+      throw ScopedFileError.revokedScope
+    }
+    let grant = ScopedFile(url, access: .read, requiresScope: Self.sandboxed)
+    try grant.withAccess {
+      guard try url.checkResourceIsReachable() else { throw CocoaError(.fileReadNoSuchFile) }
+      if stale { try? saveBookmark(url, path: path) }
+    }
+    return grant
+  }
+
+  func forget(path: String) throws {
+    try delete(record(path, in: bookmarkRoot))
   }
 
   func replace(_ grant: ScopedFile, expected: String?, bytes: Data) throws {
@@ -121,7 +230,7 @@ actor ScopedFileRecords {
           guard let encoded = body["bytes"] as? String, let bytes = Data(base64Encoded: encoded) else {
             return replyHandler(nil, "Invalid storage bytes")
           }
-          try await store.put(id, bytes: bytes)
+          try await store.put(id, bytes: bytes, name: body["name"] as? String)
           data = nil
         case "remove":
           try await store.remove(id)

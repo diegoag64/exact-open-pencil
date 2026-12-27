@@ -373,6 +373,15 @@ try {
     await pressed(topRight);
     history.push({ kind: "layout", id: await row.getAttribute("data-layer"), field: "alignment",
       value: { primary: "MAX", counter: "MIN" } });
+    await column.click();
+    await page.setViewportSize({ width: 800, height: 800 });
+    const splitter = page.getByTestId("right-splitter-handle");
+    await splitter.press("End");
+    await expect(splitter).toHaveAttribute("aria-valuenow", "10");
+    await expect(gap).toHaveValue("4");
+    const gapWidth = await gap.evaluate(input => input.clientWidth);
+    assert.ok(gapWidth >= 32, "Gap field is too narrow at the sidebar minimum: " + gapWidth + "px");
+    console.log("Fixed gap field at the sidebar minimum: " + gapWidth + "px");
     assert.deepEqual(await intents(), history);
     assert.deepEqual(errors, []);
     console.log("Passed workspace flex alignment, canvas repaint and one-step history · Chromium " + browser.version());
