@@ -61,13 +61,13 @@ try {
     const { id } = await layer(name);
     await tab.evaluate(id => window.workspace.apply({ kind: "select", ids: [id] }), id);
   }
-  const field = async (variable, mode) => {
+  const field = async (variable, mode, control = "input,textarea,select") => {
     const key = await tab.evaluate(([variable, mode]) => {
       const entry = window.workspace.state.variableValues?.find(entry => entry.name === variable);
       return entry && [entry.id, entry.modes.find(entry => entry.name === mode).id];
     }, [variable, mode]);
     assert.ok(key, `no value input for ${variable}`);
-    return tab.locator(`.variable-values [data-variable-id="${key[0]}"][data-mode-id="${key[1]}"]`);
+    return tab.locator(`.variable-values :is(${control})[data-variable-id="${key[0]}"][data-mode-id="${key[1]}"]`);
   };
   async function type(variable, mode, value) {
     const input = await field(variable, mode);
@@ -100,7 +100,8 @@ try {
   assert.deepEqual(labels, ["Accent", "CardWidth", "Shown", "Brand"].flatMap(name =>
     ["Day", "Night"].map(mode => `Theme / ${name} / ${mode}`)));
   const alias = await field("Accent", "Night");
-  assert.deepEqual([await alias.isDisabled(), await alias.getAttribute("placeholder")], [true, "= Brand"]);
+  assert.equal(await (await field("Accent", "Night", "select")).count(), 1, "alias retarget control");
+  assert.equal(await alias.locator("option:checked").textContent(), "Theme / Brand");
   assert.equal(await (await field("Brand", "Night")).inputValue(), "#0000FF");
   const start = await snapshot();
   assert.deepEqual([start.child, start.sibling, start.childWidth], ["0,0,255", "0,0,255", 32]);
@@ -145,7 +146,6 @@ try {
   const wide = await snapshot();
   assert.deepEqual([wide.childWidth, wide.wide], [56, "0,255,0"]);
   report("CardWidth Night 56", wide);
-  if (values["write-visual"]) await tab.screenshot({ path: values["write-visual"] });
   await (await field("Shown", "Night")).click();
   await settled();
   const hidden = await snapshot();
@@ -216,6 +216,75 @@ try {
   await select("Label");
   assert.equal(await (await field("Title", "Day")).inputValue(), "Longer\ntitle");
   report("Saved and reopened", reopened);
+
+  await select("Library alias");
+  assert.equal(await (await field("Locked alias", "Default", "select")).isDisabled(), true);
+  assert.equal(await (await field("Locked alias", "Default", "button")).isDisabled(), true);
+  await select("Unresolved");
+  assert.equal(await (await field("Broken", "Day", "button")).isDisabled(), true);
+  assert.equal(await (await field("Broken", "Day", "select")).isEnabled(), true);
+
+  await select("Child");
+  const night = await field("Accent", "Night", "select");
+  const candidates = await night.locator("option:enabled").allTextContents();
+  assert.ok(candidates.includes("Theme / Alternate"));
+  assert.ok(!candidates.some(name => ["Theme / Accent", "Theme / Dependent", "Theme / CardWidth"].includes(name)),
+    "exclude self, a variable that points back in another mode, and mismatched types");
+  await night.selectOption({ label: "Theme / Alternate" });
+  await settled();
+  const retargeted = await snapshot();
+  assert.deepEqual([retargeted.child, retargeted.sibling, retargeted.revision], ["0,255,255", "0,255,0", 1]);
+  report("Retargeted Accent Night to Alternate", retargeted);
+  await history("undo");
+  assert.equal((await snapshot()).child, "0,255,0");
+  assert.equal(await night.locator("option:checked").textContent(), "Theme / Brand");
+  await history("redo");
+  assert.equal((await snapshot()).child, retargeted.child);
+  assert.equal(await night.locator("option:checked").textContent(), "Theme / Alternate");
+
+  await (await field("Accent", "Day", "button")).click();
+  await settled();
+  const detached = await snapshot();
+  assert.equal(detached.child, retargeted.child, "detaching Day does not change the Night canvas");
+  assert.equal(await (await field("Accent", "Day", "input")).inputValue(), "#FFFF00", "detach stores the Day literal");
+  await history("undo");
+  assert.equal(await (await field("Accent", "Day", "select")).locator("option:checked").textContent(), "Theme / Brand");
+  await history("redo");
+  assert.equal(await (await field("Accent", "Day", "input")).inputValue(), "#FFFF00");
+  if (values["write-visual"]) await tab.screenshot({ path: values["write-visual"] });
+  await select("Sibling");
+  await type("Brand", "Day", "#ff0000");
+  await tab.evaluate(() => {
+    const { workspace } = window;
+    return workspace.apply({ kind: "variableMode", id: workspace.state.rows.find(row => row.name === "Parent").id,
+      collectionId: "910:1", modeId: "910:2" });
+  });
+  const day = await snapshot();
+  assert.deepEqual([day.child, day.sibling], ["255,255,0", "255,0,0"]);
+  report("Detached Accent Day remains yellow after Brand Day changes and the canvas switches to Day", day);
+  await tab.evaluate(async () => {
+    const { workspace } = window;
+    const { data } = await workspace.ask(workspace.worker,
+      { op: "save", visit: workspace.state.visit, revision: workspace.state.revision });
+    await workspace.open(new File([data], "Aliases reopened.fig"));
+  });
+  await select("Child");
+  const aliasesReopened = await snapshot();
+  assert.deepEqual([aliasesReopened.child, aliasesReopened.sibling,
+    await (await field("Accent", "Day", "input")).inputValue(),
+    await (await field("Accent", "Night", "select")).locator("option:checked").textContent()],
+    ["255,255,0", "255,0,0", "#FFFF00", "Theme / Alternate"], "alias changes survive FIG reopen");
+  console.log("Alias retarget and detach survived undo, redo and FIG reopen; library and invalid targets stayed unavailable");
+  await (await field("Accent", "Night", "select")).evaluate(select => {
+    const detach = select.nextElementSibling;
+    select.value = [...select.options].find(option => option.text === "Theme / Brand").value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    detach.click();
+  });
+  await settled();
+  assert.equal(await (await field("Accent", "Night", "input")).inputValue(), "#00FF00",
+    "queued detach sees the newly retargeted alias");
+  console.log("A detach queued behind retargeting used the newly selected target");
   // Without it the worker keeps stale shader effects after an edit moves their input.
   const effectRequests = await tab.evaluate(() => window.effectRequests);
   assert.ok(effectRequests.length && effectRequests.every(Boolean), "value edits request shader effects");

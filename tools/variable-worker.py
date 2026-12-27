@@ -21,6 +21,7 @@ def main():
     control.add_argument("--modes", action="store_true", help="check selected-layer modes, raster and FIG round trip")
     control.add_argument("--bindings", action="store_true", help="check selected-layer bindings, raster, geometry and FIG round trip")
     control.add_argument("--values", action="store_true", help="edit variable values in the web workspace through undo and reopen")
+    control.add_argument("--styles", action="store_true", help="edit shared styles in the web workspace through undo and reopen")
     args = parser.parse_args()
     bun = runtime()
     print("OpenPencil", LEDGER["source"], "· Bun", LEDGER["bun"], flush=True)
@@ -45,7 +46,7 @@ def main():
 
             with patch("file.shutil.copytree", side_effect=copy_engine):
                 bundle(work, work / "assets", False, "fig-worker.mjs", "worker.js")
-        elif args.values:
+        elif args.values or args.styles:
             copytree(ROOT / "app/modules/workspace/web", work / "site")
             bundle_web_helpers(work / "site")
             bundle(work, work / "site/engine", False, "fig-worker.mjs", "worker.js")
@@ -56,14 +57,16 @@ def main():
         probe = "binding-worker.mjs" if args.bindings else "mode-worker.mjs" if args.modes else "variable-worker.mjs"
         if args.values:
             reference, probe = "value-fixture.mjs", "value-workspace.mjs"
+        elif args.styles:
+            reference, probe = "style-fixture.mjs", "style-workspace.mjs"
         subprocess.run([bun, "-e", (scripts / reference).read_text(), str(work)], cwd=SOURCE, check=True)
         command = ["node", scripts / probe, SOURCE, work]
         if args.write_visual:
             command.extend(["--write-visual", args.write_visual.resolve()])
         if args.base_admission:
             command.append("--base-admission")
-        if args.values:
-            for name in ("values.fig", "effects.fig"):
+        if args.values or args.styles:
+            for name in ("values.fig", "effects.fig") if args.values else ("styles.fig",):
                 shutil.copyfile(work / name, work / "site" / name)
         subprocess.run(command, check=True)
 

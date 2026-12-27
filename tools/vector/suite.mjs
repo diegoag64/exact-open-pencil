@@ -922,6 +922,22 @@ await runCase("stroke_endpoints_swap_line_promotion_reverse_and_branch", async (
   apply({ kind: "select", ids: [branch.id, curve.id] });
   assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "MIXED" });
   assert.equal(view.snapshot().vectorVertices, undefined);
+  apply({ kind: "select", ids: [branch.id, line.id] });
+  const setSharedCap = cap => apply({
+    kind: "vector", op: "setStrokeEndpoint", ids: [branch.id, line.id], end: "all", cap,
+  });
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "MIXED" });
+  assert.equal(setSharedCap("SQUARE").reason, undefined);
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "SQUARE" });
+  const sharedLine = editor.graph.getNode(line.id);
+  assert.equal(sharedLine.type, "VECTOR");
+  assert.deepEqual(getNodeLocalMatrix(sharedLine), lineMatrixBefore);
+  apply({ kind: "undo" });
+  assert.equal(editor.graph.getNode(line.id).type, "LINE");
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "MIXED" });
+  apply({ kind: "redo" });
+  assert.equal(editor.graph.getNode(line.id).type, "VECTOR");
+  assert.deepEqual(view.snapshot().vectorEndpoints, { kind: "all", cap: "SQUARE" });
   apply({ kind: "select", ids: [curve.id, mixed.id] });
   assert.deepEqual(view.snapshot().vectorEndpoints,
     { kind: "pair", start: "MIXED", end: "MIXED", canSwap: true });
