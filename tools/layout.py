@@ -17,13 +17,16 @@ TAFFY = "taffy-15f262bc037c8d91ec6b6cebdb1a736e65d68389"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–5)")
-    parser.add_argument("--step", choices=("1", "2", "3", "4", "5"), default="1",
-                        help="session suite (1–3), FIG worker (4), or web workspace (5)")
+    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–6)")
+    parser.add_argument("--step", choices=("1", "2", "3", "4", "5", "6"), default="1",
+                        help="session suite (1–3), FIG worker (4), or web workspace (5–6)")
     parser.add_argument("--suppress-gap-paint", action="store_true", help="step 5 negative control")
+    parser.add_argument("--stale-save-bytes", action="store_true", help="step 6 negative control")
     args = parser.parse_args()
     if args.suppress_gap_paint and args.step != "5":
         parser.error("--suppress-gap-paint requires --step 5")
+    if args.stale_save_bytes and args.step != "6":
+        parser.error("--stale-save-bytes requires --step 6")
     bun = runtime()
     taffy = SOURCE / "packages/taffy"
     release = json.loads((taffy / "release.json").read_text())
@@ -37,7 +40,7 @@ def main():
 
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         work = Path(tmp)
-        if args.step in ("4", "5"):
+        if args.step in ("4", "5", "6"):
             if args.step == "4":
                 bundle(work, work / "assets", False, "fig-worker.mjs", "worker.js")
             else:
@@ -48,14 +51,18 @@ def main():
                 os.environ["EXACT_ROOT"] = str(SDK)
                 build(work, work / "dist", True)
             subprocess.run([bun, "-e", (ROOT / "tools/layout/fig-reference.mjs").read_text(),
-                            str(work), args.step],
+                            str(work), "4" if args.step == "4" else "5"],
                            cwd=SOURCE, check=True)
             probe = "fig-worker.mjs" if args.step == "4" else "workspace.mjs"
             command = ["node", ROOT / "tools/layout" / probe, SOURCE, work]
+            if args.step == "6":
+                command.extend(["--reopen", "--bun", bun])
             if args.write_visual:
                 command.append(args.write_visual.resolve())
             if args.suppress_gap_paint:
                 command.append("--suppress-gap-paint")
+            if args.stale_save_bytes:
+                command.append("--stale-save-bytes")
             subprocess.run(command, check=True)
             return
         for directory in ("engine", "tools/layout"):
