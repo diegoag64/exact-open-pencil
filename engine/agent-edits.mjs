@@ -104,6 +104,7 @@ export function createAgentEdits({ view, resolveCredential, openStream }) {
     } else if (before !== after) {
       call.state = "committed";
       call.step = after;
+      call.undoState = view.trackUndoStep(after);
       turn.edits.push(call);
     } else {
       call.state = "unchanged";
@@ -170,8 +171,7 @@ export function createAgentEdits({ view, resolveCredential, openStream }) {
   }
 
   function callState(call) {
-    if (!call.step) return call.state;
-    return view.undoState(call.step) === "applied" ? "committed" : "undone";
+    return call.undoState?.() === "undone" ? "undone" : call.state;
   }
 
   function undo() {

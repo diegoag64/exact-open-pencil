@@ -144,6 +144,25 @@ await check(async () => {
 });
 
 await check(async () => {
+  const f = fixture(async function* (id) {
+    yield commit("first", move(id, 10));
+    yield commit("second", move(id, 20));
+  });
+  await f.owner.send("Move twice before the earliest move falls out of Undo");
+  const historyLimit = 200;
+  for (let i = 1; i < historyLimit; i++) {
+    assert.equal(f.editor.apply(f.editor.request(move(f.id, 20 + i))).reason, undefined);
+  }
+  for (let i = 1; i < historyLimit; i++) {
+    assert.equal(f.editor.apply(f.editor.request({ kind: "undo" })).reason, undefined);
+  }
+  const conversation = [reply("completed", [call("committed"), call("committed")])];
+  f.expect(20, conversation, { redo: "Move" });
+  assert.equal(f.owner.undo(), false, "reply undo must refuse rather than leave a trimmed move applied");
+  f.expect(20, conversation, { redo: "Move" });
+});
+
+await check(async () => {
   const proposed = deferred(), proceed = deferred();
   const f = fixture(async function* (id) {
     yield commit("first", move(id, 10));
