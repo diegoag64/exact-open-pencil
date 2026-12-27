@@ -10,6 +10,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
   allowPositionals: true,
   options: { "suppress-gap-paint": { type: "boolean" }, "stale-save-bytes": { type: "boolean" },
     "suppress-padding-paint": { type: "boolean" }, "padding-sides": { type: "boolean" },
+    "padding-pairs": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
@@ -117,21 +118,8 @@ try {
   });
   const intents = () => page.evaluate(() => window.workspaceIntents.filter(intent =>
     ["layout", "undo", "redo"].includes(intent.kind)));
-  if (values["padding-sides"]) {
-    const sides = [
-      ["paddingRight", "Right padding", 0, 19],
-      ["paddingBottom", "Bottom padding", 8, 21],
-      ["paddingLeft", "Left padding", 12, 27],
-    ].map(([field, name, start, end]) => ({
-      field, name, start, end, input: page.getByRole("spinbutton", { name, exact: true }),
-    }));
-    for (const { input, name } of sides) assert.equal(await input.count(), 0, name + " without selection");
-    await column.click();
-    await expect(column).toHaveAttribute("aria-pressed", "true");
-    await idle(0);
-    for (const { input, name } of sides) {
-      assert.equal(await input.count(), 1, "Selected auto-layout frame has no inspector " + name + " control");
-    }
+  if (values["padding-sides"] || values["padding-pairs"]) {
+    const paired = values["padding-pairs"];
     const pixelBoxes = () => canvas.evaluate(canvas => {
       const { width, height } = canvas;
       const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
@@ -152,17 +140,10 @@ try {
       }
       return boxes;
     });
-    const checkSides = async (stage, revision, editCount) => {
-      await idle(revision);
-      await expect(board).toHaveAttribute("data-dirty", String(editCount > 0));
-      await expect(paddingTop).toHaveValue("8");
-      for (const [index, { input, start, end }] of sides.entries()) {
-        await expect(input).toHaveValue(String(index < editCount ? end : start));
-      }
+    const checkPixels = async (stage, revision, boxes) => {
       const pixels = await pixelBoxes();
       assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
       const [frame, blue] = pixels;
-      const boxes = expected[revision];
       const scale = (blue.bottom - blue.top + 1) / boxes[1].height;
       for (const [index, { left, top, right, bottom }] of pixels.entries()) {
         const box = boxes[index];
@@ -175,7 +156,44 @@ try {
         }
       }
       console.log(stage + ": revision " + revision + ", frame " + boxes[0].width + " × " + boxes[0].height +
-        ", blue left offset " + (boxes[1].x - boxes[0].x));
+        ", blue left offset " + (boxes[1].x - boxes[0].x) + (paired ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
+    };
+    const sides = (paired
+      ? [["paddingHorizontal", "Horizontal padding", 12, 24], ["paddingVertical", "Vertical padding", 8, 16]]
+      : [["paddingRight", "Right padding", 0, 19], ["paddingBottom", "Bottom padding", 8, 21],
+         ["paddingLeft", "Left padding", 12, 27]]
+    ).map(([field, name, start, end]) => ({
+      field, name, start, end, input: page.getByRole("spinbutton", { name, exact: true }),
+    }));
+    const toggle = page.getByRole("button", { name: "Individual padding", exact: true });
+    const individual = ["Top", "Right", "Bottom", "Left"].map(side =>
+      page.getByRole("spinbutton", { name: side + " padding", exact: true }));
+    if (paired) await expect(toggle).toBeHidden();
+    for (const { input, name } of sides) assert.equal(await input.count(), 0, name + " without selection");
+    await column.click();
+    await expect(column).toHaveAttribute("aria-pressed", "true");
+    await idle(0);
+    for (const { input, name } of sides) {
+      assert.equal(await input.count(), 1, "Selected auto-layout frame has no inspector " + name + " control");
+    }
+    if (paired) {
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      for (const input of individual) await expect(input).toBeHidden();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      for (const { input } of sides) await expect(input).toBeHidden();
+      for (const [index, input] of individual.entries()) await expect(input).toHaveValue(index % 2 ? "12" : "8");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    }
+    const checkSides = async (stage, revision, editCount, boxes = expected[revision]) => {
+      await idle(revision);
+      await expect(board).toHaveAttribute("data-dirty", String(editCount > 0));
+      if (!paired) await expect(paddingTop).toHaveValue("8");
+      for (const [index, { input, start, end }] of sides.entries()) {
+        await expect(input).toHaveValue(String(index < editCount ? end : start));
+      }
+      await checkPixels(stage, revision, boxes);
     };
     await checkSides("Open", 0, 0);
     for (const { input, start, end } of sides) {
@@ -204,31 +222,60 @@ try {
     }
     for (let index = 0; index < sides.length; index++) {
       await undoButton.click();
-      await checkSides("Undo " + sides[2 - index].name, index + 4, 2 - index);
+      await checkSides("Undo " + sides[sides.length - 1 - index].name, index + sides.length + 1, sides.length - 1 - index);
       history.push({ kind: "undo" });
     }
     await expect(undoButton).toBeDisabled();
     for (const [index, { name }] of sides.entries()) {
       await redoButton.click();
-      await checkSides("Redo " + name, index + 7, index + 1);
+      await checkSides("Redo " + name, index + 2 * sides.length + 1, index + 1);
       history.push({ kind: "redo" });
     }
     await expect(redoButton).toBeDisabled();
     assert.deepEqual(await intents(), history);
     if (visual) await page.screenshot({ path: visual });
+    if (paired) {
+      await toggle.click();
+      await individual[1].fill("19");
+      await individual[1].press("Enter");
+      await idle(7);
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      for (const { input } of sides) await expect(input).toBeHidden();
+      for (const [index, value] of ["16", "19", "16", "24"].entries()) await expect(individual[index]).toHaveValue(value);
+      await undoButton.click();
+      await checkSides("Undo asymmetry", 8, 2, expected[6]);
+      await undoButton.click();
+      await checkSides("Undo vertical padding again", 9, 1, expected[1]);
+      await undoButton.click();
+      await checkSides("Back to clean", 10, 0, expected[0]);
+      await expect(undoButton).toBeDisabled();
+      await sides[0].input.fill("24");
+      await undoButton.click();
+      await checkSides("Undo from focused horizontal padding", 12, 0, expected[0]);
+      history.push({ kind: "layout", id: expected[0][0].id, field: "paddingRight", value: 19 },
+        { kind: "undo" }, { kind: "undo" }, { kind: "undo" },
+        { kind: "layout", id: expected[0][0].id, field: sides[0].field, value: 24 }, { kind: "undo" });
+    }
     const point = await siblingPoint();
     assert.ok(point, "Missing green sibling on the canvas");
-    const left = sides[2];
-    await left.input.fill("30");
+    const last = sides.at(-1);
+    const value = paired ? 16 : 30;
+    await last.input.fill(String(value));
     await canvas.click({ position: point });
-    await idle(10);
+    await idle(paired ? 13 : 10);
     const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
     await expect(sibling).toHaveAttribute("aria-pressed", "true");
     for (const { input, name } of sides) assert.equal(await input.count(), 0, name + " on a non-layout layer");
-    history.push({ kind: "layout", id: expected[0][0].id, field: left.field, value: 30 });
+    if (paired) {
+      await expect(toggle).toBeHidden();
+      for (const input of individual) await expect(input).toBeHidden();
+    }
+    history.push({ kind: "layout", id: expected[0][0].id, field: last.field, value });
     assert.deepEqual(await intents(), history);
     assert.deepEqual(errors, []);
-    console.log("Passed workspace right, bottom and left padding, canvas repaint and one-step history · Chromium " + browser.version());
+    console.log("Passed workspace " + (paired ? "paired padding" : "right, bottom and left padding") +
+      ", canvas repaint and one-step history · Chromium " + browser.version());
   } else if (values.padding) {
     assert.equal(await paddingTop.count(), 0, "Top padding should not be shown without a selection");
     await column.click();
