@@ -4659,7 +4659,7 @@ class Workspace {
             { alt: "", loading: "lazy", crossOrigin: "anonymous", referrerPolicy: "no-referrer" });
           preview.src = item.previewUrl;
           const credit = Object.assign(document.createElement("a"), {
-            href: item.linkUrl, textContent: item.author, title: item.author, target: "_blank", rel: "noopener noreferrer",
+            href: item.authorUrl, textContent: item.author, title: item.author, target: "_blank", rel: "noopener noreferrer",
           });
           choice.append(preview);
           choice.onclick = () => choose(item);

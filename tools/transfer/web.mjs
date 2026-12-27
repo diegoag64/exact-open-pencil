@@ -95,9 +95,10 @@ try {
     const dimensions = { width: 120, height: 80 };
     const item = unsplash
       ? { ...dimensions, id: "reef", alt_description: "Reef", urls: { small: preview, regular: asset },
-        user: { name: "Ada" }, links: { html: "https://unsplash.com/photos/reef" } }
+        user: { name: "Ada", links: { html: "https://unsplash.com/@ada" } },
+        links: { html: "https://unsplash.com/photos/reef" } }
       : { ...dimensions, id: 1, alt: "Forest", src: { medium: preview, large: asset },
-        photographer: "Lin", url: "https://www.pexels.com/photo/1/" };
+        photographer: "Lin", photographer_url: "https://www.pexels.com/@lin/", url: "https://www.pexels.com/photo/1/" };
     const results = query === "nothing" ? [] : [item];
     return route.fulfill({ headers, json: unsplash
       ? (url.pathname === "/photos" ? results : { results }) : { photos: results } });
@@ -200,11 +201,13 @@ try {
     await expect(reef).toHaveCount(0);
     await key.fill(photoKeys.pexels);
     await expect(forest).toBeVisible();
+    await expect(picker.getByRole("link", { name: "Lin" })).toHaveAttribute("href", "https://www.pexels.com/@lin/");
     await service.selectOption("unsplash");
     await expect(key).toHaveValue(photoKeys.unsplash);
     await search.fill("reef");
     await expect(reef).toBeVisible();
-    await expect(picker.getByRole("link", { name: "Ada" })).toHaveAttribute("href", "https://unsplash.com/photos/reef");
+    await expect(picker.getByRole("link", { name: "Ada" })).toHaveAttribute("href",
+      "https://unsplash.com/@ada?utm_source=openpencil&utm_medium=referral");
     await expect.poll(() => reef.locator("img").evaluate(img => img.naturalWidth)).toBe(120);
     await page.screenshot({ path: "/tmp/llp-0209-step13-picker.png", animations: "disabled" });
     console.log("PASS photo key, provider switch, empty and error results, native field keys and Escape");

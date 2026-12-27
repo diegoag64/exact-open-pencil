@@ -228,12 +228,17 @@ export async function searchStockPhotos({
     const alt = unsplash ? (photo.alt_description || photo.description) : photo.alt;
     if (typeof author !== "string" || !author.trim()) continue;
     try {
+      const authorUrl = new URL(assertScopedUrl(unsplash ? photo.user?.links?.html : photo.photographer_url, service.links));
+      if (unsplash) {
+        authorUrl.searchParams.set("utm_source", "openpencil");
+        authorUrl.searchParams.set("utm_medium", "referral");
+      }
       results.push({
         id: String(id), provider, width, height,
         previewUrl: assertScopedUrl(unsplash ? photo.urls?.small : photo.src?.medium, [service.image]),
         assetUrl: assertScopedUrl(unsplash ? photo.urls?.regular : photo.src?.large, [service.image]),
         linkUrl: assertScopedUrl(unsplash ? photo.links?.html : photo.url, service.links),
-        author: author.trim(), alt: typeof alt === "string" ? alt.trim() : "",
+        authorUrl: authorUrl.href, author: author.trim(), alt: typeof alt === "string" ? alt.trim() : "",
       });
     } catch {
       continue;

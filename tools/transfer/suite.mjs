@@ -1035,12 +1035,13 @@ test("icon search and collection requests stay on Iconify with bounded JSON answ
 const unsplashPhoto = {
   id: "waves", width: 2400, height: 1600, alt_description: "Waves",
   urls: { small: "https://images.unsplash.com/waves?w=400", regular: "https://images.unsplash.com/waves?w=1080" },
-  user: { name: "Ada" }, links: { html: "https://unsplash.com/photos/waves" },
+  user: { name: "Ada", links: { html: "https://unsplash.com/@ada?existing=1#bio" } },
+  links: { html: "https://unsplash.com/photos/waves" },
 };
 const pexelsPhoto = {
   id: 123, width: 900, height: 1200, alt: "Trees", photographer: "Lin",
   src: { medium: "https://images.pexels.com/trees?w=350", large: "https://images.pexels.com/trees?w=940" },
-  url: "https://www.pexels.com/photo/123/",
+  url: "https://www.pexels.com/photo/123/", photographer_url: "https://www.pexels.com/@lin/",
 };
 
 test("stock photo search scopes provider credentials and normalizes both response types", async () => {
@@ -1055,7 +1056,9 @@ test("stock photo search scopes provider credentials and normalizes both respons
     if (url.startsWith("https://api.unsplash.com/")) {
       assert.deepEqual(options.headers, { Authorization: "Client-ID " + apiKey, "Accept-Version": "v1" });
       return Response.json(url.includes("/search/") ? { results: [unsplashPhoto, unsplashPhoto,
-        { ...unsplashPhoto, id: "forbidden", urls: { ...unsplashPhoto.urls, small: "https://images.pexels.com/no" } }] }
+        { ...unsplashPhoto, id: "forbidden", urls: { ...unsplashPhoto.urls, small: "https://images.pexels.com/no" } },
+        { ...unsplashPhoto, id: "wrong-profile", user: { name: "Ada", links: { html: "https://example.org/ada" } } },
+        { ...unsplashPhoto, id: "missing-profile", user: { name: "Ada" } }] }
         : []);
     }
     assert.deepEqual(options.headers, { Authorization: apiKey });
@@ -1063,11 +1066,13 @@ test("stock photo search scopes provider credentials and normalizes both respons
   };
   assert.deepEqual(await searchStockPhotos({ provider: "unsplash", apiKey, query: "sea & sky", fetchImpl }), [{
     id: "waves", provider: "unsplash", width: 2400, height: 1600, previewUrl: unsplashPhoto.urls.small,
-    assetUrl: unsplashPhoto.urls.regular, linkUrl: unsplashPhoto.links.html, author: "Ada", alt: "Waves",
+    assetUrl: unsplashPhoto.urls.regular, linkUrl: unsplashPhoto.links.html, author: "Ada",
+    authorUrl: "https://unsplash.com/@ada?existing=1&utm_source=openpencil&utm_medium=referral#bio", alt: "Waves",
   }]);
   assert.deepEqual(await searchStockPhotos({ provider: "pexels", apiKey, query: "tree", page: 2, perPage: 3, fetchImpl }), [{
     id: "123", provider: "pexels", width: 900, height: 1200, previewUrl: pexelsPhoto.src.medium,
-    assetUrl: pexelsPhoto.src.large, linkUrl: pexelsPhoto.url, author: "Lin", alt: "Trees",
+    assetUrl: pexelsPhoto.src.large, linkUrl: pexelsPhoto.url, author: "Lin",
+    authorUrl: pexelsPhoto.photographer_url, alt: "Trees",
   }]);
   for (const provider of ["unsplash", "pexels"])
     assert.deepEqual(await searchStockPhotos({ provider, apiKey, query: " ", fetchImpl }), []);
