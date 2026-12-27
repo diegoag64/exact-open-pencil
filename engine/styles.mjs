@@ -1,6 +1,6 @@
 // Shared styles for the document session. Applying and detaching follow the
-// reference editor's style picker. Creating and updating, which it offers only
-// to plugins, go through pinned Core's plugin API.
+// reference editor's style picker. Creating, updating and removing go through
+// pinned Core's plugin API.
 import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { createDefaultSourceMetadata } from "@open-pencil/scene-graph/node-defaults";
@@ -12,7 +12,7 @@ import { shaderOfEffect, shaderOfPaint } from "@open-pencil/scene-graph/shaders"
 import { isEqual } from "es-toolkit/predicate";
 import { bindingVariableError, onPage, textBindingType, writeProperties } from "./variables.mjs";
 
-export const styleEdits = new Set(["styleCreate", "styleUpdate", "styleApply", "styleBinding"]);
+export const styleEdits = new Set(["styleCreate", "styleUpdate", "styleApply", "styleBinding", "styleRemove"]);
 
 const framed = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 const supports = {
@@ -106,6 +106,17 @@ export function layerSharedStyles(graph, node) {
 
 export function styleError(graph, intent, onPage) {
   const { kind, id, styleKind, styleType, styleId, name } = intent;
+  if (kind === "styleRemove") {
+    const style = typeof styleId === "string" && styleId && styleNode(graph, styleId);
+    if (!style) return "unknown-style";
+    const rangeLink = style.sharedStyleType === "TEXT" ? "textStyleId"
+      : style.sharedStyleType === "FILL" ? "fillStyleId" : null;
+    // Clearing a range's link rewrites its runs, which invalidates baked lettering.
+    if (rangeLink && [...graph.getAllNodes()].some(node =>
+      node.type === "TEXT" && node.sharedStyleType === null && node.textPathData &&
+      node.styleRuns.some(run => run.style[rangeLink] === styleId))) return "invalid";
+    return null;
+  }
   if (kind === "styleBinding") {
     const style = styleNode(graph, styleId);
     if (!style) return "unknown-style";
@@ -144,6 +155,7 @@ function applyPatch(graph, { id, styleKind, styleId }) {
 }
 
 export function unchangedStyle(graph, intent) {
+  if (intent.kind === "styleRemove") return false;
   if (intent.kind === "styleBinding") {
     const { styleId, field, variableId } = intent;
     const { boundVariables } = styleNode(graph, styleId);
@@ -179,6 +191,11 @@ function write(editor, page, styleId, { name, from }) {
 export function editStyle(editor, history, page, intent) {
   const { kind, id, styleType, styleId, name } = intent;
   const { graph } = editor;
+  if (kind === "styleRemove") {
+    const figma = new FigmaAPI(graph);
+    editor.recordEdit({ label: "Remove style", pageId: page, selection: "keep" }, () => figma.getStyleById(styleId).remove());
+    return;
+  }
   if (kind === "styleBinding") {
     const { field, variableId } = intent;
     const label = variableId === null ? "Unbind style variable" : "Bind style variable";

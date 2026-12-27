@@ -52,7 +52,11 @@
 
 **Step 15:** [Repeated nudge](../evidence/0204.md#nudge-with-arrow-keys) passed in the session suite and in Chromium and WebKit. Arrow moves eligible selected layers one unit and Shift+Arrow moves them ten. Presses received while the worker is busy are queued, and each run takes one undo step. A 300 ms pause starts a new run. Locked selections leave no edit. Undo, redo and FIG Save Copy and reopen preserve the expected bounds and layer order.
 
-Next, replay section collapse. The full authoring property remains unmeasured.
+**Step 16:** [Section disclosure](../evidence/0204.md#disclose-section-layers) passed in Chromium and WebKit. Collapsing a populated Section hides its descendants in Layers without changing selection, revision, history or canvas pixels. Selecting a hidden descendant reveals its ancestors. An empty Section has no disclosure.
+
+**Step 17:** [Mixed-selection X/Y edits](../evidence/0204.md#edit-mixed-selection-positions) passed in the session suite and scoped Chromium and WebKit replays. Enter and blur set an absolute panel coordinate on eligible unlocked layers in one undo step. Escape, invalid input and locked-only edits leave no document delta. Selection, layer order and FIG reopen preserve the expected result.
+
+Next, compare an equivalent multi-layer placement through canvas, Layers and Properties from the same fixture, including snap lines and history. The full authoring property remains unmeasured.
 
 On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
 

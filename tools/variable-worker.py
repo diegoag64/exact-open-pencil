@@ -16,6 +16,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-formula-visual", type=Path, metavar="PNG")
+    parser.add_argument("--write-document-variable-visual", type=Path, metavar="PNG")
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--negative-control", action="store_true", help="keep the saved boxes instead of measuring")
     control.add_argument("--base-admission", action="store_true", help="admit variable/style intents without installing the measurer")
@@ -26,6 +27,8 @@ def main():
     args = parser.parse_args()
     if args.write_formula_visual and not args.values:
         parser.error("--write-formula-visual requires --values")
+    if args.write_document_variable_visual and not args.values:
+        parser.error("--write-document-variable-visual requires --values")
     bun = runtime()
     print("OpenPencil", LEDGER["source"], "· Bun", LEDGER["bun"], flush=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
@@ -38,7 +41,7 @@ def main():
                 module = destination / "fig-document.mjs"
                 script = module.read_text()
                 if args.base_admission:
-                    anchor = "await applyVariables(request)"
+                    anchor = "await applyVariableOrStyleEdit(request)"
                     replacement = "view.apply(request)"
                 else:
                     anchor = "const size = renderer.measureTextNode(node, width);"
@@ -68,6 +71,8 @@ def main():
             command.extend(["--write-visual", args.write_visual.resolve()])
         if args.write_formula_visual:
             command.extend(["--write-formula-visual", args.write_formula_visual.resolve()])
+        if args.write_document_variable_visual:
+            command.extend(["--write-document-variable-visual", args.write_document_variable_visual.resolve()])
         if args.base_admission:
             command.append("--base-admission")
         if args.values or args.styles:

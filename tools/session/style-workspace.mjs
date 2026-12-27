@@ -163,8 +163,27 @@ try {
   assert.notEqual(reopened, created);
   assert.equal(await menu("fill").inputValue(), reopened);
   assert.deepEqual(await snapshot(), { ...restyled, revision: 0 });
-  if (values["write-visual"]) await tab.screenshot({ path: values["write-visual"] });
   console.log("FIG reopen preserved style links, updated pixels and text geometry; created style got a new ID");
+
+  await apply({ kind: "styleRemove", styleId: reopened });
+  assert.equal(await menu("fill").inputValue(), "");
+  assert.deepEqual(await menu("fill").locator("option").allTextContents(), ["None", "Ocean"]);
+  assert.deepEqual(await snapshot(), { ...restyled, revision: 1 }, "removal keeps pixels and geometry");
+  await apply({ kind: "undo" });
+  assert.equal(await menu("fill").inputValue(), reopened);
+  await apply({ kind: "redo" });
+  assert.equal(await menu("fill").inputValue(), "");
+  await tab.evaluate(async () => {
+    const { visit, revision } = workspace.state;
+    const { data } = await workspace.ask(workspace.worker, { op: "save", visit, revision });
+    await workspace.open(new File([data], "After removal.fig"));
+  });
+  await select("Target");
+  assert.equal(await menu("fill").inputValue(), "");
+  assert.deepEqual(await menu("fill").locator("option").allTextContents(), ["None", "Ocean"]);
+  assert.deepEqual(await snapshot(), { ...restyled, revision: 0 });
+  if (values["write-visual"]) await tab.screenshot({ path: values["write-visual"] });
+  console.log("Removal cleared the link and the picker entry, kept pixels, and survived undo, redo and FIG reopen");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log("Chromium", browser.version(), "· web workspace shared style editing passed");

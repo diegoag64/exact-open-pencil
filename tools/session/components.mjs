@@ -286,6 +286,93 @@ export function textPropertyArchiveCase(equal, ids, send) {
   });
 }
 
+export function boundTextCase(equal, ids, send, save = false) {
+  const fixture = () => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const propertyId = createComponentPropertyId();
+    const component = graph.createNode("COMPONENT", page.id, {
+      componentPropertyDefinitions: [{ id: propertyId, name: "Caption", type: "TEXT", defaultValue: "Buy" }],
+    });
+    const label = (name, bound = true) => graph.createNode("TEXT", component.id, {
+      name, text: "Buy", width: 100, height: 20, textAutoResize: "NONE",
+      componentPropertyReferences: bound ? [{ propertyId, field: "TEXT" }] : [],
+    });
+    const labels = [label("Title"), label("Caption"), label("Unbound", false)];
+    const instances = [graph.createInstance(component.id, page.id), graph.createInstance(component.id, page.id)];
+    return { graph, component, propertyId, labels, instances };
+  };
+  const port = fixture(), core = fixture();
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("bound text", port.graph);
+  const writer = session.attach("writer");
+  const state = (graph, { component, instances }) => ({
+    defaultValue: graph.getNode(component.id).componentPropertyDefinitions[0].defaultValue,
+    texts: [component, ...instances].map(({ id }) => graph.getChildren(id).map(node => node.text)),
+    assignments: instances.map(({ id }) => Object.values(graph.getNode(id).componentPropertyAssignments)),
+  });
+  const check = (expected) => {
+    source.flushComponentSync();
+    equal(state(port.graph, port), expected);
+    equal(state(core.graph, core), expected);
+  };
+  const edit = (portNode, coreNode, text, ordered = false) => {
+    const before = writer.snapshot().revision;
+    const change = { start: 0, end: portNode.text.length, text };
+    equal(send(writer, choose(portNode.id)).reason, undefined);
+    const result = send(writer, ordered
+      ? { kind: "editText", id: portNode.id, text, changes: [change] }
+      : { kind: "replaceText", id: portNode.id, ...change });
+    equal(result.reason, undefined);
+    equal(result.revision, before + 1);
+    source.replaceTextMatches([{ field: "text", nodeId: coreNode.id, start: change.start, end: change.end,
+      text: coreNode.text }], text, { keepCase: false });
+  };
+  try {
+    send(writer, { kind: "instancePropertySet", id: port.instances[1].id, propertyId: port.propertyId, value: "Upgrade" });
+    source.setInstanceComponentProperty(core.instances[1].id, core.propertyId, "Upgrade");
+    const expected = (value, inherited, assignments) => ({
+      defaultValue: value, texts: [[value, value, "Buy"], [inherited, inherited, "Buy"], ["Upgrade", "Upgrade", "Buy"]],
+      assignments: [assignments, ["Upgrade"]],
+    });
+    const initial = expected("Buy", "Buy", []);
+    const main = expected("Buy now", "Buy now", []);
+    const occurrence = expected("Buy now", "Later", ["Later"]);
+    check(initial);
+    const before = writer.snapshot().revision;
+    equal(writer.apply(writer.request({ kind: "replaceText", id: port.labels[2].id, start: 0, end: 3, text: "No" })).reason,
+      "unknown-layer");
+    equal(writer.snapshot().revision, before);
+    edit(port.labels[0], core.labels[0], "Buy now", true);
+    check(main);
+    edit(port.graph.getChildren(port.instances[0].id)[0], core.graph.getChildren(core.instances[0].id)[0], "");
+    check(expected("Buy now", "", [""]));
+    edit(port.graph.getChildren(port.instances[0].id)[0], core.graph.getChildren(core.instances[0].id)[0], "Later");
+    check(occurrence);
+    const empty = expected("Buy now", "", [""]);
+    for (const snapshot of [empty, main, initial]) {
+      send(writer, undo);
+      source.undo.undo();
+      check(snapshot);
+    }
+    for (const snapshot of [main, empty, occurrence]) {
+      send(writer, redo);
+      source.undo.redo();
+      check(snapshot);
+    }
+    if (save) return (async () => {
+      const { openArchive } = await import("../../engine/archive.mjs");
+      const reopened = await openArchive((await figFormat.writeDocument(port.graph)).data);
+      try { equal(state(reopened.graph, port), occurrence); }
+      finally { reopened.close(); }
+    })();
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
 function propertyRenameDeleteCase(equal, ids, send, save) {
   const port = textPropertyFixture(ids), core = textPropertyFixture(ids);
   const source = createEditor({ graph: core.graph });
@@ -632,9 +719,206 @@ export function nestedExposureCase(equal, ids, send, archive = false) {
   }
 }
 
+function variantFixture(ids) {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const axis = [{ id: "prop:state", name: "State", type: "VARIANT", defaultValue: "Default",
+    variantOptions: ["Default", "Hover"] }];
+  const set = graph.createNode("COMPONENT_SET", page.id, { name: "Button", width: 240, height: 60,
+    componentPropertyDefinitions: axis });
+  const [normal, hover] = [["Default", "Button", 1], ["Hover", "Hovered", 0.5]].map(([value, text, alpha], i) => {
+    const variant = graph.createNode("COMPONENT", set.id, { name: `State=${value}`, x: i * 120,
+      width: 100, height: 40, componentPropertyValues: { State: value } });
+    graph.createNode("TEXT", variant.id, { name: "Label", text, width: 80, height: 20, textAutoResize: "NONE" });
+    graph.createNode("RECTANGLE", variant.id, { name: "Fill", width: 16, height: 16, opacity: alpha });
+    return variant;
+  });
+  const [inherited, overridden] = [0, 1].map(i => graph.createInstance(normal.id, page.id, { x: i * 120, y: 100 }));
+  const label = graph.getChildren(overridden.id)[0].id;
+  graph.updateNode(label, { text: "Custom" });
+  recordInstanceOverride(graph, label, ["text"]);
+  const protectedSet = graph.createNode("COMPONENT_SET", page.id, { componentPropertyDefinitions: axis, librarySource: {
+    readOnly: true, sourceNodeId: "source",
+    identity: { libraryId: "library", assetKey: "button", revisionId: "v1" },
+  } });
+  return { graph, set, normal, hover, inherited, overridden, protectedSet };
+}
+
+function variantState(graph, { set, inherited, overridden }) {
+  const variants = graph.getChildren(set.id);
+  return {
+    definitions: graph.getNode(set.id).componentPropertyDefinitions.map(({ name, type, defaultValue, variantOptions }) =>
+      [name, type, defaultValue, variantOptions]),
+    variants: variants.map(({ name, componentPropertyValues }) => [name, componentPropertyValues]),
+    instances: [inherited, overridden].map(({ id }) => [
+      variants.findIndex(variant => variant.id === graph.getNode(id).componentId),
+      ...graph.getChildren(id).map(child => [child.text, child.opacity]),
+    ]),
+  };
+}
+
+function variantCase(equal, ids, send, save) {
+  const port = variantFixture(ids), core = variantFixture(ids);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("variants", port.graph);
+  const writer = session.attach("writer");
+  const snapshot = () => variantState(port.graph, port);
+  const compare = () => {
+    source.flushComponentSync();
+    equal(snapshot(), variantState(core.graph, core));
+  };
+  const step = (intent, direct) => {
+    const before = snapshot(), revision = writer.snapshot().revision;
+    const result = send(writer, intent);
+    const created = direct();
+    compare();
+    const after = snapshot();
+    equal(result.revision, revision + 1);
+    send(writer, undo);
+    source.undo.undo();
+    compare();
+    equal(snapshot(), before);
+    send(writer, redo);
+    source.undo.redo();
+    compare();
+    equal(snapshot(), after);
+    return [result.propertyId, created];
+  };
+  const set = { id: port.set.id }, state = { ...set, propertyId: "prop:state" };
+  const switchTo = (node, propertyId, value) => ({ kind: "instancePropertySet", id: node.id, propertyId, value });
+  const shown = () => snapshot().instances.map(([variant, [text], [, alpha]]) => [variant, text, alpha]);
+  const refuse = cases => {
+    const before = writer.snapshot(), graph = snapshot();
+    for (const [intent, reason = "invalid"] of cases) equal(writer.apply(writer.request(intent)).reason, reason);
+    equal(writer.snapshot(), before);
+    equal(snapshot(), graph);
+  };
+  try {
+    for (const node of ["inherited", "overridden"]) {
+      step(switchTo(port[node], "prop:state", "Hover"),
+        () => source.setInstanceComponentProperty(core[node].id, "prop:state", "Hover"));
+    }
+    equal(shown(), [[1, "Hovered", 0.5], [1, "Custom", 0.5]]);
+
+    const add = { kind: "variantPropertyAdd", ...set, name: " Size ", value: " Small " };
+    const [size, coreSize] = step(add, () => source.addPropertyDefinition(core.set.id, "Size", "VARIANT", "Small"));
+    equal(size.startsWith("prop:"), true);
+    step({ kind: "variantValueRename", ...state, previousValue: "Hover", value: "Over" },
+      () => source.renameVariantValue(core.set.id, "prop:state", "Hover", "Over"));
+    step({ kind: "variantValueAdd", ...set, propertyId: size, value: "Large" },
+      () => source.addVariantValue(core.set.id, coreSize, "Large"));
+    for (const node of ["hover", "normal"]) {
+      step({ kind: "variantValueSet", id: port[node].id, propertyId: size, value: "Large" },
+        () => source.setVariantPropertyValue(core[node].id, coreSize, "Large"));
+    }
+    step(switchTo(port.overridden, "prop:state", "Default"),
+      () => source.setInstanceComponentProperty(core.overridden.id, "prop:state", "Default"));
+    equal(shown(), [[1, "Hovered", 0.5], [0, "Custom", 1]]);
+    step({ kind: "variantPropertyRename", ...set, propertyId: size, name: "Scale" },
+      () => source.renamePropertyDefinition(core.set.id, coreSize, "Scale"));
+    equal(snapshot().variants, [
+      ["State=Default, Scale=Large", { State: "Default", Scale: "Large" }],
+      ["State=Over, Scale=Large", { State: "Over", Scale: "Large" }],
+    ]);
+    const twoAxes = [{ ...port }, snapshot(), size];
+
+    refuse([
+      [{ ...add, name: "  " }],
+      [{ ...add, name: "State" }],
+      [{ ...add, value: "  " }],
+      [{ ...add, name: "Si\0ze" }],
+      [{ ...add, name: "Tone", value: "a\0b" }],
+      [{ kind: "variantPropertyRename", ...set, propertyId: size, name: "a\0b" }],
+      [{ kind: "variantValueAdd", ...state, value: "a\0b" }],
+      [{ kind: "variantValueRename", ...state, previousValue: "Over", value: "a\0b" }],
+      [{ kind: "variantValueSet", id: port.hover.id, propertyId: "prop:state", value: "a\0b" }],
+      [{ ...add, id: port.normal.id }],
+      [{ ...add, id: "missing" }, "unknown-layer"],
+      [{ ...add, id: port.protectedSet.id }, "library-definition"],
+      [{ kind: "variantPropertyRename", ...set, propertyId: size, name: "State" }],
+      [{ kind: "variantPropertyRemove", ...set, propertyId: "missing" }],
+      [{ kind: "variantValueAdd", ...state, value: "Over" }],
+      [{ kind: "variantValueRename", ...state, previousValue: "Over", value: "Default" }],
+      [{ kind: "variantValueRename", ...state, previousValue: "Missing", value: "Next" }],
+      [{ kind: "variantValueRemove", ...state, value: "Over" }],
+      [{ kind: "variantValueRemove", ...state, value: "Over", replacement: "Default" }],
+      [{ kind: "variantValueSet", id: port.hover.id, propertyId: "prop:state", value: "Default" }],
+      [{ kind: "variantValueSet", id: port.set.id, propertyId: "prop:state", value: "Next" }],
+      [switchTo(port.overridden, "prop:state", "Missing")],
+      [switchTo(port.overridden, size, "Small")],
+    ]);
+    const unchanged = writer.snapshot();
+    for (const intent of [
+      { kind: "variantPropertyRename", ...set, propertyId: size, name: " Scale " },
+      { kind: "variantValueRename", ...state, previousValue: "Over", value: "Over" },
+      { kind: "variantValueSet", id: port.hover.id, propertyId: "prop:state", value: "Over" },
+      switchTo(port.overridden, "prop:state", "Default"),
+    ]) send(writer, intent);
+    equal(writer.snapshot(), unchanged);
+
+    step({ kind: "variantValueRemove", ...set, propertyId: size, value: "Small" },
+      () => source.removeVariantValue(core.set.id, coreSize, "Small"));
+    step({ kind: "variantValueAdd", ...state, value: "Pressed" },
+      () => source.addVariantValue(core.set.id, "prop:state", "Pressed"));
+    step({ kind: "variantValueSet", id: port.hover.id, propertyId: "prop:state", value: "Pressed" },
+      () => source.setVariantPropertyValue(core.hover.id, "prop:state", "Pressed"));
+    step({ kind: "variantValueRemove", ...state, value: "Pressed", replacement: "Over" },
+      () => source.removeVariantValue(core.set.id, "prop:state", "Pressed", "Over"));
+    step({ kind: "variantPropertyRemove", ...set, propertyId: size },
+      () => source.removePropertyDefinition(core.set.id, coreSize));
+    step(switchTo(port.overridden, "prop:state", "Over"),
+      () => source.setInstanceComponentProperty(core.overridden.id, "prop:state", "Over"));
+    equal(shown(), [[1, "Hovered", 0.5], [1, "Custom", 0.5]]);
+
+    const copy = variantFixture(ids);
+    const playback = replay("variant replay", session.log(), undefined, copy.graph);
+    try {
+      equal(variantState(copy.graph, copy), snapshot());
+    } finally {
+      playback.session.close();
+    }
+    if (save) return save(port, snapshot(), twoAxes, session.log());
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
+export function variantArchiveCase(equal, ids, send) {
+  return variantCase(equal, ids, send, async (port, final, [, twoAxes, size], log) => {
+    const { openArchive } = await import("../../engine/archive.mjs");
+    // Replay up to the two-axis state, so it is saved and reopened as well as the final one.
+    const mid = variantFixture(ids);
+    const renamed = log.findIndex(entry => entry.intent?.kind === "variantPropertyRename");
+    const playback = replay("variant two axes", log.slice(0, renamed + 1), undefined, mid.graph);
+    playback.session.close();
+    for (const [fixture, expected] of [[mid, twoAxes], [port, final]]) {
+      const reopened = await openArchive((await figFormat.writeDocument(fixture.graph)).data);
+      const session = bindDocument("reopened variants", reopened.graph);
+      try {
+        equal(variantState(reopened.graph, fixture), expected);
+        const axis = reopened.graph.getNode(fixture.set.id).componentPropertyDefinitions
+          .find(def => def.name === "State");
+        const [index] = expected.instances[1];
+        const writer = session.attach("writer");
+        send(writer, { kind: "instancePropertySet", id: fixture.overridden.id, propertyId: axis.id,
+          value: expected.variants[1 - index][1].State });
+        const [variant, [text]] = variantState(reopened.graph, fixture).instances[1];
+        equal([variant, text], [1 - index, "Custom"]);
+      } finally {
+        session.close();
+        reopened.close();
+      }
+    }
+  });
+}
+
 export function componentCases(test, equal, ids, send) {
+  test("Variant axes and values match Core through history and replay", () => variantCase(equal, ids, send));
   test("Boolean visibility authoring matches Core through history and replay", () => visibilityCase(equal, ids, send));
   test("Text property authoring matches Core through history and replay", () => textPropertyCase(equal, ids, send));
+  test("Direct bound-text edits match Core through history", () => boundTextCase(equal, ids, send));
   test("Component property rename and delete match Core through history and replay", () => propertyRenameDeleteCase(equal, ids, send));
   test("Component set property mutations match Core's types and name scope", () => propertySetMutationCase(equal, ids, send));
   test("Exposed nested instances match Core through history and replay", () => nestedExposureCase(equal, ids, send));
