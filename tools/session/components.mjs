@@ -2,6 +2,8 @@ import { createEditor } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { createComponentPropertyId } from "@open-pencil/scene-graph/components";
+import { instanceMainComponent, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
 import { receive } from "../../engine/projection.mjs";
 import { bindDocument, replay } from "../../engine/session.mjs";
 
@@ -237,8 +239,11 @@ export async function componentArchiveCase(equal, ids, send) {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
   const other = graph.addPage("Instances");
+  const definitions = graph.addPage("Definitions");
   const a = graph.createNode("COMPONENT", page.id, { name: "Source", width: 48, height: 40 });
-  const b = graph.createNode("COMPONENT", page.id, { name: "Target", width: 64, height: 40 });
+  const b = graph.createNode("COMPONENT", definitions.id, { name: "Target", width: 64, height: 40 });
+  const c = graph.createNode("COMPONENT", definitions.id, { name: "Second target" });
+  const sibling = graph.createNode("RECTANGLE", definitions.id, { name: "Unrelated", opacity: 0.75 });
   graph.createNode("RECTANGLE", b.id, { name: "Copy" });
   const i = graph.createInstance(a.id, other.id, { x: 16, y: 20 });
   const archive = await openArchive((await figFormat.writeDocument(graph)).data);
@@ -248,17 +253,196 @@ export async function componentArchiveCase(equal, ids, send) {
     equal(archive.pending(other.id), true);
     send(writer, { kind: "page", id: other.id });
     send(writer, opacity(i.id, 0.375));
+    equal(archive.pending(definitions.id), true);
+    equal(archive.graph.getNode(b.id), undefined);
+    const invalid = { kind: "instanceCreate", componentId: sibling.id };
+    const before = writer.snapshot();
+    equal(writer.apply(writer.request(invalid)).reason, "unknown-component");
+    equal(writer.snapshot(), before);
     send(writer, { kind: "instanceSwap", id: i.id, componentId: b.id });
+    send(writer, undo);
+    equal(archive.graph.getNode(i.id).componentId, a.id);
+    send(writer, redo);
+    equal(archive.graph.getNode(i.id).componentId, b.id);
+    equal(archive.graph.getNode(c.id), undefined);
+    const created = send(writer, { kind: "instanceCreate", componentId: c.id }).created;
+    send(writer, undo);
+    equal(archive.graph.getNode(created), undefined);
+    send(writer, redo);
+    equal(archive.graph.getNode(created).componentId, c.id);
+    equal(archive.pending(definitions.id), true);
+    equal(archive.graph.getNode(sibling.id), undefined);
     const reopened = await openArchive((await archive.save()).data);
     try {
+      equal(archive.pending(definitions.id), true);
       reopened.load(other.id);
       const node = reopened.graph.getNode(i.id);
       equal([node.componentId, node.opacity, node.x, node.y], [b.id, 0.375, 16, 20]);
       equal(reopened.graph.getChildren(i.id).map(node => node.name), ["Copy"]);
+      equal(reopened.graph.getNode(created).componentId, c.id);
+      equal(reopened.pending(definitions.id), true);
+      reopened.load(definitions.id);
+      equal(reopened.graph.getChildren(definitions.id).map(node => node.id), [b.id, c.id, sibling.id]);
+      equal(reopened.graph.getNode(sibling.id).opacity, 0.75);
     } finally {
       reopened.close();
     }
   } finally {
     session.close();
+  }
+}
+
+function nestedFixture(ids) {
+  const graph = new SceneGraph(ids());
+  const api = new FigmaAPI(graph);
+  const collection = api.variables.createVariableCollection("Theme");
+  const dark = collection.addMode("Dark");
+  const slot = createComponentPropertyId();
+  const tone = api.variables.createVariable("Tone", collection, "COLOR");
+  tone.setValueForMode(collection.modes[0].modeId, { r: 1, g: 0, b: 0, a: 1 });
+  tone.setValueForMode(dark, { r: 0, g: 0, b: 1, a: 1 });
+  const icon = (name, text) => {
+    const component = api.createComponent();
+    component.name = name;
+    const label = graph.createNode("TEXT", component.id, {
+      name: "Label", autoRename: false, text, width: 72, height: 20, textAutoResize: "NONE",
+    });
+    api.getNodeById(label.id).fills = [api.variables.setBoundVariableForPaint(
+      { type: "SOLID", color: { r: 0, g: 0, b: 0 }, opacity: 1 }, "color", tone)];
+    graph.updateNode(component.id, {
+      componentPropertyDefinitions: [{ id: slot, name: "Body", type: "SLOT", defaultValue: "" }],
+    });
+    graph.createNode("FRAME", component.id, {
+      name: "Body", componentPropertyReferences: [{ propertyId: slot, field: "SLOT_CONTENT" }],
+    });
+    component.children[1].appendChild(Object.assign(api.createRectangle(), { name: "Supplied" }));
+    return component;
+  };
+  const first = icon("Original", "Default"), second = icon("Replacement", "Alternate");
+  const outer = api.createComponent();
+  outer.appendChild(first.createInstance());
+  const occurrence = outer.createInstance();
+  const nested = occurrence.children[0];
+  const label = nested.children[0].id;
+  graph.updateNode(label, { text: "Override" });
+  recordInstanceOverride(graph, label, ["text"]);
+  nested.setExplicitVariableModeForCollection(collection, dark);
+  const supplied = nested.children[1].children[0].id;
+  graph.updateNode(supplied, { opacity: 0.5 });
+  recordInstanceOverride(graph, supplied, ["opacity"]);
+  return { graph, first: first.id, second: second.id, outer: outer.id,
+    occurrence: occurrence.id, collection: collection.id, dark };
+}
+
+function nestedFields(graph, occurrence) {
+  const [nested] = graph.getChildren(occurrence);
+  const [label, slot] = graph.getChildren(nested.id);
+  const { r, g, b } = label.fills[0].color;
+  return {
+    component: instanceMainComponent(graph, nested)?.id,
+    text: label.text,
+    modes: { ...nested.variableModes },
+    color: [r, g, b],
+    content: graph.getChildren(slot.id).map(({ name, type, opacity }) => [name, type, opacity]),
+  };
+}
+
+export async function nestedComponentArchiveCase(equal, ids, send) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const { graph, first, second, outer, occurrence, collection, dark } = nestedFixture(ids);
+  const initial = (await figFormat.writeDocument(graph)).data;
+  const archive = await openArchive(initial);
+  const reference = await openArchive(initial);
+  const session = bindDocument("nested components", archive.graph);
+  const writer = session.attach("writer");
+  const source = createEditor({ graph: reference.graph });
+  const api = new FigmaAPI(reference.graph, { flushComponentSync: source.flushComponentSync });
+  const current = () => nestedFields(archive.graph, occurrence);
+  const compare = (actual = current()) => equal(actual, nestedFields(reference.graph, occurrence));
+  const checkArchive = async () => {
+    const reopened = await openArchive((await archive.save()).data);
+    try {
+      equal(nestedFields(reopened.graph, occurrence), current());
+    } finally {
+      reopened.close();
+    }
+  };
+  const checkReplay = async () => {
+    const copy = await openArchive(initial);
+    try {
+      const playback = replay("nested components replay", session.log(), undefined, copy.graph);
+      try {
+        equal(nestedFields(copy.graph, occurrence), current());
+      } finally {
+        playback.session.close();
+      }
+    } finally {
+      copy.close();
+    }
+  };
+  const step = (intent, edit) => {
+    const id = archive.graph.getChildren(occurrence)[0].id;
+    const before = writer.snapshot().revision;
+    const result = send(writer, { ...intent, id });
+    source.recordEdit({ label: intent.kind, selection: "keep" }, () => {
+      edit(api.getNodeById(id));
+      source.runLayoutForNode(id);
+    });
+    source.flushComponentSync();
+    equal(result.revision, before + 1);
+    compare();
+    send(writer, undo);
+    source.undo.undo();
+    source.flushComponentSync();
+    compare();
+    send(writer, redo);
+    source.undo.redo();
+    source.flushComponentSync();
+    compare();
+  };
+  try {
+    compare();
+    const before = current();
+    equal([before.component, before.text, before.modes[collection], before.color, before.content],
+      [first, "Override", dark, [0, 0, 1], [["Supplied", "RECTANGLE", 0.5]]]);
+    step({ kind: "instanceSwap", componentId: second }, nested => nested.swapComponent(api.getNodeById(second)));
+    equal(current().component, second);
+    equal(current().content.map(n => n[0]), ["Supplied"]);
+    let detected = false;
+    try {
+      compare({ ...current(), content: [] });
+    } catch {
+      detected = true;
+    }
+    equal(detected, true);
+    await checkArchive();
+    await checkReplay();
+    step({ kind: "instanceReset" }, nested => nested.removeOverrides());
+    const reset = current();
+    equal([reset.component, reset.text, reset.modes, reset.color, reset.content],
+      [first, "Default", {}, [1, 0, 0], [["Supplied", "RECTANGLE", 1]]]);
+    await checkArchive();
+    await checkReplay();
+    const created = send(writer, { kind: "instanceCreate", componentId: outer }).created;
+    send(writer, { kind: "instanceSwap", id: archive.graph.getChildren(created)[0].id, componentId: second });
+    const copy = await openArchive(initial);
+    try {
+      const playback = replay("created nested instance replay", session.log(), undefined, copy.graph);
+      try {
+        const [replayed] = playback.views.get("writer").snapshot().selection;
+        equal(replayed === created, false);
+        equal(nestedFields(copy.graph, replayed), nestedFields(archive.graph, created));
+      } finally {
+        playback.session.close();
+      }
+    } finally {
+      copy.close();
+    }
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+    archive.close();
+    reference.close();
   }
 }

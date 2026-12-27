@@ -1,4 +1,4 @@
-import { BUILTIN_IO_FORMATS, findPageId, svgFormat } from "@open-pencil/core/io";
+import { BUILTIN_IO_FORMATS, extractExportGraph, findPageId, svgFormat } from "@open-pencil/core/io";
 import { fileName, fileNameFits, fileNameKey, fileNameStem } from "@open-pencil/core/io/file-names";
 import { exportBounds, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
 import { withTextInkMeasurer } from "@open-pencil/core/text";
@@ -244,15 +244,19 @@ async function exportRaster(graph, target, setting) {
 
 // As the source Export button does: every row for each selected layer, zipped when there are several files.
 export async function exportAssets(graph, target, settings) {
-  resolveExportTarget(graph, target);
+  const { pageId } = resolveExportTarget(graph, target);
   if (!settings.length || !settings.every(({ format }) => isRunnable(format)))
     throw new Error("No supported export setting");
   const targets = target.scope === "selection"
     ? target.nodeIds.map((nodeId) => ({ scope: "node", nodeId })) : [target];
+  // Core lays out the page it draws. Draw a copy so that the saved positions stay.
+  const drawn = settings.some(({ format }) => format !== "svg")
+    ? extractExportGraph(graph, { scope: "page", pageId }).graph : null;
   const files = [];
   for (const each of targets) {
     for (const setting of settings) {
-      files.push(await (setting.format === "svg" ? exportSVG : exportRaster)(graph, each, setting));
+      files.push(await (setting.format === "svg"
+        ? exportSVG(graph, each, setting) : exportRaster(drawn, each, setting)));
     }
   }
   if (files.length > 1) {

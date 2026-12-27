@@ -34,8 +34,14 @@
 
 [Top-level Polygon drawing](../evidence/0204.md#draw-a-top-level-polygon) covers toolbar and Edit menu activation, triangle defaults and hit testing, stationary Shift constraint, selection, Layers reselection, canvas movement and FIG reopen on the web.
 
-**Step 8:** [Top-level Star drawing](../evidence/0204.md#draw-a-top-level-star) adds the five-point Star to the toolbar and Edit menu. Both browsers passed authoring and FIG reopen, and the scoped background macOS witness passed Star creation and concave hit testing. The next open Step 1 slice is drawing a rectangle inside a frame and preserving its parent on FIG reopen.
+**Step 8:** [Top-level Star drawing](../evidence/0204.md#draw-a-top-level-star) adds the five-point Star to the toolbar and Edit menu. Both browsers passed authoring and FIG reopen, and the scoped background macOS witness passed Star creation and concave hit testing.
 
-[Square constraint and pixel snapping](../evidence/0204.md#constrain-and-snap-rectangle-drawing) covers one Step 2 slice. Next in Step 2, replay `viewport.depth.move` and compare the selected frame and its children before and after the auto-layout gap drag. The full authoring property remains unmeasured.
+**Step 9:** [Rectangle drawing inside a frame](../evidence/0204.md#draw-a-rectangle-inside-a-frame) keeps the frame chosen at pointer-down, even when release crosses its edge. The session, both web browsers and the scoped background macOS witness verified parent-local coordinates and parentage. Both browsers reopened the saved FIG. Nested moves remain out of scope.
+
+**Step 10:** [Moving a top-level auto-layout frame](../evidence/0204.md#move-a-top-level-auto-layout-frame) matches `viewport.depth.move` in scoped Chromium and WebKit runs. The frame remains selected, its children retain their local positions, and undo, redo and FIG reopen preserve the expected geometry. Plain-frame gaps still behave as background.
+
+[Square constraint and pixel snapping](../evidence/0204.md#constrain-and-snap-rectangle-drawing) covers another Step 2 slice. Next, replay a nested frame move and verify that the parent is unchanged, the children follow and one undo restores the original bounds. The full authoring property remains unmeasured.
+
+On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
 
 The background macOS Polygon and Star witnesses passed in separate scoped disposable checkouts. The full `python3 tools/parity/scratch.py run python3 tools/native.py --authoring` build was killed by signal 9 compiling LocalWorkspace (`exact build macos` exit 4) on macOS 26.6.2 arm64. The Rectangle, Ellipse, Line, Frame and Section witnesses remain unverified. Retry the full command on a higher-memory Mac.

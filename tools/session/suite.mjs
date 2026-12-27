@@ -13,7 +13,7 @@ import { receive } from "../../engine/projection.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
-import { componentArchiveCase, componentCases } from "./components.mjs";
+import { componentArchiveCase, componentCases, nestedComponentArchiveCase } from "./components.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -1616,6 +1616,80 @@ test("paint.shader.multi-fill", () => {
   }
 });
 
+test("paint.shader.stroke-weight", () => {
+  const graph = new SceneGraph();
+  const stroke = { type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 },
+    opacity: 1, visible: true, weight: 3, align: "CENTER" };
+  const { id } = graph.createNode("RECTANGLE", graph.getPages()[0].id, { strokes: [stroke] });
+  const doc = bindDocument("shader-stroke", graph);
+  try {
+    const view = doc.attach("canvas");
+    const read = () => graph.getNode(id);
+    const before = read().strokes;
+    const fills = read().fills;
+    const preset = { components: [{ type: "Aurora" }] };
+    const intent = { kind: "setShaderPaint", id, list: "strokes", index: 0, preset };
+    const initial = view.snapshot();
+    reject(view, { ...intent, index: 1 }, "invalid");
+    equal(view.snapshot(), initial);
+    equal(read().strokes, before);
+    const step = send(view, intent);
+    const [paint] = read().strokes;
+    equal([step.revision, step.undo, paint.type, paint.weight, paint.align, shaderOfPaint(read(), paint)?.preset],
+      [1, "Set shader", "IMAGE", 3, "CENTER", preset]);
+    equal(read().fills, fills);
+    const restored = send(view, undo);
+    equal([read().strokes, shaderOfPaint(read(), paint), restored.revision, restored.dirty, restored.undo],
+      [before, null, 2, false, initial.undo]);
+    reject(view, undo, "empty-history");
+  } finally {
+    doc.close();
+  }
+});
+
+test("paint.shader.previous-paint", () => {
+  const graph = new SceneGraph();
+  const page = graph.getPages()[0];
+  const red = { r: 1, g: 0, b: 0, a: 1 };
+  const blue = { r: 0, g: 0, b: 1, a: 1 };
+  const green = { r: 0, g: 1, b: 0, a: 1 };
+  const solid = { type: "SOLID", color: red, opacity: 1, visible: true };
+  const gradient = {
+    type: "GRADIENT_LINEAR", color: blue, opacity: 1, visible: true,
+    gradientStops: [{ position: 0, color: blue }, { position: 1, color: green }],
+    gradientTransform: { m00: 0, m01: 1, m02: 0, m10: -1, m11: 0, m12: 1 },
+  };
+  const cards = [solid, gradient].map(fill =>
+    graph.createNode("RECTANGLE", page.id, { fills: [fill] }).id);
+  const doc = bindDocument("shader-previous-paint", graph);
+  try {
+    const view = doc.attach("canvas");
+    const fills = () => cards.map(id => {
+      const node = graph.getNode(id);
+      const [paint] = node.fills;
+      return { paint, preset: shaderOfPaint(node, paint)?.preset ?? null };
+    });
+    const before = fills();
+    const aurora = { components: [{ type: "Aurora" }] };
+    const swirl = { components: [{ type: "Swirl" }] };
+    const set = preset => send(view, { kind: "setShaderPaint", ids: cards, list: "fills", index: 0, preset });
+    set(aurora);
+    const applied = fills();
+    equal(applied.map(({ paint, preset }) => [paint.type, preset]), [["IMAGE", aurora], ["IMAGE", aurora]]);
+    equal(applied.map(({ paint }) => paint.color), [red, blue]);
+    equal([applied[1].paint.gradientStops, applied[1].paint.gradientTransform],
+      [gradient.gradientStops, gradient.gradientTransform]);
+    set(swirl);
+    equal(fills(), applied.map(({ paint }) => ({ paint, preset: swirl })));
+    send(view, undo);
+    equal(fills(), applied);
+    send(view, undo);
+    equal(fills(), before);
+  } finally {
+    doc.close();
+  }
+});
+
 test("paint.shader.effect-undo", () => {
   const graph = new SceneGraph();
   const shadow = { type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 1 },
@@ -1813,6 +1887,51 @@ test("create a directed line in one edit and reject invalid geometry", () => {
   send(view, redo);
   equal(view.snapshot().rows, after.rows);
   check();
+  doc.close();
+});
+
+test("create a rectangle in a frame and replay its parent through history", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("nested", graph);
+  const view = doc.attach("canvas");
+  const leaf = send(view, create).created;
+  const frame = send(view, { ...create, shape: "FRAME", x: 300, y: 120 }).created;
+  const before = view.snapshot();
+  const rectangle = { ...create, shape: "RECTANGLE", parentId: frame, x: -6, y: 12 };
+  const result = send(view, rectangle);
+  const child = result.created;
+  const check = () => {
+    const { parentId, x, y, width, height } = graph.getNode(child);
+    equal([parentId, x, y, width, height], [frame, -6, 12, 80, 60]);
+    equal(graph.getNode(frame).childIds, [child]);
+    equal(view.snapshot().rows.map(row => row.id), [leaf, frame]);
+  };
+  check();
+  equal([result.selection, result.revision, result.undo],
+    [[child], before.revision + 1, "Create rectangle"]);
+  send(view, undo);
+  equal(graph.getNode(frame).childIds, []);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  const played = replay("nested-copy", doc.log(), ids(6363));
+  equal(played.views.get("canvas").snapshot().rows.map(row => row.emptyFrame), [undefined, undefined]);
+  played.session.close();
+
+  const hidden = graph.createNode("FRAME", before.page, { visible: false });
+  const locked = graph.createNode("FRAME", before.page, { locked: true });
+  const hiddenChild = graph.createNode("FRAME", hidden.id, {});
+  const other = graph.createNode("FRAME", graph.addPage("Other").id, {});
+  const stable = view.snapshot(), journal = doc.log(), count = graph.nodes.size;
+  for (const parentId of [undefined, null, "", 1, "missing", leaf, before.page,
+    hidden.id, locked.id, hiddenChild.id, other.id]) {
+    reject(view, { ...rectangle, parentId }, "invalid");
+    equal(view.snapshot(), stable);
+  }
+  reject(view, { ...rectangle, shape: "ELLIPSE" }, "invalid");
+  reject(view, move(child, 1, 2), "unknown-layer");
+  equal(graph.nodes.size, count);
+  equal(doc.log(), journal);
   doc.close();
 });
 
@@ -3668,12 +3787,119 @@ test("FIG guide identities stay distinct after transfer", () => {
   doc.close();
 }
 
-if (passed.length !== 104) throw Error(`incomplete session suite: ${passed.length} of 104`);
+const tokenFiles = (...documents) => documents.map((content, index) => ({
+  path: `Theme/${["Light", "Dark"][index]}.tokens.json`, text: JSON.stringify(content),
+}));
+const tokenColor = (r, g, b) => ({ $type: "color", $value: { colorSpace: "srgb", components: [r, g, b] } });
+const aliasToken = { $type: "color", $value: "{brand.primary}" };
+const tokenImport = { kind: "designTokensImport", files: tokenFiles(
+  { brand: { primary: tokenColor(1, 0, 0) }, semantic: { accent: aliasToken } },
+  { brand: { primary: tokenColor(0, 0, 1) }, semantic: { accent: aliasToken } },
+) };
+
+test("design tokens preserve two modes and aliases through one import step, export and replay", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("tokens", graph);
+  const view = doc.attach("writer"), reader = doc.attach("reader", "read");
+  const result = send(view, tokenImport);
+  const { collectionIds: [collection], variableIds: [primary, accent], counts, skipped, issues } = result;
+  const [light, dark] = graph.variableCollections.get(collection).modes;
+  equal([light.name, dark.name, counts, skipped, issues], ["Light", "Dark", { added: 2, updated: 0, skipped: 0 }, [], []]);
+  equal(graph.variables.get(accent).valuesByMode, { [light.modeId]: { aliasId: primary }, [dark.modeId]: { aliasId: primary } });
+  equal([reader.snapshot().revision, reader.snapshot().undo], [1, null]);
+  equal(view.snapshot().undo, "Import design tokens");
+  const output = reader.exportDesignTokens();
+  equal(output.files.length, 3);
+  equal(output.issues, []);
+  equal([...output.variables.values()], [primary, accent, primary, accent]);
+  const exported = { kind: "designTokensImport", files: output.files.map(({ path, content }) => ({ path, text: JSON.stringify(content) })) };
+  const other = bindDocument("round trip", new SceneGraph(ids(94)));
+  const copy = other.attach("writer");
+  send(copy, exported);
+  equal(copy.exportDesignTokens().files, output.files);
+  other.close();
+  send(view, undo);
+  equal([view.snapshot().undo, view.snapshot().redo, reader.exportDesignTokens().files],
+    [null, "Import design tokens", []]);
+  send(view, redo);
+  equal(reader.exportDesignTokens().files, output.files);
+  const before = view.snapshot();
+  send(view, tokenImport);
+  equal(view.snapshot().revision, before.revision);
+  send(view, { kind: "variableValue", id: primary, modeId: dark.modeId, value: { r: 0, g: 1, b: 0, a: 1 } });
+  const replayed = replay("tokens", doc.log(), ids(95));
+  equal(replayed.views.get("writer").exportDesignTokens().files, reader.exportDesignTokens().files);
+  replayed.session.close();
+  reader.detach();
+  equal(reader.exportDesignTokens().reason, "detached");
+  doc.close();
+});
+
+test("token import reports missing targets and rejects restricted or malformed requests", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("token refusals", graph);
+  const view = doc.attach("writer");
+  const broken = { kind: "designTokensImport", files: tokenFiles({ ghost: { ...aliasToken, $value: "{missing}" } }) };
+  const { skipped } = send(view, broken);
+  equal(skipped, [{ name: "ghost", collection: "Theme", reason: "missing-alias" }]);
+  const before = view.snapshot();
+  const bad = send(view, { kind: "designTokensImport", files: [{ path: "invalid.json", text: "{" }] });
+  equal([bad.counts, bad.issues, view.snapshot().revision], [
+    { added: 0, updated: 0, skipped: 0 }, [{ kind: "invalid-file", file: "invalid.json" }], before.revision,
+  ]);
+  for (const files of [undefined, {}, [], [null], [undefined], new Array(1), [{ path: 4, text: "" }], [{ path: "x", text: false }]])
+    reject(view, { kind: "designTokensImport", files }, "invalid");
+  for (const access of ["read", "move"]) reject(doc.attach(access, access), tokenImport, "forbidden");
+  const page = graph.getPages()[0];
+  graph.createNode("TEXT", page.id, { text: "No measurer", textAutoResize: "HEIGHT" });
+  reject(view, tokenImport, "unmeasured-text");
+  reject(view, undo, "unmeasured-text");
+  doc.close();
+});
+
+test("token import cannot erase baked path lettering", () => {
+  const graph = new SceneGraph(ids());
+  const collection = graph.createCollection("Theme");
+  graph.renameMode(collection.id, collection.defaultModeId, "Light");
+  const size = graph.createVariable("size", "FLOAT", collection.id, 40);
+  const path = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "Arc", fontSize: 40, textAutoResize: "NONE", boundVariables: { fontSize: size.id },
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 40 }],
+  });
+  const doc = bindDocument("token path", graph), view = doc.attach("writer");
+  const before = structuredClone([path.textPathData, path.derivedTextGlyphs, view.snapshot()]);
+  reject(view, { kind: "designTokensImport", files: tokenFiles({ size: { $type: "number", $value: 80 } }) }, "invalid");
+  equal([path.textPathData, path.derivedTextGlyphs, view.snapshot()], before);
+  equal(graph.variables.get(size.id).valuesByMode[collection.defaultModeId], 40);
+  doc.close();
+});
+
+{
+  const doc = bindDocument("token stylesheet", new SceneGraph(ids()));
+  const view = doc.attach("writer"), reader = doc.attach("reader", "read");
+  equal(await reader.exportTokenStylesheet(), { css: "", issues: [] });
+  send(view, tokenImport);
+  const { css, issues } = await reader.exportTokenStylesheet();
+  equal(issues, []);
+  equal(css.startsWith(":root {"), true);
+  equal(css.split("--color-semantic-accent: var(--color-brand-primary);").length, 3);
+  equal(css.includes('[data-theme="dark"]'), true);
+  equal((await reader.exportTokenStylesheet({ format: "tailwind" })).css.startsWith("@theme {"), true);
+  reader.detach();
+  equal((await reader.exportTokenStylesheet()).reason, "detached");
+  doc.close();
+  passed.push("read-only token stylesheet exports CSS and Tailwind without changing history");
+}
+
+if (passed.length !== 111) throw Error(`incomplete session suite: ${passed.length} of 111`);
 componentCases(test, equal, ids, send);
-const expected = typeof WorkerGlobalScope === "undefined" ? 109 : 108;
+const expected = typeof WorkerGlobalScope === "undefined" ? 117 : 115;
 if (typeof WorkerGlobalScope === "undefined") {
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
+  await nestedComponentArchiveCase(equal, ids, send);
+  passed.push("nested swaps and resets match Core with text, variable and slot overrides");
 }
 if (passed.length !== expected) throw Error(`incomplete session suite: ${passed.length} of ${expected}`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });

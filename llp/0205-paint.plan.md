@@ -23,6 +23,8 @@
 | `0205/shader-preset-image` | Changing a web fill from Aurora to Swirl keeps its image key and redraws its frame. Undo redraws Aurora under the same key. (Step 3) | `python3 tools/file.py --paint-fill-undo` | holds |
 | `0205/shader-preset-redraw` | Resizing a web shader fill draws a frame at twice the new layer size. Switching presets and undoing that switch redraw at the new size under the same image key. (Step 3) | `python3 tools/file.py --paint-preset-redraw` | holds |
 | `0205/shader-multi-fill` | One web shader fill edit across several layers draws a distinct frame for each layer. One Undo restores all the original fills. (Step 3) | `python3 tools/file.py --paint-multi-fill` | holds |
+| `0205/shader-stroke-weight` | Converting a solid web stroke to a shader preserves its centered weight of 3 and clips the stored frame to the stroke. One Undo restores the original solid stroke. (Step 3) | `python3 tools/file.py --paint-stroke-weight` | holds |
+| `0205/shader-previous-paint` | Converting solid and gradient web fills to shader images retains the original colour, gradient stops and transform. One Undo restores both fills and their pixels. (Step 3) | `python3 tools/file.py --paint-previous-paint` | holds |
 
 ## Implementation
 
@@ -33,7 +35,7 @@
 
 3. Compare the visual suites at 1× and 2×, zoom boundaries, sRGB and Display P3. Force a late tile after page switch and a font or image arriving mid-pan. Check pixels, no handles in export, no missing tiles at settlement and no leaking GPU resources.
 
-The next shader check is `paint.shader.stroke-weight`: preserve a stroke's weight when it becomes a shader.
+Next on web: isolate the `selectLabelText` failure below so the full paint probe can reach the shader checks.
 
 The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe on macOS stopped in Chromium at `selectLabelText` before reaching the shader checks. A scratch run of the same test on the base revision reproduced the failure. Earlier runs stopped at `styledLabelKeys` and `labelPaintArea`.
 
@@ -42,6 +44,10 @@ The multi-fill run of the full background probe stopped earlier at `styledLabelK
 The background `python3 tools/parity/scratch.py run python3 tools/native.py --paint` probe passed the Exact checks and tests, but `exact build macos` stopped before launch when the `LocalWorkspace` Swift compilation was killed by signal 9. Reproduce packaging without concurrent browser activity and record the compiler process's resource use before attributing the kill to a cause.
 
 ## Proof
+
+[Keep the paint a shader replaces](../evidence/0205.md#keep-the-paint-a-shader-replaces) checks original paint fields on stored shader images and restores both fills with one Undo.
+
+[Keep stroke weight when applying a shader](../evidence/0205.md#keep-stroke-weight-when-applying-a-shader) checks weight, alignment, a stored frame, and settled stroke, interior and exterior pixels through one edit and Undo.
 
 [Apply a shader fill to several layers in one edit](../evidence/0205.md#apply-a-shader-fill-to-several-layers-in-one-edit) checks distinct stored frames and canvas pixels after one edit and after one Undo.
 

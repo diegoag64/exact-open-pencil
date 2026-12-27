@@ -322,6 +322,25 @@ assert.equal(projectExportSettings(graph, packagePage.id, [swatches[0].id]).expo
 assert.equal(projectExportSettings(graph, emptyPage.id).exportable, false);
 console.log("PASS multi-asset ZIP entries, names, compression, decoded content, and packaging refusals");
 
+const stalePage = graph.createNode("CANVAS", graph.rootId, { name: "Saved layout" });
+const row = graph.createNode("FRAME", stalePage.id,
+  { name: "Row", width: 120, height: 60, layoutMode: "HORIZONTAL", fills: [paint(1, 1, 1)] });
+const stale = graph.createNode("RECTANGLE", row.id,
+  { x: 80, y: 30, width: 20, height: 20, fills: [paint(1, 0, 0)] });
+const savedLayout = JSON.stringify([...graph.getAllNodes()]);
+let updates = 0;
+const stopWatching = graph.emitter.on("node:updated", () => updates++);
+for (const target of [
+  { scope: "page", pageId: stalePage.id }, { scope: "node", nodeId: row.id },
+  { scope: "selection", nodeIds: [stale.id] },
+]) await exportAssets(graph, target, [{ format: "png", scale: 1 }, { format: "png", size: { type: "WIDTH", value: 40 } }]);
+stopWatching();
+assert.equal(updates, 0, "export must not lay out the open document");
+assert.equal(JSON.stringify([...graph.getAllNodes()]), savedLayout);
+assert.deepEqual(decode((await one({ scope: "node", nodeId: row.id }, { format: "png", scale: 1 })).data).pixel(10, 10),
+  [255, 0, 0, 255], "the drawn copy takes the auto layout the canvas shows");
+console.log("PASS raster export lays out a copy and keeps saved auto-layout positions");
+
 const fixture = new SceneGraph();
 fixture.createNode("RECTANGLE", fixture.getPages()[0].id, { name: "Export card",
   x: 24, y: 24, width: 160, height: 96, fills: [paint(0.2, 0.82, 0.7)], effects: [glass] });
@@ -354,4 +373,4 @@ if (visualOut) {
     await browser.close();
   }
 }
-console.log("8 export checks passed");
+console.log("9 export checks passed");

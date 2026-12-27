@@ -9,6 +9,7 @@ import { encodeImage } from "./packages/core/tests/helpers/images.ts";
 import { join } from "node:path";
 
 const [, work, step] = process.argv;
+const gridGaps = step === "12";
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -18,13 +19,20 @@ const frame = graph.createNode("FRAME", page.id, {
   paddingLeft: 12, paddingTop: 8, paddingBottom: 8, itemSpacing: 4,
   ...(["8", "9"].includes(step) ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
   ...(step === "9" ? { paddingRight: 12 } : {}),
+  ...(gridGaps ? { name: "Grid", width: 144, height: 124 } : {}),
   fills: fill(0.2, 0.25, 0.3),
 });
-graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
+if (!gridGaps) graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
 graph.createNode("RECTANGLE", frame.id, { name: "Orange", width: 68, height: 16, fills: fill(1, 0.5, 0) });
-if (["5", "7", "8", "9", "10", "11"].includes(step)) {
+if (gridGaps) {
+  for (let i = 0; i < 2; i++)
+    graph.createNode("RECTANGLE", frame.id, { width: 32, height: 18, fills: fill(0.75, 0.5, 0.75) });
+  graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
+  graph.createNode("FRAME", page.id, { name: "Flex", x: 224, y: 16, width: 40, height: 44, layoutMode: "HORIZONTAL" });
+}
+if (["5", "7", "8", "9", "10", "11", "12"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
-    name: "Sibling", x: 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
+    name: "Sibling", x: gridGaps ? 180 : 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
 if (step === "10" || step === "11") {
@@ -93,9 +101,12 @@ const boxes = () => {
     box(child, root.x + child.x, root.y + child.y))];
 };
 computeAllLayouts(reference);
+if (gridGaps) editor.setLayoutMode(id, "GRID");
 const trace = [boxes()];
-if (["8", "9", "10", "11"].includes(step)) {
-  const changes = step === "11"
+if (["8", "9", "10", "11", "12"].includes(step)) {
+  const changes = gridGaps
+    ? [{ gridColumnGap: 18 }, { gridRowGap: 24 }]
+    : step === "11"
     ? [{ counterAxisSizing: "HUG" }, { primaryAxisSizing: "HUG" },
        { counterAxisSizing: "FIXED" }, { primaryAxisSizing: "FIXED" }]
     : step === "10"
@@ -142,4 +153,5 @@ if (["8", "9", "10", "11"].includes(step)) {
   editor.undo.redo();
   trace.push(boxes());
 }
-await Bun.write(join(work, "expected.json"), JSON.stringify(trace));
+await Bun.write(join(work, "expected.json"), JSON.stringify(gridGaps
+  ? trace.map(([frame, orange, , , blue]) => [frame, blue, orange]) : trace));
