@@ -400,6 +400,9 @@ extension Board {
           let axes = selectedText?.axes else { throw Failure("Missing sticky label placement") }
     try expect(abs(axes[4] - label.box[0]) < 0.01 && abs(axes[5] - label.box[1]) < 0.01,
                "Caret must include the sticky label inset")
+    try await draw(CGPoint(x: stickyOwner.x + axes[4] + 1, y: stickyOwner.y + axes[5] + 5))
+    try expect(selectedText?.offset == 0 && state?.selected?.id == stickyOwner.id,
+               "Clicking the start of the label must move the caret without leaving editing")
     key(53, "\u{1b}")
     try await settle()
     let postStickyClick = try await selected("STICKY")
