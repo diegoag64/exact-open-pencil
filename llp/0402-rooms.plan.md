@@ -1,7 +1,8 @@
 # LLP 0402: Synchronize account-free rooms, presence, comments and voice
 
 **Type:** Plan
-**Status:** Planned
+**Status:** Active
+**Governs:** `engine/rooms.mjs`, `tools/rooms.py`, `tools/rooms/`
 **Source:** `packages/collab/src/graph-sync.ts`, `packages/collab/src/shared-tree`, `src/app/collab/transport/trystero.ts`, `packages/docs/user-guide/collaboration.md`, `src/app/comments`, `packages/collab/tests`, `tests/integration/collab`, `tests/e2e/collab`, `tests/e2e/comments`
 **Related:** LLP 0202, LLP 0301
 
@@ -19,3 +20,17 @@
 ## Verification
 
 3. Synchronize a source and target client through a local relay. Disconnect, concurrently reorder, edit an instance and delete a parent. Replay duplicate and reordered updates. Compare normalized trees, resource hashes and comments after reconnection. Deny microphone access, leave the room and save a local copy. Check that later peer edits cannot change the detached copy. Require no persisted presence and zero Cloud requests.
+
+## Proof
+
+[Step 1 evidence](../evidence/0402.md) covers account-free room links and a
+headless in-memory relay between two real Exact document sessions. The peers
+converged after concurrent sibling moves, field edits, parent deletion and
+comment changes with reordered and duplicate delivery. Presence stayed off
+the document path, and leaving detached the local session. This is an
+Exact-to-Exact protocol proof, not a Yjs interoperability result.
+
+Next: wire the Step 2 room link, guest, cursor/follow, comments and voice
+workflows through the account-free transport boundary. Keep the pinned Yjs
+adapter and source-peer relay and resource proof open; `0402/rooms` remains
+`unmeasured`. Cloud and S3 remain deferred to LLP 0403.
