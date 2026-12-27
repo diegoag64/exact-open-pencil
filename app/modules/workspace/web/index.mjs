@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -1438,6 +1438,10 @@ class Workspace {
               <label><span></span><input type="range" min="0" step="0.01" dir="ltr"></label>
               <p class="presentation-notes" role="group" dir="auto" hidden></p>
             </div>
+          </div>
+          <div class="slide-notes-editor" hidden>
+            <label><span></span><select></select></label>
+            <label><span></span><textarea rows="3" dir="auto"></textarea></label>
           </div>
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
@@ -3249,16 +3253,7 @@ class Workspace {
     document.addEventListener("pointerup", this.recentRelease, true);
     window.addEventListener("storage", this.refreshShelf);
     this.refreshShelf();
-    this.beforeUnload = (event) => {
-      const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
-      const label = this.textSelection;
-      if (working || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
-        event.preventDefault();
-        event.returnValue = true;
-        // Bring drafts up to date in case the person leaves anyway.
-        for (const tab of this.tabs.values()) void tab.draft?.flush().catch(() => {});
-      }
-    };
+    this.beforeUnload = this.beforeUnload.bind(this);
     window.addEventListener("beforeunload", this.beforeUnload);
     this.releaseHand = () => {
       if (this.hand && this.drag?.canvas !== this.hand) this.hand.style.cursor = "";
@@ -3367,6 +3362,17 @@ class Workspace {
       this.paint();
     });
     for (const { canvas } of this.panes) this.observer.observe(canvas);
+  }
+  beforeUnload(event) {
+    const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
+    const label = this.textSelection;
+    const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
+    if (working || notesDraft || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
+      event.preventDefault();
+      event.returnValue = true;
+      // Bring drafts up to date in case the person leaves anyway.
+      for (const tab of this.tabs.values()) void tab.draft?.flush().catch(() => {});
+    }
   }
   bindFileMenu() {
     const trigger = this.find(".mobile-file");
@@ -4477,6 +4483,7 @@ class Workspace {
     this.inspectPropertyControls();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
+      this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
@@ -7161,7 +7168,7 @@ class Workspace {
   }
   get inspectorInputs() {
     return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
-      this.variableSearch,
+      this.variableSearch, this.slideNotesPicker, this.slideNotesField,
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
   }
@@ -8007,6 +8014,7 @@ class Workspace {
     });
   }
   inspect() {
+    this.syncSlideNotesEditor();
     this.inspectExport();
     this.inspectLink();
     this.iconButton.disabled = !this.state || this.state.tour || this.busy;
@@ -8504,7 +8512,25 @@ class Workspace {
     this.presentationPlay = this.presentationBar.querySelector(".presentation-play");
     this.presentationRange = this.presentationBar.querySelector("input");
     this.presentationNotes = this.presentationBar.querySelector(".presentation-notes");
-    this.presentationButton.onclick = () => {
+    this.slideNotesEditor = this.find(".slide-notes-editor");
+    this.slideNotesPicker = this.find(".slide-notes-editor select");
+    this.slideNotesField = this.find(".slide-notes-editor textarea");
+    this.slideNotesPicker.onchange = () => this.syncSlideNotesEditor(this.slideNotesPicker.value);
+    this.slideNotesField.onchange = async () => {
+      const target = this.slideNotesTarget;
+      if (!target || this.presentation || this.busy || this.slideNotesField.disabled) return;
+      const { id } = target, notes = this.slideNotesField.value;
+      if (notes === target.notes) return;
+      this.slideNotesField.value = target.notes;
+      const commit = this.apply({ kind: "slideNotes", id, notes });
+      this.slideNotesCommit = commit;
+      try { await commit; }
+      finally { if (this.slideNotesCommit === commit) this.slideNotesCommit = null; }
+    };
+    this.presentationButton.onclick = async () => {
+      const tab = this.active;
+      if (this.slideNotesCommit) await this.slideNotesCommit;
+      if (this.closed || this.active !== tab) return;
       if (this.presentation) this.endPresentation();
       else this.startPresentation();
     };
@@ -8563,6 +8589,37 @@ class Workspace {
       event.stopPropagation();
     };
   }
+  syncSlideNotesEditor(picked) {
+    const state = this.state;
+    const slides = this.presentation ? [] : state?.presentationSlides?.slides.filter(slide => slide.notesEditable) ?? [];
+    const editor = this.slideNotesEditor, picker = this.slideNotesPicker, field = this.slideNotesField;
+    editor.hidden = !slides.length;
+    if (editor.hidden) {
+      this.slideNotesTarget = null;
+      return;
+    }
+    const { slideLabel, notesLabel } = speakerNotesLabels(this.language ?? "en");
+    this.find(".slide-notes-editor label:first-child span").textContent = slideLabel;
+    this.find(".slide-notes-editor label:last-child span").textContent = notesLabel;
+    picker.setAttribute("aria-label", slideLabel);
+    field.setAttribute("aria-label", notesLabel);
+    this.find(".slide-notes-editor label:first-child").hidden = slides.length === 1;
+    picker.disabled = field.disabled = !!this.busy;
+    const selected = slides.find(slide => state.selection.includes(slide.id))?.id;
+    const previous = this.slideNotesTarget;
+    const samePage = previous?.tab === this.active && previous?.page === state.page && previous?.visit === state.visit;
+    const preferred = picked ?? (samePage && previous.selected === selected ? previous.id : selected);
+    const slide = slides.find(slide => slide.id === preferred) ?? slides[0];
+    const options = JSON.stringify(slides.map(({ id, name }) => [id, name]));
+    if (options !== this.slideNotesOptions) {
+      picker.replaceChildren(...slides.map(({ id, name }) => new Option(name, id)));
+      this.slideNotesOptions = options;
+    }
+    picker.value = slide.id;
+    const notes = typeof slide.notes === "string" ? slide.notes : "";
+    if (!samePage || previous.id !== slide.id || previous.notes !== notes) field.value = notes;
+    this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected, id: slide.id, notes };
+  }
   syncPresentationControl() {
     const language = this.language ?? "en";
     const [open, close, prev, next, slide, time, play, pause, speakerNotes] = presentationLabels[language];
@@ -8592,6 +8649,7 @@ class Workspace {
     this.presentationNotes.setAttribute("aria-label", speakerNotes);
     this.presentationNotes.hidden = !notes;
     if (this.presentationNotes.textContent !== notes) this.presentationNotes.textContent = notes;
+    this.syncSlideNotesEditor();
   }
   currentPresentation(pres) {
     const { state } = this;

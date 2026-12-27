@@ -176,11 +176,11 @@ try {
   const state = () => workspaceState(board);
   const before = await state();
   assert.equal(before.dirty, "false");
-  async function save(name, extension = "fig") {
-    await page.getByTestId("save").click();
-    await page.getByText("Copy saved · revision 0", { exact: true }).waitFor();
-    const download = page.waitForEvent("download");
-    await page.getByRole("link", { name: "Download " + extension.toUpperCase() }).click();
+  async function save(name, extension = "fig", revision = 0, target = page) {
+    await target.getByTestId("save").click();
+    await target.getByText(`Copy saved · revision ${revision}`, { exact: true }).waitFor();
+    const download = target.waitForEvent("download");
+    await target.getByRole("link", { name: "Download " + extension.toUpperCase() }).click();
     const copy = await download;
     assert.ok(copy.suggestedFilename().endsWith("." + extension));
     await copy.saveAs(capture + "/" + name + "." + extension);
@@ -541,6 +541,48 @@ try {
   await page.clock.resume();
   await save("timed-deck-after", "deck");
   console.log("PASS timed DECK transition pixels, pending click build, static cut and final slide");
+
+  const { page: notesPage, open: openNotes, errors: notesErrors } = await openWorkspace(browser);
+  await openNotes("deck", "deck");
+  const notesBoard = notesPage.locator("[data-page][data-revision]");
+  const notesEditor = notesPage.locator(".slide-notes-editor");
+  const presentNotes = notesPage.getByRole("button", { name: "Present", exact: true });
+  const { expectNotes: expectEditedNotes } = presentationNotes(notesPage.locator("#presentation-bar"));
+  const notesField = notesEditor.getByRole("textbox", { name: "Speaker notes" });
+  const notesPicker = notesEditor.getByRole("combobox", { name: "Slide" });
+  await expect(notesField).toHaveValue(blueNotes);
+  await notesPicker.selectOption({ label: "Green" });
+  await expect(notesField).toHaveValue(greenNotes);
+  await notesPicker.selectOption({ label: "Blue" });
+  const editedNotes = "Edited speaker cue\n第二行";
+  await notesField.fill(editedNotes);
+  await notesField.press("Tab");
+  await expect(notesBoard).toHaveAttribute("data-revision", "1");
+  await expect(notesBoard).toHaveAttribute("data-dirty", "true");
+  await expect(notesField).toHaveValue(editedNotes);
+  await notesPage.screenshot({ path: process.env.PRESENTATION_NOTES_EDITOR_SCREENSHOT ?? capture + "/presentation-notes-editor.png" });
+  await presentNotes.click();
+  await expect(notesEditor).toBeHidden();
+  await expectEditedNotes(editedNotes);
+  await notesPage.screenshot({ path: capture + "/presentation-notes-edited.png" });
+  await notesPage.keyboard.press("Escape");
+  await notesPage.getByTestId("undo").click();
+  await expect(notesField).toHaveValue(blueNotes);
+  await expect(notesBoard).toHaveAttribute("data-dirty", "false");
+  await presentNotes.click();
+  await expectEditedNotes(blueNotes);
+  await notesPage.keyboard.press("Escape");
+  await notesPage.getByTestId("redo").click();
+  await expect(notesField).toHaveValue(editedNotes);
+  await save("deck-notes", "deck", 3, notesPage);
+  await openNotes("deck-notes", "deck");
+  await expect(notesField).toHaveValue(editedNotes);
+  await expect(notesBoard).toHaveAttribute("data-revision", "0");
+  await presentNotes.click();
+  await expectEditedNotes(editedNotes);
+  await notesPage.keyboard.press("Escape");
+  assert.deepEqual(notesErrors, []);
+  console.log("PASS DECK inspector edits, Undo/Redo, presenter display, and saved notes after reopening");
 
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());

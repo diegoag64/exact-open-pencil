@@ -32,6 +32,7 @@ import { motionTimeline } from "@open-pencil/scene-graph/motion";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
+import { defaultSlideSettings } from "@open-pencil/scene-graph/slides";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
@@ -46,7 +47,7 @@ import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@op
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
 import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransition } from "./motion.mjs";
-import { presentationSlides } from "./presentation.mjs";
+import { presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
 import { FILE_LOAD_ORIGIN, LOCAL_ORIGIN } from "./room-info.mjs";
@@ -294,7 +295,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -1133,6 +1134,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return null;
       case "opacity":
         return liveError(page, id) ?? (finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid");
+      case "slideNotes":
+        if (!key(id) || typeof intent.notes !== "string") return "invalid";
+        if (!slideNotesTarget(graph, page, id)) return "unknown-layer";
+        return getNodeEditCapability(graph, id).reason ?? null;
       case "setShaderPaint": {
         const targets = shaderPaintTargets(intent);
         const { list, index, preset } = intent;
@@ -1854,6 +1859,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           },
           picker.key,
         );
+        break;
+      }
+      case "slideNotes": {
+        const node = graph.getNode(id);
+        if (intent.notes !== speakerNotes(node))
+          editor.updateNodeWithUndo(id, { slide: { ...(node.slide ?? defaultSlideSettings()), notes: intent.notes } }, "Edit speaker notes");
         break;
       }
       case "variableMode":

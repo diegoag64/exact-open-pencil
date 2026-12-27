@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createPresentationSession, presentationSlides } from "../../engine/presentation.mjs";
+import * as presentation from "../../engine/presentation.mjs";
+
+const { createPresentationSession, presentationSlides } = presentation;
 
 const negative = process.argv[2];
 const nodes = {
@@ -109,6 +111,32 @@ assert(!Object.hasOwn(notedPlayer.next().slide, "notes"));
 assert.equal(notedPlayer.close().slide, null);
 assert.deepEqual(notedDeckNodes, notedDeckBefore);
 console.log("PASS DECK and top-level speaker notes, omitted empty or invalid values and cloned session records");
+
+let notesTarget = presentation.slideNotesTarget;
+if (negative === "--negative-control=notes-target") {
+  const source = await readFile(new URL("../../engine/presentation.mjs", import.meta.url), "utf8");
+  const broken = source.replace('if (node?.type !== "SLIDE") return null;', "if (!node) return null;");
+  assert.notEqual(broken, source, "notes target negative control must remove the node type guard");
+  ({ slideNotesTarget: notesTarget } = await import("data:text/javascript," + encodeURIComponent(broken)));
+}
+const editableNodes = {
+  page: { id: "page", type: "CANVAS" },
+  grid: { id: "grid", type: "SLIDE_GRID", parentId: "page" },
+  row: { id: "row", type: "SLIDE_ROW", parentId: "grid" },
+  nested: { id: "nested", type: "SLIDE", parentId: "row" },
+  top: { id: "top", type: "SLIDE", parentId: "page" },
+  frame: { id: "frame", type: "FRAME", parentId: "page" },
+  invalid: { id: "invalid", type: "SLIDE", parentId: "frame" },
+};
+const editableGraph = { getNode: id => editableNodes[id] };
+assert.equal(typeof notesTarget, "function", "speaker notes edits must validate slide ancestry");
+assert.equal(notesTarget(editableGraph, "page", "nested"), editableNodes.nested);
+assert.equal(notesTarget(editableGraph, "page", "top"), editableNodes.top);
+assert.equal(notesTarget(editableGraph, "page", "frame"), null, "a non-slide cannot be a speaker notes edit target");
+assert.equal(notesTarget(editableGraph, "page", "invalid"), null);
+assert.equal(notesTarget(editableGraph, "other", "nested"), null);
+assert.equal(notesTarget(editableGraph, "page", "missing"), null);
+console.log("PASS speaker notes edit targets: nested DECK and top-level slides only on the active page");
 
 let create = createPresentationSession;
 if (negative === "--negative-control=clamp") {

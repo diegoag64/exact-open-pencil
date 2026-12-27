@@ -1,3 +1,16 @@
+export function slideNotesTarget(graph, page, id) {
+  const node = graph.getNode(id);
+  if (node?.type !== "SLIDE") return null;
+  if (node.parentId === page) return node;
+  const row = graph.getNode(node.parentId);
+  const grid = row?.type === "SLIDE_ROW" && graph.getNode(row.parentId);
+  return grid?.type === "SLIDE_GRID" && grid.parentId === page ? node : null;
+}
+
+export function speakerNotes(node) {
+  return typeof node.slide?.notes === "string" ? node.slide.notes : typeof node.notes === "string" ? node.notes : "";
+}
+
 export function presentationSlides(graph, page, { timeline, deckOnly = false } = {}) {
   const children = id => (graph.getNode?.(id)?.childIds?.map(child => graph.getNode(child)) ??
     graph.getChildren?.(id) ?? []).filter(Boolean);
@@ -9,7 +22,7 @@ export function presentationSlides(graph, page, { timeline, deckOnly = false } =
       !node.skipped && !node.slideSkipped && !node.slide?.skipped && node.visible !== false);
   return slides.map((node, index) => {
     const { duration, autoplay = true, loop = true } = (timeline ? timeline(node) : node.timeline) ?? {};
-    const notes = typeof node.slide?.notes === "string" ? node.slide.notes : typeof node.notes === "string" ? node.notes : "";
+    const notes = speakerNotes(node);
     return { id: node.id, name: node.name, index, slideNumber: index + 1,
       duration: Number.isFinite(duration) ? Math.max(0, duration) : 0, autoplay, loop, ...(notes && { notes }) };
   });
