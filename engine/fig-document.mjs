@@ -11,7 +11,7 @@ import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
 import { createSceneGeometry, panelNumber, panelPosition, selectionPath } from "@open-pencil/core/geometry";
-import { DEFAULT_FRAME_FILL } from "@open-pencil/core/constants";
+import { DEFAULT_FRAME_FILL, SECTION_CORNER_RADIUS, SECTION_DEFAULT_FILLS, SECTION_DEFAULT_STROKE } from "@open-pencil/core/constants";
 import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/core/dist/text/checkbox.js";
 import { detectTextDirection } from "@open-pencil/scene-graph/text/direction";
@@ -213,9 +213,13 @@ function insertShape(editor, page, intent) {
           width,
           height,
           ...(shape === "FRAME" && { clipsContent: true }),
-          fills: shape === "FRAME" ? [structuredClone(DEFAULT_FRAME_FILL)] : [
-            { type: "SOLID", color: { r: 0.25, g: 0.5, b: 0.75, a: 1 }, opacity: 1, visible: true },
-          ],
+          ...(shape === "SECTION" && {
+            cornerRadius: SECTION_CORNER_RADIUS,
+            strokes: [structuredClone(SECTION_DEFAULT_STROKE)],
+          }),
+          fills: shape === "FRAME" ? [structuredClone(DEFAULT_FRAME_FILL)]
+            : shape === "SECTION" ? [structuredClone(SECTION_DEFAULT_FILLS.light)]
+            : [{ type: "SOLID", color: { r: 0.25, g: 0.5, b: 0.75, a: 1 }, opacity: 1, visible: true }],
         },
         id,
       ).id,
@@ -236,7 +240,7 @@ function fitsRaster(width, height) {
 }
 
 function container(node) {
-  return node?.type === "FRAME" || node?.type === "SECTION";
+  return ["FRAME", "SECTION", "COMPONENT", "INSTANCE"].includes(node?.type);
 }
 
 // A transformed section can expose ordinary frames and rectangle leaves.
@@ -275,7 +279,8 @@ function pageLeaf(node) {
 }
 
 function emptyPageFrame(node) {
-  return node && simpleFrame(node) && node.visible &&
+  return node && container(node) && !node.isMask && !node.internalOnly &&
+    !node.rotation && !node.skew && !node.flipX && !node.flipY && node.visible &&
     node.layoutMode === "NONE" && node.childIds.length === 0 && graph.getNode(node.parentId)?.type === "CANVAS";
 }
 
@@ -313,7 +318,7 @@ async function open({ name, data, recovered }) {
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles, simple ellipses and lines, text, sticky notes, empty frames and pages starting with a frame or section");
+    throw Error("This version supports top-level rectangles, simple ellipses and lines, text, sticky notes, empty frames and pages starting with a frame, section, component or instance");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
@@ -365,7 +370,8 @@ async function open({ name, data, recovered }) {
   graph.emitter.on("node:reparented", changeParent);
   graph.emitter.on("node:reordered", (id, parent, index, previous) => changeParent(id, previous, parent));
   await fonts();
-  session = bindDocument(crypto.randomUUID(), graph, insertShape, recovered || archive?.repaired);
+  session = bindDocument(crypto.randomUUID(), graph, insertShape, recovered || archive?.repaired,
+    ({ shape = "RECTANGLE", width, height }) => shape !== "RECTANGLE" || fitsRaster(width, height));
   view = session.attach("canvas");
 }
 
@@ -458,9 +464,10 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (container(n)) row.frame = true;
     if (emptyPageFrame(n)) row.movableFrame = true;
     if (!row.nested && frameTypes.has(n.type) &&
-        (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL")) {
+        (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL" || n.layoutMode === "GRID")) {
       row.layoutMode = n.layoutMode;
-      row.itemSpacing = n.itemSpacing;
+      row.paddingTop = n.paddingTop;
+      if (n.layoutMode !== "GRID") row.itemSpacing = n.itemSpacing;
     }
     // Frame padding uses rectangular hits even outside a painted corner.
     // Keep the drawing path separate from rectangle hit geometry.
@@ -1756,7 +1763,7 @@ async function transfer(message, state, native) {
       const [page] = scene.getPages();
       for (const [hash, { bytes }] of images) scene.images.set(hash, bytes);
       for (const [id, { type, parent, props }] of created)
-        scene.createNode(type, parent === state.page ? page.id : parent, props, id);
+        scene.createNode(type, parent === state.page ? page.id : parent === graph.rootId ? scene.rootId : parent, props, id);
       await render(scene.getChildren(page.id), scene);
     },
     async decodeImage(bytes, type) {
@@ -1785,6 +1792,9 @@ async function transfer(message, state, native) {
     transferPort?.close();
   }
 }
+
+export const automationSession = () => chapters ? null : session;
+export const canRunAutomation = () => !ticket;
 
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
   // Turning online fonts on draws every layer again, in case it lacked one.
@@ -1827,6 +1837,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   // A recovery draft writes the same bytes as Save without beginning one.
   if (message.op === "snapshot") return { data: await serialize() };
   if (ticket) throw Error("Save in progress");
+  if (message.op === "automationSnapshot") return projection();
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");

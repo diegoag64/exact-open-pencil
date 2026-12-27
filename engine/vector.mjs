@@ -1,7 +1,14 @@
 // Framework-neutral vector network and path editing controller (LLP 0208).
 // Wraps @open-pencil/core editor vector/pen/pencil/line-end actions and ports
 // the stroke endpoint inspection, editing and swapping rules out of Vue.
-import { canMakeBooleanSourceNode } from "@open-pencil/core/canvas";
+import { canMakeBooleanSourceNode, flattenNodesToVectorProps } from "@open-pencil/core/canvas";
+import { FigmaAPI } from "@open-pencil/core/figma-api";
+import { extractExportGraph, svgFormat } from "@open-pencil/core/io";
+import {
+  createSVGNodesFromImport,
+  geometryBlobToSVGPath,
+  prepareSVGImport,
+} from "@open-pencil/core/io/formats/svg";
 import {
   deleteVectorParts,
   preprocessForVectorize,
@@ -17,8 +24,11 @@ import {
 import { getNodeLocalMatrix, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
 import { cloneVectorNetwork } from "@open-pencil/scene-graph/copy";
 import { findInstanceAncestor } from "@open-pencil/scene-graph/instances";
+import Matrix from "@open-pencil/scene-graph/matrix";
 import { strokeRuns } from "@open-pencil/scene-graph/paths";
 import {
+  looseSegments,
+  regionSVGPaths,
   straightNetwork,
   transformVectorNetwork,
 } from "@open-pencil/scene-graph/vector-network";
@@ -38,6 +48,145 @@ const VALID_CAPS = new Set([
 ]);
 
 const vectorizing = new WeakSet();
+
+// Core's SVG importer rounds path data to hundredths, so paths are parsed this much larger.
+const SVG_IMPORT_SCALE = 10_000;
+
+function exactBooleanOutlines(renderer, graph, node) {
+  const flat = flattenNodesToVectorProps(renderer, graph, [node]);
+  if (!flat) return [];
+  const toNode = Matrix.invert(getNodeLocalMatrix(node));
+  if (!toNode) return [];
+  const network = transformVectorNetwork(
+    Matrix.multiply(toNode, [1, 0, flat.x, 0, 1, flat.y, 0, 0, 1]),
+    flat.vectorNetwork,
+  );
+  // The network forgets where one open contour ends and the next starts at the same point.
+  const [outline] = new FigmaAPI(graph, { renderer: () => renderer }).getNodeById(node.id).fillGeometry;
+  const loose = looseSegments(network).map((segment) => network.segments.indexOf(segment));
+  // SVG fills open contours with the closed ones, so a region and its loose runs share one path.
+  const runs = (outline?.data.split(/(?=M)/) ?? [])
+    .filter((contour) => !contour.includes("Z"))
+    .map((contour) => loose.splice(0, contour.match(/[LQC]/g)?.length ?? 0));
+  const loops = [...network.regions.flatMap((region) => region.loops), ...runs];
+  const windingRule = network.regions[0]?.windingRule ?? "NONZERO";
+  return regionSVGPaths({ ...network, regions: [{ windingRule, loops }] }, null).map((d) => ({ d, windingRule }));
+}
+
+// Wide enough to number every vector outline in an export.
+const OUTLINE_TAG_BITS = 20;
+
+// Numbers an outline with points in its node's corner, so no two share Core's rounded data.
+function tagPoints(number) {
+  return [...number.toString(2).padStart(OUTLINE_TAG_BITS, "0")].map((bit) => ({ x: bit / 100, y: 0 }));
+}
+
+function tagBlob(blob, number) {
+  const points = tagPoints(number);
+  const tagged = new Uint8Array(blob.length + points.length * 9);
+  tagged.set(blob);
+  const view = new DataView(tagged.buffer);
+  points.forEach((point, index) => {
+    const at = blob.length + index * 9;
+    view.setUint8(at, 1);
+    view.setFloat32(at + 1, point.x, true);
+    view.setFloat32(at + 5, point.y, true);
+  });
+  return tagged;
+}
+
+function tagNetwork(network, first) {
+  const { vertices, segments } = network;
+  const flat = { x: 0, y: 0 };
+  return {
+    ...network,
+    vertices: [...vertices, { x: 0, y: 0 }, { x: 0.01, y: 0 }],
+    segments: [
+      ...segments,
+      ...[0, 1].map((bit) => ({ start: vertices.length + bit, end: vertices.length + bit, tangentStart: flat, tangentEnd: flat })),
+    ],
+    regions: network.regions.map((region, index) => ({
+      ...region,
+      loops: [...region.loops, ...tagPoints(first + index).map((point) => [segments.length + (point.x ? 1 : 0)])],
+    })),
+  };
+}
+
+// Tags the vectors of an export copy, returning the full-precision data for each tagged outline.
+function tagVectorPaths(graph, nodeId) {
+  const paths = new Map();
+  let count = 0;
+  for (const node of [graph.getNode(nodeId), ...graph.flattenTree(nodeId).map((entry) => entry.node)]) {
+    if (node.type !== "VECTOR") continue;
+    node.fillGeometry = node.fillGeometry.map((geometry) => {
+      const commandsBlob = tagBlob(geometry.commandsBlob, ++count);
+      paths.set(geometryBlobToSVGPath(commandsBlob), geometryBlobToSVGPath(geometry.commandsBlob, null));
+      return { ...geometry, commandsBlob };
+    });
+    if (!node.vectorNetwork?.regions.length) continue;
+    const exact = regionSVGPaths(node.vectorNetwork, null);
+    node.vectorNetwork = tagNetwork(node.vectorNetwork, count + 1);
+    count += exact.length;
+    regionSVGPaths(node.vectorNetwork).forEach((d, index) => paths.set(d, exact[index]));
+  }
+  return paths;
+}
+
+// SVG of a node whose Boolean outlines and vector fills keep full path precision.
+export async function exportVectorSVG(graph, nodeId, renderer, options = {}) {
+  const copy = extractExportGraph(graph, { scope: "node", nodeId }).graph;
+  const paths = tagVectorPaths(copy, nodeId);
+  let { data } = await svgFormat.exportContent(
+    { graph: copy, target: { scope: "node", nodeId } },
+    { ...options, booleanOutlines: (node) => exactBooleanOutlines(renderer, graph, graph.getNode(node.id)) },
+  );
+  for (const [tagged, exact] of paths) data = data.replaceAll(tagged, exact);
+  return data;
+}
+
+// Core applies the root's transform after scaling to `fit`, so its translation has to scale too.
+function scaleRootTransform(source, scale) {
+  let rooted = false;
+  return source.replace(/<!--[\s\S]*?-->|<svg(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>/g, (tag) => {
+    if (rooted || tag.startsWith("<!--")) return tag;
+    rooted = true;
+    return tag.replace(
+      /(\stransform\s*=\s*)(["'])((?:(?!\2)[\s\S])*)\2/,
+      (_, name, quote, value) => value.trim() && value.trim() !== "none"
+        ? `${name}${quote}scale(${scale}) ${value} scale(${1 / scale})${quote}`
+        : `${name}${quote}${value}${quote}`,
+    );
+  });
+}
+
+export function importVectorSVG(graph, parentId, source, options = {}) {
+  const own = prepareSVGImport(source, options);
+  if (!own) return null;
+  const scaled = prepareSVGImport(scaleRootTransform(source, SVG_IMPORT_SCALE), {
+    ...options,
+    fit: { width: own.width * SVG_IMPORT_SCALE, height: own.height * SVG_IMPORT_SCALE },
+  });
+  const shrink = 1 / SVG_IMPORT_SCALE;
+  const matrix = [shrink, 0, 0, 0, shrink, 0, 0, 0, 1];
+  const clips = (list) => list?.map((clip) => ({
+    ...clip,
+    shapes: clip.shapes.map((shape) => ({ ...shape, network: transformVectorNetwork(matrix, shape.network) })),
+  }));
+  return createSVGNodesFromImport(graph, parentId, {
+    ...own,
+    paths: scaled.paths.map((path) => ({
+      ...path,
+      vectorNetwork: transformVectorNetwork(matrix, path.vectorNetwork),
+      strokes: path.strokes.map((stroke) => ({ ...stroke, weight: stroke.weight * shrink })),
+      clips: clips(path.clips),
+    })),
+    texts: scaled.texts.map((text) => ({
+      ...text,
+      matrix: Matrix.multiply(matrix, text.matrix),
+      clips: clips(text.clips),
+    })),
+  }, options);
+}
 
 function imageFill(node) {
   if (node?.type !== "RECTANGLE" || node.childIds.length > 0 || node.fills.length !== 1) return null;

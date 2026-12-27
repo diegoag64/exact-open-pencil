@@ -18,6 +18,7 @@
 | `0205/shader-settle-frame` | During a web effect edit, settlement waits for the active rasterizer and the returned frame is already stored when settlement resolves. (Step 3) | `python3 tools/file.py --paint-settle-frame` | holds |
 | `0205/shader-content-redraw` | On the same web page, card placement reuses its shader frame, and changing a child's fill draws, stores and paints one new frame. (Step 3) | `python3 tools/file.py --paint-content-redraw` | holds |
 | `0205/shader-copy-image` | On the same web page, a layer copy shares its original's shader frame until its fill changes, then draws under its own image key without changing the original. (Step 3) | `python3 tools/file.py --paint-copy-image` | holds |
+| `0205/shader-copy-stale` | A web layer copied after its original's fill changes but before redraw starts with the stale frame; both layers redraw from the current fill and paint individually stored frames. (Step 3) | `python3 tools/file.py --paint-copy-stale` | holds |
 | `0205/shader-fill-undo` | Setting a shader on a solid web fill takes one undo step. Undo restores and repaints the exact original fill without a shader association. (Step 3) | `python3 tools/file.py --paint-fill-undo` | holds |
 | `0205/shader-preset-image` | Changing a web fill from Aurora to Swirl keeps its image key and redraws its frame. Undo redraws Aurora under the same key. (Step 3) | `python3 tools/file.py --paint-fill-undo` | holds |
 
@@ -30,7 +31,7 @@
 
 3. Compare the visual suites at 1× and 2×, zoom boundaries, sRGB and Display P3. Force a late tile after page switch and a font or image arriving mid-pan. Check pixels, no handles in export, no missing tiles at settlement and no leaking GPU resources.
 
-The next shader check on main remains `paint.shader.copy-stale`: copy a layer after editing its input but before it redraws, and verify that each layer draws its own current frame. The next open fill selector is `paint.shader.preset-redraw`: check redraw on resize as well as Undo of a preset change.
+The next shader check is `paint.shader.preset-redraw`: check redraw on resize as well as Undo of a preset change.
 
 The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe on macOS stopped in Chromium at `selectLabelText` before reaching the shader checks. A scratch run of the same test on the base revision reproduced the failure. Earlier runs stopped at `styledLabelKeys` and `labelPaintArea`.
 
@@ -39,6 +40,8 @@ The background `python3 tools/parity/scratch.py run python3 tools/native.py --pa
 ## Proof
 
 [Change and undo a standalone shader fill](../evidence/0205.md#change-and-undo-a-standalone-shader-fill) checks the fill and shader metadata, stable image key and canvas pixels through both edits and Undo.
+
+[Redraw a copy made from a stale shader frame](../evidence/0205.md#redraw-a-copy-made-from-a-stale-shader-frame) checks both layers' inputs, stored frames and canvas pixels after copying during a fill edit.
 
 [Draw a shader frame owned by the copy](../evidence/0205.md#draw-a-shader-frame-owned-by-the-copy) checks the shared frame before editing and both stored frames and canvas pixels after the copy's fill changes.
 
