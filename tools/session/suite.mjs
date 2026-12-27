@@ -1687,6 +1687,51 @@ test("create a directed line in one edit and reject invalid geometry", () => {
   doc.close();
 });
 
+test("create a rectangle in a frame and replay its parent through history", () => {
+  const graph = new SceneGraph(ids());
+  const doc = bindDocument("nested", graph);
+  const view = doc.attach("canvas");
+  const leaf = send(view, create).created;
+  const frame = send(view, { ...create, shape: "FRAME", x: 300, y: 120 }).created;
+  const before = view.snapshot();
+  const rectangle = { ...create, shape: "RECTANGLE", parentId: frame, x: -6, y: 12 };
+  const result = send(view, rectangle);
+  const child = result.created;
+  const check = () => {
+    const { parentId, x, y, width, height } = graph.getNode(child);
+    equal([parentId, x, y, width, height], [frame, -6, 12, 80, 60]);
+    equal(graph.getNode(frame).childIds, [child]);
+    equal(view.snapshot().rows.map(row => row.id), [leaf, frame]);
+  };
+  check();
+  equal([result.selection, result.revision, result.undo],
+    [[child], before.revision + 1, "Create rectangle"]);
+  send(view, undo);
+  equal(graph.getNode(frame).childIds, []);
+  equal(view.snapshot().rows, before.rows);
+  send(view, redo);
+  check();
+  const played = replay("nested-copy", doc.log(), ids(6363));
+  equal(played.views.get("canvas").snapshot().rows.map(row => row.emptyFrame), [undefined, undefined]);
+  played.session.close();
+
+  const hidden = graph.createNode("FRAME", before.page, { visible: false });
+  const locked = graph.createNode("FRAME", before.page, { locked: true });
+  const hiddenChild = graph.createNode("FRAME", hidden.id, {});
+  const other = graph.createNode("FRAME", graph.addPage("Other").id, {});
+  const stable = view.snapshot(), journal = doc.log(), count = graph.nodes.size;
+  for (const parentId of [undefined, null, "", 1, "missing", leaf, before.page,
+    hidden.id, locked.id, hiddenChild.id, other.id]) {
+    reject(view, { ...rectangle, parentId }, "invalid");
+    equal(view.snapshot(), stable);
+  }
+  reject(view, { ...rectangle, shape: "ELLIPSE" }, "invalid");
+  reject(view, move(child, 1, 2), "unknown-layer");
+  equal(graph.nodes.size, count);
+  equal(doc.log(), journal);
+  doc.close();
+});
+
 test("create and move a top-level frame in separate undo steps", () => {
   const graph = new SceneGraph(ids());
   const doc = bindDocument("frame", graph);
@@ -2696,6 +2741,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 75) throw Error(`incomplete session suite: ${passed.length} of 75`);
+if (passed.length !== 76) throw Error(`incomplete session suite: ${passed.length} of 76`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

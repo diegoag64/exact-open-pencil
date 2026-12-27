@@ -561,12 +561,26 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
   const cursor = () => history.peekUndo()?.id ?? floor;
   const rows = (page) => graph.getChildren(page).map(row);
   const live = (page, id) => graph.getNode(id)?.parentId === page;
+  function rectangleParent(page, id) {
+    if (!key(id)) return false;
+    let node = graph.getNode(id);
+    if (node?.type !== "FRAME") return false;
+    const seen = new Set();
+    while (node && !seen.has(node.id) && node.visible && !node.locked && !node.internalOnly) {
+      if (node.parentId === page) return true;
+      if (node.type === "CANVAS") break;
+      seen.add(node.id);
+      node = graph.getNode(node.parentId);
+    }
+    return false;
+  }
   // A frame child can be selected without becoming a top-level edit target.
   // Its parent still owns the raster and the document delta.
   function selectable(page, id) {
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
+    if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
       const sections = new Set();
@@ -657,6 +671,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "addPageGuide":
         return (intent.axis === "x" || intent.axis === "y") && finite(intent.position) ? null : "invalid";
       case "create":
+        if (Object.hasOwn(intent, "parentId") &&
+            ((intent.shape !== undefined && intent.shape !== "RECTANGLE") ||
+              !rectangleParent(page, intent.parentId))) return "invalid";
         if (intent.shape === "LINE") {
           return key(name) && finite(x, y, width, intent.rotation) && width > 0 && width <= 4096 &&
             height === 0 && Math.abs(intent.rotation) <= 180 ? null : "invalid";
@@ -1007,7 +1024,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
           ? insertShape(editor, page, intent)
           : intent.shape === "LINE"
             ? insertLine(editor, page, intent)
-            : editor.createShape(intent.shape ?? "RECTANGLE", x, y, intent.width, intent.height, page, intent.name);
+            : editor.createShape(intent.shape ?? "RECTANGLE", x, y, intent.width, intent.height,
+              intent.parentId ?? page, intent.name);
         editor.select([created]);
         break;
       case "delete":
@@ -1380,6 +1398,8 @@ export function replay(doc, log, generateId) {
       return { ...intent, id: ids.get(intent.id) };
     }
     if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
+    if (intent.kind === "create" && Object.hasOwn(intent, "parentId"))
+      return { ...intent, parentId: ids.get(intent.parentId) };
     if (intent.kind === "batch") return { ...intent, items: intent.items.map(remap) };
     return intent;
   }

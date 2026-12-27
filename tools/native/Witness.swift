@@ -219,7 +219,7 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
-        if ["authoring-rectangle", "authoring-polygon", "authoring-star"].contains(trial) {
+        if ["authoring-rectangle", "authoring-polygon", "authoring-star", "authoring-nested-rectangle"].contains(trial) {
           newDesign()
           try await settle()
           insert()
@@ -240,6 +240,45 @@ extension Board {
             if type == .leftMouseDown { mouseDown(with: event) }
             else if type == .leftMouseDragged { mouseDragged(with: event) }
             else { mouseUp(with: event) }
+          }
+          if trial == "authoring-nested-rectangle" {
+            key(3, "f")
+            pointer(.leftMouseDown, 300, 120)
+            pointer(.leftMouseDragged, 420, 220)
+            pointer(.leftMouseUp, 420, 220)
+            try await settle()
+            guard let framed = state, let frame = framed.selected, frame.frame == true,
+                  framed.rows.map(\.id) == [first.id, frame.id] else { throw Failure("Nested rectangle frame") }
+            key(15, "r")
+            pointer(.leftMouseDown, 330, 150)
+            pointer(.leftMouseDragged, 450, 190)
+            guard state?.revision == framed.revision else { throw Failure("Nested rectangle draft committed") }
+            pointer(.leftMouseUp, 450, 190)
+            try await settle()
+            guard let drawn = state, let selected = drawn.selected,
+                  drawn.revision == framed.revision + 1, drawn.undo == "Create rectangle",
+                  drawn.rows.map(\.id) == [first.id, frame.id],
+                  drawn.rows.parentOf(selected.id)?.id == frame.id, selected.parentId == frame.id,
+                  selected.box == CGRect(x: 330, y: 150, width: 120, height: 40),
+                  let panel = selected.panel, panel.x + panel.dx == 30, panel.y + panel.dy == 30
+            else { throw Failure("Nested rectangle creation") }
+            history("undo")
+            try await settle()
+            guard state?.rows.layer(selected.id) == nil,
+                  state?.rows.last?.emptyFrame == true else { throw Failure("Nested rectangle creation undo") }
+            history("redo")
+            try await settle()
+            guard state?.rows.parentOf(selected.id)?.id == frame.id else { throw Failure("Nested rectangle creation redo") }
+            key(15, "r")
+            pointer(.leftMouseDown, 450, 190)
+            pointer(.leftMouseDragged, 330, 150)
+            pointer(.leftMouseUp, 330, 150)
+            try await settle()
+            guard let control = state?.selected, control.parentId == drawn.page, control.box == selected.box,
+                  state?.rows.map(\.id) == [first.id, frame.id, control.id]
+            else { throw Failure("Nested rectangle negative control") }
+            print("Passed background nested rectangle authoring")
+            return
           }
           if trial == "authoring-polygon" || trial == "authoring-star" {
             let star = trial == "authoring-star"

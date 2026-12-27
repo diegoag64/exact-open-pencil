@@ -465,6 +465,19 @@ function layerRows(row) {
   return [row, ...children.flatMap(layerRows)];
 }
 
+function rectangleDrawParent(frames, point) {
+  for (let i = (frames?.length ?? 0) - 1; i >= 0; i--) {
+    const frame = frames[i];
+    const transform = new DOMMatrix(frame.transform), toLocal = transform.inverse();
+    const { x, y } = toLocal.transformPoint(point);
+    const inside = x >= 0 && y >= 0 && x <= frame.width && y <= frame.height;
+    if (frame.clip && !inside) continue;
+    const child = rectangleDrawParent(frame.children, point);
+    if (child) return child;
+    if (inside && frame.id) return { id: frame.id, transform, toLocal };
+  }
+}
+
 // Page guides apply to the whole moving selection. Nested layers are
 // still read-only. Rows with rotation already carry their world box.
 function moveSnap(drag, page, zoom, dx, dy, pixelGrid) {
@@ -5634,6 +5647,8 @@ class Workspace {
       const view = this.drag.pressView;
       ctx.save();
       ctx.setTransform(view.scale * ratio, 0, 0, view.scale * ratio, view.left * ratio, view.top * ratio);
+      const transform = shapeDraft?.parent?.transform;
+      if (transform) ctx.transform(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
       ctx.fillStyle = shapeDraft?.shape === "FRAME" || shapeDraft?.shape === "SECTION" ? "white" : selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
       ctx.strokeStyle = selectionColor;
       ctx.lineWidth = 1 / view.scale;
@@ -6630,12 +6645,14 @@ class Workspace {
         if (!this.drawTool || this.busy) return;
         const { left, top, scale } = pane;
         const { page, visit, revision } = this.state;
+        const point = { x: (e.offsetX - left) / scale, y: (e.offsetY - top) / scale };
+        const parent = this.drawTool === "RECTANGLE" ? rectangleDrawParent(this.state.drawFrames, point) : undefined;
+        const { x, y } = parent?.toLocal.transformPoint(point) ?? point;
         c.setPointerCapture(e.pointerId);
         this.drag = { canvas: c, pointer: e.pointerId, touch: e.pointerType === "touch",
           pressView: { left, top, scale },
           shapeDraft: { tab: this.active, worker: this.worker, page, visit, revision, shape: this.drawTool,
-            snapToPixels: !this.pixelSnapOff,
-            x: (e.offsetX - left) / scale, y: (e.offsetY - top) / scale } };
+            snapToPixels: !this.pixelSnapOff, parent, x, y } };
         return;
       }
       if (this.tabs.get(this.active)?.selectedGuide) {
@@ -6778,7 +6795,9 @@ class Workspace {
     const shapeBounds = ({ offsetX, offsetY, shiftKey }, { shapeDraft, pressView: { left, top, scale } }) => {
       const snap = shapeDraft.snapToPixels ? Math.round : value => value;
       const x = snap(shapeDraft.x), y = snap(shapeDraft.y);
-      let dx = snap((offsetX - left) / scale) - x, dy = snap((offsetY - top) / scale) - y;
+      const point = { x: (offsetX - left) / scale, y: (offsetY - top) / scale };
+      const end = shapeDraft.parent?.toLocal.transformPoint(point) ?? point;
+      let dx = snap(end.x) - x, dy = snap(end.y) - y;
       if (shapeDraft.shape === "LINE") {
         const angle = Math.atan2(dy, dx) * 180 / Math.PI;
         return { x, y, width: Math.hypot(dx, dy), height: 0,
@@ -6921,6 +6940,7 @@ class Workspace {
             !(shape === "LINE" ? box.width > 0 : box.width >= 1 && box.height >= 1)) return;
         return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", POLYGON: "Polygon",
           RECTANGLE: "Rectangle", SECTION: "Section", STAR: "Star" }[shape],
+          ...(shapeDraft.parent && { parentId: shapeDraft.parent.id }),
           ...box });
       }
       if (this.drag.tick) {

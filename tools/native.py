@@ -2751,6 +2751,8 @@ def verify_authoring(product, folder):
     assert "Passed background polygon authoring" in result, result
     result = launch(product, folder, "authoring-star", "wait:9000", "light")
     assert "Passed background star authoring" in result, result
+    result = launch(product, folder, "authoring-nested-rectangle", "wait:9000", "light")
+    assert "Passed background nested rectangle authoring" in result, result
 
 
 def verify(product, folder, bun):

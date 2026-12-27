@@ -600,17 +600,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let index, visit, revision: Int
     let pane: Pane
     let snapToPixels: Bool
+    let parent: (id: String, transform: CGAffineTransform)?
     var point: CGPoint?
     var geometry = ShapeGeometry(box: .zero)
     var box: CGRect { geometry.box }
 
     func geometry(from start: CGPoint, to point: CGPoint, constrain: Bool) -> ShapeGeometry {
-      func coordinate(_ position: CGFloat, _ origin: CGFloat) -> CGFloat {
-        let value = (position - origin) / pane.scale
-        return snapToPixels ? floor(value + 0.5) : value
+      func local(_ point: CGPoint) -> CGPoint {
+        let world = pane.unproject(point)
+        let local = parent.map { world.applying($0.transform.inverted()) } ?? world
+        return snapToPixels ? CGPoint(x: floor(local.x + 0.5), y: floor(local.y + 0.5)) : local
       }
-      let x = coordinate(start.x, pane.origin.x), y = coordinate(start.y, pane.origin.y)
-      var dx = coordinate(point.x, pane.origin.x) - x, dy = coordinate(point.y, pane.origin.y) - y
+      let origin = local(start), end = local(point)
+      let x = origin.x, y = origin.y
+      var dx = end.x - x, dy = end.y - y
       if shape == .line {
         let angle = atan2(dy, dx) * 180 / .pi
         return ShapeGeometry(box: CGRect(x: x, y: y, width: hypot(dx, dy), height: 0),
@@ -2183,6 +2186,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
              width: box.width * scale, height: box.height * scale)
     }
 
+    func unproject(_ point: CGPoint) -> CGPoint {
+      CGPoint(x: (point.x - origin.x) / scale, y: (point.y - origin.y) / scale)
+    }
+
     // The graphics context already includes the live pan translation.
     func visibleRaster(_ raster: CGRect, delta: CGPoint) -> CGRect? {
       let target = project(raster)
@@ -3727,6 +3734,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         Self.selectionColor.setStroke()
         line.lineWidth = 1
         line.stroke()
+      } else if let draft, let parent = draft.parent, !draft.box.isEmpty {
+        var transform = parent.transform.concatenating(CGAffineTransform(scaleX: draft.pane.scale, y: draft.pane.scale))
+          .concatenating(CGAffineTransform(translationX: draft.pane.origin.x, y: draft.pane.origin.y))
+        let border = NSBezierPath(cgPath: CGPath(rect: draft.box, transform: &transform))
+        Self.selectionColor.withAlphaComponent(0.08).setFill()
+        border.fill()
+        Self.selectionColor.setStroke()
+        border.lineWidth = 1
+        border.stroke()
       } else if let rect = draft.map({ $0.pane.project($0.box) }) ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
         let border: NSBezierPath
         switch draft?.shape {
@@ -6130,8 +6146,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             window?.makeFirstResponder(self) == true, let shape = drawTool, !busy else { return }
       selectedGuide = nil
       start = p
+      let parent = shape == .rectangle ? DrawFrame.target(in: state.drawFrames ?? [], at: pane.unproject(p)) : nil
       shapeDraft = ShapeDraft(shape: shape, tab: active, page: state.page, index: index,
-                                    visit: state.visit, revision: state.revision, pane: pane, snapToPixels: snapToPixels)
+                              visit: state.visit, revision: state.revision, pane: pane,
+                              snapToPixels: snapToPixels, parent: parent)
       return
     }
     selectedGuide = nil
@@ -6469,6 +6487,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       var intent: [String: Any] = ["kind": "create", "shape": draw.shape.rawValue, "name": draw.shape.name,
                                    "x": box.minX, "y": box.minY, "width": box.width, "height": box.height]
       if let rotation = geometry.rotation { intent["rotation"] = rotation }
+      if let parent = draw.parent { intent["parentId"] = parent.id }
       apply(intent)
       return
     }
