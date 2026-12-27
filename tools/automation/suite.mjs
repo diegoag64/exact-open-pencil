@@ -1178,6 +1178,29 @@ test("stdio bridge cancellation reaches the live HTTP evaluator", async () => {
   }));
 });
 
+test("symlinked roots accept canonical paths returned by relative lookups", async () => {
+  const sandbox = realpathSync(mkdtempSync("automation-roots-"));
+  const root = join(sandbox, "root"), alias = join(sandbox, "alias");
+  try {
+    mkdirSync(root);
+    symlinkSync(root, alias);
+    const expected = { path: join(root, "file") };
+    const result = await success(resolveRootPath([alias], "file"));
+    assert.deepEqual(result, expected);
+    assert.deepEqual(await success(resolveRootPath([alias], result.path)), expected);
+    assert.deepEqual(await success(resolveRootPath([alias], join(alias, "file"))), expected);
+    assert.deepEqual(resolveRootPath([alias], join(sandbox, "root-other", "file")), denied("outside_root"));
+    await using({ allowedRoots: [alias] }, async f => {
+      const context = { credential: "edit" };
+      const result = await success(f.host.resolvePath("sdk", context, f.doc, "file"));
+      assert.deepEqual(result, expected);
+      assert.deepEqual(await success(f.host.resolvePath("sdk", context, f.doc, result.path)), expected);
+    });
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
 test("roots are validated, narrowed by consent, and scoped across browser, HTTP and stdio", async () => {
   const sandbox = realpathSync(mkdtempSync("automation-roots-"));
   const first = join(sandbox, "root"), other = join(sandbox, "root-other");

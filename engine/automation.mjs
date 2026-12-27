@@ -85,15 +85,20 @@ function resolveWithinRoots(roots, candidate, anchors) {
   const absolute = isAbsolute(candidate);
   if (!absolute && parse(candidate).root) return refuse("outside_root");
   const parts = segments(candidate);
+  const candidateVolume = parse(candidate).root;
   for (const root of roots) {
-    const prefix = segments(root);
-    if (absolute && (parse(root).root !== parse(candidate).root ||
-        !prefix.every((part, index) => parts[index] === part))) continue;
     try {
       const realRoot = realAncestor(root);
       if (anchors && realRoot !== anchors.get(root)) continue;
+      let remaining = parts;
+      if (absolute) {
+        const prefix = [root, realRoot].filter(path => parse(path).root === candidateVolume)
+          .map(segments).find(prefix => prefix.every((part, index) => parts[index] === part));
+        if (!prefix) continue;
+        remaining = parts.slice(prefix.length);
+      }
       let path = realRoot;
-      for (const part of absolute ? parts.slice(prefix.length) : parts) {
+      for (const part of remaining) {
         if (part === ".." && path === realRoot) {
           path = null;
           break;
