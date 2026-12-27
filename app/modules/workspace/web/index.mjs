@@ -732,6 +732,7 @@ function strokeLine(ctx, x, y, endX, endY) {
 const canvasSpacingTickHalf = 12;
 const paddingPriorityTickReach = 8;
 const paddingPriorityBandReach = 20;
+const paddingHitOrder = ["paddingTop", "paddingBottom", "paddingLeft", "paddingRight"];
 
 function canvasSpacingMarks(row) {
   return [...(row.canvasGaps ?? []), ...(row.canvasPadding ?? [])];
@@ -742,15 +743,17 @@ function hitCanvasSpacing(row, x, y, scale) {
     x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height &&
     Math.abs(x - tick.x) * scale <= (horizontal ? 8 : canvasSpacingTickHalf) &&
     Math.abs(y - tick.y) * scale <= (horizontal ? canvasSpacingTickHalf : 8);
-  const mark = canvasSpacingMarks(row).find(hits);
-  if (mark?.field !== "paddingTop") return mark;
-  const right = row.canvasPadding.find(candidate => candidate.field === "paddingRight" && hits(candidate));
-  if (!right) return mark;
+  const gap = row.canvasGaps?.find(hits);
+  if (gap) return gap;
+  const padding = row.canvasPadding?.filter(hits) ?? [];
+  if (padding.length < 2) return padding[0];
+  padding.sort((a, b) => paddingHitOrder.indexOf(a.field) - paddingHitOrder.indexOf(b.field));
   const near = tick => Math.abs(x - tick.x) <= paddingPriorityTickReach && Math.abs(y - tick.y) <= paddingPriorityTickReach;
-  if (near(mark.tick) || y <= Math.min(mark.rect.height, paddingPriorityBandReach)) return mark;
-  if (near(right.tick) || row.width - x <= Math.min(right.rect.width, paddingPriorityBandReach))
-    return right;
-  return mark;
+  return padding.find(({ horizontal, direction, rect, tick }) => {
+    const distance = horizontal ? (direction > 0 ? x : row.width - x) : (direction > 0 ? y : row.height - y);
+    const depth = horizontal ? rect.width : rect.height;
+    return near(tick) || distance <= Math.min(depth, paddingPriorityBandReach);
+  }) ?? padding[0];
 }
 
 function drawCanvasSpacing(ctx, row, marks, tick, value, scale) {
@@ -9849,7 +9852,7 @@ class Workspace {
             draft.preview = null;
           } else {
             const { id } = row;
-            const op = field === "paddingTop" || field === "paddingRight" ? "draftCanvasPadding" : "draftCanvasGap";
+            const op = field.startsWith("padding") ? "draftCanvasPadding" : "draftCanvasGap";
             const result = await this.ask(worker, { op, id, field, index, value: sample, revision, visit });
             if (!live() || draft.value !== sample) continue;
             const raster = (await this.decode(result)).get(id);
