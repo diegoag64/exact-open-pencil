@@ -2216,7 +2216,7 @@ class Workspace {
       this.zoomKey = null;
     };
     this.cancelMove = () => {
-      this.rectangleTool = false;
+      this.drawTool = null;
       this.clearHover();
       this.releaseZoom();
       this.cancelWheel();
@@ -4317,7 +4317,7 @@ class Workspace {
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
       // WebKit can reattach a focused canvas without sending blur.
-      if (this.rectangleTool) this.cancelMove();
+      if (this.drawTool) this.cancelMove();
       this.clearTextSelection(false);
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
@@ -4701,7 +4701,7 @@ class Workspace {
   }
   update(state) {
     if (this.closed) return;
-    if (this.rectangleTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
+    if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane)) this.cancelMove();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
@@ -5519,7 +5519,11 @@ class Workspace {
         ctx.translate(outline.flipX ? width : 0, outline.flipY ? height : 0);
         ctx.scale(outline.flipX ? -1 : 1, outline.flipY ? -1 : 1);
       }
-      if (radii?.some(Boolean)) {
+      if (outline?.type === "ELLIPSE" && !this.hover.row.coverage && !this.hover.row.nested) {
+        ctx.beginPath();
+        ctx.ellipse(width / 2, height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
+        ctx.stroke();
+      } else if (radii?.some(Boolean)) {
         if (outline.cornerSmoothing > 0) ctx.stroke(smoothOutline(outline));
         else {
           ctx.beginPath();
@@ -5541,7 +5545,8 @@ class Workspace {
       }
       ctx.restore();
     }
-    const marquee = this.drag?.canvas === canvas && (this.drag.rectangle?.box ?? this.drag.marquee);
+    const shapeDraft = this.drag?.shapeDraft;
+    const marquee = this.drag?.canvas === canvas && (shapeDraft?.box ?? this.drag.marquee);
     if (marquee && marquee.width > 0 && marquee.height > 0) {
       const { x, y, width, height } = marquee;
       // A pending zoom can put the marquee in a newer camera than the
@@ -5552,8 +5557,15 @@ class Workspace {
       ctx.fillStyle = selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
       ctx.strokeStyle = selectionColor;
       ctx.lineWidth = 1 / view.scale;
-      ctx.fillRect(x, y, width, height);
-      ctx.strokeRect(x, y, width, height);
+      if (shapeDraft?.shape === "ELLIPSE") {
+        ctx.beginPath();
+        ctx.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillRect(x, y, width, height);
+        ctx.strokeRect(x, y, width, height);
+      }
       ctx.restore();
     }
   }
@@ -6521,18 +6533,18 @@ class Workspace {
         }
         return;
       }
-      if (this.rectangleTool && e.button === 0) {
+      if (this.drawTool && e.button === 0) {
         e.preventDefault();
         if (index !== (this.state.activePane ?? 0)) return this.cancelMove();
         if (this.busy || pane.scale < minZoom) return;
         c.focus();
-        if (!this.rectangleTool || this.busy) return;
+        if (!this.drawTool || this.busy) return;
         const { left, top, scale } = pane;
         const { page, visit, revision } = this.state;
         c.setPointerCapture(e.pointerId);
         this.drag = { canvas: c, pointer: e.pointerId, touch: e.pointerType === "touch",
           pressView: { left, top, scale },
-          rectangle: { tab: this.active, worker: this.worker, page, visit, revision,
+          shapeDraft: { tab: this.active, worker: this.worker, page, visit, revision, shape: this.drawTool,
             snapToPixels: !this.pixelSnapOff,
             x: (e.offsetX - left) / scale, y: (e.offsetY - top) / scale } };
         return;
@@ -6674,9 +6686,9 @@ class Workspace {
       }
       beginMove(e, hit, false, origin);
     };
-    const rectangleBounds = ({ offsetX, offsetY, shiftKey }, { rectangle, pressView: { left, top, scale } }) => {
-      const snap = rectangle.snapToPixels ? Math.round : value => value;
-      const x = snap(rectangle.x), y = snap(rectangle.y);
+    const shapeBounds = ({ offsetX, offsetY, shiftKey }, { shapeDraft, pressView: { left, top, scale } }) => {
+      const snap = shapeDraft.snapToPixels ? Math.round : value => value;
+      const x = snap(shapeDraft.x), y = snap(shapeDraft.y);
       let dx = snap((offsetX - left) / scale) - x, dy = snap((offsetY - top) / scale) - y;
       if (shiftKey) {
         const size = Math.max(Math.abs(dx), Math.abs(dy));
@@ -6685,10 +6697,10 @@ class Workspace {
       }
       return { x: x + Math.min(0, dx), y: y + Math.min(0, dy), width: Math.abs(dx), height: Math.abs(dy) };
     };
-    const updateRectangleConstraint = shiftKey => {
+    const updateShapeConstraint = shiftKey => {
       const drag = this.drag;
-      if (drag?.canvas !== c || !drag.rectangle?.point) return;
-      drag.rectangle.box = rectangleBounds({ ...drag.rectangle.point, shiftKey }, drag);
+      if (drag?.canvas !== c || !drag.shapeDraft?.point) return;
+      drag.shapeDraft.box = shapeBounds({ ...drag.shapeDraft.point, shiftKey }, drag);
       this.paintPane(pane, index);
     };
     c.onpointermove = (e) => {
@@ -6716,9 +6728,9 @@ class Workspace {
         return this.hoverLayer(index, e);
       }
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
-      if (this.drag.rectangle) {
-        this.drag.rectangle.point = { offsetX: e.offsetX, offsetY: e.offsetY };
-        this.drag.rectangle.box = rectangleBounds(e, this.drag);
+      if (this.drag.shapeDraft) {
+        this.drag.shapeDraft.point = { offsetX: e.offsetX, offsetY: e.offsetY };
+        this.drag.shapeDraft.box = shapeBounds(e, this.drag);
         return this.paintPane(pane, index);
       }
       if (this.drag.guideAxis) {
@@ -6803,16 +6815,17 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
-      if (this.drag.rectangle) {
-        const { rectangle, pressView } = this.drag;
-        const box = rectangleBounds(e, this.drag);
+      if (this.drag.shapeDraft) {
+        const { shapeDraft, pressView } = this.drag;
+        const box = shapeBounds(e, this.drag);
         this.cancelMove();
-        if (this.busy || this.active !== rectangle.tab || this.worker !== rectangle.worker ||
-            index !== (this.state.activePane ?? 0) || this.state.page !== rectangle.page ||
-            this.state.visit !== rectangle.visit || this.state.revision !== rectangle.revision ||
+        if (this.busy || this.active !== shapeDraft.tab || this.worker !== shapeDraft.worker ||
+            index !== (this.state.activePane ?? 0) || this.state.page !== shapeDraft.page ||
+            this.state.visit !== shapeDraft.visit || this.state.revision !== shapeDraft.revision ||
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
             !(box.width >= 1 && box.height >= 1)) return;
-        return this.apply({ kind: "create", name: "Rectangle", ...box });
+        const { shape } = shapeDraft;
+        return this.apply({ kind: "create", shape, name: shape === "ELLIPSE" ? "Ellipse" : "Rectangle", ...box });
       }
       if (this.drag.tick) {
         c.onpointermove(e);
@@ -6899,7 +6912,7 @@ class Workspace {
     };
     c.onkeyup = e => {
       if (e.key === "Alt") zoomAlt(false);
-      if (e.key === "Shift") updateRectangleConstraint(e.shiftKey);
+      if (e.key === "Shift") updateShapeConstraint(e.shiftKey);
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
@@ -6909,7 +6922,7 @@ class Workspace {
       if (this.hand === c) this.releaseHand();
       // A preceding zoom reply can transfer focus during the next press.
       if (this.drag?.zoomTool && this.drag.canvas === e.relatedTarget) return;
-      if (this.rectangleTool || this.drag?.canvas === c || this.drag?.pan || this.drag?.zoomTool || this.drag?.boxIds)
+      if (this.drawTool || this.drag?.canvas === c || this.drag?.pan || this.drag?.zoomTool || this.drag?.boxIds)
         this.cancelMove();
     };
     // Losing the pointer ends the preview. Only key-up or focus loss ends
@@ -6975,9 +6988,9 @@ class Workspace {
         return this.clearTextSelection();
       }
       if (e.key === "Alt") zoomAlt(true);
-      if (e.key === "Shift") updateRectangleConstraint(e.shiftKey);
+      if (e.key === "Shift") updateShapeConstraint(e.shiftKey);
       if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
-      if (e.key === "Escape" && !e.isComposing && this.rectangleTool) {
+      if (e.key === "Escape" && !e.isComposing && this.drawTool) {
         e.preventDefault();
         return this.cancelMove();
       }
@@ -6985,12 +6998,12 @@ class Workspace {
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
-      if (!mod && !e.shiftKey && letter === "r" && !this.textSelection &&
+      if (!mod && !e.shiftKey && (letter === "r" || letter === "o") && !this.textSelection &&
           index === (this.state.activePane ?? 0)) {
         e.preventDefault();
         if (!e.repeat && !this.drag && !this.busy) {
           this.clearHover();
-          this.rectangleTool = true;
+          this.drawTool = letter === "o" ? "ELLIPSE" : "RECTANGLE";
         }
         return;
       }
