@@ -1498,7 +1498,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       default:
         if (componentEdits.has(kind)) created = editComponent(editor, page, intent);
-        else if (library) editLibrary(editor, intent, library);
+        else if (library) created = editLibrary(editor, page, intent, library);
         else if (boardEdits.has(kind)) created = editBoard(editor, page, intent, view.selection);
         else if (collectionEdits.has(kind)) created = editCollection(editor, intent);
     }
