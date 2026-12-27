@@ -208,6 +208,59 @@ await run("variable-override-precedence", () => {}, ({ graph, view, both }) => {
   console.log("bindings", JSON.stringify({ edits }));
 }
 
+// Shared styles made by the session stay linked through save and reopen, and an
+// update reaches a user on a page that has not been opened.
+{
+  const paint = (r) => [{ type: "SOLID", visible: true, opacity: 1, color: { r, g: 0, b: 0, a: 1 } }];
+  const loadAll = async (port) => {
+    for (const page of port.graph.getPages()) await port.load(page.id);
+    const layer = (name) => [...port.graph.getAllNodes()].find((node) => node.name === name);
+    const style = port.graph.getAllNodes().filter((node) => node.name === "Brand").toArray();
+    return { near: layer("near"), far: layer("far"), styles: style };
+  };
+  const linked = ({ near, far, styles }, red) => {
+    equal(styles.length, 1, "style kept");
+    for (const node of [near, far]) {
+      equal(node.fillStyleId, styles[0].source.id, "linked " + node.name);
+      equal(node.fills[0].color.r, red, "painted " + node.name);
+    }
+  };
+  const port = await open("gold-preview");
+  const [near, far] = ["near", "far"].map((name) => {
+    const page = port.graph.addPage(name + " page");
+    return [page.id, port.graph.createNode("RECTANGLE", page.id, { name, fills: paint(1) }).id];
+  });
+  let session = bindDocument("styles", port.graph);
+  let view = session.attach("writer");
+  send(view, { kind: "page", id: near[0] });
+  const made = measured(() => view.apply(view.request(
+    { kind: "styleCreate", id: near[1], styleType: "FILL", name: "Brand" }))).created;
+  for (const [page, id] of [near, far]) {
+    send(view, { kind: "page", id: page });
+    send(view, { kind: "styleApply", id, styleKind: "fill", styleId: made });
+  }
+  const saved = (await port.save()).data;
+  session.close();
+  const reopened = await openArchive(saved);
+  const page = reopened.graph.getPages().find((page) => page.name === "near page").id;
+  await reopened.load(page);
+  equal(reopened.pending(reopened.graph.getPages().find((page) => page.name === "far page").id), true, "unopened");
+  const [source] = reopened.graph.getChildren(page);
+  const styleId = source.fillStyleId;
+  reopened.graph.updateNode(source.id, { fills: paint(0.25) });
+  session = bindDocument("styles", reopened.graph);
+  view = session.attach("writer");
+  send(view, { kind: "page", id: page });
+  send(view, { kind: "styleUpdate", styleId, id: source.id });
+  const updated = await openArchive((await reopened.save()).data);
+  linked(await loadAll(updated), 0.25);
+  send(view, { kind: "undo" });
+  const undone = await openArchive((await reopened.save()).data);
+  linked(await loadAll(undone), 1);
+  for (const item of [session, port, reopened, updated, undone]) item.close();
+  console.log("styles", JSON.stringify({ updatedOnUnopenedPage: true }));
+}
+
 // A deleted collection keeps its variables and aliases; nothing flattens them.
 {
   const port = await open("gold-preview");

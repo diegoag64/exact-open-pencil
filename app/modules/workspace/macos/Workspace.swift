@@ -325,6 +325,14 @@ private final class Drawing: LocalWorkspace_DrawingView {
     board.canvasAids = { [weak self] value in try? self?.emitCanvasAids(value) }
     board.runShortcut = { [weak self] id in try? self?.emitShortcut(id) }
     board.minimapChanged = { [weak self] shown in try? self?.emitMinimapShown(shown) }
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    var report = URLComponents()
+    report.queryItems = [
+      URLQueryItem(name: "platform", value: "Not sure"),
+      URLQueryItem(name: "version", value: version.map { "\($0) (Exact port)" } ?? "Exact port"),
+      URLQueryItem(name: "logs", value: "Host: desktop app\nOS: macos \(ProcessInfo.processInfo.operatingSystemVersionString)")
+    ]
+    if let query = report.percentEncodedQuery { try? emitReportContext("&" + query) }
     board.startRecents()
     board.picker = { [weak self] id, focusTab in
       try? self?.emitPicker(id)
@@ -424,6 +432,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         }
       case .closeInactive(let key): board.closeInactive(key)
       case .resolveClose(let choice): board.resolveClose(choice)
+      case .resolveAutomationConsent: break
       case .tour: board.tour()
       case .nextChapter: board.chapter(forward: true)
       case .previousChapter: board.chapter(forward: false)
