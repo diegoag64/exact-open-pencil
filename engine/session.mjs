@@ -874,7 +874,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       selection: [...view.selection],
       canVectorizeImage: canVectorizeSelection(view),
       exportSettings: exportSettings(view),
-      ...projectStatuses(graph, view.page, view.selection),
+      ...projectStatuses(graph, view.page, view.selection, selectable),
       camera: { ...view.camera },
       dirty: cursor() !== saved || commentEdits !== savedCommentEdits,
       undo: allowed(view, "undo") ? history.undoLabel : null,

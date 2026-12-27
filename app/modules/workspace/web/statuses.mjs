@@ -186,9 +186,9 @@ export class Statuses {
     if (index !== (app.state.activePane ?? 0)) await app.command("focusPane", { index });
     // An open text edit defers the pane switch.
     if (index !== (app.state.activePane ?? 0)) return;
-    if (app.state.selection.length !== 1 || app.state.selection[0] !== label.id)
+    if (label.selectable && (app.state.selection.length !== 1 || app.state.selection[0] !== label.id))
       await app.apply({ kind: "select", ids: [label.id] });
-    if (app.closed || !anchor.isConnected || app.state.selection[0] !== label.id) return;
+    if (app.closed || !anchor.isConnected || (label.selectable && app.state.selection[0] !== label.id)) return;
     const text = this.text();
     const enabled = this.writable();
     const item = (textContent, action, properties = {}) => {

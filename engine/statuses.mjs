@@ -81,7 +81,7 @@ export function statusReview(graph, workflow, moves) {
 
 // Only a page child or a layer in plain sections can show a status, so the walk
 // never leaves sections.
-function labels(graph, page) {
+function labels(graph, page, selectable) {
   const found = [];
   const queue = [...graph.getNode(page).childIds];
   for (let i = 0; i < queue.length; i++) {
@@ -90,7 +90,7 @@ function labels(graph, page) {
     const state = shownStatusState(graph, node);
     if (state) {
       const { x, y } = graph.getAbsolutePosition(node.id);
-      found.push({ id: node.id, state: state.id, name: state.name, color: state.color, x, y, width: node.width });
+      found.push({ id: node.id, selectable: selectable(page, node.id), state: state.id, name: state.name, color: state.color, x, y, width: node.width });
     }
     if (node.type === "SECTION") queue.push(...node.childIds);
   }
@@ -106,7 +106,7 @@ function hiddenStatus(graph, node) {
   return state && inside ? { state: state.name, inside: inside.name } : null;
 }
 
-export function projectStatuses(graph, page, selection) {
+export function projectStatuses(graph, page, selection, selectable) {
   const targets = selection.map(id => graph.getNode(id)).filter(node => node && STATUS_NODE_TYPES.has(node.type));
   const eligible = targets.filter(node => statusPlacement(graph, node) === "ok").map(node => node.id);
   const shown = targets.map(node => effectiveStatus(graph, node)).filter(Boolean);
@@ -114,7 +114,7 @@ export function projectStatuses(graph, page, selection) {
   const single = targets.length === 1 ? targets[0] : null;
   return {
     statusWorkflow: structuredClone(cachedStatusWorkflow(graph)),
-    statusLabels: labels(graph, page),
+    statusLabels: labels(graph, page, selectable),
     statusSelection: {
       targets: targets.map(node => node.id),
       eligible,
