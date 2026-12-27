@@ -2745,6 +2745,7 @@ def verify_authoring(product, folder):
     assert "Passed background rectangle authoring" in result, result
     assert "Passed background ellipse authoring" in result, result
     assert "Passed background line authoring" in result, result
+    assert "Passed background frame authoring" in result, result
 
 
 def verify(product, folder, bun):

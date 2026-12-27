@@ -27903,7 +27903,7 @@ async function wideZoom() {
   log.push({ stage: "wide-zoom" });
 }
 
-async function drawEllipseAndLine(browser, engine) {
+async function drawAdditionalShapes(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   try {
     await tab.addInitScript(() => {
@@ -28090,6 +28090,63 @@ async function drawEllipseAndLine(browser, engine) {
       assert.deepEqual(await snapshot(8), settled, "Cancelled and zero-length lines leave history alone");
     }
     console.log("Passed line authoring", engine, browser.version());
+
+    const beforeFrame = await snapshot(8);
+    const blankFrame = await image();
+    await canvas.press("f");
+    await press([356.2, 260.2], [300.2, 232.2]);
+    const freeFrame = await image();
+    await tab.keyboard.down("Shift");
+    const squareFrame = await image();
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), freeFrame, "Shift release restores the stationary frame draft");
+    await tab.keyboard.down("Shift");
+    assert.deepEqual(await snapshot(8), beforeFrame, "Frame preview never commits");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const frame = await snapshot(9);
+    assert.notEqual(freeFrame, blankFrame, "Frame draft appears before release");
+    assert.notEqual(squareFrame, freeFrame, "Shift constrains the stationary frame draft");
+    assert.equal(frame.undo, "Create frame");
+    assert.equal(frame.children, beforeFrame.children + "," + frame.selection);
+    const layerFrame = await row(frame.selection);
+    assert.deepEqual([layerFrame.name, layerFrame.frame, layerFrame.emptyFrame, layerFrame.movableFrame, layerFrame.parentId],
+      ["Frame", true, true, true, layerLine.parentId]);
+    const frameBounds = [layerFrame.x, layerFrame.y, layerFrame.width, layerFrame.height];
+    assert.deepEqual(frameBounds, [300, 204, 56, 56]);
+    assert.throws(() => assert.deepEqual(frameBounds, [300, 232, 56, 28]), assert.AssertionError);
+    console.log("Frame negative control caught the unconstrained bounds", engine);
+    await action("undo");
+    assert.equal((await snapshot(10)).children, beforeFrame.children);
+    await action("redo");
+    assert.equal((await snapshot(11)).children, frame.children);
+    await selectLayer(line.selection);
+    await selectLayer(frame.selection);
+    assert.equal((await snapshot(11)).undo, "Create frame", "Layers selection adds no history");
+    assert.deepEqual(await tab.getByRole("spinbutton").evaluateAll(inputs =>
+      inputs.map(input => [input.valueAsNumber, input.disabled])), [[300, false], [204, false]]);
+    await tab.waitForFunction(c => {
+      const ctx = c.getContext("2d");
+      const p = ctx.getTransform().transformPoint({ x: 328, y: 232 });
+      const { data: [r, g, b, a] } = ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1);
+      return r === 255 && g === 255 && b === 255 && a === 255;
+    }, await canvas.elementHandle());
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-frame.png" });
+    await selectLayer(line.selection);
+    await press([328, 232], [352, 232]);
+    await tab.mouse.up();
+    const movedFrame = await snapshot(12);
+    assert.equal(movedFrame.selection, frame.selection);
+    assert.equal(movedFrame.undo, "Move");
+    assert.equal((await row(frame.selection)).x, 324);
+    for (const [end, cancel] of [[[370, 300], true], [[330, 300], false], [[370, 280], false]]) {
+      await canvas.press("f");
+      await press([330, 280], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(12), movedFrame, "Cancelled and empty frames leave history alone");
+    }
+    console.log("Passed frame authoring", engine, browser.version());
   } finally {
     await tab.close();
   }
@@ -28119,7 +28176,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         else if (paintOnly) await paintOverlap(client, engine, { settleFrame: true });
         else if (authoringOnly) {
           await drawRectangle(client, engine);
-          await drawEllipseAndLine(client, engine);
+          await drawAdditionalShapes(client, engine);
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);

@@ -430,6 +430,60 @@ extension Board {
             guard state?.revision == 20, state?.rows.last?.id == line.id else { throw Failure("Cancelled or empty line") }
           }
           print("Passed background line authoring")
+
+          guard let beforeFrame = state else { throw Failure("Frame authoring state") }
+          let beforeFrameIDs = beforeFrame.rows.map(\.id)
+          key(3, "f")
+          pointer(.leftMouseDown, 356.2, 260.2)
+          pointer(.leftMouseDragged, 300.2, 232.2)
+          let freeFrame = CGRect(x: 300, y: 232, width: 56, height: 28)
+          let squareFrame = CGRect(x: 300, y: 204, width: 56, height: 56)
+          guard shapeDraft?.box == freeFrame, state?.revision == 20 else { throw Failure("Frame draft bounds") }
+          try shift(true)
+          guard shapeDraft?.box == squareFrame else { throw Failure("Frame Shift negative control: unconstrained bounds") }
+          try shift(false)
+          guard shapeDraft?.box == freeFrame else { throw Failure("Frame Shift release did not restore draft") }
+          pointer(.leftMouseUp, 300.2, 232.2, .shift)
+          try await settle()
+          guard let afterFrame = state, let frame = afterFrame.selected,
+                frame.name == "Frame", frame.frame == true, frame.movableFrame == true,
+                frame.emptyFrame == true, frame.box == squareFrame
+            else { throw Failure("F drag did not create one frame") }
+          let afterFrameIDs = afterFrame.rows.map(\.id)
+          guard afterFrame.revision == 21, afterFrame.undo == "Create frame",
+                afterFrameIDs == beforeFrameIDs + [frame.id]
+            else { throw Failure("Frame creation history or order") }
+          history("undo")
+          try await settle()
+          guard state?.revision == 22, state?.rows.map(\.id) == beforeFrameIDs,
+                state?.redo == "Create frame" else { throw Failure("Frame creation undo") }
+          history("redo")
+          try await settle()
+          guard state?.revision == 23, state?.rows.last?.id == frame.id, state?.rows.last?.box == squareFrame
+            else { throw Failure("Frame creation redo") }
+          for id in [line.id, frame.id, line.id] {
+            apply(["kind": "select", "ids": [id]])
+            try await settle()
+            guard state?.selection == [id], state?.revision == 23, state?.undo == "Create frame"
+              else { throw Failure("Frame reselection changed history") }
+          }
+          pointer(.leftMouseDown, 328, 232)
+          try await settle()
+          pointer(.leftMouseDragged, 352, 232)
+          pointer(.leftMouseUp, 352, 232)
+          try await settle()
+          guard state?.selected?.id == frame.id, state?.selected?.x == 324, state?.revision == 24, state?.undo == "Move"
+            else { throw Failure("Move frame from canvas") }
+          for cancel in [true, false] {
+            key(3, "f")
+            pointer(.leftMouseDown, 330, 280)
+            pointer(.leftMouseDragged, cancel ? 370 : 330, 300)
+            if cancel { key(53, "\u{1b}") }
+            pointer(.leftMouseUp, cancel ? 370 : 330, 300)
+            try await settle()
+            guard state?.revision == 24, state?.rows.last?.id == frame.id else { throw Failure("Cancelled or empty frame") }
+          }
+          print("Passed background frame authoring")
           return
         }
         if trial == "revision-panel" {

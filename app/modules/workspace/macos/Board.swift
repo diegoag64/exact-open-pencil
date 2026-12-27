@@ -584,7 +584,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private var marquee: Marquee?
   private enum DrawShape: String {
-    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE"
+    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME"
 
     var name: String { rawValue.capitalized }
   }
@@ -2976,7 +2976,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let world = CGPoint(x: (p.x - pane.origin.x) / pane.scale, y: (p.y - pane.origin.y) / pane.scale)
     guard let row = state.layerHit(in: index, at: world, scale: pane.scale,
                                    deep: command),
-          row.frame != true || row.ownsGaps == true || (row.nested == true && row.contents != nil) ||
+          row.frame != true || row.movableFrame == true || row.ownsGaps == true || (row.nested == true && row.contents != nil) ||
             (command && row.hasPaint == true),
           !(state.paneSelections?[index] ?? state.selection).contains(row.id)
       else { clearHover(); return }
@@ -3727,7 +3727,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         line.lineWidth = 1
         line.stroke()
       } else if let rect = draft.map({ $0.pane.project($0.box) }) ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
-        Self.selectionColor.withAlphaComponent(0.08).setFill()
+        (draft?.shape == .frame ? NSColor.white : Self.selectionColor.withAlphaComponent(0.08)).setFill()
         let border = draft?.shape == .ellipse ? NSBezierPath(ovalIn: rect) : NSBezierPath(rect: rect)
         if draft?.shape == .ellipse { border.fill() } else { rect.fill() }
         Self.selectionColor.setStroke()
@@ -3820,7 +3820,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       linkField.textColor = draft == nil ? .labelColor : .systemRed
     }
     for (field, value) in [(xField, row?.panel?.x ?? row?.x), (yField, row?.panel?.y ?? row?.y)] {
-      field.isEnabled = (!busy || row?.id == rangeLengthBlurTarget) && row?.nested != true && row?.frame != true && row?.locked != true && row != nil
+      field.isEnabled = (!busy || row?.id == rangeLengthBlurTarget) && row?.nested != true &&
+        (row?.frame != true || row?.movableFrame == true) && row?.locked != true && row != nil
       if field.currentEditor() != nil && field.isEnabled { continue }
       field.stringValue = value.map { String(Double($0)) } ?? ""
     }
@@ -4655,8 +4656,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    let letter = typesOther(event, comma: false) ? [15: "r", 31: "o", 37: "l"][Int(event.keyCode)] : key?.lowercased()
-    let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line]
+    let letter = typesOther(event, comma: false) ? [3: "f", 15: "r", 31: "o", 37: "l"][Int(event.keyCode)] : key?.lowercased()
+    let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line, "f": .frame]
     if flags.isEmpty, let letter, let shape = shapes[letter] {
       if !event.isARepeat && !busy && start == nil && !hand && zoomKey == nil && resizing == nil {
         clearHover()
@@ -6217,10 +6218,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       return
     }
-    // Shift can toggle a rectangle alongside a frame, but the worker
-    // cannot move an unlocked frame. Locked members stay in place.
+    // Shift can toggle alongside read-only frames without arming a move.
     if let hit, event.modifierFlags.contains(.shift),
-       hit.frame == true || rows.contains(where: { $0.frame == true && $0.locked != true && selected.contains($0.id) }) {
+       (hit.frame == true && hit.movableFrame != true) ||
+       rows.contains(where: { $0.frame == true && $0.movableFrame != true && $0.locked != true && selected.contains($0.id) }) {
       // Inactive presses go through paneCommand so an open position
       // field commits before activation. For removal, wait for release.
       if state.activePane == nil || state.activePane == index {
@@ -6239,7 +6240,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     let pressIDs = hit.map { $0.nested == true && selected.contains($0.id) ? selected : [$0.id] } ?? []
     let activating = index != (state.activePane ?? 0)
-    if activating && (hit == nil || hit?.nested == true || hit?.frame == true ||
+    if activating && (hit == nil || hit?.nested == true || (hit?.frame == true && hit?.movableFrame != true) ||
                       busy || inspectorFocused) {
       paneCommand("focusPane", index: index, ids: pressIDs)
       if busy, let hit, hit.nested == true {
@@ -6250,10 +6251,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     window?.makeFirstResponder(self)
     guard !busy else { return }
-    if let hit, hit.nested != true, hit.frame != true {
+    if let hit, hit.nested != true, hit.frame != true || hit.movableFrame == true {
       // Keep the pressed row while the engine acknowledges its selection.
       // Pointer events can finish the gesture before the reply arrives.
-      let candidates = rows.filter { ($0.frame != true || $0.locked == true) && $0.nested != true }
+      let candidates = rows.filter { ($0.frame != true || $0.movableFrame == true || $0.locked == true) && $0.nested != true }
       let eligible = Set(candidates.map(\.id))
       let extend = selected.allSatisfy { eligible.contains($0) }
       let shift = extend && event.modifierFlags.contains(.shift)

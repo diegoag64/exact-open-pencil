@@ -72,7 +72,7 @@ struct Layer: Decodable {
     return nil
   }
 
-  let nested, clip, frame, section, emptyFrame, hasPaint, ownsGaps, firstOnTop, childrenInside: Bool?
+  let nested, clip, frame, section, emptyFrame, movableFrame, hasPaint, ownsGaps, firstOnTop, childrenInside: Bool?
 
   struct Outline: Decodable {
     let type: String?
