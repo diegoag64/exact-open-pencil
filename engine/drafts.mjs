@@ -4,6 +4,16 @@ import { localStorage } from "./storage.mjs";
 
 const key = (kind, id) => JSON.stringify([kind, id]);
 
+function parseKey(stored) {
+  try {
+    const parsed = JSON.parse(stored);
+    return Array.isArray(parsed) && parsed.length === 2 &&
+      typeof parsed[0] === "string" && typeof parsed[1] === "string" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 // A FIG file is a ZIP archive or a bare fig-kiwi stream.
 function isFig(bytes) {
   const head = new TextDecoder().decode(bytes.subarray(0, 8));
@@ -16,7 +26,18 @@ export function documentDrafts({
   provider = indexedDbStorage("pencil-drafts"), locks = globalThis.navigator?.locks,
   validate = isFig, delayMs = 1000, onError,
 } = {}) {
-  const storage = localStorage(provider, { validate });
+  const pendingNames = new Map();
+  const storage = localStorage({
+    ...provider,
+    async put(storedKey, bytes) {
+      const parsed = parseKey(storedKey);
+      const id = parsed?.[0] === "draft" ? parsed[1] : null;
+      const name = id !== null && pendingNames.has(id) ? pendingNames.get(id) : undefined;
+      if (id !== null) pendingNames.delete(id);
+      await provider.put(storedKey, bytes);
+      if (name !== undefined) await provider.put(key("name", id), new TextEncoder().encode(name));
+    },
+  }, { validate });
   const claims = new Map();
 
   function claim(id) {
@@ -48,10 +69,11 @@ export function documentDrafts({
           storage, doc, session, delayMs,
           isDirty: () => state().dirty,
           capture: async () => {
-            await provider.put(key("name", id), new TextEncoder().encode(state().name));
+            const name = state().name;
             const bytes = await snapshot();
             // A discarded tab's late snapshot must not bring its draft back.
             if (closed) throw new Error("Draft discarded");
+            pendingNames.set(id, name);
             return bytes;
           },
           onState: next => { if (next.status !== "idle") onError?.(next.error); },
@@ -77,6 +99,7 @@ export function documentDrafts({
         flush: () => ready.then(() => controller?.flush()),
         async discard() {
           closed = true;
+          pendingNames.delete(id);
           controller?.dispose();
           await ready;
           await doc.discardDraft(session);
@@ -89,14 +112,34 @@ export function documentDrafts({
 
     // Claims and returns the drafts that no open tab owns.
     async recover() {
-      const found = [];
+      const draftIds = new Set();
+      const orphanNames = [];
       for (const stored of await provider.keys()) {
-        const [kind, id] = JSON.parse(stored);
-        if (kind !== "draft" || claims.has(id)) continue;
+        const parsed = parseKey(stored);
+        if (!parsed) continue;
+        const [kind, id] = parsed;
+        if (kind === "draft") draftIds.add(id);
+        else if (kind === "name") orphanNames.push({ stored, id });
+      }
+      for (const { stored, id } of orphanNames) {
+        if (draftIds.has(id) || claims.has(id)) continue;
+        const held = await claim(id);
+        if (!held) continue;
+        try {
+          if (await provider.get(key("draft", id)) === null) await provider.remove(stored);
+        } catch {
+          // Best-effort cleanup must not block restoring readable drafts.
+        } finally {
+          held();
+        }
+      }
+      const found = [];
+      for (const id of draftIds) {
+        if (claims.has(id)) continue;
         const held = await claim(id);
         if (!held) continue;
         claims.set(id, held);
-        const bytes = await provider.get(stored);
+        const bytes = await provider.get(key("draft", id));
         if (bytes === null) {
           release(id);
           continue;

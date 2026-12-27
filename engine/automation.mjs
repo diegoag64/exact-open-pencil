@@ -1,6 +1,7 @@
-import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, parse, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+
+const fs = typeof process !== "undefined" && process.versions?.node ? await import("node:fs") : null;
 
 const accessRank = Object.freeze({ read: 0, move: 1, edit: 2 });
 const adapters = ["sdk", "cli", "mcp-stdio", "mcp-http", "browser-bridge"];
@@ -69,17 +70,17 @@ function within(root, path) {
 
 function realAncestor(path) {
   try {
-    lstatSync(path);
+    fs.lstatSync(path);
   } catch (error) {
     if (error.code !== "ENOENT" || dirname(path) === path) throw error;
     return resolve(realAncestor(dirname(path)), basename(path));
   }
-  return realpathSync(path);
+  return fs.realpathSync(path);
 }
 
 function resolveWithinRoots(roots, candidate, anchors) {
   if (typeof candidate !== "string") return invalid();
-  if (!candidate || candidate.includes("\0")) return refuse("outside_root");
+  if (!roots.length || !candidate || candidate.includes("\0")) return refuse("outside_root");
   const segments = path => path.slice(parse(path).root.length).split(sep === "\\" ? /[\\/]/ : "/")
     .filter(part => part && part !== ".");
   const absolute = isAbsolute(candidate);

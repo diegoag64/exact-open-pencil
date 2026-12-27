@@ -381,6 +381,48 @@ export const panelLabels = {
   "zh-CN": {"navigation": "移动面板导航", "layers": "图层", "pages": "页面", "design": "设计", "position": "位置", "noSelection": "未选择任何内容"},
 };
 
+export const gapLabels = {
+  "en": { HORIZONTAL: "Horizontal gap", VERTICAL: "Vertical gap" },
+  "ar": { HORIZONTAL: "المسافة الأفقية", VERTICAL: "المسافة العمودية" },
+  "de": { HORIZONTAL: "Horizontaler Abstand", VERTICAL: "Vertikaler Abstand" },
+  "es": { HORIZONTAL: "Espaciado horizontal", VERTICAL: "Espaciado vertical" },
+  "fr": { HORIZONTAL: "Espacement horizontal", VERTICAL: "Espacement vertical" },
+  "it": { HORIZONTAL: "Spaziatura orizzontale", VERTICAL: "Spaziatura verticale" },
+  "ja": { HORIZONTAL: "水平方向の間隔", VERTICAL: "垂直方向の間隔" },
+  "ko": { HORIZONTAL: "가로 간격", VERTICAL: "세로 간격" },
+  "pl": { HORIZONTAL: "Odstep poziomy", VERTICAL: "Odstep pionowy" },
+  "pt-BR": { HORIZONTAL: "Espaçamento horizontal", VERTICAL: "Espaçamento vertical" },
+  "ru": { HORIZONTAL: "Горизонтальный отступ", VERTICAL: "Вертикальный отступ" },
+  "zh-CN": { HORIZONTAL: "水平间距", VERTICAL: "垂直间距" },
+};
+
+export const paddingLabels = {
+  "en": { paddingTop: "Top padding", paddingRight: "Right padding", paddingBottom: "Bottom padding", paddingLeft: "Left padding",
+    paddingHorizontal: "Horizontal padding", paddingVertical: "Vertical padding", individualPadding: "Individual padding" },
+  "ar": { paddingTop: "الحشوة العلوية", paddingRight: "الحشوة اليمنى", paddingBottom: "الحشوة السفلية", paddingLeft: "الحشوة اليسرى",
+    paddingHorizontal: "الحشوة الأفقية", paddingVertical: "الحشوة العمودية", individualPadding: "حشوة منفصلة" },
+  "de": { paddingTop: "Innenabstand oben", paddingRight: "Innenabstand rechts", paddingBottom: "Innenabstand unten", paddingLeft: "Innenabstand links",
+    paddingHorizontal: "Horizontaler Innenabstand", paddingVertical: "Vertikaler Innenabstand", individualPadding: "Individueller Innenabstand" },
+  "es": { paddingTop: "Relleno superior", paddingRight: "Relleno derecho", paddingBottom: "Relleno inferior", paddingLeft: "Relleno izquierdo",
+    paddingHorizontal: "Relleno horizontal", paddingVertical: "Relleno vertical", individualPadding: "Relleno individual" },
+  "fr": { paddingTop: "Marge intérieure en haut", paddingRight: "Marge intérieure à droite", paddingBottom: "Marge intérieure en bas", paddingLeft: "Marge intérieure à gauche",
+    paddingHorizontal: "Marge intérieure horizontale", paddingVertical: "Marge intérieure verticale", individualPadding: "Marges intérieures individuelles" },
+  "it": { paddingTop: "Spaziatura interna superiore", paddingRight: "Spaziatura interna destra", paddingBottom: "Spaziatura interna inferiore", paddingLeft: "Spaziatura interna sinistra",
+    paddingHorizontal: "Spaziatura interna orizzontale", paddingVertical: "Spaziatura interna verticale", individualPadding: "Spaziatura interna individuale" },
+  "ja": { paddingTop: "上パディング", paddingRight: "右パディング", paddingBottom: "下パディング", paddingLeft: "左パディング",
+    paddingHorizontal: "水平パディング", paddingVertical: "垂直パディング", individualPadding: "個別のパディング" },
+  "ko": { paddingTop: "위쪽 패딩", paddingRight: "오른쪽 패딩", paddingBottom: "아래쪽 패딩", paddingLeft: "왼쪽 패딩",
+    paddingHorizontal: "가로 패딩", paddingVertical: "세로 패딩", individualPadding: "개별 패딩" },
+  "pl": { paddingTop: "Dopełnienie górne", paddingRight: "Dopełnienie prawe", paddingBottom: "Dopełnienie dolne", paddingLeft: "Dopełnienie lewe",
+    paddingHorizontal: "Dopełnienie poziome", paddingVertical: "Dopełnienie pionowe", individualPadding: "Indywidualne dopełnienie" },
+  "pt-BR": { paddingTop: "Espaçamento interno superior", paddingRight: "Espaçamento interno direito", paddingBottom: "Espaçamento interno inferior", paddingLeft: "Espaçamento interno esquerdo",
+    paddingHorizontal: "Espaçamento interno horizontal", paddingVertical: "Espaçamento interno vertical", individualPadding: "Espaçamento interno individual" },
+  "ru": { paddingTop: "Отступ сверху", paddingRight: "Отступ справа", paddingBottom: "Отступ снизу", paddingLeft: "Отступ слева",
+    paddingHorizontal: "Отступ по горизонтали", paddingVertical: "Отступ по вертикали", individualPadding: "Отступы по сторонам" },
+  "zh-CN": { paddingTop: "上内边距", paddingRight: "右内边距", paddingBottom: "下内边距", paddingLeft: "左内边距",
+    paddingHorizontal: "水平内边距", paddingVertical: "垂直内边距", individualPadding: "独立内边距" },
+};
+
 // The Mac port saves a separate FIG and refuses to overwrite an existing file.
 const savePanelText = {
   en: [" copy", "Choose a new filename. Existing files cannot be replaced."],
@@ -1433,18 +1475,18 @@ export const settingsLabels = {
 };
 
 export const editLabels = {
-  "en": { rectangle: "Rectangle", undo: "Undo", redo: "Redo", selectAll: "Select all", selectInverse: "Select inverse" },
-  "ar": { rectangle: "مستطيل", undo: "تراجع", redo: "إعادة", selectAll: "تحديد الكل", selectInverse: "عكس التحديد" },
-  "de": { rectangle: "Rechteck", undo: "Rückgängig", redo: "Wiederholen", selectAll: "Alles auswählen", selectInverse: "Auswahl umkehren" },
-  "es": { rectangle: "Rectángulo", undo: "Deshacer", redo: "Rehacer", selectAll: "Seleccionar todo", selectInverse: "Invertir selección" },
-  "fr": { rectangle: "Rectangle", undo: "Annuler", redo: "Rétablir", selectAll: "Tout sélectionner", selectInverse: "Inverser la sélection" },
-  "it": { rectangle: "Rettangolo", undo: "Annulla", redo: "Ripeti", selectAll: "Seleziona tutto", selectInverse: "Inverti selezione" },
-  "ja": { rectangle: "長方形", undo: "元に戻す", redo: "やり直し", selectAll: "すべて選択", selectInverse: "選択範囲を反転" },
-  "ko": { rectangle: "사각형", undo: "실행 취소", redo: "다시 실행", selectAll: "모두 선택", selectInverse: "선택 반전" },
-  "pl": { rectangle: "Prostokąt", undo: "Cofnij", redo: "Ponów", selectAll: "Zaznacz wszystko", selectInverse: "Odwróć zaznaczenie" },
-  "pt-BR": { rectangle: "Retângulo", undo: "Desfazer", redo: "Refazer", selectAll: "Selecionar tudo", selectInverse: "Inverter seleção" },
-  "ru": { rectangle: "Прямоугольник", undo: "Отменить", redo: "Повторить", selectAll: "Выделить всё", selectInverse: "Инвертировать выделение" },
-  "zh-CN": { rectangle: "矩形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
+  "en": { rectangle: "Rectangle", polygon: "Polygon", undo: "Undo", redo: "Redo", selectAll: "Select all", selectInverse: "Select inverse" },
+  "ar": { rectangle: "مستطيل", polygon: "مضلّع", undo: "تراجع", redo: "إعادة", selectAll: "تحديد الكل", selectInverse: "عكس التحديد" },
+  "de": { rectangle: "Rechteck", polygon: "Polygon", undo: "Rückgängig", redo: "Wiederholen", selectAll: "Alles auswählen", selectInverse: "Auswahl umkehren" },
+  "es": { rectangle: "Rectángulo", polygon: "Polígono", undo: "Deshacer", redo: "Rehacer", selectAll: "Seleccionar todo", selectInverse: "Invertir selección" },
+  "fr": { rectangle: "Rectangle", polygon: "Polygone", undo: "Annuler", redo: "Rétablir", selectAll: "Tout sélectionner", selectInverse: "Inverser la sélection" },
+  "it": { rectangle: "Rettangolo", polygon: "Poligono", undo: "Annulla", redo: "Ripeti", selectAll: "Seleziona tutto", selectInverse: "Inverti selezione" },
+  "ja": { rectangle: "長方形", polygon: "多角形", undo: "元に戻す", redo: "やり直し", selectAll: "すべて選択", selectInverse: "選択範囲を反転" },
+  "ko": { rectangle: "사각형", polygon: "다각형", undo: "실행 취소", redo: "다시 실행", selectAll: "모두 선택", selectInverse: "선택 반전" },
+  "pl": { rectangle: "Prostokąt", polygon: "Wielokąt", undo: "Cofnij", redo: "Ponów", selectAll: "Zaznacz wszystko", selectInverse: "Odwróć zaznaczenie" },
+  "pt-BR": { rectangle: "Retângulo", polygon: "Polígono", undo: "Desfazer", redo: "Refazer", selectAll: "Selecionar tudo", selectInverse: "Inverter seleção" },
+  "ru": { rectangle: "Прямоугольник", polygon: "Многоугольник", undo: "Отменить", redo: "Повторить", selectAll: "Выделить всё", selectInverse: "Инвертировать выделение" },
+  "zh-CN": { rectangle: "矩形", polygon: "多边形", undo: "撤销", redo: "重做", selectAll: "全选", selectInverse: "反向选择" },
 };
 
 export const homeActions = {

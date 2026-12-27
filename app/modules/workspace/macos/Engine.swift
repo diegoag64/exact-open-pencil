@@ -3,6 +3,17 @@ import CoreText
 import WebKit
 import UniformTypeIdentifiers
 
+func trianglePath(in box: CGRect) -> CGPath {
+  let inset = (2 - sqrt(CGFloat(3))) * box.width / 4
+  let base = box.minY + box.height * 0.75
+  let path = CGMutablePath()
+  path.move(to: CGPoint(x: box.midX, y: box.minY))
+  path.addLine(to: CGPoint(x: box.maxX - inset, y: base))
+  path.addLine(to: CGPoint(x: box.minX + inset, y: base))
+  path.closeSubpath()
+  return path
+}
+
 struct CanvasGuide: Decodable {
   let axis: String
   let position: CGFloat
@@ -73,7 +84,7 @@ struct Layer: Decodable {
     return nil
   }
 
-  let nested, clip, frame, section, emptyFrame, hasPaint, ownsGaps, firstOnTop, childrenInside: Bool?
+  let nested, clip, frame, section, emptyFrame, movableFrame, hasPaint, ownsGaps, firstOnTop, childrenInside: Bool?
 
   struct Outline: Decodable {
     let type: String?
@@ -104,6 +115,9 @@ struct Layer: Decodable {
     }
     if outline?.type == "ELLIPSE", circleStart == nil, savedCircle == nil {
       return CGPath(ellipseIn: localBox, transform: nil)
+    }
+    if outline?.type == "POLYGON" {
+      return trianglePath(in: localBox)
     }
     guard let o = hoverOutline ?? outline, let steps = o.smoothPath else { return roundedPath }
     let path = CGMutablePath()
@@ -306,9 +320,9 @@ struct Layer: Decodable {
     if let circleStart {
       return !outline.fills.isEmpty && circleHit(local, start: circleStart, pad: pad) ? self : nil
     }
-    if outline.type == "ELLIPSE" {
+    if outline.type == "ELLIPSE" || outline.type == "POLYGON" {
       guard !outline.fills.isEmpty, inBounds(point, pad) else { return nil }
-      let path = CGPath(ellipseIn: localBox, transform: nil)
+      let path = outline.type == "POLYGON" ? trianglePath(in: localBox) : CGPath(ellipseIn: localBox, transform: nil)
       return path.contains(local) || (pad > 0 &&
         path.copy(strokingWithWidth: 2 * pad, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(local)) ? self : nil
     }
@@ -726,11 +740,6 @@ struct Snapshot: Decodable {
   }
 }
 
-struct Copy: Decodable {
-  let revision: Int
-  let data: Data
-}
-
 struct UnsupportedPage: Error {}
 
 struct Failure: LocalizedError {
@@ -1049,6 +1058,7 @@ struct CanvasTransferReply: Decodable {
 @MainActor final class Engine: NSObject, WKNavigationDelegate {
   private let web: WKWebView
   private let assets = Assets()
+  let scopedFiles = ScopedFileBridge()
   private let transferClipboard = CanvasPasteboard()
   private var ready: CheckedContinuation<Void, Error>?
 
@@ -1056,6 +1066,7 @@ struct CanvasTransferReply: Decodable {
     let transferClipboard = self.transferClipboard
     let config = WKWebViewConfiguration()
     config.userContentController.addScriptMessageHandler(FontStore(), contentWorld: .page, name: "fontStore")
+    config.userContentController.addScriptMessageHandler(scopedFiles, contentWorld: .page, name: "scopedFiles")
     config.userContentController.addScriptMessageHandler(transferClipboard, contentWorld: .page, name: "transferClipboard")
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(assets, forURLScheme: "pencil")
@@ -1088,6 +1099,7 @@ struct CanvasTransferReply: Decodable {
     self.webView(webView, didFail: navigation, withError: error)
   }
   func close() {
+    scopedFiles.close()
     transferClipboard.writer = nil
     ready?.resume(throwing: CancellationError())
     ready = nil
