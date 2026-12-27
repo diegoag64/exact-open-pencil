@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { arch, cpus, platform, release } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
@@ -11,6 +12,8 @@ import { bindDocument, openDocument } from "../../engine/session.mjs";
 
 const warmRuns = 5;
 const cycles = 20;
+const warmCycles = 10;
+const retentionLimits = { heapGrowthBytes: 6 * 1048576, liveGraphs: 2 };
 const create = { kind: "create", name: "Performance witness", x: 16, y: 20, width: 80, height: 60 };
 
 function summarize(samples) {
@@ -73,10 +76,44 @@ function memory() {
   return { rss, heapUsed };
 }
 
-async function figCycle(bytes, write) {
+// A turn releases finished jobs and WeakRef targets before the full collection.
+async function collectedMemory() {
+  await sleep(0);
+  Bun.gc(true);
+  return memory();
+}
+
+async function retentionSamples(cycle) {
+  const graphs = [], samples = [];
+  for (let i = 0; i < warmCycles; i++) await cycle();
+  for (let i = 1; i <= cycles; i++) {
+    graphs.push(await cycle());
+    const collected = await collectedMemory();
+    samples.push({ cycle: i, liveGraphs: graphs.filter(graph => graph.deref()).length, ...collected });
+  }
+  return samples;
+}
+
+// The collector scans the stack conservatively, so a closed graph can survive
+// several samples. The lowest heap in each half ignores those survivors.
+function checkRetention(samples, limits) {
+  const half = Math.floor(samples.length / 2);
+  assert(half > 0, "too few retention samples");
+  const floor = part => Math.min(...part.map(sample => sample.heapUsed));
+  const heapGrowthBytes = floor(samples.slice(-half)) - floor(samples.slice(0, half));
+  const { liveGraphs } = samples.at(-1);
+  const failures = [];
+  if (!(heapGrowthBytes <= limits.heapGrowthBytes)) failures.push("heapGrowthBytes");
+  if (liveGraphs > limits.liveGraphs) failures.push("liveGraphs");
+  return { ok: failures.length === 0, failures, heapGrowthBytes, liveGraphs };
+}
+
+async function figCycle(bytes, write, retained, observe = false) {
   const started = performance.now();
   const archive = await openArchive(bytes);
   const openMs = performance.now() - started;
+  const graph = observe || retained ? new WeakRef(archive.graph) : null;
+  retained?.push(archive.graph);
   let session, view, detached, metrics;
   try {
     session = bindDocument("gold-preview", archive.graph);
@@ -110,7 +147,7 @@ async function figCycle(bytes, write) {
   assert(detached, "FIG view leaked before document close");
   const afterClose = lifetime([session], [view]);
   assert(afterClose.ok, "FIG session leaked after close");
-  return { metrics, afterClose };
+  return { metrics, afterClose, graph };
 }
 
 function seededScene(count) {
@@ -217,6 +254,21 @@ async function largeEdit(count) {
   }
 }
 
+async function retentionControls(bytes) {
+  const graphs = [], copies = [];
+  const graphLeak = checkRetention(await retentionSamples(async () =>
+    (await figCycle(bytes, false, graphs, true)).graph), retentionLimits);
+  assert.deepEqual(graphLeak.failures, ["heapGrowthBytes", "liveGraphs"], "retained graphs passed");
+  graphs.length = 0;
+  // Two file copies per cycle: no graph stays alive, only memory grows.
+  const byteLeak = checkRetention(await retentionSamples(async () => {
+    copies.push(new Uint8Array(bytes), new Uint8Array(bytes));
+    return (await figCycle(bytes, false, undefined, true)).graph;
+  }), retentionLimits);
+  assert.deepEqual(byteLeak.failures, ["heapGrowthBytes"], "retained file copies passed");
+  return { graphLeak, byteLeak };
+}
+
 function negativeControls(metrics) {
   const session = openDocument("controls");
   try {
@@ -254,10 +306,17 @@ function checkStatistics() {
   assert.deepEqual(measured, { count: 4, min: 1, p50: 2, p95: 4, p99: 4, max: 4, mean: 2.5 });
   assert(checkBudget({ measured }, { p95BudgetMs: 4 }).ok);
   assert(!checkBudget({ empty: summarize([]) }, { p95BudgetMs: 4 }).ok);
+  const heap = (values, liveGraphs = 0) => values.map(heapUsed => ({ heapUsed, liveGraphs }));
+  const limits = { heapGrowthBytes: 1, liveGraphs: 0 };
+  assert(checkRetention(heap([1, 1, 1, 1, 2, 2, 2, 2]), limits).ok);
+  assert(checkRetention(heap([1, 9, 9, 9, 9, 9, 9, 1]), limits).ok);
+  assert.deepEqual(checkRetention(heap([1, 2, 3, 4, 5, 6, 7, 8]), limits).failures, ["heapGrowthBytes"]);
+  assert.deepEqual(checkRetention(heap([1, 1], 1), limits).failures, ["liveGraphs"]);
+  assert.throws(() => checkRetention(heap([1]), limits), /too few/);
 }
 
 function svg(summary) {
-  const { workloads, lifetime: life } = summary;
+  const { workloads, lifetime: life, retention } = summary;
   const groups = [
     ["FIG open and save", workloads.fig.warm],
     ["Camera replay", workloads.navigation.warm],
@@ -275,21 +334,22 @@ function svg(summary) {
     }
     y += 36;
   }
-  body.push(`<text class="section" x="32" y="${y}">20 FIG open / close cycles</text>`);
+  body.push(`<text class="section" x="32" y="${y}">20 FIG open / close cycles (MiB)</text>`);
   y += 24;
   body.push(`<text x="32" y="${y}">Live documents and views after each close: 0</text>`);
   const memorySamples = [life.baseline, ...life.samples];
-  const low = Math.min(...memorySamples.map(sample => sample.heapUsed));
+  const collectedSamples = [retention.baseline, ...retention.samples];
+  const low = Math.min(...[...memorySamples, ...collectedSamples].map(sample => sample.heapUsed));
   const high = Math.max(...memorySamples.map(sample => sample.rss));
   const plot = { left: 54, top: y + 50, width: 640, height: 108 };
-  const colors = { rss: "#135db4", heapUsed: "#8161b5" };
+  const series = [["rss", memorySamples, "rss", "#135db4"], ["heapUsed", memorySamples, "heapUsed", "#8161b5"],
+    ["heapUsed after GC", collectedSamples, "heapUsed", "#0b7a4b"]];
   const mib = bytes => (bytes / 1048576).toFixed(1);
   y += 23;
-  for (const [i, [key, color]] of Object.entries(colors).entries()) {
-    const values = memorySamples.map(sample => sample[key]);
-    const points = values.map((value, index) =>
-      `${plot.left + plot.width * index / cycles},${plot.top + plot.height * (high - value) / (high - low || 1)}`);
-    body.push(`<text x="${32 + i * 325}" y="${y}" fill="${color}">${key}: ${mib(values[0])} → ${mib(values.at(-1))} MiB</text>`,
+  for (const [i, [label, values, key, color]] of series.entries()) {
+    const points = values.map((sample, index) =>
+      `${plot.left + plot.width * index / cycles},${plot.top + plot.height * (high - sample[key]) / (high - low || 1)}`);
+    body.push(`<text x="${32 + i * 230}" y="${y}" fill="${color}">${label}: ${mib(values[0][key])} → ${mib(values.at(-1)[key])}</text>`,
       `<polyline fill="none" stroke="${color}" stroke-width="2" points="${points.join(" ")}"/>`);
   }
   const bottom = plot.top + plot.height;
@@ -299,7 +359,7 @@ function svg(summary) {
     `<text class="number" x="${plot.left + plot.width}" y="${bottom + 37}">Cycle 20</text>`);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="744" height="${bottom + 64}" role="img" aria-labelledby="title description">
   <title id="title">Engine session performance</title>
-  <desc id="description">Warm latency percentiles and process memory observed after each open/close cycle.</desc>
+  <desc id="description">Warm latency percentiles and process memory after each open/close cycle, with and without forced collection.</desc>
   <style>text { font: 14px system-ui, sans-serif; } .number { text-anchor: end; font-variant-numeric: tabular-nums; } .section { font-weight: 700; } .heading { font-size: 24px; font-weight: 700; }</style>
   <rect width="100%" height="100%" fill="#f7f9fc"/>
   <g fill="#18283c">
@@ -323,18 +383,22 @@ for (let i = 1; i <= cycles; i++) {
   const { afterClose } = await figCycle(bytes, false);
   samples.push({ cycle: i, activeDocs: afterClose.leakedDocs, activeViews: afterClose.leakedViews, ...memory() });
 }
+const collectedBaseline = await collectedMemory();
+const collected = await retentionSamples(async () => (await figCycle(bytes, true, undefined, true)).graph);
+const retention = checkRetention(collected, retentionLimits);
 const cameras = referenceCameras();
 const workloads = {
   fig, navigation: await measureRuns(() => navigation(cameras)),
   edit500: await measureRuns(() => largeEdit(500)), edit2000: await measureRuns(() => largeEdit(2000)),
 };
-const controls = negativeControls(workloads.navigation.warm);
+const controls = { ...negativeControls(workloads.navigation.warm), ...await retentionControls(bytes) };
 const summary = {
   host: { platform: platform(), release: release(), arch: arch(), cpu: cpus()[0]?.model, bun: Bun.version },
   reference: { revision: process.env.PERF_SOURCE, fixture: "gold-preview.fig", sha256: process.env.PERF_FIXTURE_SHA256 },
   configuration: { warmRuns, cameras, timing: "first iteration, then five warm runs; no renderer" },
   workloads,
   lifetime: { baseline, samples },
+  retention: { warmCycles, limits: retentionLimits, baseline: collectedBaseline, samples: collected, ...retention },
   controls,
 };
 for (const [name, { cold, warm }] of Object.entries(workloads)) {
@@ -348,9 +412,15 @@ for (const key of ["rss", "heapUsed"]) {
   const values = samples.map(sample => sample[key]);
   console.log(`  ${key}: ${mib(baseline[key])} → ${mib(values.at(-1))} MiB (sampled peak ${mib(Math.max(baseline[key], ...values))} MiB)`);
 }
+console.log(`Forced collection: ${cycles} open / edit / save / close cycles after ${warmCycles} more to warm up`);
+for (const key of ["rss", "heapUsed"])
+  console.log(`  ${key}: ${mib(collectedBaseline[key])} → ${mib(collected.at(-1)[key])} MiB`);
+console.log(`  heap growth ${mib(retention.heapGrowthBytes)} MiB (limit ${mib(retentionLimits.heapGrowthBytes)}), live graphs ${retention.liveGraphs} (limit ${retentionLimits.liveGraphs}): ${retention.ok ? "ok" : "FAILED"}`);
+console.log(`Retention controls: retained graphs (+${mib(controls.graphLeak.heapGrowthBytes)} MiB, ${controls.graphLeak.liveGraphs} live) and retained file copies (+${mib(controls.byteLeak.heapGrowthBytes)} MiB) rejected`);
 console.log(`Controls: leaked view (${controls.leak.leakedViews}), stale edit (${controls.staleRevision}), ${controls.rejected.join(" and ")} regressions, missed p95 budget (${controls.budget.failures.length} failures) rejected`);
 if (process.env.PERF_OUT) {
   await mkdir(process.env.PERF_OUT, { recursive: true });
   await writeFile(join(process.env.PERF_OUT, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
   await writeFile(join(process.env.PERF_OUT, "perf-summary.svg"), svg(summary));
 }
+assert(retention.ok, `memory retained across cycles: ${retention.failures.join(", ")}`);
