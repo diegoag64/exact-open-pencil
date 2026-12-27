@@ -19,7 +19,13 @@
 
 ## Verification
 
-3. Draw an open curve, swap unequal caps, reverse and close a path. Exercise a nested subtraction and vectorized alpha edge. Compare vertices, segment adjacency, fill regions, hit tests, undo and pixels after FIG and SVG exchange. Cancel mid-handle without a dangling point. The vector suite now verifies the Step 1 SVG hole topology and hits, the shortened curve and separate cap shapes, and bounded edge drift. It also verifies all nine Flatten SVG hit samples and overlapping paints in draw order, plus bounded full-frame edge drift for both Boolean and Flatten SVG exchange. The FIG and image-vectorization checks still pass. The six negative controls catch the FIG cap swap, lost Step 1 SVG hole, changed Boolean operation, and changed Flatten FIG, Flatten SVG and vectorized FIG paints. Exact Boolean and Flatten SVG parity is still open: Core rounds path coordinates to hundredths both when exporting and when converting SVG paths back to vectors. Next: verify a precision-preserving exchange path for those results without changing image vectorization's rounding behavior, then require zero pixel differences for `0208/vectors`.
+3. Draw an open curve, swap unequal caps, reverse and close a path. Exercise a nested subtraction and vectorized alpha edge. Compare vertices, segment adjacency, fill regions, hit tests, undo and pixels after FIG and SVG exchange. Cancel mid-handle without a dangling point. The vector suite now verifies the Step 1 SVG hole topology and hits, the shortened curve and separate cap shapes, and bounded edge drift. It also verifies all nine Flatten SVG hit samples and overlapping paints in draw order. `exportVectorSVG` and `importVectorSVG` keep full path precision for Boolean outlines and vector fills without changing image vectorization, and the straight-edged Boolean and Flatten fixtures now exchange with zero pixel differences. The FIG and image-vectorization checks still pass. The six earlier negative controls and a seventh, which puts either half of the SVG exchange back on Core's rounding path, exit 1.
+
+   Step 7 bounds edge drift for ellipse subtraction. Out of 19,200 pixels per comparison, the 0° case differs by 215 before SVG, 215 after round-trip, and 0 between Flatten and the SVG reimport. At 30° the counts are 244, 241, and 11 respectively; the 11 pixels have a maximum channel delta of 2 because Core rounds the rotation pivot. Flatten approximates Skia's weighted conics with cubics before SVG serialization. Moving the cutter in the negative control changes 433 round-trip pixels and fails the gate.
+
+8. Done: route workspace document intents for pen, pencil, Boolean operations, Flatten, endpoint caps, open path reversal and vertex radii through the vector controller. The workspace worker renders the edits and writes them back to FIG; the vector suite checks session refusals, history and journal replay.
+
+   Next: connect workspace canvas gestures and commands to the vector intents and verify the interactive workflow. Until then, `0208/vectors` stays unmeasured.
 
 ## Proof
 
@@ -28,3 +34,6 @@
 - [Step 2 Flatten](../evidence/0208.md#step-2-flatten): failing-before and passing-after runs, negative control, region hit tests and FIG/SVG results.
 - [Step 2 image vectorization](../evidence/0208.md#step-2-image-vectorization): failing-before and passing-after runs, negative control, alpha edge, placement and FIG/SVG results.
 - [Step 3 SVG verification](../evidence/0208.md#step-3-svg-verification): topology, hit tests, full-frame edge drift, captures and negative controls.
+- [Step 3 precise SVG exchange](../evidence/0208.md#step-3-precise-svg-exchange): failing-before and passing-after runs, negative controls, captures and curved-outline limit.
+- [Step 7 curved Boolean SVG exchange](../evidence/0208.md#step-7-curved-boolean-svg-exchange): per-fixture limits, isolation of conic conversion and pivot rounding, negative control and capture.
+- [Step 8 workspace vector intents](../evidence/0208.md#step-8-workspace-vector-intents): failing-before, session and worker checks, FIG pixels, negative control and capture.

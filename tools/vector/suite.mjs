@@ -14,15 +14,20 @@ import {
   hasRegionFills,
   vectorNetworksEqual,
 } from "@open-pencil/scene-graph/vector-network";
-import { createVectorController } from "../../engine/vector.mjs";
+import { createVectorController, exportVectorSVG, importVectorSVG } from "../../engine/vector.mjs";
+import { bindDocument, replay } from "../../engine/session.mjs";
 
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
 const step1SVGNegativeControl = process.env.EXACT_VECTOR_STEP1_SVG_NEGATIVE_CONTROL === "1";
 const booleanNegativeControl = process.env.EXACT_VECTOR_BOOLEAN_NEGATIVE_CONTROL === "1";
+const curvedBooleanNegativeControl = process.env.EXACT_VECTOR_CURVED_BOOLEAN_NEGATIVE_CONTROL === "1";
 const flattenNegativeControl = process.env.EXACT_VECTOR_FLATTEN_NEGATIVE_CONTROL === "1";
 const flattenSVGNegativeControl = process.env.EXACT_VECTOR_FLATTEN_SVG_NEGATIVE_CONTROL === "1";
+// "export" or "import" puts that half of the SVG exchange back on Core's rounding path.
+const svgPrecisionNegativeControl = process.env.EXACT_VECTOR_SVG_PRECISION_NEGATIVE_CONTROL;
 const imageNegativeControl = process.env.EXACT_VECTOR_IMAGE_NEGATIVE_CONTROL === "1";
+const workspaceNegativeControl = process.env.EXACT_VECTOR_WORKSPACE_NEGATIVE_CONTROL === "1";
 const visualFlagIndex = args.indexOf("--visual-out");
 const visualOut = visualFlagIndex >= 0 ? args[visualFlagIndex + 1] : null;
 
@@ -94,6 +99,18 @@ function diffPixels(a, b) {
     if (m > maxChannelDiff) maxChannelDiff = m;
   }
   return { changed, maxChannelDiff, total: a.width * a.height };
+}
+
+async function exchangeSVG(graph, nodeId, options) {
+  const data = svgPrecisionNegativeControl === "export"
+    ? (await svgFormat.exportContent({ graph, target: { scope: "node", nodeId } }, options)).data
+    : await exportVectorSVG(graph, nodeId, renderer, options);
+  assert.match(data, /<path\b/);
+  const { editor, pageId } = makeEditor();
+  const read = svgPrecisionNegativeControl === "import" ? createSVGNodes : importVectorSVG;
+  const imported = read(editor.graph, pageId, data, { transparentFrame: true });
+  assert(imported, "SVG result did not import");
+  return { graph: editor.graph, imported };
 }
 
 function svgLayerVectors(graph, root, name) {
@@ -169,6 +186,139 @@ async function runCase(name, fn) {
   results.push(name);
   console.log(`PASS ${name}`);
 }
+
+await runCase("workspace_vector_intents_history_and_fig", async () => {
+  const { editor, pageId, vec } = makeEditor();
+  const { graph } = editor;
+  const session = bindDocument("workspace vectors", graph);
+  const view = session.attach("canvas");
+  const send = (op, args) => view.apply(view.request({ kind: "vector", op, ...args }), { renderer, ck });
+  const edit = (op, args) => {
+    const before = view.snapshot();
+    const result = send(op, args);
+    assert.equal(result.reason, undefined, `workspace vector ${op} refused`);
+    assert.equal(result.revision, before.revision + 1);
+    assert.equal(result.sequence, before.sequence + 1);
+    assert(result.dirty && result.undo && !result.redo);
+    return result;
+  };
+  const refuse = (op, args, reason) => {
+    const before = view.snapshot();
+    const journal = session.log();
+    assert.equal(send(op, args).reason, reason);
+    assert.deepEqual(view.snapshot(), before);
+    assert.deepEqual(session.log(), journal);
+  };
+  const history = (kind, selection, children) => {
+    const before = view.snapshot();
+    const result = view.apply(view.request({ kind }));
+    assert.equal(result.reason, undefined);
+    assert.equal(result.revision, before.revision + 1);
+    assert.equal(result.sequence, before.sequence + 1);
+    assert.deepEqual(result.selection, selection);
+    assert.deepEqual(view.snapshot().rows.map(row => row.id), children);
+    return result;
+  };
+  const open = { points: [{ x: 16, y: 42, tangent: { dx: 12, dy: -18 } }, { x: 76, y: 34 }] };
+  const { created: path } = edit("penCommit", open);
+  assert.deepEqual(view.snapshot().selection, [path]);
+  assert.deepEqual(graph.getNode(path).vectorNetwork.segments[0].tangentStart, { x: 12, y: -18 });
+  const pathPixels = await renderNodeRgba(graph, path);
+  const undone = history("undo", [], []);
+  assert(!undone.dirty && !undone.undo && undone.redo, "one undo removes the entire committed pen gesture");
+  history("redo", [path], [path]);
+  assert.equal(diffPixels(pathPixels, await renderNodeRgba(graph, path)).changed, 0);
+  edit("setStrokeEndpoint", { ids: [path], end: "start", cap: "ARROW_EQUILATERAL" });
+  edit("swapStrokeEndpoints", { ids: [path] });
+  assert.equal(vec.inspectStrokeEndpoints([path]).end, "ARROW_EQUILATERAL");
+  edit("reverseOpenPath", { id: path });
+  assert.equal(vec.inspectStrokeEndpoints([path]).start, "ARROW_EQUILATERAL");
+
+  const { created: closed } = edit("penCommit", { closed: true,
+    points: [{ x: 110, y: 20 }, { x: 150, y: 32 }, { x: 110, y: 68 }] });
+  assert.deepEqual(graph.getNode(closed).vectorNetwork.regions[0].loops, [[0, 1, 2]]);
+  edit("setVertexCornerRadius", { id: closed, vertexIndex: 1, radius: 8 });
+  assert.equal(graph.getNode(closed).vectorNetwork.vertices[1].cornerRadius, 8);
+  const { created: pencil } = edit("pencilCommit", { straight: true,
+    points: [{ x: 16, y: 85 }, { x: 44, y: 96 }, { x: 82, y: 85 }] });
+  assert(graph.getNode(pencil).vectorNetwork.segments.length);
+
+  const make = (name, x, y, width, height) => view.apply(view.request({
+    kind: "create", shape: "RECTANGLE", name, x, y, width, height,
+  })).created;
+  const base = make("Workspace base", 8, 110, 144, 90);
+  const cutter = make("Workspace cutter", 66, 128, 34, 54);
+  const targets = { operation: "SUBTRACT", ids: [cutter, base] };
+  refuse("penCommit", { points: [] }, "invalid");
+  refuse("penCommit", { points: [open.points[0], { x: Infinity, y: 10 }] }, "invalid");
+  refuse("pencilCommit", { points: [{ x: 0, y: 0 }, { x: 0, y: 0 }] }, "vector-refused");
+  refuse("boolean", { operation: "SUBTRACT", ids: [base] }, "vector-refused");
+  refuse("setStrokeEndpoint", { ids: [path], end: "start", cap: "unknown" }, "invalid");
+  refuse("reverseOpenPath", { id: closed }, "vector-refused");
+  graph.updateNode(base, { locked: true });
+  refuse("boolean", targets, "unknown-layer");
+  graph.updateNode(base, { locked: false });
+  for (const access of ["read", "move"]) {
+    const other = session.attach(access, access);
+    assert.equal(other.apply(other.request({ kind: "vector", op: "penCommit", ...open })).reason, "forbidden");
+  }
+  assert.equal(view.apply(view.request({ kind: "vector", op: "penCommit", ...open }, undefined, 0)).reason, "stale");
+
+  const { created: boolean } = edit("boolean", targets);
+  assert.deepEqual(graph.getNode(boolean).childIds, [base, cutter]);
+  assert.deepEqual(view.snapshot().selection, [boolean]);
+  const booleanPixels = await renderNodeRgba(graph, boolean);
+  const { created: flat } = edit("flatten", { ids: [boolean] });
+  assert.deepEqual(view.snapshot().selection, [flat]);
+  assert.equal(graph.getNode(flat).type, "VECTOR");
+  const flatPixels = await renderNodeRgba(graph, flat);
+  assert.equal(diffPixels(booleanPixels, flatPixels).changed, 0);
+  history("undo", [boolean], [path, closed, pencil, boolean]);
+  assert.deepEqual(graph.getNode(boolean).childIds, [base, cutter]);
+  assert.equal(diffPixels(booleanPixels, await renderNodeRgba(graph, boolean)).changed, 0);
+  history("redo", [flat], [path, closed, pencil, flat]);
+  assert.equal(diffPixels(flatPixels, await renderNodeRgba(graph, flat)).changed, 0);
+
+  const copy = replay("workspace replay", session.log(), undefined, undefined, { renderer, ck });
+  const replayed = copy.views.get("canvas").snapshot();
+  assert.equal(replayed.revision, view.snapshot().revision);
+  assert.equal(replayed.sequence, view.snapshot().sequence);
+  assert.equal(replayed.selection[0], replayed.rows.at(-1).id);
+  copy.session.close();
+
+  const ticket = session.beginSave();
+  const saved = await figFormat.writeDocument(graph);
+  ticket.complete(true);
+  assert(!view.snapshot().dirty);
+  const { graph: reopened } = await figFormat.readDocument({ name: "workspace.fig", data: saved.data });
+  const reopenedPage = reopened.getPages()[0];
+  assert.equal(reopenedPage.childIds.length, 4);
+  const figNetwork = network => ({
+    ...network,
+    vertices: network.vertices.map(vertex => ({
+      ...vertex, x: Math.fround(vertex.x), y: Math.fround(vertex.y),
+      ...(vertex.strokeCap ? { handleMirroring: vertex.handleMirroring ?? "NONE" } : {}),
+    })),
+  });
+  assert.deepEqual(figNetwork(reopened.getNode(path).vectorNetwork), figNetwork(graph.getNode(path).vectorNetwork));
+  assert.equal(reopened.getNode(closed).vectorNetwork.vertices[1].cornerRadius, 8);
+  if (workspaceNegativeControl) {
+    const fills = [solidPaint(1, 0, 0)];
+    const network = structuredClone(reopened.getNode(flat).vectorNetwork);
+    for (const region of network.regions) region.fills = fills;
+    reopened.updateNode(flat, { fills, vectorNetwork: network });
+  }
+  const reopenedPixels = await renderNodeRgba(reopened, flat);
+  const diff = diffPixels(flatPixels, reopenedPixels);
+  console.log(`WORKSPACE_FIG_PIXELS changed=${diff.changed}/${diff.total} maxChannelDiff=${diff.maxChannelDiff}`);
+  assert.equal(diff.changed, 0, "workspace FIG changed flattened pixels");
+  if (visualOut) {
+    const output = visualOut.replace(/(?:\.png)?$/, "-workspace.png");
+    await Bun.write(output, reopenedPixels.png);
+    console.log(`VISUAL ${output} (${reopenedPixels.width}x${reopenedPixels.height})`);
+  }
+  session.close();
+});
 
 // 1. Pen mid-handle cancel leaves no dangling point or layer.
 await runCase("pen_cancel_mid_handle_no_dangling_point", async () => {
@@ -1093,20 +1243,16 @@ await runCase("nested_boolean_undo_and_fig_svg_roundtrip", async () => {
   assert.equal(figGraph.getNode(figOuter.id).booleanOperation, "SUBTRACT", "FIG must preserve outer Boolean operation");
   assert.equal(figDiff.changed, 0, `Boolean FIG pixel drift: ${figDiff.changed}/${figDiff.total}`);
 
-  const svg = await svgFormat.exportContent({ graph, target: { scope: "node", nodeId: frame.id } });
-  assert.match(svg.data, /<path\b/);
-  const { editor: svgEditor, pageId: svgPageId } = makeEditor();
-  const svgGraph = svgEditor.graph;
-  const imported = createSVGNodes(svgGraph, svgPageId, svg.data, { transparentFrame: true });
-  assert(imported, "SVG result did not import");
+  const { graph: svgGraph, imported } = await exchangeSVG(graph, frame.id);
   const compound = svgGraph.flattenTree(imported.id).map(({ node }) => node).find((node) =>
     node.type === "VECTOR" && node.vectorNetwork?.regions.some((region) => region.loops.length === 3));
   assert(compound, "SVG must import the outer outline and two holes as an editable path");
   const svgRender = await renderNodeRgba(svgGraph, imported.id);
   assertRenderedResult(svgRender);
-  assertEdgeDrift(before, svgRender, 85, 4, "BOOLEAN_SVG_PIXELS");
+  assertEdgeDrift(before, svgRender, 0, 0, "BOOLEAN_SVG_PIXELS");
 
   if (visualOut) {
+    await Bun.write(visualOut.replace(/(?:\.png)?$/, "-boolean-svg.png"), svgRender.png);
     const path = visualOut.replace(/(?:\.png)?$/, "-boolean.png");
     await Bun.write(path, before.png);
     console.log(`VISUAL ${path} (${before.width}x${before.height})`);
@@ -1219,6 +1365,197 @@ function assertFlattenSVGRegionHits(graph, root, name) {
     assert.deepEqual(actual, expected, `Flatten SVG region hits at ${x},${y}`);
   }
 }
+
+await runCase("precise_svg_exchange_handles_rotated_booleans_strokes_and_clips", async () => {
+  const source = makeEditor();
+  const graph = source.editor.graph;
+  const frame = graph.createNode("FRAME", source.pageId, { width: 160, height: 120, fills: [] });
+  const fills = [solidPaint(1, 0, 0)];
+  const base = graph.createNode("RECTANGLE", frame.id, { x: 20, y: 20, width: 70, height: 60, fills });
+  const cutter = graph.createNode("RECTANGLE", frame.id, { x: 55, y: 35, width: 60, height: 50, fills });
+  source.editor.select([base.id, cutter.id]);
+  const booleanId = source.vec.booleanOperationSelected("SUBTRACT");
+  graph.updateNode(booleanId, { rotation: 30 });
+  const exchanged = await exchangeSVG(graph, frame.id);
+  assertEdgeDrift(
+    await renderNodeRgba(graph, frame.id),
+    await renderNodeRgba(exchanged.graph, exchanged.imported.id),
+    0, 0, "ROTATED_BOOLEAN_SVG_PIXELS",
+  );
+
+  source.editor.select([booleanId]);
+  const vectorId = source.vec.flattenSelected();
+  assert.match(await exportVectorSVG(graph, vectorId, renderer), /\sd="[^"]*\.\d{3}/, "a vector exported alone keeps full precision");
+
+  const open = makeEditor();
+  const openGraph = open.editor.graph;
+  const operand = openGraph.createNode("VECTOR", open.pageId, {
+    x: 10, y: 10, width: 60, height: 50, fills,
+    vectorNetwork: {
+      vertices: [{ x: 0, y: 0 }, { x: 60, y: 0 }, { x: 30, y: 50 }],
+      segments: [0, 1].map((start) => ({ start, end: start + 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } })),
+      regions: [],
+    },
+  });
+  const lone = openGraph.createNode("BOOLEAN_OPERATION", open.pageId, { width: 100, height: 100, booleanOperation: "UNION", fills }).id;
+  openGraph.reparentNode(operand.id, lone);
+  const outline = /\sd="[^"]*"/;
+  const core = await svgFormat.exportContent({ graph: openGraph, target: { scope: "node", nodeId: lone } });
+  assert.equal(
+    (await exportVectorSVG(openGraph, lone, renderer)).match(outline)?.[0],
+    core.data.match(outline)[0],
+    "a Boolean of one open path keeps its outline",
+  );
+
+  const holed = makeEditor();
+  const holedGraph = holed.editor.graph;
+  const holedFrame = holedGraph.createNode("FRAME", holed.pageId, { width: 100, height: 100, fills: [] });
+  const straight = (start, end) => ({ start, end, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } });
+  // A closed square and, wound the other way, an open one inside it.
+  const ring = holedGraph.createNode("VECTOR", holedFrame.id, {
+    x: 10, y: 10, width: 80, height: 80, fills,
+    vectorNetwork: {
+      vertices: [[0, 0], [80, 0], [80, 80], [0, 80], [20, 20], [20, 60], [60, 60], [60, 20]].map(([x, y]) => ({ x, y })),
+      segments: [straight(0, 1), straight(1, 2), straight(2, 3), straight(3, 0), straight(4, 5), straight(5, 6), straight(6, 7)],
+      regions: [],
+    },
+  });
+  const union = holedGraph.createNode("BOOLEAN_OPERATION", holedFrame.id, { width: 100, height: 100, booleanOperation: "UNION", fills }).id;
+  holedGraph.reparentNode(ring.id, union);
+  const reread = await exchangeSVG(holedGraph, holedFrame.id);
+  const holedPixels = await renderNodeRgba(holedGraph, holedFrame.id);
+  assertEdgeDrift(holedPixels, await renderNodeRgba(reread.graph, reread.imported.id), 0, 0, "OPEN_HOLE_SVG_PIXELS");
+
+  const forked = makeEditor();
+  const forkedGraph = forked.editor.graph;
+  const forkedFrame = forkedGraph.createNode("FRAME", forked.pageId, { width: 100, height: 100, fills: [] });
+  // A region of two open loops, the second starting where the first ends, as a filled SVG path can hold.
+  const fork = forkedGraph.createNode("VECTOR", forkedFrame.id, {
+    x: 10, y: 10, width: 80, height: 80, fills,
+    vectorNetwork: {
+      vertices: [[0, 0], [80, 0], [40, 40], [80, 80], [0, 80]].map(([x, y]) => ({ x, y })),
+      segments: [straight(0, 1), straight(1, 2), straight(2, 3), straight(3, 4)],
+      regions: [{ windingRule: "NONZERO", loops: [[0, 1], [2, 3]] }],
+    },
+  });
+  const joined = forkedGraph.createNode("BOOLEAN_OPERATION", forkedFrame.id, { width: 100, height: 100, booleanOperation: "UNION", fills }).id;
+  forkedGraph.reparentNode(fork.id, joined);
+  const forkedSVG = await exportVectorSVG(forkedGraph, forkedFrame.id, renderer);
+  const coreSVG = (await svgFormat.exportContent({ graph: forkedGraph, target: { scope: "node", nodeId: forkedFrame.id } })).data;
+  const moves = (svg) => [...svg.match(/\sd="([^"]*)"/)[1].matchAll(/M([^LCZ]*)/g)].map((match) => match[1].trim()).sort();
+  assert(moves(coreSVG).length > 1, "fixture must draw more than one contour");
+  const reforked = await exchangeSVG(forkedGraph, forkedFrame.id);
+  assertEdgeDrift(await renderNodeRgba(forkedGraph, forkedFrame.id), await renderNodeRgba(reforked.graph, reforked.imported.id), 0, 0, "FORKED_CONTOUR_SVG_PIXELS");
+  assert.deepEqual(moves(forkedSVG), moves(coreSVG), "each open contour keeps its own start");
+
+  const twins = makeEditor();
+  const twinGraph = twins.editor.graph;
+  const twinFrame = twinGraph.createNode("FRAME", twins.pageId, { width: 200, height: 100, fills: [] });
+  // Two layers of each kind whose path data differs only past the hundredths.
+  for (const [index, x] of [30.001, 30.004].entries()) {
+    const vertices = [{ x: 0, y: 0 }, { x, y: 0 }, { x: 0, y: 30 }];
+    twinGraph.createNode("VECTOR", twinFrame.id, {
+      x: index * 40, width: 31, height: 30, fills,
+      vectorNetwork: {
+        vertices,
+        segments: [straight(0, 1), straight(1, 2), straight(2, 0)],
+        regions: [{ windingRule: "NONZERO", loops: [[0, 1, 2]] }],
+      },
+    });
+    // Move to (0, 0), line to (x + 10, 0), line to (0, 30), close.
+    const blob = new DataView(new ArrayBuffer(28));
+    [[0, 1, 0, 0], [9, 2, x + 10, 0], [18, 2, 0, 30]].forEach(([at, command, px, py]) => {
+      blob.setUint8(at, command);
+      blob.setFloat32(at + 1, px, true);
+      blob.setFloat32(at + 5, py, true);
+    });
+    blob.setUint8(27, 0);
+    twinGraph.createNode("VECTOR", twinFrame.id, {
+      x: 80 + index * 50, width: 41, height: 30, fills,
+      fillGeometry: [{ windingRule: "NONZERO", commandsBlob: new Uint8Array(blob.buffer) }],
+    });
+  }
+  const twinSVG = await exportVectorSVG(twinGraph, twinFrame.id, renderer);
+  const outlines = [...twinSVG.matchAll(/\sd="([^"]*)"/g)].map((match) => match[1]);
+  assert.deepEqual(
+    outlines.map((d) => Number(d.match(/L([\d.]+)/)[1]).toFixed(3)),
+    ["30.001", "40.001", "30.004", "40.004"],
+    "outlines alike to the hundredth keep their own coordinates",
+  );
+  assert(outlines.every((d) => d.match(/M/g).length === 1), "export adds nothing to an outline");
+
+  const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60" viewBox="0 0 40 30">'
+    + '<defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>'
+    + '<clipPath id="c"><rect x="2" y="2" width="30" height="24"/></clipPath></defs>'
+    + '<g clip-path="url(#c)"><path d="M4 4H36V26H4Z" fill="url(#g)" stroke="black" stroke-width="3"/></g></svg>';
+  const [expected, actual] = [createSVGNodes, importVectorSVG].map((read) => {
+    const target = makeEditor();
+    return { graph: target.editor.graph, root: read(target.editor.graph, target.pageId, markup) };
+  });
+  const weights = ({ graph: imported, root }) =>
+    imported.flattenTree(root.id).flatMap(({ node }) => node.strokes.map((stroke) => stroke.weight));
+  assert.deepEqual(weights(actual), weights(expected));
+  assert.deepEqual(weights(actual), [6]);
+  assertEdgeDrift(
+    await renderNodeRgba(expected.graph, expected.root.id),
+    await renderNodeRgba(actual.graph, actual.root.id),
+    0, 0, "IMPORTED_STROKE_CLIP_SVG_PIXELS",
+  );
+  // Core applies the root's transform after the viewBox scale, so its translation is in viewport units.
+  const moved = markup.replace("<svg ", '<!-- <svg> --><svg transform="translate(7 5) rotate(10)" ');
+  const [placed, replaced] = [createSVGNodes, importVectorSVG].map((read) => {
+    const target = makeEditor();
+    const root = read(target.editor.graph, target.pageId, moved);
+    return target.editor.graph.flattenTree(root.id).filter(({ node }) => node.type === "VECTOR")
+      .map(({ node }) => getWorldMatrix(node, target.editor.graph));
+  });
+  assert.equal(replaced.length, placed.length);
+  placed.forEach((matrix, index) => matrix.forEach((value, at) => {
+    assert(Math.abs(value - replaced[index][at]) < 0.02, `root transform placement ${value} became ${replaced[index][at]}`);
+  }));
+  assert.equal(importVectorSVG(graph, source.pageId, "not svg"), null);
+});
+
+await runCase("curved_boolean_svg_roundtrip", async () => {
+  // Skia's weighted conics become cubics at Flatten, before SVG exchange.
+  // At 30°, Core also rounds the Boolean's fractional rotation pivot on export.
+  for (const { rotation, flattenPixels, roundtripPixels, exchangePixels, exchangeChannel } of [
+    { rotation: 0, flattenPixels: 215, roundtripPixels: 215, exchangePixels: 0, exchangeChannel: 0 },
+    { rotation: 30, flattenPixels: 244, roundtripPixels: 241, exchangePixels: 11, exchangeChannel: 2 },
+  ]) {
+    const { editor, pageId, vec } = makeEditor();
+    const { graph } = editor;
+    const frame = graph.createNode("FRAME", pageId, { width: 160, height: 120, fills: [] });
+    const fills = [solidPaint(1, 0, 0)];
+    const base = graph.createNode("ELLIPSE", frame.id, { x: 20, y: 20, width: 70, height: 60, fills });
+    const cutter = graph.createNode("ELLIPSE", frame.id, { x: 55, y: 35, width: 60, height: 50, fills });
+    editor.select([base.id, cutter.id]);
+    const booleanId = vec.booleanOperationSelected("SUBTRACT");
+    assert(booleanId, "ellipse subtraction must create a Boolean");
+    graph.updateNode(booleanId, { rotation });
+    const source = await renderNodeRgba(graph, frame.id);
+
+    editor.select([booleanId]);
+    assert(vec.flattenSelected(), "ellipse subtraction must flatten to an editable vector");
+    const flat = await renderNodeRgba(graph, frame.id);
+    editor.undoAction();
+
+    if (curvedBooleanNegativeControl) {
+      graph.updateNode(cutter.id, { x: graph.getNode(cutter.id).x + 5 });
+    }
+    const exchanged = await exchangeSVG(graph, frame.id);
+    const svg = await renderNodeRgba(exchanged.graph, exchanged.imported.id);
+    const label = `CURVED_BOOLEAN_${rotation}`;
+    assertEdgeDrift(source, flat, flattenPixels, 255, `${label}_PRE_SVG`);
+    assertEdgeDrift(source, svg, roundtripPixels, 255, `${label}_POST_SVG`);
+    assertEdgeDrift(flat, svg, exchangePixels, exchangeChannel, `${label}_EXCHANGE_ONLY`);
+    if (visualOut && rotation === 30) {
+      const path = visualOut.replace(/(?:\.png)?$/, "-curved-boolean.png");
+      await Bun.write(path, svg.png);
+      console.log(`VISUAL ${path} (${svg.width}x${svg.height})`);
+    }
+  }
+});
 
 await runCase("flatten_refusals_leave_selection_and_history_unchanged", () => {
   const { editor, pageId, vec } = makeEditor();
@@ -1333,16 +1670,14 @@ await runCase("flatten_nested_boolean_paint_attribution_undo_and_hits", async ()
   assertRegionHits(figGraph, figGraph.getNode(figVector.id));
   assert.equal(figDiff.changed, 0, `Flatten FIG pixel drift: ${figDiff.changed}/${figDiff.total}`);
 
-  const svg = await svgFormat.exportContent({ graph, target: { scope: "node", nodeId: frame.id } }, { layerIds: true });
-  const { editor: svgEditor, pageId: svgPageId } = makeEditor();
-  const imported = createSVGNodes(svgEditor.graph, svgPageId, svg.data, { transparentFrame: true });
-  assert(imported, "SVG result did not import");
-  assertFlattenSVGRegionHits(svgEditor.graph, imported, vector.name);
-  const svgRender = await renderNodeRgba(svgEditor.graph, imported.id);
+  const { graph: svgGraph, imported } = await exchangeSVG(graph, frame.id, { layerIds: true });
+  assertFlattenSVGRegionHits(svgGraph, imported, vector.name);
+  const svgRender = await renderNodeRgba(svgGraph, imported.id);
   assertSamples(svgRender, "SVG");
-  assertEdgeDrift(after, svgRender, 125, 4, "FLATTEN_SVG_PIXELS");
+  assertEdgeDrift(after, svgRender, 0, 0, "FLATTEN_SVG_PIXELS");
 
   if (visualOut) {
+    await Bun.write(visualOut.replace(/(?:\.png)?$/, "-flatten-svg.png"), svgRender.png);
     const path = visualOut.replace(/(?:\.png)?$/, "-flatten.png");
     await Bun.write(path, after.png);
     console.log(`VISUAL ${path} (${after.width}x${after.height})`);

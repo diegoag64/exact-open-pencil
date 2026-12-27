@@ -34,6 +34,8 @@ module:
     command splitRight() once
     command splitDown() once
     command rectangle() once
+    command polygon() once
+    command star() once
     command undo(fromPalette: bool) once
     command redo(fromPalette: bool) once
     command saveCopy() once
@@ -53,6 +55,8 @@ module:
     command closeInactive(key: string) once
     event unsaved(value: string)
     command resolveClose(choice: string) once
+    event automationConsent(value: string)
+    command resolveAutomationConsent(choice: string) once
     command tour() once
     command nextChapter() once
     command previousChapter() once
@@ -96,8 +100,11 @@ module:
     event settingsLabels(value: string)
     event paletteLabels(value: string)
     event fileLabels(value: string)
+    event reportContext(value: string)
     event viewLabels(value: string)
     event rectangleLabel(value: string)
+    event polygonLabel(value: string)
+    event starLabel(value: string)
     event undoLabel(value: string)
     event redoLabel(value: string)
     event closeTabLabel(value: string)

@@ -75,7 +75,7 @@ def check_plans(docs):
             require(key not in ids and re.fullmatch(rf"`{re.escape(i)}/[a-z0-9-]+`", key)
                     and rule and result in {"holds", "fails", "unmeasured"}, row)
             ids.add(key)
-            require(re.fullmatch(r"`[^`]+`", command) or
+            require(re.fullmatch(r"`[^`]+`(?:, `[^`]+`)*", command) or
                     (command == "—" and result == "unmeasured"), f"Missing check {row}")
             if states[i] == "Complete":
                 require(result == "holds" and "## Proof\n" in body and info.get("Governs"),
