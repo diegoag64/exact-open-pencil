@@ -10,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0306/review` | The same graph yields the same diagnostics, navigation targets and reversible repairs. (Step 3) | — | unmeasured |
+| `0306/review` | The same graph yields the same diagnostics, navigation targets and reversible repairs. (Step 4) | — | unmeasured |
 
 ## Implementation
 
@@ -23,9 +23,11 @@
    intent (single match and replace all across pages, including locked text,
    unopened FIG pages, case preservation, style runs, variable detaching and
    component-to-instance sync in one undo step), with read-only/move-only
-   refusal and `unmeasured-text` guards. Next: implement layer filtering and
-   statuses, followed by design checks, presets, rule configuration, ignores and
-   issue overlays.
+   refusal and `unmeasured-text` guards. Find filters results by OpenPencil's
+   layer types (`FIND_LAYER_KINDS`), with counts from unfiltered matches in all
+   12 locales. Replace mode hides and bypasses the type filter; returning to
+   Find reapplies it. Next: statuses, followed by design checks, presets, rule
+   configuration, ignores and issue overlays.
 2. Expose fixes through the shared command path with read-only guards. Handle recomputation after edits and deduplicate stale asynchronous results. Compare document reports with the headless linter.
 
 ## Verification
@@ -35,5 +37,5 @@
 ## Proof
 
 [Find and replace evidence](../evidence/0306.md) covers the shared session,
-worker and web workspace navigation and text replacement. The full `0306/review`
-property remains `unmeasured`.
+worker and web workspace navigation, text replacement and layer-type filtering.
+The full `0306/review` property remains `unmeasured`.

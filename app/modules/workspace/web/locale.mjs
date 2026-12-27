@@ -13,6 +13,21 @@ export const findLabels = {
   "zh-CN": "查找|查找范围|当前页面|所有页面|区分大小写|全字匹配|上一个匹配项|下一个匹配项|第 {current} 项，共 {total} 项|无匹配项|替换|替换为|全部替换",
 };
 
+export const findKindLabels = {
+  "en": "Find options|All|Text|Frame / Group|Component|Instance|Image|Shape|Other",
+  "ar": "خيارات البحث|الكل|نص|إطار / مجموعة|مكوّن|نسخة|صورة|شكل|أخرى",
+  "de": "Suchoptionen|Alle|Text|Frame / Gruppe|Komponente|Instanz|Bild|Form|Andere",
+  "es": "Opciones de búsqueda|Todo|Texto|Marco / Grupo|Componente|Instancia|Imagen|Forma|Otros",
+  "fr": "Options de recherche|Tout|Texte|Cadre / Groupe|Composant|Instance|Image|Forme|Autre",
+  "it": "Opzioni di ricerca|Tutto|Testo|Cornice / Gruppo|Componente|Istanza|Immagine|Forma|Altro",
+  "ja": "検索オプション|すべて|テキスト|フレーム / グループ|コンポーネント|インスタンス|画像|シェイプ|その他",
+  "ko": "찾기 옵션|전체|텍스트|프레임 / 그룹|컴포넌트|인스턴스|이미지|도형|기타",
+  "pl": "Opcje wyszukiwania|Wszystko|Tekst|Ramka / Grupa|Komponent|Instancja|Obraz|Kształt|Inne",
+  "pt-BR": "Opções de busca|Tudo|Texto|Frame / Grupo|Componente|Instância|Imagem|Forma|Outros",
+  "ru": "Параметры поиска|Все|Текст|Фрейм / Группа|Компонент|Экземпляр|Изображение|Фигура|Другое",
+  "zh-CN": "查找选项|全部|文本|画框 / 编组|组件|实例|图片|形状|其他",
+};
+
 // OpenPencil files.searchFiles, checked against the pinned catalogs in tools/file/locale.mjs.
 export const searchLabels = {
   "en": "Search files…",
