@@ -585,7 +585,8 @@ if __name__ == "__main__":
             capture = work / "motion"
             capture.mkdir()
             fixture = (ROOT / "tools/file/motion-fixture.mjs").read_text()
-            env = {**os.environ, "MOTION_CAPTURE": str(capture)}
+            env = {**os.environ, "MOTION_CAPTURE": str(capture),
+                   "MOTION_VARIANTS_FIXTURE": str(ROOT / "tools/session/motion-variants-fixture.mjs")}
             subprocess.run([bun, "-e", fixture], cwd=SOURCE, env=env, check=True)
             subprocess.run(["node", ROOT / "tools/file/motion.mjs", SOURCE, dist, capture,
                             *(["--negative-control"] if options.motion_negative_control else [])], check=True)

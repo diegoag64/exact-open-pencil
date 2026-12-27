@@ -3,6 +3,7 @@ import { computeAllLayouts } from "@open-pencil/core/layout";
 import { createSlidePlayer } from "@open-pencil/core/present";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { bindDocument } from "../../engine/session.mjs";
+import { addMotionVariants, checkEasings, checkPresets, checkTrims, clocks, motionLayerReader } from "./motion-variants-fixture.mjs";
 
 const linear = (from, to) => ({
   operation: "SET",
@@ -114,6 +115,30 @@ export function motionCases(test, equal, ids, send) {
     equal(view.sampleMotion(frame.id, 0.5).reason, "unmeasured-text");
   });
 
+  for (const [name, check] of [
+    ["easing variants", checkEasings], ["ordered presets", checkPresets], ["stroke trim", checkTrims],
+  ]) {
+    test("held motion " + name + " match the player without editing", () => {
+      const graph = new SceneGraph(ids());
+      const { frame } = addMotionVariants(graph);
+      const view = bindDocument("motion variants", graph).attach("reader", "read");
+      const snapshot = view.snapshot();
+      const stored = JSON.stringify([...graph.getAllNodes()]);
+      const player = createSlidePlayer(graph, [frame.id]);
+      player.start(10);
+      const samples = new Map();
+      for (const time of [0, 0.25, 0.5, 0.75, 1]) {
+        const sample = view.sampleMotion(frame.id, time);
+        equal(sample.time, time);
+        equal(sample.layers, [...player.sceneAt(10 + time).motion].map(([id, layer]) => ({ id, ...layer })));
+        samples.set(time, sample);
+      }
+      check(motionLayerReader(graph, frame.id, time => samples.get(time)), equal);
+      equal(view.snapshot(), snapshot);
+      equal(JSON.stringify([...graph.getAllNodes()]), stored);
+    });
+  }
+
   test("presentation lists visible, unskipped top-level slides in page order", () => {
     const { graph, frame, last } = presentationDocument(ids);
     const view = bindDocument("presentation", graph).attach("reader", "read");
@@ -175,6 +200,41 @@ export async function motionArchiveCase(equal, ids) {
     equal(drawn(sample.layers, named("Grows").id, named("Pushed").id), expected);
     equal(sample.duration, 1);
     equal(view.snapshot().dirty, false);
+  } finally {
+    archive.close();
+  }
+}
+
+export async function motionVariantsArchiveCase(equal, ids) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const graph = new SceneGraph(ids());
+  const { frame } = addMotionVariants(graph);
+  const archive = await openArchive((await figFormat.writeDocument(graph)).data);
+  try {
+    const archived = [...archive.graph.getAllNodes()].find(node => node.name === frame.name);
+    const view = bindDocument("motion variants FIG", archive.graph).attach("reader", "read");
+    const named = motionLayerReader(archive.graph, archived.id, time => view.sampleMotion(archived.id, time));
+    const snapshot = view.snapshot();
+    const stored = JSON.stringify([...archive.graph.getAllNodes()]);
+    const saved = new Map(archive.graph.flattenTree(archived.id).map(({ node }) => [node.name, node]));
+    for (const { node } of graph.flattenTree(frame.id)) {
+      const reopened = saved.get(node.name);
+      equal(reopened.motionPresets.map(preset => preset.kind), node.motionPresets.map(preset => preset.kind));
+      node.motionPresets.forEach((preset, i) => {
+        const actual = reopened.motionPresets[i];
+        equal(actual.offset, preset.offset);
+        for (const [key, value] of Object.entries(preset.settings))
+          equal(key === "easing" ? actual.settings.easing.easing : actual.settings[key],
+            key === "easing" ? value.easing : value);
+      });
+    }
+    checkEasings(named, equal);
+    checkPresets(named, equal);
+    checkTrims(named, equal);
+    for (const time of clocks) equal(view.sampleMotion(archived.id, time).time, time);
+    equal(view.snapshot(), snapshot);
+    equal(view.snapshot().dirty, false);
+    equal(JSON.stringify([...archive.graph.getAllNodes()]), stored);
   } finally {
     archive.close();
   }
