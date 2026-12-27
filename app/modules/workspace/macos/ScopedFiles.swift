@@ -75,7 +75,7 @@ actor ScopedFileRecords {
   private var draftRoot: URL { root.appendingPathComponent("drafts") }
   private var bookmarkRoot: URL { root.appendingPathComponent("bookmarks") }
 
-  private static let sandboxed: Bool = {
+  static let sandboxed: Bool = {
     guard let task = SecTaskCreateFromSelf(nil) else { return true }
     return SecTaskCopyValueForEntitlement(task, "com.apple.security.app-sandbox" as CFString, nil) as? Bool == true
   }()

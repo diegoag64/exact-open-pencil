@@ -4,13 +4,13 @@
 **Status:** Active
 **Source:** `packages/core/src/io/targets.ts`, `packages/core/src/io/code.ts`, `packages/design-jsx/src`, `packages/dom-css/src`, `packages/emit/src`, `packages/core/tests/io/export-formats.test.ts`, `tests/e2e/export`, `tests/e2e/code`
 **Related:** LLP 0302, LLP 0303, LLP 0304
-**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `engine/fig-worker.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/cancel.mjs`, `tools/export/code.mjs`, `tools/export/documents.mjs`, `tools/export/jsx.mjs`, `tools/export/lottie.mjs`, `tools/export/pdf.mjs`, `tools/export/pptx.mjs`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`, `evidence/0305-step4.png`, `evidence/0305-step5.png`, `evidence/0305-step6.png`, `evidence/0305-step7.png`, `evidence/0305-step8.png`, `evidence/0305-step9.png`, `evidence/0305-step10.png`, `evidence/0305-step11.png`
+**Governs:** `engine/export.mjs`, `engine/archive.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `engine/fig-worker.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/export.py`, `tools/export/cancel.mjs`, `tools/export/code.mjs`, `tools/export/documents.mjs`, `tools/export/jsx.mjs`, `tools/export/lottie.mjs`, `tools/export/pdf.mjs`, `tools/export/pptx.mjs`, `tools/export/suite.mjs`, `tools/export/workspace.mjs`, `tools/session/suite.mjs`, `evidence/0305.md`, `evidence/0305-svg.png`, `evidence/0305-step2.png`, `evidence/0305-step3.png`, `evidence/0305-step4.png`, `evidence/0305-step5.png`, `evidence/0305-step6.png`, `evidence/0305-step7.png`, `evidence/0305-step8.png`, `evidence/0305-step9.png`, `evidence/0305-step10.png`, `evidence/0305-step11.png`, `evidence/0305-step12.png`
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `0305/exports` | Every advertised format and target pair produces a consumable artifact with source-equivalent content. (Step 8) | — | unmeasured |
+| `0305/exports` | Every advertised format and target pair produces a consumable artifact with source-equivalent content. (Step 8) | `python3 tools/parity/scratch.py run python3 tools/export.py` | holds |
 
 ## Implementation
 
@@ -96,6 +96,16 @@ signal, so the file in progress finishes and its result is dropped. The pinned
 source has no export cancellation to compare with. Closing the tab during an
 export now releases the workspace.
 
-Next open step: cover the HTML page's bundled font files (`fonts: "assets"`),
-untested since step 6, and audit every advertised format and target pair before
-naming a check for `0305/exports`. The full property remains unmeasured.
+[Step 12 bundled HTML fonts and target audit](../evidence/0305.md#step-12-bundled-html-fonts-and-target-audit):
+the existing HTML adapter bundles the requested font and points its stylesheet
+at a ZIP member. Chromium draws the title with the bundled face without
+external requests. The export probe requires a passing artifact check for
+every advertised format and scope: 52 pairs across 16 adapters. The property
+holds on the measured macOS engine and headless web path, not on other hosts.
+
+Next open verification step: repeat the artifact check on the other supported
+hosts for the [release audit](0502-release.plan.md). Native host interactions
+and Exact SDK checks were not exercised in Step 12. The inherited session
+probe also stops at `incomplete session suite: 173 of 170` on macOS arm64,
+including on the Step 11 base; reconcile its case tally before using it as
+browser session evidence.
