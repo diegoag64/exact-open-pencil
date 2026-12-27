@@ -21,8 +21,9 @@ import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
-import { collectionEdits, collectionError, editCollection, modeError, needsTextMeasurer, resolveOnPage,
-  setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
+import { bindingError, collectionEdits, collectionError, editCollection, modeError, needsTextMeasurer,
+  onPage, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, variableDefinition } from "./variables.mjs";
+import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 
@@ -147,7 +148,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const variableEdits = new Set(["variableMode", "variableValue", ...collectionEdits]);
+const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", ...collectionEdits, ...styleEdits]);
 const edits = new Set([...textEdits, ...variableEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
@@ -518,7 +519,7 @@ function row({ id, parentId, name, x, y, width, height, opacity, locked, type, c
   return { id, parentId, name, x, y, width, height, opacity,
     ...(locked && { locked }),
     ...(type === "FRAME" && guides.length && { guides: structuredClone(guides) }),
-    ...(type === "FRAME" && !childIds.length && { emptyFrame: true }) };
+    ...((type === "FRAME" || type === "SECTION") && !childIds.length && { emptyFrame: true }) };
 }
 
 // New documents can use an isolated GUID generator in a test.
@@ -663,9 +664,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
           return key(name) && finite(x, y, width, intent.rotation) && width > 0 && width <= 4096 &&
             height === 0 && Math.abs(intent.rotation) <= 180 ? null : "invalid";
         }
-        return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE") &&
+        return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE" ||
+          intent.shape === "FRAME" || intent.shape === "SECTION") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
-          (intent.shape !== "ELLIPSE" || (width <= 4096 && height <= 4096))
+          ((intent.shape !== "ELLIPSE" && intent.shape !== "FRAME" && intent.shape !== "SECTION") ||
+            (width <= 4096 && height <= 4096))
           ? null
           : "invalid";
       case "select":
@@ -748,6 +751,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         return modeError(graph, page, intent);
       case "variableValue":
         return variableDefinition(graph, intent).reason ?? null;
+      case "variableBinding":
+        return bindingError(graph, page, intent);
+      case "styleCreate":
+      case "styleUpdate":
+      case "styleApply":
+        return styleError(graph, intent, target => onPage(graph, page, target));
       case "layout": {
         if (!live(page, id)) return "unknown-layer";
         const { type, layoutMode, layoutWrap } = graph.getNode(id);
@@ -929,7 +938,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
-    if (unchangedVariable(graph, intent)) return metadata(view);
+    if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
     const lays = variableEdits.has(kind) ||
       (kind === "undo" && variableEntries.has(history.peekUndo())) ||
       (kind === "redo" && variableEntries.has(history.peekRedo()));
@@ -1099,6 +1108,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
         break;
       case "variableValue":
         setValue(editor, intent);
+        break;
+      case "variableBinding":
+        setBinding(editor, intent);
+        break;
+      case "styleCreate":
+      case "styleUpdate":
+      case "styleApply":
+        created = editStyle(editor, history, page, intent);
         break;
       case "setShaderEffect":
         editor.setShaderEffect([id], intent.index, intent.preset);
@@ -1386,7 +1403,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId))
     if (intent.kind === "batch") return { ...intent, items: intent.items.map(remap) };
     if (variableEdits.has(intent.kind)) {
       const next = { ...intent };
-      for (const field of ["id", "collectionId", "modeId"]) {
+      for (const field of ["id", "collectionId", "modeId", "styleId"]) {
         if (ids.has(next[field])) next[field] = ids.get(next[field]);
       }
       return next;

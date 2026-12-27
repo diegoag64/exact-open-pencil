@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/variables.mjs`, `engine/session.mjs`, `tools/session.py`, `tools/session/suite.mjs`, `tools/session/variables.mjs`
+**Governs:** `engine/variables.mjs`, `engine/styles.mjs`, `engine/session.mjs`, `tools/session.py`, `tools/session/suite.mjs`, `tools/session/variables.mjs`
 **Source:** `packages/scene-graph/src/variables`, `packages/core/src/editor/variables`, `packages/core/src/editor/design-tokens.ts`, `packages/fig/tests/crate/variables.test.ts`, `tests/e2e/variables`
 **Related:** LLP 0200, LLP 0207
 
@@ -25,6 +25,6 @@
 
 `python3 tools/session.py` checks session variable edits against pinned Core in Bun and Chromium and compares both step 3 fixtures in Bun. See [the measurements](../evidence/0300.md). No property is measured yet.
 
-Done in step 1: collection and mode editing, inherited mode selection, typed values, aliases, composed colors, formulas, easing and timing values, and unresolved diagnostics, as session commands.
+Done in step 1: collection and mode editing, inherited mode selection, typed values, aliases, composed colors, formulas, easing and timing values, unresolved diagnostics, layer variable binding and unbinding, and shared styles (create, apply, update and detach), as session commands.
 
-Next open step, still in step 1: binding controls, shared styles, and the TS and Rust comparison. No interface or host sends the new commands, and the session delta does not report paint changes. Step 2 must install the text measurer for them in the FIG worker.
+Next open step, still in step 1: variable binding on selected characters and text styles, then the TS and Rust comparison. Removing a style and styling selected characters have no command. As in Core, every style in a file counts as local, so a library copy is not refused. Restyling checks for path text only on opened pages. Styles refuse shader paints and effects, except applying a file's Figma shader: Core takes none into a style from a layer, and applying copies no preset. Applying or detaching a style follows the reference picker: a layer keeps its own variable bindings and does not take the style's, although updating the style then binds its users as the plugin API does. No interface or host sends the variable or style commands, text style commands need their faces loaded first, and the session delta does not report paint changes. Step 2 must install the text measurer for them in the FIG worker. A saved file gives a new style a different ID, so a host must read style IDs again after reopening. Value and mode edits clear the lettering of path text that a file already binds, as Core's do. Lay the path out again or refuse them before a host sends them.

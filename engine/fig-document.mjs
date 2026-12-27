@@ -11,6 +11,7 @@ import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
 import { createSceneGeometry, panelNumber, panelPosition, selectionPath } from "@open-pencil/core/geometry";
+import { DEFAULT_FRAME_FILL, SECTION_CORNER_RADIUS, SECTION_DEFAULT_FILLS, SECTION_DEFAULT_STROKE } from "@open-pencil/core/constants";
 import { getAxisAlignedWorldBounds, getNodeLocalMatrix, getNodeWorldBounds, getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { CHECKBOX_HIT_ROOM, CHECKBOX_SIZE } from "../node_modules/@open-pencil/core/dist/text/checkbox.js";
 import { detectTextDirection } from "@open-pencil/scene-graph/text/direction";
@@ -211,9 +212,14 @@ function insertShape(editor, page, intent) {
           y,
           width,
           height,
-          fills: [
-            { type: "SOLID", color: { r: 0.25, g: 0.5, b: 0.75, a: 1 }, opacity: 1, visible: true },
-          ],
+          ...(shape === "FRAME" && { clipsContent: true }),
+          ...(shape === "SECTION" && {
+            cornerRadius: SECTION_CORNER_RADIUS,
+            strokes: [structuredClone(SECTION_DEFAULT_STROKE)],
+          }),
+          fills: shape === "FRAME" ? [structuredClone(DEFAULT_FRAME_FILL)]
+            : shape === "SECTION" ? [structuredClone(SECTION_DEFAULT_FILLS.light)]
+            : [{ type: "SOLID", color: { r: 0.25, g: 0.5, b: 0.75, a: 1 }, opacity: 1, visible: true }],
         },
         id,
       ).id,
@@ -234,7 +240,7 @@ function fitsRaster(width, height) {
 }
 
 function container(node) {
-  return node?.type === "FRAME" || node?.type === "SECTION";
+  return ["FRAME", "SECTION", "COMPONENT", "INSTANCE"].includes(node?.type);
 }
 
 // A transformed section can expose ordinary frames and rectangle leaves.
@@ -272,6 +278,21 @@ function pageLeaf(node) {
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
 }
 
+function emptyPageFrame(node) {
+  return node && container(node) && !node.isMask && !node.internalOnly &&
+    !node.rotation && !node.skew && !node.flipX && !node.flipY && node.visible &&
+    node.layoutMode === "NONE" && node.childIds.length === 0 && graph.getNode(node.parentId)?.type === "CANVAS";
+}
+
+function movableLayer(node) {
+  return pageLeaf(node) || emptyPageFrame(node);
+}
+
+function framedPage(page) {
+  const [first] = graph.getChildren(page);
+  return container(first) && !emptyPageFrame(first);
+}
+
 function supportedBox(n) {
   if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
   return n.width > 0 && n.height > 0 && ((n.width <= 4096 && n.height <= 4096) ||
@@ -284,7 +305,7 @@ function supported(page) {
     !layers ||
     layers.some(
       (n, i) =>
-        (!pageLeaf(n) && (!container(n) || !n.visible || (i !== 0 && !container(layers[0])) ||
+        (!movableLayer(n) && (!container(n) || !n.visible || (i !== 0 && !container(layers[0])) ||
           (n.rotation && !(i === 0 && transformedSection(n))))) ||
         !supportedBox(n),
     )
@@ -297,7 +318,7 @@ async function open({ name, data, recovered }) {
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles, simple ellipses and lines, text, sticky notes and pages starting with a frame or section");
+    throw Error("This version supports top-level rectangles, simple ellipses and lines, text, sticky notes, empty frames and pages starting with a frame, section, component or instance");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
@@ -440,6 +461,13 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     // each simple section for read-only navigation.
     if (sectionDepth && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
+    if (emptyPageFrame(n)) row.movableFrame = true;
+    if (!row.nested && frameTypes.has(n.type) &&
+        (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL" || n.layoutMode === "GRID")) {
+      row.layoutMode = n.layoutMode;
+      row.paddingTop = n.paddingTop;
+      if (n.layoutMode !== "GRID") row.itemSpacing = n.itemSpacing;
+    }
     // Frame padding uses rectangular hits even outside a painted corner.
     // Keep the drawing path separate from rectangle hit geometry.
     if (n.type === "FRAME" && (n.cornerRadius > 0 || n.independentCorners))
@@ -630,7 +658,7 @@ async function projection(index = chapter, prepared) {
     const snapshots = panes.map(pane => pane === view ? state : pane.snapshot());
     if (snapshots.some(snapshot => snapshot.page !== state.page)) {
       state.panePages = snapshots.map(({ page, rows, guides }) => ({
-        page, rows, guides, pageColor: getPageColor(graph.getNode(page)), name: graph.getNode(page).name, framed: container(graph.getChildren(page)[0]),
+        page, rows, guides, pageColor: getPageColor(graph.getNode(page)), name: graph.getNode(page).name, framed: framedPage(page),
       }));
     }
     state.paneSelections = snapshots.map(snapshot => snapshot.selection);
@@ -684,7 +712,7 @@ async function projection(index = chapter, prepared) {
   for (const id of retired) clearedImages.push(id);
   retired.clear();
   if (!chapters) releaseDepartedPages(visited, images, clearedImages);
-  const framed = container(graph.getChildren(state.page)[0]);
+  const framed = framedPage(state.page);
   chapter = index;
   state.fontIssues = chapters ? [] : missingFonts(state);
   if (!chapters && state.textTarget) state.fontFamilies = fontFamilies;
@@ -1696,6 +1724,11 @@ async function serialize() {
   return (await (archive ? archive.save() : figFormat.writeDocument(graph))).data;
 }
 
+export function nativeDocumentStorage() {
+  if (!session || chapters) return null;
+  return { session, snapshot: serialize, projection, state: () => view.snapshot() };
+}
+
 async function transfer(message, state, native) {
   const panes = tree ? leaves(tree) : [view];
   if ((message.pane ?? 0) !== panes.indexOf(view)) throw Error("Pane changed");
@@ -1729,7 +1762,7 @@ async function transfer(message, state, native) {
       const [page] = scene.getPages();
       for (const [hash, { bytes }] of images) scene.images.set(hash, bytes);
       for (const [id, { type, parent, props }] of created)
-        scene.createNode(type, parent === state.page ? page.id : parent, props, id);
+        scene.createNode(type, parent === state.page ? page.id : parent === graph.rootId ? scene.rootId : parent, props, id);
       await render(scene.getChildren(page.id), scene);
     },
     async decodeImage(bytes, type) {
@@ -1964,7 +1997,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   let { intent } = message;
   if (
     !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
-    (intent.kind === "move" && !pageLeaf(graph.getNode(intent.id)))
+    (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
   }
@@ -1976,7 +2009,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       throw Error("Invalid selection move");
     const items = ids.map(id => {
       const node = graph.getNode(id);
-      if (!pageLeaf(node) || node.locked) throw Error("Unsupported layer");
+      if (!movableLayer(node) || node.locked) throw Error("Unsupported layer");
       return { kind: "move", id, x: node.x + dx, y: node.y + dy };
     });
     intent = { kind: "batch", items };
