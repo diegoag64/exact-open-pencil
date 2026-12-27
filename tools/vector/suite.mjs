@@ -20,6 +20,7 @@ const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
 const step1SVGNegativeControl = process.env.EXACT_VECTOR_STEP1_SVG_NEGATIVE_CONTROL === "1";
 const booleanNegativeControl = process.env.EXACT_VECTOR_BOOLEAN_NEGATIVE_CONTROL === "1";
+const curvedBooleanNegativeControl = process.env.EXACT_VECTOR_CURVED_BOOLEAN_NEGATIVE_CONTROL === "1";
 const flattenNegativeControl = process.env.EXACT_VECTOR_FLATTEN_NEGATIVE_CONTROL === "1";
 const flattenSVGNegativeControl = process.env.EXACT_VECTOR_FLATTEN_SVG_NEGATIVE_CONTROL === "1";
 // "export" or "import" puts that half of the SVG exchange back on Core's rounding path.
@@ -1378,6 +1379,47 @@ await runCase("precise_svg_exchange_handles_rotated_booleans_strokes_and_clips",
     assert(Math.abs(value - replaced[index][at]) < 0.02, `root transform placement ${value} became ${replaced[index][at]}`);
   }));
   assert.equal(importVectorSVG(graph, source.pageId, "not svg"), null);
+});
+
+await runCase("curved_boolean_svg_roundtrip", async () => {
+  // Skia's weighted conics become cubics at Flatten, before SVG exchange.
+  // At 30°, Core also rounds the Boolean's fractional rotation pivot on export.
+  for (const { rotation, flattenPixels, roundtripPixels, exchangePixels, exchangeChannel } of [
+    { rotation: 0, flattenPixels: 215, roundtripPixels: 215, exchangePixels: 0, exchangeChannel: 0 },
+    { rotation: 30, flattenPixels: 244, roundtripPixels: 241, exchangePixels: 11, exchangeChannel: 2 },
+  ]) {
+    const { editor, pageId, vec } = makeEditor();
+    const { graph } = editor;
+    const frame = graph.createNode("FRAME", pageId, { width: 160, height: 120, fills: [] });
+    const fills = [solidPaint(1, 0, 0)];
+    const base = graph.createNode("ELLIPSE", frame.id, { x: 20, y: 20, width: 70, height: 60, fills });
+    const cutter = graph.createNode("ELLIPSE", frame.id, { x: 55, y: 35, width: 60, height: 50, fills });
+    editor.select([base.id, cutter.id]);
+    const booleanId = vec.booleanOperationSelected("SUBTRACT");
+    assert(booleanId, "ellipse subtraction must create a Boolean");
+    graph.updateNode(booleanId, { rotation });
+    const source = await renderNodeRgba(graph, frame.id);
+
+    editor.select([booleanId]);
+    assert(vec.flattenSelected(), "ellipse subtraction must flatten to an editable vector");
+    const flat = await renderNodeRgba(graph, frame.id);
+    editor.undoAction();
+
+    if (curvedBooleanNegativeControl) {
+      graph.updateNode(cutter.id, { x: graph.getNode(cutter.id).x + 5 });
+    }
+    const exchanged = await exchangeSVG(graph, frame.id);
+    const svg = await renderNodeRgba(exchanged.graph, exchanged.imported.id);
+    const label = `CURVED_BOOLEAN_${rotation}`;
+    assertEdgeDrift(source, flat, flattenPixels, 255, `${label}_PRE_SVG`);
+    assertEdgeDrift(source, svg, roundtripPixels, 255, `${label}_POST_SVG`);
+    assertEdgeDrift(flat, svg, exchangePixels, exchangeChannel, `${label}_EXCHANGE_ONLY`);
+    if (visualOut && rotation === 30) {
+      const path = visualOut.replace(/(?:\.png)?$/, "-curved-boolean.png");
+      await Bun.write(path, svg.png);
+      console.log(`VISUAL ${path} (${svg.width}x${svg.height})`);
+    }
+  }
 });
 
 await runCase("flatten_refusals_leave_selection_and_history_unchanged", () => {

@@ -3,7 +3,7 @@
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { createEditor } from "@open-pencil/core";
-import { populateFigPage } from "@open-pencil/core/io/formats/fig";
+import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { getTextMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
@@ -764,6 +764,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
+      case "styleBinding":
         return styleError(graph, intent, target => onPage(graph, page, target));
       case "layout": {
         if (!live(page, id)) return "unknown-layer";
@@ -947,6 +948,16 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
     if (styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
+    if (kind === "styleBinding") {
+      try {
+        if (populateAllFigPages(graph)) {
+          const error = validate(page, intent);
+          if (error) return refuse(error);
+        }
+      } catch {
+        return refuse("page-load");
+      }
+    }
     const lays = variableEdits.has(kind) ||
       (kind === "undo" && variableEntries.has(history.peekUndo())) ||
       (kind === "redo" && variableEntries.has(history.peekRedo()));
@@ -1118,11 +1129,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         setValue(editor, intent);
         break;
       case "variableBinding":
-        setBinding(editor, intent);
+        setBinding(editor, history, page, intent);
         break;
       case "styleCreate":
       case "styleUpdate":
       case "styleApply":
+      case "styleBinding":
         created = editStyle(editor, history, page, intent);
         break;
       case "setShaderPaint":
