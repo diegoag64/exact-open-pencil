@@ -46,7 +46,9 @@ Step 13 adds Up/Down, Space, Enter, Home and End to the web presenter, preservin
 
 Step 14 projects speaker notes on DECK and top-level slides. The web presenter displays the current slide's notes as read-only text with a localized accessible label. Notes stay on the outgoing slide through a transition, clear on slides without notes and on exit, and do not change the editing state. The Node probes and isolated Chrome fragment passed; the packaged DECK check remains blocked on the missing pinned SDK and reference runtime.
 
-Next open step: on a host with the pinned runtimes, extend the headless DECK browser probe with distinct notes on two slides and a slide without notes. Drive keyboard navigation from the bar, buttons and timeline range, check notes through a timed transition and on exit, retain the manual and timed midpoint captures, and compare the saved DECK copies. Interactive states, overlays, Lottie, DECK authoring (including notes editing), the filmstrip and the separate speaker window remain open.
+Step 15 ran the packaged browser checks on a host with the pinned runtimes, the first browser run of the DECK checks. The DECK fixture has notes on two slides and none on a third. Headless Chromium drives keys from the presenter bar, its buttons and the timeline range, follows the notes through manual and timed transitions and exit, and compares the saved DECK copies. The run corrected two fixture expectations that had never executed: the decoded linear easing carries its Bezier handles, and at the timed midpoint the outgoing layer behind a waiting timeline is still invisible, as in pinned Core's `timelinePosition`. The product code did not change.
+
+Next open step: match the pinned presenter during a transition. Pinned Core's slide player moves its index to the incoming slide when the transition starts, so the pinned counter and speaker notes show that slide, while the web presenter keeps the outgoing number and notes until the transition ends. Check it with the Node web probe and the DECK browser probe at a held midpoint. Interactive states, overlays, Lottie, DECK authoring (including notes editing), the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -67,3 +69,4 @@ Next open step: on a host with the pinned runtimes, extend the headless DECK bro
 - [Step 12: timed DECK slide advance in the web presenter](../evidence/0303.md#step-12-timed-deck-slide-advance-in-the-web-presenter)
 - [Step 13: web presenter keyboard routes](../evidence/0303.md#step-13-web-presenter-keyboard-routes)
 - [Step 14: read-only speaker notes in the web presenter](../evidence/0303.md#step-14-read-only-speaker-notes-in-the-web-presenter)
+- [Step 15: DECK notes and keyboard routes in the browser](../evidence/0303.md#step-15-deck-notes-and-keyboard-routes-in-the-browser)
