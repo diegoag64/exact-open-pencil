@@ -34,7 +34,13 @@ after deletion and append, newer adjacent reorders surviving older peer
 moves, tied-key renumbering during a peer reparent, and cycle repair that
 keeps children outside the cycle attached.
 
-Next: wire the Step 2 room link, guest, cursor/follow, comments and voice
-workflows through the account-free transport boundary. Keep the pinned Yjs
-adapter and source-peer relay and resource proof open; `0402/rooms` remains
-`unmeasured`. Cloud and S3 remain deferred to LLP 0403.
+[Step 2 evidence](../evidence/0402.md#step-2-headless-room-workflows) covers
+transient guest, cursor and follow state, document comment replies and
+resolution, local microphone permission and teardown, foreground reconnect,
+and rejecting stale FIG page loads before they mutate the document. This
+uses the existing room links and local relay. It does not test workspace
+controls, native microphone prompts, or peer audio.
+
+Next (Step 3): connect the pinned Yjs adapter to a reference peer through a
+local relay and run the convergence, resource and detached-save checks.
+`0402/rooms` remains `unmeasured`. Cloud and S3 remain deferred to LLP 0403.

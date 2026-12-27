@@ -6,6 +6,17 @@ export const ROOM_LINK_DISCLOSURE = "Anyone holding this link can edit this docu
 const token = value => typeof value === "string" && /^[\w-]{1,128}$/.test(value);
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const validId = id => typeof id === "string" && id.length > 0;
+const point = value => Number.isFinite(value?.x) && Number.isFinite(value?.y) ? { x: value.x, y: value.y } : null;
+const camera = value => {
+  const at = point(value);
+  return at && Number.isFinite(value.zoom) && value.zoom > 0 ? { ...at, zoom: value.zoom } : null;
+};
+const nameForGuest = value => (typeof value === "string" &&
+  Array.from(value.replace(/\p{Cc}/gu, "").trim()).slice(0, 40).join("").trimEnd()) || "Guest";
+const commentText = text => {
+  if (typeof text !== "string" || !text.trim()) throw new TypeError("invalid comment text");
+  return text.trim();
+};
 const webUrl = value => {
   const url = new URL(value);
   if (!["https:", "http:"].includes(url.protocol) || url.username || url.password)
@@ -105,10 +116,32 @@ function project(nodes, comments) {
     for (const child of (children.get(node.id) ?? []).sort(byOrder).reverse()) stack.push(child);
   }
   return { nodes: output, comments: [...comments].sort(([a], [b]) => compare(a, b))
-    .map(([, entry]) => entry.value).filter(Boolean) };
+    .flatMap(([, entry]) => entry.exists.value ? [{
+      ...Object.fromEntries([...entry.fields].filter(([, field]) => field.value !== undefined)
+        .map(([key, field]) => [key, field.value])),
+      replies: [...entry.replies.values()].map(reply => reply.value).filter(Boolean).sort(byCommentTime),
+    }] : []) };
 }
 
 const byOrder = (a, b) => a.orderKey - b.orderKey || compare(a.id, b.id);
+const byCommentTime = (a, b) => compare(a.createdAt, b.createdAt) || compare(a.id, b.id);
+
+function captureComment(thread, prior, entry, stamp) {
+  const { replies, ...value } = thread;
+  const { replies: oldReplies = [], ...oldValue } = prior ?? {};
+  const fields = new Map(entry?.fields);
+  for (const key of new Set([...fields.keys(), ...Object.keys(value)])) {
+    if (!prior || !equal(oldValue[key], value[key])) fields.set(key, stamp(value[key]));
+  }
+  const remaining = new Map(oldReplies.map(reply => [reply.id, reply]));
+  const nextReplies = new Map(entry?.replies);
+  for (const reply of replies) {
+    if (!equal(remaining.get(reply.id), reply)) nextReplies.set(reply.id, stamp(reply));
+    remaining.delete(reply.id);
+  }
+  for (const id of remaining.keys()) nextReplies.set(id, stamp(null));
+  return { exists: prior ? entry.exists : stamp(true), fields, replies: nextReplies };
+}
 
 function captureOrder(next, old, entries, reordered) {
   const groups = new Map(), keys = new Map();
@@ -165,17 +198,23 @@ function captureOrder(next, old, entries, reordered) {
   return keys;
 }
 
-export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, seed = false }) {
+export function openRoom({
+  roomId, peerId = createRoomId(), session, joinRoom, seed = false, onFollowViewport, requestMicrophone,
+}) {
   if (!isRoomId(roomId) || !token(peerId) || typeof joinRoom !== "function") throw new TypeError("invalid room");
   const nodes = new Map(), comments = new Map(), peers = new Map();
   let clock = 0, localEdits = 0, connected = false, left = false, ready = seed;
-  let presence = null, presenceVersion = 0, transport;
+  let presence = null, presenceVersion = 0, guestName = "Guest", following = null, transport;
+  let backgrounded = false, loadGeneration = 0;
+  let voiceStatus = "idle", muted = false, tracks = [], voiceRequest, voiceGeneration = 0;
   const document = session.bindRoomDocument({ onEdit: capture, onClose: leave, seed });
   let previous = { nodes: [], comments: [] };
 
   const wire = () => ({ kind: "document", nodes: [...nodes].map(([id, node]) =>
-    [id, { ...node, orders: [...node.orders], fields: [...node.fields] }]), comments: [...comments] });
+    [id, { ...node, orders: [...node.orders], fields: [...node.fields] }]),
+    comments: [...comments].map(([id, entry]) => [id, { ...entry, fields: [...entry.fields], replies: [...entry.replies] }]) });
   const announce = target => {
+    if (!connected) return;
     if (ready) transport.send(wire(), target);
     if (presence !== null) transport.send({ kind: "presence", version: presenceVersion, value: presence }, target);
   };
@@ -213,12 +252,14 @@ export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, s
     }
     for (const id of old.keys()) nodes.get(id).exists = stamp(null);
     for (const comment of next.comments) {
-      if (!equal(oldComments.get(comment.id), comment)) comments.set(comment.id, stamp(comment));
+      const prior = oldComments.get(comment.id);
+      if (!equal(prior, comment)) comments.set(comment.id, captureComment(comment, prior, comments.get(comment.id), stamp));
       oldComments.delete(comment.id);
     }
-    for (const id of oldComments.keys()) comments.set(id, stamp(null));
+    for (const id of oldComments.keys()) comments.get(id).exists = stamp(false);
     previous = next;
     if (changed) {
+      loadGeneration++;
       clock++;
       if (origin === LOCAL_ORIGIN) localEdits++;
       if (connected) transport.send(wire());
@@ -228,8 +269,10 @@ export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, s
   function receive(peer, message) {
     if (!connected || left) return;
     if (message.kind === "presence") {
-      if (peers.has(peer) && peers.get(peer).version >= message.version) return;
+      const prior = peers.get(peer);
+      if (prior && prior.version >= message.version) return;
       peers.set(peer, { version: message.version, value: message.value });
+      if (peer === following) followViewport(peer, message.value, prior?.value);
       return;
     }
     if (message.kind !== "document") return;
@@ -248,19 +291,128 @@ export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, s
       for (const [key, field] of remote.fields) node.fields.set(key, merge(node.fields.get(key), field));
       nodes.set(id, node);
     }
-    for (const [id, entry] of message.comments) comments.set(id, merge(comments.get(id), entry));
+    for (const [id, remote] of message.comments) {
+      const entry = comments.get(id) ?? { fields: new Map(), replies: new Map() };
+      entry.exists = merge(entry.exists, remote.exists);
+      for (const [key, field] of remote.fields) entry.fields.set(key, merge(entry.fields.get(key), field));
+      for (const [replyId, reply] of remote.replies) entry.replies.set(replyId, merge(entry.replies.get(replyId), reply));
+      comments.set(id, entry);
+    }
     if (!changed) return;
     const snapshot = project(nodes, comments);
     if (!snapshot) return;
+    loadGeneration++;
     document.apply(snapshot, ready ? REMOTE_ORIGIN : FILE_LOAD_ORIGIN);
     previous = document.read();
     ready = true;
   }
 
+  function setPresence(value) {
+    if (!connected) return false;
+    presence = structuredClone(value ?? null);
+    transport.send({ kind: "presence", version: ++presenceVersion, value: presence });
+    return true;
+  }
+
+  function followViewport(peerId, value, prior) {
+    const pageId = validId(value?.pageId) ? value.pageId : null, viewport = camera(value?.viewport);
+    if ((pageId !== null || viewport !== null) && (pageId !== (prior?.pageId ?? null) ||
+      !equal(viewport, camera(prior?.viewport)))) onFollowViewport?.({ peerId, pageId, viewport });
+  }
+
+  function unfollow() {
+    following = null;
+  }
+
+  function setPagePresence(kind, value, pageId) {
+    const samePage = presence?.pageId === pageId;
+    return setPresence({ name: guestName, pageId, cursor: samePage ? presence.cursor ?? null : null,
+      viewport: samePage ? presence.viewport ?? null : null, [kind]: value });
+  }
+
+  function requireDocument() {
+    if (left || !ready) throw new Error("room document unavailable");
+  }
+
+  function setComment(thread) {
+    requireDocument();
+    if (!validId(thread?.id) || !previous.nodes.some(node => node.id === thread.pageId && node.type === "CANVAS"))
+      throw new TypeError("invalid room comment");
+    document.setComment(thread);
+  }
+
+  function findComment(id) {
+    requireDocument();
+    const thread = previous.comments.find(comment => comment.id === id && !comment.deleted);
+    if (!thread) throw new Error("unknown comment");
+    return thread;
+  }
+
+  function setCommentResolved(id, resolved) {
+    const thread = findComment(id);
+    if (thread.resolved === resolved) return;
+    const now = new Date().toISOString();
+    setComment({ ...thread, resolved, resolvedAt: resolved ? now : null, updatedAt: now });
+  }
+
+  async function joinVoice() {
+    if (!connected) return false;
+    if (voiceStatus === "active") return true;
+    if (voiceRequest) return voiceRequest;
+    if (typeof requestMicrophone !== "function") {
+      voiceStatus = "unavailable";
+      return false;
+    }
+    const generation = ++voiceGeneration;
+    voiceStatus = "requesting";
+    voiceRequest = Promise.resolve().then(async () => {
+      if (generation !== voiceGeneration) return false;
+      try {
+        const acquired = (await requestMicrophone()).getTracks();
+        if (generation !== voiceGeneration) {
+          for (const track of acquired) track.stop();
+          return false;
+        }
+        tracks = acquired;
+        voiceStatus = tracks.length ? "active" : "unavailable";
+        return tracks.length > 0;
+      } catch (error) {
+        if (generation === voiceGeneration) voiceStatus = error?.name === "NotAllowedError" ? "denied" : "unavailable";
+        return false;
+      } finally {
+        if (generation === voiceGeneration) voiceRequest = undefined;
+      }
+    });
+    return voiceRequest;
+  }
+
+  function leaveVoice() {
+    voiceGeneration++;
+    voiceRequest = undefined;
+    voiceStatus = "idle";
+    muted = false;
+    const acquired = tracks;
+    tracks = [];
+    for (const track of acquired) track.stop();
+  }
+
   function disconnected() {
     connected = false;
+    loadGeneration++;
     peers.clear();
     presence = null;
+    unfollow();
+    leaveVoice();
+  }
+
+  function disconnect() {
+    if (left) return;
+    disconnected();
+    transport.disconnect();
+  }
+
+  function reconnect() {
+    if (!left && !backgrounded) transport.reconnect();
   }
 
   function leave() {
@@ -277,13 +429,16 @@ export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, s
   try {
     if (seed) capture(FILE_LOAD_ORIGIN);
     transport = joinRoom(roomId, peerId, {
-      onConnect: () => { connected = true; },
+      onConnect: () => { connected = !left && !backgrounded; },
       onDisconnect: disconnected,
       onPeerJoin: announce,
-      onPeerLeave: peer => peers.delete(peer),
+      onPeerLeave(peer) {
+        peers.delete(peer);
+        if (peer === following) unfollow();
+      },
       onMessage: receive,
     });
-    transport.reconnect();
+    reconnect();
   } catch (error) {
     leave();
     throw error;
@@ -291,23 +446,80 @@ export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, s
 
   return {
     roomId, peerId,
-    disconnect: () => { if (!left) transport.disconnect(); },
-    reconnect: () => { if (!left) transport.reconnect(); },
-    leave,
+    disconnect, reconnect, leave,
+    setBackgrounded(flag) {
+      if (left || backgrounded === Boolean(flag)) return;
+      backgrounded = Boolean(flag);
+      if (backgrounded) disconnect();
+      else reconnect();
+    },
+    async loadPage(pageId, waitForPage) {
+      if (left || backgrounded || !ready || !validId(pageId)) return false;
+      const generation = ++loadGeneration;
+      await waitForPage?.(pageId);
+      return generation === loadGeneration && document.loadPage(pageId);
+    },
     snapshot: () => structuredClone(project(nodes, comments)),
     localSaveEditCount: () => localEdits,
-    setComment(thread) {
-      if (left || !ready) throw new Error("room document unavailable");
-      if (!validId(thread?.id) || !previous.nodes.some(node => node.id === thread.pageId && node.type === "CANVAS"))
-        throw new TypeError("invalid room comment");
-      document.setComment(thread);
+    setComment,
+    addComment({ pageId, x = 0, y = 0, text }) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new TypeError("invalid comment position");
+      const id = crypto.randomUUID(), now = new Date().toISOString();
+      setComment({ id, pageId, x, y, author: guestName, text: commentText(text), createdAt: now, updatedAt: now,
+        resolved: false, replies: [] });
+      return id;
     },
-    setPresence(value) {
-      if (!connected || left) return false;
-      presence = structuredClone(value ?? null);
-      transport.send({ kind: "presence", version: ++presenceVersion, value: presence });
+    replyToComment(id, text) {
+      const thread = findComment(id), now = new Date().toISOString();
+      const reply = { id: crypto.randomUUID(), author: guestName, text: commentText(text), createdAt: now };
+      setComment({ ...thread, updatedAt: now, ...(thread.resolved ? { resolved: false, resolvedAt: null } : {}),
+        replies: [...thread.replies, reply].sort(byCommentTime) });
+      return reply.id;
+    },
+    resolveComment: id => setCommentResolved(id, true),
+    reopenComment: id => setCommentResolved(id, false),
+    getComments({ pageId, includeResolved = false } = {}) {
+      return structuredClone(previous.comments.filter(thread => !thread.deleted &&
+        (pageId === undefined || thread.pageId === pageId) && (includeResolved || !thread.resolved))
+        .sort(byCommentTime));
+    },
+    setPresence,
+    setGuestName(name) {
+      if (left) return false;
+      guestName = nameForGuest(name);
+      setPresence({ ...presence, name: guestName });
+      return guestName;
+    },
+    setCursor(cursor, pageId = presence?.pageId ?? null) {
+      const value = point(cursor);
+      if ((cursor !== null && !value) || (pageId !== null && !validId(pageId))) return false;
+      return setPagePresence("cursor", value, pageId);
+    },
+    setViewport(viewport, pageId = presence?.pageId ?? null, { localInteraction = true } = {}) {
+      const value = camera(viewport);
+      if ((viewport !== null && !value) || (pageId !== null && !validId(pageId))) return false;
+      if (localInteraction) unfollow();
+      return setPagePresence("viewport", value, pageId);
+    },
+    getLocalPresence: () => structuredClone(presence),
+    followPeer(peerId) {
+      const value = peers.get(peerId)?.value;
+      if (!value) return false;
+      if (peerId === following) return true;
+      following = peerId;
+      followViewport(peerId, value);
       return true;
     },
+    unfollow,
+    getFollowingPeerId: () => following,
+    joinVoice, leaveVoice,
+    setMuted(value) {
+      if (voiceStatus !== "active") return false;
+      muted = Boolean(value);
+      for (const track of tracks) track.enabled = !muted;
+      return true;
+    },
+    getVoiceState: () => ({ status: voiceStatus, muted }),
     getPeers: () => [...peers].sort(([a], [b]) => compare(a, b))
       .filter(([, { value }]) => value !== null)
       .map(([peerId, { value }]) => ({ peerId, presence: structuredClone(value) })),

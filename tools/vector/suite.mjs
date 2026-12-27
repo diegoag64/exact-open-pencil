@@ -12,6 +12,7 @@ import { strokeRuns } from "@open-pencil/scene-graph/paths";
 import { regionAtPoint } from "@open-pencil/core/vector";
 import {
   hasRegionFills,
+  transformVectorNetwork,
   vectorNetworksEqual,
 } from "@open-pencil/scene-graph/vector-network";
 import { createVectorController, exportVectorSVG, importVectorSVG } from "../../engine/vector.mjs";
@@ -33,6 +34,7 @@ const imageNegativeControl = process.env.EXACT_VECTOR_IMAGE_NEGATIVE_CONTROL ===
 const workspaceNegativeControl = process.env.EXACT_VECTOR_WORKSPACE_NEGATIVE_CONTROL === "1";
 const svgTransferNegativeControl = process.env.EXACT_VECTOR_SVG_TRANSFER_NEGATIVE_CONTROL === "1";
 const nestedFrameBooleanNegativeControl = process.env.EXACT_VECTOR_NESTED_FRAME_BOOLEAN_NEGATIVE_CONTROL === "1";
+const closePathNegativeControl = process.env.EXACT_VECTOR_CLOSE_PATH_NEGATIVE_CONTROL === "1";
 const visualFlagIndex = args.indexOf("--visual-out");
 const visualOut = visualFlagIndex >= 0 ? args[visualFlagIndex + 1] : null;
 
@@ -350,6 +352,128 @@ await runCase("workspace_frame_sibling_booleans_match_reference_and_history", as
     }
   }
   console.log("REFUSED mixed frame/page and separate-frame operands without edits");
+});
+
+await runCase("workspace_closes_existing_path_in_place", async () => {
+  const fixture = () => {
+    const { editor, pageId } = makeEditor();
+    const { graph } = editor;
+    const frame = graph.createNode("FRAME", pageId, { x: 32, y: 24, width: 220, height: 180 });
+    const node = graph.createNode("VECTOR", frame.id, {
+      name: "Curved artwork", x: 40, y: 30, width: 80, height: 70, rotation: 30, flipX: true,
+      fills: [solidPaint(0.75, 0.2, 0.45)], strokes: [solidStroke(0.1, 0.2, 0.7)], opacity: 0.8,
+      vectorNetwork: {
+        vertices: [{ x: 0, y: 50 }, { x: 40, y: 0 }, { x: 80, y: 70 }],
+        segments: [
+          { start: 0, end: 1, tangentStart: { x: 8, y: -6 }, tangentEnd: { x: -12, y: 0 } },
+          { start: 1, end: 2, tangentStart: { x: 10, y: 6 }, tangentEnd: { x: -4, y: -14 } },
+        ],
+        regions: [],
+      },
+    });
+    return { editor, graph, frame, node };
+  };
+  const { graph, frame, node } = fixture();
+  const id = node.id;
+  const reference = fixture();
+  const world = (graph, nodeId) => {
+    const node = graph.getNode(nodeId);
+    return transformVectorNetwork(getWorldMatrix(node, graph), node.vectorNetwork);
+  };
+  const original = structuredClone(node.vectorNetwork), originalWorld = world(graph, id);
+  const style = ({ name, fills, strokes, opacity }) => ({ name, fills, strokes, opacity });
+  const originalStyle = structuredClone(style(node));
+  const tangent = { dx: 14, dy: -19 };
+  const intent = { kind: "vector", op: "closeOpenPath", id, endpoint: 2, tangent };
+  const pen = reference.editor;
+  pen.penResumeFromEndpoint(reference.node.id, 2);
+  pen.penSetPendingClose(true);
+  pen.penSetDragTangent(tangent.dx, tangent.dy);
+  pen.penCommit(true);
+  const expected = reference.graph.getNode(reference.node.id).vectorNetwork;
+  const session = bindDocument("Close existing path", graph);
+  const view = session.attach("canvas");
+  const apply = intent => view.apply(view.request(intent));
+  try {
+    apply({ kind: "select", ids: [id] });
+    const before = view.snapshot(), journal = session.log();
+    for (const [bad, reason] of [
+      [{ id: "missing" }, "unknown-layer"],
+      [{ endpoint: 1 }, "vector-refused"],
+      [{ endpoint: 3 }, "vector-refused"],
+      [{ endpoint: -1 }, "invalid"],
+      [{ tangent: { dx: Infinity, dy: 0 } }, "invalid"],
+    ]) {
+      const refusal = apply({ ...intent, ...bad });
+      assert.equal(refusal.reason, reason, `closeOpenPath refusal for ${JSON.stringify(bad)}`);
+    }
+    assert.equal(view.apply(view.request(intent, undefined, before.revision + 1)).reason, "stale");
+    assert.deepEqual(view.snapshot(), before);
+    assert.deepEqual(session.log(), journal);
+    assert.deepEqual(graph.getNode(id).vectorNetwork, original);
+    assert.deepEqual(before.openVectorPath, {
+      id,
+      endpoints: [0, 2].map(index => ({ index, ...originalWorld.vertices[index] })),
+      vertices: originalWorld.vertices,
+      segments: originalWorld.segments,
+    });
+    const result = apply(intent);
+    assert.equal(result.reason, undefined, "Workspace refused closeOpenPath");
+    assert.equal(result.created, undefined);
+    assert.equal(result.revision, before.revision + 1);
+    assert.deepEqual(result.selection, [id]);
+    assert.deepEqual(graph.getNode(frame.id).childIds, [id]);
+    const closed = graph.getNode(id), network = structuredClone(closed.vectorNetwork);
+    assert.equal(closed.parentId, frame.id);
+    assert.deepEqual(style(closed), originalStyle);
+    if (closePathNegativeControl) {
+      network.segments.pop();
+      console.log("NEGATIVE_CONTROL omitted closing segment");
+    }
+    assert.deepEqual(network, expected, "Closed network must match pinned Core");
+    assert.equal(network.vertices.length, original.vertices.length);
+    assert.equal(network.segments.length, original.segments.length + 1);
+    assert.equal(network.regions.length, 1);
+    world(graph, id).segments.slice(0, original.segments.length).forEach((segment, i) => {
+      assertPointNear(segment.tangentStart, originalWorld.segments[i].tangentStart, "existing outgoing handle");
+      assertPointNear(segment.tangentEnd, originalWorld.segments[i].tangentEnd, "existing incoming handle");
+    });
+    assert.equal(view.snapshot().openVectorPath, undefined);
+    assert.equal(apply(intent).reason, "vector-refused", "A closed vector cannot be closed twice");
+    const undo = apply({ kind: "undo" });
+    assert(!undo.dirty && !undo.undo && undo.redo, "Closure is one undo step");
+    assert.deepEqual(undo.selection, [id]);
+    assert.deepEqual(graph.getNode(id).vectorNetwork, original);
+    assert.deepEqual(apply({ kind: "redo" }).selection, [id]);
+    assert.deepEqual(graph.getNode(id).vectorNetwork, expected);
+  } finally {
+    session.close();
+  }
+
+  const { editor, pageId } = makeEditor();
+  const source = bindDocument("Journal closure", editor.graph);
+  try {
+    const view = source.attach("canvas");
+    const apply = intent => view.apply(view.request(intent));
+    const points = [{ x: 30, y: 25, tangent: { dx: 18, dy: -20 } }, { x: 95, y: 80 }];
+    const { created } = apply({ kind: "vector", op: "penCommit", points });
+    assert.equal(apply({ kind: "vector", op: "closeOpenPath", id: created, endpoint: 0 }).reason, undefined);
+    const rebuilt = makeEditor().editor.graph;
+    setIdSession(209);
+    const copy = replay("Rebuilt closure", source.log(), undefined, rebuilt);
+    try {
+      const [replayed] = copy.views.get("canvas").snapshot().selection;
+      assert.notEqual(replayed, created, "Replay must remap the original path ID");
+      const expected = editor.graph.getNode(created).vectorNetwork;
+      assert.equal(expected.vertices.length, 2);
+      assert.deepEqual(rebuilt.getNode(replayed).vectorNetwork, expected);
+      assert.deepEqual(editor.graph.getNode(pageId).childIds, [created]);
+    } finally {
+      copy.session.close();
+    }
+  } finally {
+    source.close();
+  }
 });
 
 await runCase("workspace_vector_intents_history_and_fig", async () => {
