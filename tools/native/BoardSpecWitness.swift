@@ -394,6 +394,12 @@ extension Board {
     let stickyClickEditing = selectedText != nil
     let stickyClickTool = drawTool?.rawValue ?? "SELECT"
     try await typeWord([(15, "r"), (7, "x")])
+    let stickyOwner = try await selected("STICKY")
+    let stickyGraph = try await node(stickyOwner)
+    guard let label = stickyGraph.children.first(where: { $0.type == "TEXT" }),
+          let axes = selectedText?.axes else { throw Failure("Missing sticky label placement") }
+    try expect(abs(axes[4] - label.box[0]) < 0.01 && abs(axes[5] - label.box[1]) < 0.01,
+               "Caret must include the sticky label inset")
     key(53, "\u{1b}")
     try await settle()
     let postStickyClick = try await selected("STICKY")

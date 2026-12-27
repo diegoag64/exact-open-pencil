@@ -2882,6 +2882,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         else moveText(editor, node.text, message.position, true);
         const [a, c, tx, b, d, ty] = node.parentId === current.page
           ? getNodeLocalMatrix(node, { x: 0, y: 0 }) : getWorldMatrix(node, graph);
+        const owner = current.selection[0] === node.parentId ? graph.getNode(node.parentId) : null;
         // Replacing the whole buffer after a partial edit must not flatten
         // existing style runs, paragraph overrides or CRLF offsets.
         const plain = !node.styleRuns.length && !node.textParagraphs.length && !node.text.includes("\r");
@@ -2891,7 +2892,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         return { text: node.text, plain, direction: node.textDirection,
           textLink: textLinkAt(node, offset), caseStyle: await caseAt(node, offset, start, Math.max(editor.caretIndex, anchorIndex)),
           offset: editor.caretIndex, anchor: anchorIndex,
-          ...selectionInk(editor, node, pointCaret), axes: node.parentId === current.page
+          ...selectionInk(editor, node, pointCaret), axes: owner
+            ? [a, b, c, d, tx - owner.x, ty - owner.y] : node.parentId === current.page
             ? [a, b, c, d, tx, ty] : [a, b, c, d, 0, 0] };
       } finally {
         editor.stop();
