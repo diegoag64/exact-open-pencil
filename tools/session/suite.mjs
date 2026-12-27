@@ -2737,6 +2737,27 @@ styleTest("text styles require loaded faces", () => {
   doc.close();
 });
 
+styleTest("text styles take a custom underline into a style without characters", () => {
+  const { graph, label } = styled();
+  graph.updateNode(label, { textDecoration: "UNDERLINE", textDecorationStyle: "WAVY", textUnderlineOffset: 3,
+    textDecorationThickness: 2, textDecorationFills: [paint] });
+  const figma = new FigmaAPI(graph);
+  const empty = figma.createTextStyle().id;
+  const doc = bindDocument("style underline", graph);
+  const view = doc.attach("writer");
+  const { created } = measured(() => send(view, createStyle(label, "TEXT", "Underlined")));
+  measured(() => send(view, updateStyle(empty, { id: label })));
+  const underline = id => {
+    const style = figma.getStyleById(id);
+    return [style.textDecorationStyle, style.textDecorationOffset, style.textDecorationThickness, style.textDecorationColor];
+  };
+  const layer = figma.getNodeById(label);
+  const expected = [layer.textDecorationStyle, layer.textDecorationOffset, layer.textDecorationThickness, layer.textDecorationColor];
+  equal(underline(created), expected);
+  equal(underline(empty), expected);
+  doc.close();
+});
+
 styleTest("shared style edits and their history require a text measurer", () => {
   const { graph, leaf, label } = styled();
   graph.updateNode(label, { textAutoResize: "HEIGHT" });
@@ -3039,6 +3060,6 @@ test("FIG guide identities stay distinct after transfer", () => {
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
 
-if (passed.length !== 85) throw Error(`incomplete session suite: ${passed.length} of 85`);
+if (passed.length !== 86) throw Error(`incomplete session suite: ${passed.length} of 86`);
 if (typeof WorkerGlobalScope !== "undefined") postMessage({ passed: passed.length });
 else console.log("Bun", passed);

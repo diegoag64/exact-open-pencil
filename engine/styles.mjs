@@ -109,6 +109,9 @@ export function unchangedStyle(graph, intent) {
 
 // One Core transaction: the style, everything that uses it, and their layout.
 function write(editor, page, styleId, { name, from }) {
+  const node = styleNode(editor.graph, styleId);
+  // Core sets an underline's own look only on underlined characters; a .fig text style holds "Ag".
+  if (from !== undefined && node.sharedStyleType === "TEXT" && !node.text) editor.updateNodeWithUndo(node.id, { text: "Ag" });
   const figma = new FigmaAPI(editor.graph);
   figma.currentPage = figma.getNodeById(page);
   // The edit joins the command's batch instead of taking an undo step of its own.
@@ -123,7 +126,7 @@ function write(editor, page, styleId, { name, from }) {
       const style = figma.getStyleById(styleId);
       if (name !== undefined) style.name = name.trim();
       if (from === undefined) return;
-      const type = styleNode(editor.graph, styleId).sharedStyleType;
+      const type = node.sharedStyleType;
       for (const [property, value] of offered(editor.graph, from, type)) {
         // Writing an unchanged value would let go of a variable the style binds.
         if (!isEqual(style[written[type] ?? property], value)) style[written[type] ?? property] = value;
