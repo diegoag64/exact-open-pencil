@@ -164,6 +164,14 @@ const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["I
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
 
+export function shaderPaintTargets({ id, ids }) {
+  if (ids === undefined) return key(id) ? [id] : [];
+  if (id !== undefined || !Array.isArray(ids) || new Set(ids).size !== ids.length)
+    return [];
+  for (const target of ids) if (!key(target)) return [];
+  return ids;
+}
+
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
 }
@@ -581,6 +589,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (graph.getNode(id)?.parentId !== page) return "unknown-layer";
     return getNodeEditCapability(graph, id).reason ?? null;
   }
+  function shaderLayer(page, id) {
+    const node = graph.getNode(id);
+    return node && id !== page && graph.pageOf(id) === page &&
+      !graph.closest(id, layer => layer.locked || layer.internalOnly || layer.isMask) ? node : null;
+  }
   // A frame child can be selected without becoming a top-level edit target.
   // Its parent still owns the raster and the document delta.
   function selectable(page, id) {
@@ -784,17 +797,22 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return null;
       case "opacity":
         return liveError(page, id) ?? (finite(value) && value >= 0 && value <= 1 && key(intent.gesture) ? null : "invalid");
-      case "setShaderPaint":
+      case "setShaderPaint": {
+        const targets = shaderPaintTargets(intent);
+        const { list, index, preset } = intent;
+        if (!targets.length || list !== "fills" || !Number.isInteger(index) || index < 0 || !drawableFill(preset))
+          return "invalid";
+        for (const target of targets) {
+          const node = shaderLayer(page, target);
+          if (!node) return "unknown-layer";
+          if (!node.fills[index]) return "invalid";
+        }
+        return null;
+      }
       case "setShaderEffect":
       case "setShaderEffects": {
-        const node = graph.getNode(id);
-        if (!node || id === page || graph.pageOf(id) !== page ||
-            graph.closest(id, layer => layer.locked || layer.internalOnly || layer.isMask)) return "unknown-layer";
-        if (intent.kind === "setShaderPaint") {
-          const { list, index, preset } = intent;
-          return list === "fills" && Number.isInteger(index) && index >= 0 && node.fills[index] && drawableFill(preset)
-            ? null : "invalid";
-        }
+        const node = shaderLayer(page, id);
+        if (!node) return "unknown-layer";
         if (intent.kind === "setShaderEffects") {
           const { presets } = intent;
           if (!Array.isArray(presets) || presets.length > 8 || !Array.from(presets).every(drawableEffects))
@@ -1288,7 +1306,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         created = editStyle(editor, history, page, intent);
         break;
       case "setShaderPaint":
-        editor.setShaderPaint([id], intent.list, intent.index, intent.preset);
+        editor.setShaderPaint(shaderPaintTargets(intent), intent.list, intent.index, intent.preset);
         break;
       case "setShaderEffect":
         editor.setShaderEffect([id], intent.index, intent.preset);
@@ -1577,11 +1595,12 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
     views = new Map();
   function remap(intent) {
     if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
+    if (intent.kind === "select" || (intent.kind === "setShaderPaint" && intent.ids !== undefined))
+      return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     // A batch can reference the same object more than once.
     if (["delete", "opacity", "move", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects"].includes(intent.kind)) {
       return { ...intent, id: ids.get(intent.id) };
     }
-    if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     if (intent.kind === "vector" && ["boolean", "flatten", "setStrokeEndpoint", "swapStrokeEndpoints"].includes(intent.op))
       return { ...intent, ids: intent.ids.map(id => ids.get(id) ?? id) };
     if (intent.kind === "vector" && ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op))

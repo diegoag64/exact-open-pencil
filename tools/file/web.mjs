@@ -24730,6 +24730,103 @@ async function paintPresetRedraw(browser, engine) {
   }, { install, disableGPU: true });
 }
 
+async function paintMultiFill(browser, engine) {
+  const install = () => {
+    window.multiFillDraws = [];
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          const { data, ports } = event;
+          if (this.multiFillEdit && (data.result || data.error)) {
+            this.multiFillEdit = false;
+            window.multiFillReply = data.error ?? null;
+          }
+          if (!data.procedural) return;
+          event.stopImmediatePropagation();
+          const { components, width, height, input } = data.procedural;
+          window.multiFillDraws.push({ type: components[0].type, width, height, input: !!input });
+          const surface = document.createElement("canvas");
+          surface.width = width;
+          surface.height = height;
+          const ctx = surface.getContext("2d");
+          ctx.fillStyle = width === 240 && height === 160 ? "#00ff00" : "#ff00ff";
+          ctx.fillRect(0, 0, width, height);
+          const bytes = Uint8Array.from(atob(surface.toDataURL().split(",")[1]), c => c.charCodeAt(0));
+          ports[0].postMessage(bytes);
+          ports[0].close();
+        });
+      }
+      postMessage(message, ...rest) {
+        if (message.op === "apply" && message.intent?.kind === "setShaderPaint") {
+          this.multiFillEdit = true;
+          window.multiFillReply = undefined;
+        }
+        return super.postMessage(message, ...rest);
+      }
+    };
+  };
+  await withPaintFixture(browser, engine, "multi-fill", async (canvas, tab) => {
+    const worker = tab.workers()[0];
+    const read = () => worker.evaluate(() => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(graph.getPages()[0].id).map(card => {
+        const [paint] = card.fills;
+        const shader = self.testShaderOfPaint(card, paint);
+        return { id: card.id, paint, preset: shader?.preset ?? null,
+          stored: !!shader && graph.images.has(shader.image) };
+      });
+    });
+    const pixels = () => canvas.evaluate(c => {
+      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+      return [140, 272].map(x => [...ctx.getImageData(e + x * a, f + 112 * a, 1, 1).data]);
+    });
+    const box = await canvas.boundingBox();
+    const cards = await canvas.evaluate(c => {
+      const { a, e, f } = c.getContext("2d").getTransform();
+      return { x: e + 80 * a, y: f + 80 * a, width: 240 * a, height: 80 * a };
+    });
+    const clip = { x: box.x + cards.x - 16, y: box.y + cards.y - 16,
+      width: cards.width + 32, height: cards.height + 32 };
+    const captureState = stage => tab.screenshot({ clip, path: `${capture}/${engine}-multi-fill-${stage}.png` });
+    const ready = (revision, dirty) => tab.locator(
+      `[data-revision="${revision}"][data-dirty="${dirty}"][aria-busy="false"]`).waitFor();
+    const solids = [[255, 0, 0, 255], [0, 0, 255, 255]];
+    const preset = { components: [{ type: "Aurora" }] };
+    const initial = await read();
+    const undo = tab.getByTestId("undo");
+    assert.deepEqual(initial.map(({ paint, preset }) => [paint.type, preset]), [["SOLID", null], ["SOLID", null]]);
+    assert.deepEqual(await pixels(), solids, engine + " original fills");
+    assert(await undo.isDisabled());
+    await captureState("before");
+
+    await tab.evaluate(intent => window.testSetShaderPaint(intent),
+      { kind: "setShaderPaint", ids: initial.map(card => card.id), list: "fills", index: 0, preset });
+    await tab.waitForFunction(() => window.multiFillReply !== undefined);
+    assert.equal(await tab.evaluate(() => window.multiFillReply), null, engine + " multi-fill edit");
+    await ready(1, true);
+    const draws = () => tab.evaluate(() => window.multiFillDraws.toSorted((a, b) => b.width - a.width));
+    const expected = [[240, 160], [192, 128]].map(([width, height]) => ({ type: "Aurora", width, height, input: false }));
+    assert.deepEqual(await draws(), expected, engine + " multi-fill rasterizer requests");
+    const applied = await read();
+    assert.deepEqual(applied.map(card => [card.paint.type, card.preset, card.stored]),
+      [["IMAGE", preset, true], ["IMAGE", preset, true]]);
+    const images = applied.map(card => card.paint.imageHash);
+    assert(images.every(Boolean) && new Set(images).size === 2, engine + " distinct shader image keys");
+    assert.deepEqual(await pixels(), [[0, 255, 0, 255], [255, 0, 255, 255]], engine + " settled shader frames");
+    await captureState("applied");
+
+    await undo.click();
+    await ready(2, false);
+    assert(await undo.isDisabled());
+    assert.deepEqual(await read(), initial, engine + " one Undo restores both fills");
+    assert.deepEqual(await pixels(), solids, engine + " one Undo repaints both solids");
+    assert.deepEqual(await draws(), expected, engine + " Undo makes no new shader requests");
+    await captureState("restored");
+    console.log(engine, "paint.shader.multi-fill: two distinct stored frames and settled pixels in one edit; one Undo restored both solids");
+  }, { install, disableGPU: true });
+}
+
 async function paintSplitEffects(browser, engine) {
   await withPaintFixture(browser, engine, "effect-undo", async (canvas, tab) => {
     const worker = tab.workers()[0];
@@ -29089,6 +29186,7 @@ const cancellationOnly = process.argv[6] === "--paint-cancellation";
 const effectUndoOnly = process.argv[6] === "--paint-effect-undo";
 const fillUndoOnly = process.argv[6] === "--paint-fill-undo";
 const presetRedrawOnly = process.argv[6] === "--paint-preset-redraw";
+const multiFillOnly = process.argv[6] === "--paint-multi-fill";
 const splitEffectsOnly = process.argv[6] === "--paint-split-effects";
 const hiddenEffectsOnly = process.argv[6] === "--paint-hidden-effects";
 const settleFrameOnly = process.argv[6] === "--paint-settle-frame";
@@ -29097,7 +29195,7 @@ const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const copyStaleOnly = process.argv[6] === "--paint-copy-stale";
 const viewportOnly = process.argv[6] === "--viewport";
 const helpOnly = process.argv[6] === "--help-menu";
-if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly || splitEffectsOnly ||
+if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly || multiFillOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
     authoringOnly || viewportOnly || helpOnly) {
   try {
@@ -29112,6 +29210,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (effectUndoOnly) await paintEffectUndo(client, engine);
         else if (fillUndoOnly) await paintFillUndo(client, engine);
         else if (presetRedrawOnly) await paintPresetRedraw(client, engine);
+        else if (multiFillOnly) await paintMultiFill(client, engine);
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
         else if (settleFrameOnly) await paintSettleFrame(client, engine);
@@ -29131,6 +29230,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         if (!authoringOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
           fillUndoOnly ? "Passed paint fill-undo" :
           presetRedrawOnly ? "Passed paint preset-redraw" :
+          multiFillOnly ? "Passed paint multi-fill" :
           splitEffectsOnly ? "Passed paint split-effects" :
           hiddenEffectsOnly ? "Passed paint hidden-effects" :
           settleFrameOnly ? "Passed paint settle-frame" :

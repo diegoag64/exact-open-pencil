@@ -44,7 +44,7 @@ import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-provider
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
-import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine } from "./session.mjs";
+import { bindDocument, changedText, decorationColor, editedContent, canResizeLabel, editableLabel, replaceablePath, validPathText, validTextInput, featureStates, figureProperties, faceProperties, fontAxes, sizeBinding, lengthProperties, isTextLength, validTextLength, formattedContent, isParagraphLength, paragraphProperties, validParagraphLength, textRange, validDecorationColor, validAxisInput, validFontSize, validMaxLines, validUnderlineLength, frameTypes, insertLine, shaderPaintTargets } from "./session.mjs";
 
 const asset = (file) => new URL(file, self.location).href;
 setCanvasKitLocator(asset);
@@ -2147,9 +2147,11 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const layoutOrHistory = laysVariables || ["layout", "undo", "redo"].includes(intent.kind);
   const fillEdit = intent.kind === "setShaderPaint";
   const effectEdit = intent.kind === "setShaderEffect" || intent.kind === "setShaderEffects";
-  const previousFill = fillEdit && graph.getNode(intent.id);
-  const previousPaint = previousFill && previousFill.fills[intent.index];
-  const previousFillImage = previousPaint && shaderOfPaint(previousFill, previousPaint)?.image;
+  const previousFillImages = fillEdit && new Map(shaderPaintTargets(intent).map(id => {
+    const node = graph.getNode(id);
+    const paint = node?.fills[intent.index];
+    return [id, paint && shaderOfPaint(node, paint)?.image];
+  }));
   const previousFrames = effectEdit && new Set(shaderEffectImages(graph.getNode(intent.id)?.effects ?? []));
   const release = (rasterizer || fillEdit || effectEdit) && graph.emitter.on("node:updated", (id, changes) => {
     const node = graph.getNode(id);
@@ -2159,10 +2161,10 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         if (!previousFrames.has(frame) && !graph.images.has(frame)) privateFrames.add(frame);
       }
     }
-    if (fillEdit && id === intent.id && "pluginData" in changes) {
+    if (previousFillImages && previousFillImages.has(id) && "pluginData" in changes) {
       const paint = node.fills[intent.index];
       const image = paint && shaderOfPaint(node, paint)?.image;
-      if (image && image !== previousFillImage && !graph.images.has(image)) privateFrames.add(image);
+      if (image && image !== previousFillImages.get(id) && !graph.images.has(image)) privateFrames.add(image);
     }
     if (!rasterizer) return;
     const textChanged = node.type === "TEXT" && textRasterFields.some(key => key in changes);
