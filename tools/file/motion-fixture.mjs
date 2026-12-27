@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { defaultLayerAnimation, defaultSlideSettings, presentedSlides } from "@open-pencil/scene-graph/slides";
+import { defaultLayerAnimation, defaultSlideSettings, defaultSlideTransition, presentedSlides } from "@open-pencil/scene-graph/slides";
 
 const folder = process.env.MOTION_CAPTURE;
 const fig = (name, extension = "fig") => Bun.file(folder + "/" + name + "." + extension);
@@ -35,7 +35,7 @@ if (process.argv.includes("compare")) {
   }
   assert.deepEqual(await savedDeck("deck-before"), await savedDeck("deck"));
   assert.deepEqual(await savedDeck("deck-after"), await savedDeck("deck"));
-  console.log("PASS saved DECK hierarchy, order, skip flags, paints, builds and timeline are unchanged");
+  console.log("PASS saved DECK hierarchy, order, skip flags, paints, builds, timeline and transition are unchanged");
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
   const track = (from, to) => ({
@@ -102,7 +102,11 @@ if (process.argv.includes("compare")) {
   addSlide(row, "Skipped", 270, solid(1, 0, 1), true);
   addSlide(row, "Green", 20, solid(0, 1, 0));
   addSlide(otherRow, "Red", 40, solid(1, 0, 0));
-  deck.updateNode(first.id, { timeline: { duration: 1, autoplay: false, loop: false, muted: false } });
+  const transition = { ...defaultSlideTransition(), style: "PUSH_FROM_RIGHT", duration: 1 };
+  deck.updateNode(first.id, {
+    slide: { ...defaultSlideSettings(), transition },
+    timeline: { duration: 1, autoplay: false, loop: false, muted: false },
+  });
   deck.createNode("RECTANGLE", first.id, { name: "Build", x: 10, y: 25, width: 30, height: 50,
     fills: [solid(1, 1, 1)], animation: { ...defaultLayerAnimation(0), trigger: "AFTER_PREVIOUS",
       style: "FADE", duration: 1, easing: { easing: "LINEAR" } } });
@@ -111,8 +115,9 @@ if (process.argv.includes("compare")) {
   const deckFile = await figFormat.writeDocument(deck);
   const reopened = await figFormat.readDocument({ name: "deck.deck", data: deckFile.data });
   const orderGraph = reopened.graph;
-  assert.deepEqual(presentedSlides(orderGraph, orderGraph.getPages()[0].id).map(id => orderGraph.getNode(id).name),
-    ["Blue", "Green", "Red"]);
+  const reopenedSlides = presentedSlides(orderGraph, orderGraph.getPages()[0].id).map(id => orderGraph.getNode(id));
+  assert.deepEqual(reopenedSlides.map(slide => slide.name), ["Blue", "Green", "Red"]);
+  assert.deepEqual(reopenedSlides[0].slide.transition, transition);
   await Bun.write(fig("deck", "deck"), deckFile.data);
   const { addMotionVariants } = await import(process.env.MOTION_VARIANTS_FIXTURE);
   const variants = new SceneGraph();
