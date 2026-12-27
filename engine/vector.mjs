@@ -1,6 +1,7 @@
 // Framework-neutral vector network and path editing controller (LLP 0208).
 // Wraps @open-pencil/core editor vector/pen/pencil/line-end actions and ports
 // the stroke endpoint inspection, editing and swapping rules out of Vue.
+import { getNodeEditCapability } from "@open-pencil/core";
 import { canMakeBooleanSourceNode, flattenNodesToVectorProps } from "@open-pencil/core/canvas";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { extractExportGraph, svgFormat } from "@open-pencil/core/io";
@@ -54,8 +55,9 @@ const SVG_IMPORT_SCALE = 10_000;
 
 export function vectorArtworkChildren(graph, node) {
   if (!node || !["FRAME", "GROUP"].includes(node.type) || node.internalOnly || node.isMask ||
-      node.layoutMode !== "NONE" || isTransformed(node)) return null;
+      node.layoutMode !== "NONE") return null;
   const children = graph.getChildren(node.id);
+  if (isTransformed(node) && (node.type !== "FRAME" || !children.every(child => child.type === "VECTOR"))) return null;
   return children.length && children.every(child => ["GROUP", "VECTOR", "TEXT", "BOOLEAN_OPERATION"].includes(child.type))
     ? children : null;
 }
@@ -647,6 +649,39 @@ export function createVectorController(editor) {
     return true;
   }
 
+  function inspectOpenPath(id) {
+    const node = editor.graph.getNode(id);
+    const network = node?.type === "VECTOR" && node.vectorNetwork;
+    if (!network?.segments.length || network.regions.length || !getNodeEditCapability(editor.graph, id).editable)
+      return null;
+    const runs = strokeRuns(network.segments);
+    if (runs.length !== 1 || runs[0].closed || network.segments.length !== network.vertices.length - 1)
+      return null;
+    const world = getWorldMatrix(node, editor.graph);
+    if (!Matrix.invert(world)) return null;
+    const { vertices, segments } = transformVectorNetwork(world, network);
+    const ends = openPathEnds(network, node.strokeCap);
+    if (ends.length !== 2) return null;
+    const endpoints = ends.map(({ segment, side }) => {
+      const index = segments[segment][side];
+      const { x, y } = vertices[index];
+      return { index, x, y };
+    });
+    return { id, endpoints, vertices: vertices.map(({ x, y }) => ({ x, y })), segments };
+  }
+
+  function closeOpenPath(id, endpoint, tangent) {
+    const path = inspectOpenPath(id);
+    if (!path?.endpoints.some(end => end.index === endpoint)) return false;
+    editor.penResumeFromEndpoint(id, endpoint);
+    if (editor.state.penState?.resumingNodeId !== id) return false;
+    editor.penPushHistory();
+    editor.penSetPendingClose(true);
+    if (tangent) editor.penSetDragTangent(tangent.dx, tangent.dy);
+    editor.penCommit(true);
+    return true;
+  }
+
   function reverseOpenPath(nodeId) {
     const es = editor.getNodeEditState();
     if (es && es.nodeId === nodeId) commitNodeEditPreservingPaints(es);
@@ -737,9 +772,12 @@ export function createVectorController(editor) {
     return editor.flattenSelected();
   }
 
-  function canVectorizeImage() {
-    if (editor.state.selectedIds.size !== 1 || vectorizing.has(editor)) return false;
-    const [nodeId] = editor.state.selectedIds;
+  function canVectorizeImage(nodeId) {
+    if (vectorizing.has(editor)) return false;
+    if (nodeId === undefined) {
+      if (editor.state.selectedIds.size !== 1) return false;
+      [nodeId] = editor.state.selectedIds;
+    }
     return Boolean(imageFill(editor.graph.getNode(nodeId)));
   }
 
@@ -773,32 +811,46 @@ export function createVectorController(editor) {
     });
   }
 
+  function prepareImageVectorization(nodeId) {
+    if (!canVectorizeImage(nodeId)) return null;
+    const node = editor.graph.getNode(nodeId);
+    const { imageHash } = imageFill(node);
+    const imageBytes = editor.graph.images.get(imageHash);
+    if (!imageBytes) throw new Error("The image data is missing");
+    const prepared = preprocessForVectorize(imageBytes, () => editor.renderer?.ck ?? null);
+    if (!prepared) throw new Error("Could not prepare this image for vectorization");
+    return { id: nodeId, imageHash, pngBytes: prepared.pngBytes, width: node.width, height: node.height };
+  }
+
+  function applyVectorizedSvg(nodeId, imageHash, svg) {
+    const node = editor.graph.getNode(nodeId);
+    const fill = imageFill(node);
+    if (!fill || fill.imageHash !== imageHash || typeof svg !== "string") return null;
+    let vectorized;
+    try {
+      vectorized = svgToVectorPaths(svg, { width: node.width, height: node.height });
+    } catch {
+      return null;
+    }
+    // A path of bare moves has vertices but draws nothing, so it must not replace the image.
+    const paths = vectorized?.paths.filter((path) =>
+      path.vectorNetwork.segments.length > 0 && path.elements.every(element => element.visible));
+    return paths?.length ? replaceImageWithVectorFrame(node, { ...vectorized, paths }) : null;
+  }
+
   // `vectorize` turns the prepared PNG into SVG; the caller owns the provider and its credentials.
   async function vectorizeImage(nodeId, vectorize) {
     if (typeof vectorize !== "function") throw new TypeError("vectorize function required");
-    if (vectorizing.has(editor)) return null;
-    const fill = imageFill(editor.graph.getNode(nodeId));
-    if (!fill) return null;
-
+    const prepared = prepareImageVectorization(nodeId);
+    if (!prepared) return null;
     vectorizing.add(editor);
     try {
-      const imageBytes = editor.graph.images.get(fill.imageHash);
-      if (!imageBytes) throw new Error("The image data is missing");
-      const prepared = preprocessForVectorize(imageBytes, () => editor.renderer?.ck ?? null);
-      if (!prepared) throw new Error("Could not prepare this image for vectorization");
-
       const svg = await vectorize(prepared.pngBytes);
-      const node = editor.graph.getNode(nodeId);
-      if (imageFill(node)?.imageHash !== fill.imageHash) {
+      if (imageFill(editor.graph.getNode(nodeId))?.imageHash !== prepared.imageHash) {
         throw new Error("The image changed before vectorization finished");
       }
-      const vectorized = svgToVectorPaths(svg, { width: node.width, height: node.height });
-      // A path of bare moves has vertices but draws nothing, so it must not replace the image.
-      const paths = vectorized?.paths.filter((path) => path.vectorNetwork.segments.length > 0);
-      if (!paths?.length) throw new Error("The vectorizer returned no editable paths");
-
-      const frameId = replaceImageWithVectorFrame(node, { ...vectorized, paths });
-      if (!frameId) throw new Error("Could not replace this image with vector layers");
+      const frameId = applyVectorizedSvg(nodeId, prepared.imageHash, svg);
+      if (!frameId) throw new Error("The vectorizer returned no editable paths");
       return frameId;
     } finally {
       vectorizing.delete(editor);
@@ -870,6 +922,8 @@ export function createVectorController(editor) {
     setVertexCornerRadius,
     setRegionFills,
     setRegions,
+    inspectOpenPath,
+    closeOpenPath,
     reverseOpenPath,
 
     // Stroke endpoints & swapping
@@ -891,6 +945,8 @@ export function createVectorController(editor) {
     flattenSelected,
 
     canVectorizeImage,
+    prepareImageVectorization,
+    applyVectorizedSvg,
     vectorizeImage,
   };
 }
