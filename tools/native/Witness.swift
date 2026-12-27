@@ -31,7 +31,14 @@ private final class TestRecents {
   }
   func set(_ value: String, forKey key: String) { try? Data(value.utf8).write(to: key == "pencil.onlineFonts" ? online : key == "pencil.showMinimap" ? minimap : key == "pencil.snapToPixelGrid" ? pixelSnap : key == "open-pencil:home-files-view" ? homeView : key == "open-pencil:theme" ? theme : key == "pencil.zoomSpeed" ? speed : key == "pencil.animations" ? motion : key == "open-pencil-locale" ? language : key == "pencil.mirrorInterface" ? mirror : preference) }
   private var paths: [String] = []
+  private var scopedPaths: URL? {
+    guard ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("scoped-files") == true else { return nil }
+    return marker.deletingLastPathComponent().appendingPathComponent("recent-paths.json")
+  }
   func stringArray(forKey key: String) -> [String]? {
+    if let scopedPaths, let data = try? Data(contentsOf: scopedPaths) {
+      return try? JSONDecoder().decode([String].self, from: data)
+    }
     if ProcessInfo.processInfo.environment["TRIAL"]?.hasPrefix("welcome-rtl-home") == true {
       return ["Design-تصميم-42.fig", "Other.fig"].map { marker.deletingLastPathComponent().appendingPathComponent($0).path }
     }
@@ -42,7 +49,12 @@ private final class TestRecents {
     }
     return paths
   }
-  func set(_ value: [String], forKey key: String) { paths = value }
+  func set(_ value: [String], forKey key: String) {
+    paths = value
+    if let scopedPaths, let data = try? JSONEncoder().encode(value) {
+      try? data.write(to: scopedPaths, options: .atomic)
+    }
+  }
 }
 
 // Online fonts come from a server on this Mac, or from nowhere.

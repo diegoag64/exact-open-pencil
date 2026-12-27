@@ -884,11 +884,14 @@ sessionTest("macOS Save Copy keeps a conflicting draft until a new destination a
   const records = new Map();
   const draft = record("draft", "workspace");
   const state = () => ({ revision: session.ready().revision, visit: 1, dirty: dirty() });
-  const adapter = nativeStorage(async ({ op, id, bytes }) => {
+  const adapter = nativeStorage(async ({ op, id, bytes, name }) => {
     switch (op) {
       case "read": return { data: files.get(id) };
       case "get": return { data: records.get(id) };
-      case "put": records.set(id, bytes); break;
+      case "put":
+        assert.equal(name, id === draft ? "Drawing.fig" : undefined);
+        records.set(id, bytes);
+        break;
       case "remove": records.delete(id); break;
       case "replace":
         assert.equal(files.has(id), false);
@@ -901,6 +904,7 @@ sessionTest("macOS Save Copy keeps a conflicting draft until a new destination a
     session, state, projection: state,
     snapshot: async () => bytes("fig-kiwi " + text(capture())),
   }));
+  adapter.opened("Drawing.fig");
   const edited = state();
   await assert.rejects(adapter.save({ ...edited, id: "occupied" }), { code: "conflict" });
   assert.deepEqual(state(), edited);
@@ -912,6 +916,48 @@ sessionTest("macOS Save Copy keeps a conflicting draft until a new destination a
   assert.equal(atob(files.get("copy")), "fig-kiwi fixture:16");
   assert.equal(records.has(draft), false);
 });
+
+for (const cleanup of ["discard", "clean", "save"]) {
+  sessionTest(`macOS ${cleanup} removes the recovered draft under its original storage ID`, async openDocument => {
+    const { session, dirty, undo } = editedSession(openDocument);
+    const draft = record("draft", "previous-session");
+    const records = new Map([[draft, btoa("fig-kiwi recovered")]]);
+    const files = new Map();
+    const state = () => ({ revision: session.ready().revision, visit: 1, dirty: dirty() });
+    const adapter = nativeStorage(async ({ op, id, bytes, name }) => {
+      switch (op) {
+        case "read": return { data: files.get(id) };
+        case "get": return { data: records.get(id) };
+        case "put":
+          if (name !== undefined) assert.deepEqual([id, name], [draft, "Drawing.fig"]);
+          records.set(id, bytes);
+          break;
+        case "remove": records.delete(id); break;
+        case "replace": files.set(id, bytes); break;
+        default: assert.fail(op);
+      }
+      return {};
+    }, run => run(), () => ({
+      session, state, projection: state,
+      snapshot: async () => bytes("fig-kiwi recovered"),
+    }));
+    adapter.opened("Drawing.fig", draft);
+    await adapter.changed(state());
+    assert.equal(records.get(draft), btoa("fig-kiwi recovered"));
+    if (cleanup === "discard") await adapter.discard();
+    if (cleanup === "clean") {
+      undo();
+      await adapter.changed(state());
+    }
+    if (cleanup === "save") {
+      const saved = await adapter.save({ ...state(), id: "copy" });
+      assert.equal(saved.dirty, false);
+      assert.equal(atob(files.get("copy")), "fig-kiwi recovered");
+    }
+    assert.equal(records.has(draft), false);
+    assert.equal(records.has(record("draft", "workspace")), false);
+  });
+}
 
 for (const closing of [false, true]) {
   sessionTest(`an asynchronous draft snapshot ${closing ? "after close stores nothing" : "is stored"}`, async () => {
