@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { figFormat, layerCode } from "@open-pencil/core/io";
 import { importLottie } from "@open-pencil/core/io/formats/lottie";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { emptyBehaviour, withBehaviour } from "@open-pencil/scene-graph/behaviours";
 import { computeImageHash } from "@open-pencil/scene-graph/images";
 import { easingPreset } from "@open-pencil/scene-graph/variables";
 import { chromium } from "@playwright/test";
@@ -204,6 +205,32 @@ async function assertAnimation() {
   }
 }
 
+// A group's item component is named after the group, which a layer can be named after too.
+async function assertFileCollision() {
+  const graph = new SceneGraph();
+  const [page] = graph.getPages();
+  const radio = graph.createNode("COMPONENT_SET", page.id, { name: "Radio", componentPropertyDefinitions:
+    [{ id: "checked", name: "Checked", type: "VARIANT", defaultValue: "Off", variantOptions: ["Off", "On"] }] });
+  const [off] = ["Off", "On"].map(value => graph.createNode("COMPONENT", radio.id,
+    { name: `Checked=${value}`, componentPropertyValues: { Checked: value }, width: 20, height: 20 }));
+  graph.updateNode(radio.id, { pluginData: withBehaviour(radio,
+    { ...emptyBehaviour("radio"), booleans: { value: { propertyId: "checked", on: "On", off: "Off" } } }) });
+  const set = graph.createNode("COMPONENT", page.id, { name: "Plan", width: 100, height: 60 });
+  const items = graph.createNode("FRAME", set.id, { name: "Items", width: 100, height: 60,
+    componentPropertyReferences: [{ propertyId: "items-slot", field: "SLOT_CONTENT" }] });
+  for (const y of [0, 30]) graph.createInstance(off.id, items.id, { name: "Item", y });
+  graph.updateNode(set.id, { pluginData: withBehaviour(set,
+    { ...emptyBehaviour("radioGroup"), parts: { items: "items-slot" } }) });
+  const group = { scope: "node", nodeId: set.id };
+  const layer = graph.createNode("RECTANGLE", page.id, { name: "Plan item", width: 40, height: 40 });
+  for (const framework of ["vue", "react"]) {
+    assert(artifactFiles(await exportCode(graph, group, { framework }))[`PlanItem.${framework === "vue" ? "vue" : "tsx"}`]);
+    for (const nodeIds of [[set.id, layer.id], [layer.id, set.id]])
+      await assert.rejects(exportCode(graph, { scope: "selection", nodeIds }, { framework }),
+        /same file: PlanItem/, `${framework}: a generated file must not replace another`);
+  }
+}
+
 export async function verifyCode(io, { picture, negativeControl, visualOut }) {
   const { graph, first, card, moving, other } = fixture(picture);
   const select = (...nodeIds) => ({ scope: "selection", nodeIds });
@@ -258,6 +285,8 @@ export async function verifyCode(io, { picture, negativeControl, visualOut }) {
   }
   assert.deepEqual(graphState(), saved, "code export must not change the open document");
   await assertAnimation();
+  await assertFileCollision();
+  console.log("PASS refuses layer code whose generated files would replace one another");
   console.log("PASS marked Lottie layers export their player and animation file, original and rebuilt");
   console.log("PASS HTML, Vue and React layer code match Core in every styling and scope; HTML layers, refusals");
 

@@ -327,6 +327,14 @@ export async function exportCode(graph, target, { framework = "html", styling = 
   // HTML always has its page, which is empty when no layer is drawn.
   if (!files.some(({ content }) => content.length)) throw new Error("Nothing to export");
   const report = { warnings: [], warningSummary: [] };
+  // Core can name a group's item component like a selected layer, and one file would replace the other.
+  const written = new Map();
+  for (const { path, content } of files) {
+    const key = fileNameKey(path);
+    if (written.has(key) && !isEqual(written.get(key), { path, content }))
+      throw new Error(`Two layers generate the same file: ${path}. Rename one of them`);
+    written.set(key, { path, content });
+  }
   // Files import and point at each other by these paths, so they keep them.
   if (files.length === 1) {
     const [{ path, content }] = files;
