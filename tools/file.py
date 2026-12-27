@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -222,10 +223,6 @@ def restore_fig_bindings(script):
         # Fig stores the percentage conversion in scales.opacity, which
         # also includes the expression multiplier. Apply it once in the
         # layout pass so ordinary layers and shader frames agree.
-        "let updates = resolvedNumericBindingUpdate(field, effectiveValue);":
-            """let updates = field === "opacity" && scales.opacity !== undefined
-        ? { opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }
-        : resolvedNumericBindingUpdate(field, effectiveValue);""",
         "effects: effects2,\n      boundVariables: boundVariables2,":
             "effects: effects2,\n      boundVariables: boundVariables2, variableBindingScales: scales,",
     }
@@ -233,6 +230,13 @@ def restore_fig_bindings(script):
         if source.count(lookup) != 1:
             raise ValueError("Check Fig's restored variable bindings: " + lookup)
         source = source.replace(lookup, replacement)
+    source, count = re.subn(
+        r"let updates = resolvedNumericBindingUpdate\((field\d*), effectiveValue\);",
+        r'''let updates = \1 === "opacity" && scales.opacity !== undefined
+        ? { opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }
+        : resolvedNumericBindingUpdate(\1, effectiveValue);''', source)
+    if count != 1:
+        raise ValueError("Check Fig's restored numeric variable bindings")
     script.write_text(source)
 
 
