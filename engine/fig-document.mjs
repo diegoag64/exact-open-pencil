@@ -28,7 +28,7 @@ import demo from "./demo.fig";
 import { indexedPathGlyphs, openArchive, writeExportSettingsFig } from "./archive.mjs";
 import { createDocumentGraph, getNodeEditCapability, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
-import { extractExportGraph } from "@open-pencil/core/io";
+import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { layOutPreparedText } from "@open-pencil/core/layout";
 import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
@@ -38,6 +38,7 @@ import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentF
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { componentEdits, componentError, unchangedComponent } from "./components.mjs";
+import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
@@ -1832,7 +1833,8 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
 
 async function serialize() {
   separateEffectFrames();
-  return (await writeExportSettingsFig(graph, archive?.save)).data;
+  const write = archive?.save ?? (async () => saveFigGrids(graph, await figFormat.writeDocument(graph)));
+  return (await writeExportSettingsFig(graph, write)).data;
 }
 
 export function nativeDocumentStorage() {
