@@ -1,5 +1,5 @@
-// A manually delivered CollabRoomTransport: messages wait until settle(), and
-// anything sent to or from an offline peer is lost, as on a real network.
+// A manually delivered CollabRoomTransport: messages wait until settle(). Going
+// offline loses what is in flight; leaving still delivers what was already sent.
 export function createCollabRelay() {
   const peers = new Map();
   let queue = [];
@@ -10,9 +10,9 @@ export function createCollabRelay() {
       queue.push({ from: peer, to: self, run: () => self.join?.(peer.id) });
     }
   };
-  const part = self => {
+  const part = (self, leaving = false) => {
     self.online = false;
-    queue = queue.filter(message => message.from !== self && message.to !== self);
+    queue = queue.filter(message => message.to !== self && (message.from !== self || (leaving && message.data)));
     for (const peer of others(self)) {
       peer.leave?.(self.id);
       self.leave?.(peer.id);
@@ -42,7 +42,7 @@ export function createCollabRelay() {
               for (const peer of others(self)) {
                 if (target && peer.id !== target) continue;
                 const copy = data.slice();
-                queue.push({ from: self, to: peer, run: () => peer.receivers.get(namespace)?.(copy, self.id) });
+                queue.push({ from: self, to: peer, data: true, run: () => peer.receivers.get(namespace)?.(copy, self.id) });
               }
             },
             receive => self.receivers.set(namespace, receive),
@@ -53,7 +53,7 @@ export function createCollabRelay() {
           discoveryMs: 0,
           media: null,
           async leave() {
-            if (self.online) part(self);
+            if (self.online) part(self, true);
             peers.delete(id);
           },
         };

@@ -1,5 +1,5 @@
 // An account-free room on the pinned OpenPencil Yjs protocol and shared tree.
-import { openCollabRoom } from "@open-pencil/collab";
+import { COLLAB_ACTIONS, openCollabRoom } from "@open-pencil/collab";
 import { createRoomVoice } from "./room-voice.mjs";
 import { isRoomId, LOCAL_ORIGIN } from "./rooms.mjs";
 
@@ -17,6 +17,18 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
     },
     onClose: leave,
   });
+
+  // The pinned room sends variable edits even from a read-only editor, so hold them back here.
+  function join(id) {
+    const transport = joinRoom(id);
+    const makeAction = transport.makeAction.bind(transport);
+    transport.makeAction = namespace => {
+      const [send, receive] = makeAction(namespace);
+      if (namespace !== COLLAB_ACTIONS.yjsUpdate) return [send, receive];
+      return [(...message) => { if (!awaiting()) return send(...message); }, receive];
+    };
+    return transport;
+  }
 
   function leave() {
     if (left) return;
@@ -37,7 +49,7 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
 
   try {
     if (seed) document.loadPages();
-    room = openCollabRoom({ roomId, editor: document.editor, joinRoom });
+    room = openCollabRoom({ roomId, editor: document.editor, joinRoom: join });
     room.ydoc.on("afterTransaction", transaction => {
       if (!left && !transaction.local && transaction.changed.size) document.adopt();
     });

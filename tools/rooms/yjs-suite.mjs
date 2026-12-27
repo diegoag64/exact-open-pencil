@@ -320,6 +320,20 @@ test("an edit before the room's document arrives stays local and leaves the room
   assert.throws(() => guest.join(), /fresh document/);
 }));
 
+test("variables drafted before the room's document arrives never leave the guest", () => converge(async f => {
+  const owner = f.reference(sourceGraph(), { share: true });
+  const before = resources(owner.graph).variables;
+  const collections = structuredClone([...owner.graph.variableCollections.keys()]);
+  const guest = f.exact("exact");
+  const room = guest.join();
+  apply(guest.view, { kind: "variableCollectionAdd", name: "Draft collection" });
+  await f.relay.settle();
+  assert.equal(room.hasDocument(), false);
+  assert.deepEqual([...owner.graph.variableCollections.keys()], collections, "a draft collection reached the room");
+  assert.deepEqual(resources(owner.graph).variables, before);
+  assert.equal([...guest.graph.variableCollections.values()][0].name, "Draft collection");
+}));
+
 test("negative control: a lost reconnection leaves a difference the comparator reports", () => converge(async f => {
   const source = sourceGraph();
   const host = f.exact("exact", source);
