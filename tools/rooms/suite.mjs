@@ -238,6 +238,27 @@ test("a sibling deletion does not override a concurrent move to another frame", 
   compareDocuments(host, guest, a, b);
 }));
 
+test("a newer adjacent reorder wins over an older reparent of the moved sibling", () => using(f => {
+  const { a, b, relay, graphA, graphB } = f;
+  const page = a.snapshot().page;
+  const moved = edit(a, { ...shape, name: "Moved" }).created;
+  const stationary = edit(a, { ...shape, name: "Stationary" }).created;
+  const frame = edit(a, { ...shape, shape: "FRAME", name: "Destination" }).created;
+  const host = f.host(), guest = f.guest();
+  const stationaryKey = host.snapshot().nodes.find(node => node.id === stationary).orderKey;
+  host.disconnect();
+  guest.disconnect();
+  edit(a, { kind: "reparent", id: moved, parentId: frame });
+  edit(b, move(stationary, 72));
+  edit(b, { kind: "reparent", id: moved, parentId: page, index: 1 });
+  assert.deepEqual(graphB.getNode(page).childIds, [stationary, moved, frame]);
+  replay(relay, host, guest);
+  assert.deepEqual(graphA.getNode(page).childIds, [stationary, moved, frame]);
+  assert.deepEqual(graphA.getNode(frame).childIds, []);
+  assert.equal(host.snapshot().nodes.find(node => node.id === stationary).orderKey, stationaryKey);
+  compareDocuments(host, guest, a, b);
+}));
+
 test("concurrent frame moves break only the losing edge within the cycle", () => using(f => {
   const { a, b, relay, graphA, graphB } = f;
   const page = a.snapshot().page;

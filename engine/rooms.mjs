@@ -108,7 +108,7 @@ function project(nodes, comments) {
 
 const byOrder = (a, b) => a.orderKey - b.orderKey || compare(a.id, b.id);
 
-function captureOrder(next, old, entries) {
+function captureOrder(next, old, entries, reordered) {
   const groups = new Map(), keys = new Map();
   for (const node of next) {
     const siblings = groups.get(node.parentId) ?? [];
@@ -120,7 +120,7 @@ function captureOrder(next, old, entries) {
     const tails = [], links = [];
     for (const node of siblings) {
       const prior = old.get(node.id);
-      if (!prior || prior.parentId !== node.parentId) {
+      if (!prior || prior.parentId !== node.parentId || reordered.has(node.id)) {
         links.push(-1);
         continue;
       }
@@ -178,14 +178,14 @@ export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, s
     if (presence !== null) transport.send({ kind: "presence", version: presenceVersion, value: presence }, target);
   };
 
-  function capture(origin) {
+  function capture(origin, reordered = new Set()) {
     if (left) return;
     if (!ready) {
       if (origin === LOCAL_ORIGIN) leave();
       return;
     }
     const next = document.read(), old = new Map(previous.nodes.map(node => [node.id, node]));
-    const keys = captureOrder(next.nodes, old, nodes);
+    const keys = captureOrder(next.nodes, old, nodes, reordered);
     const oldComments = new Map(previous.comments.map(comment => [comment.id, comment]));
     let changed = false;
     const stamp = value => {
@@ -200,7 +200,8 @@ export function openRoom({ roomId, peerId = createRoomId(), session, joinRoom, s
       if (equal(prior, node) && orderKey === entry.placement.value.orderKey) continue;
       if (prior?.type !== node.type) entry.exists = stamp(node.type);
       const { pageId, parentId } = node;
-      if (!prior || prior.pageId !== pageId || prior.parentId !== parentId || entry.placement.value.orderKey !== orderKey)
+      if (!prior || prior.pageId !== pageId || prior.parentId !== parentId || entry.placement.value.orderKey !== orderKey ||
+          (reordered.has(node.id) && prior.orderKey !== node.orderKey))
         entry.placement = stamp({ pageId, parentId, orderKey });
       for (const key of new Set([...Object.keys(prior?.fields ?? {}), ...Object.keys(node.fields)])) {
         if (!prior || !equal(prior.fields[key], node.fields[key])) entry.fields.set(key, stamp(node.fields[key]));

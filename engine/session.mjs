@@ -2100,7 +2100,20 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (!seed && (revision || graph.nodes.size !== 2 || first?.name !== "Page 1" ||
         graph.images.size || graph.variables.size || readComments(graph).length || graph.figSchemaDeflated))
       throw new Error("joining a room needs a fresh document");
-    const binding = { onEdit, onClose };
+    let reordered = new Set();
+    const unsubscribe = graph.onNodeEvents({
+      reordered(id) {
+        if (!graph.isApplyingPeerChanges && !graph.isApplyingImportedState) reordered.add(id);
+      },
+    });
+    const binding = {
+      onEdit(origin) {
+        const moved = reordered;
+        reordered = new Set();
+        onEdit(origin, moved);
+      },
+      onClose,
+    };
     roomBinding = binding;
     const active = () => {
       if (roomBinding !== binding) throw new Error("room document detached");
@@ -2162,7 +2175,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         binding.onEdit(LOCAL_ORIGIN);
       },
       close() {
-        if (roomBinding === binding) roomBinding = undefined;
+        if (roomBinding !== binding) return;
+        unsubscribe();
+        roomBinding = undefined;
       },
     };
   }
