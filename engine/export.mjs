@@ -1,7 +1,10 @@
-import { BUILTIN_IO_FORMATS, extractExportGraph, findPageId, svgFormat } from "@open-pencil/core/io";
+import {
+  BUILTIN_IO_FORMATS, CODE_FRAMEWORKS, extractExportGraph, findPageId, layerCode, svgFormat,
+} from "@open-pencil/core/io";
 import { fileName, fileNameFits, fileNameKey, fileNameStem } from "@open-pencil/core/io/file-names";
 import { exportBounds, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
 import { withTextInkMeasurer } from "@open-pencil/core/text";
+import { COMPONENT_STYLINGS } from "@open-pencil/dom-css/export";
 import { compactExportSetting, EXPORT_FORMAT_IDS, EXPORT_OPTION_DEFAULTS } from "@open-pencil/scene-graph/export-format";
 import { clampExportScale, isValidExportScale } from "@open-pencil/scene-graph/export-scale";
 import { OPEN_PENCIL_PLUGIN_DATA, withPluginData } from "@open-pencil/scene-graph/plugin-data";
@@ -49,7 +52,7 @@ function isRunnable(format, scope, nodes) {
   if (specFormats.has(format))
     return (scope === "selection" || scope === "node") && nodes.length === 1 &&
       !!nodes[0] && adapters.get(format).exportsNode(nodes[0]);
-  return format === "svg" || fixedDrawingFormats.has(format) || adapters.get(format)?.category === "raster";
+  return format === "svg" || format === "drawio" || fixedDrawingFormats.has(format) || adapters.get(format)?.category === "raster";
 }
 
 function exportAdapter(format) {
@@ -231,6 +234,23 @@ export function exportPDF(graph, target, setting = {}) {
   return writeDrawing(copyDrawingGraph(graph, target, pageId), target, { ...setting, format: "pdf" });
 }
 
+export async function exportFIG(graph, target) {
+  resolveExportTarget(graph, target);
+  const result = await adapters.get("fig").exportContent({ graph, target });
+  const file = {
+    ...result,
+    fileName: fileName(exportBaseName(graph, target), { tail: "." + result.extension, fallback: "Export" }),
+    warnings: result.warnings ?? [],
+  };
+  return { ...file, warningSummary: summarizeExportWarnings([file]) };
+}
+
+export async function exportDrawio(graph, target) {
+  resolveExportTarget(graph, target);
+  const file = await writeDrawing(graph, target, { format: "drawio" });
+  return { ...file, warningSummary: summarizeExportWarnings([file]) };
+}
+
 export async function exportSVG(graph, target, setting = {}) {
   const { format, colorSpace, useAbsoluteBounds, svgIdAttribute } = normalizeExportSetting({ format: "svg", ...setting });
   if (format !== "svg") throw new Error(`Expected SVG export settings, got: ${format}`);
@@ -312,6 +332,39 @@ export async function exportJSX(graph, target, { format = "jsx" } = {}) {
   };
 }
 
+// Code is no IO format in the source; its Code panel and export command generate these files.
+export async function exportCode(graph, target, { framework = "html", styling = "css" } = {}) {
+  if (!CODE_FRAMEWORKS.includes(framework)) throw new Error(`Unknown code framework: ${framework}`);
+  if (!COMPONENT_STYLINGS.includes(styling)) throw new Error(`Unknown code styling: ${styling}`);
+  const { nodeIds } = resolveExportTarget(graph, target);
+  // Rebuilding a marked animation lays out its page, so Core draws copied layers.
+  const { graph: drawn } = extractExportGraph(graph, { scope: "document" });
+  Object.assign(drawn, { images: graph.images, variables: graph.variables, variableCollections: graph.variableCollections });
+  const files = await layerCode(drawn, nodeIds, { framework, styling });
+  // HTML always has its page, which is empty when no layer is drawn.
+  if (!files.some(({ content }) => content.length)) throw new Error("Nothing to export");
+  const report = { warnings: [], warningSummary: [] };
+  // Core can name a group's item component like a selected layer, and one file would replace the other.
+  const written = new Map();
+  for (const { path, content } of files) {
+    const key = fileNameKey(path);
+    if (written.has(key) && !isEqual(written.get(key), { path, content }))
+      throw new Error(`Two layers generate the same file: ${path}. Rename one of them`);
+    written.set(key, { path, content });
+  }
+  // Files import and point at each other by these paths, so they keep them.
+  if (files.length === 1) {
+    const [{ path, content }] = files;
+    return { data: content, fileName: path, mimeType: path.endsWith(".html") ? "text/html" : "text/plain", ...report };
+  }
+  return {
+    data: zipSync(Object.fromEntries(files.map(({ path, content }) => [path, zipEntry(content)]))),
+    fileName: fileName(exportBaseName(graph, target), { tail: ".zip", fallback: "export" }),
+    mimeType: "application/zip",
+    ...report,
+  };
+}
+
 // As the source Export button does: every row for each selected layer, zipped when there are several files.
 export async function exportAssets(graph, target, settings) {
   const { pageId, nodeIds } = resolveExportTarget(graph, target);
@@ -342,6 +395,7 @@ export async function exportAssets(graph, target, settings) {
   for (const each of targets) {
     for (const setting of settings) {
       if (setting.format === "svg") files.push(await exportSVG(graph, each, setting));
+      else if (setting.format === "drawio") files.push(await writeDrawing(graph, each, setting));
       else if (fixedDrawingFormats.has(setting.format)) files.push(await writeDrawing(drawingGraph, each, setting));
       else if (specFormats.has(setting.format))
         files.push(await writeDrawing(setting.format === "spec" ? bundleGraph : graph, each, setting));

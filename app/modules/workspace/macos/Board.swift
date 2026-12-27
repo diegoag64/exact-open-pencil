@@ -400,6 +400,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     load(nil, name: untitled == 1 ? "Untitled.fig" : "Untitled \(untitled).fig")
   }
 
+  func newBoard() {
+    untitledBoards += 1
+    load(nil, name: untitledBoards == 1 ? "Untitled.jam" : "Untitled \(untitledBoards).jam", board: true)
+  }
+
+  private var untitledBoards = 0
+  var boardModeChanged: ((Bool) -> Void)?
   var documentStatus: ((String, Bool) -> Void)?
   var tourStatus: ((String) -> Void)?
   var picker: ((String, Bool) -> Void)?
@@ -660,10 +667,154 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private enum DrawShape: String {
     case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME", section = "SECTION", polygon = "POLYGON", star = "STAR", pen = "PEN", pencil = "PENCIL"
+    case shapeWithText = "SHAPE_WITH_TEXT", sticky = "STICKY", connector = "CONNECTOR", text = "TEXT", spec = "SPEC"
 
     var name: String { rawValue.capitalized }
   }
-  private var drawTool: DrawShape?
+  private var drawTool: DrawShape? {
+    didSet {
+      for (shape, button) in boardTools { button.state = drawTool == shape ? .on : .off }
+    }
+  }
+  private final class ToolButton: NSButton {
+    weak var board: Board?
+    override func keyDown(with event: NSEvent) {
+      if board?.traverseStops(event, from: self) != true { super.keyDown(with: event) }
+    }
+  }
+  private let boardTools: [(DrawShape, ToolButton)] = [
+    (.shapeWithText, ToolButton()), (.sticky, ToolButton()), (.connector, ToolButton()),
+    (.section, ToolButton()), (.text, ToolButton()), (.spec, ToolButton()),
+  ]
+  private let editSpecButton = ToolButton()
+  private var markdownLabels = ["Edit Markdown", "Cancel", "Apply"]
+
+  func configureBoardTools(_ labels: [String]) {
+    guard labels.count == 10 else { return }
+    for (i, entry) in boardTools.enumerated() {
+      entry.1.title = labels[i + 1]
+      entry.1.toolTip = labels[i + 1]
+    }
+    markdownLabels = Array(labels.suffix(3))
+    editSpecButton.title = markdownLabels[0]
+    editSpecButton.toolTip = markdownLabels[0]
+  }
+  private func showsBoardTool(_ shape: DrawShape) -> Bool {
+    guard let state, !state.tour, state.toolProfile?.allows(shape.rawValue) != false else { return false }
+    return state.boardMode ? shape != .spec : state.documentKind == "design" && shape == .spec
+  }
+  @objc private func chooseBoardTool(_ button: NSButton) {
+    guard let shape = boardTools.first(where: { $0.1 === button })?.0, showsBoardTool(shape) else { return }
+    armShape(shape)
+  }
+
+  private final class MarkdownSheet: NSPanel {
+    let source = NSTextView()
+    let error = NSTextField(wrappingLabelWithString: "")
+    let apply = NSButton()
+    let cancel = NSButton()
+    var onApply: (() -> Void)?
+
+    init(labels: [String], markdown: String) {
+      super.init(contentRect: CGRect(x: 0, y: 0, width: 560, height: 370),
+                 styleMask: [.titled], backing: .buffered, defer: false)
+      title = labels[0]
+      let scroll = NSScrollView(frame: CGRect(x: 20, y: 82, width: 520, height: 268))
+      scroll.hasVerticalScroller = true
+      scroll.borderType = .bezelBorder
+      source.frame.size = scroll.contentSize
+      source.minSize = scroll.contentSize
+      source.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+      source.isVerticallyResizable = true
+      source.autoresizingMask = [.width]
+      source.textContainer?.widthTracksTextView = true
+      source.isRichText = false
+      source.isAutomaticQuoteSubstitutionEnabled = false
+      source.isAutomaticDashSubstitutionEnabled = false
+      source.isAutomaticTextReplacementEnabled = false
+      source.allowsUndo = true
+      source.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+      source.setAccessibilityLabel(labels[0])
+      source.string = markdown
+      scroll.documentView = source
+      error.frame = CGRect(x: 20, y: 48, width: 520, height: 30)
+      error.textColor = .systemRed
+      cancel.title = labels[1]
+      cancel.keyEquivalent = "\u{1b}"
+      cancel.action = #selector(cancelEdit)
+      apply.title = labels[2]
+      apply.action = #selector(applyEdit)
+      var right: CGFloat = 540
+      for button in [apply, cancel] {
+        button.bezelStyle = .rounded
+        button.target = self
+        button.sizeToFit()
+        button.setFrameOrigin(CGPoint(x: right - button.frame.width, y: 12))
+        right = button.frame.minX - 8
+      }
+      for view in [scroll, error, cancel, apply] as [NSView] { contentView?.addSubview(view) }
+      initialFirstResponder = source
+    }
+
+    @objc private func cancelEdit() { sheetParent?.endSheet(self) }
+    @objc private func applyEdit() { onApply?() }
+  }
+  @objc private func editSpecSource() {
+    guard !busy, let state, let id = state.specTarget, let engine, let window,
+          window.attachedSheet == nil else { return }
+    struct Source: Decodable { let markdown: String }
+    let tab = active
+    func current(_ board: Board) -> Bool {
+      !board.closed && board.active == tab && board.engine === engine && board.state?.specTarget == id &&
+        board.state?.revision == state.revision && board.state?.visit == state.visit &&
+        board.state?.activePane == state.activePane
+    }
+    run { [self] in
+      let source: Source = try await engine.request(["op": "readSpec", "id": id,
+                                                   "revision": state.revision, "visit": state.visit])
+      guard current(self), window.attachedSheet == nil else { return }
+      let sheet = MarkdownSheet(labels: markdownLabels, markdown: source.markdown)
+      sheet.onApply = { [weak self, weak sheet, weak window] in
+        guard let self, let sheet, let window, window.attachedSheet === sheet, !self.busy else { return }
+        let markdown = sheet.source.string
+        guard current(self), markdown != source.markdown else { window.endSheet(sheet); return }
+        self.run {
+          sheet.source.isEditable = false
+          sheet.apply.isEnabled = false
+          sheet.cancel.isEnabled = false
+          defer {
+            sheet.source.isEditable = true
+            sheet.apply.isEnabled = true
+            sheet.cancel.isEnabled = true
+          }
+          do {
+            try await self.submit(["kind": "specSetMarkdown", "id": id, "markdown": markdown])
+            if window.attachedSheet === sheet { window.endSheet(sheet) }
+          } catch {
+            if !current(self) {
+              if window.attachedSheet === sheet { window.endSheet(sheet) }
+              throw error
+            }
+            sheet.error.stringValue = error.localizedDescription
+            sheet.makeFirstResponder(sheet.source)
+          }
+        }
+      }
+      window.beginSheet(sheet) { [weak self, weak window] _ in
+        if let self, let window { window.makeFirstResponder(self) }
+      }
+    }
+  }
+
+  private func connectorEndpoint(_ point: CGPoint, pane: Pane, index: Int, state: Snapshot) -> [String: Any] {
+    let world = pane.unproject(point)
+    var endpoint: [String: Any] = ["position": ["x": world.x, "y": world.y]]
+    if pane.bounds.contains(point),
+       let hit = state.layerHit(in: index, at: world, scale: pane.scale, deep: true, skipConnectors: true) {
+      endpoint["nodeId"] = hit.id
+    }
+    return endpoint
+  }
   private struct VectorPoint {
     var x: CGFloat
     var y: CGFloat
@@ -698,6 +849,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let pane: Pane
     let snapToPixels: Bool
     let parent: (id: String, transform: CGAffineTransform)?
+    var connectorStart: [String: Any]?
     var point: CGPoint?
     var geometry = ShapeGeometry(box: .zero)
     var box: CGRect { geometry.box }
@@ -711,10 +863,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let origin = local(start), end = local(point)
       let x = origin.x, y = origin.y
       var dx = end.x - x, dy = end.y - y
-      if shape == .line {
+      if shape == .line || shape == .connector {
         let angle = atan2(dy, dx) * 180 / .pi
         return ShapeGeometry(box: CGRect(x: x, y: y, width: hypot(dx, dy), height: 0),
-                             rotation: constrain ? floor(angle / 45 + 0.5) * 45 : angle)
+                             rotation: constrain && shape == .line ? floor(angle / 45 + 0.5) * 45 : angle)
       }
       if constrain {
         let size = max(abs(dx), abs(dy))
@@ -2679,6 +2831,23 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     inspectorScroll.autohidesScrollers = true
     inspectorScroll.documentView = inspectorContent
     addSubview(inspectorScroll)
+    for (shape, button) in boardTools {
+      button.board = self
+      button.target = self
+      button.action = #selector(chooseBoardTool(_:))
+      button.setButtonType(.pushOnPushOff)
+      button.bezelStyle = .rounded
+      button.setAccessibilityIdentifier("tool-" + shape.rawValue)
+      inspectorContent.addSubview(button)
+    }
+    editSpecButton.board = self
+    editSpecButton.target = self
+    editSpecButton.action = #selector(editSpecSource)
+    editSpecButton.bezelStyle = .rounded
+    editSpecButton.setAccessibilityIdentifier("edit-spec")
+    inspectorContent.addSubview(editSpecButton)
+    configureBoardTools(["Canvas tools", "Shape", "Sticky note", "Connector", "Section", "Text",
+                         "Spec", "Edit Markdown", "Cancel", "Apply"])
     for (label, menu) in zip(boxLabels, boxMenus) {
       inspectorContent.addSubview(label)
       menu.target = self
@@ -3409,7 +3578,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       inspectorScroll.frame = CGRect(x: bounds.width - 198, y: inspectorTop, width: 198,
                                      height: max(0, bounds.height - inspectorTop))
       let left: CGFloat = 4
-      let paneShift: CGFloat = -90
+      var toolsBottom: CGFloat = 4
+      for button in boardTools.map({ $0.1 }) + [editSpecButton] where !button.isHidden {
+        button.frame = CGRect(x: left, y: toolsBottom, width: 172, height: 28)
+        toolsBottom += 30
+      }
+      let paneShift = toolsBottom - 94
       fontFamilyMenu.frame = CGRect(x: left - 3, y: 94 + paneShift, width: 176, height: 26)
       fontFaceLabel.frame = CGRect(x: left + (mirrored ? 100 : 0), y: 126 + paneShift, width: 72, height: 18)
       fontFaceMenu.frame = CGRect(x: left + (mirrored ? -3 : 73), y: 122 + paneShift, width: 102, height: 26)
@@ -3504,7 +3678,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         channelLabels[i].frame = CGRect(x: x, y: colorTop + shift + 74, width: 40, height: 16)
         channels[i].frame = CGRect(x: x, y: colorTop + shift + 91, width: 40, height: 22)
       }
-      var vectorBottom: CGFloat = 4
+      var vectorBottom = toolsBottom
       for (index, menu) in vectorMenus.prefix(3).enumerated() where !menu.isHidden {
         vectorBottom = layoutInspectorOption(vectorLabels[index], menu, x: left, y: vectorBottom)
       }
@@ -4115,6 +4289,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func inspect() {
+    for (shape, button) in boardTools {
+      button.isEnabled = !busy
+      button.isHidden = !showsBoardTool(shape)
+    }
+    editSpecButton.isEnabled = !busy
+    editSpecButton.isHidden = state?.specTarget == nil
     let row: Layer?
     if let state, state.selection.count > 1 {
       row = nil
@@ -4249,6 +4429,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func present(_ next: Snapshot) {
+    boardModeChanged?(next.boardMode)
     hasLayers?(!next.tour && !next.rows.isEmpty)
     hasSelection?(!next.tour && !next.selection.isEmpty)
     canSplit?(!next.tour && (next.paneSelections?.count ?? 1) < 4)
@@ -4400,7 +4581,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     filename = tab?.filename ?? ""
     if pickers.contains(id) { picker?(id, focusTab) } else { selected?(id, focusTab) }
     if let state { present(state) }
-    else { showNotice(""); needsLayout = true; needsDisplay = true }
+    else {
+      boardModeChanged?(false)
+      showNotice(""); needsLayout = true; needsDisplay = true
+    }
     inspect()
     if !focusTab && state != nil { window?.makeFirstResponder(self) }
   }
@@ -4488,7 +4672,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func choose() {
     presentFilePanel { board, window in
       let panel = NSOpenPanel()
-      panel.allowedContentTypes = [UTType(filenameExtension: "fig") ?? .data]
+      panel.allowedContentTypes = ["fig", "jam"].compactMap { UTType(filenameExtension: $0) }
       panel.beginSheetModal(for: window) { [weak board] result in
         guard let board, result == .OK, let url = panel.url else { return }
         board.open(url)
@@ -4506,11 +4690,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     load(url, name: url.lastPathComponent)
   }
-  private func load(_ path: URL?, name: String, tour: Bool = false) {
-    run { [self] in try await loadDocument(path, name: name, tour: tour) }
+  private func load(_ path: URL?, name: String, tour: Bool = false, board: Bool = false) {
+    run { [self] in try await loadDocument(path, name: name, tour: tour, board: board) }
   }
   private func loadDocument(_ path: URL?, name: String, tour: Bool = false, bytes: Data? = nil,
-                            draftId: String? = nil, rememberFile: Bool = true) async throws {
+                            draftId: String? = nil, rememberFile: Bool = true, board: Bool = false) async throws {
     let next = Engine()
     pending = next
     defer {
@@ -4531,6 +4715,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
     }
     var message: [String: Any] = ["op": tour ? "tour" : "new", "name": name]
+    if board { message["documentKind"] = "board" }
     if let data {
       message = ["op": "open", "name": name, "data": data.base64EncodedString()]
       if let draftId {
@@ -4779,7 +4964,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           // The batch already owns the board. Showing the tab again clears Working…
           if existing.key != active { switchTab(existing.key) } else if let state { present(state) }
           await remember(file)
-        } else if path.pathExtension.lowercased() != "fig" {
+        } else if !["fig", "jam"].contains(path.pathExtension.lowercased()) {
           failures.append((documentErrors["unsupported"] ?? "Unsupported file. Choose a .fig document.") + " " + name)
         } else {
           do { try await loadDocument(file, name: path.lastPathComponent) }
@@ -4813,7 +4998,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let name = id == owner ? filename : tabs[id]?.filename ?? ""
     presentFilePanel { board, window in
       guard !closeAfter || snapshot.dirty else { return }
-      board.chooseSaveURL(window, name: name) { [weak board] url in
+      board.chooseSaveURL(window, name: name, fileExtension: snapshot.fileExtension) { [weak board] url in
         guard let board, let url, board.active == owner else { return }
         let current = id == owner ? board.state : board.tabs[id]?.state
         guard current?.revision == snapshot.revision else { return }
@@ -4827,19 +5012,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let suffix: String
     let message: String
 
-    func suggestion(for filename: String) -> String {
-      let stem = filename.lowercased().hasSuffix(".fig") ? String(filename.dropLast(4)) : filename
-      return stem + suffix + ".fig"
+    func suggestion(for filename: String, fileExtension: String = "fig") -> String {
+      let stem = [".fig", ".jam"].contains(where: filename.lowercased().hasSuffix)
+        ? String(filename.dropLast(4)) : filename
+      return stem + suffix + "." + fileExtension
     }
   }
   var savePanel = SavePanelLabels(prompt: "Save Copy", suffix: " copy",
                                   message: "Choose a new filename. Existing files cannot be replaced.")
 
-  private func chooseSaveURL(_ window: NSWindow, name: String? = nil, completion: @escaping (URL?) -> Void) {
+  private func chooseSaveURL(_ window: NSWindow, name: String? = nil, fileExtension: String? = nil,
+                             completion: @escaping (URL?) -> Void) {
+    let fileExtension = fileExtension ?? state?.fileExtension ?? "fig"
     let panel = NSSavePanel()
-    panel.allowedContentTypes = [UTType(filenameExtension: "fig") ?? .data]
+    panel.allowedContentTypes = [UTType(filenameExtension: fileExtension) ?? .data]
     panel.allowsOtherFileTypes = false
-    panel.nameFieldStringValue = savePanel.suggestion(for: name ?? filename)
+    panel.nameFieldStringValue = savePanel.suggestion(for: name ?? filename, fileExtension: fileExtension)
     panel.prompt = savePanel.prompt
     panel.message = savePanel.message
     panel.beginSheetModal(for: window) { result in
@@ -4848,14 +5036,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   func save(to url: URL, closeAfter: Bool = false, target: String? = nil) {
-    guard url.pathExtension.lowercased() == "fig" else {
-      showNotice(operationLabels["suffix"] ?? "Choose a filename ending in .fig.", key: "suffix")
-      return
-    }
     let id = target ?? active
     let background = id != active
     guard let state = background ? tabs[id]?.state : self.state,
           let engine = background ? tabs[id]?.engine : self.engine else { return }
+    guard url.pathExtension.lowercased() == state.fileExtension else {
+      let label = operationLabels["suffix"] ?? "Choose a filename ending in .fig."
+      showNotice(label.replacingOccurrences(of: ".fig", with: "." + state.fileExtension), key: "suffix")
+      return
+    }
     run(onSuccess: { [weak self] in
       guard closeAfter, let self else { return }
       if background {
@@ -4930,13 +5119,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   func insert() {
-    guard state?.tour != true else { return }
+    guard state?.tour == false, state?.boardMode == false else { return }
     apply(["kind": "create", "name": "Port witness", "x": 16, "y": 20, "width": 80, "height": 60])
   }
-  func armPolygon() { armPolygonalShape(.polygon) }
-  func armStar() { armPolygonalShape(.star) }
-  private func armPolygonalShape(_ shape: DrawShape) {
-    guard state?.tour == false, !busy, start == nil, !hand, zoomKey == nil, resizing == nil, !canReplaceText,
+  func armPolygon() { armShape(.polygon) }
+  func armStar() { armShape(.star) }
+  private func armShape(_ shape: DrawShape) {
+    guard state?.tour == false, state?.toolProfile?.allows(shape.rawValue) != false,
+          !busy, start == nil, !hand, zoomKey == nil, resizing == nil, !canReplaceText,
           window?.makeFirstResponder(self) == true, !busy else { return }
     if penDraft != nil { cancelOperation(nil) }
     else { clearHover() }
@@ -4944,6 +5134,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   func armVector(_ tool: VectorTool) {
     guard !closed, let state, !state.tour, !busy, start == nil, !hand, zoomKey == nil, resizing == nil,
+          state.toolProfile?.allows(tool.rawValue) != false,
           !canReplaceText, !state.page.isEmpty, window?.makeFirstResponder(self) == true, !busy else { return }
     if penDraft != nil { cancelOperation(nil) }
     else { clearHover() }
@@ -5321,17 +5512,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    let letter = typesOther(event, comma: false) ? [1: "s", 3: "f", 15: "r", 31: "o", 35: "p", 37: "l"][Int(event.keyCode)] : key?.lowercased()
+    let letter = typesOther(event, comma: false)
+      ? [1: "s", 2: "d", 3: "f", 7: "x", 15: "r", 17: "t", 31: "o", 35: "p", 37: "l"][Int(event.keyCode)]
+      : key?.lowercased()
     let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line, "f": .frame]
-    let shape = flags == [.shift] ? (letter == "s" ? DrawShape.section : nil) : flags.isEmpty ? letter.flatMap { shapes[$0] } : nil
-    if (flags.isEmpty || flags == [.shift]), letter == "p" {
+    let shortcut = letter.map { (flags == [.shift] ? "Shift+" : "") + $0.uppercased() }
+    let modeTool = shortcut.flatMap { state.toolProfile?.toolKeys[$0] }.flatMap(DrawShape.init(rawValue:))
+    var shape: DrawShape?
+    if flags.isEmpty || flags == [.shift] {
+      if state.boardMode || modeTool == .spec { shape = modeTool }
+      else if flags == [.shift] { shape = letter == "s" ? .section : nil }
+      else { shape = letter.flatMap { shapes[$0] } }
+    }
+    if !state.boardMode, (flags.isEmpty || flags == [.shift]), letter == "p" {
       if !event.isARepeat { armVector(flags == [.shift] ? .pencil : .pen) }
     } else if let shape {
-      if !event.isARepeat && !busy && start == nil && !hand && zoomKey == nil && resizing == nil {
-        if penDraft != nil { cancelOperation(nil) }
-        else { clearHover() }
-        drawTool = shape
-      }
+      if !event.isARepeat { armShape(shape) }
     } else if flags == [.shift], event.keyCode == 5 || event.keyCode == 15 {
       if event.isARepeat {
         if guideDrag != nil { cancelOperation(nil) }
@@ -5372,7 +5568,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   // buttons of the font notice, then the dividers, then the toolbar.
   var noticeStops: (() -> [NSView])?
   func traverseStops(_ event: NSEvent, from view: NSView) -> Bool {
-    let stops: [NSView] = (noticeStops?() ?? []) + handles.prefix(dividers.count).map { $0 }
+    let tools = inspectorScroll.isHidden ? [] : (boardTools.map { $0.1 } + [editSpecButton])
+      .filter { !$0.isHidden && $0.isEnabled }
+    let stops: [NSView] = (noticeStops?() ?? []) + handles.prefix(dividers.count).map { $0 } + tools
     guard event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .option, .control]),
           let window, window.firstResponder === view, !stops.isEmpty else { return false }
     let backwards = event.modifierFlags.contains(.shift)
@@ -5407,6 +5605,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
     }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    if state.boardMode && flags.isEmpty && [51, 117].contains(event.keyCode) && !hand && zoomKey == nil,
+       state.selection.count == 1, let row = state.selected, row.locked != true {
+      if !event.isARepeat { apply(["kind": "delete", "id": row.id]) }
+      return true
+    }
+    if flags.isEmpty && [36, 76].contains(event.keyCode) && state.specTarget != nil && !hand && zoomKey == nil {
+      if !event.isARepeat { editSpecSource() }
+      return true
+    }
     if event.keyCode == 53 && flags.isEmpty {
       select([])
       return true
@@ -6024,7 +6231,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           let typingRecorded = try await submit(intent)
           guard !closed, let updated = self.state, updated.labelTarget == id else { return }
           let offset = range.start + replacement.utf16.count
-          let result: LabelSelection = try await engine.request(["op": "selectText", "id": id,
+          var result: LabelSelection = try await engine.request(["op": "selectText", "id": id,
             "revision": updated.revision, "visit": updated.visit,
             "position": ["motion": "retain", "extend": false, "offset": offset, "anchor": offset] as [String: Any]])
           guard !closed else { return }
@@ -6044,9 +6251,34 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             }
             redo.removeAll()
           }
+          var latest = updated
+          if typed, replacement == " ", updated.boardMode, updated.textTarget == id,
+             result.offset == result.anchor, (0...result.text.utf16.count).contains(result.offset) {
+            let offset = result.offset
+            let text = result.text as NSString
+            let newline = text.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: offset))
+            let first = newline.location == NSNotFound ? 0 : newline.location + 1
+            let prefix = text.substring(with: NSRange(location: first, length: offset - first))
+            if ["- ", "* ", "1. ", "[] ", "[ ] ", "[x] "].contains(prefix) {
+              try await submit(["kind": "boardListShorthand", "id": id, "caret": offset])
+              guard !closed, let converted = self.state, converted.labelTarget == id else { return }
+              latest = converted
+              if converted.revision != updated.revision {
+                let plain = result
+                result = try await engine.request(["op": "selectText", "id": id,
+                  "revision": converted.revision, "visit": converted.visit,
+                  "position": ["motion": "retain", "extend": false, "offset": first, "anchor": first] as [String: Any]])
+                guard !closed else { return }
+                undo.append((plain, result))
+                self.typingGroup = nil
+                grouped = nil
+                redo.removeAll()
+              }
+            }
+          }
           current = result
           if !labelEdits.isEmpty { continue }
-          finishLabelMeasurement(result, updated)
+          finishLabelMeasurement(result, latest)
           return
         }
         if let current, case .format(let toggle, let tab, let link, let value) = labelEdits.first {
@@ -6797,6 +7029,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard !busy, start == nil, pane.scale >= minZoom,
             window?.makeFirstResponder(self) == true, let shape = drawTool, !busy else { return }
       selectedGuide = nil
+      if shape == .sticky || shape == .spec {
+        let point = pane.unproject(p)
+        cancelOperation(nil)
+        apply(["kind": shape == .sticky ? "stickyCreate" : "specCreate", "x": point.x, "y": point.y])
+        return
+      }
       if shape == .pen || shape == .pencil {
         var draft = penDraft ?? VectorDraft(tool: shape == .pen ? .pen : .pencil, tab: active, page: state.page,
                                             index: index, visit: state.visit, revision: state.revision, pane: pane)
@@ -6824,7 +7062,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let parent = shape == .rectangle ? DrawFrame.target(in: state.drawFrames ?? [], at: pane.unproject(p)) : nil
       shapeDraft = ShapeDraft(shape: shape, tab: active, page: state.page, index: index,
                               visit: state.visit, revision: state.revision, pane: pane,
-                              snapToPixels: snapToPixels, parent: parent)
+                              snapToPixels: snapToPixels && !state.boardMode, parent: parent,
+                              connectorStart: shape == .connector ? connectorEndpoint(p, pane: pane, index: index, state: state) : nil)
       return
     }
     selectedGuide = nil
@@ -7192,15 +7431,34 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return
     }
     if let draw = shapeDraft, let start {
-      let geometry = draw.geometry(from: start, to: convert(event.locationInWindow, from: nil),
+      let end = convert(event.locationInWindow, from: nil)
+      let geometry = draw.geometry(from: start, to: end,
                                   constrain: event.modifierFlags.contains(.shift))
       let box = geometry.box
       let surfaces = panes.isEmpty ? [singlePane] : panes
       cancelOperation(nil)
       guard !busy, let state, active == draw.tab, state.page == draw.page, state.visit == draw.visit,
             state.revision == draw.revision, (state.activePane ?? 0) == draw.index,
-            surfaces.indices.contains(draw.index), surfaces[draw.index] == draw.pane,
-            (draw.shape == .line ? box.width > 0 : box.width >= 1 && box.height >= 1) else { return }
+            surfaces.indices.contains(draw.index), surfaces[draw.index] == draw.pane else { return }
+      if let connectorStart = draw.connectorStart {
+        guard box.width * draw.pane.scale >= 3 else { return }
+        apply(["kind": "connectorCreate", "start": connectorStart,
+               "end": connectorEndpoint(end, pane: draw.pane, index: draw.index, state: state)])
+        return
+      }
+      if draw.shape == .shapeWithText {
+        var intent: [String: Any] = ["kind": "shapeWithTextCreate", "x": box.minX, "y": box.minY]
+        if !box.isEmpty { intent["width"] = box.width; intent["height"] = box.height }
+        apply(intent)
+        return
+      }
+      if draw.shape == .text {
+        apply(["kind": "create", "shape": "TEXT", "name": boardTools.first(where: { $0.0 == .text })?.1.title ?? "Text",
+               "x": box.minX, "y": box.minY, "width": box.width == 0 ? 160 : box.width,
+               "height": box.height == 0 ? 28 : box.height])
+        return
+      }
+      guard draw.shape == .line ? box.width > 0 : box.width >= 1 && box.height >= 1 else { return }
       var intent: [String: Any] = ["kind": "create", "shape": draw.shape.rawValue, "name": draw.shape.name,
                                    "x": box.minX, "y": box.minY, "width": box.width, "height": box.height]
       if let rotation = geometry.rotation { intent["rotation"] = rotation }

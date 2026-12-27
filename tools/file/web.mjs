@@ -7236,7 +7236,7 @@ async function queuedSection(browser, engine, mode = "touch") {
     await tab.evaluate(() => {
       const post = Worker.prototype.postMessage;
       Worker.prototype.postMessage = function (message, ...args) {
-        if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+        if (message.intent?.kind !== "positionSelection") return post.call(this, message, ...args);
         Worker.prototype.postMessage = post;
         window.finishEdit = () => post.call(this, message, ...args);
       };
@@ -12983,7 +12983,7 @@ async function draftBox(browser, engine) {
       await tab.evaluate(() => {
         const post = Worker.prototype.postMessage;
         Worker.prototype.postMessage = function (message, ...args) {
-          if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+          if (message.intent?.kind !== "positionSelection") return post.call(this, message, ...args);
           Worker.prototype.postMessage = post;
           window.finishEdit = () => post.call(this, message, ...args);
         };
@@ -13485,7 +13485,7 @@ async function firstMove(browser, engine) {
     await tab.evaluate(() => {
       const post = Worker.prototype.postMessage;
       Worker.prototype.postMessage = function (message, ...args) {
-        if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+        if (message.intent?.kind !== "positionSelection") return post.call(this, message, ...args);
         Worker.prototype.postMessage = post;
         window.sendDraft = () => post.call(this, message, ...args);
       };
@@ -16250,7 +16250,7 @@ async function canvasCheckBoxes(browser, engine) {
     await tab.evaluate(() => {
       const post = Worker.prototype.postMessage;
       Worker.prototype.postMessage = function(message, ...args) {
-        if (message.intent?.kind !== "move") return post.call(this, message, ...args);
+        if (message.intent?.kind !== "positionSelection") return post.call(this, message, ...args);
         Worker.prototype.postMessage = post;
         window.resumeCoordinate = () => post.call(this, message, ...args);
       };
@@ -20330,9 +20330,11 @@ async function labelCarets(browser, engine) {
 async function zoomTurnedLabel(canvas, tab) {
   await canvas.evaluate(c => {
     const { e, f } = c.getContext("2d").getTransform(), box = c.getBoundingClientRect();
-    for (let i = 0; i < 10; i++)
+    // A pinch on every platform. Whole deltas are mouse notches on Linux,
+    // and so is any nonzero wheelDelta on WebKitGTK.
+    for (let i = 0; i < 100; i++)
       c.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true,
-        deltaY: -5, clientX: Math.round(box.left + e + 120), clientY: Math.round(box.top + f + 170) }));
+        deltaY: -0.5, clientX: Math.round(box.left + e + 120), clientY: Math.round(box.top + f + 170) }));
   });
   await tab.waitForFunction(c => Math.abs(c.getContext("2d").getTransform().a - 2) < 0.00001, await canvas.elementHandle());
 }
@@ -27689,6 +27691,81 @@ async function updateLibrary(browser, engine) {
   }
 }
 
+async function placeSvgVectors(browser, engine) {
+  const markup = '<svg id="Pasted mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">' +
+    '<g id="Badge"><path id="Triangle" fill="#1279b0" d="M10 65L50 10L90 65Z"/></g></svg>';
+  const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
+  try {
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    await tab.getByTestId("home-new-design").click();
+    const canvas = tab.getByLabel("Drawing", { exact: true });
+    const ready = n => tab.locator(`[data-revision="${n}"][aria-busy="false"]`).waitFor();
+    const layers = tab.locator(".layers");
+    const pasted = layers.locator("button").filter({ hasText: /^Pasted mark$/ });
+    const dropped = layers.locator("button").filter({ hasText: /^Dropped mark$/ });
+    const pixels = () => canvas.evaluate(el => el.toDataURL());
+    await ready(0);
+    const blank = await pixels();
+    await canvas.focus();
+    assert.equal(await canvas.evaluate((el, markup) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("image/svg+xml", markup);
+      return el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, composed: true, cancelable: true }));
+    }, markup), false);
+    await ready(1);
+    await expect(pasted).toHaveAttribute("aria-pressed", "true");
+    const afterPaste = await pixels();
+    assert.notEqual(afterPaste, blank);
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await expect(pasted).toHaveCount(0);
+    assert.equal(await pixels(), blank);
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    await expect(pasted).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await pixels(), afterPaste);
+
+    assert.equal(await canvas.evaluate((el, markup) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File([markup.replace("#1279b0", "#e97922")], "Dropped mark.svg"));
+      const { left, top } = el.getBoundingClientRect();
+      return el.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, composed: true, cancelable: true,
+        clientX: left + 190, clientY: top + 160 }));
+    }, markup), false);
+    await ready(4);
+    await expect(dropped).toHaveAttribute("aria-pressed", "true");
+    const afterDrop = await pixels();
+    assert.notEqual(afterDrop, afterPaste);
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    await expect(dropped).toHaveCount(0);
+    assert.equal(await pixels(), afterPaste);
+    await tab.getByTestId("redo").click();
+    await ready(6);
+    await expect(dropped).toHaveAttribute("aria-pressed", "true");
+    assert.equal(await pixels(), afterDrop);
+
+    const paths = layers.locator("button").filter({ hasText: /^Triangle$/ });
+    await expect(paths).toHaveCount(2);
+    await paths.last().click();
+    const vertex = tab.getByLabel("Vertex", { exact: true });
+    const radius = tab.getByLabel("Vertex radius", { exact: true });
+    await vertex.selectOption({ value: "1" });
+    await radius.fill("12");
+    await radius.press("Enter");
+    await ready(7);
+    await expect(radius).toHaveValue("12");
+    assert.notEqual(await pixels(), afterDrop, "SVG vertex radius did not change the rendered artwork");
+    await tab.screenshot({ path: (process.env.SVG_PLACEMENT_CAPTURE ?? capture) + "/" + engine + "-svg-placement.png" });
+    console.log("Passed SVG paste, file drop, history and vector editing", engine, browser.version());
+  } finally {
+    await tab.close();
+  }
+}
+
 async function drawVectors(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
   try {
@@ -30390,6 +30467,170 @@ async function repeatedNudge(browser, engine) {
   }
 }
 
+async function mixedPosition(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
+  });
+  const tab = profile.pages()[0] ?? await profile.newPage();
+  tab.setDefaultTimeout(8000);
+  try {
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.positionRows = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    const action = id => tab.getByTestId(id).click();
+    await action("welcome-skip");
+    const open = tab.waitForEvent("filechooser");
+    await action("home-open");
+    await (await open).setFiles(capture + "/position.fig");
+    const board = tab.locator("[data-revision][aria-busy]");
+    const idle = revision => board.and(tab.locator(`[data-revision="${revision}"][aria-busy="false"]`));
+    const rows = () => tab.evaluate(() => window.positionRows);
+    const canvas = tab.getByLabel("Drawing");
+    const [x, y] = [tab.locator(".coordinates input").nth(0), tab.locator(".coordinates input").nth(1)];
+    await idle(0).waitFor();
+    const initial = await rows(), locked = initial.find(row => row.name === "Locked");
+    const ids = initial.map(row => row.id);
+    const all = ids.join(",");
+    const order = await board.getAttribute("data-children");
+    const select = selection => idle(0).and(tab.locator(`[data-selection="${selection}"]`)).waitFor();
+    const original = [["Blue", 120, 150.00390625], ["Green", 260, 150], ["Locked", 430, 150]];
+    const aligned = [["Blue", 120, 150], ...original.slice(1)];
+    const moved = (x, y) => [["Blue", x, y], ["Green", x, y], original[2]];
+    const check = async (revision, expected, selection = all) => {
+      await idle(revision).and(tab.locator(`[data-selection="${selection}"]`)).waitFor();
+      assert.deepEqual((await rows()).map(row => [row.name, row.x, row.y]), expected,
+        engine + " absolute position and row order");
+      assert.equal(await board.getAttribute("data-children"), order, engine + " tree order");
+      assert.equal(await board.getAttribute("data-selection"), selection, engine + " selection");
+    };
+    await tab.locator(`[data-layer="${locked.id}"]`).click();
+    await select(locked.id);
+    assert.equal(await x.isDisabled(), true, engine + " locked position disabled");
+    await check(0, original, locked.id);
+    assert.equal(await board.getAttribute("data-undo"), "");
+
+    await canvas.focus();
+    await tab.keyboard.press("ControlOrMeta+a");
+    await select(all);
+    assert.equal(await x.getAttribute("placeholder"), "Mixed", engine + " mixed X placeholder");
+    assert.notEqual(await x.getAttribute("data-mixed"), null);
+    assert.equal(await x.inputValue(), "");
+    assert.equal(await y.getAttribute("data-mixed"), null);
+    assert.equal(await y.inputValue(), "150");
+    await x.fill("33");
+    await x.press("Escape");
+    await check(0, original);
+    assert.equal(await x.inputValue(), "");
+    await y.fill("");
+    await canvas.focus();
+    await check(0, original);
+    assert.equal(await y.inputValue(), "150");
+    assert.equal(await board.getAttribute("data-undo"), "");
+
+    await y.focus();
+    await canvas.focus();
+    await check(0, original);
+    await y.fill("");
+    await y.pressSequentially("150");
+    await y.press("Enter");
+    await check(1, aligned);
+
+    await x.fill("0");
+    await x.press("Enter");
+    await check(2, moved(process.env.PENCIL_MIXED_POSITION_NEGATIVE === "1" ? 1 : 0, 150));
+    await action("undo");
+    await check(3, aligned);
+    await action("undo");
+    await check(4, original);
+    assert.equal(await board.getAttribute("data-undo"), "");
+    await action("redo");
+    await check(5, aligned);
+    await action("redo");
+    await check(6, moved(0, 150));
+    await y.fill("204.25");
+    await canvas.focus();
+    await check(7, moved(0, 204.25));
+    await action("undo");
+    await check(8, moved(0, 150));
+    await action("redo");
+    await check(9, moved(0, 204.25));
+
+    const png = capture + "/" + engine + "-mixed-position.png";
+    await tab.screenshot({ path: png });
+    await tab.evaluate(() => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message.intent?.kind !== "positionSelection") return post.call(this, message, ...args);
+        Worker.prototype.postMessage = post;
+        window.releaseMixedPosition = () => post.call(this, message, ...args);
+      };
+    });
+    const point = async (x, y) => {
+      const bounds = await canvas.boundingBox();
+      const [left, top] = await canvas.evaluate((c, [x, y]) => {
+        const p = c.getContext("2d").getTransform().transformPoint({ x, y });
+        return [p.x / devicePixelRatio, p.y / devicePixelRatio];
+      }, [x, y]);
+      await tab.mouse.move(bounds.x + left, bounds.y + top);
+    };
+    await y.fill("310");
+    await point(30, 227);
+    await tab.mouse.down();
+    await tab.waitForFunction(() => !!window.releaseMixedPosition);
+    await point(62, 227);
+    await tab.mouse.up();
+    await tab.evaluate(() => window.releaseMixedPosition());
+    await idle(11).waitFor();
+    const translatedX = (await rows()).find(row => row.name === "Blue").x;
+    assert.ok(Math.abs(translatedX - 32) <= 2, engine + " dragging after blur translates the selected group");
+    await check(11, moved(translatedX, 310));
+    await action("undo");
+    await check(12, moved(0, 310));
+    await action("undo");
+    await check(13, moved(0, 204.25));
+
+    await y.fill("310");
+    await point(30, 277);
+    await tab.mouse.down();
+    await check(14, moved(0, 310));
+    await point(62, 286);
+    await tab.mouse.up();
+    await idle(15).waitFor();
+    const snapped = (await rows()).find(row => row.name === "Blue");
+    assert.equal(snapped.y, 320, engine + " group snaps to the guide after the position reply");
+    await check(15, moved(snapped.x, 320));
+    await action("undo");
+    await check(16, moved(0, 310));
+    await action("undo");
+    await check(17, moved(0, 204.25));
+    await action("save");
+    await idle(17).and(tab.locator('[data-saved="17"]')).waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = capture + "/" + engine + "-mixed-position.fig";
+    await (await download).saveAs(copy);
+    await tab.locator("#open-fig-file").setInputFiles(copy);
+    await check(0, moved(0, 204.25), "");
+    assert.equal(await board.getAttribute("data-undo"), "");
+    if (engine === "chromium" && process.env.PENCIL_MIXED_POSITION_PNG)
+      await writeFile(process.env.PENCIL_MIXED_POSITION_PNG, await readFile(png));
+    console.log("Passed mixed X/common Y, Enter and blur, Escape and invalid input, locked refusal, selection and order, undo/redo and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function sectionCollapse(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1,
@@ -30574,6 +30815,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (copyStaleOnly) await paintCopyStale(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
+        else if (authoringOnly && process.env.PENCIL_MIXED_POSITION === "1") await mixedPosition(client, engine);
         else if (authoringOnly && process.env.PENCIL_SECTION_COLLAPSE === "1") await sectionCollapse(client, engine);
         else if (authoringOnly) {
           const nudgeOnly = process.env.PENCIL_REPEATED_NUDGE === "1";
@@ -30581,6 +30823,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
             await authorComponents(client, engine);
             await updateLibrary(client, engine);
             await drawVectors(client, engine);
+            await placeSvgVectors(client, engine);
             if (process.env.PENCIL_SHIFT_RESIZE !== "1") {
               await drawRectangle(client, engine);
               await drawAdditionalShapes(client, engine);
@@ -30590,8 +30833,10 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
           if (!nudgeOnly && process.env.PENCIL_SHIFT_RESIZE !== "1") await altDuplicate(client, engine);
           if (nudgeOnly || (process.env.PENCIL_SHIFT_RESIZE !== "1" && process.env.PENCIL_ALT_DUPLICATE !== "1"))
             await repeatedNudge(client, engine);
-          if (!nudgeOnly && process.env.PENCIL_SHIFT_RESIZE !== "1" && process.env.PENCIL_ALT_DUPLICATE !== "1")
+          if (!nudgeOnly && process.env.PENCIL_SHIFT_RESIZE !== "1" && process.env.PENCIL_ALT_DUPLICATE !== "1") {
             await sectionCollapse(client, engine);
+            await mixedPosition(client, engine);
+          }
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
