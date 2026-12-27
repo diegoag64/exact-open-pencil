@@ -441,6 +441,21 @@ export const gapLabels = {
   "zh-CN": { HORIZONTAL: "水平间距", VERTICAL: "垂直间距" },
 };
 
+export const variableModeLabels = {
+  "en": ["Variable mode", "Inherit", "Unavailable mode"],
+  "ar": ["وضع المتغير", "وراثة", "وضع غير متاح"],
+  "de": ["Variablenmodus", "Erben", "Nicht verfügbarer Modus"],
+  "es": ["Modo de variable", "Heredar", "Modo no disponible"],
+  "fr": ["Mode de variable", "Hériter", "Mode indisponible"],
+  "it": ["Modalità variabile", "Eredita", "Modalità non disponibile"],
+  "ja": ["変数モード", "継承", "利用できないモード"],
+  "ko": ["변수 모드", "상속", "사용할 수 없는 모드"],
+  "pl": ["Tryb zmiennej", "Dziedzicz", "Niedostępny tryb"],
+  "pt-BR": ["Modo de variável", "Herdar", "Modo indisponível"],
+  "ru": ["Режим переменной", "Наследовать", "Недоступный режим"],
+  "zh-CN": ["变量模式", "继承", "模式不可用"],
+};
+
 export const flexAlignmentLabels = {
   "en": ["Alignment", "Auto", "Align top", "Align center vertically", "Align bottom", "Align left", "Align center horizontally", "Align right"],
   "ar": ["المحاذاة", "تلقائي", "محاذاة للأعلى", "توسيط عمودي", "محاذاة للأسفل", "محاذاة لليسار", "توسيط أفقي", "محاذاة لليمين"],

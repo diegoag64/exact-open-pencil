@@ -791,6 +791,15 @@ async function projection(index = chapter, prepared) {
         .filter(node => node.type === "COMPONENT" && !node.internalOnly && node.id !== single.componentId)
         .map(({ id, name }) => ({ id, name }));
     }
+    state.variableModes = single ? graph.getLiveCollections()
+      .filter(collection => collection.modes.length)
+      .map(({ id, name, modes }) => ({
+        collectionId: id,
+        collectionName: name,
+        modes: modes.map(({ modeId, name }) => ({ id: modeId, name })),
+        explicitModeId: single.variableModes[id] ?? null,
+        effectiveModeId: graph.getNodeVariableModeId(single.id, id),
+      })) : [];
     state.drawFrames = drawFrames(state.page);
     if (state.selection.length === 1) {
       const node = graph.getNode(state.selection[0]);
