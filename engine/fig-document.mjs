@@ -127,7 +127,7 @@ async function fonts() {
   }
 }
 
-let archive, graph, session, view, ticket;
+let archive, graph, session, view, agentView, ticket;
 // Views share the document writer and raster cache. Each attachment owns its selection.
 let tree;
 // Until a zoom is chosen the host fits content to its available canvas.
@@ -2577,6 +2577,25 @@ async function inspectLocalLibrary(data) {
 
 export const automationSession = () => chapters ? null : session;
 export const canRunAutomation = () => !ticket;
+export function agentViews() {
+  if (chapters) return null;
+  const agent = agentView ??= session.attach("agent", "move");
+  function checkMove(intent) {
+    const { page } = agent.sync(-1);
+    if (!movableNestedFrame(graph, graph.getNode(intent.id), page)) return;
+    const root = graph.closest(intent.id, node => node.parentId === page);
+    return withEditTrial(root, page, intent, checkTrialRaster);
+  }
+  return { view: { ...agent, checkMove }, visible: () => view };
+}
+
+function checkTrialRaster(preview, node) {
+  return withHeadlessExport(async renderer => {
+    await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
+    await renderer.prepareForExport(preview, node.parentId, [node.id]);
+    withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
+  });
+}
 
 function motionViewport(viewport = {}) {
   const { x, y, width, height, scale } = viewport;
@@ -3062,11 +3081,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   if (layoutRoot) {
     await withEditTrial(layoutRoot, current.page, intent, async (preview, node) => {
       if (intent.kind === "resize" && !supportedBox(preview.getNode(intent.id))) throw new UnsupportedPage();
-      await withHeadlessExport(async renderer => {
-        await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
-        await renderer.prepareForExport(preview, node.parentId, [node.id]);
-        withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
-      });
+      await checkTrialRaster(preview, node);
     });
   }
   if (intent.kind === "connectorCreate") {

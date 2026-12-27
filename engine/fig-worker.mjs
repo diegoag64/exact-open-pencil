@@ -4,6 +4,7 @@ import { createAutomationHost } from "./automation.mjs";
 import { attachBrowserAutomationTransport } from "./automation-browser.mjs";
 import { createPortRoomTransport } from "./room-port.mjs";
 import { openYjsRoom } from "./yjs-room.mjs";
+import { createAgentHost } from "./agent-host.mjs";
 
 // One worker owns the loaded graph, the editor and its original archive.
 // Queue requests from startup, including while Taffy initializes.
@@ -76,6 +77,7 @@ const roomActions = {
   roomUnfollow: room => room.unfollow(),
   roomSetBackgrounded: (room, data) => room.setBackgrounded(data.backgrounded),
 };
+let agentHost, agentClosed = false;
 
 function requestConsent({ clientName, origin, target, access }, { signal }) {
   if (signal.aborted || automationClosed) return { approved: false };
@@ -127,6 +129,36 @@ function attachAutomation(module, { origin, tabId, allowedOrigins }, port) {
   port.addEventListener("close", () => transports.delete(transport), { once: true });
 }
 
+function enqueue(work) {
+  const done = queue.then(async module => {
+    await work(module);
+    return module;
+  });
+  queue = done.catch(() => import("./fig-document.mjs"));
+  return done;
+}
+
+function attachAgent(module, port) {
+  const views = !agentClosed && module.agentViews();
+  if (!views) return port.close();
+  agentHost ??= createAgentHost({
+    ...views, enqueue,
+    ready: module.canRunAutomation,
+    publish: state => self.postMessage({ agentState: state }),
+    changed: () => self.postMessage({ agentChanged: true }),
+  });
+  agentHost.connect(port);
+}
+
+// Controls that arrive before the provider attaches wait behind it.
+function controlAgent({ action, prompt }) {
+  const run = () => agentHost?.control(action, prompt)
+    .catch(error => console.warn("Could not control the agent", error));
+  if (agentHost) run();
+  // Do not return the control to the queue it is waiting on.
+  else enqueue(() => { run(); });
+}
+
 self.onmessage = ({ data, ports }) => {
   if (Object.hasOwn(roomActions, data.op)) {
     queue = queue.then(async module => {
@@ -148,6 +180,23 @@ self.onmessage = ({ data, ports }) => {
       try { leaveRoom(); }
       finally { self.postMessage({ roomClosed: true }); }
     });
+    return;
+  }
+  if (data.agentAttach && ports[0]) {
+    enqueue(module => attachAgent(module, ports[0])).catch(error => {
+      ports[0].close();
+      console.warn("Could not attach an agent", error);
+    });
+    return;
+  }
+  if (data.agentControl) {
+    controlAgent(data.agentControl);
+    return;
+  }
+  if (data.agentClose) {
+    agentClosed = true;
+    agentHost?.close();
+    self.postMessage({ agentClosed: true });
     return;
   }
   if (data.automationAttach && ports[0]) {
