@@ -2,6 +2,7 @@
 // Wraps @open-pencil/core editor vector/pen/pencil/line-end actions and ports
 // the stroke endpoint inspection, editing and swapping rules out of Vue.
 import { canMakeBooleanSourceNode, flattenNodesToVectorProps } from "@open-pencil/core/canvas";
+import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { extractExportGraph, svgFormat } from "@open-pencil/core/io";
 import {
   createSVGNodesFromImport,
@@ -60,14 +61,13 @@ function exactBooleanOutlines(renderer, graph, node) {
     Matrix.multiply(toNode, [1, 0, flat.x, 0, 1, flat.y, 0, 0, 1]),
     flat.vectorNetwork,
   );
+  // The network forgets where one open contour ends and the next starts at the same point.
+  const [outline] = new FigmaAPI(graph, { renderer: () => renderer }).getNodeById(node.id).fillGeometry;
+  const loose = looseSegments(network).map((segment) => network.segments.indexOf(segment));
   // SVG fills open contours with the closed ones, so a region and its loose runs share one path.
-  const runs = [];
-  let previous;
-  for (const segment of looseSegments(network)) {
-    if (previous?.end !== segment.start) runs.push([]);
-    runs.at(-1).push(network.segments.indexOf(segment));
-    previous = segment;
-  }
+  const runs = (outline?.data.split(/(?=M)/) ?? [])
+    .filter((contour) => !contour.includes("Z"))
+    .map((contour) => loose.splice(0, contour.match(/[LQC]/g)?.length ?? 0));
   const loops = [...network.regions.flatMap((region) => region.loops), ...runs];
   const windingRule = network.regions[0]?.windingRule ?? "NONZERO";
   return regionSVGPaths({ ...network, regions: [{ windingRule, loops }] }, null).map((d) => ({ d, windingRule }));

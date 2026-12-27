@@ -1290,6 +1290,28 @@ await runCase("precise_svg_exchange_handles_rotated_booleans_strokes_and_clips",
   const holedPixels = await renderNodeRgba(holedGraph, holedFrame.id);
   assertEdgeDrift(holedPixels, await renderNodeRgba(reread.graph, reread.imported.id), 0, 0, "OPEN_HOLE_SVG_PIXELS");
 
+  const forked = makeEditor();
+  const forkedGraph = forked.editor.graph;
+  const forkedFrame = forkedGraph.createNode("FRAME", forked.pageId, { width: 100, height: 100, fills: [] });
+  // A region of two open loops, the second starting where the first ends, as a filled SVG path can hold.
+  const fork = forkedGraph.createNode("VECTOR", forkedFrame.id, {
+    x: 10, y: 10, width: 80, height: 80, fills,
+    vectorNetwork: {
+      vertices: [[0, 0], [80, 0], [40, 40], [80, 80], [0, 80]].map(([x, y]) => ({ x, y })),
+      segments: [straight(0, 1), straight(1, 2), straight(2, 3), straight(3, 4)],
+      regions: [{ windingRule: "NONZERO", loops: [[0, 1], [2, 3]] }],
+    },
+  });
+  const joined = forkedGraph.createNode("BOOLEAN_OPERATION", forkedFrame.id, { width: 100, height: 100, booleanOperation: "UNION", fills }).id;
+  forkedGraph.reparentNode(fork.id, joined);
+  const forkedSVG = await exportVectorSVG(forkedGraph, forkedFrame.id, renderer);
+  const coreSVG = (await svgFormat.exportContent({ graph: forkedGraph, target: { scope: "node", nodeId: forkedFrame.id } })).data;
+  const moves = (svg) => [...svg.match(/\sd="([^"]*)"/)[1].matchAll(/M([^LCZ]*)/g)].map((match) => match[1].trim()).sort();
+  assert(moves(coreSVG).length > 1, "fixture must draw more than one contour");
+  const reforked = await exchangeSVG(forkedGraph, forkedFrame.id);
+  assertEdgeDrift(await renderNodeRgba(forkedGraph, forkedFrame.id), await renderNodeRgba(reforked.graph, reforked.imported.id), 0, 0, "FORKED_CONTOUR_SVG_PIXELS");
+  assert.deepEqual(moves(forkedSVG), moves(coreSVG), "each open contour keeps its own start");
+
   const twins = makeEditor();
   const twinGraph = twins.editor.graph;
   const twinFrame = twinGraph.createNode("FRAME", twins.pageId, { width: 200, height: 100, fills: [] });
