@@ -156,6 +156,10 @@ button:disabled {cursor:default;color:var(--muted)}
 .layers button[aria-pressed=true]{background:var(--selected);color:var(--surface)}
 .layers button::before {content:"□";margin-right:8px}
 .layers button.frame::before {content:"#"}
+.layers button[data-depth]:not([data-depth="0"]) {padding-inline-start:calc(8px + var(--depth) * 14px)}
+.layers button[data-drop="into"] {outline:2px solid var(--primary);outline-offset:-2px}
+.layers button[data-drop="before"] {box-shadow:inset 0 2px 0 0 var(--primary)}
+.layers button[data-drop="after"] {box-shadow:inset 0 -2px 0 0 var(--primary)}
 .decorations {display:flex;gap:4px;margin-top:8px}
 .decorations button {width:32px;height:32px;text-align:center;font-weight:600}
 .decorations button[aria-pressed=true] {background:var(--selected);color:var(--surface)}

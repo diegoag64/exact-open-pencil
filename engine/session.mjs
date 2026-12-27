@@ -18,6 +18,7 @@ import { isEqual } from "es-toolkit/predicate";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
+import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
 import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
@@ -32,11 +33,21 @@ const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 
-export function movableNestedFrame(graph, node, page) {
-  const plain = frame => frame.type === "FRAME" && frame.visible && !frame.locked &&
+function plainFrame(frame) {
+  return frame?.type === "FRAME" && frame.visible && !frame.locked &&
     !frame.isMask && !frame.internalOnly && frame.layoutMode === "NONE" && !isTransformed(frame);
-  if (!node || !plain(node) || graph.getNode(node.parentId)?.type !== "FRAME") return false;
-  return graph.closest(node.id, frame => !plain(frame))?.id === page;
+}
+
+function plainFrameAncestry(graph, parentId, page) {
+  if (parentId === page) return true;
+  const parent = graph.getNode(parentId);
+  if (!plainFrame(parent)) return false;
+  return graph.closest(parent.id, frame => !plainFrame(frame))?.id === page;
+}
+
+export function movableNestedFrame(graph, node, page) {
+  if (!node || !plainFrame(node) || graph.getNode(node.parentId)?.type !== "FRAME") return false;
+  return graph.closest(node.id, frame => !plainFrame(frame))?.id === page;
 }
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const measureText = Symbol("measure text");
@@ -154,7 +165,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "variableMode", "variableValue", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
+const edits = new Set([...textEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "reparent", "batch", "delete", "opacity", "variableMode", "variableValue", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo"]);
 
 function validOffsets(value, start, end) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= value.length;
@@ -743,6 +754,23 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "move":
         if (!canMove(page, id)) return "unknown-layer";
         return finite(x, y) ? null : "invalid";
+      case "reparent": {
+        if (!key(id) || !key(intent.parentId)) return "invalid";
+        if (intent.index !== undefined && (!Number.isInteger(intent.index) || intent.index < 0)) return "invalid";
+        const node = graph.getNode(id), target = graph.getNode(intent.parentId);
+        if (!node || !target || id === page || graph.pageOf(id) !== page ||
+            (intent.parentId !== page && graph.pageOf(intent.parentId) !== page) ||
+            node.internalOnly || node.isMask || target.internalOnly || target.isMask) return "unknown-layer";
+        if (id === intent.parentId || graph.isDescendant(intent.parentId, id) ||
+            createsComponentCycle(graph, id, intent.parentId)) return "cycle";
+        if (graph.closest(id, layer => layer.id !== page && layer.locked) ||
+            (intent.parentId !== page && graph.closest(intent.parentId, layer => layer.id !== page && layer.locked)))
+          return "locked";
+        if (!node.visible || isTransformed(node) || (node.type === "FRAME" && node.layoutMode !== "NONE") ||
+            !plainFrameAncestry(graph, node.parentId, page) || !plainFrameAncestry(graph, intent.parentId, page))
+          return "unknown-layer";
+        return null;
+      }
       case "batch":
         if (!Array.isArray(items) || !items.length) return "invalid";
         for (const item of items) {
@@ -956,6 +984,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       if ((intent.toggle === "textAutoResize" || graph.getNode(id).textAutoResize !== "NONE") && !getTextMeasurer()) return refuse("unmeasured-text");
     }
     if (kind === "opacity" && graph.getNode(id).opacity === intent.value) return metadata(view);
+    if (kind === "reparent") {
+      const node = graph.getNode(id);
+      const siblings = graph.getNode(intent.parentId).childIds;
+      const without = siblings.filter(cid => cid !== id);
+      const at = intent.index === undefined ? without.length : Math.min(intent.index, without.length);
+      if (node.parentId === intent.parentId && siblings.indexOf(id) === at) return metadata(view);
+    }
     if (unchangedVariable(graph, intent)) return metadata(view);
     const lays = kind === "variableMode" || kind === "variableValue" ||
       (kind === "undo" && variableEntries.has(history.peekUndo())) ||
@@ -1107,6 +1142,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "batch":
         move(intent);
         break;
+      case "reparent": {
+        const siblings = graph.getNode(intent.parentId).childIds;
+        const without = siblings.filter(cid => cid !== id);
+        const at = intent.index === undefined ? without.length : Math.min(intent.index, without.length);
+        editor.reorderChildWithUndo(id, intent.parentId, at);
+        break;
+      }
       case "opacity": {
         // Close each tick synchronously. Only adjacent ticks in this gesture
         // may coalesce, so another writer or Undo can interrupt the picker.
@@ -1409,6 +1451,9 @@ export function replay(doc, log, generateId) {
     if (intent.kind === "select") return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     if (intent.kind === "create" && Object.hasOwn(intent, "parentId"))
       return { ...intent, parentId: ids.get(intent.parentId) };
+    if (intent.kind === "reparent") {
+      return { ...intent, id: ids.get(intent.id), parentId: ids.get(intent.parentId) ?? session.ready().pageIds[0] };
+    }
     if (intent.kind === "batch") return { ...intent, items: intent.items.map(remap) };
     return intent;
   }

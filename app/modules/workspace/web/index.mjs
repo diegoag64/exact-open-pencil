@@ -465,6 +465,19 @@ function layerRows(row) {
   return [row, ...children.flatMap(layerRows)];
 }
 
+function layerTree(rows, pageId) {
+  const items = [];
+  const walk = (list, parentId, depth) => {
+    list.forEach((row, index) => {
+      items.push({ row, parentId, index, depth });
+      const children = row.parts ?? row.contents;
+      if (children?.length) walk(children, row.id, depth + 1);
+    });
+  };
+  walk(rows, pageId, 0);
+  return items;
+}
+
 function rectangleDrawParent(frames, point) {
   for (let i = (frames?.length ?? 0) - 1; i >= 0; i--) {
     const frame = frames[i];
@@ -1297,6 +1310,86 @@ class Workspace {
       }
     };
     this.file = this.find('[type="file"]');
+    this.find(".layers").addEventListener("pointerdown", event => {
+      if (event.button !== 0 || this.busy || this.editing || !this.state || this.state.tour) return;
+      const source = event.target.closest("button[data-layer]");
+      if (!source) return;
+      this.cancelLayerDrag();
+      const drag = {
+        id: source.dataset.layer,
+        pointer: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+        target: null,
+        mode: null,
+      };
+      const clearDrop = () => {
+        for (const el of this.find(".layers").querySelectorAll("[data-drop]")) delete el.dataset.drop;
+      };
+      const onMove = moveEvent => {
+        if (moveEvent.pointerId !== drag.pointer || this.layerDrag !== drag) return;
+        if (!drag.moved && Math.hypot(moveEvent.clientX - drag.startX, moveEvent.clientY - drag.startY) < 4) return;
+        drag.moved = true;
+        clearDrop();
+        const hit = this.host.shadowRoot.elementFromPoint(moveEvent.clientX, moveEvent.clientY)?.closest?.(".layers button[data-layer]");
+        if (hit && hit.dataset.layer !== drag.id) {
+          const rect = hit.getBoundingClientRect();
+          const ratio = rect.height ? (moveEvent.clientY - rect.top) / rect.height : 0.5;
+          drag.target = hit.dataset.layer;
+          drag.mode = hit.classList.contains("frame") && ratio >= 0.25 && ratio <= 0.75
+            ? "into" : (ratio < 0.5 ? "before" : "after");
+          hit.dataset.drop = drag.mode;
+        } else {
+          drag.target = null;
+          drag.mode = null;
+        }
+      };
+      const onKey = keyEvent => {
+        if (keyEvent.key === "Escape") {
+          keyEvent.preventDefault();
+          this.cancelLayerDrag();
+        }
+      };
+      const finish = endEvent => {
+        if (endEvent && endEvent.pointerId !== drag.pointer) return;
+        if (this.layerDrag !== drag) return;
+        const commit = endEvent?.type === "pointerup" && drag.moved && drag.target && this.state;
+        const { id, target, mode } = drag;
+        this.cancelLayerDrag();
+        if (!commit) return;
+        this.suppressLayerClick = true;
+        setTimeout(() => { this.suppressLayerClick = false; }, 0);
+        const tree = layerTree(this.state.rows, this.state.page);
+        const sourceItem = tree.find(item => item.row.id === id);
+        const targetItem = tree.find(item => item.row.id === target);
+        if (!targetItem) return;
+        let parentId, index;
+        if (mode === "into") {
+          parentId = targetItem.row.id;
+          index = 0;
+        } else {
+          parentId = targetItem.parentId;
+          const same = sourceItem && sourceItem.parentId === parentId && sourceItem.index < targetItem.index;
+          index = mode === "before" ? (same ? targetItem.index - 1 : targetItem.index) : (same ? targetItem.index : targetItem.index + 1);
+        }
+        this.apply({ kind: "reparent", id, parentId, index });
+      };
+      drag.cleanup = () => {
+        clearDrop();
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("keydown", onKey, true);
+        window.removeEventListener("blur", finish);
+      };
+      this.layerDrag = drag;
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
+      window.addEventListener("keydown", onKey, true);
+      window.addEventListener("blur", finish);
+    });
     this.boxOptions = this.find(".text-box-options");
     this.axisGroup = this.find(".font-axes");
     this.textLengths = this.find(".text-lengths");
@@ -4829,14 +4922,16 @@ class Workspace {
     this.layoutPanes();
     const layers = this.find(".layers");
     const focused = layers.querySelector("button:focus")?.dataset.layer;
+    const tree = layerTree(rows, state.page);
     // A blur can commit and redraw between pointerdown and click on
     // another layer. Keep its button mounted when the order is unchanged.
-    if (rows.length !== layers.children.length ||
-        rows.some((row, i) => layers.children[i].dataset.layer !== row.id)) {
-      layers.replaceChildren(...rows.map(({ id }) => {
+    if (tree.length !== layers.children.length ||
+        tree.some(({ row }, i) => layers.children[i].dataset.layer !== row.id)) {
+      layers.replaceChildren(...tree.map(({ row: { id } }) => {
         const button = document.createElement("button");
         button.dataset.layer = id;
         button.onclick = () => {
+          if (this.suppressLayerClick) return;
           if (this.editing) this.pendingEdits.push({ selection: [id] });
           else this.apply({ kind: "select", ids: [id] });
         };
@@ -4844,9 +4939,14 @@ class Workspace {
       }));
       if (focused) ([...layers.children].find(button => button.dataset.layer === focused) || this.activeCanvas()).focus();
     }
-    rows.forEach((row, i) => {
+    tree.forEach(({ row, parentId, index, depth }, i) => {
       const button = layers.children[i];
       button.classList.toggle("frame", !!row.frame);
+      button.dataset.parent = parentId;
+      button.dataset.index = String(index);
+      button.dataset.depth = String(depth);
+      if (depth > 0) button.style.setProperty("--depth", String(depth));
+      else button.style.removeProperty("--depth");
       if (button.textContent !== row.name) button.textContent = row.name;
       button.setAttribute("aria-pressed", selection.includes(row.id));
     });
@@ -7279,7 +7379,14 @@ class Workspace {
     for (const { bitmap } of tab.images.values()) bitmap.close();
     tab.images.clear();
   }
+  cancelLayerDrag() {
+    if (!this.layerDrag) return;
+    const drag = this.layerDrag;
+    this.layerDrag = null;
+    drag.cleanup();
+  }
   destroy() {
+    this.cancelLayerDrag();
     this.styleDraft?.raster?.bitmap.close();
     this.styleDraft = null;
     this.releaseStylePreview(false);

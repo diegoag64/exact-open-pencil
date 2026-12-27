@@ -433,14 +433,16 @@ function drawFrames(page) {
 }
 
 // An unclipped grid can use the same bounded search as a clipped frame
-// when its painted descendants stay inside. Keep overflow trees atomic.
-function containedFrame(frame, levels) {
+// when its painted descendants stay inside the enclosing root frame. Keep overflow trees atomic.
+function containedFrame(frame, levels, root = frame, ox = 0, oy = 0) {
   return levels > 0 && simpleFrame(frame) && frame.layoutMode === "NONE" &&
-    frame.fills.some(paintShows) && graph.getChildren(frame.id).every(c =>
-      c.visible && !c.internalOnly && !c.isMask && !c.rotation && !c.skew &&
-      !c.strokes.some(paintShows) && c.x >= 0 && c.y >= 0 &&
-      c.x + c.width <= frame.width && c.y + c.height <= frame.height &&
-      (c.type === "RECTANGLE" || containedFrame(c, levels - 1)));
+    frame.fills.some(paintShows) && graph.getChildren(frame.id).every(c => {
+      const x = ox + c.x, y = oy + c.y;
+      return c.visible && !c.internalOnly && !c.isMask && !c.rotation && !c.skew &&
+        !c.strokes.some(paintShows) && x >= 0 && y >= 0 &&
+        x + c.width <= root.width && y + c.height <= root.height &&
+        (c.type === "RECTANGLE" || containedFrame(c, levels - 1, root, x, y));
+    });
 }
 
 function outlineShape(n) {
@@ -493,7 +495,7 @@ function projectedBox(n, graph, row) {
   return { axes, sizeAnchor, bounds };
 }
 
-function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, frameDepth = 0) {
+function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, frameDepth = 0, root = null, ox = 0, oy = 0) {
   for (const row of rows) {
     const n = graph.getNode(row.id);
     // Keep the two profile paths explicit on both hosts.
@@ -577,11 +579,12 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const children = graph.getChildren(n.id);
       // Up to three frame levels in a section (rows, row, card).
       // Keep deeper or unsupported subtrees atomic.
+      const enclosing = root ?? n;
       const supportedChild = c => !c.isMask && !c.internalOnly && (c.type === "RECTANGLE" ||
         (sectionDepth && c.type === "TEXT" && !c.skew) ||
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
           c.visible && c.layoutMode === "NONE" &&
-          ((!row.nested && c.clipsContent) || containedFrame(c, 2 - frameDepth)))));
+          ((!row.nested && c.clipsContent) || containedFrame(c, 2 - frameDepth, enclosing, ox + c.x, oy + c.y)))));
       const supported = children.every(supportedChild);
       const part = c => ({
         id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,
@@ -607,7 +610,10 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
           row.clip = clipsChildren(n);
           row.parts = parts;
         }
-        hitRows(parts, sectionDepth ? sectionDepth + 1 : 0, false, world, frameDepth + 1);
+        for (let i = 0; i < parts.length; i++) {
+          hitRows([parts[i]], sectionDepth ? sectionDepth + 1 : 0, false, world, frameDepth + 1,
+            enclosing, ox + children[i].x, oy + children[i].y);
+        }
       }
     }
     const circle = coverage && n.type === "ELLIPSE";
@@ -2025,7 +2031,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   }
   let { intent } = message;
   if (
-    !["formatText", "editText", "replaceText", "create", "move", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["formatText", "editText", "replaceText", "create", "move", "reparent", "select", "layout", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
   ) {
