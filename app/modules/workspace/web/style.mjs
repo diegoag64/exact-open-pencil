@@ -227,8 +227,9 @@ button:disabled {cursor:default;color:var(--muted)}
 .text-link input[aria-invalid] {outline:2px solid var(--error)}
 .text-link button {display:grid;place-items:center}
 .fields {display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.flex-alignment {margin:12px 0 8px;align-items:start;grid-template-columns:auto minmax(0,1fr)}
-.flex-align-grid {display:grid;grid-template-columns:repeat(3,24px);gap:2px}
+.flex-alignment {display:flex;flex-wrap:wrap;margin:12px 0 8px;align-items:start}
+.flex-alignment > :last-child {flex:1 1 7em;min-width:0;overflow-wrap:anywhere}
+.flex-align-grid {display:grid;flex:0 1 76px;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}
 .flex-align-grid button {display:grid;place-items:center;padding:0;min-height:24px}
 .flex-align-grid button::after {content:"";width:4px;height:4px;border-radius:100%;background:currentColor}
 .auto-gap {margin-top:4px;font-size:12px}
