@@ -1,5 +1,8 @@
 import { getNodeEditCapability } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
+import {
+  componentAuthoringContext, componentPropertyNameExists, componentPropertySources,
+} from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
 import { populateFigInternalPages } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
 import {
   deserializeLibraryRevision, heldAssetHashes, isLibraryComponentAsset, libraryDefinitionSource, libraryDependencyRoots,
@@ -7,6 +10,7 @@ import {
   updateLibraryDefinitions,
 } from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { componentPropertyDefinitions, exposedInstances, instanceExposureIssue } from "@open-pencil/scene-graph/components";
 import {
   instanceLayerId, instanceMainComponent, isInstanceLayerId, parseInstanceLayerId,
 } from "@open-pencil/scene-graph/instances";
@@ -16,7 +20,12 @@ import { resolveFigComponent } from "./archive.mjs";
 
 export const componentEdits = new Set([
   "componentCreate", "componentSetCreate", "instanceCreate", "instanceDetach", "instanceReset", "instanceSwap",
+  "componentPropertyExpose", "componentPropertyDefault", "instancePropertySet", "instanceExposureSet",
 ]);
+
+const propertyEdits = new Set(["componentPropertyExpose", "componentPropertyDefault", "instancePropertySet", "instanceExposureSet"]);
+const propertyFields = new Set(["VISIBLE", "TEXT"]);
+const propertyTypes = new Set(["BOOLEAN", "TEXT"]);
 
 export const libraryEdits = new Set(["libraryUpdate", "libraryDisconnect", "libraryInsert"]);
 
@@ -271,8 +280,52 @@ export function editLibrary(editor, page, { kind, libraryId, assetKey, x, y }, {
     }));
 }
 
+function propertyError(graph, page, { kind, id, field = "VISIBLE", name, propertyId, value, exposed }) {
+  const node = typeof id === "string" && graph.getNode(id);
+  if (!node || id === page || node.internalOnly || graph.pageOf(id) !== page) return "unknown-layer";
+  const capability = getNodeEditCapability(graph, id);
+  if (!capability.editable) return capability.reason;
+  if (graph.closest(id, layer => layer.locked || layer.internalOnly)) return "invalid";
+  if (kind === "componentPropertyExpose") {
+    const context = componentAuthoringContext(graph, id);
+    if (!propertyFields.has(field) || !context?.fields.includes(field) || typeof name !== "string" || !name.trim()) return "invalid";
+    const owner = getNodeEditCapability(graph, context.owner.id);
+    if (!owner.editable) return owner.reason;
+    return componentPropertyNameExists(graph, context.owner, name.trim()) ? "invalid" : null;
+  }
+  if (kind === "instanceExposureSet") {
+    if (node.type !== "INSTANCE" || typeof exposed !== "boolean") return "invalid";
+    resolveFigComponent(graph, node.componentId);
+    const issue = instanceExposureIssue(graph, node);
+    return issue && (exposed || issue !== "nothing-to-expose") ? "invalid" : null;
+  }
+  if (typeof propertyId !== "string" || typeof value !== "string") return "invalid";
+  if (kind === "componentPropertyDefault") {
+    if (node.type !== "COMPONENT" && node.type !== "COMPONENT_SET") return "invalid";
+    const def = node.componentPropertyDefinitions.find(item => item.id === propertyId && propertyTypes.has(item.type));
+    if (!def || (def.type === "BOOLEAN" && value !== "true" && value !== "false")) return "invalid";
+    for (const { node: source, field: sourceField } of componentPropertySources(graph, id, propertyId)) {
+      if (sourceField === "TEXT" && source.type !== "TEXT") return "invalid";
+      const capability = getNodeEditCapability(graph, source.id);
+      if (!capability.editable) return capability.reason;
+    }
+    return null;
+  }
+  if (node.type !== "INSTANCE") return "invalid";
+  if (node.parentId !== page) {
+    const owner = graph.closest(node.parentId, layer => layer.type === "INSTANCE");
+    if (!owner) return "invalid";
+    resolveFigComponent(graph, owner.componentId);
+    if (!exposedInstances(graph, owner).includes(node)) return "invalid";
+  }
+  resolveFigComponent(graph, node.componentId);
+  const def = componentPropertyDefinitions(graph, node).find(item => item.id === propertyId && propertyTypes.has(item.type));
+  return def && (def.type !== "BOOLEAN" || value === "true" || value === "false") ? null : "invalid";
+}
+
 export function componentError(graph, page, intent, selection) {
   const { kind, id, componentId, x, y } = intent;
+  if (propertyEdits.has(kind)) return propertyError(graph, page, intent);
   if (kind === "instanceCreate") {
     if (!((x === undefined && y === undefined) || (Number.isFinite(x) && Number.isFinite(y)))) return "invalid";
     return resolveFigComponent(graph, componentId)?.type === "COMPONENT" ? null : "unknown-component";
@@ -307,12 +360,29 @@ export function unchangedComponent(graph, intent, selection) {
     const ids = intent.ids ?? selection;
     return ids.length === 1 && graph.getNode(ids[0]).type === "COMPONENT";
   }
+  if (intent.kind === "componentPropertyDefault")
+    return graph.getNode(intent.id).componentPropertyDefinitions.find(def => def.id === intent.propertyId)?.defaultValue === intent.value;
+  if (intent.kind === "instancePropertySet")
+    return graph.getNode(intent.id).componentPropertyAssignments[intent.propertyId] === intent.value;
+  if (intent.kind === "instanceExposureSet")
+    return graph.getNode(intent.id).isExposedInstance === intent.exposed;
   return intent.kind === "instanceSwap" && graph.getNode(intent.id).componentId === intent.componentId;
 }
 
 export function editComponent(editor, page, intent) {
   const { kind, id, componentId, x, y } = intent;
   switch (kind) {
+    case "componentPropertyExpose":
+      return editor.exposeComponentProperty(id, intent.field ?? "VISIBLE", intent.name);
+    case "componentPropertyDefault":
+      editor.setComponentPropertyDefault(id, intent.propertyId, intent.value);
+      break;
+    case "instancePropertySet":
+      editor.setInstanceComponentProperty(id, intent.propertyId, intent.value);
+      break;
+    case "instanceExposureSet":
+      editor.setInstanceExposed(id, intent.exposed);
+      break;
     case "componentCreate":
     case "componentSetCreate": {
       const create = kind === "componentCreate";
@@ -348,7 +418,7 @@ export function editComponent(editor, page, intent) {
 
 export function remapComponent(intent, ids) {
   const next = { ...intent };
-  for (const field of ["id", "componentId"]) {
+  for (const field of ["id", "componentId", "propertyId"]) {
     const id = next[field];
     if (ids.has(id)) next[field] = ids.get(id);
     else if (field === "id" && typeof id === "string") {

@@ -544,7 +544,9 @@ export function createVectorController(editor) {
     const run = () => {
       for (const node of nodes) {
         const changes = { strokeCap: cap };
-        if (node.type === "VECTOR" && node.vectorNetwork) {
+        if (node.type === "LINE" && cap !== node.strokeCap) {
+          Object.assign(changes, asVector(node), { vectorNetwork: strokedPath(node) });
+        } else if (node.type === "VECTOR" && node.vectorNetwork) {
           const network = cloneVectorNetwork(node.vectorNetwork);
           for (const vertex of network.vertices) delete vertex.strokeCap;
           changes.vectorNetwork = network;

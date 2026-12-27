@@ -253,6 +253,11 @@ button:disabled {cursor:default;color:var(--muted)}
 .layout-sizing {margin-top:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .layout-mode {display:block;margin-top:8px}
 .layout-mode select {width:100%}
+.grid-track-heading {display:flex;align-items:center;justify-content:space-between;margin-block:8px 4px}
+.grid-track-list {display:grid;gap:4px}
+.grid-track {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1.5fr) auto;align-items:center;gap:4px}
+.grid-track select {grid-column:3;text-overflow:ellipsis}
+.grid-track select:enabled {color:var(--surface)}
 :is(.layout-mode,.layout-sizing) select {display:block;margin-top:4px;text-overflow:ellipsis}
 :is(.layout-mode,.layout-sizing) select:enabled {color:var(--surface)}
 .flex-alignment {display:flex;flex-wrap:wrap;margin:12px 0 8px;align-items:start}
@@ -268,9 +273,19 @@ button:disabled {cursor:default;color:var(--muted)}
 .padding-toggle[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 input:enabled {color:var(--surface)}
 input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums}
-.variable-values label {min-width:0;overflow-wrap:anywhere}
+.variable-values label,.variable-alias {min-width:0;overflow-wrap:anywhere}
+.variable-alias {color:var(--muted);font-size:12px}
+.variable-alias select,.variable-alias button {display:block;margin-top:4px}
+.variable-alias select {text-overflow:ellipsis}
+.variable-alias button {max-width:100%;font-size:inherit;overflow-wrap:anywhere}
 .variable-values textarea {display:block;width:100%;margin-top:4px;resize:vertical;font:inherit;color:var(--surface);background:var(--field);border:0;border-radius:6px;padding:8px}
 .variable-values input[type=checkbox] {width:auto}
+.shared-styles {margin-block:12px}
+.shared-styles > div {margin-block:8px}
+.shared-styles select {display:block;margin-top:4px;text-overflow:ellipsis}
+.shared-styles form {display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.shared-styles form input {margin-top:0}
+.shared-styles form button {font-size:12px;overflow-wrap:anywhere;max-width:100%}
 small,label,output {color:var(--muted);font-size:12px}
 output {display:block;margin:14px 0}
 output.error {overflow-wrap:anywhere;color:var(--error)}

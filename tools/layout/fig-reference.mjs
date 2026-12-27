@@ -12,9 +12,11 @@ import { join } from "node:path";
 const [, work, step] = process.argv;
 const gridReopen = step === "13";
 const gridGaps = step === "12" || gridReopen;
+const gridTracks = step === "17";
 const gridMode = step === "14";
 const flexWrap = step === "15";
 const fillSizing = step === "16";
+const reorder = step === "18";
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -24,7 +26,7 @@ const frame = graph.createNode("FRAME", page.id, {
   paddingLeft: 12, paddingTop: 8, paddingBottom: 8, itemSpacing: 4,
   ...(["8", "9"].includes(step) ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
   ...(step === "9" ? { paddingRight: 12 } : {}),
-  ...(gridGaps ? { name: "Grid", width: 144, height: 124 } : {}),
+  ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
   ...(flexWrap ? {
     name: "Row", width: 120, height: 112, layoutMode: "HORIZONTAL", layoutWrap: "NO_WRAP",
@@ -33,23 +35,30 @@ const frame = graph.createNode("FRAME", page.id, {
   } : {}),
   fills: fill(0.2, 0.25, 0.3),
 });
-if (!gridGaps) graph.createNode("RECTANGLE", frame.id, {
+if (reorder) graph.createNode("RECTANGLE", frame.id, {
+  name: "Hidden", visible: false, width: 8, height: 8,
+});
+if (!gridGaps && !gridTracks) graph.createNode("RECTANGLE", frame.id, {
   name: "Blue", width: flexWrap ? 56 : 52, height: flexWrap ? 22 : 20, fills: fill(0, 0.5, 1),
   ...(gridMode ? { x: 24, y: 28 } : {}),
+});
+if (reorder) graph.createNode("RECTANGLE", frame.id, {
+  name: "Absolute", layoutPositioning: "ABSOLUTE", x: 86, y: 14, width: 8, height: 8,
+  fills: fill(0.65, 0.35, 0.65),
 });
 graph.createNode("RECTANGLE", frame.id, {
   name: "Orange", width: flexWrap ? 56 : 68, height: flexWrap ? 22 : 16, fills: fill(1, 0.5, 0),
   ...(gridMode ? { x: 38, y: 76 } : {}),
 });
-if (gridGaps) {
+if (gridGaps || gridTracks) {
   for (let i = 0; i < (gridReopen ? 0 : 2); i++)
     graph.createNode("RECTANGLE", frame.id, { width: 32, height: 18, fills: fill(0.75, 0.5, 0.75) });
   graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
   graph.createNode("FRAME", page.id, { name: "Flex", x: 224, y: 16, width: 40, height: 44, layoutMode: "HORIZONTAL" });
 }
-if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"].includes(step)) {
+if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
-    name: "Sibling", x: gridGaps || gridMode ? 180 : flexWrap ? 256 : 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
+    name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap ? 256 : 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
 if (flexWrap) {
@@ -133,7 +142,7 @@ const boxes = () => {
     box(child, root.x + child.x, root.y + child.y))];
 };
 computeAllLayouts(reference);
-if (gridGaps) editor.setLayoutMode(id, "GRID");
+if (gridGaps || gridTracks) editor.setLayoutMode(id, "GRID");
 const trace = [boxes()];
 if (gridReopen) {
   const [orange, blue] = reference.getChildren(id);
@@ -147,6 +156,40 @@ if (gridReopen) {
   for (const [node, changes] of edits) editor.updateNodeWithUndo(node, changes);
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
+} else if (reorder) {
+  const [, , blue] = trace[0];
+  for (const index of [3, 2]) {
+    editor.reorderChildWithUndo(blue.id, id, index);
+    trace.push(boxes());
+  }
+  for (const action of ["undo", "redo"]) {
+    for (let i = 0; i < 2; i++) {
+      editor.undo[action]();
+      trace.push(boxes());
+    }
+  }
+} else if (gridTracks) {
+  const columns = "gridTemplateColumns", rows = "gridTemplateRows";
+  const fr = { sizing: "FR", value: 1 }, auto = { sizing: "AUTO", value: 0 };
+  const fixed = value => ({ sizing: "FIXED", value });
+  const edits = [[columns, [fixed(100), fr]], [columns, [fixed(77.5), fr]], [columns, [fixed(77.5), fr, fr]],
+    [rows, [fr, fr, fr]], [rows, [auto, fr, fr]], [rows, [auto, fr]], [columns, [fixed(77.5), fr]]];
+  const templates = () => [columns, rows].map(field => reference.getNode(id)[field]);
+  const tracks = [templates()];
+  for (const [field, template] of edits) {
+    editor.updateNodeWithUndo(id, { [field]: template });
+    trace.push(boxes());
+    tracks.push(templates());
+  }
+  for (const undo of [true, false]) {
+    for (let i = 0; i < edits.length; i++) {
+      if (undo) editor.undo.undo();
+      else editor.undo.redo();
+      trace.push(boxes());
+      tracks.push(templates());
+    }
+  }
+  await Bun.write(join(work, "grid-tracks.json"), JSON.stringify(tracks));
 } else if (gridMode) {
   editor.setLayoutMode(id, "GRID");
   trace.push(boxes());
