@@ -19,7 +19,7 @@ import { archiveBaseline, archiveChanges } from "../node_modules/@open-pencil/co
 import { loadReaderVariant } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
 import { parseFigBuffer, patchFigArchive, readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
 import { loadFigDataCompressor, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
-import { OPEN_PENCIL_PLUGIN_DATA, withPluginData } from "@open-pencil/scene-graph/plugin-data";
+import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, withPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { isEqual } from "es-toolkit/predicate";
 
 const MiB = 1024 * 1024;
@@ -284,9 +284,40 @@ async function saveDocument(graph, original, metadata, background, written) {
   return { ...result, data: await readStreamBytes(zipStream(files)) };
 }
 
-// Core imports a layer hyperlink onto every character but exports links
-// only in textData. When rewriting those runs, retire the old fallback
-// or a removed link will cover the gaps again on the next import.
+function preserveTranslatedPathText(field, original, node) {
+  if (original?.type !== "TEXT" || node?.type !== "TEXT" || !field.set.transform ||
+      !original.textPathData || !original.derivedTextGlyphs?.length ||
+      !original.strokes.length || original.strokeGeometry.length ||
+      !(original.textPathBox?.x || original.textPathBox?.y)) return;
+  const { rawTransform, rawSize, rawNodeFields } = original.source?.fig ?? {};
+  if (!rawTransform || !rawSize || !rawNodeFields?.derivedTextData) return;
+  const dx = node.x - original.x, dy = node.y - original.y;
+  if ((!dx && !dy) || ["parentId", "width", "height", "rotation", "skew", "flipX", "flipY", "text",
+    "textPathData", "textPathBox", "derivedTextGlyphs", "fillGeometry", "strokeGeometry", "strokes"]
+    .some(key => !isEqual(original[key], node[key]))) return;
+  if (["derivedTextData", "strokeGeometry", "fillGeometry", "vectorData", "textPathStart", "textData", "fontSize"]
+    .some(key => key in field.set || field.unset.includes(key))) return;
+
+  // The narrowed patch omitted glyph data equal to Core's regenerated baseline,
+  // but the archive still has the glyphs in its original, unexpanded box.
+  field.set.transform = { ...rawTransform, m02: rawTransform.m02 + dx, m12: rawTransform.m12 + dy };
+  delete field.set.size;
+  const isPathBox = (plugin, key) =>
+    plugin === OPEN_PENCIL_PLUGIN_ID && key === OPEN_PENCIL_PLUGIN_DATA.textPathBox.key;
+  if (field.set.pluginData || field.unset.includes("pluginData")) {
+    const entries = (field.set.pluginData ?? []).filter(entry => !isPathBox(entry.pluginID, entry.key));
+    const originalEntries = original.pluginData ?? [];
+    const saved = originalEntries.find(entry => isPathBox(entry.pluginId, entry.key));
+    if (saved) entries.push({ pluginID: saved.pluginId, key: saved.key, value: saved.value });
+    field.unset = field.unset.filter(key => key !== "pluginData");
+    if (entries.length) field.set.pluginData = entries;
+    else {
+      delete field.set.pluginData;
+      if (originalEntries.length) field.unset.push("pluginData");
+    }
+  }
+}
+
 // Report the whole records of each draft through `written`.
 function interceptPatches(graph, written) {
   const archive = figArchive(graph);
@@ -297,9 +328,11 @@ function interceptPatches(graph, written) {
       for (const record of patch.records) if (record.guid) written.add(guidToString(record.guid));
       const before = archiveBaseline(graph)?.before;
       for (const field of patch.fields ?? []) {
-        if (!field.set.textData) continue;
-        const original = before?.get(guidToString(field.guid));
-        if (original?.type === "TEXT") field.unset.push("hyperlink");
+        const id = guidToString(field.guid);
+        const original = before?.get(id);
+        // A rewritten run must not fall back to the old layer hyperlink.
+        if (field.set.textData && original?.type === "TEXT") field.unset.push("hyperlink");
+        preserveTranslatedPathText(field, original, graph.getNode(id));
       }
       return archive.patch(patch, input);
     },
