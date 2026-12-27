@@ -2385,6 +2385,8 @@ async function transfer(message, state, native, rasterizer) {
         await refreshShaders(state.page, rasterizer);
     } else if (action === "insertIcon") {
       await doc.insertIcon({ name: message.name, point, signal: transferSignal });
+    } else if (action === "insertPhoto") {
+      await doc.insertPhoto({ bytes: message.bytes, mimeType: message.mimeType, name: message.name, point });
     } else if (action === "drop") {
       const { deferredDocuments, inserted } = await controller.drop({
         ...options, dataTransfer: data, files: transferFiles, point,
