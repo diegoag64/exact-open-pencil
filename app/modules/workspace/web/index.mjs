@@ -10,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, photoLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -18,7 +18,7 @@ import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRg
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, iconPreviewUrl, searchIcons, writeWebSelection } from "./transfer.mjs";
+import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageCropFields = ["x", "y", "width", "height"];
@@ -1434,6 +1434,15 @@ class Workspace {
             <p role="status" hidden></p>
             <div></div>
           </form>
+          <button type="button" id="insert-photo" aria-controls="photo-picker" aria-expanded="false" disabled></button>
+          <form id="photo-picker" role="search" aria-labelledby="insert-photo" autocomplete="off" hidden>
+            <label for="photo-provider"><span></span></label>
+            <select id="photo-provider"><option value="unsplash">Unsplash</option><option value="pexels">Pexels</option></select>
+            <label><span></span><input type="password" maxlength="512" autocomplete="off"></label>
+            <label><span></span><input type="search" maxlength="128" autocomplete="off"></label>
+            <p role="status" hidden></p>
+            <div></div>
+          </form>
           <button type="button" id="replace-image" hidden disabled></button>
           <input type="file" id="replacement-image" accept="${replacementImageTypes.join(",")}" hidden>
           <button type="button" id="crop-image" aria-controls="image-crop" aria-expanded="false" hidden disabled></button>
@@ -1852,6 +1861,7 @@ class Workspace {
         this.apply({ kind: "instanceSwap", id: selection[0], componentId });
     };
     this.bindIconPicker();
+    this.bindPhotoPicker();
     this.propertyPanels = propertyPanels.map(config => {
       const panel = this.find("#" + config.key + "-properties");
       const form = panel.querySelector(".property-create");
@@ -4444,6 +4454,7 @@ class Workspace {
     this.find(".asset-export").disabled = true;
     this.replaceImageButton.disabled = true;
     this.iconButton.disabled = true;
+    this.photoButton.disabled = true;
     this.libraryPublishButton.disabled = true;
     this.libraryCheckButton.disabled = true;
     this.libraryApplyButton.disabled = true;
@@ -4650,6 +4661,130 @@ class Workspace {
       button.focus({ preventScroll: true });
     };
   }
+  bindPhotoPicker() {
+    const button = this.photoButton = this.find("#insert-photo");
+    const form = this.photoPicker = this.find("#photo-picker");
+    const service = form.querySelector("select");
+    const password = form.querySelector('input[type="password"]');
+    const field = form.querySelector('input[type="search"]');
+    const status = form.querySelector("p");
+    const results = form.querySelector("div");
+    const keys = new Map();
+    let timer, request;
+    const report = (index = 0) => {
+      status.hidden = !index;
+      status.dataset.label = index;
+      status.textContent = index ? photoLabels[this.language][index] : "";
+    };
+    const stop = () => {
+      clearTimeout(timer);
+      request?.abort();
+      request = undefined;
+    };
+    const choose = async item => {
+      const tab = this.tabs.get(this.active);
+      if (!tab?.worker || button.disabled) return;
+      stop();
+      const current = request = new AbortController();
+      report(8);
+      try {
+        const { bytes, mimeType } = await fetchStockPhotoBytes({ item, signal: current.signal });
+        if (request !== current) return;
+        if (this.tabs.get(this.active) !== tab || button.disabled) return report();
+        const canvas = this.activeCanvas();
+        const pane = this.panes[this.state.activePane ?? 0];
+        const point = { x: (canvas.clientWidth / 2 - pane.left) / pane.scale,
+          y: (canvas.clientHeight / 2 - pane.top) / pane.scale };
+        this.closePhotoPicker();
+        canvas.focus({ preventScroll: true });
+        await this.canvasTransfer("insertPhoto", { doc: tab, bytes, mimeType, name: "Stock photo", point });
+      } catch {
+        if (request === current) report(9);
+      } finally {
+        if (request === current) request = undefined;
+      }
+    };
+    const search = async () => {
+      stop();
+      results.replaceChildren();
+      const provider = service.value;
+      const apiKey = keys.get(provider);
+      if (!apiKey) return report(4);
+      const current = request = new AbortController();
+      report(7);
+      try {
+        const items = await searchStockPhotos({ provider, apiKey, query: field.value, signal: current.signal });
+        if (request !== current) return;
+        results.replaceChildren(...items.map(item => {
+          const tile = document.createElement("div");
+          const choice = document.createElement("button");
+          choice.type = "button";
+          choice.setAttribute("aria-label", item.alt ? `${item.alt} — ${item.author}` : item.author);
+          const preview = Object.assign(document.createElement("img"),
+            { alt: "", loading: "lazy", crossOrigin: "anonymous", referrerPolicy: "no-referrer" });
+          preview.src = item.previewUrl;
+          const credit = Object.assign(document.createElement("a"), {
+            href: item.authorUrl, textContent: item.author, title: item.author, target: "_blank", rel: "noopener noreferrer",
+          });
+          choice.append(preview);
+          choice.onclick = () => choose(item);
+          tile.append(choice, credit);
+          return tile;
+        }));
+        report(items.length ? 0 : 5);
+      } catch {
+        if (request === current) report(6);
+      } finally {
+        if (request === current) request = undefined;
+      }
+    };
+    const queueSearch = () => {
+      stop();
+      results.replaceChildren();
+      if (!keys.get(service.value)) return report(4);
+      report(7);
+      timer = setTimeout(search, 300);
+    };
+    this.closePhotoPicker = () => {
+      stop();
+      form.hidden = true;
+      password.value = "";
+      field.value = "";
+      results.replaceChildren();
+      report();
+      button.setAttribute("aria-expanded", "false");
+    };
+    button.onclick = () => {
+      if (!form.hidden) return this.closePhotoPicker();
+      form.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      password.value = keys.get(service.value) ?? "";
+      void search();
+      (password.value ? field : password).focus({ preventScroll: true });
+    };
+    service.onchange = () => {
+      password.value = keys.get(service.value) ?? "";
+      void search();
+    };
+    password.oninput = () => {
+      const key = password.value.trim();
+      if (key) keys.set(service.value, key);
+      else keys.delete(service.value);
+      queueSearch();
+    };
+    field.oninput = queueSearch;
+    form.onsubmit = event => {
+      event.preventDefault();
+      void search();
+    };
+    form.onkeydown = event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.closePhotoPicker();
+      button.focus({ preventScroll: true });
+    };
+  }
   bindImageCrop() {
     const button = this.cropImageButton = this.find("#crop-image");
     const form = this.imageCropForm = this.find("#image-crop");
@@ -4741,6 +4876,7 @@ class Workspace {
           revision: this.state.revision, pane: this.state.activePane });
       } catch (error) {
         if (action === "insertIcon") throw Error(iconLabels[this.language][4]);
+        if (action === "insertPhoto") throw Error(photoLabels[this.language][9]);
         if (action === "cropImage") throw Error(imageCropLabels[this.language][7]);
         if (action !== "replaceImage") throw error;
         throw Error(imageReplacementLabels[this.language][1]);
@@ -4794,6 +4930,11 @@ class Workspace {
     iconSearch.placeholder = searchIcon;
     const iconStatus = this.iconPicker.querySelector("p");
     if (!iconStatus.hidden) iconStatus.textContent = iconLabels[code][iconStatus.dataset.label];
+    const [insertPhoto, ...photoFields] = photoLabels[code];
+    this.photoButton.textContent = insertPhoto;
+    this.photoPicker.querySelectorAll("label span").forEach((label, index) => label.textContent = photoFields[index]);
+    const photoStatus = this.photoPicker.querySelector("p");
+    if (!photoStatus.hidden) photoStatus.textContent = photoLabels[code][photoStatus.dataset.label];
     this.replaceImageButton.textContent = imageReplacementLabels[code][0];
     const [crop, ...cropLabels] = imageCropLabels[code];
     this.cropImageButton.textContent = crop;
@@ -6493,11 +6634,12 @@ class Workspace {
     const sameDocument = this.state?.incarnation === state.incarnation;
     const selectionChanged = sameDocument && (this.state.selection.length !== state.selection.length ||
       state.selection.some((id, i) => id !== this.state.selection[i]));
-    if (this.pathEdit && (!sameDocument || selectionChanged || this.state.page !== state.page ||
-        this.state.visit !== state.visit || this.state.activePane !== state.activePane ||
+    const changedPage = this.state?.page !== state.page || this.state?.visit !== state.visit ||
+        this.state?.activePane !== state.activePane || !sameDocument;
+    if (this.pathEdit && (changedPage || selectionChanged ||
         this.state.revision !== state.revision || state.openVectorPath?.id !== this.pathEdit)) this.cancelMove();
-    if (this.state?.page !== state.page || this.state?.visit !== state.visit ||
-        this.state?.activePane !== state.activePane || !sameDocument || selectionChanged) this.clearNudge();
+    if (changedPage) this.closePhotoPicker();
+    if (changedPage || selectionChanged) this.clearNudge();
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
         this.state?.activePane !== state.activePane ||
         ((this.penDraft || this.drag?.pencilDraft) && this.state?.revision !== state.revision))) this.cancelMove();
@@ -7769,6 +7911,8 @@ class Workspace {
     this.inspectLink();
     this.iconButton.disabled = !this.state || this.state.tour || this.busy;
     if (this.state?.tour) this.closeIconPicker();
+    this.photoButton.disabled = this.iconButton.disabled;
+    if (!this.state || this.state.tour) this.closePhotoPicker();
     this.replaceImageButton.hidden = !this.state?.imageTarget;
     this.replaceImageButton.disabled = this.replaceImageButton.hidden || this.busy;
     this.cropImageButton.hidden = !this.state?.imageCropWindow;
@@ -11329,6 +11473,7 @@ class Workspace {
     this.keptFonts?.close();
     this.cancelMove();
     this.closed = true;
+    this.closePhotoPicker();
     this.clearNudge();
     this.panes.forEach(releaseTiles);
     this.panes.forEach(resetMinimap);

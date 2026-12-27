@@ -426,6 +426,21 @@ export const iconLabels = {
   "zh-CN": ["插入图标", "搜索图标", "未找到图标。", "无法加载图标。", "无法插入图标。"],
 };
 
+export const photoLabels = {
+  "en": ["Insert photo", "Service", "API key", "Search photos", "Enter an API key to search this service.", "No photos found.", "Photos could not be loaded.", "Searching photos…", "Downloading photo…", "The photo could not be inserted."],
+  "ar": ["إدراج صورة", "الخدمة", "مفتاح API", "البحث عن صور", "أدخل مفتاح API للبحث في هذه الخدمة.", "لم يتم العثور على صور.", "تعذّر تحميل الصور.", "جارٍ البحث عن صور…", "جارٍ تنزيل الصورة…", "تعذّر إدراج الصورة."],
+  "de": ["Foto einfügen", "Dienst", "API-Schlüssel", "Fotos suchen", "Gib einen API-Schlüssel ein, um diesen Dienst zu durchsuchen.", "Keine Fotos gefunden.", "Fotos konnten nicht geladen werden.", "Fotos werden gesucht…", "Foto wird heruntergeladen…", "Das Foto konnte nicht eingefügt werden."],
+  "es": ["Insertar foto", "Servicio", "Clave de API", "Buscar fotos", "Introduce una clave de API para buscar en este servicio.", "No se encontraron fotos.", "No se pudieron cargar las fotos.", "Buscando fotos…", "Descargando foto…", "No se pudo insertar la foto."],
+  "fr": ["Insérer une photo", "Service", "Clé API", "Rechercher des photos", "Saisissez une clé API pour rechercher sur ce service.", "Aucune photo trouvée.", "Impossible de charger les photos.", "Recherche de photos…", "Téléchargement de la photo…", "Impossible d’insérer la photo."],
+  "it": ["Inserisci foto", "Servizio", "Chiave API", "Cerca foto", "Inserisci una chiave API per cercare in questo servizio.", "Nessuna foto trovata.", "Impossibile caricare le foto.", "Ricerca di foto…", "Download della foto…", "Impossibile inserire la foto."],
+  "ja": ["写真を挿入", "サービス", "API キー", "写真を検索", "このサービスで検索するには API キーを入力してください。", "写真が見つかりません。", "写真を読み込めませんでした。", "写真を検索中…", "写真をダウンロード中…", "写真を挿入できませんでした。"],
+  "ko": ["사진 삽입", "서비스", "API 키", "사진 검색", "이 서비스에서 검색하려면 API 키를 입력하세요.", "사진을 찾을 수 없습니다.", "사진을 불러올 수 없습니다.", "사진 검색 중…", "사진 다운로드 중…", "사진을 삽입할 수 없습니다."],
+  "pl": ["Wstaw zdjęcie", "Usługa", "Klucz API", "Szukaj zdjęć", "Wpisz klucz API, aby wyszukać zdjęcia w tej usłudze.", "Nie znaleziono zdjęć.", "Nie udało się wczytać zdjęć.", "Wyszukiwanie zdjęć…", "Pobieranie zdjęcia…", "Nie udało się wstawić zdjęcia."],
+  "pt-BR": ["Inserir foto", "Serviço", "Chave de API", "Buscar fotos", "Insira uma chave de API para buscar neste serviço.", "Nenhuma foto encontrada.", "Não foi possível carregar as fotos.", "Buscando fotos…", "Baixando foto…", "Não foi possível inserir a foto."],
+  "ru": ["Вставить фото", "Сервис", "Ключ API", "Поиск фотографий", "Введите ключ API для поиска в этом сервисе.", "Фотографии не найдены.", "Не удалось загрузить фотографии.", "Поиск фотографий…", "Загрузка фотографии…", "Не удалось вставить фотографию."],
+  "zh-CN": ["插入照片", "服务", "API 密钥", "搜索照片", "输入 API 密钥以在此服务中搜索。", "未找到照片。", "无法加载照片。", "正在搜索照片…", "正在下载照片…", "无法插入照片。"],
+};
+
 export const imageReplacementLabels = {
   "en": ["Replace image", "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."],
   "ar": ["استبدال الصورة", "تعذّر استبدال الصورة. اختر صورة PNG أو JPEG أو WebP صالحة."],
