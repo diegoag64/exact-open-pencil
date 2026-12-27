@@ -217,8 +217,10 @@ export function boardCases(test, equal, ids, send, reject) {
   test("connected shape move, delete, and undo reroute connectors synchronously with delta and negative control", () => {
     const portGraph = new SceneGraph(ids());
     portGraph.documentKind = "board";
+    const page2 = portGraph.addPage("Board Page 2");
     const coreGraph = new SceneGraph(ids());
     coreGraph.documentKind = "board";
+    coreGraph.addPage("Board Page 2");
     const source = createEditor({ graph: coreGraph });
     const session = bindDocument("board-connectors", portGraph);
     const view = session.attach("writer");
@@ -313,6 +315,19 @@ export function boardCases(test, equal, ids, send, reject) {
       equal(restored.connectorStart, preDeleteConn.connectorStart);
       equal(restored.connectorEnd, preDeleteConn.connectorEnd);
       equal([round(restored.x), round(restored.y), round(restored.width), round(restored.height)],
+        [round(preDeleteConn.x), round(preDeleteConn.y), round(preDeleteConn.width), round(preDeleteConn.height)]);
+
+      // Cross-page undo: moving shape b on page 1, switching view to page 2, and undoing from
+      // page 2 must synchronously reroute page 1's connector before peer.sync() publishes it.
+      send(view, { kind: "move", id: b, x: 420, y: 360 });
+      peer.sync();
+      const beforeCrossUndo = peer.snapshot();
+      send(view, { kind: "page", id: page2.id });
+      send(view, undo);
+      const crossSync = peer.sync(beforeCrossUndo.revision, beforeCrossUndo.visit);
+      const peerAfterCrossUndo = receive(beforeCrossUndo, crossSync);
+      const peerCrossRow = peerAfterCrossUndo.rows.find(r => r.id === conn);
+      equal([round(peerCrossRow.x), round(peerCrossRow.y), round(peerCrossRow.width), round(peerCrossRow.height)],
         [round(preDeleteConn.x), round(preDeleteConn.y), round(preDeleteConn.width), round(preDeleteConn.height)]);
     } finally {
       session.close();

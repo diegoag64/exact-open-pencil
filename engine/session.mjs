@@ -1036,8 +1036,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
 
   function updateRevision(view, previous, oldest) {
     editor.flushComponentSync();
-    routePageConnectors(graph, view.page);
-    if (editor.state.currentPageId !== view.page) routePageConnectors(graph, editor.state.currentPageId);
+    for (const page of graph.getPages()) routePageConnectors(graph, page.id);
     if (oldest && history.stacks.undo.length > 1 && !history.stacks.undo.includes(oldest))
       floor = oldest.id;
     revision++;
