@@ -35,7 +35,11 @@
 
 13. Done: replay the workflow through the pinned actions and the port's session and controller with `tools/vector.py --replay`. All 40 structure, hit sample and pixel comparisons match, including FIG and SVG exchange. Also repaired two ambiguous locators in `tools/file/web.mjs` that stopped web authoring.
 
-    Next: replay it through the hosts' own FIG and SVG output. Blocked for SVG: neither workspace host places an SVG and macOS does not export one. Windows and Linux are not run. `0208/vectors` remains `unmeasured`.
+14. Done: SVG paste (`image/svg+xml` / `public.svg-image`) and `.svg` file drop place editable vector layer trees in one undoable transaction on both web and native macOS (`engine/fig-transfer.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `engine/vector.mjs`, `tools/file.py`, `app/modules/workspace/macos/Engine.swift`). Both hosts package `html-engine.wasm`, expose imported groups and nested editable vectors for selection and vertex editing, and refuse empty or invalid SVG without mutating the document.
+
+15. Done: the macOS Design inspector exports one selected layer to a new SVG file through the shared exporter without changing the document's saved checkpoint. The background native witness checks the exported path and paint, cancellation, and refusal to overwrite an existing file.
+
+    Next: replay the Verification 3 workflow through each host's own FIG and SVG output. Windows and Linux are not run. `0208/vectors` remains `unmeasured`.
 
 ## Proof
 
@@ -52,3 +56,5 @@
 - [Step 11 vector inspector controls](../evidence/0208.md#step-11-vector-inspector-controls): requirements, verification and host limits.
 - [Step 12 branched and mixed vector inspector](../evidence/0208.md#step-12-branched-and-mixed-vector-inspector): failing-before runs, negative controls, host checks and captures.
 - [Step 13 reference workflow replay](../evidence/0208.md#step-13-reference-workflow-replay): differential comparison, negative control, SVG drift, capture and remaining host gaps.
+- [Step 14 host SVG placement](../evidence/0208.md#step-14-host-svg-placement): failing-before runs, negative control, web and macOS SVG paste/drop checks, captures and remaining host gaps.
+- [Step 15 macOS SVG export](../evidence/0208.md#step-15-macos-svg-export): failing-before, passing-after, negative control and native capture.

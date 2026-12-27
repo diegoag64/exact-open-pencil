@@ -1,7 +1,7 @@
 export function presentationSlides(graph, page, { timeline } = {}) {
   const children = graph.getNode?.(page)?.childIds?.map(id => graph.getNode(id)) ?? graph.getChildren?.(page) ?? [];
   return children.filter(node => node && (node.type === "FRAME" || node.type === "SLIDE") &&
-    !node.skipped && !node.slideSkipped && node.visible !== false).map((node, index) => {
+    !node.skipped && !node.slideSkipped && !node.slide?.skipped && node.visible !== false).map((node, index) => {
     const { duration, autoplay = true, loop = true } = (timeline ? timeline(node) : node.timeline) ?? {};
     return { id: node.id, name: node.name, index, slideNumber: index + 1,
       duration: Number.isFinite(duration) ? Math.max(0, duration) : 0, autoplay, loop };
