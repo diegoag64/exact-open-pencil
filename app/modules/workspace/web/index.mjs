@@ -8037,7 +8037,7 @@ class Workspace {
     if (pres.deadline !== undefined || pres.transition || !this.currentPresentation(pres)) return;
     const delay = pres.slide.transition?.delay;
     const target = pres.slideIndex + 1;
-    if (!Number.isFinite(delay) || delay <= 0 || target >= this.state.presentationSlides.slides.length) return;
+    if (!Number.isFinite(delay) || delay < 0 || target >= this.state.presentationSlides.slides.length) return;
     const deadline = pres.deadline = { at: performance.now() + delay * 1000 };
     const advance = () => {
       if (pres.deadline !== deadline || !this.currentPresentation(pres)) return;

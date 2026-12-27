@@ -13,7 +13,7 @@ const mutations = {
   transition: ['op: "samplePresentationTransition"', 'op: "samplePresentation"'],
   "transition-interrupt": ["if (delta > 0) this.goToPresentationSlide(pres.transition.slideIndex);",
     "if (delta > 0) this.goToPresentationSlide(pres.transition.slideIndex + 1);"],
-  "timed-advance": ["const delay = pres.slide.transition?.delay;", "const delay = 0;"],
+  "timed-advance": ["const delay = pres.slide.transition?.delay;", "const delay = null;"],
   "timed-build": ["this.advancePresentation(pres, target, pres.buildClicks + Number(pres.slide.automaticBuild === true));",
     "this.advancePresentation(pres, target);"],
 };
@@ -574,6 +574,19 @@ assert.equal(requests.length, 0);
 toggle.onclick();
 
 const clickOnly = slides[0];
+slides[0] = { ...clickOnly, duration: 0, buildDurations: undefined,
+  transition: { type: "NONE", duration: 0, delay: 0 } };
+ws.update(timed);
+toggle.onclick();
+await reply(0, 0);
+shown(0, 0);
+assert.equal(timers.size, 1, "the first painted frame arms a zero-delay deadline");
+clock.advance(0);
+await reply(1, 0);
+shown(1, 0);
+toggle.onclick();
+console.log("PASS zero-delay DECK advances after its first frame without waiting");
+
 slides[0] = { ...clickOnly, autoplay: true, automaticBuild: true };
 ws.update(timed);
 toggle.onclick();
