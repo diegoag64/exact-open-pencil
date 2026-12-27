@@ -1333,6 +1333,14 @@ class Workspace {
             <select><option value="page"></option><option value="document"></option></select>
             <label><input type="checkbox" class="find-case" /><span></span></label>
             <label><input type="checkbox" class="find-word" /><span></span></label>
+            <label><input type="checkbox" class="find-replace-toggle" /><span></span></label>
+            <div class="find-replace-controls" hidden>
+              <input type="text" class="find-replacement" autocomplete="off" />
+              <div class="find-replace-actions">
+                <button class="find-replace"></button>
+                <button class="find-replace-all"></button>
+              </div>
+            </div>
             <div class="find-navigation">
               <button class="find-previous">↑</button><span role="status"></span><button class="find-next">↓</button>
             </div>
@@ -5717,14 +5725,28 @@ class Workspace {
     this.findControls = {
       panel, field, toggle: this.find(".find-toggle"), scope: panel.querySelector("select"),
       matchCase: panel.querySelector(".find-case"), wholeWord: panel.querySelector(".find-word"),
+      replaceToggle: panel.querySelector(".find-replace-toggle"),
+      replaceControls: panel.querySelector(".find-replace-controls"),
+      replacement: panel.querySelector(".find-replacement"),
+      replaceOne: panel.querySelector(".find-replace"),
+      replaceAll: panel.querySelector(".find-replace-all"),
       status: panel.querySelector("[role=status]"), results: panel.querySelector(".find-results"),
       previous: panel.querySelector(".find-previous"), next: panel.querySelector(".find-next"),
     };
-    const { toggle, previous, next } = this.findControls;
+    const { toggle, replaceToggle, replaceControls, replacement, replaceOne, replaceAll, previous, next } = this.findControls;
     toggle.onclick = () => this.documentFind ? this.closeFind(toggle) : this.openFind();
     field.oninput = event => { if (!event.isComposing) this.searchDocument(); };
     field.oncompositionend = () => this.searchDocument();
-    panel.onchange = event => { if (event.target !== field) this.searchDocument(); };
+    replacement.oninput = () => {
+      if (this.documentFind) this.documentFind.tab.findOptions = { ...this.documentFind.tab.findOptions, replacement: replacement.value };
+    };
+    panel.onchange = event => {
+      if (event.target === replaceToggle) {
+        replaceControls.hidden = !replaceToggle.checked;
+        if (replaceToggle.checked) replacement.focus({ preventScroll: true });
+      }
+      if (event.target !== field && event.target !== replacement) this.searchDocument();
+    };
     panel.onkeydown = event => {
       if (event.isComposing) return;
       if (event.key === "Escape") {
@@ -5734,14 +5756,19 @@ class Workspace {
       } else if (event.target === field && event.key === "Enter") {
         event.preventDefault();
         this.stepFind(event.shiftKey ? -1 : 1);
+      } else if (event.target === replacement && event.key === "Enter") {
+        event.preventDefault();
+        this.replaceFind(false);
       }
     };
     previous.onclick = () => this.stepFind(-1);
     next.onclick = () => this.stepFind(1);
+    replaceOne.onclick = () => this.replaceFind(false);
+    replaceAll.onclick = () => this.replaceFind(true);
   }
   labelFind() {
-    const { panel, toggle, field, scope, matchCase, wholeWord, previous, next } = this.findControls;
-    const [find, searchIn, page, document, match, word, back, forward] = findLabels[this.language].split("|");
+    const { panel, toggle, field, scope, matchCase, wholeWord, replaceToggle, replacement, replaceOne, replaceAll, previous, next } = this.findControls;
+    const [find, searchIn, page, document, match, word, back, forward, , , replace, replaceWith, replaceAllLabel] = findLabels[this.language].split("|");
     toggle.textContent = find;
     panel.setAttribute("aria-label", find);
     field.setAttribute("aria-label", find);
@@ -5751,6 +5778,11 @@ class Workspace {
     scope.options[1].textContent = document;
     matchCase.nextElementSibling.textContent = match;
     wholeWord.nextElementSibling.textContent = word;
+    replaceToggle.nextElementSibling.textContent = replace;
+    replacement.setAttribute("aria-label", replaceWith);
+    replacement.placeholder = replaceWith;
+    replaceOne.textContent = replace;
+    replaceAll.textContent = replaceAllLabel;
     previous.setAttribute("aria-label", back);
     previous.title = back;
     next.setAttribute("aria-label", forward);
@@ -5759,7 +5791,7 @@ class Workspace {
   }
   openFind() {
     if (!this.state || this.state.tour || this.presentation) return;
-    const { panel, toggle, field, scope, matchCase, wholeWord } = this.findControls;
+    const { panel, toggle, field, scope, matchCase, wholeWord, replaceToggle, replaceControls, replacement } = this.findControls;
     const tab = this.tabs.get(this.active);
     if (this.compact.matches) this.setDrawer("layer-panel");
     else if (tab.collapsed) this.command("toggleUI");
@@ -5770,6 +5802,9 @@ class Workspace {
       scope.value = options?.scope ?? "page";
       matchCase.checked = options?.matchCase ?? false;
       wholeWord.checked = options?.wholeWord ?? false;
+      replaceToggle.checked = options?.replace ?? false;
+      replaceControls.hidden = !replaceToggle.checked;
+      replacement.value = options?.replacement ?? "";
       panel.hidden = false;
       toggle.setAttribute("aria-expanded", "true");
       this.searchDocument();
@@ -5796,10 +5831,14 @@ class Workspace {
   }
   searchDocument() {
     const search = this.documentFind;
-    const { field, scope, matchCase, wholeWord, results } = this.findControls;
-    const options = { query: field.value, scope: scope.value, matchCase: matchCase.checked, wholeWord: wholeWord.checked };
+    const { field, scope, matchCase, wholeWord, replaceToggle, replacement, results } = this.findControls;
+    const options = {
+      query: field.value, scope: scope.value, matchCase: matchCase.checked,
+      wholeWord: wholeWord.checked, names: !replaceToggle.checked,
+    };
     clearTimeout(search.timer);
-    search.options = search.tab.findOptions = options;
+    search.options = options;
+    search.tab.findOptions = { ...options, replace: replaceToggle.checked, replacement: replacement.value };
     search.context = this.findContext(options.scope);
     if (search.mark) {
       search.mark = null;
@@ -5861,11 +5900,14 @@ class Workspace {
     search.timer = setTimeout(query, 120);
   }
   showFindStatus() {
-    const { status, previous, next, results } = this.findControls;
+    const { status, previous, next, replaceToggle, replaceOne, replaceAll, results } = this.findControls;
     const search = this.documentFind;
     const [, , , , , , , , count, empty] = findLabels[this.language].split("|");
     const total = search?.matches.length ?? 0;
+    const canReplace = replaceToggle.checked && !search?.pending && total > 0;
     previous.disabled = next.disabled = !total;
+    replaceOne.disabled = !canReplace || search?.matches[search.index]?.field !== "text";
+    replaceAll.disabled = !canReplace || !search?.matches.some(match => match.field === "text");
     status.textContent = search?.error ? operationLabels[this.language].page
       : search?.pending ? operationLabels[this.language].working
       : total ? count.replace("{current}", (search.index + 1).toLocaleString(this.language))
@@ -5874,6 +5916,29 @@ class Workspace {
       if (index === search?.index) button.setAttribute("aria-current", "true");
       else button.removeAttribute("aria-current");
     }
+  }
+  replaceFind(all) {
+    const search = this.documentFind;
+    if (!search || this.busy || search.pending || !search.matches.length) return;
+    const targets = all ? search.matches.filter(match => match.field === "text")
+      : [search.matches[search.index]].filter(match => match?.field === "text");
+    if (!targets.length) return;
+    const { replacement } = this.findControls;
+    this.cancelMove();
+    return this.run(async () => {
+      try {
+        await this.applyOnce({
+          kind: "replaceFindMatches",
+          matches: targets,
+          replacement: replacement.value,
+          keepCase: !search.options.matchCase,
+        });
+      } catch {
+        if (this.documentFind !== search) return;
+        search.error = true;
+        this.showFindStatus();
+      }
+    }, false, true);
   }
   stepFind(direction) {
     const search = this.documentFind;
@@ -5953,7 +6018,7 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });

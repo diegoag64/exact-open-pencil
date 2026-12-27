@@ -703,6 +703,8 @@ if __name__ == "__main__":
                            check=True)
             if "PENCIL_FIND_PNG" in os.environ:
                 shutil.copyfile(capture / "chromium-find.png", os.environ["PENCIL_FIND_PNG"])
+            if "PENCIL_FIND_REPLACE_PNG" in os.environ:
+                shutil.copyfile(capture / "chromium-find-replace.png", os.environ["PENCIL_FIND_REPLACE_PNG"])
         elif options.motion or options.motion_negative_control:
             capture = work / "motion"
             capture.mkdir()
