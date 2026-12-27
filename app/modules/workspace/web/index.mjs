@@ -9,6 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
+import { gapLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1000,8 +1001,11 @@ class Workspace {
         <aside class="inspector" id="design-panel">
           <header id="design-heading"></header><strong id="name"></strong>
           <h3 id="position-heading"></h3>
-          <div class="fields"><label>X<input type="number" step="any" disabled></label>
+          <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
+          <div class="fields flex-gap" hidden>
+            <label><span></span><input type="number" step="any" min="0" disabled></label>
+          </div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
             <button type="button" data-property="remove-text-link" hidden>
@@ -2068,7 +2072,9 @@ class Workspace {
       if (root.activeElement === this.unlink || e.relatedTarget === this.linkInput) return;
       if (this.textSelection?.linking) this.endRangeLink({ blur: true });
     };
-    this.fields = [...root.querySelectorAll('[type="number"]')];
+    this.fields = [...root.querySelectorAll(".coordinates input")];
+    this.gapGroup = this.find(".flex-gap");
+    this.gap = this.gapGroup.querySelector("input");
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -2147,6 +2153,23 @@ class Workspace {
     window.addEventListener("dragover", this.dragFiles);
     window.addEventListener("drop", this.dropFiles);
     this.pendingEdits = [];
+    this.gap.onfocus = () => {
+      this.gapDraft = { tab: this.active, id: this.selected()?.id };
+    };
+    this.gap.oninput = () => this.publishHistory(this.gapEdit() !== undefined);
+    this.gap.onkeydown = event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") this.gapDraft = null;
+      this.gap.blur();
+    };
+    this.gap.onblur = () => {
+      const intent = this.gapEdit();
+      this.gapDraft = null;
+      if (!intent) return this.inspect();
+      this.apply(intent);
+    };
     this.fields.forEach((field, index) => {
       const axis = index ? "y" : "x";
       field.onblur = () => { if (this.draft?.field === field) this.draft = null; };
@@ -2292,6 +2315,14 @@ class Workspace {
       try { mirror = localStorage.getItem(mirrorKey); } catch {}
       this.mirror = mirror !== "off";
       this.events.emit("mirror", this.mirror ? "on" : "off");
+      const official = location.origin === "https://app.openpencil.dev";
+      const report = new URLSearchParams({
+        platform: official ? "Web (app.openpencil.dev)" : "Web (self-hosted or other address)",
+        version: "Exact port",
+        browser: navigator.userAgent,
+        logs: official ? "Host: browser" : "Editor: another address\nHost: browser",
+      });
+      this.events.emit("reportContext", "&" + report.toString());
       this.publishLanguage(resolveLocale(languages, saved));
       const { early } = this;
       this.early = null;
@@ -3619,6 +3650,7 @@ class Workspace {
     this.find("#layers-heading").textContent = this.panelText.layers;
     this.find("#design-heading").textContent = this.panelText.design;
     this.find("#position-heading").textContent = this.panelText.position;
+    this.labelGap();
     if (!this.state) this.find("#page").textContent = this.panelText.pages;
     this.updateSelectionName();
     this.formatEditor = editorFormatter(code);
@@ -3986,7 +4018,10 @@ class Workspace {
       if (existing) this.activate(existing[0]);
       else {
         const file = await getCopy(key).catch(error => { throw new DocumentFailure("read", error); });
-        if (!file) throw new DocumentFailure("read");
+        if (!file) {
+          await this.changeRecent(key, "forget").catch(() => {});
+          throw new DocumentFailure("read");
+        }
         if (this.closed) return;
         await this.open(file, key);
       }
@@ -4707,16 +4742,19 @@ class Workspace {
     select.replaceChildren(...list.map((k) => new Option(this.copyOption(k), k)));
     select.hidden = !list.length;
     if (available.has(preferred)) select.value = preferred;
-    if (list.length) await this.link();
+    if (list.length) await this.link(false);
   }
-  async link() {
+  async link(refresh = true) {
     const select = this.find(".copies"),
       link = this.find(".download-copy");
     link.hidden = true;
     const key = select.value;
     const file = await getCopy(Number(key));
     if (this.closed || key !== select.value) return;
-    if (!file) throw new DocumentFailure("read");
+    if (!file) {
+      if (refresh) await this.shelf().catch(() => {});
+      throw new DocumentFailure("read");
+    }
     if (this.url) URL.revokeObjectURL(this.url);
     link.href = this.url = URL.createObjectURL(file);
     link.download = file.name;
@@ -4958,7 +4996,7 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, this.linkInput, ...this.typography];
+    return [...this.fields, this.gap, this.linkInput, ...this.typography];
   }
   alignmentTabStop(group, button = group.querySelector('[aria-pressed="true"]') ?? group.firstElementChild) {
     for (const choice of group.children) choice.tabIndex = choice === button ? 0 : -1;
@@ -5198,13 +5236,29 @@ class Workspace {
     if (this.editing) this.pendingEdits.push({ format: link });
     else this.apply(link);
   }
+  gapEdit(row = this.selected()) {
+    const draft = this.gapDraft;
+    const value = this.gap.valueAsNumber;
+    if (this.busy || draft?.tab !== this.active || draft?.id !== row?.id ||
+        row?.itemSpacing == null || value === row.itemSpacing ||
+        !Number.isFinite(Math.fround(value)) || value < 0) return;
+    return { kind: "layout", id: row.id, field: "itemSpacing", value };
+  }
+  labelGap(row = this.selected()) {
+    this.gap.previousElementSibling.textContent = (gapLabels[this.language] ?? gapLabels.en)[row?.layoutMode] ?? "";
+  }
   inspect() {
     this.inspectLink();
-    this.publishHistory();
     const row = this.selected();
+    this.publishHistory(this.gapEdit(row) !== undefined);
     this.updateSelectionName(row);
+    this.gapGroup.hidden = row?.itemSpacing == null;
+    this.gap.disabled = this.busy || this.gapGroup.hidden;
+    this.labelGap(row);
+    if (this.gap.disabled || this.gapDraft?.tab !== this.active || this.gapDraft?.id !== row?.id)
+      this.gap.value = row?.itemSpacing ?? "";
     this.fields.forEach((field, index) => {
-      field.disabled = (this.busy && !this.editing) || !row || row.nested || row.frame;
+      field.disabled = (this.busy && !this.editing) || !row || row.nested || (row.frame && !row.movableFrame);
       if (!field.disabled && this.draft?.field === field && this.draft.id === row.id) return;
       const axis = index ? "y" : "x";
       const pending = this.pendingEdits.findLast(move => move.axis === axis && move.id === row?.id);
@@ -5613,7 +5667,7 @@ class Workspace {
       const view = this.drag.pressView;
       ctx.save();
       ctx.setTransform(view.scale * ratio, 0, 0, view.scale * ratio, view.left * ratio, view.top * ratio);
-      ctx.fillStyle = selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
+      ctx.fillStyle = shapeDraft?.shape === "FRAME" ? "white" : selectionColor + "14"; // Core MARQUEE_FILL_ALPHA = 0.08
       ctx.strokeStyle = selectionColor;
       ctx.lineWidth = 1 / view.scale;
       if (shapeDraft?.shape === "LINE") {
@@ -5634,7 +5688,7 @@ class Workspace {
   hoverLayer(index, event) {
     const row = this.canvasHit(index, event);
     const selected = this.state.paneSelections?.[index] ?? this.state.selection;
-    const show = row && (!row.frame || row.ownsGaps || (row.nested && row.contents) ||
+    const show = row && (!row.frame || row.movableFrame || row.ownsGaps || (row.nested && row.contents) ||
       (row.hasPaint && (event.metaKey || event.ctrlKey))) &&
       !selected.includes(row.id);
     if (!show || this.hover?.index !== index || this.hover.row !== row) {
@@ -6421,8 +6475,7 @@ class Workspace {
         drag.selected = new Set(ids);
         drag.group = new Set(ids);
         for (const row of page.rows) if (row.locked) drag.group.delete(row.id);
-        drag.toggleOnly = hasChild || page.rows.some(row => row.frame && drag.group.has(row.id));
-        // The worker can only translate unlocked rectangles together.
+        drag.toggleOnly = hasChild || page.rows.some(row => row.frame && !row.movableFrame && drag.group.has(row.id));
         // A plain press can still pick up one editable member of a mixed set.
         if (drag.toggleOnly && !shift) {
           drag.group = drag.selected = null;
@@ -6650,7 +6703,7 @@ class Workspace {
         const selected = this.state.paneSelections?.[index] ?? this.state.selection;
         // A nested selection has no move intent yet. Toggle it without
         // arming a top-level drag. Adding a child replaces its ancestor.
-        if (hit.frame || hit.nested || selected.some(id => parentOf(rows, id))) {
+        if ((hit.frame && !hit.movableFrame) || hit.nested || selected.some(id => parentOf(rows, id))) {
           const ancestors = new Set();
           for (let parent = parentOf(rows, hit.id); parent; parent = parentOf(rows, parent.id))
             ancestors.add(parent.id);
@@ -6704,7 +6757,7 @@ class Workspace {
         // Retain the hit from the frame the user clicked, even if the move changes it.
         this.inspectorInputs.find(field => field.matches(":focus"))?.blur();
         const ids = pressIds;
-        if (!this.busy && e.pointerType === "mouse" && hit && !hit.nested && !hit.frame)
+        if (!this.busy && e.pointerType === "mouse" && hit && !hit.nested && (!hit.frame || hit.movableFrame))
           return beginMove(e, hit, true);
         e.preventDefault();
         // Blur itself may have started the edit. Recheck before capturing.
@@ -6720,10 +6773,10 @@ class Workspace {
       // the drag from that coordinate even if the worker has yet to reply.
       const field = this.draft?.field;
       const value = coordinate(hit, field === this.fields[0] ? "x" : "y", field?.valueAsNumber);
-      const linking = this.host.shadowRoot.activeElement === this.linkInput;
+      const commitsOnBlur = [this.linkInput, this.gap].includes(this.host.shadowRoot.activeElement);
       c.focus();
-      if (linking && this.editing) {
-        // The blur submitted the link. Preserve the click that ended the edit.
+      if (commitsOnBlur && this.editing) {
+        // Preserve the click that ended the edit.
         const ids = hit && e.shiftKey && e.pointerType === "mouse" && !hit.locked
           ? prior.includes(hit.id) ? prior.filter(id => id !== hit.id) : [...prior, hit.id]
           : pressIds;
@@ -6732,7 +6785,7 @@ class Workspace {
       }
       if (this.busy && (!hit || hit !== this.selected() || !Number.isFinite(value))) return;
       const origin = this.busy ? { ...hit, [field === this.fields[0] ? "x" : "y"]: value } : hit;
-      if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || hit.frame) {
+      if (!hit || hit.nested || (e.pointerType === "touch" && hit !== this.selected()) || (hit.frame && !hit.movableFrame)) {
         const ids = pressIds;
         // A second contact may turn the first press into a pinch. Leave the
         // worker free and preserve selection until a single finger lifts.
@@ -6892,7 +6945,7 @@ class Workspace {
             this.state.visit !== shapeDraft.visit || this.state.revision !== shapeDraft.revision ||
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
             !(shape === "LINE" ? box.width > 0 : box.width >= 1 && box.height >= 1)) return;
-        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", LINE: "Line", RECTANGLE: "Rectangle" }[shape],
+        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", RECTANGLE: "Rectangle" }[shape],
           ...box });
       }
       if (this.drag.tick) {
@@ -7066,7 +7119,7 @@ class Workspace {
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
-      const shape = { r: "RECTANGLE", o: "ELLIPSE", l: "LINE" }[letter];
+      const shape = { r: "RECTANGLE", o: "ELLIPSE", l: "LINE", f: "FRAME" }[letter];
       if (!mod && !e.shiftKey && shape && !this.textSelection &&
           index === (this.state.activePane ?? 0)) {
         e.preventDefault();

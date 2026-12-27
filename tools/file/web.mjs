@@ -363,7 +363,7 @@ async function inspectorCommands(tab, engine) {
   await focused(y);
   await tab.keyboard.press("Control+k");
   await search.waitFor();
-  await tab.keyboard.type("help");
+  await tab.keyboard.type("hotkeys");
   await tab.keyboard.press("Enter");
   await byId("shortcuts-done").waitFor();
   await focused(byId("shortcuts-done"));
@@ -1798,9 +1798,9 @@ async function menuKeys(browser, engine) {
       await tab.keyboard.press(forward);
       await focused("zoom-100");
       await tab.keyboard.press(forward);
-      await focused("help-shortcuts");
+      await focused("help-docs");
       await tab.keyboard.press(forward);
-      await focused("help-shortcuts");
+      await focused("help-docs");
       await tab.keyboard.press("Escape");
       await focused("help-menu");
       await byId("insert").click();
@@ -1834,7 +1834,8 @@ async function tourCommand(browser, engine) {
     const x = tab.getByRole("spinbutton", { name: "X", exact: true });
     await x.fill("77");
     await byId("help-menu").press("Enter");
-    await tab.keyboard.press("ArrowUp");
+    await tab.keyboard.press("ArrowDown");
+    await tab.keyboard.press("ArrowDown");
     await tab.locator('[data-testid="open-tour"]:focus').waitFor();
     assert.equal(await byId("open-tour").innerText(), "Open the Tour");
     await tab.keyboard.press("Enter");
@@ -1868,7 +1869,7 @@ async function helpMenu(browser, engine) {
     const byId = id => tab.getByTestId(id);
     const focused = id => tab.locator(`[data-testid="${id}"]:focus`).waitFor();
     const opener = byId("help-menu");
-    tab.setDefaultTimeout(4000);
+    tab.setDefaultTimeout(8000);
     try {
       await tab.route("**/*", localOnly);
       tab.on("pageerror", error => errors.push(error.message));
@@ -1876,7 +1877,88 @@ async function helpMenu(browser, engine) {
       await byId("welcome-skip").click();
       await byId("home-new-design").click();
       await tab.locator("canvas:focus").waitFor();
+      const opened = [];
+      await tab.context().route(url => url.origin !== origin, route => {
+        opened.push(route.request().url());
+        return route.fulfill({ body: "" });
+      });
+      const links = locale === "en" ? [
+        ["help-docs", "OpenPencil documentation", "manual", "https://openpencil.dev/getting-started"],
+        ["help-community", "Community on Discord", "chat", "https://discord.gg/4wXc9fuZfm"],
+        ["help-github", "OpenPencil on GitHub", "repository", "https://github.com/open-pencil/open-pencil"]
+      ] : [
+        ["help-docs", "وثائق OpenPencil", "manual", "https://openpencil.dev/getting-started"],
+        ["help-community", "المجتمع على Discord", "chat", "https://discord.gg/4wXc9fuZfm"],
+        ["help-github", "OpenPencil على GitHub", "repository", "https://github.com/open-pencil/open-pencil"]
+      ];
+      const follow = async (url, activate) => {
+        const [popup] = await Promise.all([tab.context().waitForEvent("page"), activate()]);
+        await popup.waitForURL(url);
+        assert.equal(await popup.evaluate(() => window.opener), null);
+        const destination = new URL(popup.url());
+        await popup.close();
+        return destination;
+      };
       await opener.press("Enter");
+      await focused("help-docs");
+      const report = byId("report-problem");
+      await report.waitFor();
+      assert.equal(await report.innerText(), locale === "en" ? "Report a problem…" : "الإبلاغ عن مشكلة…");
+      assert.deepEqual(await byId("help-actions").locator("[data-testid]").evaluateAll(nodes =>
+        nodes.map(node => node.dataset.testid).filter(id =>
+          (id.startsWith("help-") && id !== "help-scroll") || id === "open-tour" || id === "report-problem")),
+      ["help-docs", "help-shortcuts", "open-tour", "report-problem", "help-community", "help-github"]);
+      await tab.screenshot({ path: capture + "/" + engine + "-help-links-" + locale + ".png" });
+      const agent = await tab.evaluate(() => navigator.userAgent);
+      const followReport = async activate => {
+        const url = await follow(url => url.protocol === "https:", activate);
+        assert.equal(url.origin + url.pathname, "https://github.com/open-pencil/open-pencil/issues/new");
+        assert.deepEqual(Object.fromEntries(url.searchParams), {
+          template: "bug_report.yml", title: "bug: ", platform: "Web (self-hosted or other address)",
+          "affected-area": "App UI", version: "Exact port", browser: agent,
+          logs: "Editor: another address\nHost: browser",
+        });
+      };
+      for (let i = 0; i < 3; i++) await tab.keyboard.press("ArrowDown");
+      await focused("report-problem");
+      await tab.screenshot({ path: capture + "/" + engine + "-report-problem-menu-" + locale + ".png" });
+      await followReport(() => tab.keyboard.press("Enter"));
+      await focused("help-menu");
+      assert.equal(await byId("help-actions").isVisible(), false);
+      await tab.keyboard.press("Control+k");
+      const search = byId("command-search");
+      await search.fill("feedback");
+      await byId("palette-report-problem").waitFor();
+      await tab.screenshot({ path: capture + "/" + engine + "-report-problem-palette-" + locale + ".png" });
+      await followReport(() => search.press("Enter"));
+      await focused("help-menu");
+      await tab.keyboard.press("Escape");
+      for (const [id, label, keyword, url] of links) {
+        await opener.click();
+        assert.equal(await byId(id).innerText(), label);
+        await follow(url, () => byId(id).click());
+        await focused("help-menu");
+        assert.equal(await byId("help-actions").isVisible(), false);
+        await tab.keyboard.press("Control+k");
+        await byId("command-search").fill(keyword);
+        await follow(url, () => byId("palette-" + id).click());
+        await byId("palette").waitFor({ state: "hidden" });
+        await focused("help-menu");
+      }
+      await opener.press("Enter");
+      await focused("help-docs");
+      await follow(links[0][3], () => tab.keyboard.press("Enter"));
+      await focused("help-menu");
+      await tab.keyboard.press("Control+k");
+      await byId("command-search").fill("help");
+      await byId("palette-new-design").waitFor({ state: "detached" });
+      await byId("palette-help-docs").waitFor();
+      assert.equal(await tab.getByRole("listbox").getByText(locale === "en" ? "Help" : "مساعدة", { exact: true }).count(), 1);
+      await tab.screenshot({ path: capture + "/" + engine + "-help-palette-" + locale + ".png" });
+      await tab.keyboard.press("Escape");
+      await opener.press("Enter");
+      await focused("help-docs");
+      await tab.keyboard.press("ArrowDown");
       await focused("help-shortcuts");
       const title = await byId("help-shortcuts").innerText();
       await tab.keyboard.press("Enter");
@@ -1894,8 +1976,9 @@ async function helpMenu(browser, engine) {
       await focused("command-search");
       await tab.keyboard.press("Escape");
       await focused("help-menu");
+      assert.equal(opened.length, links.length * 2 + 3, opened.join("\n"));
     } finally {
-      await tab.close();
+      await tab.context().close();
     }
   }
 }
@@ -4089,7 +4172,7 @@ async function toggleCommand(browser, engine) {
     await restore.waitFor();
     await tab.locator("canvas:focus").waitFor();
     await tab.keyboard.press("Control+k");
-    await search.fill("o");
+    await search.fill("ui");
     await item.waitFor();
     const active = () => search.getAttribute("aria-activedescendant");
     for (let i = 0; i < 12 && await active() !== "choice-toggle-ui"; i++) await search.press("ArrowDown");
@@ -27239,18 +27322,20 @@ async function shortPalette() {
   await page.setViewportSize({ width: 1800, height: 440 });
   await click("commands");
   await search.press("ArrowUp");
-  await checkSelection("select-inverse");
+  await checkSelection("select-all");
   await search.press("Escape");
   await click("commands");
   await page.screenshot({ path: capture + "/short-palette.png" });
   await checkSelection("new-design");
   await search.press("ArrowUp");
-  await checkSelection("select-inverse");
+  await checkSelection("select-all");
   await search.press("o");
   await checkSelection("open");
   await page.screenshot({ path: capture + "/filtered-palette.png" });
   await search.press("ArrowUp");
-  await checkSelection("help-shortcuts");
+  await checkSelection("report-problem");
+  await search.press("ArrowUp");
+  await checkSelection("help-docs");
   await search.press("Backspace");
   await checkSelection("new-design");
   await search.fill("missing");
@@ -27476,7 +27561,8 @@ const commandHints = [
   ["Zoom to previous frame", "Shift + N"], ["Zoom to next frame", "N"],
   ["Previous page", "Page Up"], ["Next page", "Page Down"],
   ["Toggle UI", "Cmd + Backslash"], ["Rulers", "Shift + R"], ["Layout guides", "Shift + G"],
-  ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["Keyboard shortcuts"],
+  ["Pixel grid", "Shift + '"], ["Split right", "Cmd + Shift + Backslash"], ["Split down"], ["OpenPencil documentation"],
+  ["Keyboard shortcuts"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"], ["Report a problem…"],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -27536,8 +27622,8 @@ async function checkRanking(tab, engine) {
   // Expected positions from the pinned fuzzySearch, regrouped by File, Edit, View and Help.
   for (const [query, indices] of [
     ["new", [0, 1]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
-    ["zoon", []], ["splti", [26, 27]], ["hotkys", [28]], ["help", [28]], ["select", [6, 7, 11, 12, 15]],
-    ["o", [2, 3, 5, 9, 10, 16, 17, 20, 22, 24, 27, 28]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
+    ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 15]],
+    ["o", [2, 3, 5, 9, 10, 16, 17, 32, 29, 31, 28, 33]], ["save as", [4]], ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
     assert.deepEqual(await options.allTextContents(), indices.map(i => commandHints[i].join("")), query);
@@ -28148,7 +28234,7 @@ async function wideZoom() {
   log.push({ stage: "wide-zoom" });
 }
 
-async function drawEllipseAndLine(browser, engine) {
+async function drawAdditionalShapes(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 } });
   try {
     await tab.addInitScript(() => {
@@ -28335,6 +28421,63 @@ async function drawEllipseAndLine(browser, engine) {
       assert.deepEqual(await snapshot(8), settled, "Cancelled and zero-length lines leave history alone");
     }
     console.log("Passed line authoring", engine, browser.version());
+
+    const beforeFrame = await snapshot(8);
+    const blankFrame = await image();
+    await canvas.press("f");
+    await press([356.2, 260.2], [300.2, 232.2]);
+    const freeFrame = await image();
+    await tab.keyboard.down("Shift");
+    const squareFrame = await image();
+    await tab.keyboard.up("Shift");
+    assert.equal(await image(), freeFrame, "Shift release restores the stationary frame draft");
+    await tab.keyboard.down("Shift");
+    assert.deepEqual(await snapshot(8), beforeFrame, "Frame preview never commits");
+    await tab.mouse.up();
+    await tab.keyboard.up("Shift");
+    const frame = await snapshot(9);
+    assert.notEqual(freeFrame, blankFrame, "Frame draft appears before release");
+    assert.notEqual(squareFrame, freeFrame, "Shift constrains the stationary frame draft");
+    assert.equal(frame.undo, "Create frame");
+    assert.equal(frame.children, beforeFrame.children + "," + frame.selection);
+    const layerFrame = await row(frame.selection);
+    assert.deepEqual([layerFrame.name, layerFrame.frame, layerFrame.emptyFrame, layerFrame.movableFrame, layerFrame.parentId],
+      ["Frame", true, true, true, layerLine.parentId]);
+    const frameBounds = [layerFrame.x, layerFrame.y, layerFrame.width, layerFrame.height];
+    assert.deepEqual(frameBounds, [300, 204, 56, 56]);
+    assert.throws(() => assert.deepEqual(frameBounds, [300, 232, 56, 28]), assert.AssertionError);
+    console.log("Frame negative control caught the unconstrained bounds", engine);
+    await action("undo");
+    assert.equal((await snapshot(10)).children, beforeFrame.children);
+    await action("redo");
+    assert.equal((await snapshot(11)).children, frame.children);
+    await selectLayer(line.selection);
+    await selectLayer(frame.selection);
+    assert.equal((await snapshot(11)).undo, "Create frame", "Layers selection adds no history");
+    assert.deepEqual(await tab.getByRole("spinbutton").evaluateAll(inputs =>
+      inputs.map(input => [input.valueAsNumber, input.disabled])), [[300, false], [204, false]]);
+    await tab.waitForFunction(c => {
+      const ctx = c.getContext("2d");
+      const p = ctx.getTransform().transformPoint({ x: 328, y: 232 });
+      const { data: [r, g, b, a] } = ctx.getImageData(Math.round(p.x), Math.round(p.y), 1, 1);
+      return r === 255 && g === 255 && b === 255 && a === 255;
+    }, await canvas.elementHandle());
+    await tab.screenshot({ path: capture + "/" + engine + "-authoring-frame.png" });
+    await selectLayer(line.selection);
+    await press([328, 232], [352, 232]);
+    await tab.mouse.up();
+    const movedFrame = await snapshot(12);
+    assert.equal(movedFrame.selection, frame.selection);
+    assert.equal(movedFrame.undo, "Move");
+    assert.equal((await row(frame.selection)).x, 324);
+    for (const [end, cancel] of [[[370, 300], true], [[330, 300], false], [[370, 280], false]]) {
+      await canvas.press("f");
+      await press([330, 280], end);
+      if (cancel) await canvas.press("Escape");
+      await tab.mouse.up();
+      assert.deepEqual(await snapshot(12), movedFrame, "Cancelled and empty frames leave history alone");
+    }
+    console.log("Passed frame authoring", engine, browser.version());
   } finally {
     await tab.close();
   }
@@ -28352,14 +28495,19 @@ const contentRedrawOnly = process.argv[6] === "--paint-content-redraw";
 const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const copyStaleOnly = process.argv[6] === "--paint-copy-stale";
 const viewportOnly = process.argv[6] === "--viewport";
+const helpOnly = process.argv[6] === "--help-menu";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
-    authoringOnly || viewportOnly) {
+    authoringOnly || viewportOnly || helpOnly) {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        if (cancellationOnly) await paintShaderCancellation(client, engine);
+        if (helpOnly) {
+          await helpMenu(client, engine);
+          await menuKeys(client, engine);
+          await tourCommand(client, engine);
+        } else if (cancellationOnly) await paintShaderCancellation(client, engine);
         else if (effectUndoOnly) await paintEffectUndo(client, engine);
         else if (splitEffectsOnly) await paintSplitEffects(client, engine);
         else if (hiddenEffectsOnly) await paintHiddenEffects(client, engine);
@@ -28371,7 +28519,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
         else if (authoringOnly) {
           await drawRectangle(client, engine);
-          await drawEllipseAndLine(client, engine);
+          await drawAdditionalShapes(client, engine);
         }
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
@@ -28384,7 +28532,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || splitE
           copyImageOnly ? "Passed paint copy-image" :
           copyStaleOnly ? "Passed paint copy-stale" :
           cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
-          paintOnly ? "Passed paint" : "Passed viewport", engine, client.version());
+          paintOnly ? "Passed paint" : helpOnly ? "Passed Help menu" : "Passed viewport", engine, client.version());
       }
       if (viewportOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
     } finally {

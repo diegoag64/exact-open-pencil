@@ -15,7 +15,7 @@ const failure = (code, data) => ({ error: { code, message: data, data: { code: d
 const knownCall = ({ name, arguments: args, ...extra }) =>
   toolNames.has(name) && (args === undefined || record(args)) && !Object.keys(extra).length;
 
-async function answer(request, method, params) {
+async function answer(request, method, params, signal) {
   if (method === "initialize") {
     const asked = params?.protocolVersion;
     if (typeof asked !== "string") return failure(-32602, "invalid_usage");
@@ -26,25 +26,25 @@ async function answer(request, method, params) {
     } };
   }
   if (method === "ping") return { result: {} };
-  if (method !== "tools/list" && method !== "tools/call") return failure(-32601, "method_not_found");
+  if (!["tools/list", "tools/call", "roots/list"].includes(method)) return failure(-32601, "method_not_found");
   if (params !== undefined && !record(params)) return failure(-32602, "invalid_usage");
   const { _meta, ...rest } = params ?? {};
-  const { ok, result, error } = await request(method, rest);
+  const { ok, result, error } = await request(method, rest, { signal });
   if (ok) {
-    return { result: method === "tools/list" ? result
+    return { result: method !== "tools/call" ? result
       : { content: [{ type: "text", text: JSON.stringify(result) }] } };
   }
   const { code } = error;
   if (code === "invalid_usage" && !(method === "tools/call" && knownCall(rest))) return failure(-32602, code);
   if (code === "transport_error") return failure(-32603, code);
-  if (method === "tools/list" || refusalsBeforeExecution.includes(code)) return failure(-32000, code);
+  if (method !== "tools/call" || refusalsBeforeExecution.includes(code)) return failure(-32000, code);
   return { result: { content: [{ type: "text", text: JSON.stringify({ error: code }) }], isError: true } };
 }
 
 const invalidRequest = message =>
   ({ id: validId(message?.id) ? message.id : null, ...failure(-32600, "invalid_request") });
 
-async function reply(request, message) {
+async function reply(request, message, signal) {
   const invalid = invalidRequest(message);
   if (!record(message) || message.jsonrpc !== "2.0") return invalid;
   const { id, method, params } = message;
@@ -53,7 +53,7 @@ async function reply(request, message) {
   if (!Object.hasOwn(message, "id")) return;
   if (!validId(id)) return invalid;
   try {
-    return { id, ...await answer(request, method, params) };
+    return { id, ...await answer(request, method, params, signal) };
   } catch {
     return { id, ...failure(-32603, "automation_error") };
   }
@@ -83,8 +83,7 @@ async function* lines(input) {
   }
 }
 
-// request(method, params) answers tools/list and tools/call like an MCP adapter.
-// Messages run one at a time in arrival order. A final unterminated line is dropped.
+// Requests run in arrival order, but cancellations don't wait for queued work.
 export async function serveMcpStdio({ request, input, output }) {
   const send = message => new Promise((done, fail) => {
     output.write(JSON.stringify(message) + "\n", error => error ? fail(error) : done());
@@ -92,33 +91,79 @@ export async function serveMcpStdio({ request, input, output }) {
   const envelope = message => message && { jsonrpc: "2.0", ...message };
   // Only 2025-03-26 has JSON-RPC batches, and initialize may not be in one.
   let batches = false;
-  async function respond(line) {
-    let message;
-    try {
-      message = JSON.parse(line);
-    } catch {
-      return envelope({ id: null, ...failure(-32700, "invalid_json") });
-    }
-    if (batches && Array.isArray(message) && message.length) {
-      const answers = [];
-      for (const entry of message) {
-        const answered = entry?.method === "initialize" ? invalidRequest(entry) : await reply(request, entry);
-        if (answered) answers.push(envelope(answered));
+  const pending = new Map();
+  let tail = Promise.resolve();
+  let writeError;
+  function enqueue(respond, finish) {
+    tail = tail.then(async () => {
+      let message;
+      try {
+        if (!writeError) message = await respond();
+      } finally {
+        finish?.();
       }
-      return answers.length ? answers : undefined;
-    }
-    const answered = await reply(request, message);
-    if (message?.method === "initialize" && answered?.result)
-      batches = answered.result.protocolVersion === "2025-03-26";
-    return envelope(answered);
-  }
-  for await (const line of lines(input)) {
-    if (line === null) await send(envelope({ id: null, ...failure(-32600, "request_too_large") }));
-    else if (line.trim()) {
-      const message = await respond(line);
       if (message) await send(message);
-    }
+    }).catch(error => { writeError ??= error; });
   }
+  function prepare(message, batch) {
+    if (batch && message?.method === "initialize") return { respond: () => invalidRequest(message) };
+    if (record(message) && message.jsonrpc === "2.0" && message.method === "notifications/cancelled" &&
+        !Object.hasOwn(message, "id")) {
+      const { params } = message;
+      if (record(params) && validId(params.requestId) && (params.reason === undefined || typeof params.reason === "string"))
+        pending.get(params.requestId)?.abort();
+      return { respond: () => undefined };
+    }
+    const { id, method } = message ?? {};
+    if (!record(message) || message.jsonrpc !== "2.0" || !validId(id) || typeof method !== "string" || !method)
+      return { respond: () => reply(request, message) };
+    if (pending.has(id)) return { respond: () => invalidRequest(message) };
+    if (method === "initialize" && typeof message.params?.protocolVersion === "string")
+      batches = message.params.protocolVersion === "2025-03-26";
+    const controller = new AbortController();
+    pending.set(id, controller);
+    return {
+      signal: controller.signal,
+      finish: () => pending.delete(id),
+      respond: () => controller.signal.aborted ? undefined : reply(request, message, controller.signal),
+    };
+  }
+
+  function enqueueRequests(entries, batch) {
+    enqueue(async () => {
+      const answers = [];
+      for (const entry of entries) answers.push(await entry.respond());
+      const visible = answers.filter((answer, i) => answer && !entries[i].signal?.aborted).map(envelope);
+      return batch && visible.length ? visible : visible[0];
+    }, () => {
+      for (const entry of entries) entry.finish?.();
+    });
+  }
+  try {
+    for await (const line of lines(input)) {
+      if (line === null) {
+        enqueue(() => envelope({ id: null, ...failure(-32600, "request_too_large") }));
+        continue;
+      }
+      if (!line.trim()) continue;
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        enqueue(() => envelope({ id: null, ...failure(-32700, "invalid_json") }));
+        continue;
+      }
+      if (batches && Array.isArray(message) && message.length) {
+        enqueueRequests(message.map(entry => prepare(entry, true)), true);
+      } else {
+        enqueueRequests([prepare(message, false)], false);
+      }
+    }
+  } finally {
+    for (const controller of pending.values()) controller.abort();
+    await tail;
+  }
+  if (writeError) throw writeError;
 }
 
 export async function runStdio(argv, { stdin, stdout, stderr, env } = process) {
@@ -136,13 +181,13 @@ export async function runStdio(argv, { stdin, stdout, stderr, env } = process) {
   try {
     let request;
     if (connection.url) {
-      request = (method, params) => requestMcpHttp(connection, method, params)
+      request = (method, params, options) => requestMcpHttp(connection, method, params, options)
         .catch(() => ({ ok: false, error: { code: "transport_error" } }));
     } else {
       const local = await openLocalDocument();
       session = local.session;
       const adapter = createMcpAdapter(local.host, "stdio", {});
-      request = (method, params) => adapter.request(local.target, method, params);
+      request = (method, params, options) => adapter.request(local.target, method, params, options);
     }
     stdout.on("error", () => {});
     await serveMcpStdio({ request, input: stdin, output: stdout });

@@ -432,28 +432,35 @@ def verify_aurora_photo(capture):
 
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
            cancellation=False, effect_undo=False, split_effects=False, hidden_effects=False,
-           settle_frame=False, content_redraw=False, copy_image=False, copy_stale=False, authoring=False):
+           settle_frame=False, content_redraw=False, copy_image=False, copy_stale=False, authoring=False, help_menu=False,
+           drafts=False, drafts_negative=False):
     focused = (prepare_page or cancellation or effect_undo or split_effects or hidden_effects or
-               settle_frame or content_redraw or copy_image or copy_stale or authoring)
+               settle_frame or content_redraw or copy_image or copy_stale or authoring or help_menu or drafts or drafts_negative)
     if (viewport or paint or focused) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
     capture = Path(tempfile.mkdtemp(prefix="file-", dir=WORK))
     print("Capture", capture, flush=True)
+    if drafts or drafts_negative:
+        subprocess.run(["node", ROOT / "tools/file/drafts.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
+                        *(["--negative-control"] if drafts_negative else [])], check=True)
+        check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
+        return capture
     if not (viewport or focused):
         caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
         check_asset(SOURCE / caps, LEDGER["sha256"][caps])
         if native is None:
             subprocess.run([bun, str(ROOT / "tools/file/chunks.mjs")], cwd=capture, check=True)
         boolean_matrix(bun, capture)
-    if not (viewport or authoring):
+    if not (viewport or authoring or help_menu):
         subprocess.run([bun, "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "PAINT": str(capture / "overlap"),
                                                "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
-    if not (paint or focused):
+    if help_menu or not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/locale.mjs").read_text()], cwd=SOURCE, check=True,
                        env={**os.environ, "LANGUAGE_OPTIONS": str(capture / "languages.json"),
                             "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
+    if not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
@@ -464,7 +471,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
             else "--paint-effect-undo" if effect_undo
             else "--paint-cancellation" if cancellation
             else "--paint-prepare-page" if prepare_page else "--paint" if paint
-            else "--viewport" if viewport else "--authoring" if authoring else native)
+            else "--viewport" if viewport else "--authoring" if authoring
+            else "--help-menu" if help_menu else native)
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
                     *([mode] if mode else [])], check=True)
     if not mode:
@@ -491,6 +499,7 @@ if __name__ == "__main__":
     mode = args.add_mutually_exclusive_group()
     mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
     mode.add_argument("--authoring", action="store_true", help="run only shape drawing tests on Chromium and WebKit")
+    mode.add_argument("--help-menu", action="store_true", help="run only Help and menu keyboard tests on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
@@ -501,6 +510,8 @@ if __name__ == "__main__":
     mode.add_argument("--paint-content-redraw", action="store_true", help="check live child-fill shader redraw on Chromium and WebKit")
     mode.add_argument("--paint-copy-image", action="store_true", help="check shader frame ownership after a layer copy changes on Chromium and WebKit")
     mode.add_argument("--paint-copy-stale", action="store_true", help="check shader frame ownership when copying before a redraw on Chromium and WebKit")
+    mode.add_argument("--drafts", action="store_true", help="check browser drafts, drop, download, quota and recent eviction on Chromium and WebKit")
+    mode.add_argument("--drafts-negative-control", action="store_true", help="run the browser drafts negative control")
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
     options = args.parse_args()
     out = options.build
@@ -524,4 +535,5 @@ if __name__ == "__main__":
                    effect_undo=options.paint_effect_undo, split_effects=options.paint_split_effects,
                    hidden_effects=options.paint_hidden_effects, settle_frame=options.paint_settle_frame,
                    content_redraw=options.paint_content_redraw, copy_image=options.paint_copy_image,
-                   copy_stale=options.paint_copy_stale, authoring=options.authoring)
+                   copy_stale=options.paint_copy_stale, authoring=options.authoring, help_menu=options.help_menu,
+                   drafts=options.drafts, drafts_negative=options.drafts_negative_control)
