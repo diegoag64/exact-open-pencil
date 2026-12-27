@@ -75,6 +75,7 @@ struct Layer: Decodable {
   let nested, clip, frame, section, emptyFrame, hasPaint, ownsGaps, firstOnTop, childrenInside: Bool?
 
   struct Outline: Decodable {
+    let type: String?
     let cornerRadius: CGFloat
     let smoothPath: [[CGFloat]]?
     let topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius: CGFloat
@@ -94,6 +95,9 @@ struct Layer: Decodable {
 
   // OpenPencil paints smoothed corners but hit-tests circular ones.
   var hoverPath: CGPath? {
+    if outline?.type == "ELLIPSE", circleStart == nil, savedCircle == nil {
+      return CGPath(ellipseIn: localBox, transform: nil)
+    }
     guard let o = hoverOutline ?? outline, let steps = o.smoothPath else { return roundedPath }
     let path = CGMutablePath()
     for step in steps {
@@ -287,6 +291,12 @@ struct Layer: Decodable {
     }
     if let circleStart {
       return !outline.fills.isEmpty && circleHit(local, start: circleStart, pad: pad) ? self : nil
+    }
+    if outline.type == "ELLIPSE" {
+      guard !outline.fills.isEmpty, inBounds(point, pad) else { return nil }
+      let path = CGPath(ellipseIn: localBox, transform: nil)
+      return path.contains(local) || (pad > 0 &&
+        path.copy(strokingWithWidth: 2 * pad, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(local)) ? self : nil
     }
     if outline.independentStrokeWeights == true && !outline.strokes.isEmpty {
       var weights = [outline.borderTopWeight ?? 0, outline.borderRightWeight ?? 0,

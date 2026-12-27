@@ -16,7 +16,7 @@ TAFFY = "taffy-15f262bc037c8d91ec6b6cebdb1a736e65d68389"
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write-visual", type=Path, metavar="SVG")
-    parser.add_argument("--step", choices=("1", "2"), default="1", help="step shown by --write-visual")
+    parser.add_argument("--step", choices=("1", "2", "3"), default="1", help="step shown by --write-visual")
     args = parser.parse_args()
     bun = runtime()
     taffy = SOURCE / "packages/taffy"

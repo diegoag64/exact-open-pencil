@@ -187,7 +187,7 @@ const rasterFields = new Set([
 // Headless rendering can allocate its own graph. Give only user insertions
 // deterministic IDs in the test bundle, independent of renderer startup.
 let nextId = 1;
-function insertRectangle(editor, page, { name, x, y, width, height }) {
+function insertShape(editor, page, { shape = "RECTANGLE", name, x, y, width, height }) {
   let id;
   if (FIXED_TEST_IDS) {
     do {
@@ -195,10 +195,10 @@ function insertRectangle(editor, page, { name, x, y, width, height }) {
     } while (graph.isEntityIdTaken(id));
   }
   return editor.recordEdit(
-    { label: "Create rectangle", selection: "keep" },
+    { label: "Create " + shape.toLowerCase(), selection: "keep" },
     () =>
       graph.createNode(
-        "RECTANGLE",
+        shape,
         page,
         {
           name,
@@ -244,12 +244,17 @@ function transformedSection(n) {
         c.type === "RECTANGLE" && !c.skew && !c.isMask && !c.internalOnly));
 }
 
+function simpleEllipse(node) {
+  return node?.type === "ELLIPSE" && !node.isMask && !node.internalOnly &&
+    isWholeEllipse(node) && !node.fillGeometry.length && !node.strokes.some(paintShows);
+}
+
 // Page leaves move by their saved origin. A sticky owns its generated
 // text and author as part of one raster, with no child editing.
 // Path lettering needs the saved glyphs. Core places them relative to
 // the path box, which can differ from the enclosing selection box.
 function pageLeaf(node) {
-  return node?.type === "RECTANGLE" ||
+  return node?.type === "RECTANGLE" || simpleEllipse(node) ||
     (node?.type === "STICKY" && !node.isMask && !node.internalOnly && !node.skew) ||
     (node?.type === "TEXT" && !node.isMask && !node.internalOnly &&
       (!node.textPathData || node.derivedTextGlyphs?.length > 0));
@@ -279,7 +284,7 @@ async function open({ name, data }) {
   graph = archive ? archive.graph : createDocumentGraph("design", "light");
   const [page] = graph.getPages();
   if (!supported(page)) {
-    throw Error("This version supports top-level rectangles, text, sticky notes and pages starting with a frame or section");
+    throw Error("This version supports top-level rectangles, simple ellipses, text, sticky notes and pages starting with a frame or section");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
   // the cached owner while leaving unrelated siblings intact.
@@ -331,7 +336,7 @@ async function open({ name, data }) {
   graph.emitter.on("node:reparented", changeParent);
   graph.emitter.on("node:reordered", (id, parent, index, previous) => changeParent(id, previous, parent));
   await fonts();
-  session = bindDocument(crypto.randomUUID(), graph, insertRectangle, archive?.repaired);
+  session = bindDocument(crypto.randomUUID(), graph, insertShape, archive?.repaired);
   view = session.attach("canvas");
 }
 
@@ -524,8 +529,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       }
     }
     const circle = coverage && n.type === "ELLIPSE";
-    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle) continue;
-    if (!world && (n.rotation || n.skew || ((circle || n.type === "TEXT") && (n.flipX || n.flipY)))) {
+    const ellipse = simpleEllipse(n) && graph.getNode(n.parentId)?.type === "CANVAS";
+    if (n.type !== "RECTANGLE" && n.type !== "TEXT" && n.type !== "STICKY" && !circle && !ellipse) continue;
+    if (!world && (n.rotation || n.skew || ((circle || ellipse || n.type === "TEXT") && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
       // axes and the enclosing page box for overlays and input.
       Object.assign(row, projectedBox(n, graph, row));
@@ -556,10 +562,12 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ ...visible, weight, align })),
     };
     if (world) row.worldOutline = true;
-    if (circle) {
+    if (circle || ellipse) {
       row.outline.arcData = n.arcData;
       row.outline.fillGeometry = n.fillGeometry;
       row.outline.strokeGeometry = [];
+    }
+    if (circle) {
       if (n.fillGeometry.length) row.savedCircle = savedCircle(n);
       else row.circleStart = n.arcData?.startingAngle ?? 0;
     }
@@ -771,6 +779,8 @@ function moveShaderFrame(node, shader, bytes, poster) {
     restoredPosters.add(image);
     graph.images.set(image, poster);
   }
+  if (effects.some((effect, index) => effect !== node.effects[index]))
+    session.noteShaderFrameAlias(node.id, image, next);
   graph.updateNode(node.id, { fills, strokes, effects, pluginData });
 }
 
@@ -1665,7 +1675,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   if (message.op === "tour" && !session) {
     graph = (await openArchive(demo.buffer)).graph;
     await fonts();
-    session = bindDocument(crypto.randomUUID(), graph, insertRectangle);
+    session = bindDocument(crypto.randomUUID(), graph, insertShape);
     view = session.attach("canvas");
     chapters = view.snapshot().rows.filter(row => graph.getNode(row.id).type === "SECTION")
       .sort((a, b) => a.y - b.y || a.x - b.x);
@@ -1859,7 +1869,7 @@ export async function dispatch(message, rasterizer, onProgress) {
   }
   let { intent } = message;
   if (
-    !["formatText", "editText", "replaceText", "create", "move", "select", "setShaderEffect", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
+    !["formatText", "editText", "replaceText", "create", "move", "select", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide"].includes(intent.kind) ||
     (intent.kind === "move" && !pageLeaf(graph.getNode(intent.id)))
   ) {
     throw Error("Unsupported action");
@@ -1881,12 +1891,15 @@ export async function dispatch(message, rasterizer, onProgress) {
   // History can change text or effects without naming their layer.
   // Watch the committed graph only, never a draft or a placement edit.
   const redraw = new Map();
-  const release = (rasterizer?.effectInput || intent.kind === "setShaderEffect") && graph.emitter.on("node:updated", (id, changes) => {
+  const effectEdit = intent.kind === "setShaderEffect" || intent.kind === "setShaderEffects";
+  const previousFrames = effectEdit && new Set(shaderEffectImages(graph.getNode(intent.id)?.effects ?? []));
+  const release = (rasterizer?.effectInput || effectEdit) && graph.emitter.on("node:updated", (id, changes) => {
     const node = graph.getNode(id);
     if (!node) return;
-    if (intent.kind === "setShaderEffect" && id === intent.id && "effects" in changes) {
-      const frame = node.effects[intent.index]?.shader?.image;
-      if (frame && !graph.images.has(frame)) privateFrames.add(frame);
+    if (previousFrames && id === intent.id && "effects" in changes) {
+      for (const frame of shaderEffectImages(node.effects)) {
+        if (!previousFrames.has(frame) && !graph.images.has(frame)) privateFrames.add(frame);
+      }
     }
     if (!rasterizer?.effectInput) return;
     const textEffect = node.type === "TEXT" && textRasterFields.some(key => key in changes) && shaderEffectChain(node);

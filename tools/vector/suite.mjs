@@ -1,11 +1,12 @@
-// LLP 0208 Step 1 vector and path editing verification suite.
+// LLP 0208 vector and path editing verification suite.
 import assert from "node:assert/strict";
 import { createEditor } from "@open-pencil/core";
 import { SkiaRenderer } from "@open-pencil/core/canvas";
 import { getCanvasKit } from "@open-pencil/core/canvaskit";
 import { figFormat, pngFormat, svgFormat } from "@open-pencil/core/io";
+import { createSVGNodes } from "@open-pencil/core/io/formats/svg";
 import { setIdSession } from "@open-pencil/scene-graph";
-import { getNodeLocalMatrix } from "@open-pencil/scene-graph/coordinate";
+import { getNodeLocalMatrix, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
 import { strokeRuns } from "@open-pencil/scene-graph/paths";
 import {
   hasRegionFills,
@@ -15,6 +16,7 @@ import { createVectorController } from "../../engine/vector.mjs";
 
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
+const booleanNegativeControl = process.env.EXACT_VECTOR_BOOLEAN_NEGATIVE_CONTROL === "1";
 const visualFlagIndex = args.indexOf("--visual-out");
 const visualOut = visualFlagIndex >= 0 ? args[visualFlagIndex + 1] : null;
 
@@ -882,6 +884,145 @@ await runCase("fig_svg_roundtrip_and_pixel_parity", async () => {
     0,
     `FIG round-trip pixel drift detected: ${diff.changed}/${diff.total} pixels (max diff ${diff.maxChannelDiff})`,
   );
+});
+
+await runCase("boolean_operations_keep_operands_and_attribute_paint", () => {
+  for (const operation of ["UNION", "SUBTRACT", "INTERSECT", "EXCLUDE"]) {
+    const { editor, pageId, vec } = makeEditor();
+    const base = editor.graph.createNode("RECTANGLE", pageId, {
+      width: 80, height: 80, fills: [solidPaint(0, 0, 1)],
+    });
+    const top = editor.graph.createNode("RECTANGLE", pageId, {
+      x: 40, width: 80, height: 80, fills: [solidPaint(1, 0, 0)],
+      strokes: [solidStroke(0, 0, 0)],
+    });
+    editor.select([top.id, base.id]);
+    assert.equal(typeof vec.booleanOperationSelected, "function", "vector controller must expose Boolean operations");
+    const resultId = vec.booleanOperationSelected(operation);
+    assert.equal(typeof resultId, "string");
+    const result = editor.graph.getNode(resultId);
+    assert.equal(result.type, "BOOLEAN_OPERATION");
+    assert.equal(result.booleanOperation, operation);
+    assert.deepEqual(result.childIds, [base.id, top.id]);
+    assert.deepEqual(result.fills, (operation === "SUBTRACT" ? base : top).fills);
+    assert.deepEqual(result.strokes, []);
+    assert.deepEqual([...editor.state.selectedIds], [resultId]);
+    for (const operand of [base, top]) {
+      const child = editor.graph.getNode(operand.id);
+      assert.equal(child.parentId, resultId);
+      assert.equal(child.type, "RECTANGLE");
+    }
+  }
+});
+
+await runCase("boolean_operation_refusals_leave_selection_and_history_unchanged", () => {
+  const { editor, pageId, vec } = makeEditor();
+  const base = editor.graph.createNode("RECTANGLE", pageId);
+  const locked = editor.graph.createNode("RECTANGLE", pageId, { locked: true });
+  for (const selected of [[], [base.id], [locked.id, base.id]]) {
+    editor.select(selected);
+    assert.equal(vec.booleanOperationSelected("UNION"), null);
+    assert.deepEqual([...editor.state.selectedIds], selected);
+  }
+  assert.throws(() => vec.booleanOperationSelected("DIFFERENCE"), { name: "TypeError" });
+  assert.deepEqual([...editor.state.selectedIds], [locked.id, base.id]);
+  assert.deepEqual(editor.graph.getNode(pageId).childIds, [base.id, locked.id]);
+  assert.equal(editor.undo.canUndo, false);
+});
+
+await runCase("nested_boolean_undo_and_fig_svg_roundtrip", async () => {
+  const { editor, pageId, vec } = makeEditor();
+  const { graph } = editor;
+  const frame = graph.createNode("FRAME", pageId, {
+    name: "LLP 0208 Nested Subtraction", width: 232, height: 144, fills: [solidPaint(1, 1, 1)],
+  });
+  const base = graph.createNode("RECTANGLE", frame.id, {
+    name: "Base", x: 16, y: 16, width: 200, height: 112, fills: [solidPaint(0, 0, 1)],
+  });
+  const hole = graph.createNode("RECTANGLE", frame.id, {
+    name: "Hole", x: 48, y: 35, width: 136, height: 74, fills: [solidPaint(1, 0, 0)],
+  });
+  const cutter = graph.createNode("RECTANGLE", frame.id, {
+    name: "Rotated cutter", x: 101, y: 36, width: 30, height: 72,
+    rotation: 30, flipX: true, fills: [solidPaint(0, 1, 0)],
+  });
+  const originalMatrix = getWorldMatrix(cutter, graph);
+  const assertCutterTransform = (g, node) => {
+    getWorldMatrix(node, g).forEach((value, i) => {
+      assert(Math.abs(value - originalMatrix[i]) < 0.01, `cutter world matrix differs at ${i}`);
+    });
+  };
+  editor.select([cutter.id, hole.id]);
+  const innerId = vec.booleanOperationSelected("SUBTRACT");
+  editor.select([innerId, base.id]);
+  const outerId = vec.booleanOperationSelected("SUBTRACT");
+  assert.deepEqual(graph.getNode(outerId).childIds, [base.id, innerId]);
+  assert.deepEqual(graph.getNode(innerId).childIds, [hole.id, cutter.id]);
+  assertCutterTransform(graph, graph.getNode(cutter.id));
+
+  editor.undoAction();
+  assert.deepEqual([...editor.state.selectedIds], [innerId, base.id]);
+  assert.deepEqual(graph.getNode(frame.id).childIds, [base.id, innerId]);
+  assert.equal(graph.getNode(outerId), undefined);
+  editor.undoAction();
+  assert.deepEqual([...editor.state.selectedIds], [cutter.id, hole.id]);
+  assert.deepEqual(graph.getNode(frame.id).childIds, [base.id, hole.id, cutter.id]);
+  assertCutterTransform(graph, graph.getNode(cutter.id));
+  editor.redoAction();
+  assert.deepEqual([...editor.state.selectedIds], [innerId]);
+  editor.redoAction();
+  assert.deepEqual([...editor.state.selectedIds], [outerId]);
+  assert.deepEqual(graph.getNode(frame.id).childIds, [outerId]);
+
+  const before = await renderNodeRgba(graph, frame.id);
+  const assertRenderedResult = (raster) => {
+    const blue = [0, 0, 255, 255];
+    const white = [255, 255, 255, 255];
+    for (const [x, y, expected] of [
+      [12, 72, white], [30, 72, blue], [55, 72, white],
+      [116, 72, blue], [170, 72, white],
+    ]) {
+      const offset = 4 * (x + raster.width * y);
+      assert.deepEqual([...raster.rgba.subarray(offset, offset + 4)], expected, `Boolean pixel at ${x},${y}`);
+    }
+  };
+  assertRenderedResult(before);
+
+  const saved = await figFormat.writeDocument(graph);
+  const { graph: figGraph } = await figFormat.readDocument({ name: "nested-boolean.fig", data: saved.data });
+  const [figFrame] = figGraph.getChildren(figGraph.getPages()[0].id);
+  const [figOuter] = figGraph.getChildren(figFrame.id);
+  const [figBase, figInner] = figGraph.getChildren(figOuter.id);
+  const [figHole, figCutter] = figGraph.getChildren(figInner.id);
+  assert.deepEqual([figOuter.type, figInner.type], ["BOOLEAN_OPERATION", "BOOLEAN_OPERATION"]);
+  assert.deepEqual([figBase.name, figHole.name, figCutter.name], ["Base", "Hole", "Rotated cutter"]);
+  assert.equal(figInner.booleanOperation, "SUBTRACT");
+  assertCutterTransform(figGraph, figCutter);
+  if (booleanNegativeControl) figGraph.updateNode(figOuter.id, { booleanOperation: "UNION" });
+  const figDiff = diffPixels(before, await renderNodeRgba(figGraph, figFrame.id));
+  if (booleanNegativeControl) {
+    assert(figDiff.changed > 0, "wrong Boolean operation must produce measurable pixel drift");
+    console.log(`BOOLEAN_NEGATIVE_CONTROL_CAUGHT pixels=${figDiff.changed}/${figDiff.total} maxChannelDiff=${figDiff.maxChannelDiff}`);
+  }
+  assert.equal(figGraph.getNode(figOuter.id).booleanOperation, "SUBTRACT", "FIG must preserve outer Boolean operation");
+  assert.equal(figDiff.changed, 0, `Boolean FIG pixel drift: ${figDiff.changed}/${figDiff.total}`);
+
+  const svg = await svgFormat.exportContent({ graph, target: { scope: "node", nodeId: frame.id } });
+  assert.match(svg.data, /<path\b/);
+  const { editor: svgEditor, pageId: svgPageId } = makeEditor();
+  const svgGraph = svgEditor.graph;
+  const imported = createSVGNodes(svgGraph, svgPageId, svg.data, { transparentFrame: true });
+  assert(imported, "SVG result did not import");
+  const compound = svgGraph.flattenTree(imported.id).map(({ node }) => node).find((node) =>
+    node.type === "VECTOR" && node.vectorNetwork?.regions.some((region) => region.loops.length === 3));
+  assert(compound, "SVG must import the outer outline and two holes as an editable path");
+  assertRenderedResult(await renderNodeRgba(svgGraph, imported.id));
+
+  if (visualOut) {
+    const path = visualOut.replace(/(?:\.png)?$/, "-boolean.png");
+    await Bun.write(path, before.png);
+    console.log(`VISUAL ${path} (${before.width}x${before.height})`);
+  }
 });
 
 renderer.destroy();

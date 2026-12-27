@@ -61,6 +61,10 @@ window.exchange = async message => {
         ((s?.italic ?? node.italic) ? 2 : 0) | ((s?.textDecoration ?? node.textDecoration) === "UNDERLINE" ? 1 : 0);
     }));
   }
+  if (message.op === "testLabelCase") {
+    const node = self.viewportTestGraph().getNode(message.id);
+    return JSON.stringify([node.text, node.textCase]);
+  }
   if (message.op === "testDecorationRuns") {
     const node = self.viewportTestGraph().getNode(message.id);
     return JSON.stringify(Array.from(node.text, (_, i) => {
@@ -969,17 +973,6 @@ def verify_small_caps(product, work):
     """Supply one verified face to a private witness without installing it on the Mac."""
     font = "tests/fixtures/fonts/SmallCapsTest.ttf"
     check_asset(SOURCE / font, LEDGER["sha256"][font])
-    target = work / "small-caps"
-    target.mkdir()
-    (target / "welcome.done").touch()
-    original = target / "gold-preview.fig"
-    shutil.copy(work / "overlap-mac-small-caps.fig", original)
-    initial = original.read_bytes()
-    saved = target / "saved.fig"
-    reopened = target / "reopened"
-    reopened.mkdir()
-    (reopened / "welcome.done").touch()
-
     def ink(folder, stage):
         bounds = {}
         for picture in ("direct", "roots"):
@@ -999,6 +992,51 @@ def verify_small_caps(product, work):
             bounds[picture] = boxes
             print(stage, picture, "small caps bounds", boxes, flush=True)
         return bounds
+
+    def verify_copy(edit_trial):
+        trial = "small-caps-edit" if edit_trial else "small-caps-save"
+        target = work / (trial if edit_trial else "small-caps")
+        target.mkdir()
+        (target / "welcome.done").touch()
+        original = target / "gold-preview.fig"
+        fixture = "overlap-mac-small-caps-edit.fig" if edit_trial else "overlap-mac-small-caps.fig"
+        shutil.copy(work / fixture, original)
+        initial = original.read_bytes()
+        reopened = target / "reopened"
+        reopened.mkdir()
+        (reopened / "welcome.done").touch()
+
+        result = launch(clone, target, trial, "wait:6000;press:save;wait:4000", "light")
+        assert "small caps copy saved" in result, result
+        if edit_trial:
+            assert "small caps draft, commit, undo and redo captured" in result, result
+            for stage, expected in (("draft", 60), ("open", 0), ("commit", 60), ("undo", 0), ("redo", 60)):
+                check_edit_ink(target / stage, stage, expected)
+        else:
+            assert "paint roots passed" in result, result
+            before = ink(target, "before Save Copy")
+
+        assert original.read_bytes() == initial, "Save Copy changed the original FIG"
+        trial = "small-caps-edit-reopen" if edit_trial else "small-caps-reopen"
+        result = launch(clone, reopened, trial, "wait:6000", "light")
+        assert "small caps copy reopened" in result, result
+        if edit_trial:
+            check_edit_ink(reopened, "reopen", 60)
+        else:
+            assert "paint roots passed" in result, result
+            after = ink(reopened, "after reopen")
+            assert after == before, (before, after)
+        subprocess.run([runtime(), "-e", (ROOT / "tools/file/read-small-caps.mjs").read_text()], cwd=SOURCE,
+                       check=True, env={**os.environ, "ORIGINAL_FIG": str(original), "SAVED_FIG": str(target / "saved.fig"),
+                                        "SMALL_CAPS_EDIT": str(int(edit_trial))})
+
+    def check_edit_ink(folder, stage, expected):
+        for picture in ("direct", "roots"):
+            shown = page_reader(folder, picture)
+            # The fourth glyph starts beyond the original three; the sixth checks that the edit fits.
+            heights = [sum(shown(x, y) < 128 for y in range(40, 120)) for x in (300, 460, 565)]
+            print(stage, picture, "small caps first, fourth, sixth glyph rows", heights, flush=True)
+            assert heights == [60, expected, expected], (stage, picture, heights)
 
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         clone = shutil.copytree(product, Path(tmp) / "Pencil.app", symlinks=True)
@@ -1024,16 +1062,8 @@ def verify_small_caps(product, work):
 """ % base64.b64encode((SOURCE / font).read_bytes()).decode())
         subprocess.run(["codesign", "--force", "--sign", "-", clone], check=True)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", clone], check=True)
-        result = launch(clone, target, "small-caps-save", "wait:6000;press:save;wait:4000", "light")
-        assert "paint roots passed" in result and "small caps copy saved" in result, result
-        assert original.read_bytes() == initial, "Save Copy changed the original FIG"
-        before = ink(target, "before Save Copy")
-        result = launch(clone, reopened, "small-caps-reopen", "wait:6000", "light")
-        assert "paint roots passed" in result and "small caps copy reopened" in result, result
-        after = ink(reopened, "after reopen")
-        assert after == before, (before, after)
-        subprocess.run([runtime(), "-e", (ROOT / "tools/file/read-small-caps.mjs").read_text()], cwd=SOURCE,
-                       check=True, env={**os.environ, "ORIGINAL_FIG": str(original), "SAVED_FIG": str(saved)})
+        verify_copy(True)
+        verify_copy(False)
         menu = work / "small-caps-menu"
         menu.mkdir()
         (menu / "welcome.done").touch()
@@ -2713,6 +2743,7 @@ def verify_authoring(product, folder):
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     result = launch(product, folder, "authoring-rectangle", "wait:9000", "light")
     assert "Passed background rectangle authoring" in result, result
+    assert "Passed background ellipse authoring" in result, result
 
 
 def verify(product, folder, bun):
@@ -2949,7 +2980,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--paint", action="store_true", help="compare background AppKit drawing with Core")
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
-    mode.add_argument("--authoring", action="store_true", help="run only the background rectangle drawing test")
+    mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
