@@ -403,7 +403,8 @@ async function paletteFiles(tab, engine) {
   assert.equal(await x.inputValue(), "83");
   await byId("commands").click();
   await search.fill("new");
-  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(), ["New designCmd + N", "New tabCmd + T"]);
+  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(),
+    ["New designCmd + N", "New tabCmd + T", "What’s new"]);
   await byId("palette-new-tab").click();
   await byId("file-search").waitFor();
   assert(await byId("file-search").evaluate(el => el.matches(":focus")));
@@ -21947,7 +21948,7 @@ async function labelPaintArea(browser, engine) {
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
     await tab.keyboard.press("Escape");
     await input.waitFor({ state: "detached" });
-    await hex.fill("00FFFF");
+    await hex.fill("008080");
     await hex.press("Enter");
     await ready(13);
     await trigger.click();
@@ -29264,6 +29265,7 @@ const commandHints = [
   ["Keyboard shortcuts"], ["What’s new"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"], ["Report a problem…"],
   ["Support OpenPencil…"],
   ["Union selection", ""], ["Subtract selection", ""], ["Intersect selection", ""], ["Exclude selection", ""],
+  ["Polygon", ""],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -29324,7 +29326,7 @@ async function checkRanking(tab, engine) {
   for (const [query, indices] of [
     ["new", [0, 1, 30]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
     ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 36, 37, 38, 39, 15]],
-    ["o", [2, 3, 5, 9, 10, 35, 33, 29, 30, 32, 28, 34]], ["donate", [35]], ["save as", [4]],
+    ["o", [2, 3, 9, 10, 40, 35, 33, 29, 30, 32, 28, 34]], ["donate", [35]], ["save as", [4]],
     ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
