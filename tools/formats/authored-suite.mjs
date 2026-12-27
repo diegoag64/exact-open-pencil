@@ -127,6 +127,24 @@ assert.equal(layers((await importHTMLHeadless(
 assert.equal((await importCapturedURL("https://capture.example/card.pen", {
   fetch: async () => remoteResponse('{"version":"2.8","children":[]}', "application/json", "https://capture.example/card.pen"),
 })).sourceFormat, "pen");
+const pngURL = "https://capture.example/tile.png";
+const remoteRaster = await importCapturedURL(pngURL, {
+  fetch: async () => remoteResponse(pixel, "application/octet-stream", pngURL),
+});
+assert.equal(remoteRaster.sourceFormat, "image");
+const [rasterLayer] = layers(remoteRaster.graph);
+assert.equal(rasterLayer.type, "RECTANGLE");
+assert.deepEqual(remoteRaster.graph.images.get(rasterLayer.fills[0].imageHash), pixel);
+const svgURL = "https://capture.example/mark.svg";
+const remoteSVG = await importCapturedURL(svgURL, {
+  fetch: async () => remoteResponse(markup, "text/plain", svgURL),
+});
+assert.equal(remoteSVG.sourceFormat, "svg");
+const [svgLayer] = layers(remoteSVG.graph);
+assert.deepEqual(rgb(remoteSVG.graph.getChildren(svgLayer.id)[0].fills[0].color), [53, 180, 156]);
+await assert.rejects(importCapturedURL(svgURL, {
+  fetch: async () => remoteResponse("<svg/>", "image/svg+xml", svgURL),
+}), /No editable layers in remote media/);
 await assert.rejects(fetchCapturedURL(entered, {
   maxBytes: MAX_REMOTE_FILE_BYTES * 2,
   fetch: async () => remoteResponse("x", "text/plain", final, { "content-length": MAX_REMOTE_FILE_BYTES + 1 }),
@@ -151,6 +169,7 @@ await assert.rejects(importCapturedURL(entered, {
 }), /Unsupported remote document/);
 globalThis.fetch = originalFetch;
 console.log("PASS URL caps and refusals, document dispatch, final-address resource resolution and no local reads");
+console.log("PASS plain raster and SVG URLs open as editable media layers");
 
 const open = new SceneGraph();
 const page = open.getPages()[0];

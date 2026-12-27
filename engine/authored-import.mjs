@@ -9,7 +9,8 @@ import { readHTMLDocument } from "@open-pencil/core/io/formats/html/import";
 import { sceneGraphFromStyledHTML } from "@open-pencil/core/io/formats/html/layers";
 import { createSVGNodes, loadSVGStyles } from "@open-pencil/core/io/formats/svg";
 import { fetchRemoteFile, MAX_REMOTE_FILE_BYTES, parseWebAddress } from "@open-pencil/core/io/remote";
-import { computeImageHash, imageHeader, IMPORTABLE_RASTER_TYPES, isSVGFile } from "@open-pencil/scene-graph/images";
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { computeImageHash, imageHeader, imageMimeType, IMPORTABLE_RASTER_TYPES, isSVGFile } from "@open-pencil/scene-graph/images";
 import { findDocumentReader, readDocument } from "./formats.mjs";
 
 export { headlessHTMLReader } from "@open-pencil/core/io/formats/html/import";
@@ -63,6 +64,16 @@ export async function importCapturedURL(input, { fetch, signal, maxBytes, contex
   }
   if (findDocumentReader(file.name, file.contentType)) {
     return readDocument({ name: file.name, mimeType: file.contentType, data: file.bytes }, context);
+  }
+  if (file.kind === "svg" || file.kind === "image") {
+    const graph = new SceneGraph();
+    const media = await placeMediaAsset(graph, graph.getPages()[0].id, {
+      name: file.name || file.title,
+      mimeType: file.kind === "svg" ? "image/svg+xml" : imageMimeType(file.bytes),
+      bytes: file.bytes,
+    });
+    if (media) return { graph, sourceFormat: file.kind };
+    throw new Error(`No editable layers in remote media: ${file.url}`);
   }
   throw new Error(`Unsupported remote document (${file.contentType ?? file.kind}): ${file.url}`);
 }
