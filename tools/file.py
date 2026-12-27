@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +32,7 @@ def bundle_web_helpers(folder):
                     "--outfile=" + str(folder / "transfer.mjs")],
                    cwd=ROOT / "engine", check=True,
                    input=(b'export { bindWebWorkspace } from "./transfer-workspace.mjs";'
+                          b'export { DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";'
                           b'export { captureWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'))
     # This browser-only module has no Vue dependency. Load it on demand.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
@@ -214,6 +216,10 @@ def restore_fig_bindings(script):
     # Fig shifts variable IDs when inserting baked effects, but leaves
     # their multipliers at the raw record positions. Shift both maps
     # together in the same update, including for lazily loaded pages.
+    field = re.findall(r"let updates = resolvedNumericBindingUpdate\((field\d*), effectiveValue\);", source)
+    if len(field) != 1:
+        raise ValueError("Check Fig's restored variable bindings: resolvedNumericBindingUpdate")
+    field, = field
     shifts = {
         "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables;":
             "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables, scales = node2.variableBindingScales;",
@@ -232,10 +238,10 @@ def restore_fig_bindings(script):
         # Fig stores the percentage conversion in scales.opacity, which
         # also includes the expression multiplier. Apply it once in the
         # layout pass so ordinary layers and shader frames agree.
-        "let updates = resolvedNumericBindingUpdate(field, effectiveValue);":
-            """let updates = field === "opacity" && scales.opacity !== undefined
-        ? { opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }
-        : resolvedNumericBindingUpdate(field, effectiveValue);""",
+        f"let updates = resolvedNumericBindingUpdate({field}, effectiveValue);":
+            f"""let updates = {field} === "opacity" && scales.opacity !== undefined
+        ? {{ opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }}
+        : resolvedNumericBindingUpdate({field}, effectiveValue);""",
         "effects: effects2,\n      boundVariables: boundVariables2,":
             "effects: effects2,\n      boundVariables: boundVariables2, variableBindingScales: scales,",
     }

@@ -381,6 +381,21 @@ export const panelLabels = {
   "zh-CN": {"navigation": "移动面板导航", "layers": "图层", "pages": "页面", "design": "设计", "position": "位置", "noSelection": "未选择任何内容"},
 };
 
+export const imageReplacementLabels = {
+  "en": ["Replace image", "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."],
+  "ar": ["استبدال الصورة", "تعذّر استبدال الصورة. اختر صورة PNG أو JPEG أو WebP صالحة."],
+  "de": ["Bild ersetzen", "Das Bild konnte nicht ersetzt werden. Wähle ein gültiges PNG-, JPEG- oder WebP-Bild."],
+  "es": ["Reemplazar imagen", "No se pudo reemplazar la imagen. Elige una imagen PNG, JPEG o WebP válida."],
+  "fr": ["Remplacer l’image", "Impossible de remplacer l’image. Choisissez une image PNG, JPEG ou WebP valide."],
+  "it": ["Sostituisci immagine", "Impossibile sostituire l’immagine. Scegli un’immagine PNG, JPEG o WebP valida."],
+  "ja": ["画像を置き換え", "画像を置き換えられませんでした。有効な PNG、JPEG、WebP 画像を選択してください。"],
+  "ko": ["이미지 바꾸기", "이미지를 바꿀 수 없습니다. 올바른 PNG, JPEG 또는 WebP 이미지를 선택하세요."],
+  "pl": ["Zastąp obraz", "Nie udało się zastąpić obrazu. Wybierz prawidłowy obraz PNG, JPEG lub WebP."],
+  "pt-BR": ["Substituir imagem", "Não foi possível substituir a imagem. Escolha uma imagem PNG, JPEG ou WebP válida."],
+  "ru": ["Заменить изображение", "Не удалось заменить изображение. Выберите корректный файл PNG, JPEG или WebP."],
+  "zh-CN": ["替换图片", "无法替换图片。请选择有效的 PNG、JPEG 或 WebP 图片。"],
+};
+
 export const gapLabels = {
   "en": { HORIZONTAL: "Horizontal gap", VERTICAL: "Vertical gap" },
   "ar": { HORIZONTAL: "المسافة الأفقية", VERTICAL: "المسافة العمودية" },
