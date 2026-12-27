@@ -29,14 +29,14 @@ export function nativeStorage(send, enqueue, currentDocument, delayMs = 1000) {
     return head === "fig-kiwi" || head.startsWith("PK\u0003\u0004");
   } });
 
-  let document, controller, timer, seen, captured;
+  let document, doc, controller, timer, seen, captured;
   async function start() {
     if (controller) return;
     document = currentDocument();
     const { session, snapshot, state } = document;
     const id = session.ready().doc;
     draftKey = JSON.stringify(["draft", id]);
-    const doc = await storage.new(id);
+    doc = await storage.new(id);
     controller = createAutosaveController({
       storage, doc, session, isDirty: () => state().dirty,
       capture: () => captured ?? snapshot().then(data => new Uint8Array(data)),
@@ -75,7 +75,7 @@ export function nativeStorage(send, enqueue, currentDocument, delayMs = 1000) {
     },
     async save({ id, revision, visit }) {
       await start();
-      const { state, snapshot, projection } = document;
+      const { session, state, snapshot, projection } = document;
       const current = state();
       if (current.revision !== revision || current.visit !== visit) throw Error("Document changed");
       captured = new Uint8Array(await snapshot());
@@ -85,7 +85,10 @@ export function nativeStorage(send, enqueue, currentDocument, delayMs = 1000) {
       } finally {
         captured = undefined;
       }
-      if (!result.ok) throw result.error;
+      if (!result.ok) {
+        if (!current.dirty) await doc.discardDraft(session);
+        throw result.error;
+      }
       clearTimeout(timer);
       return projection();
     },

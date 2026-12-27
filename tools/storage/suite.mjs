@@ -915,6 +915,11 @@ sessionTest("macOS Save Copy keeps a conflicting draft until a new destination a
   assert.equal(saved.dirty, false);
   assert.equal(atob(files.get("copy")), "fig-kiwi fixture:16");
   assert.equal(records.has(draft), false);
+
+  await assert.rejects(adapter.save({ ...saved, id: "occupied" }), { code: "conflict" });
+  assert.deepEqual(state(), saved);
+  assert.equal(atob(files.get("occupied")), "fig-kiwi independent");
+  assert.equal(records.has(draft), false, "failed Save Copy on a clean tab left a recoverable draft");
 });
 
 for (const cleanup of ["discard", "clean", "save"]) {
