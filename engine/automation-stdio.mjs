@@ -129,7 +129,7 @@ export async function runStdio(argv, { stdin, stdout, stderr, env } = process) {
     // Invalid URL.
   }
   if (!connection || connection.rest.length) {
-    stderr.write("invalid_usage: --local | --url <loopback>/mcp --origin <origin> with OPENPENCIL_AUTOMATION_CREDENTIAL\n");
+    stderr.write("invalid_usage: --local | --url <loopback>/mcp --origin <origin> [--doc <id> --incarnation <inc>] with OPENPENCIL_AUTOMATION_CREDENTIAL\n");
     return 2;
   }
   let session;

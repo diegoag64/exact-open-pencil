@@ -584,9 +584,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private var marquee: Marquee?
   private enum DrawShape: String {
-    case rectangle = "RECTANGLE", ellipse = "ELLIPSE"
+    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE"
+
+    var name: String { rawValue.capitalized }
   }
   private var drawTool: DrawShape?
+  private struct ShapeGeometry {
+    let box: CGRect
+    var rotation: CGFloat? = nil
+  }
   private struct ShapeDraft {
     let shape: DrawShape
     let tab, page: String
@@ -594,21 +600,27 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let pane: Pane
     let snapToPixels: Bool
     var point: CGPoint?
-    var box: CGRect = .zero
+    var geometry = ShapeGeometry(box: .zero)
+    var box: CGRect { geometry.box }
 
-    func bounds(from start: CGPoint, to point: CGPoint, constrain: Bool) -> CGRect {
+    func geometry(from start: CGPoint, to point: CGPoint, constrain: Bool) -> ShapeGeometry {
       func coordinate(_ position: CGFloat, _ origin: CGFloat) -> CGFloat {
         let value = (position - origin) / pane.scale
         return snapToPixels ? floor(value + 0.5) : value
       }
       let x = coordinate(start.x, pane.origin.x), y = coordinate(start.y, pane.origin.y)
       var dx = coordinate(point.x, pane.origin.x) - x, dy = coordinate(point.y, pane.origin.y) - y
+      if shape == .line {
+        let angle = atan2(dy, dx) * 180 / .pi
+        return ShapeGeometry(box: CGRect(x: x, y: y, width: hypot(dx, dy), height: 0),
+                             rotation: constrain ? floor(angle / 45 + 0.5) * 45 : angle)
+      }
       if constrain {
         let size = max(abs(dx), abs(dy))
         dx = dx == 0 ? 0 : dx < 0 ? -size : size
         dy = dy == 0 ? 0 : dy < 0 ? -size : size
       }
-      return CGRect(x: x + min(0, dx), y: y + min(0, dy), width: abs(dx), height: abs(dy))
+      return ShapeGeometry(box: CGRect(x: x + min(0, dx), y: y + min(0, dy), width: abs(dx), height: abs(dy)))
     }
   }
   private var shapeDraft: ShapeDraft?
@@ -3662,7 +3674,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             continue
           }
           let stroke: CGFloat = highlighted && row.section == true && !selection.contains(row.id) ? 2 : 1
-          if highlighted, let path = row.hoverPath, let context = NSGraphicsContext.current?.cgContext {
+          if (highlighted || row.outline?.type == "LINE"), let path = row.hoverPath,
+             let context = NSGraphicsContext.current?.cgContext {
             context.saveGState()
             context.translateBy(x: pane.origin.x, y: pane.origin.y)
             context.scaleBy(x: pane.scale, y: pane.scale)
@@ -3703,7 +3716,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       let zoomRect = toolZoom?.index == index ? toolZoom?.box : nil
       let draft = shapeDraft.flatMap { $0.index == index ? $0 : nil }
-      if let rect = draft.map({ $0.pane.project($0.box) }) ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
+      if let draft, let rotation = draft.geometry.rotation, draft.box.width > 0 {
+        let angle = rotation * .pi / 180
+        let projected = draft.pane.project(draft.box)
+        let line = NSBezierPath()
+        line.move(to: projected.origin)
+        line.line(to: CGPoint(x: projected.minX + projected.width * cos(angle),
+                              y: projected.minY + projected.width * sin(angle)))
+        Self.selectionColor.setStroke()
+        line.lineWidth = 1
+        line.stroke()
+      } else if let rect = draft.map({ $0.pane.project($0.box) }) ?? zoomRect ?? boxDrag?.rect, !rect.isEmpty {
         Self.selectionColor.withAlphaComponent(0.08).setFill()
         let border = draft?.shape == .ellipse ? NSBezierPath(ovalIn: rect) : NSBezierPath(rect: rect)
         if draft?.shape == .ellipse { border.fill() } else { rect.fill() }
@@ -4729,11 +4752,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    let letter = typesOther(event, comma: false) ? [15: "r", 31: "o"][Int(event.keyCode)] : key?.lowercased()
-    if flags.isEmpty, letter == "r" || letter == "o" {
+    let letter = typesOther(event, comma: false) ? [15: "r", 31: "o", 37: "l"][Int(event.keyCode)] : key?.lowercased()
+    let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line]
+    if flags.isEmpty, let letter, let shape = shapes[letter] {
       if !event.isARepeat && !busy && start == nil && !hand && zoomKey == nil && resizing == nil {
         clearHover()
-        drawTool = letter == "o" ? .ellipse : .rectangle
+        drawTool = shape
       }
     } else if flags == [.shift], event.keyCode == 5 || event.keyCode == 15 {
       if event.isARepeat {
@@ -4863,7 +4887,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   override func flagsChanged(with event: NSEvent) {
     if let start, let draw = shapeDraft, let point = draw.point {
-      shapeDraft?.box = draw.bounds(from: start, to: point, constrain: event.modifierFlags.contains(.shift))
+      shapeDraft?.geometry = draw.geometry(from: start, to: point, constrain: event.modifierFlags.contains(.shift))
       needsDisplay = true
     }
     if zoomKey != nil || toolZoom != nil {
@@ -6395,7 +6419,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let p = convert(event.locationInWindow, from: nil)
     if let draw = shapeDraft {
       shapeDraft?.point = p
-      shapeDraft?.box = draw.bounds(from: start, to: p, constrain: event.modifierFlags.contains(.shift))
+      shapeDraft?.geometry = draw.geometry(from: start, to: p, constrain: event.modifierFlags.contains(.shift))
       needsDisplay = true
       return
     }
@@ -6519,17 +6543,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return
     }
     if let draw = shapeDraft, let start {
-      let box = draw.bounds(from: start, to: convert(event.locationInWindow, from: nil),
-                            constrain: event.modifierFlags.contains(.shift))
+      let geometry = draw.geometry(from: start, to: convert(event.locationInWindow, from: nil),
+                                  constrain: event.modifierFlags.contains(.shift))
+      let box = geometry.box
       let surfaces = panes.isEmpty ? [singlePane] : panes
       cancelOperation(nil)
       guard !busy, let state, active == draw.tab, state.page == draw.page, state.visit == draw.visit,
             state.revision == draw.revision, (state.activePane ?? 0) == draw.index,
             surfaces.indices.contains(draw.index), surfaces[draw.index] == draw.pane,
-            box.width >= 1, box.height >= 1 else { return }
-      apply(["kind": "create", "shape": draw.shape.rawValue, "name": draw.shape == .ellipse ? "Ellipse" : "Rectangle",
-             "x": box.minX, "y": box.minY,
-             "width": box.width, "height": box.height])
+            (draw.shape == .line ? box.width > 0 : box.width >= 1 && box.height >= 1) else { return }
+      var intent: [String: Any] = ["kind": "create", "shape": draw.shape.rawValue, "name": draw.shape.name,
+                                   "x": box.minX, "y": box.minY, "width": box.width, "height": box.height]
+      if let rotation = geometry.rotation { intent["rotation"] = rotation }
+      apply(intent)
       return
     }
     if let tool = toolZoom, let start {

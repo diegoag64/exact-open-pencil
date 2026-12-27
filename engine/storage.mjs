@@ -231,7 +231,13 @@ export function localStorage(provider, { validate } = {}) {
             save(session, capture, target, expected, false),
           async persistDraft(session, capture) {
             const { revision } = requireSession(session);
-            await storeDraft(copyBytes(capture(revision)));
+            let bytes = capture(revision);
+            // An asynchronous writer resolves an owned snapshot, possibly after this handle closed.
+            if (typeof bytes?.then === "function") {
+              bytes = await bytes;
+              active();
+            }
+            await storeDraft(copyBytes(bytes));
           },
           discardDraft(session) {
             requireSession(session);

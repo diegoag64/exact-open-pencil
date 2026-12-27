@@ -524,6 +524,14 @@ export function openDocument(doc, generateId) {
   return bindDocument(doc, new SceneGraph(generateId));
 }
 
+export function insertLine(editor, page, { name, x, y, width, rotation }, id) {
+  return editor.recordEdit({ label: "Create line", selection: "keep" }, () =>
+    editor.graph.createNode("LINE", page, {
+      name, x, y, width, height: 0, rotation, fills: [],
+      strokes: [{ type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 }, opacity: 1, visible: true, weight: 1, align: "CENTER" }],
+    }, id).id);
+}
+
 // Adopt the reader's graph directly so the writer retains its original archive.
 export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
   if (!key(doc)) throw new TypeError("document id");
@@ -649,6 +657,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "addPageGuide":
         return (intent.axis === "x" || intent.axis === "y") && finite(intent.position) ? null : "invalid";
       case "create":
+        if (intent.shape === "LINE") {
+          return key(name) && finite(x, y, width, intent.rotation) && width > 0 && width <= 4096 &&
+            height === 0 && Math.abs(intent.rotation) <= 180 ? null : "invalid";
+        }
         return (intent.shape === undefined || intent.shape === "RECTANGLE" || intent.shape === "ELLIPSE") &&
           key(name) && finite(x, y, width, height) && width > 0 && height > 0 &&
           (intent.shape !== "ELLIPSE" || (width <= 4096 && height <= 4096))
@@ -990,7 +1002,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false) {
       case "create":
         created = insertShape
           ? insertShape(editor, page, intent)
-          : editor.createShape(intent.shape ?? "RECTANGLE", x, y, intent.width, intent.height, page, intent.name);
+          : intent.shape === "LINE"
+            ? insertLine(editor, page, intent)
+            : editor.createShape(intent.shape ?? "RECTANGLE", x, y, intent.width, intent.height, page, intent.name);
         editor.select([created]);
         break;
       case "delete":

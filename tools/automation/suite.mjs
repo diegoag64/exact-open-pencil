@@ -101,7 +101,16 @@ async function success(reply) {
 async function withHttp(f, run) {
   const server = await startMcpHttpServer({ host: f.host, target: f.doc });
   try {
-    await run(server.url);
+    await run(server.url, server);
+  } finally {
+    await server.close();
+  }
+}
+
+async function withMultiHttp(f, run) {
+  const server = await startMcpHttpServer({ host: f.host });
+  try {
+    await run(server);
   } finally {
     await server.close();
   }
@@ -110,11 +119,16 @@ async function withHttp(f, run) {
 const rpc = (method, params, id = "witness") => ({ jsonrpc: "2.0", id, method, params });
 const create = rpc("tools/call", { name: "create", arguments: shape });
 
-async function http(url, body, { from = origin, auth = "Bearer edit", method = "POST" } = {}) {
+async function http(url, body, { from = origin, auth = "Bearer edit", method = "POST", headers = {} } = {}) {
   const response = await fetch(url, {
     method,
-    headers: { "Content-Type": "application/json", Origin: from, ...(auth && { Authorization: auth }) },
-    body: typeof body === "string" ? body : JSON.stringify(body),
+    headers: {
+      ...(body !== undefined && { "Content-Type": "application/json" }),
+      ...(from !== null && { Origin: from }),
+      ...(auth && { Authorization: auth }),
+      ...headers,
+    },
+    ...(body !== undefined && { body: typeof body === "string" ? body : JSON.stringify(body) }),
     signal: AbortSignal.timeout(5000),
   });
   return { status: response.status, message: await response.json() };
@@ -597,6 +611,290 @@ test("revoked and closed attachments cannot be reused", () => using({}, async f 
   f.unregister();
   assert.deepEqual(await f.sdk("read").call(f.doc, "inspect"), denied("invalid_credential"));
 }));
+
+test("wrong origin cannot discover sessions or obtain consent", () => {
+  let asked = 0;
+  return using({
+    requestConsent() { asked++; return true; },
+  }, f => withMultiHttp(f, async server => {
+    const before = await f.state();
+    const listed = await http(server.sessionsUrl, undefined, { method: "GET", from: foreignOrigin, auth: null });
+    assert.equal(listed.status, 403, "unauthorized origin discovered sessions");
+    assert.deepEqual(listed.message, denied("wrong_origin"));
+
+    const granted = await http(server.consentUrl, { clientName: "witness", target: f.doc, access: "edit" },
+      { from: foreignOrigin, auth: null });
+    assert.equal(granted.status, 403, "unauthorized origin obtained consent");
+    assert.deepEqual(granted.message, denied("wrong_origin"));
+    assert.equal(asked, 0);
+    assert.deepEqual(await f.state(), before);
+  }));
+});
+
+test("live session discovery lists only offered open sessions", () => using({}, async f => {
+  const hidden = engine.openDocument("private", () => "4242:" + ++guid);
+  try {
+    f.host.registerSession(hidden, { offer: false });
+    const expected = [f.doc, f.second].sort((a, b) => a.docId < b.docId ? -1 : 1);
+    const local = await success(f.host.discover("sdk"));
+    assert.deepEqual(local.sessions, expected);
+    local.sessions.pop();
+    assert.deepEqual((await success(f.host.discover("sdk"))).sessions, expected);
+
+    await withMultiHttp(f, async server => {
+      const reply = await http(server.sessionsUrl, undefined, { method: "GET", auth: null });
+      assert.deepEqual(reply, { status: 200, message: { ok: true, result: { sessions: expected } } });
+      assert.deepEqual(await http(server.sessionsUrl, {}, { method: "POST", auth: null }),
+        { status: 405, message: denied("method_not_allowed") });
+      f.other.close();
+      const afterClose = await http(server.sessionsUrl, undefined, { method: "GET", auth: null });
+      assert.deepEqual(afterClose, { status: 200, message: { ok: true, result: { sessions: [f.doc] } } });
+    });
+
+    await withHttp(f, async (_url, server) => {
+      const bound = await http(server.sessionsUrl, undefined, { method: "GET", auth: null });
+      assert.deepEqual(bound, { status: 200, message: { ok: true, result: { sessions: [f.doc] } } });
+    });
+  } finally {
+    hidden.close();
+  }
+}));
+
+test("consent grants scoped credentials only after owner approval", () => using({}, async f => {
+  // Default host without requestConsent denies consent by default.
+  assert.deepEqual(await f.host.requestGrant("sdk", {}, { clientName: "witness", target: f.doc, access: "read" }),
+    denied("consent_denied"));
+
+  const secondOrigin = "http://localhost:2345";
+  let mode = "deny";
+  let onCloseDuring = null;
+  let disconnectSeen = false;
+  const seen = [];
+  await using({
+    allowedOrigins: [origin, secondOrigin],
+    async requestConsent(request, { signal } = {}) {
+      seen.push(request);
+      if (mode === "deny") return false;
+      if (mode === "object-deny") return { approved: false };
+      if (mode === "throw") throw new Error("prompt closed");
+      if (mode === "escalate") return { approved: true, access: "edit" };
+      if (mode === "narrow") return { approved: true, access: "read" };
+      if (mode === "close-during") {
+        onCloseDuring?.();
+        return true;
+      }
+      if (mode === "wait-disconnect") {
+        await new Promise(resolve => {
+          if (signal?.aborted) return resolve();
+          signal?.addEventListener("abort", resolve, { once: true });
+        });
+        disconnectSeen = Boolean(signal?.aborted);
+        return true;
+      }
+      return true;
+    },
+  }, async g => {
+    onCloseDuring = () => g.other.close();
+    const hidden = engine.openDocument("private", () => "4242:" + ++guid);
+    const hiddenTarget = { docId: hidden.ready().doc, incarnation: hidden.ready().incarnation };
+    g.host.registerSession(hidden, { offer: false });
+    try {
+      await withMultiHttp(g, async server => {
+        const before = await g.state();
+        for (const nextMode of ["deny", "object-deny", "throw"]) {
+          mode = nextMode;
+          const refused = await http(server.consentUrl,
+            { clientName: "witness", target: g.doc, access: "edit" }, { auth: null });
+          assert.deepEqual(refused, { status: 403, message: denied("consent_denied") });
+        }
+        mode = "escalate";
+        assert.deepEqual(await http(server.consentUrl,
+          { clientName: "witness", target: g.doc, access: "read" }, { auth: null }),
+          { status: 403, message: denied("consent_denied") });
+
+        const askedBeforeInvalid = seen.length;
+        // Unoffered session and invalid inputs never invoke requestConsent.
+        assert.deepEqual(await http(server.consentUrl,
+          { clientName: "witness", target: hiddenTarget, access: "read" }, { auth: null }),
+          { status: 403, message: denied("wrong_session") });
+        assert.deepEqual(await http(server.consentUrl,
+          { clientName: "witness", target: { ...g.doc, incarnation: "stale" }, access: "read" }, { auth: null }),
+          { status: 403, message: denied("wrong_session") });
+        for (const bad of [
+          { clientName: "", target: g.doc, access: "read" },
+          { clientName: "bad\nname", target: g.doc, access: "read" },
+          { clientName: "witness", target: g.doc, access: "admin" },
+          { clientName: "witness", target: g.doc, access: ["read"] },
+          { clientName: "witness", target: g.doc, access: "read", extra: true },
+        ]) {
+          assert.deepEqual(await http(server.consentUrl, bad, { auth: null }),
+            { status: 400, message: denied("invalid_usage") });
+        }
+        const nonWire = Object.defineProperty({ target: g.doc, access: "read" }, "clientName", { value: "witness" });
+        assert.deepEqual(await g.host.requestGrant("sdk", {}, nonWire), denied("invalid_usage"));
+        assert.deepEqual(await http(server.consentUrl, "{", { auth: null }),
+          { status: 400, message: denied("invalid_json") });
+        assert.deepEqual(await http(server.consentUrl, undefined, { method: "GET", auth: null }),
+          { status: 405, message: denied("method_not_allowed") });
+        assert.deepEqual(await http(server.consentUrl, " ".repeat(1024 * 1024 + 1), { auth: null }),
+          { status: 413, message: denied("request_too_large") });
+        assert.equal(seen.length, askedBeforeInvalid);
+
+        // Owner narrows requested "edit" to "read".
+        mode = "narrow";
+        const narrowed = await http(server.consentUrl,
+          { clientName: "witness", target: g.doc, access: "edit" }, { auth: null });
+        assert.equal(narrowed.status, 200);
+        assert.equal(narrowed.message.ok, true);
+        const { credential, target, access } = narrowed.message.result;
+        assert.equal(typeof credential, "string");
+        assert.equal(credential.length, 48);
+        assert.deepEqual(target, g.doc);
+        assert.equal(access, "read");
+        assert.equal(seen.at(-1).origin, origin);
+        assert.equal(seen.at(-1).clientName, "witness");
+
+        const auth = "Bearer " + credential;
+        const inspected = await http(server.url, rpc("tools/call", { name: "inspect" }), { auth });
+        assert.equal(inspected.status, 200);
+        assert.equal(inspected.message.result.docId, g.doc.docId);
+        rpcRefusal(await http(server.url, create, { auth }), 403, create.id, "forbidden", -32000);
+        rpcRefusal(await http(server.url, rpc("tools/call", { name: "inspect" }), {
+          auth, headers: { "X-OpenPencil-Doc": g.second.docId, "X-OpenPencil-Incarnation": g.second.incarnation },
+        }), 403, "witness", "wrong_session", -32000);
+        // Grant is bound to the origin that requested it, even if another origin is allowlisted.
+        rpcRefusal(await http(server.url, rpc("tools/call", { name: "inspect" }),
+          { from: secondOrigin, auth }), 403, "witness", "wrong_origin", -32000);
+        assert.deepEqual(await g.state(), before);
+
+        // Closing the session while awaiting consent refuses without minting a grant.
+        mode = "close-during";
+        assert.deepEqual(await http(server.consentUrl,
+          { clientName: "witness", target: g.second, access: "read" }, { auth: null }),
+          { status: 403, message: denied("wrong_session") });
+
+        // Aborting while awaiting consent cancels without minting a grant.
+        mode = "approve";
+        const aborted = new AbortController();
+        aborted.abort();
+        assert.deepEqual(await g.host.requestGrant("sdk", {},
+          { clientName: "witness", target: g.doc, access: "read" }, { signal: aborted.signal }),
+          denied("consent_denied"));
+
+        // HTTP client disconnect aborts pending consent and does not strand a grant.
+        mode = "wait-disconnect";
+        disconnectSeen = false;
+        const clientAbort = new AbortController();
+        const pending = fetch(server.consentUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: origin },
+          body: JSON.stringify({ clientName: "witness", target: g.doc, access: "read" }),
+          signal: clientAbort.signal,
+        });
+        await new Promise(resolve => setTimeout(resolve, 20));
+        clientAbort.abort();
+        await assert.rejects(pending, { name: "AbortError" });
+        await new Promise(resolve => setTimeout(resolve, 50));
+        assert.equal(disconnectSeen, true);
+
+        // Unregistering the session revokes the consented credential.
+        g.unregister();
+        rpcRefusal(await http(server.url, rpc("tools/call", { name: "inspect" }), { auth }),
+          403, "witness", "invalid_credential", -32000);
+      });
+      await withHttp(g, async (_url, bound) => {
+        // Bound server validates consent schema before checking target binding.
+        assert.deepEqual(await http(bound.consentUrl,
+          { clientName: "", target: { docId: 123, incarnation: null }, access: "bogus" }, { auth: null }),
+          { status: 400, message: denied("invalid_usage") });
+        // Bound server validates credentials before refusing mismatched target headers.
+        rpcRefusal(await http(bound.url, rpc("tools/call", { name: "inspect" }), {
+          auth: "Bearer wrong",
+          headers: { "X-OpenPencil-Doc": g.second.docId, "X-OpenPencil-Incarnation": g.second.incarnation },
+        }), 403, "witness", "invalid_credential", -32000);
+        // Bound server refuses consent for another session even if offered.
+        mode = "approve";
+        assert.deepEqual(await http(bound.consentUrl,
+          { clientName: "witness", target: g.second, access: "read" }, { auth: null }),
+          { status: 403, message: denied("wrong_session") });
+      });
+    } finally {
+      hidden.close();
+    }
+  });
+}));
+
+test("CLI and stdio MCP discover sessions, obtain consent, and edit only the granted session", () => using({
+  requestConsent({ target, access }) {
+    return target.docId === "document" ? { approved: true, access } : false;
+  },
+}, f => withMultiHttp(f, async server => {
+  const live = ["--url", server.url, "--origin", origin];
+  const before = await f.state();
+
+  // Discovery and consent work via CLI without a pre-existing credential.
+  const listed = await subprocess("", ...live, "sessions");
+  assert.equal(listed.exitCode, 0);
+  const expected = [f.doc, f.second].sort((a, b) => a.docId < b.docId ? -1 : 1);
+  assert.deepEqual(listed.json, { ok: true, result: { sessions: expected } });
+
+  // Local mode rejects live-only commands and mismatched target flags.
+  for (const args of [["--local", "sessions"], ["--local", "consent", "{}"],
+    ["--local", "--doc", f.doc.docId, "--incarnation", f.doc.incarnation, "tools"],
+    [...live, "--doc", f.doc.docId, "tools"], [...live, "--doc", f.doc.docId, "--incarnation", f.doc.incarnation, "sessions"]]) {
+    assert.deepEqual(await subprocess("", ...args), { exitCode: 2, json: denied("invalid_usage") });
+  }
+
+  // Denied session consent returns exit 1 and changes nothing.
+  const deniedGrant = await subprocess("", ...live, "consent",
+    JSON.stringify({ clientName: "cli-witness", target: f.second, access: "edit" }));
+  assert.deepEqual(deniedGrant, { exitCode: 1, json: denied("consent_denied") });
+
+  // Approved session consent mints a scoped credential usable by CLI and stdio MCP.
+  const approved = await subprocess("", ...live, "consent",
+    JSON.stringify({ clientName: "cli-witness", target: f.doc, access: "edit" }));
+  assert.equal(approved.exitCode, 0);
+  const { credential } = await success(approved.json);
+  assert.deepEqual(await f.state(), before);
+
+  // CLI edits the consented session; targeting the other session is refused.
+  const crossCli = await subprocess(credential, ...live, "--doc", f.second.docId, "--incarnation", f.second.incarnation,
+    "call", "create", JSON.stringify(shape));
+  assert.deepEqual(crossCli, { exitCode: 1, json: denied("wrong_session") });
+  const cliEdit = await subprocess(credential, ...live, "call", "create", JSON.stringify(shape));
+  assert.equal(cliEdit.exitCode, 0);
+  matchSession(await success(cliEdit.json), await success(f.writer.call(f.doc, "inspect")));
+
+  // Stdio MCP bridges with the consented credential and refuses cross-session targeting.
+  const crossStdio = await stdioReplies(credential,
+    [...live, "--doc", f.second.docId, "--incarnation", f.second.incarnation], [create]);
+  assert.deepEqual(crossStdio, [stdioError(create.id, -32000, "wrong_session")]);
+
+  const [, stdioList, stdioEdit] = await stdioReplies(credential, live,
+    [handshake, rpc("tools/list", undefined, 1), create]);
+  assert.equal(hashDiscovery(stdioList.result), discoveryHash);
+  const current = await success(f.writer.call(f.doc, "inspect"));
+  matchSession(JSON.parse(stdioEdit.result.content[0].text), current);
+  assert.equal(current.rows.length, 2);
+  assert.deepEqual((await f.state()).other, before.other);
+
+  if (mcpClient) {
+    const transport = new mcpClient.StdioClientTransport({
+      command: "node", args: ["engine/automation-stdio.mjs", ...live],
+      env: { PATH: process.env.PATH, OPENPENCIL_AUTOMATION_CREDENTIAL: credential },
+    });
+    const client = new mcpClient.Client({ name: "consented-witness", version: "1" });
+    try {
+      await client.connect(transport);
+      const made = await client.callTool({ name: "create", arguments: shape });
+      matchSession(JSON.parse(made.content[0].text), await success(f.writer.call(f.doc, "inspect")));
+    } finally {
+      await client.close();
+    }
+    assert.equal((await success(f.writer.call(f.doc, "inspect"))).rows.length, 3);
+    assert.deepEqual((await f.state()).other, before.other);
+  }
+})));
 
 const selected = cases.filter(({ name }) => !control || name.startsWith("wrong origin"));
 let failures = 0;
