@@ -41,6 +41,7 @@ import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController } from "./vector.mjs";
 import { sampleMotion } from "./motion.mjs";
 import { drawableFill } from "./shader-fills.mjs";
+import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
 
 const uuid = () => crypto.randomUUID();
 const finite = (...values) => values.every(Number.isFinite);
@@ -203,7 +204,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "resize", "reparent", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -624,6 +625,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   let saved = initiallyDirty ? Symbol("unwritten repair") : null,
     saving = null;
   let shaderDrawQueue = Promise.resolve();
+  let specWork, documentReaders = 0;
   // After Core trims history, undoing every remaining step no longer
   // returns to the original document.
   let floor = null,
@@ -697,6 +699,19 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
   const header = () => ({ doc, incarnation, revision, sequence });
   const refuse = (reason) => ({ ...header(), reason });
+  function assertReadable() {
+    if (specWork) throw new Error("spec-busy");
+  }
+
+  async function readDocumentState(read) {
+    assertReadable();
+    documentReaders++;
+    try {
+      return await read();
+    } finally {
+      documentReaders--;
+    }
+  }
   function exportSettings(view) {
     const projection = projectExportSettings(graph, view.page, view.selection);
     const result = view.exportResult;
@@ -998,6 +1013,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           (field !== "counterAxisSpacing" || layoutWrap === "WRAP") &&
           Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value)) ? null : "invalid";
       }
+      case "specCreate":
+        return specError(graph, page, intent);
       case "undo":
         return history.canUndo ? null : "empty-history";
       case "redo":
@@ -1522,6 +1539,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             editor.updateNodeWithUndo(id, changes, settingEdit.label);
         });
         break;
+      case "specCreate":
+        created = editor.createSpec(page, { x, y }).spec.id;
+        break;
       case "undo":
       case "redo":
         replayHistory(kind);
@@ -1548,34 +1568,82 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return { ...metadata(view), ...creation, ...imported, ...(listEdit && { caret: listEdit.caret }) };
   }
 
-  function apply(view, request, textBudget, renderContext) {
-    if (closed || views.get(view.id) !== view) return refuse("detached");
+  function checkRequest(view, request) {
+    if (closed || views.get(view.id) !== view) return { result: refuse("detached") };
     if (
       !request ||
       request.doc !== doc ||
       request.incarnation !== incarnation ||
       request.attachment !== view.token
     )
-      return refuse("wrong-session");
+      return { result: refuse("wrong-session") };
     const { requestId, baseRevision } = request;
-    if (!key(requestId) || !Number.isSafeInteger(baseRevision)) return refuse("invalid");
+    if (!key(requestId) || !Number.isSafeInteger(baseRevision)) return { result: refuse("invalid") };
     // A document revision alone cannot distinguish leaving and revisiting a page.
     const visit = request.visit === undefined ? 0 : request.visit;
-    if (!Number.isSafeInteger(visit) || visit < 0) return refuse("invalid");
+    if (!Number.isSafeInteger(visit) || visit < 0) return { result: refuse("invalid") };
     const intent = libraryIntent(request.intent);
     const signature = JSON.stringify([view.token, baseRevision, visit, intent]);
     const prior = replies.get(requestId);
-    if (prior)
-      return prior.signature === signature
-        ? structuredClone(prior.result)
-        : refuse("request-conflict");
-    const result =
-      baseRevision !== revision || visit !== view.visit
-        ? refuse("stale")
-        : execute(view, structuredClone(intent), textBudget, renderContext);
+    if (prior) return { result: prior.signature === signature
+      ? structuredClone(prior.result) : refuse("request-conflict") };
+    return { requestId, signature, intent, stale: baseRevision !== revision || visit !== view.visit };
+  }
+
+  function apply(view, request, textBudget, renderContext) {
+    const checked = checkRequest(view, request);
+    if (checked.result) return checked.result;
+    const { requestId, signature, intent, stale } = checked;
+    if (specWork) return refuse(specWork.requestId === requestId && specWork.signature !== signature
+      ? "request-conflict" : "spec-busy");
+    if (asyncSpecEdits.has(intent?.kind)) return refuse("invalid");
+    const result = stale ? refuse("stale") : execute(view, structuredClone(intent), textBudget, renderContext);
     if (result === measureText) return result;
     replies.set(requestId, { signature, result });
     return structuredClone(result);
+  }
+
+  async function applySpec(view, message) {
+    if (!asyncSpecEdits.has(message?.intent?.kind)) return refuse("invalid");
+    const checked = checkRequest(view, message);
+    if (checked.result) return checked.result;
+    const { requestId, signature, stale } = checked;
+    if (specWork?.requestId === requestId)
+      return specWork.signature === signature ? structuredClone(await specWork.result) : refuse("request-conflict");
+    if (specWork || saving || documentReaders) return refuse("spec-busy");
+    const intent = structuredClone(checked.intent);
+    const reason = stale ? "stale" : !allowed(view, intent.kind) ? "forbidden" : specError(graph, view.page, intent);
+    if (reason) {
+      const result = refuse(reason);
+      replies.set(requestId, { signature, result });
+      return structuredClone(result);
+    }
+    const { page } = view;
+    const before = cursor(), oldest = history.stacks.undo[0], previous = rows(page);
+    // Core holds an undo transaction across awaits. Reserve the document before it starts.
+    const result = Promise.resolve().then(async () => {
+      editor.state.currentPageId = page;
+      editor.select(view.selection);
+      let created;
+      try {
+        created = await editSpec(editor, page, intent);
+      } catch {
+        return refuse("spec-edit-failed");
+      }
+      view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
+      if (cursor() !== before) {
+        sequence++;
+        emptied = picker = typing = null;
+        updateRevision(view, previous, oldest);
+        journal.push({ view: view.token, intent, created });
+      }
+      return { ...metadata(view), created };
+    }).then(result => {
+      replies.set(requestId, { signature, result });
+      return result;
+    }).finally(() => { specWork = null; });
+    specWork = { requestId, signature, result };
+    return structuredClone(await result);
   }
 
   function laysVariables(kind) {
@@ -1585,6 +1653,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function attach(id, access = "edit") {
+    assertReadable();
     if (closed || !key(id) || views.has(id) || !["edit", "move", "read"].includes(access)) {
       throw new Error("invalid attachment");
     }
@@ -1614,9 +1683,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return {
       request,
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
+      applySpec: message => applySpec(view, message),
       laysVariables,
       recordTransfer({ revision: expected, page, visit }, label, edit) {
-        if (!active() || access !== "edit" || saving || expected !== revision ||
+        if (!active() || access !== "edit" || specWork || saving || expected !== revision ||
             page !== view.page || visit !== view.visit) throw Error("Transfer target changed");
         const before = cursor(), oldest = history.stacks.undo[0], previous = rows(page);
         editor.state.currentPageId = page;
@@ -1632,7 +1702,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return cursor();
       },
       previewStyle(id, textSession) {
-        if (!active() || !key(textSession)) return;
+        if (!active() || specWork || !key(textSession)) return;
         return structuredClone(insertionStyle(view, { kind: "replaceText", id, textSession }));
       },
       // Only valid, new text edits need fonts. Recheck the attachment,
@@ -1670,37 +1740,42 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           return measure ? withTextMeasurer(measure, commit) : commit();
         }
       },
-      snapshot: () => (active() ? snapshot(view) : refuse("detached")),
+      snapshot: () => (!active() ? refuse("detached") : specWork ? refuse("spec-busy") : snapshot(view)),
       async exportCurrent(expectedTarget) {
         if (!active()) throw Error("detached");
-        const { target, settings } = exportSettings(view);
-        if (expectedTarget !== undefined && !isEqual(target, expectedTarget)) throw Error("stale");
-        const at = { revision, visit: view.visit };
-        const file = await exportAssets(graph, target, settings);
-        if (active() && at.revision === revision && at.visit === view.visit &&
-            isEqual(target, exportSettings(view).target)) {
-          view.exportResult = { ...at, target, warnings: structuredClone(file.warnings) };
-        }
-        return file;
+        return readDocumentState(async () => {
+          const { target, settings } = exportSettings(view);
+          if (expectedTarget !== undefined && !isEqual(target, expectedTarget)) throw Error("stale");
+          const at = { revision, visit: view.visit };
+          const file = await exportAssets(graph, target, settings);
+          if (active() && at.revision === revision && at.visit === view.visit &&
+              isEqual(target, exportSettings(view).target)) {
+            view.exportResult = { ...at, target, warnings: structuredClone(file.warnings) };
+          }
+          return file;
+        });
       },
       resolveVariable(nodeId, variableId) {
         if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
         const result = resolveOnPage(graph, view.page, nodeId, variableId);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
       },
       sampleMotion(frameId, time) {
         if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
         const result = sampleMotion(graph, view.page, frameId, time, resizesText);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
       },
       exportDesignTokens() {
-        return active() ? exportDesignTokens(graph) : refuse("detached");
+        return !active() ? refuse("detached") : specWork ? refuse("spec-busy") : exportDesignTokens(graph);
       },
       async exportTokenStylesheet(options = { format: "css" }) {
-        return active() ? tokenStylesheet(graph, options) : refuse("detached");
+        return active() ? readDocumentState(() => tokenStylesheet(graph, options)) : refuse("detached");
       },
       // The layer itself, or the closest one around it that can be selected.
       selectable(id) {
+        if (!active() || specWork) return;
         const seen = new Set();
         while (id && !seen.has(id) && !selectable(view.page, id)) {
           seen.add(id);
@@ -1711,6 +1786,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       // A single shared delta is enough. A slow consumer pulls a fresh snapshot.
       sync(lastRevision, lastVisit = 0) {
         if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
         if (lastVisit !== view.visit) return snapshot(view);
         if (lastRevision === revision) return metadata(view);
         if (delta?.page === view.page && lastRevision === revision - 1) {
@@ -1719,12 +1795,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return snapshot(view);
       },
       beginDrag(layer, baseRevision = revision, visit = view.visit) {
-        if (baseRevision !== revision || visit !== view.visit || !active() ||
+        if (baseRevision !== revision || visit !== view.visit || !active() || specWork ||
             access === "read" || moveError(view.page, layer))
           return null;
         const draft = { intent: null };
         view.draft = draft;
-        const current = () => active() && view.draft === draft;
+        const current = () => active() && !specWork && view.draft === draft;
         return {
           sample(x, y) {
             if (!current() || !finite(x, y)) return false;
@@ -1745,6 +1821,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       },
       detach() {
         if (!active()) return;
+        assertReadable();
         views.delete(id);
         view.draft = null;
         journal.push({ detach: view.token });
@@ -1763,7 +1840,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       aliases.set(image, next);
     },
     drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress, signal } = {}) {
-      const drawing = shaderDrawQueue.then(async () => {
+      const drawing = readDocumentState(() => shaderDrawQueue.then(async () => {
         if (closed || !rasterizer) return;
         signal?.throwIfAborted();
         const current = editor;
@@ -1778,7 +1855,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           current.setShaderRasterizer(null);
           if (renderer) current.removeCanvasRenderer(renderer);
         }
-      });
+      }));
       shaderDrawQueue = drawing.catch(() => {});
       return drawing;
     },
@@ -1786,6 +1863,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     log: () => structuredClone(journal),
     // Capture the checkpoint before asynchronous I/O. The writer is added in 0103.
     beginSave() {
+      assertReadable();
       if (closed || saving) throw new Error("save unavailable");
       picker = null;
       typing = null;
@@ -1808,6 +1886,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     },
     close() {
       if (closed) return;
+      assertReadable();
       closed = true;
       views.clear();
       replies.clear();
@@ -1822,8 +1901,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
 
 // Rebuild the same logical trace with fresh document, attachment and graph IDs.
 // This is an internal journal of accepted commands, never imported file data.
-export function replay(doc, log, generateId, graph = new SceneGraph(generateId), renderContext) {
-  const session = bindDocument(doc, graph);
+function* replaySteps(session, log, graph) {
   let save;
   const handles = new Map(),
     ids = new Map(),
@@ -1831,6 +1909,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
   function remap(intent, handle) {
     if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
     if (boardEdits.has(intent.kind)) return remapBoard(intent, ids);
+    if (asyncSpecEdits.has(intent.kind)) return remapSpec(intent, ids);
     if (intent.kind === "select" || (intent.kind === "setShaderPaint" && intent.ids !== undefined))
       return { ...intent, ids: intent.ids.map((id) => ids.get(id)) };
     if (intent.kind === "exportSetting") {
@@ -1880,7 +1959,7 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
         }
       } else {
         const handle = handles.get(entry.view);
-        const result = handle.apply(handle.request(remap(entry.intent, handle)), renderContext);
+        const result = yield { handle, request: handle.request(remap(entry.intent, handle)) };
         if (result.reason) throw new Error(result.reason);
         if (entry.created) ids.set(entry.created, result.created);
         if (entry.defaultModeId) ids.set(entry.defaultModeId, result.defaultModeId);
@@ -1897,4 +1976,40 @@ export function replay(doc, log, generateId, graph = new SceneGraph(generateId),
     session.close();
     throw error;
   }
+}
+
+export function replay(doc, log, generateId, graph = new SceneGraph(generateId), renderContext) {
+  const session = bindDocument(doc, graph);
+  const steps = replaySteps(session, log, graph);
+  let step = steps.next();
+  while (!step.done) {
+    const { handle, request } = step.value;
+    let result;
+    try {
+      if (asyncSpecEdits.has(request.intent.kind)) throw new Error("Use replayAsync for spec edits");
+      result = handle.apply(request, renderContext);
+    } catch (error) {
+      steps.throw(error);
+    }
+    step = steps.next(result);
+  }
+  return step.value;
+}
+
+export async function replayAsync(doc, log, generateId, graph = new SceneGraph(generateId), renderContext) {
+  const session = bindDocument(doc, graph);
+  const steps = replaySteps(session, log, graph);
+  let step = steps.next();
+  while (!step.done) {
+    const { handle, request } = step.value;
+    let result;
+    try {
+      result = asyncSpecEdits.has(request.intent.kind) ? await handle.applySpec(request)
+        : handle.apply(request, renderContext);
+    } catch (error) {
+      steps.throw(error);
+    }
+    step = steps.next(result);
+  }
+  return step.value;
 }

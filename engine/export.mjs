@@ -43,8 +43,9 @@ export const EXPORT_ADAPTER_MATRIX = Object.freeze([...adapters.values()].map((a
 const byFormat = new Map(EXPORT_ADAPTER_MATRIX.map((entry) => [entry.format, entry]));
 
 const fixedDrawingFormats = new Set(["pdf", "pptx"]);
+const specFormats = new Set(["md", "design-md", "spec"]);
 const isRunnable = (format) => format === "svg" || fixedDrawingFormats.has(format) ||
-  adapters.get(format)?.category === "raster";
+  specFormats.has(format) || adapters.get(format)?.category === "raster";
 
 function exportAdapter(format) {
   const adapter = byFormat.get(format);
@@ -279,11 +280,19 @@ export async function exportAssets(graph, target, settings) {
     ? extractExportGraph(graph, { scope: "page", pageId }).graph : null;
   const drawingGraph = settings.some(({ format }) => fixedDrawingFormats.has(format))
     ? (target.scope !== "document" && rasterGraph) || copyDrawingGraph(graph, target, pageId) : null;
+  const bundleGraph = settings.some(({ format }) => format === "spec")
+    ? extractExportGraph(graph, target).graph : null;
+  if (bundleGraph) {
+    bundleGraph.variables = graph.variables;
+    bundleGraph.variableCollections = graph.variableCollections;
+  }
   const files = [];
   for (const each of targets) {
     for (const setting of settings) {
       if (setting.format === "svg") files.push(await exportSVG(graph, each, setting));
       else if (fixedDrawingFormats.has(setting.format)) files.push(await writeDrawing(drawingGraph, each, setting));
+      else if (specFormats.has(setting.format))
+        files.push(await writeDrawing(setting.format === "spec" ? bundleGraph : graph, each, setting));
       else files.push(await exportRaster(rasterGraph, each, setting));
     }
   }
