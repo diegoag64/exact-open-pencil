@@ -54,7 +54,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { boardEdits, boardProfile } from "./boards.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
-  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, projectVisibilityProperties, switchedVariant, unchangedComponent,
+  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, projectPropertyControls, switchedVariant, unchangedComponent,
 } from "./components.mjs";
 import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -982,7 +982,7 @@ async function projection(index = chapter, prepared) {
     if (single?.type === "COMPONENT" || single?.type === "COMPONENT_SET" || single?.type === "INSTANCE") {
       Object.assign(state, projectComponentProperties(single), projectNestedInstances(single));
     }
-    state.componentVisibility = projectVisibilityProperties(graph, state.page, single, state);
+    state.componentPropertyControls = projectPropertyControls(graph, state.page, single, state);
     state.componentCommands = [
       ...(editable && single?.type !== "COMPONENT" ? ["componentCreate"] : []),
       ...(editable && selected.length >= 2 && selected.every(node => node.type === "COMPONENT") ? ["componentSetCreate"] : []),

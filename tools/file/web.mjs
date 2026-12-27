@@ -27818,6 +27818,140 @@ async function editVisibilityProperty(browser, engine) {
   }
 }
 
+async function editTextProperty(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const open = async file => {
+      const chooser = tab.waitForEvent("filechooser");
+      await tab.getByTestId("home-open").click();
+      await (await chooser).setFiles(capture + "/" + file);
+      await ready(0);
+    };
+    const select = async name => {
+      const layer = tab.locator(".layers button[data-layer]").filter({ hasText: new RegExp("^" + name + "$") });
+      await layer.click();
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+    };
+    const panel = tab.getByRole("region", { name: "Text properties" });
+    const layer = panel.getByRole("combobox", { name: "Layer" });
+    const name = panel.getByRole("textbox", { name: "Property name" });
+    const create = panel.getByRole("button", { name: "Create text property" });
+    const subtitle = panel.getByRole("textbox", { name: /^Subtitle/ });
+    const snapshot = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getChildren(graph.getPages()[0].id);
+      const byName = name => roots.find(node => node.name === name);
+      const main = byName("Bound component");
+      const instances = ["Inheriting instance", "Overridden instance"].map(byName);
+      const subtitleLayer = node => graph.getChildren(node.id)[2];
+      const property = main.componentPropertyDefinitions.find(def => def.name === "Subtitle");
+      return {
+        definition: property ? [property.type, property.defaultValue] : null,
+        linked: !!property && subtitleLayer(main).componentPropertyReferences.some(ref =>
+          ref.field === "TEXT" && ref.propertyId === property.id),
+        assignments: instances.map(node => node.componentPropertyAssignments[property?.id] ?? null),
+        texts: [main, ...instances].map(node => subtitleLayer(node).text),
+      };
+    });
+    const check = async (value, override, phase) => assert.deepEqual(await snapshot(), {
+      definition: value === null ? null : ["TEXT", value], linked: value !== null,
+      assignments: [null, override], texts: [value ?? "Unbound", value ?? "Unbound", override ?? value ?? "Unbound"],
+    }, engine + " " + phase);
+
+    await open("bound-text.fig");
+    await select("Button bg");
+    await expect(panel).toBeHidden();
+    await check(null, null, "no definition before creation");
+    await select("Bound component");
+    await expect(panel).toBeVisible();
+    await expect(layer.locator("option:not([disabled])")).toHaveText(["Unbound"]);
+    await name.fill(" ");
+    await expect(create).toBeDisabled();
+    await name.fill("Caption");
+    await create.click();
+    await tab.locator("output.error").waitFor();
+    await ready(0);
+    await check(null, null, "duplicate refused");
+    await name.fill("Subtitle");
+    await name.press("Enter");
+    await ready(1);
+    await check("Unbound", null, "created and linked text");
+    await expect(create).toBeHidden();
+    await expect(subtitle).toHaveAccessibleName("Subtitle Default");
+    await expect(subtitle).toHaveValue("Unbound");
+    await subtitle.fill("Continue");
+    await subtitle.press("Enter");
+    await ready(2);
+    await expect(subtitle).toBeFocused();
+    await check("Continue", null, "default propagated");
+
+    await select("Overridden instance");
+    await expect(subtitle).toHaveAccessibleName("Subtitle Inherited");
+    await subtitle.fill("Discard me");
+    await subtitle.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+    await ready(2);
+    await check("Continue", null, "composing Enter did not commit");
+    await subtitle.press("Escape");
+    await expect(subtitle).toHaveValue("Continue");
+    await ready(2);
+    await check("Continue", null, "discarded draft did not edit document");
+    await subtitle.fill("");
+    await subtitle.press("Enter");
+    await ready(3);
+    await check("Continue", "", "explicit empty override");
+    await expect(subtitle).toHaveAccessibleName("Subtitle Override");
+    await select("Bound component");
+    await subtitle.fill("Proceed");
+    await subtitle.press("Shift+Enter");
+    await subtitle.pressSequentially("now");
+    await subtitle.press("Enter");
+    await ready(4);
+    await check("Proceed\nnow", "", "multiline default preserves override");
+    for (const [command, revision, value, override] of [
+      ["undo", 5, "Continue", ""], ["undo", 6, "Continue", null],
+      ["redo", 7, "Continue", ""], ["redo", 8, "Proceed\nnow", ""],
+    ]) {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await check(value, override, command + " at revision " + revision);
+    }
+    await select("Overridden instance");
+    await subtitle.fill("Upgrade");
+    await panel.locator("form").filter({ has: tab.getByRole("textbox", { name: /^Subtitle/ }) })
+      .getByRole("button", { name: "Apply" }).click();
+    await ready(9);
+    await check("Proceed\nnow", "Upgrade", "explicit override");
+    await expect(subtitle).toHaveValue("Upgrade");
+    if (engine === "chromium" && process.env.PENCIL_TEXT_PROPERTIES_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_TEXT_PROPERTIES_PNG });
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="9"][aria-busy="false"]').waitFor();
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-text-property-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await tab.getByTestId("close").click();
+    await open(copy);
+    await check("Proceed\nnow", "Upgrade", "FIG reopen");
+    await select("Inheriting instance");
+    await expect(subtitle).toHaveValue("Proceed\nnow");
+    await expect(subtitle).toHaveAccessibleName("Subtitle Inherited");
+    console.log("Passed workspace text property creation, default, override, undo/redo and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function editBoundText(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", {
     locale: "en", viewport: { width: 1200, height: 800 },
@@ -30809,6 +30943,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (authoringOnly) {
           const nudgeOnly = process.env.PENCIL_REPEATED_NUDGE === "1";
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
+            await editTextProperty(client, engine);
             await editVisibilityProperty(client, engine);
             await authorComponents(client, engine);
             await updateLibrary(client, engine);
