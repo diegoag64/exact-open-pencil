@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { BUILTIN_IO_FORMATS, IORegistry, figFormat, svgFormat } from "@open-pencil/core/io";
 import { SceneGraph, setIdSession } from "@open-pencil/scene-graph";
 import { DOMParser } from "@xmldom/xmldom";
+import { getCanvasKit } from "@open-pencil/core/canvaskit";
+import { unzipSync } from "fflate";
 import { bindDocument } from "../../engine/session.mjs";
 import { writeExportSettingsFig } from "../../engine/archive.mjs";
 import {
   EXPORT_ADAPTER_MATRIX,
   createExportEntryNamer,
+  exportAssets,
   exportFileName,
   exportSVG,
   normalizeExportSetting,
@@ -198,7 +201,7 @@ assert.deepEqual(view.snapshot().exportSettings, { ...projectExportSettings(grap
   "initial workspace session must project the active page's settings");
 assert.equal(edit("add").dirty, true);
 assert.equal(edit("format", { index: 0, format: "svg" }).exportSettings.settings[0].format, "svg");
-assert.equal((await view.exportCurrentSVG(0)).fileName, exportFileName(first.name, { format: "svg" }));
+assert.equal((await view.exportCurrent()).fileName, exportFileName(first.name, { format: "svg" }));
 assert.equal(apply({ kind: "select", ids: [card.id] }).exportSettings.target.nodeIds[0], card.id);
 const cardTarget = view.snapshot().exportSettings.target;
 const add = { kind: "exportSetting", target: cardTarget, op: "add" };
@@ -211,11 +214,15 @@ assert.equal(edit("format", { index, format: "png" }).exportSettings.settings[in
 assert.equal(edit("scale", { index, scale: 2 }).exportSettings.settings[index].scale, 2);
 assert.equal(edit("format", { index, format: "svg" }).exportSettings.settings[index].format, "svg");
 graph.updateNode(card.id, { effects: [glass] });
-const workspaceSVG = await view.exportCurrentSVG(index);
+const workspacePackage = await view.exportCurrent();
+assert.equal(workspacePackage.fileName, "Export proof.zip");
+const entries = unzipSync(workspacePackage.data);
+assert.deepEqual(Object.keys(entries), ["Export proof@1x.png", "Export proof.svg"]);
+const workspaceSVG = { data: new TextDecoder().decode(entries["Export proof.svg"]) };
 assertCardStructure(workspaceSVG);
-assert.deepEqual(workspaceSVG.warnings, result.warnings);
-assert.deepEqual(workspaceSVG.warningSummary, summarizeExportWarnings([workspaceSVG]));
-assert.deepEqual(view.snapshot().exportSettings.warnings, workspaceSVG.warnings);
+assert.deepEqual(workspacePackage.warnings, result.warnings);
+assert.deepEqual(workspacePackage.warningSummary, [{ fileName: "Export proof.svg", layers: ["Export proof"] }]);
+assert.deepEqual(view.snapshot().exportSettings.warnings, workspacePackage.warnings);
 assert.equal(edit("remove", { index }).exportSettings.settings.length, index);
 assert.deepEqual(view.snapshot().exportSettings.warnings, []);
 assert.equal(apply({ kind: "undo" }).exportSettings.settings[index].format, "svg");
@@ -229,13 +236,97 @@ assert.equal(projectExportSettings(reopenedExport, reopenedPage.id, [reopenedCar
 assert.equal(apply({ kind: "select", ids: [] }).exportSettings.target.scope, "page");
 assert.equal(apply(add).reason, "stale");
 assert.equal(apply({ kind: "page", id: second.id }).exportSettings.settings.length, 0);
-await assert.rejects(view.exportCurrentSVG(0), /No SVG export setting/);
+await assert.rejects(view.exportCurrent(), /No supported export setting/);
 session.close();
 console.log("PASS session page/selection settings, access, undo/redo, FIG reopen, and SVG warnings");
+
+const ck = await getCanvasKit();
+function decode(bytes) {
+  const image = ck.MakeImageFromEncoded(bytes);
+  assert(image, "image must decode");
+  const width = image.width(), height = image.height();
+  const pixels = image.readPixels(0, 0, { width, height, colorType: ck.ColorType.RGBA_8888,
+    alphaType: ck.AlphaType.Unpremul, colorSpace: ck.ColorSpace.SRGB });
+  image.delete();
+  return { width, height, pixel: (x, y) => [...pixels.slice((y * width + x) * 4, (y * width + x) * 4 + 4)] };
+}
+const one = (target, row) => exportAssets(graph, target, [row]);
+const before = JSON.stringify([...graph.getAllNodes()]);
+for (const target of targets) {
+  const file = await one(target, { format: "png", scale: 2 });
+  assert.equal(file.mimeType, "image/png");
+  assert.equal(file.fileName, `${target.scope === "document" ? "Export" : target.scope === "page" ? first.name : card.name}@2x.png`);
+  const image = decode(file.data);
+  assert.deepEqual([image.width, image.height], [640, 360], target.scope);
+  assert.deepEqual([[90, 105], [130, 105], [215, 105], [282, 105]].map(([x, y]) => image.pixel(x * 2, y * 2)),
+    [[255, 89, 102, 255], [24, 36, 58, 255], [51, 209, 179, 255], [24, 36, 58, 255]], "clip and mask pixels");
+  let ink = 0;
+  for (let y = 46; y < 106; y++) for (let x = 48; x < 588; x++) if (image.pixel(x, y)[0] > 200) ink++;
+  assert(ink > 500, `saved text must be drawn, found ${ink} light pixels`);
+}
+for (const [size, expected, name] of [
+  [{ type: "WIDTH", value: 640 }, [640, 360], "Export proof@640w.png"],
+  [{ type: "HEIGHT", value: 90 }, [160, 90], "Export proof@90h.png"],
+]) {
+  const file = await one(nodeTarget, { format: "png", scale: 1, size });
+  const image = decode(file.data);
+  assert.deepEqual([file.fileName, image.width, image.height], [name, ...expected]);
+}
+const maskTarget = { scope: "node", nodeId: masked.id };
+const transparency = {};
+for (const format of ["png", "webp", "jpg"]) {
+  const file = await one(maskTarget, { format, scale: 1 });
+  const image = decode(file.data);
+  assert.equal(image.pixel(59, 32)[3], 255, `${format} masked content`);
+  transparency[format] = image.pixel(0, 0)[3];
+}
+assert.deepEqual(transparency, { png: 0, webp: 0, jpg: 255 });
+for (const format of ["jpg", "webp"]) {
+  const [low, high] = await Promise.all([5, 100].map(quality => one(nodeTarget, { format, scale: 2, quality })));
+  assert(low.data.length < high.data.length, `${format} quality must change the encoded file`);
+}
+assert.equal(JSON.stringify([...graph.getAllNodes()]), before, "export must not change the document");
+console.log("PASS decoded PNG/JPG/WEBP across four scopes: scale, width, height, quality, transparency, clip and mask");
+
+const packagePage = graph.createNode("CANVAS", graph.rootId, { name: "Package" });
+const swatches = [paint(1, 0, 0), paint(0, 0, 1)].map((fill, i) => graph.createNode("RECTANGLE", packagePage.id,
+  { name: "Swatch", x: i * 40, width: 24, height: 16, fills: [fill] }));
+const rows = [{ format: "png", scale: 1 }, { format: "jpg", scale: 2 }, { format: "svg", scale: 1 }];
+const swatchTarget = { scope: "selection", nodeIds: swatches.map(({ id }) => id) };
+const packaged = await exportAssets(graph, swatchTarget, rows);
+assert.deepEqual([packaged.fileName, packaged.mimeType], ["Swatch.zip", "application/zip"]);
+const methods = {};
+const files = unzipSync(packaged.data, { filter: file => { methods[file.name] = file.compression; return true; } });
+assert.deepEqual(methods, { "Swatch@1x.png": 0, "Swatch@2x.jpg": 0, "Swatch.svg": 8,
+  "Swatch@1x (2).png": 0, "Swatch@2x (2).jpg": 0, "Swatch (2).svg": 8 });
+assert.deepEqual(decode(files["Swatch@1x.png"]).pixel(12, 8), [255, 0, 0, 255]);
+assert.deepEqual(decode(files["Swatch@1x (2).png"]).pixel(12, 8), [0, 0, 255, 255]);
+assert.deepEqual([decode(files["Swatch@2x (2).jpg"]).width, decode(files["Swatch@2x (2).jpg"]).height], [48, 32]);
+const vector = new DOMParser().parseFromString(new TextDecoder().decode(files["Swatch (2).svg"]), "image/svg+xml");
+assert.equal(vector.documentElement.getAttribute("viewBox"), "0 0 24 16");
+graph.updateNode(swatches[1].id, { name: "Other swatch" });
+assert.equal((await exportAssets(graph, swatchTarget, [rows[0]])).fileName, "export.zip");
+const emptyPage = graph.createNode("CANVAS", graph.rootId, { name: "Empty" });
+for (const [target, settings, message] of [
+  [{ scope: "selection", nodeIds: [] }, rows, /Nothing to export/],
+  [{ scope: "selection", nodeIds: [card.id, other.id] }, rows, /Export selection must stay on a single page/],
+  [{ scope: "page", pageId: emptyPage.id }, [rows[0]], /Nothing to export/],
+  [nodeTarget, [], /No supported export setting/],
+  [nodeTarget, [rows[0], { format: "pdf" }], /No supported export setting/],
+  [nodeTarget, [{ format: "png", scale: 1024 }], /at most/],
+  [nodeTarget, [{ format: "png", size: { type: "WIDTH", value: 1e9 } }], /Export size is out of range/],
+]) await assert.rejects(exportAssets(graph, target, settings), message);
+assert.equal(projectExportSettings(graph, first.id, [card.id]).exportable, true);
+graph.updateNode(swatches[0].id, { exportSettings: [rows[0], { format: "pdf", scale: 1 }] });
+assert.equal(projectExportSettings(graph, packagePage.id, [swatches[0].id]).exportable, false);
+assert.equal(projectExportSettings(graph, emptyPage.id).exportable, false);
+console.log("PASS multi-asset ZIP entries, names, compression, decoded content, and packaging refusals");
 
 const fixture = new SceneGraph();
 fixture.createNode("RECTANGLE", fixture.getPages()[0].id, { name: "Export card",
   x: 24, y: 24, width: 160, height: 96, fills: [paint(0.2, 0.82, 0.7)], effects: [glass] });
+fixture.createNode("TEXT", fixture.getPages()[0].id, { name: "Export label", text: "Saved text",
+  x: 24, y: 144, width: 160, height: 30, fontFamily: "Inter", fontSize: 22, fills: [paint(0, 0, 0)] });
 await Bun.write("workspace.fig", (await figFormat.writeDocument(fixture)).data);
 
 if (visualOut) {
@@ -263,4 +354,4 @@ if (visualOut) {
     await browser.close();
   }
 }
-console.log("6 export checks passed");
+console.log("8 export checks passed");

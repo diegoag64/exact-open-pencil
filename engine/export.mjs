@@ -1,9 +1,12 @@
 import { BUILTIN_IO_FORMATS, findPageId, svgFormat } from "@open-pencil/core/io";
 import { fileName, fileNameFits, fileNameKey, fileNameStem } from "@open-pencil/core/io/file-names";
+import { exportBounds, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
+import { withTextInkMeasurer } from "@open-pencil/core/text";
 import { compactExportSetting, EXPORT_FORMAT_IDS, EXPORT_OPTION_DEFAULTS } from "@open-pencil/scene-graph/export-format";
-import { clampExportScale } from "@open-pencil/scene-graph/export-scale";
+import { clampExportScale, isValidExportScale } from "@open-pencil/scene-graph/export-scale";
 import { OPEN_PENCIL_PLUGIN_DATA, withPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { isEqual } from "es-toolkit/predicate";
+import { zipSync } from "fflate";
 
 const SCOPES = {
   document: "exportDocument",
@@ -38,6 +41,8 @@ export const EXPORT_ADAPTER_MATRIX = Object.freeze([...adapters.values()].map((a
 }));
 
 const byFormat = new Map(EXPORT_ADAPTER_MATRIX.map((entry) => [entry.format, entry]));
+
+const isRunnable = (format) => format === "svg" || adapters.get(format)?.category === "raster";
 
 function exportAdapter(format) {
   const adapter = byFormat.get(format);
@@ -109,6 +114,7 @@ export function projectExportSettings(graph, pageId, selectedIds = []) {
     target,
     formats,
     settings: firstRows.map(normalizeExportSetting),
+    exportable: firstRows.length > 0 && firstRows.every(({ format }) => isRunnable(format)),
     mixed: otherRows.some((rows) => !isEqual(firstRows, rows)),
   };
 }
@@ -191,19 +197,79 @@ export function summarizeExportWarnings(files) {
   });
 }
 
+function exportBaseName(graph, target) {
+  const id = target.scope === "node" ? target.nodeId
+    : target.scope === "selection" && target.nodeIds.length === 1 ? target.nodeIds[0]
+      : target.scope === "page" ? target.pageId : null;
+  return graph.getNode(id)?.name ?? (target.scope === "page" ? "Page" : "Export");
+}
+
 export async function exportSVG(graph, target, setting = {}) {
   const { format, colorSpace, useAbsoluteBounds, svgIdAttribute } = normalizeExportSetting({ format: "svg", ...setting });
   if (format !== "svg") throw new Error(`Expected SVG export settings, got: ${format}`);
   resolveExportTarget(graph, target);
-  const node = target.scope === "node" ? graph.getNode(target.nodeId)
-    : target.scope === "selection" && target.nodeIds.length === 1 ? graph.getNode(target.nodeIds[0])
-      : target.scope === "page" ? graph.getNode(target.pageId) : null;
   const result = await svgFormat.exportContent({ graph, target }, {
     colorSpace, useAbsoluteBounds, layerIds: svgIdAttribute,
   });
   return {
     ...result,
-    fileName: exportFileName(node?.name ?? "Export", { format: "svg", suffix: setting.suffix }),
+    fileName: exportFileName(exportBaseName(graph, target), { format: "svg", suffix: setting.suffix }),
     warnings: result.warnings ?? [],
+  };
+}
+
+// A width or height fits the layers' bounds, as Core's Figma export API reads it.
+async function rasterScale(graph, target, { scale, size }) {
+  if (!size) return scale;
+  const { pageId, nodeIds } = resolveExportTarget(graph, target);
+  const bounds = await withHeadlessExport(async (renderer) => {
+    await renderer.prepareForExport(graph, pageId, nodeIds);
+    return withTextInkMeasurer((node) => renderer.measureTextInk(node), () => exportBounds(graph, nodeIds));
+  });
+  if (!bounds) throw new Error("Nothing to export");
+  const fitted = size.value / (size.type === "WIDTH" ? bounds.maxX - bounds.minX : bounds.maxY - bounds.minY);
+  if (!isValidExportScale(fitted)) throw new RangeError("Export size is out of range");
+  return fitted;
+}
+
+async function exportRaster(graph, target, setting) {
+  const normalized = normalizeExportSetting(setting);
+  resolveExportTarget(graph, target);
+  const result = await adapters.get(normalized.format).exportContent({ graph, target }, {
+    scale: await rasterScale(graph, target, normalized),
+    quality: normalized.quality,
+  });
+  return { ...result, fileName: exportFileName(exportBaseName(graph, target), normalized), warnings: result.warnings ?? [] };
+}
+
+// As the source Export button does: every row for each selected layer, zipped when there are several files.
+export async function exportAssets(graph, target, settings) {
+  resolveExportTarget(graph, target);
+  if (!settings.length || !settings.every(({ format }) => isRunnable(format)))
+    throw new Error("No supported export setting");
+  const targets = target.scope === "selection"
+    ? target.nodeIds.map((nodeId) => ({ scope: "node", nodeId })) : [target];
+  const files = [];
+  for (const each of targets) {
+    for (const setting of settings) {
+      files.push(await (setting.format === "svg" ? exportSVG : exportRaster)(graph, each, setting));
+    }
+  }
+  if (files.length > 1) {
+    const entryName = createExportEntryNamer();
+    for (const file of files) file.fileName = entryName(file.fileName);
+  }
+  const report = {
+    warnings: files.flatMap(({ warnings }) => warnings),
+    warningSummary: summarizeExportWarnings(files),
+  };
+  if (files.length === 1) return { ...files[0], ...report };
+  const baseNames = new Set(targets.map((each) => exportBaseName(graph, each)));
+  return {
+    data: zipSync(Object.fromEntries(files.map((file) => [file.fileName,
+      typeof file.data === "string" ? new TextEncoder().encode(file.data) : [file.data, { level: 0 }]]))),
+    fileName: fileName(baseNames.size === 1 ? [...baseNames][0] : "export", { tail: ".zip", fallback: "export" }),
+    mimeType: "application/zip",
+    ...report,
   };
 }

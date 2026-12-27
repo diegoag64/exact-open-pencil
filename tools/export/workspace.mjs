@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
+import { unzipSync } from "fflate";
 import { chromium, expect } from "@playwright/test";
 
 const [work, visual] = process.argv.slice(2);
@@ -45,7 +46,7 @@ try {
   const add = panel.getByRole("button", { name: "Add export" });
   const format = panel.getByRole("combobox", { name: "Export format" });
   const scale = panel.getByRole("spinbutton", { name: "Export scale" });
-  const download = panel.getByRole("button", { name: "Export SVG" });
+  const download = panel.getByRole("button", { name: "Export", exact: true });
   await expect(panel).toBeVisible();
   await expect(format).toHaveCount(0);
   await add.click();
@@ -64,10 +65,57 @@ try {
   assert.equal(file.suggestedFilename(), "Export card.svg");
   assert.match(await readFile(await file.path(), "utf8"), /<svg[^>]+viewBox="0 0 160 96"/);
   await expect(page.locator(".inspector output")).toContainText("Export card.svg — Unsupported effects: Export card");
+  const save = async () => {
+    const [saved] = await Promise.all([page.waitForEvent("download"), download.click()]);
+    return [saved.suggestedFilename(), await readFile(await saved.path())];
+  };
+  const pngSize = bytes => {
+    assert.equal(bytes.toString("latin1", 1, 4), "PNG");
+    return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+  };
+  await format.selectOption("png");
+  await scale.fill("2");
+  await scale.press("Tab");
+  await expect(scale).toHaveValue("2");
+  const [pngName, png] = await save();
+  assert.deepEqual([pngName, ...pngSize(png)], ["Export card@2x.png", 320, 192]);
+  await add.click();
+  await format.nth(1).selectOption("svg");
+  await expect(format.nth(1)).toHaveValue("svg");
+  const [zipName, zip] = await save();
+  assert.equal(zipName, "Export card.zip");
+  const entries = unzipSync(zip);
+  assert.deepEqual(Object.keys(entries), ["Export card@2x.png", "Export card.svg"]);
+  assert.deepEqual(pngSize(Buffer.from(entries["Export card@2x.png"])), [320, 192]);
+  await expect(page.locator(".inspector output")).toContainText("Export card.svg — Unsupported effects: Export card");
+  await page.evaluate(() => workspace.apply({ kind: "select",
+    ids: ["Export card", "Export label"].map(name => workspace.state.rows.find(row => row.name === name).id) }));
+  await expect(page.locator(".asset-export .run-export")).toBeEnabled();
+  const documentState = () => page.evaluate(() => [workspace.state.revision, workspace.state.dirty, workspace.state.undo]);
+  const unexported = await documentState();
+  const [allName, all] = await save();
+  assert.equal(allName, "export.zip");
+  const layers = unzipSync(all);
+  assert.deepEqual(Object.keys(layers),
+    ["Export card@2x.png", "Export card.svg", "Export label@2x.png", "Export label.svg"]);
+  const ink = await page.evaluate(async data => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(data)], { type: "image/png" }));
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+    context.drawImage(bitmap, 0, 0);
+    return context.getImageData(0, 0, bitmap.width, bitmap.height).data.filter((value, i) => i % 4 === 3 && value > 200).length;
+  }, [...layers["Export label@2x.png"]]);
+  assert(ink > 500, `worker PNG must draw text, found ${ink} opaque pixels`);
+  await page.evaluate(() => workspace.apply({ kind: "select", ids: [] }));
+  assert.deepEqual(await documentState(), unexported, "export must not edit the document");
+  await layer.click();
+  await expect(format).toHaveCount(2);
   if (visual) {
     await page.screenshot({ path: visual });
-    console.log("PASS captured the workspace SVG controls and warning in headless Chromium");
+    console.log("PASS captured the workspace export controls and warning in headless Chromium");
   }
+  await panel.getByRole("button", { name: "Remove export" }).nth(1).click();
+  await expect(format).toHaveCount(1);
+  await format.selectOption("svg");
   await panel.getByRole("button", { name: "Remove export" }).click();
   await expect(format).toHaveCount(0);
   await page.evaluate(() => workspace.apply({ kind: "undo" }));
@@ -86,7 +134,7 @@ try {
   await expect(format).toHaveCount(0);
   await layer.click();
   await expect(format).toHaveValue("svg"); // Layer.
-  console.log("PASS workspace added, updated, downloaded, warned, removed, undid, and reopened page and layer settings");
+  console.log("PASS workspace added, updated, downloaded SVG, PNG and multi-layer ZIPs, warned, removed, undid, and reopened page and layer settings");
 } finally {
   await browser.close();
   server.close();
