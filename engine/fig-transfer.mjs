@@ -1,6 +1,7 @@
 import { isEqual } from "es-toolkit/predicate";
 import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
 import { materializeFigFragment } from "@open-pencil/fig";
+import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
 import { convertFontFeatures, FONT_FEATURE_DEFAULTS, forEachImageReference } from "@open-pencil/fig/node-change";
 import { initCodec } from "@open-pencil/kiwi/fig/codec";
 import { figFileKind, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/container";
@@ -8,6 +9,8 @@ import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { convertColor } from "@open-pencil/scene-graph/color";
 import { computeImageHash, imageHeader } from "@open-pencil/scene-graph/images";
+import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
+  setLayerOverride } from "@open-pencil/scene-graph/instances";
 import { createDefaultNode } from "@open-pencil/scene-graph/node-defaults";
 import { OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -16,8 +19,8 @@ import { preflight } from "./archive.mjs";
 import { checkSize, decodeFigmaHtmlPayload, wrapFigmaClipboardHtml } from "./transfer-format.mjs";
 import { TransferError } from "./transfer.mjs";
 
-const types = new Set(["RECTANGLE", "FRAME", "SECTION", "TEXT"]);
-const containers = new Set(["FRAME", "SECTION"]);
+const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
+const types = new Set(["RECTANGLE", "TEXT", ...containers]);
 const numeric = ["width", "height", "opacity", "rotation", "cornerRadius", "fontSize", "fontWeight"];
 const flags = ["visible", "locked", "flipX", "flipY", "clipsContent", "italic", "autoRename"];
 const strings = ["name", "text", "fontFamily", "fontStyle", "textAlignHorizontal", "textAlignVertical",
@@ -25,6 +28,7 @@ const strings = ["name", "text", "fontFamily", "fontStyle", "textAlignHorizontal
 const colorKeys = ["r", "g", "b", "a"];
 const matrixKeys = ["m00", "m01", "m02", "m10", "m11", "m12"];
 const cornerKeys = ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"];
+const textClaims = new Set(["text", "styleRuns", "textParagraphs"]);
 const notCopied = new Set(["id", "parentId", "childIds", "type", "x", "y", "source", "expanded",
   "derivedLayout", "textPicture", "derivedTextGlyphs", "derivedTextHeight"]);
 const clipboardFileKey = "exact-open-pencil";
@@ -71,17 +75,40 @@ function layer(node) {
   if (!fits(result.width, result.height) || !Array.isArray(node.fills)) throw bad();
   if (result.opacity !== undefined && (result.opacity < 0 || result.opacity > 1)) throw bad();
   if (result.fontSize !== undefined && (result.fontSize <= 0 || result.fontSize > 512)) throw bad();
+  if (node.type === "INSTANCE") {
+    if (typeof node.componentId !== "string" || !node.componentId) throw bad();
+    result.componentId = node.componentId;
+  }
   result.fills = node.fills.map(paint);
   return result;
 }
 
 function capture(node, graph) {
   const props = layer(node);
+  if (node.type === "INSTANCE" && graph.getNode(props.componentId)?.type !== "COMPONENT") throw bad();
+  if (graph.getNode(node.parentId)?.type === "INSTANCE" && !parseInstanceLayerId(node.id))
+    throw unsupported();
   const defaults = createDefaultNode(() => node.id, node.type);
+  const target = overrideTarget(graph, node);
+  const claims = target?.path.length
+    ? target.owner.instanceOverrides.layers.get(overridePathKey(target.path))
+    : undefined;
+  if (claims && (node.type !== "TEXT" ||
+      [...claims].some(([field, value]) => !textClaims.has(field) || !isEqual(value, node[field]))))
+    throw unsupported();
+  const overrides = node.instanceOverrides;
+  if (overrides.self.size || overrides.legacyCopies?.size ||
+      [...overrides.layers.keys()].some(key => !graph.getNode(instanceLayerId(node.id, parseOverridePathKey(key)))))
+    throw unsupported();
   const mirroredCorners = !node.independentCorners && cornerKeys.every(key => node[key] === node.cornerRadius);
-  if (Object.entries(node).some(([key, value]) => !notCopied.has(key) && !Object.hasOwn(props, key) &&
+  const pluginData = node.pluginData.filter(entry => entry.pluginId !== OPEN_PENCIL_PLUGIN_ID ||
+    !((entry.key === "textDirection" && entry.value === node.textDirection) ||
+      (entry.key === "layoutDirection" && entry.value === "AUTO")));
+  const fontFeatures = node.fontFeatures.filter(({ tag, enabled }) => clipboardFontDefaults.get(tag) !== enabled);
+  if (Object.entries({ ...node, pluginData, fontFeatures }).some(([key, value]) =>
+      !notCopied.has(key) && !Object.hasOwn(props, key) &&
       !(mirroredCorners && cornerKeys.includes(key)) &&
-      !isEqual(value, defaults[key]))) throw unsupported();
+      key !== "instanceOverrides" && !isEqual(value, defaults[key]))) throw unsupported();
   if (node.fills.some((fill, index) => Object.entries(fill).some(([key, value]) =>
       value != null && !(key === "blendMode" && value === "NORMAL") &&
       !isEqual(value, props.fills[index][key])))) throw unsupported();
@@ -92,7 +119,7 @@ function capture(node, graph) {
       if (!header || !fits(header.width, header.height)) throw unsupported();
       return { name, bytes, mimeType: header.type };
     });
-  return { kind: "layer", type: node.type, props, assets };
+  return { kind: "layer", type: node.type, props, assets, claims: claims && [...claims.keys()] };
 }
 
 function clipboardChunks(binary) {
@@ -112,6 +139,16 @@ function clipboardChunks(binary) {
   return chunks;
 }
 
+async function checkClipboardExpansion(binary, maxBytes, signal) {
+  try {
+    await preflight(binary, maxBytes, signal);
+  } catch (error) {
+    if (signal?.aborted) throw new TransferError("CANCELLED");
+    if (error.message === "FIG expansion budget exceeded") throw new TransferError("PAYLOAD_TOO_LARGE");
+    throw bad();
+  }
+}
+
 async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetColorSpace) {
   const kiwi = figFileKind(binary) === "design";
   if (!kiwi && meta.dataType !== "scene") throw unsupported();
@@ -120,7 +157,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
   let fragment;
   try {
     const [schema, data] = clipboardChunks(binary);
-    await preflight(binary, maxBytes, signal);
+    await checkClipboardExpansion(binary, maxBytes, signal);
     signal?.throwIfAborted();
     const { decodeMessage } = compileSchema(decodeBinarySchema(inflateSync(schema)));
     const buffer = new ByteBuffer(await decompressFigKiwiDataAsync(data));
@@ -130,8 +167,10 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
         !Array.isArray(message.nodeChanges)) throw bad();
     if (message.pasteAssetType != null && message.pasteAssetType !== "UNKNOWN") throw unsupported();
     for (const change of message.nodeChanges) {
-      if (!types.has(change.type) && change.type !== "DOCUMENT" && change.type !== "CANVAS")
+      if ((change.type === "COMPONENT" || !types.has(change.type)) &&
+          !["SYMBOL", "DOCUMENT", "CANVAS"].includes(change.type))
         throw unsupported();
+      if (change.type === "INSTANCE" && !change.symbolData?.symbolID) throw bad();
     }
     const blobs = (message.blobs ?? []).map(blob => blob.bytes);
     const images = new Map();
@@ -141,19 +180,27 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
       if (!(bytes instanceof Uint8Array) || !(hash instanceof Uint8Array)) throw bad();
       images.set(bytesToHex(hash), bytes);
     });
-    fragment = materializeFigFragment(message.nodeChanges, blobs, { images });
+    fragment = materializeFigFragment(message.nodeChanges, blobs, {
+      images, onCyclicComponent() { throw bad(); },
+    });
   } catch (error) {
     if (signal?.aborted) throw new TransferError("CANCELLED");
     if (error instanceof TransferError) throw error;
-    if (error.message === "FIG expansion budget exceeded") throw new TransferError("PAYLOAD_TOO_LARGE");
     throw bad();
   }
-  const { graph, rootIds } = fragment;
+  const { graph, rootIds, dependencyPageIds } = fragment;
   const source = meta.fileKey === clipboardFileKey ? meta.portSource : null;
   const sourceDocId = typeof source?.doc === "string" ? source.doc : undefined;
   const sourcePageId = typeof source?.page === "string" ? source.page : undefined;
   const nodes = [], seen = new Set();
   const pending = rootIds.map(id => [id, sourcePageId]).reverse();
+  for (const id of [...dependencyPageIds].reverse()) {
+    const { name, childIds } = graph.getNode(id);
+    if (!childIds.length) continue;
+    seen.add(id);
+    nodes.push({ id, kind: "dependency-page", dependencyOnly: true, name, childIds, x: 0, y: 0 });
+    for (let i = childIds.length - 1; i >= 0; i--) pending.push([childIds[i], id]);
+  }
   while (pending.length) {
     const [id, parentId] = pending.pop();
     if (seen.has(id)) throw bad();
@@ -161,16 +208,13 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
     const node = graph.getNode(id);
     if (!node) throw bad();
     const { x, y, childIds, name, text } = node;
-    const pluginData = node.pluginData.filter(entry => entry.pluginId !== OPEN_PENCIL_PLUGIN_ID ||
-      !((entry.key === "textDirection" && entry.value === node.textDirection) ||
-        (entry.key === "layoutDirection" && entry.value === "AUTO")));
-    const fontFeatures = node.fontFeatures.filter(({ tag, enabled }) => clipboardFontDefaults.get(tag) !== enabled);
-    const captured = capture({ ...node, pluginData, fontFeatures }, graph);
+    const captured = capture(node, graph);
     for (const fill of captured.props.fills) {
       if (fill.type === "SOLID")
         fill.color = convertColor(fill.color, graph.documentColorSpace, targetColorSpace, "map");
     }
-    nodes.push({ id, parentId, x, y, childIds, name, text, ...captured });
+    const dependencyIds = node.componentId ? [node.componentId] : undefined;
+    nodes.push({ id, parentId, x, y, childIds, name, text, dependencyIds, ...captured });
     for (let i = childIds.length - 1; i >= 0; i--) pending.push([childIds[i], id]);
   }
   return { sourcePageId, sourceDocId, nodes };
@@ -195,6 +239,11 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         roots.push(id);
       }
     }
+    if (ids.some(id => graph.getNode(id).type === "COMPONENT")) {
+      for (const node of graph.getAllNodes()) {
+        if (selected.has(node.componentId) && !selected.has(node.id)) throw unsupported();
+      }
+    }
     const remaining = graph.getChildren(page).filter(node => !selected.has(node.id));
     if (!containers.has(remaining[0]?.type) && remaining.some(node => containers.has(node.type)))
       throw unsupported();
@@ -214,7 +263,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       const item = { id: node.id, parentId: node.parentId, childIds: node.childIds,
         pageId: page, x: node.x, y: node.y, name: node.name, text: node.text };
       let captured;
-      for (const field of ["kind", "type", "props", "assets"]) {
+      for (const field of ["kind", "type", "props", "assets", "claims"]) {
         Object.defineProperty(item, field, { enumerable: true,
           get: () => (captured ??= capture(node, graph))[field] });
       }
@@ -233,35 +282,85 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       const [canvas] = scene.getPages();
       const selected = new Set(nodes.map(node => node.id));
       let imageBytes = 0;
-      for (const { id, parentId, x, y, type, props, assets } of nodes) {
+      const add = ({ id, x, y, type, props, assets, claims }, parent) => {
         if (assets) for (const { name, bytes } of assets) {
           if (scene.images.has(name)) continue;
           checkSize(imageBytes += bytes.length, maxBytes);
           scene.images.set(name, bytes);
         }
-        scene.createNode(type, selected.has(parentId) ? parentId : canvas.id, { ...props, x, y }, id);
+        const copy = scene.createNode(type, parent, { ...props, x, y }, id);
+        if (claims) for (const field of claims) setLayerOverride(scene, copy, field);
+        return copy;
+      };
+      const roots = [];
+      for (const node of nodes) {
+        const parent = selected.has(node.parentId) ? node.parentId : canvas.id;
+        const address = parseInstanceLayerId(node.id);
+        if (address && !selected.has(address.owner)) throw unsupported();
+        const copy = add(node, parent);
+        if (parent === canvas.id) roots.push(copy);
+      }
+      const pending = [...scene.nodes.values()];
+      for (let i = 0; i < pending.length; i++) {
+        const componentId = pending[i].componentId;
+        if (!componentId || scene.getNode(componentId)) continue;
+        const component = graph.getNode(componentId);
+        if (component?.type !== "COMPONENT") throw bad();
+        if (graph.getNode(component.parentId)?.type === "COMPONENT_SET") throw unsupported();
+        const subtree = [[component, canvas.id]];
+        while (subtree.length) {
+          const [node, parent] = subtree.pop();
+          if (scene.getNode(node.id)) throw unsupported();
+          pending.push(add({ id: node.id, x: node.x, y: node.y, ...capture(node, graph) }, parent));
+          for (const child of graph.getChildren(node.id).reverse()) subtree.push([child, node.id]);
+        }
       }
       await initCodec();
-      const html = await buildFigmaClipboardHTML(scene.getChildren(canvas.id), scene);
+      const html = await buildFigmaClipboardHTML(roots, scene);
       ensureActive();
       const { meta, binary } = decodeFigmaHtmlPayload(html, { maxBytes });
       const clipboard = wrapFigmaClipboardHtml({ meta: {
         ...meta, fileKey: clipboardFileKey, portSource: { doc: id, page },
       }, binary });
       checkSize(clipboard.length, maxBytes);
+      await checkClipboardExpansion(binary, maxBytes, signal);
+      ensureActive();
       return clipboard;
+    },
+    async sameClipboard(before, after) {
+      const [previous, current] = await Promise.all([parseFigmaClipboard(before), parseFigmaClipboard(after)]);
+      return previous !== null && current !== null && previous.assetType === current.assetType &&
+        isEqual(previous.nodes, current.nodes) && isEqual(previous.blobs, current.blobs);
     },
     decodeClipboard: (envelope, options) => decodeClipboard(envelope, options, graph.documentColorSpace),
     get nodes() { return transferNodes(); },
     nextId: () => graph.nextNodeId(issued),
+    deriveId(id, allocated) {
+      const address = parseInstanceLayerId(id);
+      if (!address) return;
+      const owner = allocated(address.owner), path = address.path.map(allocated);
+      if (!owner || path.some(segment => !segment)) throw bad();
+      const copy = instanceLayerId(owner, path);
+      if (graph.isEntityIdTaken(copy)) throw bad();
+      issued.add(copy);
+      return copy;
+    },
     async commitBatch(label, inserted) {
-      const images = new Map(), created = new Map(), roots = [], handles = [];
+      const images = new Map(), created = new Map(), roots = [], handles = [], claims = new Map();
       for (const node of inserted) {
         ensureActive();
         if (node.pageId !== page || !issued.has(node.id) || created.has(node.id) ||
             ![node.x, node.y].every(n => Number.isFinite(Math.fround(n)))) throw bad();
+        if (node.kind === "dependency-page") {
+          if (!node.dependencyOnly || node.parentId !== undefined || typeof node.name !== "string") throw bad();
+          created.set(node.id, { parent: graph.rootId, type: "CANVAS",
+            props: { name: node.name, internalOnly: true, width: 0, height: 0 } });
+          continue;
+        }
         const parent = node.parentId ?? page;
-        if (parent !== page && !containers.has(created.get(parent)?.type)) throw bad();
+        const parentType = created.get(parent)?.type;
+        if (parent !== page && !containers.has(parentType) &&
+            !(parentType === "CANVAS" && node.type === "COMPONENT")) throw bad();
         if (parent === page) roots.push(node.id);
         const imageHashes = new Map();
         for (const asset of node.assets ?? []) {
@@ -280,6 +379,17 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         if (node.kind === "layer") {
           type = node.type;
           props = layer({ ...node.props, type });
+          if (node.claims !== undefined) {
+            const address = parseInstanceLayerId(node.id);
+            if (type !== "TEXT" || !Array.isArray(node.claims) ||
+                node.claims.some(field => !textClaims.has(field)) || !address ||
+                created.get(address.owner)?.type !== "INSTANCE") throw bad();
+            claims.set(node.id, node.claims);
+          }
+          if (type === "INSTANCE") {
+            if (node.dependencyIds?.length !== 1) throw bad();
+            [props.componentId] = node.dependencyIds;
+          }
           for (const fill of props.fills) if (fill.type === "IMAGE") {
             fill.imageHash = imageHashes.get(fill.imageHash);
             if (!fill.imageHash) throw bad();
@@ -298,6 +408,9 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         } else throw unsupported();
         created.set(node.id, { parent, type, props: { ...props, x: node.x, y: node.y } });
       }
+      for (const { type, props } of created.values()) {
+        if (type === "INSTANCE" && created.get(props.componentId)?.type !== "COMPONENT") throw bad();
+      }
       await validateRaster?.(created, images);
       ensureActive();
       const addedImages = [];
@@ -308,6 +421,10 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
             addedImages.push(hash);
           }
           for (const [id, { type, parent, props }] of created) graph.createNode(type, parent, props, id);
+          for (const [id, fields] of claims) {
+            const node = graph.getNode(id);
+            for (const field of fields) setLayerOverride(graph, node, field);
+          }
           preservePageOrder();
           validatePage?.();
           return roots;

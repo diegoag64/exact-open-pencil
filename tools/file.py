@@ -110,7 +110,7 @@ def palette_notices(folder):
     shutil.copyfile(SOURCE / "packages/vue/node_modules/fuse.js/LICENSE", folder / "Fuse-LICENSE.txt")
 
 
-def build(work, dist, fixed, *, effect_undo=False, settle_frame=False, edit_content=False):
+def build(work, dist, fixed, *, effect_undo=False, settle_frame=False, edit_content=False, automation=False):
     app = shutil.copytree(ROOT / "app", work / "app")
     if effect_undo or settle_frame or edit_content:
         workspace = app / "modules/workspace/web/index.mjs"
@@ -131,6 +131,16 @@ def build(work, dist, fixed, *, effect_undo=False, settle_frame=False, edit_cont
                          '  }\n'
                          '};\n')
     bundle_web_helpers(app / "modules/workspace/web")
+    if automation:
+        with (app / "modules/workspace/web/index.mjs").open("a") as module:
+            module.write("""
+roster["drawing-view"].view = class extends Workspace {
+  constructor(...args) {
+    super(...args);
+    window.testAttachAutomation = (id, port, options) => this.attachAutomationPort(id, port, options);
+  }
+};
+""")
     if dist.exists():
         sys.exit("Choose a new output directory")
     for command in [["check", "app.contract"], ["check", "web"], ["test"],
@@ -432,38 +442,47 @@ def verify_aurora_photo(capture):
 
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
            cancellation=False, effect_undo=False, split_effects=False, hidden_effects=False,
-           settle_frame=False, content_redraw=False, copy_image=False, authoring=False):
+           settle_frame=False, content_redraw=False, copy_image=False, copy_stale=False, authoring=False, help_menu=False,
+           drafts=False, drafts_negative=False):
     focused = (prepare_page or cancellation or effect_undo or split_effects or hidden_effects or
-               settle_frame or content_redraw or copy_image or authoring)
+               settle_frame or content_redraw or copy_image or copy_stale or authoring or help_menu or drafts or drafts_negative)
     if (viewport or paint or focused) and native is not None:
         raise ValueError("Browser replay cannot replace the native file comparison")
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
     capture = Path(tempfile.mkdtemp(prefix="file-", dir=WORK))
     print("Capture", capture, flush=True)
+    if drafts or drafts_negative:
+        subprocess.run(["node", ROOT / "tools/file/drafts.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
+                        *(["--negative-control"] if drafts_negative else [])], check=True)
+        check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
+        return capture
     if not (viewport or focused):
         caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
         check_asset(SOURCE / caps, LEDGER["sha256"][caps])
         if native is None:
             subprocess.run([bun, str(ROOT / "tools/file/chunks.mjs")], cwd=capture, check=True)
         boolean_matrix(bun, capture)
-    if not (viewport or authoring):
+    if not (viewport or authoring or help_menu):
         subprocess.run([bun, "-e", (ROOT / "tools/file/paint.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "PAINT": str(capture / "overlap"),
                                                "EFFECTS": str(ROOT / "engine/layer-effects.mjs")})
-    if not (paint or focused):
+    if help_menu or not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/locale.mjs").read_text()], cwd=SOURCE, check=True,
                        env={**os.environ, "LANGUAGE_OPTIONS": str(capture / "languages.json"),
                             "PORT_LOCALE": str(ROOT / "app/modules/workspace/web/locale.mjs")})
+    if not (paint or focused):
         subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "GEOMETRY": str(capture / "geometry.fig")})
-    mode = ("--paint-copy-image" if copy_image else "--paint-content-redraw" if content_redraw
+    mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
+            else "--paint-content-redraw" if content_redraw
             else "--paint-settle-frame" if settle_frame
             else "--paint-hidden-effects" if hidden_effects
             else "--paint-split-effects" if split_effects
             else "--paint-effect-undo" if effect_undo
             else "--paint-cancellation" if cancellation
             else "--paint-prepare-page" if prepare_page else "--paint" if paint
-            else "--viewport" if viewport else "--authoring" if authoring else native)
+            else "--viewport" if viewport else "--authoring" if authoring
+            else "--help-menu" if help_menu else native)
     subprocess.run(["node", ROOT / "tools/file/web.mjs", SOURCE, dist, SOURCE / FIXTURE, capture,
                     *([mode] if mode else [])], check=True)
     if not mode:
@@ -490,6 +509,7 @@ if __name__ == "__main__":
     mode = args.add_mutually_exclusive_group()
     mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
     mode.add_argument("--authoring", action="store_true", help="run only shape drawing tests on Chromium and WebKit")
+    mode.add_argument("--help-menu", action="store_true", help="run only Help and menu keyboard tests on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
@@ -499,7 +519,12 @@ if __name__ == "__main__":
     mode.add_argument("--paint-settle-frame", action="store_true", help="check settlement during a shader effect edit on Chromium and WebKit")
     mode.add_argument("--paint-content-redraw", action="store_true", help="check live child-fill shader redraw on Chromium and WebKit")
     mode.add_argument("--paint-copy-image", action="store_true", help="check shader frame ownership after a layer copy changes on Chromium and WebKit")
+    mode.add_argument("--paint-copy-stale", action="store_true", help="check shader frame ownership when copying before a redraw on Chromium and WebKit")
+    mode.add_argument("--drafts", action="store_true", help="check browser drafts, drop, download, quota and recent eviction on Chromium and WebKit")
+    mode.add_argument("--drafts-negative-control", action="store_true", help="run the browser drafts negative control")
     mode.add_argument("--build", type=Path, help="publish a normal build into a new directory")
+    mode.add_argument("--automation", action="store_true", help="verify browser automation in live workspace tabs")
+    mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
     options = args.parse_args()
     out = options.build
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
@@ -510,15 +535,32 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         work = Path(tmp)
         dist = out.resolve() if out else work / "dist"
+        automation = options.automation or options.automation_negative_control
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
               or options.paint_hidden_effects, settle_frame=options.paint or options.paint_settle_frame,
-              edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image)
+              edit_content=options.paint or options.paint_content_redraw or options.paint_copy_image
+              or options.paint_copy_stale,
+              automation=automation)
         if out:
             print(dist)
+        elif automation:
+            capture = Path(tempfile.mkdtemp(prefix="automation-", dir=WORK))
+            print("Capture", capture, flush=True)
+            if not options.automation_negative_control:
+                subprocess.run([bun, "-e", (ROOT / "tools/automation/fixture.mjs").read_text()],
+                               cwd=SOURCE, check=True,
+                               env={**os.environ, "AUTOMATION_FIXTURE": str(capture / "draft.fig")})
+            result = subprocess.run(["node", ROOT / "tools/automation/workspace.mjs", SOURCE, dist, capture,
+                                     *(["--negative-control"] if options.automation_negative_control else [])])
+            screenshot = capture / "automation-consent.png"
+            if not options.automation_negative_control and screenshot.exists() and "AUTOMATION_SCREENSHOT" in os.environ:
+                shutil.copyfile(screenshot, os.environ["AUTOMATION_SCREENSHOT"])
+            sys.exit(result.returncode)
         else:
             verify(dist, bun, viewport=options.viewport, paint=options.paint,
                    prepare_page=options.paint_prepare_page, cancellation=options.paint_cancellation,
                    effect_undo=options.paint_effect_undo, split_effects=options.paint_split_effects,
                    hidden_effects=options.paint_hidden_effects, settle_frame=options.paint_settle_frame,
                    content_redraw=options.paint_content_redraw, copy_image=options.paint_copy_image,
-                   authoring=options.authoring)
+                   copy_stale=options.paint_copy_stale, authoring=options.authoring, help_menu=options.help_menu,
+                   drafts=options.drafts, drafts_negative=options.drafts_negative_control)

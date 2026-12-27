@@ -1011,6 +1011,78 @@ sessionTest("a snapshot that arrives after discard does not restore the draft", 
   assert.deepEqual(errors, []);
 });
 
+sessionTest("an invalid or out-of-space draft snapshot leaves no orphan name and keeps the previous draft", async () => {
+  const connect = await browserRecords(), locks = lockManager(), errors = [];
+  let failQuota = false;
+  const base = connect();
+  const provider = {
+    ...base,
+    async put(id, data) {
+      if (failQuota && id === record("draft", "tab"))
+        throw Object.assign(new Error("Quota exceeded"), { name: "QuotaExceededError" });
+      return base.put(id, data);
+    },
+  };
+  const drafts = documentDrafts({ provider, locks, delayMs: 0, onError: e => errors.push(e) });
+  const state = { name: "Drawing.fig", revision: 0, dirty: false };
+  let payload = bytes("not-a-fig");
+  const tab = drafts.track("tab", { state: () => state, snapshot: async () => payload });
+  tab.changed();
+  state.revision = 1; state.dirty = true;
+  tab.changed();
+  await tab.flush();
+  assert.deepEqual(await connect().keys(), []);
+  assert.equal(errors.length, 1);
+
+  payload = fig(1);
+  state.revision = 2;
+  tab.changed();
+  await tab.flush();
+  state.name = "Renamed.fig";
+  payload = fig(2);
+  failQuota = true;
+  state.revision = 3;
+  tab.changed();
+  await tab.flush();
+  drafts.dispose();
+  await wait(0);
+  const [found] = await documentDrafts({ provider: connect(), locks }).recover();
+  assert.equal(found.name, "Drawing.fig");
+  checkBytes(found.bytes, fig(1));
+});
+
+sessionTest("recover ignores malformed keys and prunes unowned orphan names", async () => {
+  const connect = await browserRecords(), locks = lockManager();
+  const provider = connect();
+  await provider.put("not-json", bytes("ignored"));
+  await provider.put(record("name", "ghost"), bytes("Ghost.fig"));
+  await provider.put(record("draft", "real"), fig(7));
+  await provider.put(record("name", "real"), bytes("Real.fig"));
+  const first = documentDrafts({ provider: connect(), locks });
+  const found = await first.recover();
+  assert.equal(found.length, 1);
+  assert.equal(found[0].id, "real");
+  assert.equal(found[0].name, "Real.fig");
+  checkBytes(found[0].bytes, fig(7));
+  assert.equal(await connect().get(record("name", "ghost")), null);
+  first.dispose();
+  await wait(0);
+
+  await provider.put(record("name", "stuck"), bytes("Stuck.fig"));
+  const base = connect();
+  const blocked = {
+    ...base,
+    async remove(id) {
+      if (id === record("name", "stuck")) throw new Error("remove blocked");
+      return base.remove(id);
+    },
+  };
+  const recovered = await documentDrafts({ provider: blocked, locks }).recover();
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].id, "real");
+  checkBytes(recovered[0].bytes, fig(7));
+});
+
 const cases = tests.filter(({ name, session }) => mode === "--negative-control"
   ? name.startsWith("external modification") : mode !== "--provider-only" || !session);
 const { openDocument } = cases.some(({ session }) => session) ? await import("../../engine/session.mjs") : {};
