@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -217,11 +218,6 @@ def restore_fig_bindings(script):
     # Fig shifts variable IDs when inserting baked effects, but leaves
     # their multipliers at the raw record positions. Shift both maps
     # together in the same update, including for lazily loaded pages.
-    fields = [field for field in ("field", "field2")
-              if f"let updates = resolvedNumericBindingUpdate({field}, effectiveValue);" in source]
-    if len(fields) != 1:
-        raise ValueError("Check Fig's restored numeric binding layout")
-    field = fields[0]
     shifts = {
         "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables;":
             "let effects2 = [...node2.effects], boundVariables2 = node2.boundVariables, scales = node2.variableBindingScales;",
@@ -240,10 +236,6 @@ def restore_fig_bindings(script):
         # Fig stores the percentage conversion in scales.opacity, which
         # also includes the expression multiplier. Apply it once in the
         # layout pass so ordinary layers and shader frames agree.
-        f"let updates = resolvedNumericBindingUpdate({field}, effectiveValue);":
-            f"""let updates = {field} === "opacity" && scales.opacity !== undefined
-        ? {{ opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }}
-        : resolvedNumericBindingUpdate({field}, effectiveValue);""",
         "effects: effects2,\n      boundVariables: boundVariables2,":
             "effects: effects2,\n      boundVariables: boundVariables2, variableBindingScales: scales,",
     }
@@ -251,6 +243,13 @@ def restore_fig_bindings(script):
         if source.count(lookup) != 1:
             raise ValueError("Check Fig's restored variable bindings: " + lookup)
         source = source.replace(lookup, replacement)
+    source, count = re.subn(
+        r"let updates = resolvedNumericBindingUpdate\((field\d*), effectiveValue\);",
+        r'''let updates = \1 === "opacity" && scales.opacity !== undefined
+        ? { opacity: Math.max(0, Math.min(1, effectiveValue * scales.opacity)) }
+        : resolvedNumericBindingUpdate(\1, effectiveValue);''', source)
+    if count != 1:
+        raise ValueError("Check Fig's restored numeric variable bindings")
     script.write_text(source)
 
 

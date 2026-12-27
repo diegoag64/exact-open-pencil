@@ -157,7 +157,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", ...collectionEdits, ...styleEdits]);
+export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", ...collectionEdits, ...styleEdits]);
 const edits = new Set([...textEdits, ...variableEdits, "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "move", "batch", "delete", "opacity", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
@@ -1092,10 +1092,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return refuse("page-load");
       }
     }
-    const lays = variableEdits.has(kind) ||
-      (kind === "undo" && variableEntries.has(history.peekUndo())) ||
-      (kind === "redo" && variableEntries.has(history.peekRedo()));
-    if (lays && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
+    if (laysVariables(kind) && !getTextMeasurer() && needsTextMeasurer(graph)) return refuse("unmeasured-text");
     let layoutChange;
     if (kind === "layout") {
       const node = graph.getNode(id);
@@ -1335,6 +1332,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return structuredClone(result);
   }
 
+  function laysVariables(kind) {
+    return variableEdits.has(kind) ||
+      (kind === "undo" && variableEntries.has(history.peekUndo())) ||
+      (kind === "redo" && variableEntries.has(history.peekRedo()));
+  }
+
   function attach(id, access = "edit") {
     if (closed || !key(id) || views.has(id) || !["edit", "move", "read"].includes(access)) {
       throw new Error("invalid attachment");
@@ -1365,6 +1368,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return {
       request,
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
+      laysVariables,
       recordTransfer({ revision: expected, page, visit }, label, edit) {
         if (!active() || access !== "edit" || saving || expected !== revision ||
             page !== view.page || visit !== view.visit) throw Error("Transfer target changed");
