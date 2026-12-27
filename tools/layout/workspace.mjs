@@ -56,8 +56,22 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", route => new URL(route.request().url()).origin === origin
       ? route.continue() : route.abort());
-    await page.addInitScript(({ staleBytes, gridId, trackRows }) => {
+    await page.addInitScript(({ staleBytes, gridId, trackRows, shader }) => {
       localStorage.setItem("pencil.welcome.v1", "done");
+      if (shader) {
+        Object.defineProperty(navigator, "gpu", { value: {} });
+        window.Worker = class extends Worker {
+          constructor(...args) {
+            super(...args);
+            this.addEventListener("message", event => {
+              const input = event.data?.procedural?.input;
+              if (!input) return;
+              event.stopImmediatePropagation();
+              event.ports[0].postMessage(input);
+            });
+          }
+        };
+      }
       const post = Worker.prototype.postMessage;
       window.workspaceIntents = [];
       Worker.prototype.postMessage = function (message, ...args) {
@@ -88,7 +102,8 @@ try {
           return add.call(this, file, ...args);
         };
       }
-    }, { staleBytes, gridId, trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || reorder || canvasGap) });
+    }, { staleBytes, gridId, shader: canvasGap === "shader-column",
+      trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || reorder || canvasGap) });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -194,7 +209,7 @@ try {
   if (canvasGap) {
     const { start, value, marks, preview } = JSON.parse(await readFile(join(work, "canvas-gap.json"), "utf8"));
     const [root] = expected[0];
-    const horizontal = canvasGap !== "column";
+    const horizontal = canvasGap === "rtl-row" || canvasGap === "wrapped-row" || canvasGap === "mixed-row";
     const mixed = canvasGap === "mixed-row";
     const direction = canvasGap === "rtl-row" || mixed ? -1 : 1;
     const field = page.getByRole("spinbutton", { name: horizontal ? "Horizontal gap" : "Vertical gap", exact: true });
@@ -235,7 +250,7 @@ try {
     const from = await point(marks[0]);
     await page.mouse.move(from.x, from.y);
     assert.equal(await tick(marks[0]), true, canvasGap + ": missing Core gap handle");
-    if (!horizontal) {
+    if (canvasGap === "column") {
       const [, blue] = picked(expected[0]);
       const edge = { x: blue.x + 1, y: blue.y + blue.height / 2 };
       const pixels = () => canvas.evaluate((c, { x, y }) => {

@@ -1015,26 +1015,26 @@ function partPaints(node) {
     ...node.styleRuns.flatMap(run => run.style.fills ?? [])];
 }
 
-function drawablePaints(node) {
+function drawablePaints(scene, node) {
   return [...node.fills, ...node.strokes, ...partPaints(node)].every(paint => !paint.visible ||
     paint.type === "SOLID" || paint.type.startsWith("GRADIENT_") ||
-    (paint.type === "IMAGE" && graph.images.has(paint.imageHash)));
+    (paint.type === "IMAGE" && scene.images.has(paint.imageHash)));
 }
 
 // The effect draws everything inside a frame or group in one picture. Only
 // layers on the page can be edited, so that picture stays current.
-function drawableContents(node, texts) {
+function drawableContents(scene, node, texts) {
   const queue = [...node.childIds];
   if (node.type === "TEXT") texts.push(node);
   for (let i = 0; i < queue.length; i++) {
-    const child = graph.getNode(queue[i]);
+    const child = scene.getNode(queue[i]);
     if (i >= 256 || !child) return false;
     if (!child.visible) continue;
     // Core cuts the frame to a group's children drawn in black. A luminance
     // mask in black hides them all.
     if (child.isMask && child.maskType === "LUMINANCE") return false;
     if (!(effectShapes.has(child.type) ? !child.childIds.length : effectGroups.has(child.type)) ||
-        child.effects.some(effect => effect.visible && effect.type === "SHADER") || !drawablePaints(child)) return false;
+        child.effects.some(effect => effect.visible && effect.type === "SHADER") || !drawablePaints(scene, child)) return false;
     if (child.type === "TEXT") texts.push(child);
     queue.push(...child.childIds);
   }
@@ -1047,10 +1047,10 @@ function drawableContents(node, texts) {
 // The bundled emoji font only has widths. Core draws emoji from a canvas, or
 // leaves them blank in a browser without one.
 const emoji = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u20e3\ufe0f]/u;
-async function textsReady(texts, renderer) {
-  const loaded = [...graph.getAllNodes()].filter(node => node.type === "TEXT");
+async function textsReady(scene, texts, renderer) {
+  const loaded = [...scene.getAllNodes()].filter(node => node.type === "TEXT");
   if (loaded.some(({ text }) => textHasFallbackScript(text))) return false;
-  await prepareGraphFonts(graph, loaded.map(({ id }) => id));
+  await prepareGraphFonts(scene, loaded.map(({ id }) => id));
   // A fixed box or saved outlines can stand in for a face we lack.
   const settled = node => {
     const readiness = renderer.nodeFontReadiness(node);
@@ -1060,15 +1060,15 @@ async function textsReady(texts, renderer) {
   // A saved frame can show a font or character this app does not have.
   return loaded.every(settled) &&
     texts.every(node => (typeof OffscreenCanvas !== "undefined" || !emoji.test(node.text)) && renderer.nodeFontReadiness(node) === "ready") &&
-    documentFontStatus(graph, texts.map(({ id }) => id)).faces.every(({ status }) => status === "available");
+    documentFontStatus(scene, texts.map(({ id }) => id)).faces.every(({ status }) => status === "available");
 }
 
 // Core draws effect inputs before calling the rasterizer. Bound that work
 // up front. Other pages still get input-free procedural fills.
-function canDrawEffects(page, texts) {
+function canDrawEffects(scene, page, texts) {
   let count = 0;
-  for (const node of graph.getAllNodes()) {
-    if (!node.effects.some(effect => effect.type === "SHADER") || !graph.isDescendant(node.id, page)) continue;
+  for (const node of scene.getAllNodes()) {
+    if (!node.effects.some(effect => effect.type === "SHADER") || !scene.isDescendant(node.id, page)) continue;
     const chain = shaderEffectChain(node);
     if (!chain) continue;
     // Effects sharing an image share one set of settings, so the file cannot
@@ -1078,12 +1078,12 @@ function canDrawEffects(page, texts) {
     const own = [...node.fills, ...node.strokes], paints = own.filter(paint => paint.visible);
     // A paint with an effect's image can be a photo that shared its bytes. A
     // private alias of that poster must still keep its saved frame.
-    const posters = new Set([...images].map(image => graph.images.get(image)).filter(Boolean));
+    const posters = new Set([...images].map(image => scene.images.get(image)).filter(Boolean));
     if ([...own, ...partPaints(node)].some(paint => paint.type === "IMAGE" &&
-        (images.has(paint.imageHash) || posters.has(graph.images.get(paint.imageHash))))) return false;
+        (images.has(paint.imageHash) || posters.has(scene.images.get(paint.imageHash))))) return false;
     if (!(effectShapes.has(node.type) ? !node.childIds.length && paints.length : effectGroups.has(node.type)) ||
         ++count > 16 || images.size !== shaders.length || paints.length > 8 ||
-        !drawablePaints(node) || !drawableContents(node, texts) ||
+        !drawablePaints(scene, node) || !drawableContents(scene, node, texts) ||
         shaders.some(effect => effect.visible && !shaderOfEffect(node, effect)) ||
         !drawableEffects(chain.preset)) return false;
   }
@@ -1277,37 +1277,40 @@ async function drawPageFrames(page, rasterizer, { changedTextIds = [], onProgres
     // Fills need no layer pixels. Draw them first, since an effect over a fill
     // that could not be drawn would replace its saved frame with a blank one.
     await session.drawPageFrames(page, rasterizer, { onProgress });
-    const texts = [];
-    if (!rasterizer.effectInput || !canDrawEffects(page, texts)) return;
-    await withHeadlessExport(async (renderer, ck) => {
-      for (const image of dirtyFrames) renderer.forgetImage(image);
-      dirtyFrames.clear();
-      if (!await textsReady(texts, renderer)) return;
-      await renderer.prepareForExport(graph, page, graph.getNode(page).childIds);
-      const previous = new Map(changedTextIds.flatMap(id => {
-        const node = graph.getNode(id);
-        const image = node && shaderEffectChain(node)?.shader.image;
-        return image ? [[id, graph.images.get(image)]] : [];
-      }));
-      // Attaching runs layout synchronously. Keep substituted text out of
-      // Core's retry queue, which can reflow it when another weight loads.
-      const measure = (node, width) => renderer.nodeFontReadiness(node) === "substituted"
-        ? { width: node.width, height: node.height }
-        : renderer.measureTextNode(node, width);
-      await session.drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress });
-      for (const [id, before] of previous) {
-        const node = graph.getNode(id);
-        const chain = node && shaderEffectChain(node);
-        if (!chain || graph.images.get(chain.shader.image) !== before) continue;
-        // Core kept the old frame. Store the current input under a private
-        // key without marking it drawn, so the next attempt can run the shader.
-        const bytes = renderShaderEffectInput(renderer, graph, id, stillFramePixels(node));
-        if (bytes) storeTextFallback(node, chain.shader, bytes);
-      }
-    });
+    await drawEffectFrames(graph, session, page, rasterizer, { changedTextIds, onProgress });
   } finally {
     release();
   }
+}
+
+async function drawEffectFrames(scene, owner, page, rasterizer, { changedTextIds = [], onProgress } = {}) {
+  const texts = [];
+  if (!rasterizer?.effectInput || !canDrawEffects(scene, page, texts)) return;
+  await withHeadlessExport(async (renderer, ck) => {
+    for (const image of dirtyFrames) renderer.forgetImage(image);
+    dirtyFrames.clear();
+    if (!await textsReady(scene, texts, renderer)) return;
+    await renderer.prepareForExport(scene, page, scene.getNode(page).childIds);
+    const previous = new Map(changedTextIds.flatMap(id => {
+      const node = scene.getNode(id);
+      const image = node && shaderEffectChain(node)?.shader.image;
+      return image ? [[id, scene.images.get(image)]] : [];
+    }));
+    // Keep substituted text out of Core's retry queue when attaching the renderer.
+    const measure = (node, width) => renderer.nodeFontReadiness(node) === "substituted"
+      ? { width: node.width, height: node.height }
+      : renderer.measureTextNode(node, width);
+    await owner.drawPageFrames(page, rasterizer, { renderer, ck, measure, onProgress });
+    for (const [id, before] of previous) {
+      const node = scene.getNode(id);
+      const chain = node && shaderEffectChain(node);
+      if (!chain || scene.images.get(chain.shader.image) !== before) continue;
+      // Core kept the old frame. Store the current input under a private
+      // key without marking it drawn, so the next attempt can run the shader.
+      const bytes = renderShaderEffectInput(renderer, scene, id, stillFramePixels(node));
+      if (bytes) storeTextFallback(node, chain.shader, bytes);
+    }
+  });
 }
 
 // Fixed boxes can still overflow. Measure the proposed text in an isolated
@@ -1619,23 +1622,33 @@ async function withLayoutTrial(root, page, intent, inspect) {
     visit(draft, page);
     const result = draft.apply(draft.request(intent));
     if (result.reason) throw Error(result.reason);
-    return await inspect(preview, preview.getNode(root.id));
+    return await inspect(preview, preview.getNode(root.id), trial);
   } finally {
     trial.close();
   }
 }
 
-function draftCanvasGap(current, { id, index, value }) {
+function draftCanvasGap(current, { id, index, value }, rasterizer) {
   const node = graph.getNode(id);
   if (chapters || current.selection.length !== 1 || current.selection[0] !== id ||
       !canvasGapFrame(node, current.page) || !getNodeEditCapability(graph, id).editable ||
       !flowGaps(node, graph).some(gap => gap.index === index) || !Number.isFinite(Math.fround(value)) ||
       !Number.isFinite(value) || value < 0) throw Error("Invalid canvas gap draft");
   const intent = { kind: "layout", id, field: "itemSpacing", value };
-  return withLayoutTrial(node, current.page, intent, async (preview, frame) => {
-    const { images } = await render([{ id, x: frame.x, y: frame.y }], preview);
-    const { width, height } = frame;
-    return { images, box: { width, height }, gaps: flowGaps(frame, preview), tick: gapTick(frame, preview, index) };
+  return withLayoutTrial(node, current.page, intent, async (preview, frame, trial) => {
+    const posters = new Map(preview.images);
+    try {
+      await drawEffectFrames(preview, trial, current.page, rasterizer);
+      const { images } = await render([{ id, x: frame.x, y: frame.y }], preview);
+      const { width, height } = frame;
+      return { images, box: { width, height }, gaps: flowGaps(frame, preview), tick: gapTick(frame, preview, index) };
+    } finally {
+      // The headless renderer is shared with the live graph, but the trial's posters are not.
+      const changed = [...preview.images].filter(([key, bytes]) => posters.get(key) !== bytes);
+      if (changed.length) await withHeadlessExport(async renderer => {
+        for (const [key] of changed) renderer.forgetImage(key);
+      });
+    }
   });
 }
 
@@ -2395,7 +2408,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
-  if (message.op === "draftCanvasGap") return draftCanvasGap(current, message);
+  if (message.op === "draftCanvasGap") return draftCanvasGap(current, message, rasterizer);
   if (message.op === "export") return view.exportCurrent(message.target);
   if (message.op === "transfer") return transfer(message, current, nativeTransfer, rasterizer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {

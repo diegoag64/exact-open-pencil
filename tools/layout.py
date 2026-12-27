@@ -83,7 +83,7 @@ def main():
             if args.step in ("19", "20"):
                 flag = "--canvas-reorder" if args.step == "19" else "--canvas-gap"
                 modes = ("column", "rtl-row", "wrapped-row")
-                for mode in (*modes, "mixed-row") if args.step == "20" else modes:
+                for mode in (*modes, "mixed-row", "shader-column") if args.step == "20" else modes:
                     case = work / mode
                     case.mkdir()
                     (case / "dist").symlink_to(work / "dist")

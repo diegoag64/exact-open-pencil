@@ -1,5 +1,6 @@
 import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
+import { headlessRenderNodes } from "@open-pencil/core/io/formats/raster";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { flowGaps } from "./packages/core/src/layout/spacing-marks.ts";
 import { SceneGraph } from "@open-pencil/scene-graph";
@@ -106,6 +107,15 @@ if (step === "11") {
     relativeWidth: { percent: 50, basis: "VIEWPORT" }, fills: fill(0.55, 0.72, 0.28) });
 }
 computeAllLayouts(graph);
+if (canvasMode === "shader-column") {
+  const poster = await headlessRenderNodes(graph, page.id, [frame.id]);
+  if (!poster) throw Error("Missing shader fixture poster");
+  const { shader, effect } = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+  shader.frame = { width: frame.width, height: frame.height, preset: stillContentKey(shader.preset) };
+  graph.images.set(shader.image, poster);
+  graph.updateNode(frame.id, { effects: [effect],
+    pluginData: withShaderPaints(frame, frame.fills, [shader], [effect]) });
+}
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "layout.fig"), data);
 
