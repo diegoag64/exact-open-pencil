@@ -35,7 +35,7 @@ import { layerImageHashes } from "@open-pencil/scene-graph/transfer";
 import { animatesUnder, motionTimeline } from "@open-pencil/scene-graph/motion";
 import { timedBuild } from "@open-pencil/scene-graph/slides";
 import demo from "./demo.fig";
-import { indexedPathGlyphs, openArchive, writeExportSettingsFig } from "./archive.mjs";
+import { indexedPathGlyphs, openArchive, writeExportSettingsFig, resolveFigComponent } from "./archive.mjs";
 import { createDocumentGraph, getNodeEditCapability, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { readIcon } from "@open-pencil/scene-graph/icons";
@@ -433,9 +433,13 @@ function projectNestedInstances(node) {
     id: instance.id, name: instance.name, isExposedInstance, ...projectComponentProperties(instance),
   });
   if (node.type === "INSTANCE") {
+    const exposed = owner => {
+      resolveFigComponent(graph, owner.componentId);
+      return exposedInstances(graph, owner).flatMap(instance => [instance, ...exposed(instance)]);
+    };
     return {
       isExposedInstance: node.isExposedInstance,
-      exposedInstances: exposedInstances(graph, node).map(instance => project(instance, true)),
+      exposedInstances: exposed(node).map(instance => project(instance, true)),
     };
   }
   const candidates = exposableInstances(graph, node.id).map(instance => project(instance, instance.isExposedInstance));
@@ -1809,18 +1813,39 @@ async function render(rows, scene = graph) {
   return { images, clearedImages };
 }
 
-async function withLayoutTrial(root, page, intent, inspect) {
+async function withEditTrial(root, page, intent, inspect, selection = []) {
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: [root.id] });
   const trial = bindDocument(crypto.randomUUID(), preview);
   try {
     const draft = trial.attach("canvas");
     visit(draft, page);
+    if (selection.length) {
+      const selected = draft.apply(draft.request({ kind: "select", ids: selection }));
+      if (selected.reason) throw Error(selected.reason);
+    }
     const result = draft.apply(draft.request(intent));
     if (result.reason) throw Error(result.reason);
     return await inspect(preview, preview.getNode(root.id), trial);
   } finally {
     trial.close();
   }
+}
+
+function draftNestedMove(current, intent) {
+  if (chapters || !["move", "translateSelection"].includes(intent?.kind) ||
+      Object.hasOwn(intent, "gesture")) throw Error("Invalid nested move draft");
+  const move = intent.kind === "translateSelection"
+    ? selectionTranslation(graph, current, intent, canNudge, movableLayer)
+    : intent;
+  const items = move.kind === "batch" ? move.items : [move];
+  const nodes = items.map(({ id }) => graph.getNode(id));
+  if (!nodes.every(node => current.selection.includes(node?.id) &&
+      (movableNestedFrame(graph, node, current.page) || movableNestedRectangle(graph, node, current.page))))
+    throw Error("Invalid nested move draft");
+  const root = graph.closest(nodes[0].id, node => node.parentId === current.page);
+  if (nodes.some(node => !graph.closest(node.id, ancestor => ancestor.id === root.id)))
+    throw Error("Invalid nested move draft");
+  return withEditTrial(root, current.page, move, (preview, frame) => render([frame], preview), current.selection);
 }
 
 function draftCanvasPadding(current, { id, field, value }, rasterizer) {
@@ -1837,7 +1862,7 @@ function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, pa
       !Number.isFinite(Math.fround(value)) ||
       !Number.isFinite(value) || value < 0) throw Error(padding ? "Invalid canvas padding draft" : "Invalid canvas gap draft");
   const intent = { kind: "layout", id, field, value };
-  return withLayoutTrial(node, current.page, intent, async (preview, frame, trial) => {
+  return withEditTrial(node, current.page, intent, async (preview, frame, trial) => {
     const posters = new Map(preview.images);
     try {
       await drawEffectFrames(preview, trial, current.page, rasterizer);
@@ -2800,6 +2825,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   if (message.op === "draftCanvasGap") return draftCanvasSpacing(current, message, rasterizer);
   if (message.op === "draftCanvasPadding") return draftCanvasPadding(current, message, rasterizer);
+  if (message.op === "draftNestedMove") return draftNestedMove(current, message.intent);
   if (message.op === "browseVariable") {
     if (message.id !== null && !documentVariableCatalog(graph).some(variable => variable.id === message.id))
       throw Error("unknown-variable");
@@ -2899,12 +2925,14 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     if (result.reason) throw Error(result.reason);
     return projection();
   }
-  if (message.op === "previousPage" || message.op === "nextPage" || message.op === "revealFind") {
+  if (["previousPage", "nextPage", "revealFind", "roomViewport"].includes(message.op)) {
     const pages = graph.getPages();
     const index = pages.findIndex(page => page.id === current.page);
     const finding = message.op === "revealFind";
+    const following = message.op === "roomViewport";
     const target = finding ? pages.find(page => page.id === message.match?.pageId)
-      : pages[index + (message.op === "nextPage" ? 1 : -1)];
+      : following ? pages.find(page => page.id === (message.pageId ?? current.page))
+        : pages[index + (message.op === "nextPage" ? 1 : -1)];
     if (finding && !target) throw Error("unknown-page");
     if (!target) return projection();
     // Prepare the destination before giving up the current selection and camera.
@@ -2918,6 +2946,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     }
     const mark = finding && await findMark(reveal.node, message.match);
     if (target.id !== current.page) visit(view, target.id);
+    if (following && message.viewport) setCamera(view, message.viewport);
     if (finding) {
       const { node, size, maxZoom } = reveal;
       const selection = view.apply(view.request({ kind: "select", ids: [node.id] }));
@@ -3027,7 +3056,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     : layoutTarget.parentId === current.page ? layoutTarget
     : ["widthSizing", "heightSizing"].includes(intent.field) && nestedSizingParent(graph, layoutTarget, current.page);
   if (layoutRoot) {
-    await withLayoutTrial(layoutRoot, current.page, intent, async (preview, node) => {
+    await withEditTrial(layoutRoot, current.page, intent, async (preview, node) => {
       if (intent.kind === "resize" && !supportedBox(preview.getNode(intent.id))) throw new UnsupportedPage();
       await withHeadlessExport(async renderer => {
         await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });

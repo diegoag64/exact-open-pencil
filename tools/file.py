@@ -28,6 +28,11 @@ def bundle_palette(destination, native=False):
 
 
 def bundle_web_helpers(folder):
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", ROOT / "engine/room-browser-transport.mjs",
+                    "--bundle", "--format=esm", "--outfile=" + str(folder / "rooms.mjs")],
+                   env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")), check=True)
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", ROOT / "engine/room-info.mjs",
+                    "--bundle", "--format=esm", "--outfile=" + str(folder / "room-info.mjs")], check=True)
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "transfer.mjs")],
                    cwd=ROOT / "engine", check=True,
@@ -515,6 +520,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
     if authoring and not (position_only or placement_only):
         subprocess.run([bun, "-e", (ROOT / "tools/file/component-visibility.mjs").read_text(),
                         str(capture / "component-visibility.fig")], cwd=SOURCE, check=True)
+        subprocess.run([bun, "-e", (ROOT / "tools/file/component-nested.mjs").read_text(),
+                        str(capture / "component-nested.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
                         str(capture / "library-consumer.fig"), str(capture / "library-v2.fig"),
                         str(capture / "library-plain.fig")], cwd=SOURCE, check=True)
