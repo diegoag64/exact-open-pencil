@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { BUILTIN_IO_FORMATS, IORegistry, figFormat, svgFormat } from "@open-pencil/core/io";
 import { SceneGraph, setIdSession } from "@open-pencil/scene-graph";
+import { createSlide, createSlideGrid, createSlideRow, defaultSlideSettings } from "@open-pencil/scene-graph/slides";
 import { DOMParser } from "@xmldom/xmldom";
 import { getCanvasKit } from "@open-pencil/core/canvaskit";
 import { unzipSync } from "fflate";
@@ -11,15 +12,18 @@ import {
   createExportEntryNamer,
   exportAssets,
   exportFileName,
+  exportPDF,
   exportSVG,
   normalizeExportSetting,
   projectExportSettings,
   resolveExportTarget,
   summarizeExportWarnings,
 } from "../../engine/export.mjs";
+import { readPDF } from "./pdf.mjs";
 
 const args = process.argv.slice(2);
 const negativeControl = args.includes("--negative-control");
+const pdfNegativeControl = args.includes("--pdf-negative-control");
 const visualOut = args[0] === "--visual-out" ? args[1] : null;
 const io = new IORegistry(BUILTIN_IO_FORMATS);
 const paint = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
@@ -252,6 +256,51 @@ function decode(bytes) {
 }
 const one = (target, row) => exportAssets(graph, target, [row]);
 const before = JSON.stringify([...graph.getAllNodes()]);
+if (pdfNegativeControl) graph.updateNode(label.id, { visible: false });
+for (const target of targets) {
+  const file = await one(target, { format: "pdf", scale: 2 });
+  assert.equal(file.mimeType, "application/pdf");
+  assert.equal(file.fileName, `${target.scope === "document" ? "Export" : target.scope === "page" ? first.name : card.name}.pdf`);
+  const pdf = readPDF(file.data);
+  assert.deepEqual(pdf.pages.map(({ box }) => box), [[0, 0, 320, 180]], target.scope);
+  assert.match(pdf.pages[0].content, /\bBT\b[\s\S]*\bT[Jj]\b/, "PDF must draw the saved text");
+  assert.match(pdf.objects, /\/FontFile2\b/);
+  assert.match(pdf.streams, /beginbfchar[\s\S]*<0053>[\s\S]*endbfchar/, "PDF font maps saved text to Unicode");
+  assert.deepEqual(file.warnings, []);
+}
+assert.equal(JSON.stringify([...graph.getAllNodes()]), before);
+assert.deepEqual(readPDF((await exportPDF(graph, { scope: "page", pageId: second.id })).data)
+  .pages.map(({ box }) => box), [[0, 0, 60, 20]]);
+const combinedCard = graph.createNode("RECTANGLE", first.id, { x: 400, y: 24, width: 40, height: 20, fills: [white] });
+const combinedTarget = { scope: "selection", nodeIds: [card.id, combinedCard.id] };
+assert.deepEqual(readPDF((await exportPDF(graph, combinedTarget)).data).pages.map(({ box }) => box), [[0, 0, 400, 180]]);
+graph.deleteNode(combinedCard.id);
+const deck = new SceneGraph();
+const slides = (page, widths) => {
+  const row = createSlideRow(deck, createSlideGrid(deck, page.id).id);
+  return widths.map(width => {
+    const slide = createSlide(deck, row.id);
+    deck.updateNode(slide.id, { width, height: 100 });
+    return slide;
+  });
+};
+const cover = deck.getPages()[0];
+const [, skipped] = slides(cover, [120, 130]);
+deck.updateNode(skipped.id, { slide: { ...defaultSlideSettings(), skipped: true } });
+const conclusion = deck.addPage("Conclusion");
+slides(conclusion, [150]);
+const pageBoxes = data => readPDF(data).pages.map(({ box }) => box);
+for (const [target, boxes] of [
+  [documentTarget, [[0, 0, 120, 100], [0, 0, 150, 100]]],
+  [{ scope: "page", pageId: cover.id }, [[0, 0, 120, 100]]],
+  [{ scope: "node", nodeId: skipped.id }, [[0, 0, 130, 100]]],
+]) {
+  const base = await io.getFormat("pdf").exportContent({ graph: deck, target });
+  assert.deepEqual(pageBoxes(base.data), boxes);
+  assert.deepEqual(pageBoxes((await exportAssets(deck, target, [{ format: "pdf" }])).data), boxes);
+}
+console.log("PASS PDF scopes, MediaBoxes, embedded searchable text, and Core slide ordering and skips");
+
 for (const target of targets) {
   const file = await one(target, { format: "png", scale: 2 });
   assert.equal(file.mimeType, "image/png");
@@ -312,12 +361,17 @@ for (const [target, settings, message] of [
   [{ scope: "selection", nodeIds: [card.id, other.id] }, rows, /Export selection must stay on a single page/],
   [{ scope: "page", pageId: emptyPage.id }, [rows[0]], /Nothing to export/],
   [nodeTarget, [], /No supported export setting/],
-  [nodeTarget, [rows[0], { format: "pdf" }], /No supported export setting/],
+  [{ scope: "page", pageId: emptyPage.id }, [{ format: "pdf" }], /Nothing to export/],
+  [{ scope: "selection", nodeIds: [] }, [{ format: "pdf" }], /Nothing to export/],
+  [{ scope: "selection", nodeIds: [card.id, other.id] }, [{ format: "pdf" }], /Export selection must stay on a single page/],
+  [nodeTarget, [rows[0], { format: "pdf" }, { format: "pptx" }], /No supported export setting/],
   [nodeTarget, [{ format: "png", scale: 1024 }], /at most/],
   [nodeTarget, [{ format: "png", size: { type: "WIDTH", value: 1e9 } }], /Export size is out of range/],
 ]) await assert.rejects(exportAssets(graph, target, settings), message);
 assert.equal(projectExportSettings(graph, first.id, [card.id]).exportable, true);
 graph.updateNode(swatches[0].id, { exportSettings: [rows[0], { format: "pdf", scale: 1 }] });
+assert.equal(projectExportSettings(graph, packagePage.id, [swatches[0].id]).exportable, true);
+graph.updateNode(swatches[0].id, { exportSettings: [rows[0], { format: "pdf", scale: 1 }, { format: "pptx", scale: 1 }] });
 assert.equal(projectExportSettings(graph, packagePage.id, [swatches[0].id]).exportable, false);
 assert.equal(projectExportSettings(graph, emptyPage.id).exportable, false);
 console.log("PASS multi-asset ZIP entries, names, compression, decoded content, and packaging refusals");
@@ -333,13 +387,14 @@ const stopWatching = graph.emitter.on("node:updated", () => updates++);
 for (const target of [
   { scope: "page", pageId: stalePage.id }, { scope: "node", nodeId: row.id },
   { scope: "selection", nodeIds: [stale.id] },
-]) await exportAssets(graph, target, [{ format: "png", scale: 1 }, { format: "png", size: { type: "WIDTH", value: 40 } }]);
+]) await exportAssets(graph, target, [{ format: "png", scale: 1 }, { format: "png", size: { type: "WIDTH", value: 40 } },
+  { format: "pdf" }]);
 stopWatching();
 assert.equal(updates, 0, "export must not lay out the open document");
 assert.equal(JSON.stringify([...graph.getAllNodes()]), savedLayout);
 assert.deepEqual(decode((await one({ scope: "node", nodeId: row.id }, { format: "png", scale: 1 })).data).pixel(10, 10),
   [255, 0, 0, 255], "the drawn copy takes the auto layout the canvas shows");
-console.log("PASS raster export lays out a copy and keeps saved auto-layout positions");
+console.log("PASS raster and PDF exports keep saved auto-layout positions");
 
 const marginPage = graph.createNode("CANVAS", graph.rootId, { name: "Margins" });
 const margin = graph.createNode("FRAME", marginPage.id, { name: "Margin", width: 100, height: 50, fills: [] });
@@ -397,4 +452,4 @@ if (visualOut) {
     await browser.close();
   }
 }
-console.log("11 export checks passed");
+console.log("12 export checks passed");

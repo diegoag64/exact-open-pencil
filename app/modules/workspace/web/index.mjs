@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1126,6 +1126,20 @@ class Workspace {
           <div class="fields" id="instance-swap" hidden>
             <label><span></span><select disabled></select></label>
           </div>
+          <div class="library-panel" id="library-panel" hidden>
+            <h3 class="library-heading"></h3>
+            <div class="library-list"></div>
+            <button type="button" id="library-check" disabled></button>
+            <input type="file" id="library-file" accept=".fig" hidden>
+            <div class="library-preview" hidden>
+              <div class="library-preview-status"></div>
+              <div class="library-changes"></div>
+              <div class="library-actions">
+                <button type="button" id="library-apply" disabled></button>
+                <button type="button" id="library-cancel"></button>
+              </div>
+            </div>
+          </div>
           <label class="layout-mode" hidden><span></span>
             <select disabled>${layoutModes.map(mode => `<option value="${mode}"></option>`).join("")}</select>
           </label>
@@ -1443,6 +1457,67 @@ class Workspace {
       const { selection, instanceSwapTargets } = this.state ?? {};
       if (!this.busy && selection?.length === 1 && instanceSwapTargets?.some(target => target.id === componentId))
         this.apply({ kind: "instanceSwap", id: selection[0], componentId });
+    };
+    this.libraryPanel = this.find("#library-panel");
+    this.libraryList = this.find(".library-list");
+    this.libraryCheckButton = this.find("#library-check");
+    this.libraryFile = this.find("#library-file");
+    this.libraryPreviewBox = this.find(".library-preview");
+    this.libraryPreviewStatus = this.find(".library-preview-status");
+    this.libraryChanges = this.find(".library-changes");
+    this.libraryApplyButton = this.find("#library-apply");
+    this.libraryCancelButton = this.find("#library-cancel");
+    this.libraryPreview = null;
+    let libraryChoice;
+    this.libraryCheckButton.onclick = () => {
+      const tab = this.tabs.get(this.active);
+      if (!this.state?.libraries?.length || !tab?.worker || this.busy) return;
+      libraryChoice = { tab, worker: tab.worker, revision: this.state.revision };
+      this.libraryFile.click();
+    };
+    this.libraryFile.oncancel = () => { libraryChoice = undefined; };
+    this.libraryFile.onchange = async () => {
+      const file = this.libraryFile.files[0];
+      this.libraryFile.value = "";
+      const choice = libraryChoice;
+      libraryChoice = undefined;
+      if (!file || !choice) return;
+      const { tab, worker, revision } = choice;
+      const isCurrent = () => !this.closed && !this.busy && this.tabs.get(this.active) === tab &&
+        this.worker === worker && this.state?.revision === revision;
+      if (!isCurrent()) return;
+      if (!file.name.toLowerCase().endsWith(".fig")) return this.notice(libraryLabels[this.language].notLibrary, true);
+      let data;
+      try { data = await file.arrayBuffer(); } catch { return this.notice(libraryLabels[this.language].notLibrary, true); }
+      if (!isCurrent()) return;
+      await this.run(async () => {
+        let library;
+        try {
+          ({ library } = await this.sendRequest(worker, { op: "inspectLibrary", data }));
+        } catch (error) {
+          throw error.message === "not-a-library" ? Error(libraryLabels[this.language].notLibrary) : error;
+        }
+        if (this.closed || this.tabs.get(this.active) !== tab || this.worker !== worker) return;
+        this.clearLibraryPreview();
+        const selected = new Set(library.changes
+          .filter(change => change.updatable && change.kind !== "unchanged")
+          .map(change => change.key));
+        this.libraryPreview = { tab, worker, revision: this.state.revision, summary: library, selected, urls: [] };
+        this.inspectLibrary();
+      });
+    };
+    this.libraryApplyButton.onclick = () => {
+      const preview = this.libraryPreview;
+      if (this.busy || !preview) return;
+      const assetKeys = [...preview.selected];
+      if (!assetKeys.length) return;
+      const { libraryId, revisionId, expectedRevisionId } = preview.summary;
+      this.clearLibraryPreview();
+      this.apply({ kind: "libraryUpdate", libraryId, revisionId, assetKeys, expectedRevisionId });
+    };
+    this.libraryCancelButton.onclick = () => {
+      this.clearLibraryPreview();
+      this.inspectLibrary();
     };
     const replacement = this.find("#replacement-image");
     let imageChoice;
@@ -3686,6 +3761,8 @@ class Workspace {
     this.busy = true;
     this.find(".asset-export").disabled = true;
     this.replaceImageButton.disabled = true;
+    this.libraryCheckButton.disabled = true;
+    this.libraryApplyButton.disabled = true;
     this.cropImageButton.disabled = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
@@ -4081,6 +4158,12 @@ class Workspace {
     this.events.emit("vectorLabels", vectorLabels[code]);
     this.events.emit("componentLabels", componentLabels[code]);
     this.find("#instance-swap span").textContent = componentLabels[code].split("|")[5];
+    const libText = libraryLabels[code];
+    this.find(".library-heading").textContent = libText.heading;
+    this.libraryCheckButton.textContent = libText.check;
+    this.libraryApplyButton.textContent = libText.update;
+    this.libraryCancelButton.textContent = libText.cancel;
+    this.inspectLibrary();
     for (const button of this.mobileHistory) {
       button.title = editLabels[code][button.dataset.action];
       button.setAttribute("aria-label", button.title);
@@ -4797,6 +4880,7 @@ class Workspace {
       this.hover = this.hoverPoint = null;
       this.cancelWheel();
       this.closeFileMenu();
+      this.clearLibraryPreview();
       this.setDrawer("");
     }
     this.active = id;
@@ -5952,6 +6036,7 @@ class Workspace {
       options[0].disabled = true;
       this.instanceSwap.replaceChildren(...options);
     }
+    this.inspectLibrary();
     this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
     this.updateSelectionName(row);
     this.layoutMode.parentElement.hidden = row?.layoutMode == null;
@@ -8214,7 +8299,115 @@ class Workspace {
     for (const { bitmap } of tab.images.values()) bitmap.close();
     tab.images.clear();
   }
+  clearLibraryPreview() {
+    if (this.libraryPreview) {
+      for (const url of this.libraryPreview.urls) URL.revokeObjectURL(url);
+      this.libraryPreview = null;
+    }
+    this.libraryPreviewBox.hidden = true;
+    this.libraryChanges.replaceChildren();
+  }
+  inspectLibrary() {
+    const libraries = this.state?.libraries ?? [];
+    this.libraryPanel.hidden = !libraries.length;
+    if (!libraries.length) {
+      this.clearLibraryPreview();
+      return;
+    }
+    const labels = libraryLabels[this.language];
+    this.libraryCheckButton.disabled = this.busy;
+    this.libraryList.replaceChildren(...libraries.map(library => {
+      const row = document.createElement("div");
+      row.className = "library-row";
+      row.dataset.libraryId = library.libraryId;
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = library.name;
+      info.append(title);
+      if (!library.enabled) {
+        const status = document.createElement("small");
+        status.textContent = " · " + labels.disconnected;
+        info.append(status);
+      }
+      row.append(info);
+      if (library.enabled) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.libraryDisconnect = library.libraryId;
+        button.textContent = labels.disconnect;
+        button.disabled = this.busy;
+        button.onclick = () => {
+          if (!this.busy) {
+            this.clearLibraryPreview();
+            this.apply({ kind: "libraryDisconnect", libraryId: library.libraryId });
+          }
+        };
+        row.append(button);
+      }
+      return row;
+    }));
+    const preview = this.libraryPreview;
+    if (preview && (preview.tab !== this.tabs.get(this.active) || preview.worker !== this.worker ||
+        preview.revision !== this.state.revision)) {
+      this.clearLibraryPreview();
+      return;
+    }
+    if (!preview) {
+      this.libraryPreviewBox.hidden = true;
+      return;
+    }
+    for (const url of preview.urls) URL.revokeObjectURL(url);
+    preview.urls = [];
+    const { summary } = preview;
+    this.libraryPreviewBox.hidden = false;
+    this.libraryPreviewStatus.textContent = !summary.bound
+      ? labels.notBound
+      : !summary.enabled
+        ? labels.disconnected
+        : summary.stale
+          ? labels.upToDate
+          : summary.name;
+    this.libraryChanges.replaceChildren(...summary.changes.map(change => {
+      const card = document.createElement("div");
+      card.className = "library-change";
+      card.dataset.assetKey = change.key;
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = preview.selected.has(change.key);
+      box.disabled = this.busy || !change.updatable;
+      box.onchange = () => {
+        if (box.checked) preview.selected.add(change.key);
+        else preview.selected.delete(change.key);
+        this.libraryApplyButton.disabled = this.busy || !preview.selected.size;
+      };
+      const text = document.createElement("span");
+      text.textContent = `${change.name} (${labels[change.kind] ?? change.kind}, ${change.instanceCount})`;
+      label.append(box, text);
+      card.append(label);
+      if (change.currentPng && change.updatedPng) {
+        const thumbs = document.createElement("div");
+        thumbs.className = "library-thumbs";
+        for (const [caption, bytes] of [[labels.before, change.currentPng], [labels.after, change.updatedPng]]) {
+          const figure = document.createElement("figure");
+          const img = document.createElement("img");
+          const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+          preview.urls.push(url);
+          img.src = url;
+          img.alt = `${change.name} ${caption}`;
+          const cap = document.createElement("figcaption");
+          cap.textContent = caption;
+          figure.append(img, cap);
+          thumbs.append(figure);
+        }
+        card.append(thumbs);
+      }
+      return card;
+    }));
+    this.libraryApplyButton.disabled = this.busy || !preview.selected.size;
+  }
   destroy() {
+    this.clearLibraryPreview();
     this.styleDraft?.raster?.bitmap.close();
     this.styleDraft = null;
     this.releaseStylePreview(false);

@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { extname, join } from "node:path";
 import { unzipSync } from "fflate";
 import { chromium, expect } from "@playwright/test";
+import { readPDF } from "./pdf.mjs";
 
 const [work, visual] = process.argv.slice(2);
 const html = `<!doctype html><html lang="en"><body style="margin:0;height:100vh">
@@ -47,6 +48,10 @@ try {
   const format = panel.getByRole("combobox", { name: "Export format" });
   const scale = panel.getByRole("spinbutton", { name: "Export scale" });
   const download = panel.getByRole("button", { name: "Export", exact: true });
+  const save = async () => {
+    const [saved] = await Promise.all([page.waitForEvent("download"), download.click()]);
+    return [saved.suggestedFilename(), await readFile(await saved.path())];
+  };
   await expect(panel).toBeVisible();
   await expect(format).toHaveCount(0);
   await add.click();
@@ -56,6 +61,16 @@ try {
   await expect(scale).toHaveValue("2");
   await format.selectOption("svg");
   await expect(download).toBeEnabled();
+  await format.selectOption("pdf");
+  await expect(download).toBeEnabled();
+  const [pageName, pagePDF] = await save();
+  assert.match(pageName, /\.pdf$/);
+  const { pages: pageSheets, objects: pageObjects } = readPDF(pagePDF);
+  assert.equal(pageSheets.length, 1);
+  assert.deepEqual(pageSheets[0].box.slice(0, 3), [0, 0, 160]);
+  assert.match(pageSheets[0].content, /\bBT\b[\s\S]*\bT[Jj]\b/, "downloaded page PDF must draw the saved text");
+  assert.match(pageObjects, /\/FontFile2\b/);
+  await format.selectOption("svg");
   const layer = page.locator(".layers button").filter({ hasText: "Export card" });
   await layer.click();
   await expect(format).toHaveCount(0);
@@ -65,10 +80,6 @@ try {
   assert.equal(file.suggestedFilename(), "Export card.svg");
   assert.match(await readFile(await file.path(), "utf8"), /<svg[^>]+viewBox="0 0 160 96"/);
   await expect(page.locator(".inspector output")).toContainText("Export card.svg — Unsupported effects: Export card");
-  const save = async () => {
-    const [saved] = await Promise.all([page.waitForEvent("download"), download.click()]);
-    return [saved.suggestedFilename(), await readFile(await saved.path())];
-  };
   const pngSize = bytes => {
     assert.equal(bytes.toString("latin1", 1, 4), "PNG");
     return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
@@ -109,12 +120,46 @@ try {
   assert.deepEqual(await documentState(), unexported, "export must not edit the document");
   await layer.click();
   await expect(format).toHaveCount(2);
+  const remove = panel.getByRole("button", { name: "Remove export" });
+  for (const [index, type] of ["pdf", "jpg", "webp"].entries()) {
+    await add.click();
+    await format.nth(index + 2).selectOption(type);
+    if (type !== "pdf") {
+      await scale.last().fill("1");
+      await scale.last().press("Tab");
+      await expect(scale.last()).toHaveValue("1");
+    }
+  }
+  const beforeMixed = await documentState();
+  const [mixedName, mixed] = await save();
+  assert.equal(mixedName, "Export card.zip");
+  const mixedEntries = unzipSync(mixed);
+  assert.deepEqual(Object.keys(mixedEntries), [
+    "Export card@2x.png", "Export card.svg", "Export card.pdf", "Export card@1x.jpg", "Export card@1x.webp",
+  ]);
+  const checkPDF = bytes => {
+    const pdf = readPDF(bytes);
+    assert.deepEqual(pdf.pages.map(({ box }) => box), [[0, 0, 160, 96]]);
+    assert.match(pdf.pages[0].content, /\bre\s+f\b/, "PDF must draw the card");
+  };
+  checkPDF(mixedEntries["Export card.pdf"]);
+  assert.deepEqual(await documentState(), beforeMixed, "mixed PDF export must not edit the document");
+  await expect(page.locator(".inspector output")).toContainText("Export card.svg — Unsupported effects: Export card");
+  await format.nth(4).selectOption("pptx");
+  await expect(download).toBeDisabled();
+  for (const index of [4, 3, 2, 1]) await remove.nth(index).click();
+  await expect(format).toHaveCount(1);
+  await format.selectOption("pdf");
+  await expect(scale).toHaveCount(0);
+  await expect(download).toBeEnabled();
+  const [pdfName, pdf] = await save();
+  assert.equal(pdfName, "Export card.pdf");
+  checkPDF(pdf);
   if (visual) {
     await page.screenshot({ path: visual });
-    console.log("PASS captured the workspace export controls and warning in headless Chromium");
+    console.log("PASS captured the workspace PDF setting and Export button in headless Chromium");
   }
-  await panel.getByRole("button", { name: "Remove export" }).nth(1).click();
-  await expect(format).toHaveCount(1);
+  console.log("PASS workspace direct PDF and mixed PDF/PNG/JPEG/WebP/SVG ZIP; unsupported rows stay disabled");
   await format.selectOption("svg");
   await panel.getByRole("button", { name: "Remove export" }).click();
   await expect(format).toHaveCount(0);
