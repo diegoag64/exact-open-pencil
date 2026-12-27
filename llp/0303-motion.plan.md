@@ -52,7 +52,9 @@ Step 16 shows the incoming slide number and speaker notes as soon as a manual or
 
 Step 17 ran the packaged held-clock DECK probe with the pinned Exact SDK and OpenPencil runtime. The probe now waits for the transition to finish before advancing the clock toward the next slide's deadline. Chromium verified the incoming slide counter and speaker notes at manual and timed midpoints, along with unchanged saved DECK and FIG fields. WebKit runs the same keyboard checks from the presenter bar, buttons and timeline range.
 
-Next open step: add a reversible DECK speaker notes edit and verify it after save and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, DECK authoring (including notes editing), the filmstrip and the separate speaker window remain open.
+Step 18 adds reversible speaker notes editing in the web inspector for imported DECK and top-level slides. The presenter still displays notes without editing them. The session and packaged browser probes verify Undo/Redo and save/reopen, and the decoded DECK comparison shows that only the target slide's notes changed.
+
+Next open step: add a reversible DECK slide skip/unskip edit and verify presenter order and the saved skip flag after reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -76,3 +78,4 @@ Next open step: add a reversible DECK speaker notes edit and verify it after sav
 - [Step 15: DECK notes and keyboard routes in the browser](../evidence/0303.md#step-15-deck-notes-and-keyboard-routes-in-the-browser)
 - [Step 16: live slide counter and speaker notes during transitions](../evidence/0303.md#step-16-live-slide-counter-and-speaker-notes-during-transitions)
 - [Step 17: packaged DECK transitions and WebKit presenter keyboard routes](../evidence/0303.md#step-17-packaged-deck-transitions-and-webkit-presenter-keyboard-routes)
+- [Step 18: reversible DECK speaker notes editing](../evidence/0303.md#step-18-reversible-deck-speaker-notes-editing)

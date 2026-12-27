@@ -1710,6 +1710,11 @@ export const motionScrubLabels = {
   "zh-CN": ["拖动查看动画", "结束动画预览", "时间（秒）", "播放动画", "暂停动画"],
 };
 
+export function speakerNotesLabels(language) {
+  const labels = presentationLabels[language] ?? presentationLabels.en;
+  return { slideLabel: labels[4], notesLabel: labels[8] };
+}
+
 export const presentationLabels = {
   en: ["Present", "Close presentation", "Previous slide", "Next slide", "Slide", "Time (s)", "Play", "Pause", "Speaker notes"],
   ar: ["عرض تقديمي", "إغلاق العرض", "الشريحة السابقة", "الشريحة التالية", "الشريحة", "الوقت (ث)", "تشغيل", "إيقاف مؤقت", "ملاحظات المتحدث"],

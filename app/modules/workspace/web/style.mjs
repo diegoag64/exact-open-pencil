@@ -141,11 +141,12 @@ main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-
 section {position:relative;overflow:hidden;min-width:0;min-height:0;display:flex;flex-direction:column}
 .pair > section {min-width:160px;min-height:86px}
 section > canvas {flex:1;min-height:0}
+.canvas-spacing-editor {position:absolute;z-index:1;transform:translate(-50%,-100%);width:76px;margin:0;padding:5px 8px;border:1px solid var(--primary);border-radius:6px;background:var(--panel);color:var(--surface);font:inherit;font-variant-numeric:tabular-nums;direction:ltr;box-shadow:0 2px 6px #0002}
 .minimap {position:absolute;inset-inline-end:12px;bottom:12px;overflow:hidden;border-radius:8px;touch-action:none;cursor:pointer;background:var(--canvas);box-shadow:0 0 0 1px #0002,0 2px 6px #0001}
 .mirrored .minimap {left:20px;right:auto}
-.map-menu {position:fixed;inset:auto;margin:0;padding:4px;min-width:160px;max-width:90vw;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 24px #18244126}
-.map-menu button {width:100%;background:var(--panel);color:var(--surface);text-align:start}
-.map-menu button:is(:focus,:hover) {background:var(--selected)}
+:is(.map-menu,.vectorize-menu) {position:fixed;inset:auto;margin:0;padding:4px;min-width:160px;max-width:90vw;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 24px #18244126}
+:is(.map-menu,.vectorize-menu) button {width:100%;background:var(--panel);color:var(--surface);text-align:start}
+:is(.map-menu,.vectorize-menu) button:is(:focus,:hover) {background:var(--selected)}
 .minimap > div {position:absolute;left:0;top:0;border:2px solid var(--primary);background:color-mix(in srgb,var(--primary) 10%,transparent);border-radius:3px}
 canvas[data-guide-axis=x] {cursor:ew-resize}
 canvas[data-guide-axis=y] {cursor:ns-resize}
@@ -372,6 +373,9 @@ select {width:100%}
 a {display:inline-block;margin:10px 0;color:var(--primary)}
 [hidden] {display:none!important}
 .presentation-notes {white-space:pre-wrap;overflow-wrap:anywhere}
+.slide-notes-editor {display:grid;gap:6px;margin-block:8px}
+.slide-notes-editor label {display:grid;gap:4px}
+.slide-notes-editor textarea {box-sizing:border-box;width:100%;min-width:0;resize:vertical;font:inherit}
 .drawer,.mobile-history {display:none}
 
   .compact:not(.home,.tour,.drawer-full,.short) .mobile-history {

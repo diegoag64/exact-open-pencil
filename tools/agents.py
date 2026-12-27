@@ -1,4 +1,4 @@
-"""Check agent settings and process lifecycle in a disposable checkout."""
+"""Check agent settings, process lifecycle and scoped edit replay in a disposable checkout."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,6 +12,7 @@ args = sys.argv[1:]
 controls = (
     "--negative-control", "--negative-control-process", "--negative-control-workspace",
     "--negative-control-subagents", "--negative-control-reconnect",
+    "--negative-control-replay-scope", "--negative-control-replay-redact",
 )
 if args and (len(args) != 1 or args[0] not in controls):
     sys.exit("usage: tools/agents.py [" + " | ".join(controls) + "]")
@@ -54,8 +55,18 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         assert code.count(invariant) == 1, "negative control no longer matches the Step 4 invariant"
         replacement = "" if args == ["--negative-control-subagents"] else "        if (false) {"
         module.write_text(code.replace(invariant, replacement))
+    if args in (["--negative-control-replay-scope"], ["--negative-control-replay-redact"]):
+        module = work / "engine/agent-edits.mjs"
+        code = module.read_text()
+        invariant, replacement = (
+            ("if (!granted) return \"revoked\";", "if (false) return \"revoked\";")
+            if args == ["--negative-control-replay-scope"]
+            else ("redactText(text, [...secrets])", "text")
+        )
+        assert code.count(invariant) == 1, "negative control no longer matches the replay invariant"
+        module.write_text(code.replace(invariant, replacement))
     bun = pinned_bun()
-    for suite in ("suite.mjs", "process-suite.mjs"):
+    for suite in ("suite.mjs", "process-suite.mjs", "replay-suite.mjs"):
         result = subprocess.run(
             [bun, "tools/agents/" + suite, str(SOURCE.resolve())], cwd=work, timeout=120
         )

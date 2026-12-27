@@ -489,6 +489,11 @@ def vector_inspector_fixture(bun, path):
                    cwd=SOURCE, check=True)
 
 
+def vectorize_fixture(bun, path):
+    subprocess.run([bun, "-e", (ROOT / "tools/file/vectorize-fixture.mjs").read_text(), path],
+                   cwd=SOURCE, check=True)
+
+
 def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
            cancellation=False, effect_undo=False, fill_undo=False, preset_redraw=False, multi_fill=False, stroke_weight=False,
            previous_paint=False, split_effects=False, hidden_effects=False,
@@ -510,7 +515,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
     position_only = os.environ.get("PENCIL_MIXED_POSITION") == "1"
     placement_only = any(os.environ.get(scope) == "1" for scope in
                          ("PENCIL_EQUIVALENT_PLACEMENT", "PENCIL_EQUIVALENT_PLACEMENT_NEGATIVE",
-                          "PENCIL_NESTED_PLACEMENT", "PENCIL_NESTED_PLACEMENT_NEGATIVE"))
+                          "PENCIL_NESTED_PLACEMENT", "PENCIL_NESTED_PLACEMENT_NEGATIVE",
+                          "PENCIL_TRANSFORMED_PLACEMENT", "PENCIL_TRANSFORMED_PLACEMENT_NEGATIVE"))
     if authoring and not (position_only or placement_only):
         subprocess.run([bun, "-e", (ROOT / "tools/file/component-visibility.mjs").read_text(),
                         str(capture / "component-visibility.fig")], cwd=SOURCE, check=True)
@@ -520,6 +526,7 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-text.mjs").read_text(),
                         "", str(capture / "bound-text.fig")], cwd=SOURCE, check=True)
         vector_inspector_fixture(bun, capture / "vector-inspector.fig")
+        vectorize_fixture(bun, capture / "vectorize.fig")
     if not (viewport or focused):
         caps = "tests/fixtures/fonts/SmallCapsTest.ttf"
         check_asset(SOURCE / caps, LEDGER["sha256"][caps])
@@ -620,6 +627,36 @@ for (const fixture of ["placement", "nested-placement", "overflow-placement"]) {
   await Bun.write(process.env.PLACEMENT_CAPTURE + "/" + fixture + ".fig",
     (await figFormat.writeDocument(graph)).data);
 }
+const graph = new SceneGraph(), page = graph.getPages()[0].id;
+const section = graph.createNode("SECTION", page, { name: "Placement Section", x: 40, y: 50,
+  width: 600, height: 420 }).id;
+const turned = graph.createNode("FRAME", section, { name: "Turned Frame", x: 200, y: 120, width: 240,
+  height: 200, rotation: 90, fills: [] }).id;
+for (const [name, x, y, width, height, [r, g, b]] of [
+  ["Blue", 40, 30, 50, 40, rects[0][5]],
+  ["Green", 40, 110, 50, 40, rects[1][5]],
+  ["Snap Target", 60, 170, 50, 30, rects[2][5]],
+]) {
+  graph.createNode("RECTANGLE", turned, { name, x, y, width, height,
+    fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+}
+await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-placement.fig",
+  (await figFormat.writeDocument(graph)).data);
+const edge = new SceneGraph(), edgePage = edge.getPages()[0].id;
+const edgeSection = edge.createNode("SECTION", edgePage, { name: "Edge Section", x: 40, y: 50,
+  width: 600, height: 420 }).id;
+for (const [name, child, props] of [
+  ["Level Frame", "Blue", { x: 20, y: 20, width: 440, height: 100, clipsContent: false,
+    fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true }] }],
+  ["Turned Frame", "Green", { x: 200, y: 220, width: 140, height: 100, rotation: 90, fills: [] }],
+]) {
+  const frame = edge.createNode("FRAME", edgeSection, { name, ...props }).id;
+  const [r, g, b] = rects[child === "Blue" ? 0 : 1][5];
+  edge.createNode("RECTANGLE", frame, { name: child, x: 40, y: 30, width: 50, height: 40,
+    fills: [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }] });
+}
+await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-edge.fig",
+  (await figFormat.writeDocument(edge)).data);
 """], cwd=SOURCE, check=True, env={**os.environ, "PLACEMENT_CAPTURE": str(capture)})
     mode = ("--paint-copy-stale" if copy_stale else "--paint-copy-image" if copy_image
             else "--paint-content-redraw" if content_redraw
@@ -688,6 +725,7 @@ if __name__ == "__main__":
     mode.add_argument("--automation-negative-control", action="store_true", help="allowlist the probe's foreign origin")
     mode.add_argument("--automation-projection-control", action="store_true", help="drop the reparent workspace refresh")
     mode.add_argument("--automation-reopen-control", action="store_true", help="mint the same credential after reopen")
+    mode.add_argument("--automation-shared-control", action="store_true", help="report a different document incarnation to the headless CLI")
     options = args.parse_args()
     out = options.build
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
@@ -699,7 +737,7 @@ if __name__ == "__main__":
         work = Path(tmp)
         dist = out.resolve() if out else work / "dist"
         automation = (options.automation or options.automation_negative_control or options.automation_projection_control
-                      or options.automation_reopen_control)
+                      or options.automation_reopen_control or options.automation_shared_control)
         build(work, dist, not out, effect_undo=options.paint_effect_undo or options.paint_split_effects
               or options.paint_hidden_effects, fill_undo=options.paint_fill_undo or options.paint_preset_redraw
               or options.paint_multi_fill or options.paint_stroke_weight or options.paint_previous_paint,
@@ -751,11 +789,13 @@ if __name__ == "__main__":
                                cwd=SOURCE, check=True,
                                env={**os.environ, "AUTOMATION_FIXTURE": str(capture / "draft.fig")})
             result = subprocess.run(["node", ROOT / "tools/automation/workspace.mjs", SOURCE, dist, capture,
-                                     *(["--negative-control"] if options.automation_negative_control else [])])
+                                     *(["--negative-control"] if options.automation_negative_control else []),
+                                     *(["--shared-control"] if options.automation_shared_control else [])])
             if result.returncode == 0:
                 for name, key in (("automation-consent.png", "AUTOMATION_SCREENSHOT"),
                                   ("automation-layers.png", "AUTOMATION_LAYERS_SCREENSHOT"),
-                                  ("automation-reopen.png", "AUTOMATION_REOPEN_SCREENSHOT")):
+                                  ("automation-reopen.png", "AUTOMATION_REOPEN_SCREENSHOT"),
+                                  ("automation-shared.png", "AUTOMATION_SHARED_SCREENSHOT")):
                     if key in os.environ:
                         shutil.copyfile(capture / name, os.environ[key])
             sys.exit(result.returncode)

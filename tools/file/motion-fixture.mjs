@@ -38,6 +38,10 @@ if (process.argv.includes("compare")) {
   assert.deepEqual(await savedDeck("timed-deck-before"), await savedDeck("timed-deck"));
   assert.deepEqual(await savedDeck("timed-deck-after"), await savedDeck("timed-deck"));
   console.log("PASS saved DECK hierarchy, order, skip flags, paints, builds, timeline and transition are unchanged");
+  const editedDeck = await savedDeck("deck");
+  editedDeck.layers.find(layer => layer.type === "SLIDE" && layer.name === "Blue").slide.notes = "Edited speaker cue\n第二行";
+  assert.deepEqual(await savedDeck("deck-notes"), editedDeck);
+  console.log("PASS saving edited DECK notes changes only the target slide's notes");
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
   const track = (from, to) => ({
