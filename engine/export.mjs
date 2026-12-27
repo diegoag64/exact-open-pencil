@@ -42,7 +42,9 @@ export const EXPORT_ADAPTER_MATRIX = Object.freeze([...adapters.values()].map((a
 
 const byFormat = new Map(EXPORT_ADAPTER_MATRIX.map((entry) => [entry.format, entry]));
 
-const isRunnable = (format) => format === "svg" || format === "pdf" || adapters.get(format)?.category === "raster";
+const fixedDrawingFormats = new Set(["pdf", "pptx"]);
+const isRunnable = (format) => format === "svg" || fixedDrawingFormats.has(format) ||
+  adapters.get(format)?.category === "raster";
 
 function exportAdapter(format) {
   const adapter = byFormat.get(format);
@@ -204,11 +206,11 @@ function exportBaseName(graph, target) {
   return graph.getNode(id)?.name ?? (target.scope === "page" ? "Page" : "Export");
 }
 
-async function writePDF(graph, target, setting) {
-  const result = await adapters.get("pdf").exportContent({ graph, target });
+async function writeDrawing(graph, target, setting) {
+  const result = await adapters.get(setting.format).exportContent({ graph, target });
   return {
     ...result,
-    fileName: exportFileName(exportBaseName(graph, target), { format: "pdf", suffix: setting.suffix }),
+    fileName: exportFileName(exportBaseName(graph, target), setting),
     warnings: result.warnings ?? [],
   };
 }
@@ -219,7 +221,7 @@ function copyDrawingGraph(graph, target, pageId) {
 
 export function exportPDF(graph, target, setting = {}) {
   const { pageId } = resolveExportTarget(graph, target);
-  return writePDF(copyDrawingGraph(graph, target, pageId), target, setting);
+  return writeDrawing(copyDrawingGraph(graph, target, pageId), target, { ...setting, format: "pdf" });
 }
 
 export async function exportSVG(graph, target, setting = {}) {
@@ -275,13 +277,13 @@ export async function exportAssets(graph, target, settings) {
   // Core lays out the page it draws. Draw a copy so that the saved positions stay.
   const rasterGraph = settings.some(({ format }) => adapters.get(format).category === "raster")
     ? extractExportGraph(graph, { scope: "page", pageId }).graph : null;
-  const pdfGraph = settings.some(({ format }) => format === "pdf")
+  const drawingGraph = settings.some(({ format }) => fixedDrawingFormats.has(format))
     ? (target.scope !== "document" && rasterGraph) || copyDrawingGraph(graph, target, pageId) : null;
   const files = [];
   for (const each of targets) {
     for (const setting of settings) {
       if (setting.format === "svg") files.push(await exportSVG(graph, each, setting));
-      else if (setting.format === "pdf") files.push(await writePDF(pdfGraph, each, setting));
+      else if (fixedDrawingFormats.has(setting.format)) files.push(await writeDrawing(drawingGraph, each, setting));
       else files.push(await exportRaster(rasterGraph, each, setting));
     }
   }

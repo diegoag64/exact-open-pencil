@@ -1,0 +1,62 @@
+import { join } from "node:path";
+import { figFormat } from "@open-pencil/core/io";
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+
+const [, work] = process.argv;
+const graph = new SceneGraph();
+const [page] = graph.getPages();
+const red = { r: 1, g: 0, b: 0, a: 1 }, blue = { r: 0, g: 0, b: 1, a: 1 };
+const gray = { r: 0.5, g: 0.5, b: 0.5, a: 1 }, white = { r: 1, g: 1, b: 1, a: 1 };
+const day = "910:2", night = "910:3", theme = "910:1";
+graph.addCollection({ id: theme, name: "Theme", defaultModeId: day,
+  modes: [{ modeId: day, name: "Day" }, { modeId: night, name: "Night" }], variableIds: [] });
+const add = (id, name, type, dayValue, nightValue = dayValue, collectionId = theme, extra = {}) =>
+  graph.addVariable({ id, name, type, collectionId, description: "", hiddenFromPublishing: false,
+    valuesByMode: collectionId === theme ? { [day]: dayValue, [night]: nightValue } : { "920:2": dayValue }, ...extra });
+add("910:4", "Brand", "COLOR", red, blue);
+add("910:5", "Accent", "COLOR", { aliasId: "910:4" });
+add("910:6", "CardWidth", "FLOAT", 24, 32);
+add("910:7", "Shown", "BOOLEAN", true);
+add("910:8", "Title", "STRING", "Hi", "Go");
+add("910:9", "Radius", "FLOAT", 0);
+graph.addCollection({ id: "920:1", name: "Library", key: "library-collection", defaultModeId: "920:2",
+  modes: [{ modeId: "920:2", name: "Default" }], variableIds: [] });
+add("920:3", "Locked", "COLOR", gray, gray, "920:1", { key: "library-variable" });
+
+const solid = color => [{ type: "SOLID", color, opacity: 1, visible: true }];
+const frame = graph.createNode("FRAME", page.id, { name: "Parent", width: 120, height: 120,
+  variableModes: { [theme]: night }, fills: solid(white) });
+const shape = (name, y, variableId) => {
+  const node = graph.createNode("RECTANGLE", frame.id, { name, x: 10, y, width: 32, height: 20, fills: solid(gray) });
+  graph.bindVariable(node.id, "fills/0/color", variableId);
+  return node;
+};
+const child = shape("Child", 10, "910:5");
+graph.bindVariable(child.id, "width", "910:6");
+graph.bindVariable(child.id, "visible", "910:7");
+const sibling = shape("Sibling", 40, "910:4");
+graph.bindVariable(sibling.id, "topLeftRadius", "910:9");
+shape("Fixed", 70, "920:3");
+const text = graph.createNode("TEXT", page.id, { name: "Label", x: 0, y: 140, text: "Go",
+  textAutoResize: "WIDTH_AND_HEIGHT", width: 20, height: 16, fills: solid({ r: 0, g: 0, b: 0, a: 1 }) });
+graph.bindVariable(text.id, "text", "910:8");
+const { data } = await figFormat.writeDocument(graph);
+await Bun.write(join(work, "values.fig"), data);
+
+// A shader effect over a layer whose corner radius and visibility are bound.
+const effects = new SceneGraph();
+effects.addCollection({ id: theme, name: "Theme", defaultModeId: day,
+  modes: [{ modeId: day, name: "Day" }], variableIds: [] });
+for (const [id, name, type, value] of [["910:9", "Radius", "FLOAT", 0], ["910:7", "Shown", "BOOLEAN", true]])
+  effects.addVariable({ id, name, type, collectionId: theme, description: "", hiddenFromPublishing: false,
+    valuesByMode: { [day]: value } });
+const shaded = effects.createNode("FRAME", effects.getPages()[0].id, { name: "Shaded", width: 100, height: 100,
+  fills: solid(white) });
+const corner = effects.createNode("RECTANGLE", shaded.id, { name: "Corner", width: 40, height: 40, fills: solid(gray) });
+effects.bindVariable(corner.id, "topLeftRadius", "910:9");
+effects.bindVariable(corner.id, "visible", "910:7");
+const { shader, effect } = createShaderEffect({ components: [{ type: "WaveDistortion" }] });
+effects.updateNode(shaded.id, { effects: [effect],
+  pluginData: withShaderPaints(shaded, shaded.fills, [shader], [effect]) });
+await Bun.write(join(work, "effects.fig"), (await figFormat.writeDocument(effects)).data);

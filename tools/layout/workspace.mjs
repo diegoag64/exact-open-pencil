@@ -16,6 +16,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "grid-gaps": { type: "boolean" }, "grid-reopen": { type: "boolean" },
     "grid-mode": { type: "boolean" }, "suppress-grid-mode-paint": { type: "boolean" },
     wrap: { type: "boolean" }, "suppress-wrap-paint": { type: "boolean" },
+    "fill-sizing": { type: "boolean" }, "suppress-fill-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
@@ -81,7 +82,7 @@ try {
           return add.call(this, file, ...args);
         };
       }
-    }, { staleBytes, gridId, trackRows: !!(values["grid-mode"] || values.wrap) });
+    }, { staleBytes, gridId, trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"]) });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -166,7 +167,7 @@ try {
     });
     assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
     const [frame, blue] = pixels;
-    const scale = values["grid-mode"] || values.wrap
+    const scale = values["grid-mode"] || values.wrap || values["fill-sizing"]
       ? await drawing.evaluate(canvas => canvas.getContext("2d").getTransform().a)
       : (blue.bottom - blue.top + 1) / boxes[1].height;
     for (const [index, { left, top, right, bottom }] of pixels.entries()) {
@@ -184,7 +185,88 @@ try {
       (values["padding-pairs"] || values.alignment || values.sizing || values["grid-mode"] || values.wrap || seedGrid
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
-  if (values.wrap) {
+  if (values["fill-sizing"]) {
+    const width = page.getByRole("combobox", { name: "Width", exact: true });
+    const height = page.getByRole("combobox", { name: "Height", exact: true });
+    const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
+    const [root, child] = expected[0];
+    const options = async choices => {
+      for (const menu of [width, height]) {
+        await expect(menu).toBeVisible();
+        assert.deepEqual(await menu.locator("option:not([hidden]):not([disabled])").allTextContents(), choices);
+      }
+    };
+    await expect(width).toBeHidden();
+    await column.click();
+    await options(["Fixed", "Hug"]);
+    const plain = page.locator(".layers button").filter({ hasText: /^Plain$/ });
+    await plain.click();
+    const freeformPoint = await colorPoint([255, 0, 255]);
+    assert.ok(freeformPoint, "Missing freeform child on the canvas");
+    await canvas.click({ position: freeformPoint });
+    await expect(page.locator(".layers button").filter({ hasText: /^Freeform child$/ }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect(width).toBeHidden();
+    await column.click();
+    const point = await colorPoint([0, 128, 255]);
+    assert.ok(point, "Missing auto-layout child on the canvas");
+    await canvas.click({ position: point });
+    await expect(board).toHaveAttribute("data-selection", child.id);
+    assert.equal(await width.count(), 1, "Selected auto-layout child has no inspector Width sizing control");
+    assert.equal(await width.isVisible(), true, "Selected auto-layout child has no visible Width sizing control");
+    await options(["Fixed", "Fill"]);
+    const history = [], modes = [["FIXED", "FIXED"]];
+    const checkFill = async (stage, state) => {
+      const revision = history.length;
+      await idle(revision);
+      await expect(width).toHaveValue(modes[state][0]);
+      await expect(height).toHaveValue(modes[state][1]);
+      await expect(board).toHaveAttribute("data-dirty", String(state !== 0));
+      const projected = await page.evaluate(id => {
+        const row = window.workspaceRows.find(row => row.id === id);
+        return [row, ...row.contents].map(({ id, name, x, y, width, height }) => ({ id, name, x, y, width, height }));
+      }, root.id);
+      assert.deepEqual(projected, expected[revision], stage + ": settled worker boxes");
+      assert.deepEqual(await intents(), history);
+      await checkPixels(stage, revision, expected[revision]);
+      console.log("  Blue " + projected[1].width + " × " + projected[1].height);
+    };
+    await width.selectOption("FIXED");
+    await checkFill("Open fixed child", 0);
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
+    if (values["suppress-fill-paint"]) await canvas.evaluate(canvas => {
+      canvas.getContext("2d").drawImage = () => {};
+    });
+    for (const [axis, menu, field, value] of [[0, width, "widthSizing", "FILL"], [1, height, "heightSizing", "FILL"],
+      [0, width, "widthSizing", "FIXED"], [1, height, "heightSizing", "FIXED"]]) {
+      const next = [...modes.at(-1)];
+      next[axis] = value;
+      modes.push(next);
+      await menu.selectOption(value);
+      history.push({ kind: "layout", id: child.id, field, value });
+      await checkFill(field + " " + value, modes.length - 1);
+      if (visual && modes.length === 3) await page.screenshot({ path: visual });
+    }
+    for (let state = 3; state >= 0; state--) {
+      await undo.click();
+      history.push({ kind: "undo" });
+      await checkFill("Undo to edit " + state, state);
+    }
+    await expect(undo).toBeDisabled();
+    for (let state = 1; state <= 4; state++) {
+      await redo.click();
+      history.push({ kind: "redo" });
+      await checkFill("Redo edit " + state, state);
+    }
+    await expect(redo).toBeDisabled();
+    const nested = page.locator(".layers button").filter({ hasText: /^Nested layout child$/ });
+    await nested.click();
+    await expect(nested).toHaveAttribute("aria-pressed", "true");
+    await options(["Fixed", "Hug", "Fill"]);
+    assert.deepEqual(errors, []);
+    console.log("Passed workspace child Fill and Fixed sizing, canvas repaint and one-step history · Chromium " + browser.version());
+  } else if (values.wrap) {
     const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
     const wrap = page.getByRole("button", { name: "Wrap layout", exact: true });
     const auto = page.getByRole("button", { name: "Horizontal gap: Auto", exact: true });
@@ -501,7 +583,7 @@ try {
     assert.ok(childPoint, "Missing blue child on the canvas");
     await canvas.click({ position: childPoint });
     await expect(board).toHaveAttribute("data-selection", expected[0][1].id);
-    await hidden();
+    await modes("FIXED", "FIXED");
     await layer("Row").click();
     await modes("HUG", "FIXED");
     await column.click();

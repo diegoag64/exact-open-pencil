@@ -2989,6 +2989,15 @@ def verify_vectors(product, folder, visual_out=None):
     result = launch(product, cmd_folder, "vector-commands", cmd_script, "light")
     assert "vector-commands-ready" in result, result
     assert "vector-commands-ops penCommit,penCommit,setStrokeEndpoint,reverseOpenPath,swapStrokeEndpoints,boolean,flatten" in result, result
+    inspector_folder = folder / "inspector"
+    inspector_folder.mkdir()
+    (inspector_folder / "welcome.done").touch()
+    result = launch(product, inspector_folder, "vector-inspector", "wait:6000", "light")
+    assert "Passed background vector inspector edits and history" in result, result
+    screenshot = inspector_folder / "vector-inspector.png"
+    assert screenshot.exists(), "Missing vector inspector capture"
+    if visual_out is not None:
+        shutil.copy(screenshot, visual_out / screenshot.name)
     print("Passed background macOS vector authoring and commands", flush=True)
 
 

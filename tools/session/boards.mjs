@@ -58,6 +58,103 @@ function boardState(graph, normalizeIds = false) {
 }
 
 export function boardCases(test, equal, ids, send, reject) {
+  test("typed board shorthand converts the caret paragraph in its own undo and replay step", () => {
+    const setup = () => {
+      const graph = new SceneGraph(ids());
+      graph.documentKind = "board";
+      const page = graph.getPages()[0].id;
+      const label = (text, props = {}) => graph.createNode("TEXT", page, {
+        text, width: 240, height: 80, textAutoResize: "NONE", ...props,
+      });
+      const lines = ["-", "*", "1.", "[]", "[ ]", "[x]"].map(prefix => label("Intro\n" + prefix + "Done", {
+        styleRuns: [{ start: 6 + prefix.length, length: 4, style: { italic: true } }],
+      }));
+      const bullet = label("[]", { textParagraphs: [{ listType: "UNORDERED", indentation: 2 }] });
+      const literal = label("text ");
+      const locked = label("- ", { locked: true });
+      const offPage = graph.createNode("TEXT", graph.addPage("Other").id, { text: "- " });
+      return { graph, lines, bullet, literal, locked, offPage };
+    };
+    const state = ({ text, textParagraphs, styleRuns }) => ({ text, textParagraphs, styleRuns });
+    const { graph, lines, bullet, literal, locked, offPage } = setup();
+    const session = bindDocument("list-shorthand", graph);
+    try {
+      const view = session.attach("writer");
+      const shorthand = (node, caret) => ({ kind: "boardListShorthand", id: node.id, caret });
+      const types = ["UNORDERED", "UNORDERED", "ORDERED", "CHECKLIST", "CHECKLIST", "CHECKLIST"];
+      for (const [i, node] of lines.entries()) {
+        const tail = node.text.indexOf("Done");
+        const typed = { kind: "replaceText", id: node.id, start: tail, end: tail, text: " ",
+          textSession: "editing", typing: "typing" };
+        send(view, typed);
+        const before = state(node);
+        const request = view.request(shorthand(node, tail + 1));
+        const reply = view.apply(request);
+        equal([reply.reason, reply.caret, reply.undo], [undefined, 6, "Turn into list"]);
+        equal(view.apply(request), reply);
+        const expected = {
+          text: "Intro\nDone",
+          textParagraphs: [{ listType: "NONE", indentation: 0 },
+            { listType: types[i], indentation: 1, ...(i === 5 && { checked: true }) }],
+          styleRuns: [{ start: 6, length: 4, style: { italic: true } }],
+        };
+        equal(state(node), expected);
+        if (i === 5) {
+          const unchecked = structuredClone(state(node));
+          delete unchecked.textParagraphs[1].checked;
+          let caught = false;
+          try {
+            equal(unchecked, expected);
+          } catch {
+            caught = true;
+          }
+          equal(caught, true);
+        }
+        send(view, undo);
+        equal(state(node), before);
+        send(view, undo);
+        equal(node.text, before.text.slice(0, tail) + before.text.slice(tail + 1));
+        send(view, redo);
+        send(view, redo);
+        equal(state(node), expected);
+      }
+      send(view, { kind: "replaceText", id: bullet.id, start: 2, end: 2, text: " " });
+      equal(send(view, shorthand(bullet, 3)).caret, 0);
+      equal(state(bullet), { text: "", textParagraphs: [{ listType: "CHECKLIST", indentation: 2 }], styleRuns: [] });
+      send(view, { kind: "replaceText", id: bullet.id, start: 0, end: 0, text: "First\nNext" });
+      equal(bullet.textParagraphs, Array(2).fill({ listType: "CHECKLIST", indentation: 2 }));
+
+      const before = view.snapshot();
+      equal(send(view, shorthand(literal, literal.text.length)).caret, undefined);
+      equal(view.snapshot(), before);
+      reject(view, shorthand(literal, literal.text.length + 1), "invalid");
+      reject(view, shorthand(locked, 2), "unknown-layer");
+      reject(view, shorthand(offPage, 2), "unknown-layer");
+      reject(session.attach("reader", "read"), shorthand(literal, 5), "forbidden");
+
+      const fresh = setup();
+      const result = replay("list-replayed", session.log(), undefined, fresh.graph);
+      try {
+        equal([...fresh.lines, fresh.bullet].map(state), [...lines, bullet].map(state));
+      } finally {
+        result.session.close();
+      }
+      const design = new SceneGraph(ids());
+      const designLabel = design.createNode("TEXT", design.getPages()[0].id, { text: "- " });
+      const designSession = bindDocument("not-a-board", design);
+      try {
+        const designView = designSession.attach("writer");
+        equal(send(designView, shorthand(designLabel, 2)).caret, undefined);
+        equal(designView.snapshot().revision, 0);
+        equal(designLabel.text, "- ");
+      } finally {
+        designSession.close();
+      }
+    } finally {
+      session.close();
+    }
+  });
+
   test("board and design document kinds switch shortcut meanings and tool visibility", () => {
     const designProfile = boardProfile("design");
     const jamProfile = boardProfile("board");
@@ -349,9 +446,13 @@ export async function boardArchiveCase(equal, ids, send) {
   equal(findDocumentReader("board.jam"), "fig");
   const graph = new SceneGraph(ids());
   graph.documentKind = "board";
+  const list = graph.createNode("TEXT", graph.getPages()[0].id, {
+    text: "[x] Pack", width: 160, height: 40, textAutoResize: "NONE",
+  });
   const session = bindDocument("board-jam", graph);
   const view = session.attach("writer");
   try {
+    send(view, { kind: "boardListShorthand", id: list.id, caret: 4 });
     const sticky = send(view, { kind: "stickyCreate", x: 140, y: 120 }).created;
     send(view, { kind: "stickyColor", ids: [sticky], color: "yellow" });
     send(view, { kind: "stickyAuthor", ids: [sticky], visible: false });
@@ -374,6 +475,9 @@ export async function boardArchiveCase(equal, ids, send) {
     const written = await writeDocument("fig", graph);
     const reopened = await readDocument({ name: "board.jam", data: written.data });
     equal(reopened.graph.documentKind, "board");
+    const reopenedList = reopened.graph.getChildren(reopened.graph.getPages()[0].id).find(node => node.type === "TEXT");
+    equal([reopenedList.text, reopenedList.textParagraphs],
+      ["Pack", [{ listType: "CHECKLIST", indentation: 1, checked: true }]]);
 
     const savedState = boardState(graph, true);
     const reopenedState = boardState(reopened.graph, true);

@@ -59,6 +59,82 @@ extension Board {
 
         guard let before = state else { throw Failure("Missing initial vector state") }
 
+        if trial == "vector-inspector" {
+          key(35, "p")
+          for (x, y): (CGFloat, CGFloat) in [(90, 170), (155, 90), (230, 170)] {
+            pointer(.leftMouseDown, x, y)
+            pointer(.leftMouseUp, x, y)
+          }
+          key(36, "\r")
+          try await settleVector()
+          layoutSubtreeIfNeeded()
+          @MainActor func field<T: NSControl>(_ identifier: String) throws -> T {
+            guard let control = inspectorContent.subviews.first(where: {
+              $0.accessibilityIdentifier() == identifier
+            }) as? T, !control.isHidden else { throw Failure("Missing vector inspector control: " + identifier) }
+            return control
+          }
+          let startCap: NSPopUpButton = try field("vector-cap-start")
+          let endCap: NSPopUpButton = try field("vector-cap-end")
+          let swap: NSButton = try field("vector-swap")
+          let vertex: NSPopUpButton = try field("vector-vertex")
+          let radius: NSTextField = try field("vector-radius")
+          @MainActor func choose(_ menu: NSPopUpButton, _ cap: String) throws {
+            guard let item = menu.itemArray.first(where: { $0.representedObject as? String == cap }),
+                  item.isEnabled, menu.isEnabled else { throw Failure("Unavailable cap " + cap) }
+            menu.select(item)
+            guard menu.sendAction(menu.action, to: menu.target) else { throw Failure("Cap action not wired") }
+          }
+          @MainActor func enterRadius(_ text: String) throws {
+            guard window.makeFirstResponder(radius), let editor = radius.currentEditor() as? NSTextView else {
+              throw Failure("Radius did not accept the field editor")
+            }
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            guard control(radius, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))) else {
+              throw Failure("Radius did not handle Return")
+            }
+          }
+          guard state?.revision == before.revision + 1, !swap.isEnabled else {
+            throw Failure("Equal caps must disable Swap")
+          }
+          try choose(startCap, "ROUND")
+          try await settleVector()
+          try choose(endCap, "ARROW_EQUILATERAL")
+          try await settleVector()
+          guard state?.vectorEndpoints?.start == "ROUND", state?.vectorEndpoints?.end == "ARROW_EQUILATERAL",
+                swap.isEnabled else { throw Failure("Cap menu did not update the correct endpoint") }
+          swap.performClick(nil)
+          try await settleVector()
+          guard state?.vectorEndpoints?.start == "ARROW_EQUILATERAL", state?.vectorEndpoints?.end == "ROUND",
+                state?.revision == before.revision + 4 else { throw Failure("Swap did not update cap menus") }
+          vertex.selectItem(withTag: 1)
+          guard vertex.sendAction(vertex.action, to: vertex.target) else { throw Failure("Vertex action not wired") }
+          try enterRadius("-1")
+          try await settleVector()
+          guard state?.revision == before.revision + 4, Double(radius.stringValue) == 0 else {
+            throw Failure("Invalid radius left revision \(state?.revision ?? -1) and value \(radius.stringValue)")
+          }
+          try enterRadius("12")
+          try await settleVector()
+          guard state?.revision == before.revision + 5,
+                state?.vectorVertices?.first(where: { $0.index == 1 })?.cornerRadius == 12,
+                intents.last?["vertexIndex"] as? Int == 1, intents.last?["radius"] as? Double == 12 else {
+            throw Failure("Radius did not update the chosen vertex")
+          }
+          history("undo")
+          try await settleVector()
+          guard Double(radius.stringValue) == 0 else { throw Failure("Radius undo did not update inspector") }
+          history("redo")
+          try await settleVector()
+          guard Double(radius.stringValue) == 12 else { throw Failure("Radius redo did not update inspector") }
+          if let content = window.contentView {
+            try snapshot(content).write(to: folder.appendingPathComponent("vector-inspector.png"))
+          }
+          print("Passed background vector inspector edits and history")
+          return
+        }
+
         if trial == "vector-commands" {
           // Prepare an open pen path and a closed pen path for shell command tests.
           key(35, "p")

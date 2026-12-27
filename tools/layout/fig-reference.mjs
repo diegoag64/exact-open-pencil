@@ -2,6 +2,7 @@ import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { axisSizingUpdates } from "@open-pencil/scene-graph/layout";
 import { stillContentKey } from "@open-pencil/scene-graph/paints";
 import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { getCanvasKit } from "@open-pencil/core/canvaskit";
@@ -13,6 +14,7 @@ const gridReopen = step === "13";
 const gridGaps = step === "12" || gridReopen;
 const gridMode = step === "14";
 const flexWrap = step === "15";
+const fillSizing = step === "16";
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -45,7 +47,7 @@ if (gridGaps) {
   graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
   graph.createNode("FRAME", page.id, { name: "Flex", x: 224, y: 16, width: 40, height: 44, layoutMode: "HORIZONTAL" });
 }
-if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15"].includes(step)) {
+if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: gridGaps || gridMode ? 180 : flexWrap ? 256 : 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
@@ -53,6 +55,17 @@ if (["5", "7", "8", "9", "10", "11", "12", "13", "14", "15"].includes(step)) {
 if (flexWrap) {
   graph.createNode("FRAME", page.id, { name: "Grid", x: 168, y: 16, width: 64, height: 48, layoutMode: "GRID" });
   graph.createNode("FRAME", page.id, { name: "Plain", x: 168, y: 80, width: 64, height: 48, layoutMode: "NONE" });
+}
+if (fillSizing) {
+  const plain = graph.createNode("FRAME", page.id, { name: "Plain", x: 148, y: 80, width: 80, height: 60,
+    fills: fill(0.9, 0.6, 0.5) });
+  graph.createNode("RECTANGLE", plain.id, { name: "Freeform child", x: 12, y: 12, width: 24, height: 20,
+    fills: fill(1, 0, 1) });
+  const parent = graph.createNode("FRAME", page.id, { name: "Nested layout parent", x: 252, y: 80,
+    width: 90, height: 64, layoutMode: "HORIZONTAL", fills: fill(0.4, 0.2, 0.7) });
+  const nested = graph.createNode("FRAME", parent.id, { name: "Nested layout child",
+    width: 52, height: 40, layoutMode: "VERTICAL", fills: fill(0.6, 0.4, 0.2) });
+  graph.createNode("RECTANGLE", nested.id, { width: 16, height: 12 });
 }
 if (step === "10" || step === "11") {
   if (step === "10") {
@@ -143,6 +156,21 @@ if (gridReopen) {
   trace.push(boxes());
   for (const mode of ["VERTICAL", "HORIZONTAL", "NONE"]) {
     editor.setLayoutMode(id, mode);
+    trace.push(boxes());
+  }
+} else if (fillSizing) {
+  const [blue] = reference.getChildren(id);
+  for (const [axis, sizing] of [["HORIZONTAL", "FILL"], ["VERTICAL", "FILL"],
+    ["HORIZONTAL", "FIXED"], ["VERTICAL", "FIXED"]]) {
+    editor.updateNodeWithUndo(blue.id, axisSizingUpdates(reference, blue, axis, sizing));
+    trace.push(boxes());
+  }
+  for (let i = 0; i < 4; i++) {
+    editor.undo.undo();
+    trace.push(boxes());
+  }
+  for (let i = 0; i < 4; i++) {
+    editor.undo.redo();
     trace.push(boxes());
   }
 } else if (flexWrap) {
