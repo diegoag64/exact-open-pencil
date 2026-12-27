@@ -19,9 +19,12 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "fill-sizing": { type: "boolean" }, "suppress-fill-paint": { type: "boolean" },
     "grid-tracks": { type: "boolean" }, "suppress-grid-track-paint": { type: "boolean" },
     reorder: { type: "boolean" }, "suppress-reorder-paint": { type: "boolean" },
+    "canvas-reorder": { type: "string" }, "suppress-canvas-reorder-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
 });
 const { chromium, expect } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
+const canvasReorder = values["canvas-reorder"];
+const reorder = values.reorder || canvasReorder;
 const expected = JSON.parse(await readFile(join(work, "expected.json"), "utf8"));
 const gridOracle = join(work, "grid-expected.json");
 const dist = join(work, "dist");
@@ -83,7 +86,7 @@ try {
           return add.call(this, file, ...args);
         };
       }
-    }, { staleBytes, gridId, trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || values.reorder) });
+    }, { staleBytes, gridId, trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || reorder) });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -168,7 +171,7 @@ try {
     });
     assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
     const [frame, blue] = pixels;
-    const scale = values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || values.reorder
+    const scale = values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] || reorder
       ? await drawing.evaluate(canvas => canvas.getContext("2d").getTransform().a)
       : (blue.bottom - blue.top + 1) / boxes[1].height;
     for (const [index, { left, top, right, bottom }] of pixels.entries()) {
@@ -186,7 +189,7 @@ try {
       (values["padding-pairs"] || values.alignment || values.sizing || values["grid-mode"] || values.wrap || seedGrid
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
-  if (values.reorder) {
+  if (reorder) {
     const [root, , blue] = expected[0];
     const layer = name => page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
     const drag = async (source, target, ratio) => {
@@ -210,25 +213,88 @@ try {
       assert.deepEqual(await intents(), history);
       await checkPixels(stage, revision, [boxes[0], boxes.find(box => box.name === "Blue"), boxes.find(box => box.name === "Orange")]);
     };
-    await layer("Blue").click();
-    await check("Open flex");
-    if (values["suppress-reorder-paint"]) await canvas.evaluate(canvas => {
-      canvas.getContext("2d").drawImage = () => {};
-    });
-    await drag("Blue", "Orange", 0.8);
     const first = { kind: "layout", id: blue.id, field: "childOrder", value: 3 };
-    assert.deepEqual(await intents(), [first], "Layers after-drop did not send a child-order intent");
-    history.push(first);
-    await check("Drop after Orange");
-    await drag("Blue", "Orange", 0.2);
-    history.push({ ...first, value: 2 });
-    await check("Drop before Orange");
-    await drag("Blue", "Orange", 0.2);
-    await drag("Blue", "Absolute", 0.8);
-    await drag("Blue", "Hidden", 0.8);
-    await drag("Absolute", "Blue", 0.8);
-    await drag("Blue", "Column", 0.5);
-    await check("No-op and ineligible drops");
+    if (canvasReorder) {
+      const drops = JSON.parse(await readFile(join(work, "canvas-drops.json"), "utf8"));
+      const point = ({ x, y }, dx = 0, dy = 0) => canvas.evaluate((c, { x, y }) => {
+        const rect = c.getBoundingClientRect(), { a, e, f } = c.getContext("2d").getTransform();
+        return { x: rect.left + e + x * a, y: rect.top + f + y * a };
+      }, { x: x + dx, y: y + dy });
+      const center = ({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 });
+      const marker = ({ x, y }) => canvas.evaluate((c, { x, y }) => {
+        const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
+        const { data } = ctx.getImageData(Math.floor(e + x * a) - 1, Math.floor(f + y * a) - 1, 3, 3);
+        for (let i = 0; i < data.length; i += 4)
+          if (data[i] === 59 && data[i + 1] === 130 && data[i + 2] === 245 && data[i + 3] === 255) return true;
+        return false;
+      }, { x, y });
+      const startDrag = async (from, to, steps = 8) => {
+        await page.mouse.move(from.x, from.y);
+        await page.mouse.down();
+        await page.mouse.move(to.x, to.y, { steps });
+      };
+      await check(canvasReorder + " open");
+      for (const [i, drop] of drops.entries()) {
+        const stage = canvasReorder + (i ? " backward" : " forward");
+        await startDrag(await point(drop.grab), await point(drop.grab, drop.dx, drop.dy));
+        await idle(i);
+        assert.deepEqual(await intents(), history, stage + ": preview sent an edit");
+        assert.equal(await marker(drop.marker), true, stage + ": missing Core placement indicator");
+        await check(stage + " preview");
+        if (visual && i === 0) await page.screenshot({ path: visual });
+        if (values["suppress-canvas-reorder-paint"]) await canvas.evaluate(canvas => {
+          canvas.getContext("2d").drawImage = () => {};
+        });
+        await page.mouse.up();
+        history.push({ ...first, value: drop.value });
+        assert.deepEqual(await intents(), history, stage + ": incorrect canvas reorder intent");
+        await check(stage + " drop");
+      }
+      const current = name => center(expected[2].find(box => box.name === name));
+      const blueCenter = current("Blue");
+      const source = await point(blueCenter);
+      const to = await point(drops[0].grab, drops[0].dx, drops[0].dy);
+      await startDrag(source, { x: source.x + 2, y: source.y }, 1);
+      assert.equal(await marker(drops[0].marker), false, "Subthreshold drag drew a reorder preview");
+      await page.mouse.up();
+      await startDrag(source, await point(blueCenter, canvasReorder === "column" ? 6 : 0,
+        canvasReorder === "column" ? 0 : 5));
+      assert.equal(await marker(drops[0].marker), false, "Unchanged slot drew a reorder preview");
+      await page.mouse.up();
+      await startDrag(source, to);
+      assert.equal(await marker(drops[0].marker), true, "Escape test did not reach a reorder preview");
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      assert.equal(await marker(drops[0].marker), false, "Escape left a reorder preview");
+      const frame = expected[2][0];
+      await startDrag(source, await point({ x: frame.x + frame.width + 80, y: frame.y + frame.height + 80 }));
+      await page.mouse.up();
+      await startDrag(await point(current("Absolute")), await point(current("Orange")));
+      await page.mouse.up();
+      await check(canvasReorder + " short, no-op, cancelled, outside and absolute drags");
+      await expect(layer("Absolute")).toHaveAttribute("aria-pressed", "true");
+      assert.deepEqual(await page.evaluate(() => window.workspaceIntents.filter(intent => intent.kind === "move")), []);
+      await layer("Blue").click();
+    } else {
+      await layer("Blue").click();
+      await check("Open flex");
+      if (values["suppress-reorder-paint"]) await canvas.evaluate(canvas => {
+        canvas.getContext("2d").drawImage = () => {};
+      });
+      await drag("Blue", "Orange", 0.8);
+      assert.deepEqual(await intents(), [first], "Layers after-drop did not send a child-order intent");
+      history.push(first);
+      await check("Drop after Orange");
+      await drag("Blue", "Orange", 0.2);
+      history.push({ ...first, value: 2 });
+      await check("Drop before Orange");
+      await drag("Blue", "Orange", 0.2);
+      await drag("Blue", "Absolute", 0.8);
+      await drag("Blue", "Hidden", 0.8);
+      await drag("Absolute", "Blue", 0.8);
+      await drag("Blue", "Column", 0.5);
+      await check("No-op and ineligible drops");
+    }
     assert.deepEqual(await page.evaluate(() => window.workspaceIntents.filter(intent => intent.kind === "reparent")), []);
     for (const kind of ["undo", "redo"]) {
       for (let i = 0; i < 2; i++) {
@@ -240,8 +306,9 @@ try {
     await expect(layer("Blue")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("redo")).toBeDisabled();
     assert.deepEqual(errors, []);
-    if (visual) await page.screenshot({ path: visual });
-    console.log("Passed workspace flex child reorder, canvas repaint and one-step history · Chromium " + browser.version());
+    if (visual && !canvasReorder) await page.screenshot({ path: visual });
+    console.log("Passed workspace " + (canvasReorder ? canvasReorder + " canvas" : "flex child") +
+      " reorder, canvas repaint and one-step history · Chromium " + browser.version());
   } else if (values["grid-tracks"]) {
     const templates = JSON.parse(await readFile(join(work, "grid-tracks.json"), "utf8"));
     const [root] = expected[0], fields = ["gridTemplateColumns", "gridTemplateRows"];
