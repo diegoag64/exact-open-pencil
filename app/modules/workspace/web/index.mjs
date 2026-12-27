@@ -6530,8 +6530,8 @@ class Workspace {
     const kindLabels = { fill: kinds[0], stroke: kinds[1], text: kinds[2], effect: kinds[3], grid: kinds[4] };
     group.hidden = !choices.length;
     const key = JSON.stringify([this.active, this.state?.page, row?.id]);
-    if (group.dataset.selection !== key) {
-      group.dataset.selection = key;
+    if (group.dataset.key !== key) {
+      group.dataset.key = key;
       group.replaceChildren();
     }
     if (!choices.length) return;
