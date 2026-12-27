@@ -2964,7 +2964,7 @@ def verify_welcome_language(product, folder):
     assert (work / "welcome.done").read_text() == "pencil.welcome.v1"
 
 
-def verify_vectors(product, folder, visual_out=None):
+def verify_vectors(product, folder, bun, visual_out=None):
     (folder / "welcome.done").touch()
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     result = launch(product, folder, "vector-gestures", "wait:6000", "light")
@@ -2996,6 +2996,16 @@ def verify_vectors(product, folder, visual_out=None):
     assert "Passed background vector inspector edits and history" in result, result
     screenshot = inspector_folder / "vector-inspector.png"
     assert screenshot.exists(), "Missing vector inspector capture"
+    if visual_out is not None:
+        shutil.copy(screenshot, visual_out / screenshot.name)
+    shared_folder = folder / "shared-inspector"
+    shared_folder.mkdir()
+    (shared_folder / "welcome.done").touch()
+    web.vector_inspector_fixture(bun, shared_folder / "vector-inspector.fig")
+    result = launch(product, shared_folder, "vector-shared-inspector", "wait:6000", "light")
+    assert "Passed background branched and mixed vector inspector edits and history" in result, result
+    screenshot = shared_folder / "vector-mixed-inspector.png"
+    assert screenshot.exists(), "Missing mixed vector inspector capture"
     if visual_out is not None:
         shutil.copy(screenshot, visual_out / screenshot.name)
     print("Passed background macOS vector authoring and commands", flush=True)
@@ -3292,7 +3302,7 @@ if __name__ == "__main__":
             elif args.authoring:
                 verify_authoring(product, folder)
             elif args.vectors:
-                verify_vectors(product, folder, visual_out=args.visual_out.resolve() if args.visual_out else None)
+                verify_vectors(product, folder, bun, visual_out=args.visual_out.resolve() if args.visual_out else None)
             elif args.transfer:
                 verify_transfer(product, folder, bun)
                 verify_drop(product, folder)

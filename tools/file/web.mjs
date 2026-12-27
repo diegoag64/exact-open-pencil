@@ -27850,6 +27850,65 @@ async function drawVectors(browser, engine) {
     assert.equal(await pixels(), rounded);
     await tab.screenshot({ path: capture + "/" + engine + "-vector-inspector.png" });
     console.log("Passed canvas vector authoring", engine, browser.version());
+
+    await tab.locator("#open-fig-file").setInputFiles(capture + "/vector-inspector.fig");
+    await ready(0);
+    const branch = tab.locator(".layers button").filter({ hasText: /^Branched path$/ });
+    const line = tab.locator(".layers button").filter({ hasText: /^Simple line$/ });
+    const sharedCap = tab.getByLabel("Endpoint cap", { exact: true });
+    const mixed = sharedCap.locator('option[value="MIXED"]');
+    const endpoint = async value => {
+      await expect(sharedCap).toBeVisible();
+      await expect(sharedCap).toHaveValue(value);
+      await expect(startCap).toBeHidden();
+      await expect(endCap).toBeHidden();
+      await expect(swap).toBeHidden();
+    };
+    const setShared = async (revision, cap, layers) => {
+      const ids = await Promise.all(layers.map(layer => layer.getAttribute("data-layer")));
+      await sharedCap.selectOption(cap);
+      await expect(tab.locator(`[data-revision="${revision}"][aria-busy="false"]`)).toBeVisible();
+      await endpoint(cap);
+      const { ids: changed, ...intent } = (await vectors()).at(-1);
+      assert.deepEqual([...changed].sort(), ids.sort());
+      assert.deepEqual(intent, { kind: "vector", op: "setStrokeEndpoint", end: "all", cap });
+    };
+    await branch.click();
+    await endpoint("NONE");
+    await setShared(1, "ROUND", [branch]);
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await endpoint("NONE");
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    await endpoint("ROUND");
+
+    await canvas.press("Control+a");
+    await expect(branch).toHaveAttribute("aria-pressed", "true");
+    await expect(line).toHaveAttribute("aria-pressed", "true");
+    await endpoint("MIXED");
+    await expect(mixed).toHaveText("Mixed");
+    await expect(mixed).toBeDisabled();
+    await expect(vertex).toBeHidden();
+    await tab.screenshot({ path: capture + "/" + engine + "-vector-mixed-inspector.png" });
+    await setShared(4, "SQUARE", [branch, line]);
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    await endpoint("MIXED");
+    await tab.getByTestId("redo").click();
+    await ready(6);
+    await endpoint("SQUARE");
+
+    await line.click();
+    await expect(startCap).toHaveValue("SQUARE");
+    await expect(endCap).toHaveValue("SQUARE");
+    await expect(sharedCap).toBeHidden();
+    await canvas.press("Escape");
+    await expect(line).toHaveAttribute("aria-pressed", "false");
+    await expect(startCap).toBeHidden();
+    await expect(endCap).toBeHidden();
+    await expect(sharedCap).toBeHidden();
+    console.log("Passed branched and mixed vector inspector edits and history", engine, browser.version());
   } finally {
     await tab.close();
   }
@@ -30050,7 +30109,7 @@ async function shiftResize(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-shift-resize.fig";
     await (await download).saveAs(copy);
-    await tab.locator('input[type="file"]').setInputFiles(copy);
+    await tab.locator("#open-fig-file").setInputFiles(copy);
     await idle(0).waitFor();
     await bounds(edge);
     await tab.locator(`[data-layer="${(await row()).id}"]`).click();
