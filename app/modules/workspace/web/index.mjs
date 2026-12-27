@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1162,6 +1162,7 @@ class Workspace {
           <label class="layout-mode" hidden><span></span>
             <select disabled>${layoutModes.map(mode => `<option value="${mode}"></option>`).join("")}</select>
           </label>
+          <button type="button" class="layout-wrap" aria-pressed="false" disabled hidden></button>
           <div class="fields layout-sizing" hidden>
             ${["widthSizing", "heightSizing"].map(field => `<label><span></span>
               <select data-sizing-field="${field}" disabled>
@@ -1174,6 +1175,9 @@ class Workspace {
             <div class="flex-align-grid" role="group" dir="ltr"></div>
             <div>
               <div data-layout-field="itemSpacing" hidden>
+                <label><span></span><input type="number" step="any" min="0" disabled></label>
+              </div>
+              <div data-layout-field="counterAxisSpacing" hidden>
                 <label><span></span><input type="number" step="any" min="0" disabled></label>
               </div>
               <button type="button" class="auto-gap" aria-pressed="false" disabled hidden></button>
@@ -2461,6 +2465,16 @@ class Workspace {
       const layout = { kind: "layout", id: row.id, field: "layoutMode", value };
       if (this.editing) this.pendingEdits.push({ layout });
       else if (row.layoutMode !== value) this.apply(layout);
+    };
+    this.layoutWrap = this.find(".layout-wrap");
+    this.layoutWrap.onclick = () => {
+      const row = this.selected();
+      if (this.layoutWrap.disabled || row?.layoutWrap == null) return;
+      const pending = this.pendingEdits.findLast(edit => edit.layout?.field === "layoutWrap" && edit.layout.id === row.id);
+      const current = pending?.layout.value ?? row.layoutWrap;
+      const layout = { kind: "layout", id: row.id, field: "layoutWrap", value: current === "WRAP" ? "NO_WRAP" : "WRAP" };
+      if (this.editing) this.pendingEdits.push({ layout });
+      else this.apply(layout);
     };
     this.layoutSizing = this.find(".layout-sizing");
     this.sizingMenus = [...this.layoutSizing.querySelectorAll("select")];
@@ -3872,6 +3886,7 @@ class Workspace {
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
       this.layoutMode.disabled = true;
+      this.layoutWrap.disabled = true;
       for (const menu of this.sizingMenus) menu.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
@@ -6086,12 +6101,15 @@ class Workspace {
     const [flow, ...flows] = layoutModeLabels[this.language] ?? layoutModeLabels.en;
     this.layoutMode.previousElementSibling.textContent = flow;
     for (const [index, label] of flows.entries()) this.layoutMode.options[index].textContent = label;
+    this.layoutWrap.textContent = layoutWrapLabels[this.language] ?? layoutWrapLabels.en;
     for (const [index, menu] of this.sizingMenus.entries()) {
       menu.previousElementSibling.textContent = index ? height : width;
       for (const [option, label] of modes.entries()) menu.options[option].textContent = label;
     }
     for (const { input, field } of this.layoutFields) {
-      const axis = field === "itemSpacing" ? row?.layoutMode : gridGapAxes.get(field);
+      const axis = field === "itemSpacing" ? row?.layoutMode
+        : field === "counterAxisSpacing" ? (row?.layoutMode === "HORIZONTAL" ? "VERTICAL" : row?.layoutMode === "VERTICAL" ? "HORIZONTAL" : undefined)
+        : gridGapAxes.get(field);
       input.previousElementSibling.textContent = gap[axis] ?? padding[field] ?? "";
     }
     this.paddingToggle.textContent = padding.individualPadding;
@@ -6248,6 +6266,10 @@ class Workspace {
     this.layoutMode.value = mode?.layout.value ?? row?.layoutMode ?? "";
     this.inspectVariableModes(row);
     this.inspectVariableBindings(row);
+    this.layoutWrap.hidden = row?.layoutWrap == null;
+    this.layoutWrap.disabled = this.layoutWrap.hidden || (this.busy && !this.editing);
+    const wrap = this.pendingEdits.findLast(edit => edit.layout?.field === "layoutWrap" && edit.layout.id === row?.id);
+    this.layoutWrap.setAttribute("aria-pressed", String((wrap?.layout.value ?? row?.layoutWrap) === "WRAP"));
     this.inspectLayoutSizing(row);
     const automatic = this.inspectFlexAlignment(row);
     const paired = !this.individualPadding &&

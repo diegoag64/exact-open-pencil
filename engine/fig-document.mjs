@@ -7,7 +7,7 @@ import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/la
 import { withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
-import { axisSizing } from "@open-pencil/scene-graph/layout";
+import { axisSizing, counterAxisSpacingOf } from "@open-pencil/scene-graph/layout";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
@@ -562,6 +562,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         row.primaryAxisAlign = n.primaryAxisAlign;
         row.counterAxisAlign = n.counterAxisAlign;
         row.layoutWrap = n.layoutWrap;
+        if (n.layoutWrap === "WRAP") row.counterAxisSpacing = counterAxisSpacingOf(n);
       }
     }
     // Frame padding uses rectangular hits even outside a painted corner.

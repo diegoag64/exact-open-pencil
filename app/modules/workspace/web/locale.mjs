@@ -537,6 +537,21 @@ export const layoutModeLabels = {
   "zh-CN": ["流向", "自由布局", "垂直布局", "水平布局", "网格布局"],
 };
 
+export const layoutWrapLabels = {
+  "en": "Wrap layout",
+  "ar": "تخطيط ملتف",
+  "de": "Layout umbrechen",
+  "es": "Ajustar diseño",
+  "fr": "Retour à la ligne",
+  "it": "Layout a capo",
+  "ja": "折り返しレイアウト",
+  "ko": "줄바꿈 레이아웃",
+  "pl": "Zawijanie układu",
+  "pt-BR": "Layout com quebra",
+  "ru": "Перенос элементов",
+  "zh-CN": "自动换行",
+};
+
 export const sizingLabels = {
   "en": ["Width", "Height", "Fixed", "Hug", "Relative"],
   "ar": ["العرض", "الارتفاع", "ثابت", "احتواء", "نسبي"],

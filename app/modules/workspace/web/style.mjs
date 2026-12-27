@@ -257,8 +257,10 @@ button:disabled {cursor:default;color:var(--muted)}
 .flex-align-grid {display:grid;flex:0 1 76px;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}
 .flex-align-grid button {display:grid;place-items:center;padding:0;min-height:24px}
 .flex-align-grid button::after {content:"";width:4px;height:4px;border-radius:100%;background:currentColor}
-.auto-gap {margin-top:4px;font-size:12px}
-.flex-align-grid button[aria-pressed=true],.auto-gap[aria-pressed=true] {background:var(--selected);color:var(--surface);box-shadow:inset 0 0 0 1px var(--primary)}
+.flex-alignment > :last-child > [data-layout-field] + [data-layout-field] {margin-top:6px}
+.auto-gap,.layout-wrap {margin-top:4px;font-size:12px}
+.layout-wrap {margin-top:6px}
+.flex-align-grid button[aria-pressed=true],.auto-gap[aria-pressed=true],.layout-wrap[aria-pressed=true] {background:var(--selected);color:var(--surface);box-shadow:inset 0 0 0 1px var(--primary)}
 .padding-toggle {grid-column:1/-1;justify-self:start;font-size:12px}
 .padding-toggle[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 input:enabled {color:var(--surface)}

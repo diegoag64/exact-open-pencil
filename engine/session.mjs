@@ -161,7 +161,8 @@ const paddingPairs = new Map([
   ["paddingVertical", ["paddingTop", "paddingBottom"]],
 ]);
 const layoutLengths = new Map([
-  ["itemSpacing", flexModes], ["gridColumnGap", ["GRID"]], ["gridRowGap", ["GRID"]],
+  ["itemSpacing", flexModes], ["counterAxisSpacing", flexModes],
+  ["gridColumnGap", ["GRID"]], ["gridRowGap", ["GRID"]],
   ["paddingTop", autoModes], ["paddingRight", autoModes], ["paddingBottom", autoModes], ["paddingLeft", autoModes],
   ...[...paddingPairs.keys()].map(field => [field, autoModes]),
 ]);
@@ -929,6 +930,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         const { field } = intent;
         if (!frameTypes.has(type)) return "invalid";
         if (field === "layoutMode") return layoutModes.includes(value) ? null : "invalid";
+        if (field === "layoutWrap")
+          return flexModes.includes(layoutMode) && (value === "NO_WRAP" || value === "WRAP") ? null : "invalid";
         if (field === "alignment") {
           if (!flexModes.includes(layoutMode) || !value || typeof value !== "object" || Array.isArray(value)) return "invalid";
           const { primary, counter } = value;
@@ -938,6 +941,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (sizingAxes.has(field))
           return autoModes.includes(layoutMode) && (value === "FIXED" || value === "HUG") ? null : "invalid";
         return layoutLengths.get(field)?.includes(layoutMode) &&
+          (field !== "counterAxisSpacing" || layoutWrap === "WRAP") &&
           Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value)) ? null : "invalid";
       }
       case "undo":
@@ -1239,6 +1243,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       const axis = sizingAxes.get(field);
       const sides = paddingPairs.get(field);
       layoutChange = field === "alignment" ? { primaryAxisAlign: value.primary, counterAxisAlign: value.counter }
+        : field === "layoutWrap" ? {
+            layoutWrap: value,
+            ...(value === "WRAP" && node.primaryAxisAlign === "SPACE_BETWEEN" ? { primaryAxisAlign: "MIN" } : {}),
+          }
         : axis ? axisSizingUpdates(graph, node, axis, value)
         : sides ? Object.fromEntries(sides.map(side => [side, value])) : { [field]: value };
       if (Object.entries(layoutChange).every(([prop, next]) => node[prop] === next)) return metadata(view);
@@ -1321,7 +1329,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           editor.setLayoutMode(id, value);
           break;
         }
-        const title = field === "widthSizing" ? "Set width sizing" : field === "heightSizing" ? "Set height sizing" : `Change ${field}`;
+        const title = field === "layoutWrap" ? "Toggle layout wrap"
+          : field === "widthSizing" ? "Set width sizing" : field === "heightSizing" ? "Set height sizing" : `Change ${field}`;
         const change = () => editor.updateNodeWithUndo(id, layoutChange, title);
         const bound = graph.getNode(id).boundVariables;
         const bindings = (paddingPairs.get(field) ?? [field]).filter(prop => bound[prop]);
