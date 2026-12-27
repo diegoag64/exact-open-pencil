@@ -1,6 +1,8 @@
 import { exportCanvasGuides, importCanvasGuides } from "@open-pencil/fig/node-change";
 import { fontManager, getStyleAt } from "@open-pencil/core/text";
-import { createEditor } from "@open-pencil/core";
+import { createEditor, findOnPage, textSearchPattern } from "@open-pencil/core";
+import { figFormat } from "@open-pencil/core/io";
+import { parseFigFile } from "@open-pencil/core/io/formats/fig";
 import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { sharedStyleDetachPatch, sharedStylePatch } from "@open-pencil/scene-graph/shared-styles";
@@ -90,6 +92,67 @@ test("page discovery preserves document order and skips internal canvases", () =
   equal(view.snapshot(), before);
   session.close();
   equal(session.ready().reason, "closed");
+});
+
+test("Find returns ordered Core matches without editing or moving the view", () => {
+  const graph = new SceneGraph(ids());
+  const [first] = graph.getPages();
+  graph.updateNode(first.id, { name: "pencil page" });
+  const second = graph.addPage("Other");
+  const internal = graph.addPage("Resources");
+  graph.updateNode(internal.id, { internalOnly: true });
+  const title = graph.createNode("TEXT", first.id, {
+    name: "pencil title", text: "😀 Pencil pencil", locked: true,
+  });
+  const named = graph.createNode("FRAME", first.id, { name: "pencil pencil" });
+  const other = graph.createNode("TEXT", second.id, { text: "pencil_box pencil a.c abc" });
+  for (const fields of [{ visible: false }, { internalOnly: true }]) {
+    const frame = graph.createNode("FRAME", first.id, { name: "pencil", ...fields });
+    graph.createNode("TEXT", frame.id, { text: "pencil" });
+  }
+  graph.createNode("TEXT", internal.id, { text: "pencil" });
+  const session = bindDocument("find", graph);
+  const editor = session.attach("editor");
+  const reader = session.attach("reader", "read");
+  send(editor, create);
+  send(editor, select(title.id));
+  send(reader, { kind: "page", id: second.id });
+  send(reader, select(other.id));
+  const before = [editor.snapshot(), reader.snapshot(), session.log()];
+  const snapshot = reader.snapshot();
+  const query = { query: "pencil", scope: "document" };
+  const found = reader.find(query);
+  equal(found, {
+    doc: snapshot.doc, incarnation: snapshot.incarnation, revision: snapshot.revision,
+    sequence: snapshot.sequence,
+    matches: [first, second].flatMap(page => findOnPage(graph, page.id,
+      textSearchPattern(query.query, { matchCase: false, wholeWord: false }), { names: true })),
+  });
+  const places = result => result.matches.map(({ pageId, nodeId, field, start, end }) =>
+    [pageId, nodeId, field, start, end]);
+  const expected = [
+    [first.id, title.id, "text", 3, 9],
+    [first.id, title.id, "text", 10, 16],
+    [first.id, named.id, "name", 0, 6],
+    [second.id, other.id, "text", 0, 6],
+    [second.id, other.id, "text", 11, 17],
+  ];
+  equal(places(found), expected);
+  equal(places(editor.find({ query: "pencil" })), expected.slice(0, 3));
+  equal(places(reader.find({ query: "pencil", scope: "page" })), expected.slice(3));
+  equal(places(reader.find({ ...query, matchCase: true, wholeWord: true, names: false })),
+    [expected[1], expected[4]]);
+  equal(places(reader.find({ query: "a.c" })), [[second.id, other.id, "text", 18, 21]]);
+  equal(reader.find({ query: "no match", scope: "document" }).matches, []);
+  equal(reader.find({ query: "" }).matches, []);
+  for (const invalid of [null, { query: 12 }, { ...query, scope: "other" }, { ...query, names: 1 }]) {
+    equal(reader.find(invalid).reason, "invalid");
+  }
+  equal([editor.snapshot(), reader.snapshot(), session.log()], before);
+  reader.detach();
+  equal(reader.find(query).reason, "detached");
+  session.close();
+  equal(editor.find(query).reason, "detached");
 });
 
 test("export settings follow the active target and replay as one undoable edit", () => {
@@ -4600,7 +4663,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 125 : 124;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 126 : 125;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -4611,8 +4674,26 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 172 : 157;
+const expected = typeof WorkerGlobalScope === "undefined" ? 175 : 159;
 if (typeof WorkerGlobalScope === "undefined") {
+  const graph = new SceneGraph(ids());
+  const second = graph.addPage("Unopened");
+  graph.createNode("TEXT", second.id, { text: "Find me on the unopened page" });
+  const { data } = await figFormat.writeDocument(graph);
+  const reopened = await parseFigFile(data, { populate: "first-page" });
+  const [, unopened] = reopened.getPages();
+  equal(reopened.getChildren(unopened.id).length, 0);
+  const session = bindDocument("find-unopened-page", reopened);
+  const view = session.attach("reader", "read");
+  const before = view.snapshot();
+  equal(view.find({ query: "Find me", scope: "page" }).matches, []);
+  equal(reopened.getChildren(unopened.id).length, 0);
+  const found = view.find({ query: "Find me", scope: "document" }).matches;
+  equal(found.map(({ pageId, field, start, end }) => [pageId, field, start, end]),
+    [[unopened.id, "text", 0, 7]]);
+  equal(view.snapshot(), before);
+  session.close();
+  passed.push("Document Find includes an unopened FIG page without visiting it");
   await componentArchiveCase(equal, ids, send);
   passed.push("component swaps and overrides survive FIG save and reopen");
   await nestedComponentArchiveCase(equal, ids, send);

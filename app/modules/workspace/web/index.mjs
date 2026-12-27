@@ -10,7 +10,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -830,6 +830,10 @@ const booleanOperations = new Map([
   ["booleanUnion", "UNION"], ["booleanSubtract", "SUBTRACT"],
   ["booleanIntersect", "INTERSECT"], ["booleanExclude", "EXCLUDE"],
 ]);
+const propertyPanels = [
+  { key: "visibility", field: "VISIBLE", type: "BOOLEAN" },
+  { key: "text", field: "TEXT", type: "TEXT" },
+];
 const componentCommands = new Set(["componentCreate", "componentSetCreate", "instanceCreate", "instanceReset", "instanceDetach"]);
 
 function drawVectorDraft(ctx, draft, ratio) {
@@ -1363,6 +1367,7 @@ class Workspace {
               <button type="button" class="presentation-next"></button>
               <button type="button" class="presentation-play"></button>
               <label><span></span><input type="range" min="0" step="0.01" dir="ltr"></label>
+              <p class="presentation-notes" role="group" dir="auto" hidden></p>
             </div>
           </div>
           <h3 id="position-heading"></h3>
@@ -1384,15 +1389,16 @@ class Workspace {
           <div class="fields" id="instance-swap" hidden>
             <label><span></span><select disabled></select></label>
           </div>
-          <div id="visibility-properties" role="region" aria-labelledby="visibility-properties-heading" hidden>
-            <h3 id="visibility-properties-heading"></h3>
-            <div class="visibility-values"></div>
-            <form class="visibility-create" hidden>
+          ${propertyPanels.map(({ key }) => `
+          <div class="component-properties" id="${key}-properties" role="region" aria-labelledby="${key}-properties-heading" hidden>
+            <h3 id="${key}-properties-heading"></h3>
+            <div class="property-values"></div>
+            <form class="property-create" hidden>
               <label><span></span><select required></select></label>
               <label><span></span><input type="text" dir="auto" autocomplete="off" required></label>
               <button type="submit" disabled></button>
             </form>
-          </div>
+          </div>`).join("")}
           <div class="library-panel" id="library-panel" hidden>
             <h3 class="library-heading"></h3>
             <div class="library-list"></div>
@@ -1565,6 +1571,7 @@ class Workspace {
             <div class="export-rows"></div>
             <button type="button" class="run-export" hidden></button>
           </fieldset>
+          <button type="button" class="cancel-export" hidden></button>
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
           <select class="copies" hidden></select><a class="download-copy" hidden></a>
@@ -1790,17 +1797,23 @@ class Workspace {
         this.apply({ kind: "instanceSwap", id: selection[0], componentId });
     };
     this.bindIconPicker();
-    this.visibilityPanel = this.find("#visibility-properties");
-    this.visibilityForm = this.find(".visibility-create");
-    const source = this.visibilityForm.querySelector("select");
-    const name = this.visibilityForm.querySelector("input");
-    name.oninput = source.onchange = () => this.inspectVisibilityProperties();
-    this.visibilityForm.onsubmit = event => {
-      event.preventDefault();
-      const sources = this.state?.componentVisibility?.sources;
-      if (!this.busy && name.value.trim() && sources?.some(({ id }) => id === source.value))
-        this.apply({ kind: "componentPropertyExpose", id: source.value, field: "VISIBLE", name: name.value });
-    };
+    this.propertyPanels = propertyPanels.map(config => {
+      const panel = this.find("#" + config.key + "-properties");
+      const form = panel.querySelector(".property-create");
+      const source = form.querySelector("select");
+      const name = form.querySelector("input");
+      name.oninput = source.onchange = () => {
+        form.querySelector("button").disabled = this.busy || !source.value || !name.value.trim();
+      };
+      form.onsubmit = event => {
+        event.preventDefault();
+        const sources = this.state?.componentPropertyControls?.sources;
+        if (!this.busy && name.value.trim() && sources?.some(({ id, fields }) =>
+          id === source.value && fields.includes(config.field)))
+          this.apply({ kind: "componentPropertyExpose", id: source.value, field: config.field, name: name.value });
+      };
+      return { ...config, panel };
+    });
     this.libraryPanel = this.find("#library-panel");
     this.libraryList = this.find(".library-list");
     this.libraryPublishButton = this.find("#library-publish");
@@ -4370,7 +4383,7 @@ class Workspace {
     this.libraryCheckButton.disabled = true;
     this.libraryApplyButton.disabled = true;
     this.cropImageButton.disabled = true;
-    this.inspectVisibilityProperties();
+    this.inspectPropertyControls();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
@@ -4880,7 +4893,7 @@ class Workspace {
     this.libraryCheckButton.textContent = libText.check;
     this.libraryApplyButton.textContent = libText.update;
     this.libraryCancelButton.textContent = libText.cancel;
-    this.inspectVisibilityProperties();
+    this.inspectPropertyControls();
     this.inspectLibrary();
     for (const button of this.mobileHistory) {
       button.title = editLabels[code][button.dataset.action];
@@ -5168,7 +5181,7 @@ class Workspace {
       this.afterEdit ??= [name, args];
       return;
     }
-    if (this.busy && this.transferring && !this.closed) {
+    if (this.busy && (this.transferring || this.exporting) && !this.closed) {
       if (name === "closeTab") return this.closeTab(this.active, args.fromMenu, args.middle);
       if (name === "resolveClose" && args.choice !== "save") return this.resolveClose(args.choice);
       if (name === "resolveClose") this.afterEdit ??= [name, args];
@@ -5504,12 +5517,13 @@ class Workspace {
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
     const pageSwitch = message.op === "previousPage" || message.op === "nextPage";
-    const signal = message.op === "transfer" ? worker.transferAbort.signal : null;
+    // Closing the tab terminates its worker, which then never replies.
+    const { signal } = worker.transferAbort;
     let cancel;
     const reply = new Promise((resolve, reject) => {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       cancel = () => reject(signal.reason);
-      signal?.addEventListener("abort", cancel, { once: true });
+      signal.addEventListener("abort", cancel, { once: true });
       worker.onmessage = ({ data, ports }) => {
         if (data.automationConsent || data.automationConsentCancelled || data.automationChanged || data.automationClosed) return;
         if (data.progress) {
@@ -5535,8 +5549,8 @@ class Workspace {
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
-    if (signal) return reply.finally(() => signal.removeEventListener("abort", cancel));
-    return pageSwitch ? reply.finally(() => { delete this.host.dataset.phase; }) : reply;
+    const settled = reply.finally(() => signal.removeEventListener("abort", cancel));
+    return pageSwitch ? settled.finally(() => { delete this.host.dataset.phase; }) : settled;
   }
   async open(file, sourceKey, tour = false, documentKind = "design") {
     if (file && !workspaceFile.test(file.name))
@@ -5723,8 +5737,10 @@ class Workspace {
           tab.images.get(key)?.bitmap.close();
           tab.images.set(key, image);
         }
-        if (this.active === id) this.update(state);
-        else {
+        if (this.active === id) {
+          this.update(state);
+          if (this.showingRevision) this.showRevision();
+        } else {
           if (tab.state.revision !== state.revision) tab.edited = Date.now();
           tab.state = state;
           this.trackDraft(id);
@@ -7491,7 +7507,7 @@ class Workspace {
       options[0].disabled = true;
       this.instanceSwap.replaceChildren(...options);
     }
-    this.inspectVisibilityProperties();
+    this.inspectPropertyControls();
     this.inspectLibrary();
     this.publishHistory(!!this.positionEdit(this.draft?.field) ||
       this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined) ||
@@ -7615,8 +7631,29 @@ class Workspace {
     return this.run(async () => {
       const { revision, visit } = this.state;
       const tab = this.active;
-      const file = await this.ask(this.worker, { op: "export", revision, visit, target });
+      const worker = this.worker;
+      const cancel = this.find(".cancel-export");
+      const request = { op: "export", revision, visit, target };
+      let file;
+      cancel.textContent = cancelExportLabels[this.language];
+      cancel.onclick = () => {
+        // The request may still be waiting behind a preview.
+        request.cancelled = cancel.disabled = true;
+        worker.postMessage({ cancelExport: true });
+      };
+      cancel.disabled = cancel.hidden = false;
+      this.exporting = true;
+      try {
+        file = await this.ask(worker, request);
+      } catch (error) {
+        if (!request.cancelled && !worker.transferAbort.signal.aborted) throw error;
+      } finally {
+        cancel.hidden = true;
+        this.exporting = false;
+      }
       if (this.closed || this.active !== tab) return;
+      // The worker may have finished before the request to cancel reached it.
+      if (request.cancelled) return this.showRevision();
       const url = URL.createObjectURL(new Blob([file.data], { type: file.mimeType }));
       const link = document.createElement("a");
       link.href = url;
@@ -7945,6 +7982,7 @@ class Workspace {
     this.presentationSlide = this.presentationBar.querySelector(".presentation-slide");
     this.presentationPlay = this.presentationBar.querySelector(".presentation-play");
     this.presentationRange = this.presentationBar.querySelector("input");
+    this.presentationNotes = this.presentationBar.querySelector(".presentation-notes");
     this.presentationButton.onclick = () => {
       if (this.presentation) this.endPresentation();
       else this.startPresentation();
@@ -7983,19 +8021,30 @@ class Workspace {
       this.requestPresentation(pres);
     };
     this.presentationBar.onkeydown = event => {
+      const onRange = event.target === this.presentationRange;
       if (event.key === "Escape") {
         this.endPresentation();
         this.presentationButton.focus();
-      } else if (event.key === "ArrowRight" || event.key === "PageDown") this.stepPresentation(1);
-      else if (event.key === "ArrowLeft" || event.key === "PageUp") this.stepPresentation(-1);
-      else return;
+      } else if (event.altKey || event.ctrlKey || event.metaKey) return;
+      else if (event.key === "ArrowRight" || event.key === "PageDown" || (!onRange && event.key === "ArrowDown"))
+        this.stepPresentation(1);
+      else if (event.key === "ArrowLeft" || event.key === "PageUp" || (!onRange && event.key === "ArrowUp"))
+        this.stepPresentation(-1);
+      else if (event.key === " " || event.key === "Enter") {
+        if (onRange || event.target?.tagName === "BUTTON" || event.target?.tagName === "INPUT") return;
+        this.stepPresentation(1);
+      } else if (!onRange && (event.key === "Home" || event.key === "End")) {
+        const pres = this.presentation;
+        if (!pres || !this.currentPresentation(pres)) return;
+        this.goToPresentationSlide(event.key === "Home" ? 0 : this.state.presentationSlides.slides.length - 1);
+      } else return;
       event.preventDefault();
       event.stopPropagation();
     };
   }
   syncPresentationControl() {
     const language = this.language ?? "en";
-    const [open, close, prev, next, slide, time, play, pause] = presentationLabels[language];
+    const [open, close, prev, next, slide, time, play, pause, speakerNotes] = presentationLabels[language];
     const pres = this.presentation;
     const slides = this.state?.presentationSlides?.slides ?? [];
     this.presentationControl.hidden = !slides.length;
@@ -8016,6 +8065,10 @@ class Workspace {
     this.presentationRange.disabled = !pres?.slide.duration;
     this.presentationRange.max = pres?.slide.duration ?? 0;
     this.presentationRange.value = pres?.time ?? 0;
+    const notes = typeof pres?.slide.notes === "string" ? pres.slide.notes : "";
+    this.presentationNotes.setAttribute("aria-label", speakerNotes);
+    this.presentationNotes.hidden = !notes;
+    if (this.presentationNotes.textContent !== notes) this.presentationNotes.textContent = notes;
   }
   currentPresentation(pres) {
     const { state } = this;
@@ -8044,7 +8097,17 @@ class Workspace {
     if (!pres) return;
     const { slides } = this.state.presentationSlides;
     const slideIndex = Math.min(Math.max(index, 0), slides.length - 1);
-    if (slideIndex === pres.slideIndex) return;
+    this.clearPresentationDeadline(pres);
+    if (slideIndex === pres.slideIndex) {
+      if (!pres.transition) return;
+      if (this.cancelPresentationTransition(pres)) this.startPresentationPlayback(pres);
+      else {
+        this.syncPresentationControl();
+        this.requestPresentation(pres);
+      }
+      return;
+    }
+    pres.deadline = undefined;
     pres.transition = null;
     pres.buildStartedAt = null;
     this.stopPresentationPlayback(pres);
@@ -8067,19 +8130,39 @@ class Workspace {
       this.requestPresentation(pres);
     }
     this.paint();
+    if (keepBitmap) this.armPresentationDeadline(pres);
+  }
+  clearPresentationDeadline(pres) {
+    if (pres.deadline) clearTimeout(pres.deadline.timer);
+    pres.deadline = null;
+  }
+  armPresentationDeadline(pres) {
+    if (pres.deadline !== undefined || pres.transition || !this.currentPresentation(pres)) return;
+    const delay = pres.slide.transition?.delay;
+    const target = pres.slideIndex + 1;
+    if (!Number.isFinite(delay) || delay < 0 || target >= this.state.presentationSlides.slides.length) return;
+    const deadline = pres.deadline = { at: performance.now() + delay * 1000 };
+    const advance = () => {
+      if (pres.deadline !== deadline || !this.currentPresentation(pres)) return;
+      const remaining = deadline.at - performance.now();
+      if (remaining > 0) {
+        deadline.timer = setTimeout(advance, Math.min(Math.ceil(remaining), 0x7fffffff));
+        return;
+      }
+      this.advancePresentation(pres, target, pres.buildClicks + Number(pres.slide.automaticBuild === true));
+    };
+    deadline.timer = setTimeout(advance, Math.min(Math.ceil(delay * 1000), 0x7fffffff));
   }
   stepPresentation(delta) {
     const pres = this.presentation;
     if (!pres || !this.currentPresentation(pres)) return;
+    this.clearPresentationDeadline(pres);
     if (pres.transition) {
       if (delta > 0) this.goToPresentationSlide(pres.transition.slideIndex);
-      else if (this.cancelPresentationTransition(pres)) this.startPresentationPlayback(pres);
-      else {
-        this.syncPresentationControl();
-        this.requestPresentation(pres);
-      }
+      else this.goToPresentationSlide(pres.slideIndex);
       return;
     }
+    this.clearPresentationDeadline(pres);
     const count = pres.slide.buildDurations?.length ?? 0;
     const clicks = pres.buildClicks + delta;
     if (clicks >= 0 && clicks < count) {
@@ -8087,13 +8170,8 @@ class Workspace {
     } else {
       const target = pres.slideIndex + delta;
       if (target >= 0 && target < this.state.presentationSlides.slides.length) {
-        const transition = pres.slide.transition;
-        if (delta > 0 && transition && transition.type !== "NONE" &&
-            Number.isFinite(transition.duration) && transition.duration > 0) {
-          this.startPresentationTransition(pres, target, transition.duration);
-          return;
-        }
-        this.goToPresentationSlide(target, delta < 0);
+        if (delta > 0) this.advancePresentation(pres, target);
+        else this.goToPresentationSlide(target, true);
         return;
       }
       if (pres.buildStartedAt === null) return;
@@ -8103,14 +8181,22 @@ class Workspace {
     this.schedulePresentationFrame(pres);
     this.requestPresentation(pres);
   }
-  startPresentationTransition(pres, slideIndex, duration) {
+  advancePresentation(pres, target, outgoingBuildPlayed) {
+    const transition = pres.slide.transition;
+    if (transition && transition.type !== "NONE" && Number.isFinite(transition.duration) && transition.duration > 0)
+      this.startPresentationTransition(pres, target, transition.duration, outgoingBuildPlayed);
+    else this.goToPresentationSlide(target);
+  }
+  startPresentationTransition(pres, slideIndex, duration, outgoingBuildPlayed) {
+    this.clearPresentationDeadline(pres);
     const outgoingTimelinePlaying = pres.startedAt !== null;
     if (pres.buildStartedAt !== null) this.setPresentationBuild(pres, pres.buildClicks, false);
     this.stopPresentationPlayback(pres);
     pres.transition = {
       slideIndex, toSlideId: this.state.presentationSlides.slides[slideIndex].id,
       duration, time: 0, startedAt: null, playing: true,
-      options: { outgoingTimelineTime: pres.time, outgoingTimelinePlaying },
+      options: { outgoingTimelineTime: pres.time, outgoingTimelinePlaying,
+        ...(outgoingBuildPlayed !== undefined && { outgoingBuildPlayed }) },
     };
     pres.seek++;
     this.syncPresentationControl();
@@ -8202,6 +8288,7 @@ class Workspace {
     const pres = this.presentation;
     if (!pres) return;
     this.presentation = null;
+    this.clearPresentationDeadline(pres);
     pres.transition = null;
     pres.buildStartedAt = null;
     this.stopPresentationPlayback(pres);
@@ -8253,6 +8340,7 @@ class Workspace {
       this.presentationBar.dataset.slide = transition ? slideIndex + 1 : result.slideNumber;
       this.presentationBar.dataset.time = time;
       this.paint();
+      if (!transition) this.armPresentationDeadline(pres);
     } catch (error) {
       if (currentSample()) {
         this.endPresentation();
@@ -10598,64 +10686,115 @@ class Workspace {
     this.libraryAssets.replaceChildren();
     this.libraryChanges.replaceChildren();
   }
-  inspectVisibilityProperties() {
-    const panel = this.visibilityPanel;
-    const view = this.state?.componentVisibility;
-    panel.hidden = !view;
-    if (!view) {
-      this.visibilitySelection = null;
+  inspectPropertyControls() {
+    for (const panel of this.propertyPanels) this.inspectPropertyPanel(panel);
+  }
+  inspectPropertyPanel(config) {
+    const { panel, type, field } = config;
+    const view = this.state?.componentPropertyControls;
+    const properties = view?.properties.filter(property => property.type === type) ?? [];
+    const sources = view?.sources.filter(source => source.fields.includes(field)) ?? [];
+    panel.hidden = !properties.length && !sources.length;
+    if (panel.hidden) {
+      config.selection = null;
       return;
     }
     const [heading, values, form] = panel.children;
-    const [title, layer, choose, nameLabel, create, defaultLabel, inherited, overridden] =
+    const [visibilityTitle, layer, choose, nameLabel, visibilityCreate, defaultLabel, inherited, overridden] =
       visibilityPropertyLabels[this.language];
+    const text = type === "TEXT";
+    const [title, create, apply] = text ? textPropertyLabels[this.language] : [visibilityTitle, visibilityCreate];
     const instance = view.kind === "instancePropertySet";
+    const selection = [this.active, view.id];
+    const changed = selection.some((value, i) => value !== config.selection?.[i]);
     heading.textContent = title;
-    if (values.children.length !== view.properties.length ||
-        view.properties.some(({ id }, i) => values.children[i].dataset.propertyId !== id)) {
-      values.replaceChildren(...view.properties.map(({ id }) => {
-        const label = document.createElement("label");
-        const input = document.createElement("input");
+    if (changed || values.children.length !== properties.length ||
+        properties.some(({ id }, i) => values.children[i].dataset.propertyId !== id)) {
+      values.replaceChildren(...properties.map(({ id }) => {
+        const row = document.createElement(text ? "form" : "label");
+        row.dataset.propertyId = id;
+        const label = text ? document.createElement("label") : row;
+        const input = document.createElement(text ? "textarea" : "input");
         const description = document.createElement("span");
-        const name = document.createElement("bdi");
-        const status = document.createElement("small");
-        label.dataset.propertyId = id;
-        input.type = "checkbox";
-        description.append(name, status);
-        label.append(input, description);
-        return label;
+        description.append(document.createElement("bdi"), document.createElement("small"));
+        if (!text) {
+          input.type = "checkbox";
+          label.append(input, description);
+        } else {
+          input.dir = "auto";
+          input.rows = 2;
+          label.append(description, input);
+          const button = document.createElement("button");
+          button.type = "submit";
+          row.append(label, button);
+        }
+        return row;
       }));
     }
-    view.properties.forEach(({ id, name, checked, overridden: assigned, disabled }, i) => {
-      const [input, description] = values.children[i].children;
+    properties.forEach(({ id, name, value, overridden: assigned, disabled }, i) => {
+      const row = values.children[i];
+      const input = row.querySelector("input,textarea");
+      const description = row.querySelector("span");
       description.firstElementChild.textContent = name;
       description.lastElementChild.textContent = instance ? (assigned ? overridden : inherited) : defaultLabel;
-      input.checked = checked;
-      input.disabled = disabled;
-      input.setAttribute("aria-disabled", String(disabled || this.busy));
-      input.onchange = () => {
-        const value = String(input.checked);
-        input.checked = checked;
-        if (!this.busy) this.apply({ kind: view.kind, id: view.id, propertyId: id, value });
+      const commit = value => {
+        if (!disabled && !this.busy)
+          this.apply({ kind: view.kind, id: view.id, propertyId: id, value });
       };
+      if (!text) {
+        input.checked = value === "true";
+        input.disabled = disabled;
+        input.setAttribute("aria-disabled", String(disabled || this.busy));
+        input.onchange = () => {
+          const checked = input.checked;
+          input.checked = value === "true";
+          commit(String(checked));
+        };
+        return;
+      }
+      const button = row.lastElementChild;
+      const normalized = value.replace(/\r\n?/g, "\n");
+      if (input.dataset.committed !== value) {
+        input.dataset.committed = value;
+        input.value = normalized;
+      }
+      input.readOnly = disabled || this.busy;
+      button.textContent = apply;
+      const update = () => { button.disabled = input.readOnly || input.value === normalized; };
+      input.oninput = update;
+      row.onsubmit = event => {
+        event.preventDefault();
+        if (!button.disabled) commit(input.value);
+      };
+      input.onkeydown = event => {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          row.requestSubmit();
+        } else if (event.key === "Escape" && input.value !== normalized) {
+          event.preventDefault();
+          event.stopPropagation();
+          input.value = normalized;
+          update();
+        }
+      };
+      update();
     });
     const [layerField, nameField, button] = form.children;
     const [layerText, source] = layerField.children;
     const [nameText, name] = nameField.children;
-    const selection = [this.active, view.id];
-    const changed = selection.some((value, i) => value !== this.visibilitySelection?.[i]);
-    if (changed || source.options.length !== view.sources.length + 1 ||
-        view.sources.some(({ id, name }, i) => source.options[i + 1].value !== id || source.options[i + 1].text !== name)) {
+    if (changed || source.options.length !== sources.length + 1 ||
+        sources.some(({ id, name }, i) => source.options[i + 1].value !== id || source.options[i + 1].text !== name)) {
       const previous = changed ? "" : source.value;
       const prompt = new Option(choose, "");
       prompt.disabled = true;
-      source.replaceChildren(prompt, ...view.sources.map(({ id, name }) => new Option(name, id)));
-      source.value = view.sources.some(({ id }) => id === previous) ? previous : view.sources.length === 1 ? view.sources[0].id : "";
+      source.replaceChildren(prompt, ...sources.map(({ id, name }) => new Option(name, id)));
+      source.value = sources.some(({ id }) => id === previous) ? previous : sources.length === 1 ? sources[0].id : "";
       if (changed || (previous && source.value !== previous)) name.value = "";
     }
-    this.visibilitySelection = selection;
+    config.selection = selection;
     source.options[0].text = choose;
-    form.hidden = !view.sources.length;
+    form.hidden = !sources.length;
     layerText.textContent = layer;
     nameText.textContent = nameLabel;
     button.textContent = create;

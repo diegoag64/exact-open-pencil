@@ -56,7 +56,7 @@ import { readBrowserFonts } from "./browser-fonts.mjs";
 import { boardEdits, boardProfile, supportedShapeWithTextSize } from "./boards.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
-  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, projectVisibilityProperties, switchedVariant, unchangedComponent,
+  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, projectPropertyControls, switchedVariant, unchangedComponent,
 } from "./components.mjs";
 import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -390,7 +390,7 @@ function supported(page, scene = graph) {
     layers.some(
       (n, i) =>
         (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !(n.type === "GROUP" && vectorArtworkChildren(scene, n)) &&
-          !wholePageFrame(n, scene) && !rectangleFrame(n, scene) &&
+          !wholePageFrame(n, scene) && !shapeFrame(n, scene) &&
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
             (n.rotation && !(i === 0 && transformedSection(n, scene))))) ||
@@ -534,10 +534,14 @@ function simpleFrame(c) {
     !c.rotation && !c.skew && !c.flipX && !c.flipY;
 }
 
+function frameShape(node) {
+  return !node.internalOnly && !node.isMask && (node.type === "RECTANGLE" || node.type === "BOOLEAN_OPERATION");
+}
+
 function supportedCardChildren(children, auto, nestedFrames = false) {
   return children.every(c => !c.internalOnly && !c.isMask &&
-    (c.type === "RECTANGLE" || (auto && ((c.type === "TEXT" && !c.skew) ||
-      (nestedFrames && simpleFrame(c))))));
+    (auto ? (c.type === "RECTANGLE" || (c.type === "TEXT" && !c.skew) ||
+      (nestedFrames && simpleFrame(c))) : frameShape(c)));
 }
 
 function canvasSpacingFrame(node, page) {
@@ -609,9 +613,9 @@ function movableFrame(node, scene) {
     supportedCardChildren(scene.getChildren(node.id), true));
 }
 
-function rectangleFrame(node, scene) {
+function shapeFrame(node, scene) {
   return simpleFrame(node) && node.visible && node.layoutMode === "NONE" &&
-    scene.getChildren(node.id).every(child => child.type === "RECTANGLE" && !child.isMask && !child.internalOnly);
+    scene.getChildren(node.id).every(frameShape);
 }
 
 function drawFrames(page) {
@@ -642,7 +646,7 @@ function containedFrame(scene, frame, levels, root, ox, oy) {
       return c.visible && !c.internalOnly && !c.isMask && !c.rotation && !c.skew &&
         !c.strokes.some(paintShows) && x >= 0 && y >= 0 &&
         x + c.width <= root.width && y + c.height <= root.height &&
-        (c.type === "RECTANGLE" || containedFrame(scene, c, levels - 1, root, x, y));
+        (frameShape(c) || containedFrame(scene, c, levels - 1, root, x, y));
     });
 }
 
@@ -825,7 +829,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       row.sizeAnchor = [label.x - row.x, label.y - row.y, label.rotation];
     }
     const artwork = vectorArtworkChildren(graph, n);
-    if (artwork) {
+    if (artwork && (n.type !== "FRAME" || !artwork.every(frameShape))) {
       row.frame = true;
       row.hidden = row.hidden || !n.visible;
       row.clip = clipsChildren(n);
@@ -891,7 +895,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       // Up to three frame levels in a section (rows, row, card).
       // Keep deeper or unsupported subtrees atomic.
       const enclosing = root ?? n;
-      const supportedChild = c => !c.isMask && !c.internalOnly && (c.type === "RECTANGLE" ||
+      const supportedChild = c => !c.isMask && !c.internalOnly && (frameShape(c) ||
         (sectionDepth && c.type === "TEXT" && !c.skew) ||
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
           c.visible && c.layoutMode === "NONE" &&
@@ -1084,8 +1088,8 @@ async function projection(index = chapter, prepared) {
           ? Math.max(seconds + Number.EPSILON * seconds, Number.MIN_VALUE) : seconds);
       if (steps[0]?.onClick) durations.unshift(0);
       return { ...slide, duration: animatesUnder(graph, slide.id) ? slide.duration : 0,
-        ...(transition && { transition: { type: transition.style, duration: transition.seconds } }),
-        ...(durations.length && { buildDurations: durations }) };
+        ...(transition && { transition: { type: transition.style, duration: transition.seconds, delay: transition.delay } }),
+        ...(durations.length && { buildDurations: durations, automaticBuild: !steps[0].onClick }) };
     }) };
     const selected = state.selection.map(id => graph.getNode(id));
     const editable = selected.length && selected.every(node => node?.parentId === state.page &&
@@ -1095,7 +1099,7 @@ async function projection(index = chapter, prepared) {
     if (single?.type === "COMPONENT" || single?.type === "COMPONENT_SET" || single?.type === "INSTANCE") {
       Object.assign(state, projectComponentProperties(single), projectNestedInstances(single));
     }
-    state.componentVisibility = projectVisibilityProperties(graph, state.page, single, state);
+    state.componentPropertyControls = projectPropertyControls(graph, state.page, single, state);
     state.componentCommands = [
       ...(editable && single?.type !== "COMPONENT" ? ["componentCreate"] : []),
       ...(editable && selected.length >= 2 && selected.every(node => node.type === "COMPONENT") ? ["componentSetCreate"] : []),
@@ -2729,7 +2733,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     browsedVariableId = message.id;
     return projection();
   }
-  if (message.op === "export") return view.exportCurrent(message.target, message.format);
+  if (message.op === "export") return view.exportCurrent(message.target, message.format, { signal: message.signal });
   if (message.op === "transfer") return transfer(message, current, nativeTransfer, rasterizer);
   if (message.op === "sampleColor" || message.op === "sampleLoupe") {
     const { x, y, scale, page } = message;

@@ -369,6 +369,43 @@ try {
   await save("deck-after", "deck");
   console.log("PASS imported DECK order, build/timeline and forward transition pixels, interruption and read-only playback");
 
+  await open("timed-deck", "deck");
+  await expect(present).toBeVisible();
+  const timedDeckBefore = await state();
+  await save("timed-deck-before", "deck");
+  const timedDeckResting = await canvas.evaluate(c => c.toDataURL());
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await present.click();
+  await expect(bar).toHaveAttribute("data-slide", "1");
+  await page.clock.fastForward(1999);
+  await deckPixel(25, white);
+  await deckPixel(75, blue);
+  await expect(bar).not.toHaveAttribute("data-transition-time", /.+/);
+  await page.clock.fastForward(1);
+  await expect(bar).toHaveAttribute("data-transition-time", "0");
+  await page.clock.fastForward(500);
+  await expect(bar).toHaveAttribute("data-transition-time", "0.5");
+  await deckPixel(65, white);
+  await deckPixel(125, blue);
+  await deckPixel(175, [0, 255, 0, 255]);
+  await page.screenshot({ path: process.env.PRESENTATION_TIMED_SCREENSHOT ?? capture + "/presentation-deck-timed.png" });
+  await page.clock.fastForward(500);
+  await expect(bar).toHaveAttribute("data-slide", "2");
+  await page.clock.fastForward(499);
+  await deckPixel(100, [0, 255, 0, 255]);
+  await page.clock.fastForward(1);
+  await expect(bar).toHaveAttribute("data-slide", "3");
+  await deckPixel(100, [255, 0, 0, 255]);
+  await page.clock.fastForward(1000);
+  await expect(bar).toHaveAttribute("data-slide", "3");
+  await page.keyboard.press("Escape");
+  await expect(bar).toBeHidden();
+  assert.equal(await canvas.evaluate(c => c.toDataURL()), timedDeckResting);
+  assert.deepEqual(await state(), timedDeckBefore);
+  await page.clock.resume();
+  await save("timed-deck-after", "deck");
+  console.log("PASS timed DECK transition pixels, pending click build, static cut and final slide");
+
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
 } catch (error) {

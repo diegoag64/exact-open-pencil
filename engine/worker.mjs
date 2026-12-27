@@ -39,6 +39,8 @@ function dispatch(message, openDocument) {
       return view.applySpec(message);
     case "sync":
       return view.sync(message.lastRevision, message.lastVisit);
+    case "find":
+      return view.find(message.options);
     case "detach":
       view.detach();
       handles.delete(attachment);
