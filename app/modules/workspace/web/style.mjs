@@ -238,6 +238,9 @@ button:disabled {cursor:default;color:var(--muted)}
 .text-link input[aria-invalid] {outline:2px solid var(--error)}
 .text-link button {display:grid;place-items:center}
 .fields {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.vector-inspector {margin-block:8px;grid-template-columns:minmax(0,1fr)}
+.vector-inspector select {display:block;width:100%;margin-top:4px;text-overflow:ellipsis}
+.vector-inspector button {white-space:normal}
 #icon-picker {margin-block:8px 12px}
 #icon-picker input {box-sizing:border-box;width:100%}
 #icon-picker p {margin-block:8px 0}

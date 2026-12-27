@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorLabels } from "./locale.mjs";
+import { assetExportLabels, componentLabels, flexAlignmentLabels, gapLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, paddingLabels, sizingLabels, variableBindingLabels, variableModeLabels, vectorInspectorLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1278,6 +1278,12 @@ class Workspace {
           </div>
           <div class="fields variable-modes" hidden></div>
           <div class="fields variable-bindings" hidden></div>
+          <div class="fields vector-inspector" hidden>
+            ${["start", "end", "all"].map(end => `<label hidden><span></span><select data-end="${end}" disabled></select></label>`).join("")}
+            <button type="button" hidden disabled></button>
+            <label hidden><span></span><select data-vertex disabled></select></label>
+            <label hidden><span></span><input type="number" min="0" step="1" disabled></label>
+          </div>
           <div class="fields variable-values" hidden></div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
@@ -2647,6 +2653,36 @@ class Workspace {
       if (variableId !== choice.boundVariableId)
         this.apply({ kind: "variableBinding", id: row.id, field, variableId });
     };
+    this.vectorInspector = this.find(".vector-inspector");
+    this.vectorCaps = [...this.vectorInspector.querySelectorAll("[data-end]")];
+    this.vectorSwap = this.vectorInspector.querySelector("button");
+    this.vectorVertex = this.vectorInspector.querySelector("[data-vertex]");
+    this.vectorRadius = this.vectorInspector.querySelector("input");
+    for (const menu of this.vectorCaps) menu.onchange = () => {
+      if (!menu.disabled && !menu.selectedOptions[0]?.disabled)
+        this.command("setStrokeEndpoint", { end: menu.dataset.end, cap: menu.value });
+    };
+    this.vectorSwap.onclick = () => this.command("swapStrokeEndpoints");
+    this.vectorVertex.onchange = () => this.inspectVector();
+    const radius = this.vectorRadius;
+    radius.onfocus = () => { this.vectorRadiusDraft = this.vectorRadiusContext(); };
+    radius.onkeydown = event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") this.vectorRadiusDraft = null;
+      radius.blur();
+    };
+    radius.onblur = () => {
+      const edit = this.vectorRadiusDraft;
+      this.vectorRadiusDraft = null;
+      const vertexIndex = Number(this.vectorVertex.value), value = radius.valueAsNumber;
+      const vertex = this.state?.vectorVertices?.find(vertex => vertex.index === vertexIndex);
+      if (!this.busy && edit && edit === this.vectorRadiusContext() && vertex &&
+          Number.isFinite(value) && value >= 0 && value !== vertex.cornerRadius)
+        this.command("setVertexCornerRadius", { vertexIndex, radius: value });
+      this.inspectVector();
+    };
     this.variableValueGroup = this.find(".variable-values");
     this.variableValueGroup.oninput = ({ target }) => { this.valueDraft = target; };
     this.variableValueGroup.onfocusout = ({ target }) => { if (this.valueDraft === target) this.valueDraft = null; };
@@ -3994,6 +4030,7 @@ class Workspace {
     this.retainingLabel = !!retained;
     let followUp, failure;
     this.busy = true;
+    this.inspectVector();
     this.find(".asset-export").disabled = true;
     this.replaceImageButton.disabled = true;
     this.iconButton.disabled = true;
@@ -4437,6 +4474,7 @@ class Workspace {
     this.labelLayout();
     this.inspectVariableModes();
     this.inspectVariableBindings();
+    this.inspectVector();
     this.inspectVariableValues();
     if (!this.state) this.find("#page").textContent = this.panelText.pages;
     this.updateSelectionName();
@@ -5976,7 +6014,7 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography,
+    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
   }
@@ -6371,6 +6409,63 @@ class Workspace {
       select.disabled = this.busy;
     });
   }
+  vectorRadiusContext() {
+    const state = this.state;
+    return state?.vectorVertices?.length ? JSON.stringify([this.active, state.page, state.visit,
+      state.revision, state.activePane, state.selection[0], this.vectorVertex.value]) : null;
+  }
+  inspectVector() {
+    const state = this.state?.tour ? null : this.state;
+    const endpoints = state?.vectorEndpoints;
+    const vertices = state?.vectorVertices ?? [];
+    const language = this.language ?? "en";
+    const labels = vectorInspectorLabels[language].split("|");
+    const caps = ["MIXED", "NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
+      "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"];
+    this.vectorInspector.hidden = !endpoints && !vertices.length;
+    for (const [i, menu] of this.vectorCaps.entries()) {
+      const { end } = menu.dataset;
+      const value = end === "all" ? endpoints?.cap : endpoints?.[end];
+      menu.parentElement.hidden = value == null;
+      menu.disabled = this.busy || value == null;
+      menu.parentElement.firstElementChild.textContent = labels[i];
+      menu.setAttribute("aria-label", labels[i]);
+      if (value == null) continue;
+      if (menu.dataset.language !== language || menu.options[0]?.disabled !== (value === "MIXED")) {
+        menu.dataset.language = language;
+        menu.replaceChildren(...caps.flatMap((cap, i) => {
+          if (cap === "MIXED" && value !== cap) return [];
+          const option = new Option(labels[5 + i], cap);
+          option.disabled = cap === "MIXED";
+          return [option];
+        }));
+      }
+      menu.value = value;
+    }
+    this.vectorSwap.textContent = vectorLabels[language].split("|")[7];
+    this.vectorSwap.hidden = endpoints?.kind !== "pair";
+    this.vectorSwap.disabled = this.busy || !endpoints?.canSwap;
+    const menu = this.vectorVertex;
+    const target = vertices.length ? JSON.stringify([this.active, state.page, state.selection[0]]) : "";
+    const index = target === menu.dataset.target && menu.value !== "" ? Number(menu.value) : 0;
+    if (menu.dataset.target !== target || menu.dataset.language !== language || menu.options.length !== vertices.length) {
+      menu.dataset.target = target;
+      menu.dataset.language = language;
+      const number = new Intl.NumberFormat(language);
+      menu.replaceChildren(...vertices.map(({ index }) => new Option(number.format(index + 1), index)));
+    }
+    const vertex = vertices.find(vertex => vertex.index === index) ?? vertices[0];
+    menu.value = vertex?.index ?? "";
+    this.vectorVertex.parentElement.firstElementChild.textContent = labels[3];
+    this.vectorVertex.setAttribute("aria-label", labels[3]);
+    this.vectorRadius.parentElement.firstElementChild.textContent = labels[4];
+    for (const field of [menu, this.vectorRadius]) {
+      field.parentElement.hidden = !vertex;
+      field.disabled = this.busy || !vertex;
+    }
+    if (!this.vectorRadiusDraft || this.vectorRadiusDraft !== this.vectorRadiusContext())
+      this.vectorRadius.value = vertex?.cornerRadius ?? "";
+  }
   inspectVariableValues(row = this.selected()) {
     const group = this.variableValueGroup;
     const choices = (row ? this.state?.variableValues ?? [] : []).flatMap(variable =>
@@ -6445,6 +6540,7 @@ class Workspace {
     this.layoutMode.value = mode?.layout.value ?? row?.layoutMode ?? "";
     this.inspectVariableModes(row);
     this.inspectVariableBindings(row);
+    this.inspectVector();
     this.inspectVariableValues(row);
     this.layoutWrap.hidden = row?.layoutWrap == null;
     this.layoutWrap.disabled = this.layoutWrap.hidden || (this.busy && !this.editing);

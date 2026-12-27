@@ -1675,6 +1675,21 @@ export const vectorLabels = {
   "zh-CN": "钢笔|铅笔|合并所选内容|减去所选内容|相交所选内容|排除所选内容|扁平化|交换起点和终点|反转开放路径",
 };
 
+export const vectorInspectorLabels = {
+  "en": "Start cap|End cap|Endpoint cap|Vertex|Vertex radius|Mixed|None|Round|Square|Open arrow|Equilateral arrow|Filled triangle|Filled circle|Filled diamond",
+  "ar": "شكل البداية|شكل النهاية|شكل نقاط النهاية|الرأس|نصف قطر الرأس|مختلط|بلا|مستدير|مربع|سهم مفتوح|سهم متساوي الأضلاع|مثلث ممتلئ|دائرة ممتلئة|معين ممتلئ",
+  "de": "Startkappe|Endkappe|Endpunktkappe|Knoten|Knotenradius|Gemischt|Keine|Rund|Quadratisch|Offener Pfeil|Gleichseitiger Pfeil|Gefülltes Dreieck|Gefüllter Kreis|Gefüllte Raute",
+  "es": "Remate inicial|Remate final|Remate de extremos|Vértice|Radio del vértice|Mixto|Ninguno|Redondo|Cuadrado|Flecha abierta|Flecha equilátera|Triángulo relleno|Círculo relleno|Rombo relleno",
+  "fr": "Embout de départ|Embout d’arrivée|Embout des extrémités|Sommet|Rayon du sommet|Mixte|Aucun|Rond|Carré|Flèche ouverte|Flèche équilatérale|Triangle plein|Cercle plein|Losange plein",
+  "it": "Estremità iniziale|Estremità finale|Estremità del tracciato|Vertice|Raggio del vertice|Misto|Nessuna|Tonda|Quadrata|Freccia aperta|Freccia equilatera|Triangolo pieno|Cerchio pieno|Rombo pieno",
+  "ja": "始点の形状|終点の形状|端点の形状|頂点|頂点の角丸半径|混在|なし|丸|四角|開いた矢印|正三角形の矢印|塗りつぶし三角形|塗りつぶし円|塗りつぶしひし形",
+  "ko": "시작점 모양|끝점 모양|양 끝점 모양|꼭짓점|꼭짓점 반경|혼합|없음|원형|사각형|열린 화살표|정삼각형 화살표|채운 삼각형|채운 원|채운 마름모",
+  "pl": "Zakończenie początku|Zakończenie końca|Zakończenia ścieżki|Wierzchołek|Promień wierzchołka|Mieszane|Brak|Okrągłe|Kwadratowe|Otwarta strzałka|Strzałka równoboczna|Pełny trójkąt|Pełne koło|Pełny romb",
+  "pt-BR": "Remate inicial|Remate final|Remate das pontas|Vértice|Raio do vértice|Misto|Nenhum|Redondo|Quadrado|Seta aberta|Seta equilátera|Triângulo preenchido|Círculo preenchido|Losango preenchido",
+  "ru": "Форма начала|Форма конца|Форма концов|Вершина|Радиус вершины|Смешанные|Нет|Круглая|Квадратная|Открытая стрелка|Равносторонняя стрелка|Сплошной треугольник|Сплошной круг|Сплошной ромб",
+  "zh-CN": "起点端点样式|终点端点样式|端点样式|顶点|顶点圆角半径|混合|无|圆形|方形|开放箭头|等边箭头|实心三角形|实心圆|实心菱形",
+};
+
 export const componentLabels = {
   "en": "Create component|Combine as variants|Create instance|Reset instance|Detach instance|Swap instance",
   "ar": "إنشاء مكوّن|دمج كمتغيرات|إنشاء مثيل|إعادة ضبط المثيل|فصل المثيل|تبديل المثيل",
