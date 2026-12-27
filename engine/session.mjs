@@ -44,7 +44,7 @@ import { boardEdits, boardError, boardListShorthand, editBoard, remapBoard, trac
 import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@open-pencil/scene-graph/font-style";
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
-import { sampleFrameMotion, sampleMotion, sampleSlideBuild } from "./motion.mjs";
+import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransition } from "./motion.mjs";
 import { presentationSlides } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
@@ -72,6 +72,12 @@ export function movableNestedFrame(graph, node, page) {
   return graph.closest(node.id, frame => !plainFrame(frame))?.id === page;
 }
 
+export function movableNestedRectangle(graph, node, page) {
+  return node?.type === "RECTANGLE" && node.parentId !== page &&
+    node.visible && !node.locked && !node.isMask && !node.internalOnly && !isTransformed(node) &&
+    plainFrameAncestry(graph, node.parentId, page);
+}
+
 export function selectionTranslation(graph, { page, selection }, intent, canNudge, movableLayer) {
   const { ids, dx, dy, gesture } = intent;
   const nudge = Object.hasOwn(intent, "gesture");
@@ -86,6 +92,10 @@ export function selectionTranslation(graph, { page, selection }, intent, canNudg
     if (!nudge && (!movableLayer(node) || node.locked)) throw Error("Unsupported layer");
     return { kind: "move", id, x: node.x + dx, y: node.y + dy };
   });
+  if (!nudge && ids.some(id => movableNestedRectangle(graph, graph.getNode(id), page))) {
+    const parent = graph.getNode(ids[0]).parentId;
+    if (!ids.every(id => graph.getNode(id).parentId === parent)) throw Error("Invalid selection move");
+  }
   return { kind: "batch", items, ...(nudge && { gesture }) };
 }
 
@@ -712,8 +722,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (graph.getNode(id)?.parentId !== page) return "unknown-layer";
     return getNodeEditCapability(graph, id).reason ?? null;
   }
-  function moveError(page, id) {
-    return movableNestedFrame(graph, graph.getNode(id), page)
+  function moveError(page, id, selection = []) {
+    const node = graph.getNode(id);
+    return movableNestedFrame(graph, node, page) ||
+      (selection.includes(id) && movableNestedRectangle(graph, node, page))
       ? getNodeEditCapability(graph, id).reason ?? null : liveError(page, id);
   }
   function shaderLayer(page, id) {
@@ -993,7 +1005,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       }
       case "move":
         if (gestured && graph.closest(id, layer => layer.id !== page && layer.locked)) return "locked";
-        return moveError(page, id) ?? (finite(x, y) ? null : "invalid");
+        return moveError(page, id, selection) ?? (finite(x, y) ? null : "invalid");
       case "duplicate": {
         const node = graph.getNode(id);
         if (!node?.parentId || node.type === "CANVAS" || graph.pageOf(id) !== page) return "unknown-layer";
@@ -1374,7 +1386,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         continue;
       }
       const node = graph.getNode(id);
-      const error = moveError(page, id) ?? (!canPositionLayer(node, page) ? "unknown-layer" : null);
+      const error = moveError(page, id, selection) ?? (!canPositionLayer(node, page) ? "unknown-layer" : null);
       if (error) {
         reason ??= error;
         continue;
@@ -2006,6 +2018,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           ...header(), slideIndex: index, slideNumber: index + 1, slideCount: slides.length, ...result,
           ...(build && { build }),
         };
+      },
+      samplePresentationTransition(fromSlideId, time, options) {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        const result = sampleSlideTransition(graph, view.page, fromSlideId, time, resizesText, options);
+        return result.reason ? refuse(result.reason) : { ...header(), ...result };
       },
       exportDesignTokens() {
         return !active() ? refuse("detached") : specWork ? refuse("spec-busy") : exportDesignTokens(graph);

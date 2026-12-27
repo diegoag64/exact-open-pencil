@@ -1,7 +1,7 @@
 import { getNodeEditCapability } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import {
-  componentAuthoringContext, componentPropertyNameExists, componentPropertySources,
+  componentAuthoringContext, componentBindingNodes, componentPropertyNameExists, componentPropertySources,
 } from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
 import {
   findExactVariant, getComponentSetVariants, getVariantDefinitions, variantValues,
@@ -428,16 +428,14 @@ export function switchedVariant(graph, { kind, id, propertyId, value }) {
 function propertyError(graph, page, intent) {
   const { kind, id, field = "VISIBLE", name, propertyId, value, exposed } = intent;
   const node = typeof id === "string" && graph.getNode(id);
-  if (!node || id === page || node.internalOnly || graph.pageOf(id) !== page) return "unknown-layer";
-  const capability = getNodeEditCapability(graph, id);
-  if (!capability.editable) return capability.reason;
-  if (graph.closest(id, layer => layer.locked || layer.internalOnly)) return "invalid";
+  const targetError = propertyTargetError(graph, page, node);
+  if (targetError) return targetError;
   if (kind === "componentPropertyExpose") {
-    const context = componentAuthoringContext(graph, id);
-    if (!propertyFields.has(field) || !context?.fields.includes(field) || typeof name !== "string" || !name.trim()) return "invalid";
-    const owner = getNodeEditCapability(graph, context.owner.id);
-    if (!owner.editable) return owner.reason;
-    return componentPropertyNameExists(graph, context.owner, name.trim()) ? "invalid" : null;
+    const owner = propertyExposureOwner(graph, node, field);
+    if (!owner || typeof name !== "string" || !name.trim()) return "invalid";
+    const capability = getNodeEditCapability(graph, owner.id);
+    if (!capability.editable) return capability.reason;
+    return componentPropertyNameExists(graph, owner, name.trim()) ? "invalid" : null;
   }
   if (kind === "instanceExposureSet") {
     if (node.type !== "INSTANCE" || typeof exposed !== "boolean") return "invalid";
@@ -478,6 +476,48 @@ function propertyError(graph, page, intent) {
     return switchedVariant(graph, intent) ? null : "invalid";
   const def = componentPropertyDefinitions(graph, node).find(item => item.id === propertyId && propertyTypes.has(item.type));
   return def && (def.type !== "BOOLEAN" || value === "true" || value === "false") ? null : "invalid";
+}
+
+function propertyTargetError(graph, page, node) {
+  if (!node || node.id === page || node.internalOnly || graph.pageOf(node.id) !== page) return "unknown-layer";
+  const capability = getNodeEditCapability(graph, node.id);
+  if (!capability.editable) return capability.reason;
+  return graph.closest(node.id, layer => layer.locked || layer.internalOnly) ? "invalid" : null;
+}
+
+function propertyExposureOwner(graph, node, field) {
+  const context = componentAuthoringContext(graph, node.id);
+  if (propertyFields.has(field) && context?.fields.includes(field)) return context.owner;
+}
+
+export function projectVisibilityProperties(graph, page, node, projected) {
+  if (!node) return;
+  const { id, type } = node;
+  const instance = type === "INSTANCE";
+  const definition = type === "COMPONENT" || type === "COMPONENT_SET";
+  const kind = instance ? "instancePropertySet" : "componentPropertyDefault";
+  const assignments = projected.componentPropertyAssignments;
+  const properties = (projected.componentPropertyDefinitions ?? []).filter(def => def.type === "BOOLEAN")
+    .map(({ id: propertyId, name, defaultValue }) => {
+      const assignment = assignments?.[propertyId];
+      const checked = (assignment ?? defaultValue) === "true";
+      return { id: propertyId, name, checked, overridden: assignment !== undefined,
+        disabled: !!propertyError(graph, page, { kind, id, propertyId, value: String(!checked) }) };
+    });
+  const sources = (definition ? componentBindingNodes(graph, id) : [node]).flatMap(source => {
+    if (source.componentPropertyReferences.some(ref => ref.field === "VISIBLE")) return [];
+    const owner = propertyExposureOwner(graph, source, "VISIBLE");
+    if (!owner || (definition && owner.id !== id) || propertyTargetError(graph, page, source) ||
+        !getNodeEditCapability(graph, owner.id).editable) return [];
+    const path = [];
+    graph.closest(source.id, layer => {
+      if (layer.id === owner.id) return true;
+      path.unshift(layer.name);
+      return false;
+    });
+    return [{ id: source.id, name: path.join(" / ") }];
+  });
+  if (properties.length || sources.length) return { id, kind, properties, sources };
 }
 
 export function componentError(graph, page, intent, selection) {

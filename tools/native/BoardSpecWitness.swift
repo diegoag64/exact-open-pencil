@@ -23,8 +23,15 @@ extension Board {
     let box: [CGFloat]
     let children: [GraphNode]
     let lists: [String]
+    let shapeKind: String?
   }
   private struct SpecSource: Decodable { let markdown: String }
+  private struct ModeTrace: Encodable {
+    let mode, tool, type: String
+    let thin: Bool
+    let box: [CGFloat]
+    let shapeKind: String
+  }
 
   func testOpen() {
     Task { @MainActor in
@@ -109,6 +116,16 @@ extension Board {
       guard let png = bitmap.representation(using: .png, properties: [:]) else { throw Failure("Missing PNG") }
       try png.write(to: folder.appendingPathComponent(name))
     }
+    func recordMode(_ tool: DrawShape, _ row: Layer, thin: Bool = false) async throws {
+      guard let mode = state?.documentKind, state?.selection == [row.id] else {
+        throw Failure("Expected the drawn node selected in its document mode")
+      }
+      let node = try await node(row)
+      let entry = ModeTrace(mode: mode, tool: tool.rawValue, type: node.type, thin: thin, box: node.box,
+                            shapeKind: mode == "board" ? (node.shapeKind ?? "") : "")
+      if !thin { try capture("0302-macos-" + mode + "-r.png") }
+      print("0302 R " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+    }
     func reopen(_ ext: String) async throws {
       let url = folder.appendingPathComponent(savePanel.suggestion(for: filename, fileExtension: ext))
       let tab = active
@@ -121,9 +138,12 @@ extension Board {
     }
 
     key(15, "r")
-    try expect(drawTool == .rectangle, "Design R must arm Rectangle")
+    guard let designTool = drawTool, designTool == .rectangle else {
+      throw Failure("Design R must arm Rectangle")
+    }
     try await draw(CGPoint(x: 80, y: 70), CGPoint(x: 210, y: 145))
-    _ = try await selected("RECTANGLE")
+    let rectangle = try await selected("RECTANGLE")
+    try await recordMode(designTool, rectangle)
     key(2, "d")
     try expect(drawTool == .spec, "Design D must arm Spec")
     try await draw(CGPoint(x: 250, y: 165))
@@ -175,9 +195,12 @@ extension Board {
     try expect(drawTool == nil, "Board D must not arm Spec")
     print("Negative control: D in board does not arm Spec, and its controls are hidden")
     key(15, "r")
-    try expect(drawTool == .shapeWithText, "Board R must arm Shape")
+    guard let boardTool = drawTool, boardTool == .shapeWithText else {
+      throw Failure("Board R must arm Shape")
+    }
     try await draw(CGPoint(x: 90, y: 75), CGPoint(x: 230, y: 150))
     let a = try await selected("SHAPE_WITH_TEXT")
+    try await recordMode(boardTool, a)
     key(1, "s")
     try expect(drawTool == .sticky, "Board S must arm Sticky")
     try await draw(CGPoint(x: 370, y: 210))
@@ -240,7 +263,19 @@ extension Board {
       try await settle()
       lists[row.id] = try await node(row)
     }
+    key(15, "r")
+    guard let thinTool = drawTool, thinTool == .shapeWithText else {
+      throw Failure("Board R must arm Shape for a thin drag")
+    }
+    try await draw(CGPoint(x: 250, y: 420), CGPoint(x: 365, y: 422))
+    let thin = try await selected("SHAPE_WITH_TEXT")
+    try await recordMode(thinTool, thin, thin: true)
+    let thinNode = try await node(thin)
     try await reopen("jam")
+    guard let reopenedThin = state?.rows.layer(thin.id) else { throw Failure("JAM lost the thin shape") }
+    let reopenedThinNode = try await node(reopenedThin)
+    try expect(reopenedThinNode == thinNode, "JAM changed the thin shape")
+    print("JAM reopen preserves thin shape bounds")
     let reopened = state?.rows.layer(connector.id)?.connector
     try expect(state?.boardMode == true && reopened?.start?.nodeId == a.id && reopened?.end?.nodeId == b.id &&
                reopened?.path == path, "JAM lost document kind, connector bindings or route")
