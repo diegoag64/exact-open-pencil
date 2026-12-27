@@ -5,6 +5,7 @@ import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/edito
 import { createEditor, getNodeEditCapability } from "@open-pencil/core";
 import { componentAuthoringContext } from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
 import { PEN_CLOSE_MIN_POINTS } from "@open-pencil/core/constants";
+import { panelNumber, panelPosition, panelPositionChange } from "@open-pencil/core/geometry";
 import { exportDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
 import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/formats/fig";
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
@@ -645,7 +646,8 @@ export function insertLine(editor, page, { name, x, y, width, rotation }, id) {
 }
 
 // Adopt the reader's graph directly so the writer retains its original archive.
-export function bindDocument(doc, graph, insertShape, initiallyDirty = false, canCreateShape = () => true) {
+export function bindDocument(doc, graph, insertShape, initiallyDirty = false, canCreateShape = () => true,
+  canPositionLayer = () => true) {
   if (!key(doc)) throw new TypeError("document id");
   const incarnation = uuid();
   let editor = createEditor({ graph });
@@ -1326,8 +1328,41 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     return { ...metadata(view), created };
   }
 
+  function positionSelection(view, intent, textBudget, renderContext) {
+    const { ids, axis, value } = intent;
+    const { page, selection } = view;
+    if (!Array.isArray(ids) || !ids.length || ids.length !== selection.length ||
+        !selection.every((id, index) => id === ids[index]) ||
+        (axis !== "x" && axis !== "y") || !Number.isFinite(value)) return refuse("invalid");
+    const items = [];
+    let eligible = false, locked = false, reason;
+    for (const id of ids) {
+      if (graph.closest(id, layer => layer.id !== page && layer.locked)) {
+        locked = true;
+        continue;
+      }
+      const node = graph.getNode(id);
+      const error = moveError(page, id) ?? (!canPositionLayer(node, page) ? "unknown-layer" : null);
+      if (error) {
+        reason ??= error;
+        continue;
+      }
+      eligible = true;
+      const current = panelPosition(node, graph)[axis];
+      if ((ids.length === 1 ? panelNumber(current) : current) !== value)
+        items.push({ kind: "move", id, ...panelPositionChange(node, graph, axis, value) });
+    }
+    if (!eligible) return refuse(reason ?? (locked ? "locked" : "unknown-layer"));
+    if (!items.length) return metadata(view);
+    return execute(view, ids.length === 1 ? items[0] : { kind: "batch", items }, textBudget, renderContext);
+  }
+
   function execute(view, intent, textBudget, renderContext) {
     const { kind, id, x, y } = intent ?? {};
+    if (kind === "positionSelection") {
+      if (!allowed(view, "batch")) return refuse("forbidden");
+      return positionSelection(view, intent, textBudget, renderContext);
+    }
     if (!local.has(kind) && !edits.has(kind)) return refuse("invalid");
     if (!allowed(view, kind)) return refuse("forbidden");
     const page = view.page;
