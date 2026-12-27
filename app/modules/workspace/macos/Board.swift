@@ -653,13 +653,38 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     didSet { if oldValue?.axis != guideDrag?.axis { window?.invalidateCursorRects(for: self) } }
   }
   private var marquee: Marquee?
+  enum VectorTool: String {
+    case pen = "PEN", pencil = "PENCIL"
+  }
   private enum DrawShape: String {
-    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME", section = "SECTION", polygon = "POLYGON"
-    case star = "STAR"
+    case rectangle = "RECTANGLE", ellipse = "ELLIPSE", line = "LINE", frame = "FRAME", section = "SECTION", polygon = "POLYGON", star = "STAR", pen = "PEN", pencil = "PENCIL"
 
     var name: String { rawValue.capitalized }
   }
   private var drawTool: DrawShape?
+  private struct VectorPoint {
+    var x: CGFloat
+    var y: CGFloat
+    var tangent: CGVector?
+
+    var payload: [String: Any] {
+      var point: [String: Any] = ["x": x, "y": y]
+      if let tangent { point["tangent"] = ["dx": tangent.dx, "dy": tangent.dy] }
+      return point
+    }
+  }
+  private struct VectorDraft {
+    let tool: VectorTool
+    let tab, page: String
+    let index, visit, revision: Int
+    let pane: Pane
+    var points = [VectorPoint]()
+    var cursor: CGPoint?
+    var straight = false
+  }
+  private var penDraft: VectorDraft?
+  private var penAnchor = false
+  private var pencilDraft: VectorDraft?
   private struct ShapeGeometry {
     let box: CGRect
     var rotation: CGFloat? = nil
@@ -3016,10 +3041,24 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     needsDisplay = true
   }
 
-  override func mouseExited(with event: NSEvent) { clearLoupe(); clearHover() }
+  override func mouseExited(with event: NSEvent) {
+    clearLoupe()
+    clearHover()
+    if start == nil && penDraft?.cursor != nil {
+      penDraft?.cursor = nil
+      needsDisplay = true
+    }
+  }
 
   override func mouseMoved(with event: NSEvent) {
     if sampleToken != nil { moveLoupe(to: convert(event.locationInWindow, from: nil)); return }
+    if start == nil, var draft = penDraft {
+      guard vectorCurrent(draft) else { cancelOperation(nil); return }
+      draft.cursor = vectorPoint(convert(event.locationInWindow, from: nil), in: draft)
+      penDraft = draft
+      needsDisplay = true
+      return
+    }
     updateHover(at: event.locationInWindow, command: event.modifierFlags.contains(.command))
   }
 
@@ -3794,6 +3833,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         }
       }
       let zoomRect = toolZoom?.index == index ? toolZoom?.box : nil
+      if let vector = (penDraft ?? pencilDraft), vector.index == index, !vector.points.isEmpty {
+        drawVectorDraft(vector)
+      }
       let draft = shapeDraft.flatMap { $0.index == index ? $0 : nil }
       if let draft, let rotation = draft.geometry.rotation, draft.box.width > 0 {
         let angle = rotation * .pi / 180
@@ -3957,8 +3999,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
        state?.activePane != next.activePane || state?.selection != next.selection {
       selectedGuide = nil
     }
-    if drawTool != nil && (replacing || state?.page != next.page || state?.visit != next.visit ||
-                          state?.activePane != next.activePane) { cancelOperation(nil) }
+    if (drawTool != nil && (replacing || state?.page != next.page || state?.visit != next.visit ||
+                            state?.activePane != next.activePane)) ||
+       ((penDraft != nil || pencilDraft != nil) && state?.revision != next.revision) { cancelOperation(nil) }
     preservingPaintSample = keepingPaintSample
     state = next
     preservingPaintSample = false
@@ -4721,8 +4764,112 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private func armPolygonalShape(_ shape: DrawShape) {
     guard state?.tour == false, !busy, start == nil, !hand, zoomKey == nil, resizing == nil, !canReplaceText,
           window?.makeFirstResponder(self) == true, !busy else { return }
-    clearHover()
+    if penDraft != nil { cancelOperation(nil) }
+    else { clearHover() }
     drawTool = shape
+  }
+  func armVector(_ tool: VectorTool) {
+    guard !closed, let state, !state.tour, !busy, start == nil, !hand, zoomKey == nil, resizing == nil,
+          !canReplaceText, !state.page.isEmpty, window?.makeFirstResponder(self) == true, !busy else { return }
+    if penDraft != nil { cancelOperation(nil) }
+    else { clearHover() }
+    drawTool = tool == .pen ? .pen : .pencil
+  }
+  func vectorBoolean(_ operation: String) {
+    guard !closed, let state, !state.tour, !busy, start == nil, resizing == nil,
+          !state.page.isEmpty, state.selection.count >= 2 else { return }
+    apply(["kind": "vector", "op": "boolean", "operation": operation, "ids": state.selection])
+  }
+  func vectorCommand(_ op: String) {
+    guard !closed, let state, !state.tour, !busy, start == nil, resizing == nil,
+          !state.page.isEmpty, !state.selection.isEmpty else { return }
+    if op == "reverseOpenPath" {
+      guard state.selection.count == 1, let id = state.selection.first else { return }
+      apply(["kind": "vector", "op": op, "id": id])
+      return
+    }
+    apply(["kind": "vector", "op": op, "ids": state.selection])
+  }
+  private func vectorCurrent(_ draft: VectorDraft) -> Bool {
+    guard !closed, let state, active == draft.tab, state.page == draft.page,
+          state.visit == draft.visit, state.revision == draft.revision,
+          (state.activePane ?? 0) == draft.index else { return false }
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    return surfaces.indices.contains(draft.index) && surfaces[draft.index] == draft.pane
+  }
+  private func vectorPoint(_ point: CGPoint, in draft: VectorDraft) -> CGPoint {
+    CGPoint(x: (point.x - draft.pane.origin.x) / draft.pane.scale,
+            y: (point.y - draft.pane.origin.y) / draft.pane.scale)
+  }
+  private func extendPencil(_ point: CGPoint, straight: Bool, in draft: inout VectorDraft) {
+    let world = vectorPoint(point, in: draft)
+    if let last = draft.points.last, last.x != world.x || last.y != world.y {
+      draft.points.append(VectorPoint(x: world.x, y: world.y))
+    }
+    draft.straight = straight
+  }
+  private func finishPen(closed: Bool) {
+    guard let draft = penDraft else { return }
+    let valid = !busy && vectorCurrent(draft)
+    cancelOperation(nil)
+    if valid && draft.points.count >= (closed ? 3 : 2) {
+      apply(["kind": "vector", "op": "penCommit", "points": draft.points.map(\.payload), "closed": closed])
+    }
+  }
+  private func drawVectorDraft(_ draft: VectorDraft) {
+    func project(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+      CGPoint(x: draft.pane.origin.x + x * draft.pane.scale, y: draft.pane.origin.y + y * draft.pane.scale)
+    }
+    guard let first = draft.points.first, let last = draft.points.last else { return }
+    Self.selectionColor.setStroke()
+    Self.selectionColor.setFill()
+    let path = NSBezierPath()
+    path.lineWidth = 1
+    path.move(to: project(first.x, first.y))
+    if draft.straight {
+      if abs(last.x - first.x) >= abs(last.y - first.y) { path.line(to: project(last.x, first.y)) }
+      else { path.line(to: project(first.x, last.y)) }
+    } else if draft.points.count > 1 {
+      for i in 1..<draft.points.count {
+        let previous = draft.points[i - 1], point = draft.points[i]
+        let a = previous.tangent, b = point.tangent
+        if a != nil || b != nil {
+          path.curve(to: project(point.x, point.y),
+                     controlPoint1: project(previous.x + (a?.dx ?? 0), previous.y + (a?.dy ?? 0)),
+                     controlPoint2: project(point.x - (b?.dx ?? 0), point.y - (b?.dy ?? 0)))
+        } else {
+          path.line(to: project(point.x, point.y))
+        }
+      }
+    }
+    path.stroke()
+    if draft.tool == .pen {
+      if let cursor = draft.cursor {
+        let guide = NSBezierPath()
+        guide.lineWidth = 1
+        guide.move(to: project(last.x, last.y))
+        guide.line(to: project(cursor.x, cursor.y))
+        guide.stroke()
+      }
+      func dot(_ center: CGPoint, _ radius: CGFloat) {
+        NSBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius,
+                                    width: radius * 2, height: radius * 2)).fill()
+      }
+      for point in draft.points {
+        if let tangent = point.tangent {
+          let left = project(point.x - tangent.dx, point.y - tangent.dy)
+          let right = project(point.x + tangent.dx, point.y + tangent.dy)
+          let handle = NSBezierPath()
+          handle.lineWidth = 1
+          handle.move(to: left)
+          handle.line(to: right)
+          handle.stroke()
+          dot(left, 2)
+          dot(right, 2)
+        }
+        dot(project(point.x, point.y), 3)
+      }
+    }
   }
   func queueLabelHistory(_ kind: String) -> Bool {
     finishMarkedInput()
@@ -4988,12 +5135,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard window?.firstResponder === self, let state, !state.tour else { return false }
     let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
     let key = event.charactersIgnoringModifiers
-    let letter = typesOther(event, comma: false) ? [1: "s", 3: "f", 15: "r", 31: "o", 37: "l"][Int(event.keyCode)] : key?.lowercased()
+    let letter = typesOther(event, comma: false) ? [1: "s", 3: "f", 15: "r", 31: "o", 35: "p", 37: "l"][Int(event.keyCode)] : key?.lowercased()
     let shapes: [String: DrawShape] = ["r": .rectangle, "o": .ellipse, "l": .line, "f": .frame]
     let shape = flags == [.shift] ? (letter == "s" ? DrawShape.section : nil) : flags.isEmpty ? letter.flatMap { shapes[$0] } : nil
-    if let shape {
+    if (flags.isEmpty || flags == [.shift]), letter == "p" {
+      if !event.isARepeat { armVector(flags == [.shift] ? .pencil : .pen) }
+    } else if let shape {
       if !event.isARepeat && !busy && start == nil && !hand && zoomKey == nil && resizing == nil {
-        clearHover()
+        if penDraft != nil { cancelOperation(nil) }
+        else { clearHover() }
         drawTool = shape
       }
     } else if flags == [.shift], event.keyCode == 5 || event.keyCode == 15 {
@@ -5123,6 +5273,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func flagsChanged(with event: NSEvent) {
+    if pencilDraft != nil {
+      pencilDraft?.straight = event.modifierFlags.contains(.shift)
+      needsDisplay = true
+    }
     if let start, let draw = shapeDraft, let point = draw.point {
       shapeDraft?.geometry = draw.geometry(from: start, to: point, constrain: event.modifierFlags.contains(.shift))
       needsDisplay = true
@@ -5383,6 +5537,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if event.keyCode == 48 && handleTab(event) { return }
     if event.keyCode == 53 && (start != nil || drawTool != nil) {
       cancelOperation(nil)
+    } else if (event.keyCode == 36 || event.keyCode == 76),
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              let draft = penDraft, draft.index == (state?.activePane ?? 0) {
+      if !event.isARepeat && start == nil { finishPen(closed: false) }
+      return
     } else if let source = selectedGuide, window?.firstResponder === self, state?.tour == false,
               !hiddenGuides.contains(active), start == nil, resizing == nil,
               event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
@@ -6452,6 +6611,29 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard !busy, start == nil, pane.scale >= minZoom,
             window?.makeFirstResponder(self) == true, let shape = drawTool, !busy else { return }
       selectedGuide = nil
+      if shape == .pen || shape == .pencil {
+        var draft = penDraft ?? VectorDraft(tool: shape == .pen ? .pen : .pencil, tab: active, page: state.page,
+                                            index: index, visit: state.visit, revision: state.revision, pane: pane)
+        guard vectorCurrent(draft) else { cancelOperation(nil); return }
+        let point = vectorPoint(p, in: draft)
+        if shape == .pen, draft.points.count >= 3, let first = draft.points.first,
+           hypot(first.x - point.x, first.y - point.y) * draft.pane.scale <= 8 {
+          finishPen(closed: true)
+          return
+        }
+        draft.points.append(VectorPoint(x: point.x, y: point.y))
+        draft.cursor = nil
+        start = p
+        if shape == .pen {
+          penDraft = draft
+          penAnchor = true
+        } else {
+          draft.straight = event.modifierFlags.contains(.shift)
+          pencilDraft = draft
+        }
+        needsDisplay = true
+        return
+      }
       start = p
       let parent = shape == .rectangle ? DrawFrame.target(in: state.drawFrames ?? [], at: pane.unproject(p)) : nil
       shapeDraft = ShapeDraft(shape: shape, tab: active, page: state.page, index: index,
@@ -6656,6 +6838,25 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     guard let start else { return }
     let p = convert(event.locationInWindow, from: nil)
+    if var draft = pencilDraft {
+      guard vectorCurrent(draft) else { cancelOperation(nil); return }
+      extendPencil(p, straight: event.modifierFlags.contains(.shift), in: &draft)
+      pencilDraft = draft
+      needsDisplay = true
+      return
+    }
+    if penAnchor, var draft = penDraft {
+      guard vectorCurrent(draft) else { cancelOperation(nil); return }
+      let point = vectorPoint(p, in: draft)
+      if let last = draft.points.indices.last {
+        let anchor = draft.points[last]
+        let dx = point.x - anchor.x, dy = point.y - anchor.y
+        draft.points[last].tangent = (dx != 0 || dy != 0) ? CGVector(dx: dx, dy: dy) : nil
+      }
+      penDraft = draft
+      needsDisplay = true
+      return
+    }
     if let draw = shapeDraft {
       shapeDraft?.point = p
       shapeDraft?.geometry = draw.geometry(from: start, to: p, constrain: event.modifierFlags.contains(.shift))
@@ -6779,6 +6980,23 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if labelDrag != nil {
       extendLabelDrag(event)
       labelDrag = nil
+      return
+    }
+    if penAnchor {
+      penAnchor = false
+      start = nil
+      return
+    }
+    if var draft = pencilDraft {
+      let valid = !busy && vectorCurrent(draft)
+      extendPencil(convert(event.locationInWindow, from: nil),
+                   straight: event.modifierFlags.contains(.shift), in: &draft)
+      pencilDraft = nil
+      start = nil
+      needsDisplay = true
+      if valid && draft.points.count >= 2 {
+        apply(["kind": "vector", "op": "pencilCommit", "points": draft.points.map(\.payload), "straight": draft.straight])
+      }
       return
     }
     if let draw = shapeDraft, let start {
@@ -6918,6 +7136,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     cancelPaintSample()
     drawTool = nil
     shapeDraft = nil
+    penDraft = nil
+    penAnchor = false
+    pencilDraft = nil
     labelDrag = nil
     let endingZoom = toolZoom != nil
     if endingZoom {

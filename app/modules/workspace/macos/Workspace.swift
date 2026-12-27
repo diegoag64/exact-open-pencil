@@ -284,6 +284,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitRectangleLabel(rectangle)
     try? emitPolygonLabel(polygon)
     try? emitStarLabel(star)
+    if let labels = module.forProperty("vectorLabels")?.forProperty(code), labels.isString {
+      try? emitVectorLabels(labels.toString())
+    }
     try? emitUndoLabel(undo)
     try? emitRedoLabel(redo)
     try? emitSelectLabels("\(selectAll)|\(selectInverse)")
@@ -460,8 +463,15 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .rectangle: board.insert()
       case .polygon: board.armPolygon()
       case .star: board.armStar()
-      case .pen, .pencil, .booleanUnion, .booleanSubtract, .booleanIntersect, .booleanExclude,
-           .flatten, .swapStrokeEndpoints, .reverseOpenPath: break
+      case .pen: board.armVector(.pen)
+      case .pencil: board.armVector(.pencil)
+      case .booleanUnion: board.vectorBoolean("UNION")
+      case .booleanSubtract: board.vectorBoolean("SUBTRACT")
+      case .booleanIntersect: board.vectorBoolean("INTERSECT")
+      case .booleanExclude: board.vectorBoolean("EXCLUDE")
+      case .flatten: board.vectorCommand("flatten")
+      case .swapStrokeEndpoints: board.vectorCommand("swapStrokeEndpoints")
+      case .reverseOpenPath: board.vectorCommand("reverseOpenPath")
       case .componentCreate, .componentSetCreate, .instanceCreate, .instanceReset, .instanceDetach: break
       case .undo(let fromPalette): board.history("undo", fromPalette: fromPalette)
       case .redo(let fromPalette): board.history("redo", fromPalette: fromPalette)
