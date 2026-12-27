@@ -44,7 +44,9 @@ export function attachBrowserAutomationTransport({ host, target, port, origin, t
   }
 
   async function onMessage({ data }) {
-    if (closed || !record(data) || !key(data.requestId)) return;
+    if (closed || !record(data)) return;
+    if (data.closed === true && fields(data, ["closed"])) return close();
+    if (!key(data.requestId)) return;
     const { method, requestId, params } = data;
     if (method === "cancel" && fields(data, ["method", "requestId"])) {
       pending.get(requestId)?.abort();
@@ -71,6 +73,7 @@ export function attachBrowserAutomationTransport({ host, target, port, origin, t
     port.removeEventListener("message", onMessage);
     port.removeEventListener("close", close);
     for (const controller of pending.values()) controller.abort();
+    port.postMessage({ closed: true });
     port.close();
   }
   port.addEventListener("message", onMessage);
@@ -84,7 +87,9 @@ export function createBrowserAutomationClient(port) {
   let closed = false;
 
   function onMessage({ data }) {
-    if (record(data) && record(data.reply)) pending.get(data.requestId)?.(data.reply);
+    if (!record(data)) return;
+    if (data.closed === true && fields(data, ["closed"])) close();
+    else if (record(data.reply)) pending.get(data.requestId)?.(data.reply);
   }
 
   function request(method, params = {}, { signal } = {}) {
@@ -120,6 +125,7 @@ export function createBrowserAutomationClient(port) {
     port.removeEventListener("message", onMessage);
     port.removeEventListener("close", close);
     for (const finish of pending.values()) finish(refuse("transport_error"));
+    port.postMessage({ closed: true });
     port.close();
   }
   port.addEventListener("message", onMessage);

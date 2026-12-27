@@ -424,6 +424,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         }
       case .closeInactive(let key): board.closeInactive(key)
       case .resolveClose(let choice): board.resolveClose(choice)
+      case .resolveAutomationConsent: break
       case .tour: board.tour()
       case .nextChapter: board.chapter(forward: true)
       case .previousChapter: board.chapter(forward: false)

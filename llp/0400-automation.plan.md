@@ -23,6 +23,6 @@
 
 ## Proof
 
-[Evidence](../evidence/0400.md) records the pinned source inventory, the Step 1 session adapter checks and the Step 2 transport probes through the fifth delivery: browser MessagePort transport, cancellation and scoped roots. The full `0400/automation` claim remains unmeasured.
+[Evidence](../evidence/0400.md) records the pinned source inventory, the Step 1 session adapter checks and the Step 2 transport probes. The sixth delivery wires browser automation into the live web workspace's trusted tab lifecycle and Contract consent dialog. Headless Chromium verified targeted permissions across two live workspace tabs. The full `0400/automation` claim remains unmeasured.
 
-Next: wire the browser transport into the workspace's trusted tab lifecycle and consent UI, then verify targeted permissions with live workspace tabs. Keep the 0204 prerequisite for broader layer editing and compare the remaining SDK and tool surface in Step 3. Leave Cloud pairing, hosted MCP and Cloud OAuth to 0403.
+Next: complete Step 3 verification. Create through each adapter and compare graph, events and errors; snapshot tool discovery, CLI JSON and exit codes; verify wrong-origin, invalid-credential and cross-tab refusals; and verify that one undo reverses a tool batch. Broader layer editing still requires 0204. Cloud pairing, hosted MCP and Cloud OAuth remain deferred to 0403.
