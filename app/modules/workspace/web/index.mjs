@@ -103,6 +103,9 @@ function splitLabelTyping({ input, preedit, point }, keepFocus = false) {
   input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
 }
 
+// The bound fields selected characters take as well as their layer.
+const rangeBindingFields = ["fills/0/color", "fontSize"];
+
 const endsLabelInput = ["choose", "activate", "closeTab", "newTab", "newDesign", "newBoard", "undo", "redo",
   "splitRight", "splitDown", "closePane", "focusPane", "nextPage", "previousPage"];
 
@@ -2886,12 +2889,13 @@ class Workspace {
       const { field } = target.dataset;
       const choice = this.state.variableBindings?.find(binding => binding.field === field);
       const variableId = target.value || null;
-      if (!choice || target.disabled || this.busy) {
-        target.value = choice?.boundVariableId ?? "";
-        return;
-      }
-      if (variableId !== choice.boundVariableId)
-        this.apply({ kind: "variableBinding", id: row.id, field, variableId });
+      const draft = rangeBindingFields.includes(field) && this.textSelection?.id === row.id ? this.textSelection : null;
+      if (!choice || target.disabled || this.busy || draft?.preedit || draft?.point || draft?.linking ||
+          (draft?.changed && !this.canFormatLabel(draft))) return this.inspectVariableBindings();
+      const range = this.hasBindingRange(draft);
+      if (!range && variableId === choice.boundVariableId) return;
+      const intent = { kind: "variableBinding", id: row.id, field, variableId };
+      this.applyLabelMenu(target, draft, intent, range);
     };
     this.vectorInspector = this.find(".vector-inspector");
     this.vectorCaps = [...this.vectorInspector.querySelectorAll("[data-end]")];
@@ -3433,6 +3437,7 @@ class Workspace {
     }
     this.axisGroup.hidden = this.textLengths.hidden = this.fontFace.parentElement.parentElement.hidden = this.features.hidden = this.paragraphLengths.hidden = this.lists.hidden = this.truncation.hidden = this.boxOptions.hidden = this.alignment.hidden = this.caseGroup.hidden = this.decorations.hidden = this.underlineOptions.hidden = this.colorGroup.hidden = true;
     this.linkGroup.hidden = true;
+    this.inspectVariableBindings();
     if (rejected !== undefined) {
       input.value = rejected;
       input.setAttribute("aria-invalid", "true");
@@ -3444,6 +3449,7 @@ class Workspace {
       selection.next = null;
       delete selection.caseStyle;
       this.inspectTypography();
+      this.inspectVariableBindings();
       selection.raster?.bitmap.close();
       Object.assign(selection, { raster: null, ready: false, caret: null, rects: result.rects, pathCaret: null, pathQuads: result.pathQuads });
       this.resetCaretBlink(selection);
@@ -3582,6 +3588,7 @@ class Workspace {
     input.onselectionchange = () => {
       if (this.textSelection !== selection) return;
       if (selection.changed && !input.hasAttribute("aria-invalid")) this.previewLabel(selection);
+      this.inspectVariableBindings();
       this.inspectSharedStyles();
     };
     input.onkeyup = e => {
@@ -4269,12 +4276,12 @@ class Workspace {
           }
           continue;
         }
-        if (toggle === "sharedStyle" && input.kind === "styleApplyRange" && label.text !== value) continue;
+        if (toggle === "inspectorIntent" && input.range && label.text !== value) continue;
         const revision = this.state.revision;
         const direction = this.labelDirection(label);
         try {
-          const intent = toggle === "sharedStyle"
-            ? input.kind === "styleApplyRange" ? { ...input, start, end } : input
+          const intent = toggle === "inspectorIntent"
+            ? input.range ? { ...input.intent, start, end } : input.intent
             : { kind: "formatText", id: label.id, toggle, start, end, input };
           if (preview) preview.intent = intent;
           await this.applyOnce(intent);
@@ -4339,6 +4346,7 @@ class Workspace {
     selection.input.onblur = null;
     selection.input.remove();
     this.inspectLink();
+    this.inspectVariableBindings();
     this.inspectSharedStyles();
     if (focused && repaint && !this.closed) selection.canvas.focus({ preventScroll: true });
     selection.raster?.bitmap.close();
@@ -5523,7 +5531,7 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -7073,11 +7081,14 @@ class Workspace {
     group.hidden = !choices.length;
     if (group.children.length !== choices.length ||
         choices.some(({ field }, index) => group.children[index].dataset.field !== field)) {
+      // Removing a focused menu would blur it and end the text edit.
+      if (group.contains(this.host.shadowRoot.activeElement)) this.textSelection?.input.focus({ preventScroll: true });
       group.replaceChildren(...choices.map(({ field }) => {
         const label = document.createElement("label");
         label.dataset.field = field;
         const select = document.createElement("select");
         select.dataset.field = field;
+        if (rangeBindingFields.includes(field)) this.bindLabelMenu(select);
         label.append(document.createElement("span"), select);
         return label;
       }));
@@ -7088,7 +7099,10 @@ class Workspace {
       const options = [{ id: "", name: none }, ...variables.map(({ id, name, collectionName }) => ({
         id, name: collectionName ? `${collectionName} / ${name}` : name,
       }))];
-      if (boundVariableId !== null && !variables.some(({ id }) => id === boundVariableId))
+      const draft = this.textSelection?.id === row.id ? this.textSelection : null;
+      const range = rangeBindingFields.includes(field) && this.hasBindingRange(draft);
+      if (range) options.unshift({ id: "__range__", name: "—", disabled: true });
+      else if (boundVariableId !== null && !variables.some(({ id }) => id === boundVariableId))
         options.push({ id: boundVariableId, name: unavailable, disabled: true });
       if (select.options.length !== options.length ||
           options.some(({ id, name, disabled }, i) => select.options[i].value !== id ||
@@ -7098,8 +7112,9 @@ class Workspace {
           option.disabled = !!disabled;
           return option;
         }));
-      select.value = boundVariableId ?? "";
-      select.disabled = this.busy;
+      if (range) select.selectedIndex = 0;
+      else select.value = boundVariableId ?? "";
+      select.disabled = this.busy && !(this.retainingLabel && select === this.formatDestination);
     });
   }
   vectorRadiusContext() {
@@ -7327,11 +7342,38 @@ class Workspace {
   }
   isLabelFormatControl(control) {
     return this.typography.includes(control) ||
-      !!(control?.matches("select[data-style-kind]") && this.sharedStyleGroup.contains(control));
+      !!(control?.matches("select[data-style-kind]") && this.sharedStyleGroup.contains(control)) ||
+      !!(rangeBindingFields.includes(control?.dataset.field) && this.variableBindingGroup.contains(control));
   }
-  hasSharedStyleRange(label, kind) {
-    return label?.changed && (kind === "text" || kind === "fill") &&
-      label.input.selectionStart < label.input.selectionEnd;
+  hasLabelRange(label) {
+    return label?.changed && label.input.selectionStart < label.input.selectionEnd;
+  }
+  // Until its first edit, a text draft highlights every character over an empty field.
+  hasBindingRange(label) {
+    return label?.changed ? this.hasLabelRange(label)
+      : !!label?.text && !label.pathQuads && !label.text.includes("\r");
+  }
+  bindLabelMenu(select) {
+    select.onpointerdown = () => {
+      if (this.textSelection && this.isLabelFormatControl(select)) select.focus({ preventScroll: true });
+    };
+    select.onkeydown = event => {
+      if (event.key === "Escape" && this.textSelection) {
+        event.stopPropagation();
+        this.textSelection.input.focus({ preventScroll: true });
+      }
+    };
+    select.onblur = event => {
+      const draft = this.textSelection;
+      if (draft && this.host.shadowRoot.activeElement !== select &&
+          event.relatedTarget !== draft.input && !this.isLabelFormatControl(event.relatedTarget)) this.finishLabelInput();
+    };
+  }
+  // A text edit in progress takes the intent after its pending typing.
+  applyLabelMenu(select, draft, intent, range) {
+    if (!draft?.changed && !range) return this.apply(intent);
+    this.formatDestination = select;
+    return this.formatLabel(draft, "inspectorIntent", undefined, { intent, range });
   }
   inspectSharedStyles(row = this.selected()) {
     const group = this.sharedStyleGroup;
@@ -7352,36 +7394,19 @@ class Workspace {
         entry.dataset.styleKind = kind;
         const label = document.createElement("label"), select = document.createElement("select");
         select.dataset.styleKind = kind;
-        select.onpointerdown = () => {
-          if (this.textSelection) select.focus({ preventScroll: true });
-        };
-        select.onkeydown = event => {
-          if (event.key === "Escape" && this.textSelection) {
-            event.stopPropagation();
-            this.textSelection.input.focus({ preventScroll: true });
-          }
-        };
-        select.onblur = event => {
-          const draft = this.textSelection;
-          if (draft && this.host.shadowRoot.activeElement !== select &&
-              event.relatedTarget !== draft.input && !this.isLabelFormatControl(event.relatedTarget)) this.finishLabelInput();
-        };
+        this.bindLabelMenu(select);
         select.onchange = () => {
           const choice = this.state.sharedStyles.find(style => style.kind === kind);
           const styleId = select.value || null;
           const draft = this.textSelection?.id === row.id ? this.textSelection : null;
-          const range = this.hasSharedStyleRange(draft, kind);
+          const range = (kind === "text" || kind === "fill") && this.hasLabelRange(draft);
           if (this.busy || !choice || draft?.preedit || draft?.point || draft?.linking ||
+              (draft?.changed && !this.canFormatLabel(draft)) ||
               (styleId !== null && !choice.styles.some(style => style.id === styleId)))
             return this.inspectSharedStyles();
           if (!range && styleId === choice.styleId) return;
           const intent = { kind: range ? "styleApplyRange" : "styleApply", id: row.id, styleKind: kind, styleId };
-          if (draft?.changed) {
-            if (!this.canFormatLabel(draft)) return this.inspectSharedStyles();
-            this.formatDestination = select;
-            return this.formatLabel(draft, "sharedStyle", undefined, intent);
-          }
-          this.apply(intent);
+          this.applyLabelMenu(select, draft, intent, range);
         };
         label.append(document.createElement("span"), select);
         entry.append(label);
@@ -7420,7 +7445,7 @@ class Workspace {
       text.textContent = kindLabels[kind];
       const options = [{ id: "", name: none }, ...styles];
       const draft = this.textSelection?.id === row.id ? this.textSelection : null;
-      const range = this.hasSharedStyleRange(draft, kind);
+      const range = (kind === "text" || kind === "fill") && this.hasLabelRange(draft);
       if (range) options.unshift({ id: "__range__", name: "—", disabled: true });
       else if (styleId !== null && !styles.some(style => style.id === styleId))
         options.push({ id: styleId, name: missing ? unavailable : currentName, disabled: true });
