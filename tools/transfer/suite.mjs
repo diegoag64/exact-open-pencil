@@ -1019,6 +1019,9 @@ test("crop affects only the first image fill and undoes as one edit", () => {
   assert.throws(() => controller.applyImageCrop({ doc, nodeId: "missing", crop }), error("MALFORMED_PAYLOAD"));
   assert.throws(() => controller.applyImageCrop({ doc: mediaDocument(), nodeId: "target", crop }),
     error("MALFORMED_PAYLOAD"));
+  assert.throws(() => controller.applyImageCrop({
+    doc: mediaDocument([{ ...original, visible: false }]), nodeId: "target", crop,
+  }), error("MALFORMED_PAYLOAD"));
   assert.throws(() => controller.applyImageCrop({ doc, nodeId: "target", crop, signal: AbortSignal.abort() }),
     error("CANCELLED"));
   assert.deepEqual(doc.snapshot(), before);
@@ -1048,6 +1051,7 @@ test("replacement deduplicates, preserves crop by default and retains the origin
   assert.deepEqual([imageScaleMode, imageTransform, cropRect], ["FILL", undefined, undefined]);
   doc.undo();
   for (const [patch, code] of [[{ bytes: bytes("") }, "MALFORMED_PAYLOAD"],
+    [{ doc: mediaDocument([{ type: "IMAGE", visible: false }]) }, "MALFORMED_PAYLOAD"],
     [{ bytes: bytes("oversized") }, "PAYLOAD_TOO_LARGE"], [{ mimeType: "text/html" }, "UNSUPPORTED_FLAVOR"],
     [{ nodeId: "missing" }, "MALFORMED_PAYLOAD"], [{ signal: AbortSignal.abort() }, "CANCELLED"],
     [{ editableLink: { url: "javascript:run()" } }, "PERMISSION_DENIED"]]) {

@@ -16,16 +16,36 @@ const frame = graph.createNode("FRAME", page.id, {
   name: "Column", x: 24, y: 16, width: 100, height: 104,
   layoutMode: "VERTICAL", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
   paddingLeft: 12, paddingTop: 8, paddingBottom: 8, itemSpacing: 4,
-  ...(step === "8" ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
+  ...(["8", "9"].includes(step) ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
+  ...(step === "9" ? { paddingRight: 12 } : {}),
   fills: fill(0.2, 0.25, 0.3),
 });
 graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
 graph.createNode("RECTANGLE", frame.id, { name: "Orange", width: 68, height: 16, fills: fill(1, 0.5, 0) });
-if (["5", "7", "8"].includes(step)) {
+if (["5", "7", "8", "9", "10", "11"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: 148, y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
 } else await addWorkerFrames();
+if (step === "10" || step === "11") {
+  if (step === "10") {
+    graph.createNode("FRAME", page.id, { name: "Grid", x: 212, y: 16, width: 88, height: 80, layoutMode: "GRID" });
+  }
+  const row = graph.createNode("FRAME", page.id, { name: "Row", x: 324, y: 16, width: 100, height: 80,
+    layoutMode: "HORIZONTAL", layoutWrap: "WRAP", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
+    ...(step === "11" ? { primaryAxisSizing: "HUG", fills: fill(0.68, 0.38, 0.6) } : {}) });
+  graph.createNode("RECTANGLE", row.id, { width: 24, height: 20, fills: fill(0, 0, 1) });
+}
+if (step === "4") {
+  graph.createNode("VECTOR", page.id, { name: "Hidden vector", width: 30, height: 30, visible: false });
+  graph.createNode("BOOLEAN_OPERATION", page.id, { name: "Hidden Boolean", width: 30, height: 30, visible: false });
+}
+if (step === "11") {
+  graph.createNode("FRAME", page.id, { name: "Plain frame", x: 148, y: 80, width: 48, height: 40, fills: fill(0.9, 0.6, 0.5) });
+  graph.createNode("FRAME", page.id, { name: "Relative frame", x: 212, y: 120, width: 88, height: 40,
+    layoutMode: "HORIZONTAL", primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
+    relativeWidth: { percent: 50, basis: "VIEWPORT" }, fills: fill(0.55, 0.72, 0.28) });
+}
 computeAllLayouts(graph);
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "layout.fig"), data);
@@ -74,17 +94,31 @@ const boxes = () => {
 };
 computeAllLayouts(reference);
 const trace = [boxes()];
-if (step === "8") {
-  for (const update of [{ paddingRight: 19 }, { paddingBottom: 21 }, { paddingLeft: 27 }]) {
+if (["8", "9", "10", "11"].includes(step)) {
+  const changes = step === "11"
+    ? [{ counterAxisSizing: "HUG" }, { primaryAxisSizing: "HUG" },
+       { counterAxisSizing: "FIXED" }, { primaryAxisSizing: "FIXED" }]
+    : step === "10"
+    ? [{ primaryAxisAlign: "MAX", counterAxisAlign: "CENTER" },
+       { primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "CENTER" },
+       { primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "MAX" }]
+    : step === "9"
+    ? [{ paddingLeft: 24, paddingRight: 24 }, { paddingTop: 16, paddingBottom: 16 }]
+    : [{ paddingRight: 19 }, { paddingBottom: 21 }, { paddingLeft: 27 }];
+  for (const update of changes) {
     editor.updateNodeWithUndo(id, update);
     trace.push(boxes());
   }
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < changes.length; i++) {
     editor.undo.undo();
     trace.push(boxes());
   }
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < changes.length; i++) {
     editor.undo.redo();
+    trace.push(boxes());
+  }
+  if (step === "10") {
+    editor.updateNodeWithUndo(id, { primaryAxisAlign: "MIN", counterAxisAlign: "MAX" });
     trace.push(boxes());
   }
 } else if (step === "7") {

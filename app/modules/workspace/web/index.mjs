@@ -9,7 +9,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
-import { gapLabels, paddingLabels } from "./locale.mjs";
+import { flexAlignmentLabels, gapLabels, imageReplacementLabels, paddingLabels, sizingLabels, vectorLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -17,7 +17,9 @@ import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRg
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { bindWebWorkspace, captureWebTransfer, writeWebSelection } from "./transfer.mjs";
+import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, writeWebSelection } from "./transfer.mjs";
+
+const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 
 // Match the pinned color model. Picking a hue gives neutral colors
 // saturation, and black also gains brightness.
@@ -460,6 +462,38 @@ function findLayer(rows, id) {
   }
 }
 
+const paddingPairs = new Map([
+  ["paddingHorizontal", ["paddingLeft", "paddingRight"]],
+  ["paddingVertical", ["paddingTop", "paddingBottom"]],
+]);
+
+const flexPositions = ["MIN", "CENTER", "MAX"];
+
+function flexAlignmentValue(row, index) {
+  const vertical = row.layoutMode === "VERTICAL";
+  const x = flexPositions[index % 3], y = flexPositions[Math.floor(index / 3)];
+  return { primary: vertical ? y : x, counter: vertical ? x : y };
+}
+
+function flexAlignmentIntent(row, action) {
+  if (row?.id !== action.id || !row.primaryAxisAlign) return;
+  if (action.auto && (row.layoutWrap === "WRAP" || !flexPositions.includes(row.counterAxisAlign))) return;
+  const automatic = row.layoutWrap !== "WRAP" && row.primaryAxisAlign === "SPACE_BETWEEN";
+  const value = action.auto
+    ? { primary: automatic ? "MIN" : "SPACE_BETWEEN", counter: row.counterAxisAlign }
+    : flexAlignmentValue(row, action.index);
+  if (automatic && !action.auto) value.primary = "SPACE_BETWEEN";
+  if (value.primary !== row.primaryAxisAlign || value.counter !== row.counterAxisAlign)
+    return { kind: "layout", id: row.id, field: "alignment", value };
+}
+
+function layoutFieldValue(row, field) {
+  const pair = paddingPairs.get(field);
+  if (!pair) return row?.[field];
+  const [first, second] = pair;
+  if (row?.[first] === row?.[second]) return row?.[first];
+}
+
 function layerRows(row) {
   // Selected frames in a closed section have no part of their own.
   const children = [...(row.parts ?? row.contents ?? []), ...(row.picked ?? [])];
@@ -627,6 +661,54 @@ function strokeLine(ctx, x, y, endX, endY) {
   ctx.moveTo(x, y);
   ctx.lineTo(endX, endY);
   ctx.stroke();
+}
+
+const booleanOperations = new Map([
+  ["booleanUnion", "UNION"], ["booleanSubtract", "SUBTRACT"],
+  ["booleanIntersect", "INTERSECT"], ["booleanExclude", "EXCLUDE"],
+]);
+
+function drawVectorDraft(ctx, draft, ratio) {
+  const { points, cursor, straight, pressView: { left, top, scale } } = draft;
+  const first = points[0], last = points.at(-1);
+  ctx.save();
+  ctx.setTransform(scale * ratio, 0, 0, scale * ratio, left * ratio, top * ratio);
+  ctx.strokeStyle = ctx.fillStyle = selectionColor;
+  ctx.lineWidth = 1 / scale;
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  if (straight) {
+    if (Math.abs(last.x - first.x) >= Math.abs(last.y - first.y)) ctx.lineTo(last.x, first.y);
+    else ctx.lineTo(first.x, last.y);
+  } else {
+    for (let i = 1; i < points.length; i++) {
+      const previous = points[i - 1], point = points[i];
+      const a = previous.tangent, b = point.tangent;
+      if (a || b) {
+        ctx.bezierCurveTo(previous.x + (a?.dx ?? 0), previous.y + (a?.dy ?? 0),
+          point.x - (b?.dx ?? 0), point.y - (b?.dy ?? 0), point.x, point.y);
+      } else ctx.lineTo(point.x, point.y);
+    }
+  }
+  ctx.stroke();
+  if (draft.tool === "PEN") {
+    if (cursor) strokeLine(ctx, last.x, last.y, cursor.x, cursor.y);
+    const dot = (x, y, radius) => {
+      ctx.beginPath();
+      ctx.arc(x, y, radius / scale, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    for (const { x, y, tangent } of points) {
+      if (tangent) {
+        const { dx, dy } = tangent;
+        strokeLine(ctx, x - dx, y - dy, x + dx, y + dy);
+        dot(x - dx, y - dy, 2);
+        dot(x + dx, y + dy, 2);
+      }
+      dot(x, y, 3);
+    }
+  }
+  ctx.restore();
 }
 
 function drawSelectionOutlines(ctx, outlines, scale, single) {
@@ -1013,14 +1095,33 @@ class Workspace {
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
             <label>Y<input type="number" step="any" disabled></label></div>
-          <div class="fields flex-gap" data-layout-field="itemSpacing" hidden>
-            <label><span></span><input type="number" step="any" min="0" disabled></label>
+          <button type="button" id="replace-image" hidden disabled></button>
+          <input type="file" id="replacement-image" accept="${replacementImageTypes.join(",")}" hidden>
+          <div class="fields layout-sizing" hidden>
+            ${["widthSizing", "heightSizing"].map(field => `<label><span></span>
+              <select data-sizing-field="${field}" disabled>
+                <option value="FIXED"></option><option value="HUG"></option>
+                <option value="RELATIVE" disabled hidden></option>
+              </select>
+            </label>`).join("")}
+          </div>
+          <div class="flex-alignment fields" hidden>
+            <div class="flex-align-grid" role="group" dir="ltr"></div>
+            <div>
+              <div data-layout-field="itemSpacing" hidden>
+                <label><span></span><input type="number" step="any" min="0" disabled></label>
+              </div>
+              <button type="button" class="auto-gap" aria-pressed="false" disabled hidden></button>
+            </div>
           </div>
           <div class="fields">
+            <label data-layout-field="paddingHorizontal" hidden><span></span><input type="number" step="any" min="0" disabled></label>
+            <label data-layout-field="paddingVertical" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingTop" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingRight" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingBottom" hidden><span></span><input type="number" step="any" min="0" disabled></label>
             <label data-layout-field="paddingLeft" hidden><span></span><input type="number" step="any" min="0" disabled></label>
+            <button type="button" class="padding-toggle" aria-pressed="false" hidden></button>
           </div>
           <div class="text-link" hidden>
             <label><span></span><input type="url" data-property="text-link" dir="auto" autocomplete="off" spellcheck="false"></label>
@@ -1290,7 +1391,47 @@ class Workspace {
         selection.canvas.focus({ preventScroll: true });
       }
     };
-    this.file = this.find('[type="file"]');
+    this.file = this.find('[accept=".fig"]');
+    this.replaceImageButton = this.find("#replace-image");
+    const replacement = this.find("#replacement-image");
+    let imageChoice;
+    this.replaceImageButton.onclick = () => {
+      const tab = this.tabs.get(this.active);
+      if (!this.state?.imageTarget || !tab?.worker || this.busy) return;
+      const { imageTarget, page, activePane, visit, revision } = this.state;
+      imageChoice = { tab, worker: tab.worker, nodeId: imageTarget, page, activePane, visit, revision };
+      replacement.click();
+    };
+    replacement.oncancel = () => { imageChoice = undefined; };
+    replacement.onchange = async () => {
+      const file = replacement.files[0];
+      replacement.value = "";
+      const choice = imageChoice;
+      if (!file || !choice) {
+        imageChoice = undefined;
+        return;
+      }
+      const { tab, worker, nodeId, page, activePane, visit, revision } = choice;
+      const isCurrent = () => !this.closed && !this.busy && this.tabs.get(this.active) === tab &&
+        this.worker === worker && this.state?.imageTarget === nodeId && this.state.page === page &&
+        this.state.activePane === activePane && this.state.visit === visit && this.state.revision === revision;
+      if (!isCurrent()) {
+        imageChoice = undefined;
+        return;
+      }
+      const mimeType = file.type;
+      let bytes;
+      try {
+        if (replacementImageTypes.includes(mimeType) && file.size && file.size <= DEFAULT_MAX_PAYLOAD_BYTES)
+          bytes = new Uint8Array(await file.arrayBuffer());
+      } catch { /* An unreadable file is handled like an invalid image. */ }
+      if (imageChoice !== choice) return;
+      imageChoice = undefined;
+      if (!isCurrent()) return;
+      if (!bytes) return this.notice(imageReplacementLabels[this.language][1], true);
+      this.activeCanvas().focus({ preventScroll: true });
+      await this.canvasTransfer("replaceImage", { doc: tab, nodeId, bytes, mimeType, resetCrop: false });
+    };
     this.boxOptions = this.find(".text-box-options");
     this.axisGroup = this.find(".font-axes");
     this.textLengths = this.find(".text-lengths");
@@ -2092,6 +2233,43 @@ class Workspace {
     this.layoutFields = [...root.querySelectorAll("[data-layout-field]")].map(group => ({
       group, input: group.querySelector("input"), field: group.dataset.layoutField, draft: null,
     }));
+    this.layoutSizing = this.find(".layout-sizing");
+    this.sizingMenus = [...this.layoutSizing.querySelectorAll("select")];
+    for (const menu of this.sizingMenus) menu.onchange = () => this.setLayoutSizing(menu);
+    this.individualPadding = false;
+    this.paddingToggle = this.find(".padding-toggle");
+    this.paddingToggle.onclick = () => {
+      this.individualPadding = !this.individualPadding;
+      this.inspect();
+    };
+    this.flexAlignment = this.find(".flex-alignment");
+    const flexGrid = this.flexAlignment.firstElementChild;
+    this.flexAlignButtons = Array.from({ length: 9 }, (_, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.onclick = () => this.setFlexAlignment({ index });
+      return button;
+    });
+    flexGrid.append(...this.flexAlignButtons);
+    flexGrid.addEventListener("focusin", event => this.alignmentTabStop(flexGrid, event.target));
+    flexGrid.addEventListener("focusout", event => {
+      if (!flexGrid.contains(event.relatedTarget)) this.alignmentTabStop(flexGrid);
+    });
+    flexGrid.onkeydown = event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const index = this.flexAlignButtons.indexOf(event.target);
+      if (index < 0 || event.target.disabled) return;
+      const x = index % 3, y = Math.floor(index / 3);
+      const next = { ArrowLeft: index - Number(x > 0), ArrowRight: index + Number(x < 2),
+        ArrowUp: index - 3 * Number(y > 0), ArrowDown: index + 3 * Number(y < 2),
+        Home: 0, End: 8 }[event.key];
+      if (typeof next !== "number") return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.flexAlignButtons[next].focus();
+    };
+    this.autoGap = this.find(".auto-gap");
+    this.autoGap.onclick = () => this.setFlexAlignment({ auto: true });
     // Contract's hostless test runner cannot mount pointerdown yet. Only
     // handle the auxiliary button on a declared tab owned by this workspace.
     this.middleClose = event => {
@@ -2274,11 +2452,16 @@ class Workspace {
     };
     this.cancelMove = () => {
       this.drawTool = null;
+      const pen = this.penDraft;
+      this.penDraft = null;
       this.clearHover();
       this.releaseZoom();
       this.cancelWheel();
       this.releaseHand();
-      if (!this.drag) return;
+      if (!this.drag) {
+        if (pen) this.paint();
+        return;
+      }
       const { canvas, pointer, mapPane } = this.drag;
       const capture = mapPane?.map ?? canvas;
       if (mapPane?.overview) delete mapPane.overview.grab;
@@ -3420,11 +3603,16 @@ class Workspace {
     this.retainingLabel = !!retained;
     let followUp, failure;
     this.busy = true;
+    this.replaceImageButton.disabled = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
+      for (const menu of this.sizingMenus) menu.disabled = true;
+      this.paddingToggle.disabled = true;
+      for (const button of this.flexAlignButtons) button.disabled = true;
+      this.autoGap.disabled = true;
     }
     this.navigating = navigating;
     this.editing = editing;
@@ -3538,9 +3726,14 @@ class Workspace {
     }
     return this.run(async () => {
       this.transferring = tab;
-      await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
-        nodeId, crop, bytes, mimeType, resetCrop,
-        revision: this.state.revision, pane: this.state.activePane });
+      try {
+        await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
+          nodeId, crop, bytes, mimeType, resetCrop,
+          revision: this.state.revision, pane: this.state.activePane });
+      } catch (error) {
+        if (action !== "replaceImage") throw error;
+        throw Error(imageReplacementLabels[this.language][1]);
+      }
     }).finally(() => {
       this.transferring = null;
       if (!channel) return;
@@ -3580,6 +3773,7 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    this.replaceImageButton.textContent = imageReplacementLabels[code][0];
     const [warning, support, dismiss] = gamutLabels[code];
     this.gamut.querySelector("span").textContent = warning;
     this.gamut.querySelector("a").textContent = support;
@@ -3720,6 +3914,8 @@ class Workspace {
     this.events.emit("minimapShown", !this.hideMinimap);
     this.events.emit("rectangleLabel", editLabels[code].rectangle);
     this.events.emit("polygonLabel", editLabels[code].polygon);
+    this.events.emit("starLabel", editLabels[code].star);
+    this.events.emit("vectorLabels", vectorLabels[code]);
     for (const button of this.mobileHistory) {
       button.title = editLabels[code][button.dataset.action];
       button.setAttribute("aria-label", button.title);
@@ -4062,11 +4258,34 @@ class Workspace {
         return this.apply(null, { op: "chapter", forward: name === "nextChapter" });
       return;
     }
-    if (name === "polygon") {
+    if (name === "polygon" || name === "star" || name === "pen" || name === "pencil") {
       if (this.busy || this.drag || this.hand || this.zoomKey || this.textSelection) return;
+      if ((name === "pen" || name === "pencil") && (this.closed || !this.tabs.has(this.active) || !this.worker ||
+          !this.state.page || !Number.isInteger(this.state.revision))) return;
       this.activeCanvas().focus();
-      this.clearHover();
-      this.drawTool = "POLYGON";
+      if (this.penDraft) this.cancelMove();
+      else this.clearHover();
+      this.drawTool = name.toUpperCase();
+      return;
+    }
+    const operation = booleanOperations.get(name);
+    if (operation || ["flatten", "swapStrokeEndpoints", "setStrokeEndpoint", "reverseOpenPath",
+      "setVertexCornerRadius"].includes(name)) {
+      const { selection: ids, page, revision } = this.state;
+      if (this.closed || this.busy || !this.tabs.has(this.active) || !this.worker || !page ||
+          !Number.isInteger(revision) || !ids.length) return;
+      const [id] = ids;
+      if (operation) {
+        if (ids.length >= 2) return this.apply({ kind: "vector", op: "boolean", operation, ids });
+      } else if (name === "setVertexCornerRadius") {
+        const { vertexIndex, radius } = args;
+        if (ids.length === 1) return this.apply({ kind: "vector", op: name, id, vertexIndex, radius });
+      } else if (name === "reverseOpenPath") {
+        if (ids.length === 1) return this.apply({ kind: "vector", op: name, id });
+      } else if (name === "setStrokeEndpoint") {
+        const { end, cap } = args;
+        return this.apply({ kind: "vector", op: name, ids, end, cap });
+      } else return this.apply({ kind: "vector", op: name, ids });
       return;
     }
     if (name === "toggleMinimap") {
@@ -4342,6 +4561,7 @@ class Workspace {
       };
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || message.op === "open" ||
+          (message.op === "transfer" && message.action === "replaceImage") ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
@@ -4671,10 +4891,17 @@ class Workspace {
       }
       // Rebase each committed axis on the last reply before running the queued command.
       while (this.pendingEdits.length && !this.closed) {
-        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout } = this.pendingEdits.shift();
+        const { id, axis, value, history, fromPalette, move, selection, guide, tick, format, layout, alignment } = this.pendingEdits.shift();
+        if (alignment) {
+          const intent = flexAlignmentIntent(this.selected(), alignment);
+          if (intent) await this.applyOnce(intent);
+          continue;
+        }
         if (layout) {
           const row = findLayer(this.state.rows, layout.id);
-          if (row?.[layout.field] != null && row[layout.field] !== layout.value) await this.applyOnce(layout);
+          const fields = paddingPairs.get(layout.field) ?? [layout.field];
+          if (fields.every(field => row?.[field] != null) && fields.some(field => row[field] !== layout.value))
+            await this.applyOnce(layout);
           continue;
         }
         if (format) {
@@ -4820,6 +5047,10 @@ class Workspace {
     });
     let key;
     try {
+      if (tab.state.dirty) {
+        const draft = await tab.draft.flush();
+        if (!draft.ok) throw draft.error ?? Error("Draft was not written");
+      }
       key = await storeCopy(new File([data], name, { type: "application/octet-stream" }));
     } catch (error) {
       throw new DocumentFailure("write", error);
@@ -4939,7 +5170,8 @@ class Workspace {
   update(state) {
     if (this.closed) return;
     if (this.drawTool && (this.state?.page !== state.page || this.state?.visit !== state.visit ||
-        this.state?.activePane !== state.activePane)) this.cancelMove();
+        this.state?.activePane !== state.activePane ||
+        ((this.penDraft || this.drag?.pencilDraft) && this.state?.revision !== state.revision))) this.cancelMove();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -5139,7 +5371,7 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography];
+    return [...this.fields, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), this.linkInput, ...this.typography];
   }
   alignmentTabStop(group, button = group.querySelector('[aria-pressed="true"]') ?? group.firstElementChild) {
     for (const choice of group.children) choice.tabIndex = choice === button ? 0 : -1;
@@ -5382,29 +5614,100 @@ class Workspace {
   layoutEdit(entry, row = this.selected()) {
     const draft = entry.draft;
     const value = entry.input.valueAsNumber;
+    const current = layoutFieldValue(row, entry.field);
     if ((this.busy && !this.editing) || draft?.tab !== this.active || draft?.id !== row?.id ||
-        row?.[entry.field] == null || value === row[entry.field] ||
+        current == null || value === current ||
         !Number.isFinite(Math.fround(value)) || value < 0) return;
     return { kind: "layout", id: row.id, field: entry.field, value };
   }
   labelLayout(row = this.selected()) {
     const gap = gapLabels[this.language] ?? gapLabels.en;
     const padding = paddingLabels[this.language] ?? paddingLabels.en;
+    const [alignment, auto, ...positions] = flexAlignmentLabels[this.language] ?? flexAlignmentLabels.en;
+    const [width, height, ...modes] = sizingLabels[this.language] ?? sizingLabels.en;
+    for (const [index, menu] of this.sizingMenus.entries()) {
+      menu.previousElementSibling.textContent = index ? height : width;
+      for (const [option, label] of modes.entries()) menu.options[option].textContent = label;
+    }
     for (const { input, field } of this.layoutFields) {
       input.previousElementSibling.textContent = field === "itemSpacing" ? gap[row?.layoutMode] ?? "" : padding[field];
     }
+    this.paddingToggle.textContent = padding.individualPadding;
+    this.flexAlignment.firstElementChild.setAttribute("aria-label", alignment);
+    this.autoGap.textContent = auto;
+    this.autoGap.setAttribute("aria-label", (gap[row?.layoutMode] ?? "") + ": " + auto);
+    for (const [index, button] of this.flexAlignButtons.entries())
+      button.setAttribute("aria-label", positions[Math.floor(index / 3)] + ", " + positions[3 + index % 3]);
+  }
+  setLayoutSizing(menu) {
+    const row = this.selected();
+    const field = menu.dataset.sizingField, value = menu.value;
+    if (menu.disabled || row?.[field] == null || (value !== "FIXED" && value !== "HUG")) return;
+    const layout = { kind: "layout", id: row.id, field, value };
+    if (this.editing) this.pendingEdits.push({ layout });
+    else if (row[field] !== value) this.apply(layout);
+  }
+  inspectLayoutSizing(row) {
+    this.layoutSizing.hidden = row?.widthSizing == null;
+    for (const menu of this.sizingMenus) {
+      menu.disabled = this.layoutSizing.hidden || (this.busy && !this.editing);
+      const field = menu.dataset.sizingField;
+      const pending = this.pendingEdits.findLast(edit => edit.layout?.field === field && edit.layout.id === row?.id);
+      const value = pending?.layout.value ?? row?.[field] ?? "";
+      menu.options[2].hidden = value !== "RELATIVE";
+      menu.value = value;
+    }
+  }
+  setFlexAlignment(choice) {
+    const row = this.selected();
+    if (!row?.primaryAxisAlign || (this.busy && !this.editing)) return;
+    const alignment = { ...choice, id: row.id };
+    if (this.editing) this.pendingEdits.push({ alignment });
+    else {
+      const intent = flexAlignmentIntent(row, alignment);
+      if (intent) this.apply(intent);
+    }
+  }
+  inspectFlexAlignment(row) {
+    const visible = row?.primaryAxisAlign != null;
+    const disabled = !visible || (this.busy && !this.editing);
+    const automatic = visible && row.layoutWrap !== "WRAP" && row.primaryAxisAlign === "SPACE_BETWEEN";
+    this.flexAlignment.hidden = !visible;
+    this.autoGap.hidden = !visible || row.layoutWrap === "WRAP";
+    this.autoGap.disabled = disabled || this.autoGap.hidden || !flexPositions.includes(row?.counterAxisAlign);
+    this.autoGap.setAttribute("aria-pressed", String(automatic));
+    const group = this.flexAlignment.firstElementChild;
+    for (const [index, button] of this.flexAlignButtons.entries()) {
+      button.disabled = disabled;
+      const value = visible && flexAlignmentValue(row, index);
+      button.setAttribute("aria-pressed", String(visible &&
+        value.primary === (automatic ? "CENTER" : row.primaryAxisAlign) && value.counter === row.counterAxisAlign));
+    }
+    const focused = this.host.shadowRoot.activeElement;
+    this.alignmentTabStop(group, group.contains(focused) ? focused : undefined);
+    return automatic;
   }
   inspect() {
     this.inspectLink();
+    this.replaceImageButton.hidden = !this.state?.imageTarget;
+    this.replaceImageButton.disabled = this.replaceImageButton.hidden || this.busy;
     const row = this.selected();
     this.publishHistory(this.layoutFields.some(entry => this.layoutEdit(entry, row) !== undefined));
     this.updateSelectionName(row);
+    this.inspectLayoutSizing(row);
+    const automatic = this.inspectFlexAlignment(row);
+    const paired = !this.individualPadding &&
+      layoutFieldValue(row, "paddingHorizontal") != null && layoutFieldValue(row, "paddingVertical") != null;
+    this.paddingToggle.hidden = row?.layoutMode == null;
+    this.paddingToggle.disabled = (this.busy && !this.editing) || this.paddingToggle.hidden;
+    this.paddingToggle.setAttribute("aria-pressed", String(this.individualPadding));
     for (const entry of this.layoutFields) {
-      entry.group.hidden = row?.[entry.field] == null;
+      const current = layoutFieldValue(row, entry.field);
+      entry.group.hidden = current == null || (entry.field === "itemSpacing" ? automatic : paddingPairs.has(entry.field) !== paired);
       entry.input.disabled = (this.busy && !this.editing) || entry.group.hidden;
       if (entry.input.disabled || entry.draft?.tab !== this.active || entry.draft?.id !== row?.id) {
         const pending = this.pendingEdits.findLast(edit => edit.layout?.field === entry.field && edit.layout.id === row?.id);
-        entry.input.value = pending ? pending.layout.value : row?.[entry.field] ?? "";
+        entry.input.value = pending ? pending.layout.value : current ?? "";
       }
     }
     this.labelLayout(row);
@@ -5787,7 +6090,7 @@ class Workspace {
         ctx.stroke();
       } else if (outline?.type === "LINE") {
         strokeLine(ctx, 0, 0, width, 0);
-      } else if (outline?.type === "POLYGON") {
+      } else if (outline?.type === "POLYGON" || outline?.type === "STAR") {
         ctx.stroke(polygonPath(0, 0, outline));
       } else if (radii?.some(Boolean)) {
         if (outline.cornerSmoothing > 0) ctx.stroke(smoothOutline(outline));
@@ -5811,6 +6114,8 @@ class Workspace {
       }
       ctx.restore();
     }
+    const vector = this.penDraft ?? this.drag?.pencilDraft;
+    if (vector?.index === index) drawVectorDraft(ctx, vector, ratio);
     const shapeDraft = this.drag?.shapeDraft;
     const marquee = this.drag?.canvas === canvas && (shapeDraft?.box ?? this.drag.marquee);
     if (marquee && marquee.width > 0 && (shapeDraft?.shape === "LINE" || marquee.height > 0)) {
@@ -5831,8 +6136,10 @@ class Workspace {
         ctx.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
         ctx.fill();
         ctx.stroke();
-      } else if (shapeDraft?.shape === "POLYGON") {
-        const path = polygonPath(x, y, { width, height, type: "POLYGON", pointCount: 3 });
+      } else if (shapeDraft?.shape === "POLYGON" || shapeDraft?.shape === "STAR") {
+        const type = shapeDraft.shape;
+        const path = polygonPath(x, y, { width, height, type, pointCount: type === "STAR" ? 5 : 3,
+          starInnerRadius: (3 - Math.sqrt(5)) / 2 });
         ctx.fillStyle = "#d9d9d9";
         ctx.fill(path);
         ctx.stroke(path);
@@ -6426,6 +6733,28 @@ class Workspace {
   bindInput(c, index) {
     this.bindPinch(c, index);
     const pane = this.panes[index];
+    const vectorCurrent = ({ tab, worker, page, visit, revision, index: owner, pressView }) =>
+      !this.closed && this.active === tab && this.worker === worker && this.state?.page === page &&
+      this.state.visit === visit && this.state.revision === revision && owner === index &&
+      owner === (this.state.activePane ?? 0) && pane.left === pressView.left &&
+      pane.top === pressView.top && pane.scale === pressView.scale;
+    const vectorPoint = (event, { pressView: { left, top, scale } }) => {
+      const box = c.getBoundingClientRect();
+      return { x: (event.clientX - box.left - left) / scale, y: (event.clientY - box.top - top) / scale };
+    };
+    const finishPen = closed => {
+      const draft = this.penDraft;
+      const valid = !this.busy && vectorCurrent(draft);
+      this.cancelMove();
+      if (valid && draft.points.length >= (closed ? 3 : 2))
+        return this.apply({ kind: "vector", op: "penCommit", points: draft.points, closed });
+    };
+    const extendPencil = (event, draft) => {
+      const point = vectorPoint(event, draft);
+      const last = draft.points.at(-1);
+      if (point.x !== last.x || point.y !== last.y) draft.points.push(point);
+      draft.straight = Boolean(event.shiftKey);
+    };
     this.bindMinimap(pane, index);
     const wheelStep = createWheelSteps(undefined, () => Number(this.zoomSpeed ?? 1));
     const canNavigate = () => !this.closed && this.state && !this.state.tour &&
@@ -6482,6 +6811,10 @@ class Workspace {
     c.onpointerleave = () => {
       delete c.dataset.guideAxis;
       if (this.hover?.index === index || this.hoverPoint?.index === index) this.clearHover();
+      if (!this.drag && this.penDraft?.index === index && this.penDraft.cursor) {
+        this.penDraft.cursor = null;
+        this.paintPane(pane, index);
+      }
     };
     const selectLabel = async (id = this.labelTarget(), point, detached = false) => {
       const opening = () => !detached && !point?.pane && this.selectingText === c &&
@@ -6814,6 +7147,28 @@ class Workspace {
         if (!this.drawTool || this.busy) return;
         const { left, top, scale } = pane;
         const { page, visit, revision } = this.state;
+        const tool = this.drawTool;
+        if (tool === "PEN" || tool === "PENCIL") {
+          const draft = this.penDraft ?? { tool, tab: this.active, worker: this.worker, page, visit, revision,
+            index, pressView: { left, top, scale }, points: [] };
+          if (!vectorCurrent(draft)) return this.cancelMove();
+          const point = vectorPoint(e, draft);
+          const first = draft.points[0];
+          if (tool === "PEN" && draft.points.length >= 3 &&
+              Math.hypot(first.x - point.x, first.y - point.y) * scale <= 8) return finishPen(true);
+          draft.points.push(point);
+          draft.cursor = null;
+          c.setPointerCapture(e.pointerId);
+          this.drag = { canvas: c, pointer: e.pointerId, touch: e.pointerType === "touch", pressView: draft.pressView };
+          if (tool === "PEN") {
+            this.penDraft = draft;
+            this.drag.penAnchor = true;
+          } else {
+            draft.straight = e.shiftKey;
+            this.drag.pencilDraft = draft;
+          }
+          return this.paintPane(pane, index);
+        }
         c.setPointerCapture(e.pointerId);
         this.drag = { canvas: c, pointer: e.pointerId, touch: e.pointerType === "touch",
           pressView: { left, top, scale },
@@ -6976,14 +7331,38 @@ class Workspace {
       }
       return { x: x + Math.min(0, dx), y: y + Math.min(0, dy), width: Math.abs(dx), height: Math.abs(dy) };
     };
-    const updateShapeConstraint = shiftKey => {
+    const updateDrawConstraint = shiftKey => {
       const drag = this.drag;
+      if (drag?.canvas === c && drag.pencilDraft) {
+        drag.pencilDraft.straight = shiftKey;
+        return this.paintPane(pane, index);
+      }
       if (drag?.canvas !== c || !drag.shapeDraft?.point) return;
       drag.shapeDraft.box = shapeBounds({ ...drag.shapeDraft.point, shiftKey }, drag);
       this.paintPane(pane, index);
     };
     c.onpointermove = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
+      const pen = this.penDraft;
+      const pencil = this.drag?.pencilDraft;
+      if (pen?.index === index || pencil?.index === index) {
+        if (this.drag && (this.drag.canvas !== c || this.drag.pointer !== e.pointerId)) return;
+        if (!this.drag || pencil || this.drag.penAnchor) {
+          const draft = pen ?? pencil;
+          if (!vectorCurrent(draft)) return this.cancelMove();
+          if (pencil) extendPencil(e, pencil);
+          else {
+            const point = vectorPoint(e, pen);
+            if (this.drag) {
+              const anchor = pen.points.at(-1);
+              const dx = point.x - anchor.x, dy = point.y - anchor.y;
+              if (dx || dy) anchor.tangent = { dx, dy };
+              else delete anchor.tangent;
+            } else pen.cursor = point;
+          }
+          return this.paintPane(pane, index);
+        }
+      }
       if (!this.drag) {
         // A nested press has no drag preview. Keep the current point
         // for a later modifier change even if the click drifts slightly.
@@ -7094,6 +7473,21 @@ class Workspace {
     c.onpointerup = (e) => {
       if (this.extendLabelCaret(c, pane, e)) return;
       if (this.drag?.canvas !== c || this.drag.pointer !== e.pointerId) return;
+      if (this.drag.penAnchor) {
+        this.drag = null;
+        return;
+      }
+      if (this.drag.pencilDraft) {
+        const { pencilDraft } = this.drag;
+        const valid = !this.busy && vectorCurrent(pencilDraft);
+        extendPencil(e, pencilDraft);
+        this.drag = null;
+        this.paintPane(pane, index);
+        if (valid && pencilDraft.points.length >= 2)
+          return this.apply({ kind: "vector", op: "pencilCommit", points: pencilDraft.points,
+            straight: pencilDraft.straight });
+        return;
+      }
       if (this.drag.shapeDraft) {
         const { shapeDraft, pressView } = this.drag;
         const { shape } = shapeDraft;
@@ -7104,7 +7498,8 @@ class Workspace {
             this.state.visit !== shapeDraft.visit || this.state.revision !== shapeDraft.revision ||
             pane.left !== pressView.left || pane.top !== pressView.top || pane.scale !== pressView.scale ||
             !(shape === "LINE" ? box.width > 0 : box.width >= 1 && box.height >= 1)) return;
-        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", POLYGON: "Polygon", RECTANGLE: "Rectangle", SECTION: "Section" }[shape],
+        return this.apply({ kind: "create", shape, name: { ELLIPSE: "Ellipse", FRAME: "Frame", LINE: "Line", POLYGON: "Polygon",
+          RECTANGLE: "Rectangle", SECTION: "Section", STAR: "Star" }[shape],
           ...box });
       }
       if (this.drag.tick) {
@@ -7192,7 +7587,7 @@ class Workspace {
     };
     c.onkeyup = e => {
       if (e.key === "Alt") zoomAlt(false);
-      if (e.key === "Shift") updateShapeConstraint(e.shiftKey);
+      if (e.key === "Shift") updateDrawConstraint(e.shiftKey);
       if (this.zoomKey?.code === e.code) this.releaseZoom();
       if (e.code === "Space") this.releaseHand();
     };
@@ -7268,23 +7663,37 @@ class Workspace {
         return this.clearTextSelection();
       }
       if (e.key === "Alt") zoomAlt(true);
-      if (e.key === "Shift") updateShapeConstraint(e.shiftKey);
-      if (e.key === "Escape" && !e.isComposing && this.drag) return cancelPreview();
+      if (e.key === "Shift") updateDrawConstraint(e.shiftKey);
+      if (e.key === "Escape" && !e.isComposing && this.drag) {
+        if (this.drag.penAnchor || this.drag.pencilDraft) e.preventDefault();
+        return cancelPreview();
+      }
       if (e.key === "Escape" && !e.isComposing && this.drawTool) {
         e.preventDefault();
         return this.cancelMove();
       }
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
       const mod = e.metaKey || e.ctrlKey;
+      if (!mod && !e.shiftKey && e.key === "Enter" && this.penDraft?.index === index) {
+        e.preventDefault();
+        if (!e.repeat && !this.drag) return finishPen(false);
+        return;
+      }
       const key = e.key.toLowerCase();
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
+      if (!mod && letter === "p" && !this.textSelection && index === (this.state.activePane ?? 0)) {
+        e.preventDefault();
+        if (!e.repeat) return this.command(e.shiftKey ? "pencil" : "pen");
+        return;
+      }
       const shape = e.shiftKey ? (letter === "s" ? "SECTION" : undefined)
         : { r: "RECTANGLE", o: "ELLIPSE", l: "LINE", f: "FRAME" }[letter];
       if (!mod && shape && !this.textSelection &&
           index === (this.state.activePane ?? 0)) {
         e.preventDefault();
         if (!e.repeat && !this.drag && !this.busy) {
-          this.clearHover();
+          if (this.penDraft) this.cancelMove();
+          else this.clearHover();
           this.drawTool = shape;
         }
         return;
