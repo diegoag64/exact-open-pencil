@@ -403,7 +403,8 @@ async function paletteFiles(tab, engine) {
   assert.equal(await x.inputValue(), "83");
   await byId("commands").click();
   await search.fill("new");
-  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(), ["New designCmd + N", "New tabCmd + T"]);
+  assert.deepEqual(await byId("palette").getByRole("option").allTextContents(),
+    ["New designCmd + N", "New tabCmd + T", "What’s new"]);
   await byId("palette-new-tab").click();
   await byId("file-search").waitFor();
   assert(await byId("file-search").evaluate(el => el.matches(":focus")));
@@ -21947,7 +21948,7 @@ async function labelPaintArea(browser, engine) {
     assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [1, 2]);
     await tab.keyboard.press("Escape");
     await input.waitFor({ state: "detached" });
-    await hex.fill("00FFFF");
+    await hex.fill("008080");
     await hex.press("Enter");
     await ready(13);
     await trigger.click();
@@ -28334,6 +28335,54 @@ async function drawVectors(browser, engine) {
     assert.equal(await radius.inputValue(), "12");
     assert.equal(await pixels(), rounded);
     await tab.screenshot({ path: capture + "/" + engine + "-vector-inspector.png" });
+
+    const openId = (await vectors()).at(-1).id;
+    const beforeClose = (await vectors()).length;
+    await canvas.press("p");
+    await click(350, 275);
+    await tab.mouse.dblclick(x + 380, y + 230);
+    const ordinaryDraft = await pixels();
+    await move(450, 262);
+    assert.notEqual(await pixels(), ordinaryDraft, "Double-click replaced an ordinary Pen draft");
+    await canvas.press("Escape");
+    assert.equal(await pixels(), rounded, "Escape left an ordinary Pen draft");
+    assert.equal((await vectors()).length, beforeClose);
+
+    await canvas.press("Enter");
+    await canvas.press("p");
+    await click(380, 230);
+    await move(450, 262);
+    assert.notEqual(await pixels(), rounded, "Resumed path did not paint a preview");
+    assert.equal((await vectors()).length, beforeClose);
+    await canvas.press("Escape");
+    assert.equal(await pixels(), rounded, "Escape left a resumed path preview");
+    await tab.mouse.dblclick(x + 380, y + 230);
+    await canvas.press("p");
+    await click(380, 230);
+    await move(520, 230);
+    await tab.mouse.down();
+    await move(530, 230);
+    await tab.mouse.up();
+    assert.equal((await vectors()).length, beforeClose, "Release outside the close target dispatched");
+    await move(520, 230);
+    await tab.mouse.down();
+    assert.equal((await vectors()).length, beforeClose, "Close dispatched before release");
+    await move(523, 234);
+    await tab.mouse.up();
+    await ready(15);
+    const closure = (await vectors()).at(-1);
+    assert.equal(closure.op, "closeOpenPath");
+    assert.equal(closure.id, openId);
+    assert.ok(closure.tangent?.dx > 0 && closure.tangent?.dy > 0);
+    const closed = await pixels();
+    assert.notEqual(closed, rounded, "In-place close did not change the canvas");
+    await tab.screenshot({ path: capture + "/" + engine + "-vector-resumed-close.png" });
+    await tab.getByTestId("undo").click();
+    await ready(16);
+    assert.equal(await pixels(), rounded);
+    await tab.getByTestId("redo").click();
+    await ready(17);
+    assert.equal(await pixels(), closed);
     console.log("Passed canvas vector authoring", engine, browser.version());
 
     await tab.locator("#open-fig-file").setInputFiles(capture + "/vector-inspector.fig");
@@ -29264,6 +29313,7 @@ const commandHints = [
   ["Keyboard shortcuts"], ["What’s new"], ["Open the Tour"], ["Community on Discord"], ["OpenPencil on GitHub"], ["Report a problem…"],
   ["Support OpenPencil…"],
   ["Union selection", ""], ["Subtract selection", ""], ["Intersect selection", ""], ["Exclude selection", ""],
+  ["Polygon", ""],
 ];
 
 async function checkSearchStatus(tab, engine) {
@@ -29324,7 +29374,7 @@ async function checkRanking(tab, engine) {
   for (const [query, indices] of [
     ["new", [0, 1, 30]], ["  ZoOm ", [16, 17, 13, 14, 15, 18, 19]], ["zoom ot", [17, 13, 14, 15, 18, 19]], ["zoomout", [17]],
     ["zoon", []], ["splti", [26, 27]], ["hotkys", [29]], ["help", [28, 29]], ["select", [6, 7, 11, 12, 36, 37, 38, 39, 15]],
-    ["o", [2, 3, 5, 9, 10, 35, 33, 29, 30, 32, 28, 34]], ["donate", [35]], ["save as", [4]],
+    ["o", [2, 3, 9, 10, 40, 35, 33, 29, 30, 32, 28, 34]], ["donate", [35]], ["save as", [4]],
     ["   ", commandHints.slice(0, 12).map((_, i) => i)],
   ]) {
     await search.fill(query);
@@ -31500,15 +31550,17 @@ const copyImageOnly = process.argv[6] === "--paint-copy-image";
 const copyStaleOnly = process.argv[6] === "--paint-copy-stale";
 const viewportOnly = process.argv[6] === "--viewport";
 const helpOnly = process.argv[6] === "--help-menu";
+const findOnly = process.argv[6] === "--find";
 if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly ||
     multiFillOnly || strokeWeightOnly || previousPaintOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
-    authoringOnly || viewportOnly || helpOnly || vectorHostReplay) {
+    authoringOnly || viewportOnly || helpOnly || findOnly || vectorHostReplay) {
   try {
     const wk = await webkit.launch();
     try {
       for (const [client, engine] of [[browser, "chromium"], [wk, "webkit"]]) {
-        if (vectorHostReplay) await captureVectorOutputs(client, engine);
+        if (findOnly) await (await import("./find.mjs")).checkFind(client, origin, capture, engine, expect);
+        else if (vectorHostReplay) await captureVectorOutputs(client, engine);
         else if (helpOnly) {
           await helpMenu(client, engine);
           await menuKeys(client, engine);
@@ -31563,7 +31615,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else await viewportTests(client, engine);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
-        if (!authoringOnly && !vectorHostReplay) console.log(effectUndoOnly ? "Passed paint effect-undo" :
+        if (!authoringOnly && !vectorHostReplay && !findOnly) console.log(effectUndoOnly ? "Passed paint effect-undo" :
           fillUndoOnly ? "Passed paint fill-undo" :
           presetRedrawOnly ? "Passed paint preset-redraw" :
           multiFillOnly ? "Passed paint multi-fill" :

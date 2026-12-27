@@ -176,6 +176,18 @@ button,input,select {font:inherit;color:inherit;background:var(--field);border:0
 button {cursor:pointer;text-align:left}
 button:hover {background:var(--hover)}
 button:disabled {cursor:default;color:var(--muted)}
+.find-toggle {width:100%;margin-bottom:8px}
+#workspace-find {display:grid;gap:6px;margin-bottom:12px}
+.mirrored #workspace-find {direction:rtl}
+#workspace-find label {display:flex;align-items:center;gap:4px}
+#workspace-find input[type=checkbox] {width:auto;margin:0}
+.find-navigation {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:4px;text-align:center}
+.find-results {max-block-size:12em;overflow:auto;overscroll-behavior:contain}
+.find-results button {display:grid;width:100%;gap:2px;margin-bottom:2px;text-align:start}
+.find-results button[aria-current=true] {background:var(--selected)}
+.find-results bdi {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.find-page {color:var(--muted);font-size:.85em}
+.find-results mark {color:#261300;background:#ffcf75}
 .layer-row {display:grid;grid-template-columns:auto minmax(0,1fr);padding-inline-start:calc(var(--depth,0) * 14px)}
 .mirrored .layer-row {direction:rtl}
 .layer-row button {background:var(--panel)}

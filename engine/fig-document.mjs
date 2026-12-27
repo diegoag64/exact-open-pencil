@@ -1,6 +1,8 @@
 import { pathTextSelectionQuads } from "../node_modules/@open-pencil/core/dist/text/path/caret.js";
 import { fontVerticalMetricsSync, shapedAdvancesSync } from "../node_modules/@open-pencil/core/dist/text/font/glyphs.js";
 import { alignedInk, measureInk } from "./text-ink.mjs";
+import { stageTargets } from "../node_modules/@open-pencil/core/dist/canvas/issues/layout.js";
+import { TextMatchStage } from "../node_modules/@open-pencil/core/dist/canvas/text-matches/stage.js";
 import { pathTextEditChanges } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
 import { renderShaderEffectInput } from "../node_modules/@open-pencil/core/dist/editor/shaders/input.js";
 import { variantPropertyValues } from "../node_modules/@open-pencil/core/dist/editor/components/variants/saved.js";
@@ -598,13 +600,21 @@ function canvasGapMarks(node, scene) {
 }
 
 function canvasPaddingMarks(node) {
-  const height = Math.min(node.paddingTop, node.height);
-  if (!(height > 0 && node.width > 0)) return [];
-  return [{
+  if (!(node.width > 0 && node.height > 0)) return [];
+  const marks = [];
+  const top = Math.min(node.paddingTop, node.height);
+  if (top > 0) marks.push({
     field: "paddingTop", horizontal: false, direction: 1, index: 0,
-    rect: { x: 0, y: 0, width: node.width, height },
-    tick: { x: node.width / 2, y: height / 2 },
-  }];
+    rect: { x: 0, y: 0, width: node.width, height: top },
+    tick: { x: node.width / 2, y: top / 2 },
+  });
+  const right = Math.min(node.paddingRight, node.width);
+  if (right > 0) marks.push({
+    field: "paddingRight", horizontal: true, direction: -1, index: 0,
+    rect: { x: node.width - right, y: 0, width: right, height: node.height },
+    tick: { x: node.width - right / 2, y: node.height / 2 },
+  });
+  return marks;
 }
 
 function movableFrame(node, scene) {
@@ -1804,9 +1814,9 @@ async function withLayoutTrial(root, page, intent, inspect) {
   }
 }
 
-function draftCanvasPadding(current, { id, value }, rasterizer) {
+function draftCanvasPadding(current, { id, field, value }, rasterizer) {
   if (!Number.isFinite(value)) throw Error("Invalid canvas padding draft");
-  return draftCanvasSpacing(current, { id, field: "paddingTop", index: 0, value: Math.max(0, value) }, rasterizer, true);
+  return draftCanvasSpacing(current, { id, field, index: 0, value: Math.max(0, value) }, rasterizer, true);
 }
 
 function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, padding = false) {
@@ -1826,7 +1836,9 @@ function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, pa
       const { width, height } = frame;
       const marks = [...canvasGapMarks(frame, preview), ...canvasPaddingMarks(frame)];
       const tick = marks.find(mark => mark.field === field && mark.index === index)?.tick ??
-        (padding ? { x: width / 2, y: 0 } : field === "itemSpacing" ? gapTick(frame, preview, index)
+        (field === "paddingTop" ? { x: width / 2, y: 0 }
+          : field === "paddingRight" ? { x: width, y: height / 2 }
+          : field === "itemSpacing" ? gapTick(frame, preview, index)
           : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
       const previewBoxes = padding ? [
         { id, x: frame.x, y: frame.y, width, height },
@@ -2617,6 +2629,34 @@ async function samplePresentation(state, { slideIndex, time, buildClock, viewpor
     ...(sample.build && { buildClock: { clicks: sample.build.clicks, time: sample.build.time } }) };
 }
 
+function validateFindTarget(pageId, { match, size, zoom }) {
+  if (!(size?.width > 0 && size.height > 0 && Number.isFinite(size.width + size.height)) ||
+      !(zoom >= 0.02 && zoom <= 256)) throw Error("Invalid canvas size");
+  const { nodeId, field, start, end, text } = match;
+  const node = graph.getNode(nodeId);
+  if (nodeId === pageId || graph.pageOf(nodeId) !== pageId ||
+      graph.closest(nodeId, layer => !layer.visible || layer.internalOnly) ||
+      view.selectable(nodeId, pageId) !== nodeId) throw Error("unknown-layer");
+  const source = field === "name" ? node.name : field === "text" && node.type === "TEXT" ? node.text : null;
+  if (source === null || source !== text || !Number.isInteger(start) || !Number.isInteger(end) ||
+      start < 0 || start >= end || end > source.length)
+    throw Error("stale");
+  return { node, size, maxZoom: Math.max(1, zoom) };
+}
+
+async function findMark(node, match) {
+  if (match.field !== "text") return null;
+  const geometry = createSceneGeometry(graph);
+  const placement = stageTargets(graph, node, match.pageId, geometry);
+  if (!placement) return null;
+  const rects = await withHeadlessExport(async renderer => {
+    await renderer.prepareForExport(graph, match.pageId, [node.id]);
+    return new TextMatchStage().rectsOf(renderer, node, match);
+  });
+  const [a, c, tx, b, d, ty] = geometry.worldMatrix(node);
+  return { nodeId: node.id, axes: [a, b, c, d, tx, ty], rects, clip: placement.clip };
+}
+
 function renderPresentationTransition(renderer, ck, scene, sample, width, height) {
   const surface = ck.MakeSurface(width, height);
   if (!surface) throw Error("Cannot render presentation transition");
@@ -2727,6 +2767,11 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   const current = view.snapshot();
   if (message.revision !== current.revision) throw Error("Revision changed");
   if ((message.visit ?? 0) !== current.visit) throw Error("Page changed");
+  if (message.op === "find") {
+    const result = view.find(message.options);
+    if (result.reason) throw Error(result.reason);
+    return result.matches.map(match => ({ ...match, pageName: graph.getNode(match.pageId).name }));
+  }
   if (message.op === "draftCanvasGap") return draftCanvasSpacing(current, message, rasterizer);
   if (message.op === "draftCanvasPadding") return draftCanvasPadding(current, message, rasterizer);
   if (message.op === "browseVariable") {
@@ -2828,18 +2873,36 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     if (result.reason) throw Error(result.reason);
     return projection();
   }
-  if (message.op === "previousPage" || message.op === "nextPage") {
+  if (message.op === "previousPage" || message.op === "nextPage" || message.op === "revealFind") {
     const pages = graph.getPages();
     const index = pages.findIndex(page => page.id === current.page);
-    const target = pages[index + (message.op === "nextPage" ? 1 : -1)];
+    const finding = message.op === "revealFind";
+    const target = finding ? pages.find(page => page.id === message.match?.pageId)
+      : pages[index + (message.op === "nextPage" ? 1 : -1)];
+    if (finding && !target) throw Error("unknown-page");
     if (!target) return projection();
     // Prepare the destination before giving up the current selection and camera.
     archive?.load(target.id);
     if (!supported(target)) throw new UnsupportedPage();
-    await drawPageFrames(target.id, rasterizer, { onProgress });
-    const prepared = await render(graph.getChildren(target.id));
-    visit(view, target.id);
-    return projection(chapter, prepared);
+    const reveal = finding && validateFindTarget(target.id, message);
+    let prepared;
+    if (target.id !== current.page) {
+      await drawPageFrames(target.id, rasterizer, { onProgress });
+      prepared = await render(graph.getChildren(target.id));
+    }
+    const mark = finding && await findMark(reveal.node, message.match);
+    if (target.id !== current.page) visit(view, target.id);
+    if (finding) {
+      const { node, size, maxZoom } = reveal;
+      const selection = view.apply(view.request({ kind: "select", ids: [node.id] }));
+      if (selection.reason) throw Error(selection.reason);
+      const bounds = getAxisAlignedWorldBounds(node, graph);
+      const { zoom, panX, panY } = fitViewport(bounds, size, SELECTION_INSETS, maxZoom);
+      setCamera(view, { x: (size.width / 2 - panX) / zoom, y: (size.height / 2 - panY) / zoom, zoom });
+    }
+    const state = await projection(chapter, prepared);
+    if (mark) state.findMark = mark;
+    return state;
   }
   if (message.op === "splitRight" || message.op === "splitDown") {
     if (tree && leaves(tree).length >= 4) throw Error("Four views already open");
@@ -2978,7 +3041,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       if (result.reason) return result;
       if (!supported(preview.getNode(current.page), preview)) throw new UnsupportedPage();
       const ids = result.created ? [result.created]
-        : ["reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
+        : ["closeOpenPath", "reverseOpenPath", "setVertexCornerRadius"].includes(intent.op) ? [intent.id] : intent.ids;
       for (const id of ids) {
         const node = preview.getNode(id);
         if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))
