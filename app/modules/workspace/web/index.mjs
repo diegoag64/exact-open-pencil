@@ -1238,7 +1238,7 @@ class Workspace {
           <output role="status"></output>
           <h3 class="copies-heading"></h3><small class="copies-hint"></small>
           <select class="copies" hidden></select><a class="download-copy" hidden></a>
-          <input type="file" accept=".fig" hidden>
+          <input type="file" id="open-fig-file" accept=".fig" hidden>
         </aside>
       </div>`;
     this.find = (q) => root.querySelector(q);
@@ -1414,7 +1414,7 @@ class Workspace {
         selection.canvas.focus({ preventScroll: true });
       }
     };
-    this.file = this.find('[accept=".fig"]');
+    this.file = this.find("#open-fig-file");
     this.replaceImageButton = this.find("#replace-image");
     this.instanceSwap = this.find("#instance-swap select");
     this.instanceSwap.onchange = () => {
@@ -1437,7 +1437,8 @@ class Workspace {
     this.libraryCheckButton.onclick = () => {
       const tab = this.tabs.get(this.active);
       if (!this.state?.libraries?.length || !tab?.worker || this.busy) return;
-      libraryChoice = { tab, worker: tab.worker, revision: this.state.revision };
+      const { revision, visit } = this.state;
+      libraryChoice = { tab, worker: tab.worker, revision, visit };
       this.libraryFile.click();
     };
     this.libraryFile.oncancel = () => { libraryChoice = undefined; };
@@ -1447,9 +1448,9 @@ class Workspace {
       const choice = libraryChoice;
       libraryChoice = undefined;
       if (!file || !choice) return;
-      const { tab, worker, revision } = choice;
+      const { tab, worker, revision, visit } = choice;
       const isCurrent = () => !this.closed && !this.busy && this.tabs.get(this.active) === tab &&
-        this.worker === worker && this.state?.revision === revision;
+        this.worker === worker && this.state?.revision === revision && this.state.visit === visit;
       if (!isCurrent()) return;
       if (!file.name.toLowerCase().endsWith(".fig")) return this.notice(libraryLabels[this.language].notLibrary, true);
       let data;
@@ -1458,7 +1459,7 @@ class Workspace {
       await this.run(async () => {
         let library;
         try {
-          ({ library } = await this.sendRequest(worker, { op: "inspectLibrary", data }));
+          ({ library } = await this.ask(worker, { op: "inspectLibrary", data, revision, visit }));
         } catch (error) {
           throw error.message === "not-a-library" ? Error(libraryLabels[this.language].notLibrary) : error;
         }

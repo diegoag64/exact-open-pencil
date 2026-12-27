@@ -27164,6 +27164,99 @@ async function authorComponents(browser, engine) {
   }
 }
 
+async function updateLibrary(browser, engine) {
+  const profile = await browser.browserType().launchPersistentContext("", {
+    locale: "en", viewport: { width: 1200, height: 800 },
+  });
+  try {
+    const tab = profile.pages()[0] ?? await profile.newPage();
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", localOnly);
+    tab.on("pageerror", error => errors.push(error.message));
+    await tab.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => {
+            if (data.result?.rows) window.libraryProjection = data.result.rows;
+          });
+        }
+      };
+    });
+    await tab.goto(origin);
+    await tab.getByTestId("welcome-skip").click();
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const panel = tab.locator("#library-panel");
+    const check = panel.getByRole("button", { name: "Check library file…" });
+    const update = panel.getByRole("button", { name: "Update selected" });
+    const disconnect = panel.getByRole("button", { name: "Disconnect", exact: true });
+    const choose = async (button, inputId, file) => {
+      const chooser = tab.waitForEvent("filechooser");
+      await button.click();
+      const picker = await chooser;
+      assert.equal(await picker.element().getAttribute("id"), inputId, "Use the correct FIG picker");
+      await picker.setFiles(capture + "/" + file);
+    };
+    const sizes = () => tab.evaluate(() => ["Primary Button", "Status Chip"].map(name => {
+      const { width, height } = window.libraryProjection.find(row => row.name === name);
+      return [width, height];
+    }));
+    await choose(tab.getByTestId("open"), "open-fig-file", "library-consumer.fig");
+    await expect(panel.getByText("Design Kit", { exact: true })).toBeVisible();
+    await ready(0);
+    assert.deepEqual(await sizes(), [[80, 40], [64, 32]]);
+
+    await choose(check, "library-file", "library-plain.fig");
+    await expect(tab.locator("output.error")).toHaveText("Choose a published .fig library file.");
+    await ready(0);
+    await choose(check, "library-file", "library-v2.fig");
+    const button = panel.getByRole("checkbox", { name: "Button (Modified, 1)" });
+    const chip = panel.getByRole("checkbox", { name: "Chip (Modified, 1)" });
+    await expect(button).toBeChecked();
+    await expect(chip).toBeChecked();
+    for (const [caption, dimensions] of [["Current", [160, 80]], ["Updated", [240, 96]]]) {
+      const image = panel.getByRole("img", { name: "Button " + caption });
+      await expect.poll(() => image.evaluate(img => [img.naturalWidth, img.naturalHeight])).toEqual(dimensions);
+    }
+    await chip.uncheck();
+    await expect(button).toBeChecked();
+    if (engine === "chromium") await panel.screenshot({ path: capture + "/chromium-library-review.png" });
+    await update.click();
+    await ready(1);
+    await expect(update).toBeHidden();
+    assert.deepEqual(await sizes(), [[120, 48], [64, 32]], "Only the selected asset should update");
+
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    assert.deepEqual(await sizes(), [[80, 40], [64, 32]]);
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    assert.deepEqual(await sizes(), [[120, 48], [64, 32]]);
+    await disconnect.click();
+    await ready(4);
+    await expect(panel.getByText("· Disconnected", { exact: true })).toBeVisible();
+    await expect(disconnect).toBeHidden();
+    assert.deepEqual(await sizes(), [[120, 48], [64, 32]], "Disconnect should keep held assets");
+
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="4"][aria-busy="false"]').waitFor()
+      .catch(async error => { throw Error(`Library save: ${await tab.locator("output").textContent()}`, { cause: error }); });
+    const download = tab.waitForEvent("download");
+    await tab.getByRole("link", { name: "Download FIG" }).click();
+    const copy = engine + "-library-copy.fig";
+    await (await download).saveAs(capture + "/" + copy);
+    await choose(tab.getByTestId("open"), "open-fig-file", copy);
+    await ready(0);
+    await expect(tab.getByTestId("document")).toContainText(copy);
+    await expect(panel.getByText("· Disconnected", { exact: true })).toBeVisible();
+    assert.deepEqual(await sizes(), [[120, 48], [64, 32]]);
+    console.log("Passed workspace Libraries: open, preview, selective update, undo/redo, disconnect and FIG reopen",
+      engine, browser.version());
+  } finally {
+    await profile.close();
+  }
+}
+
 async function drawVectors(browser, engine) {
   const tab = await browser.newPage({ locale: "en", viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
   try {
@@ -28621,7 +28714,7 @@ async function resizeDuringOpen(revision, geometry) {
   assert.equal(edited.dirty, "true");
 
   // Hold this one read until the pointer is down, regardless of file size or host speed.
-  await page.locator('input[type="file"]').evaluate(input => {
+  await page.locator("#open-fig-file").evaluate(input => {
     input.addEventListener("change", () => {
       const file = input.files[0];
       const read = file.arrayBuffer.bind(file);
@@ -29208,7 +29301,7 @@ async function drawAdditionalShapes(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const copy = capture + "/" + engine + "-authoring-polygon.fig";
     await (await download).saveAs(copy);
-    await tab.locator('input[accept=".fig"]').setInputFiles(copy);
+    await tab.locator("#open-fig-file").setInputFiles(copy);
     await snapshot(0);
     const reopenedPolygon = await row(polygon.selection);
     assert.deepEqual([reopenedPolygon.name, reopenedPolygon.outline.type, reopenedPolygon.outline.pointCount,
@@ -29288,7 +29381,7 @@ async function drawAdditionalShapes(browser, engine) {
     await tab.getByRole("link", { name: "Download FIG" }).click();
     const starCopy = capture + "/" + engine + "-authoring-star.fig";
     await (await starDownload).saveAs(starCopy);
-    await tab.locator('input[accept=".fig"]').setInputFiles(starCopy);
+    await tab.locator("#open-fig-file").setInputFiles(starCopy);
     await snapshot(0);
     const reopenedStar = await row(star.selection);
     assert.deepEqual([reopenedStar.name, reopenedStar.parentId, reopenedStar.outline.type, reopenedStar.outline.pointCount,
@@ -29345,6 +29438,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
         else if (authoringOnly) {
           await authorComponents(client, engine);
+          await updateLibrary(client, engine);
           await drawVectors(client, engine);
           await drawRectangle(client, engine);
           await drawAdditionalShapes(client, engine);
