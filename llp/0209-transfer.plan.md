@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/clipboard`, `packages/fig/src/clipboard`, `desktop/src/clipboard`, `src/components/photo-picker`, `src/components/icon-picker`, `tests/e2e/clipboard`, `tests/e2e/native/clipboard.spec.ts`
 **Related:** LLP 0200, LLP 0204, LLP 0205, LLP 0206
-**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/fig-transfer.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/web.mjs`, `evidence/0209.md`
+**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/fig-transfer.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/kiwi.mjs`, `tools/transfer/web.mjs`, `evidence/0209.md`
 
 ## Properties
 
@@ -56,11 +56,15 @@ canvas copy, cut, paste and file drop through the shared controller without
 replacing native text editing or the File Open queue. The named pasteboard
 and controller probes passed; the packaged native witness did not run.
 
-Next open step: run `python3 tools/parity/scratch.py run python3 tools/native.py --transfer`
-and capture the native cross-document proof. On macOS 26.6.2 the Swift
-compiler for the generated witness exited on signal 9 twice. Compare a
-production-only package with a transfer-only witness build to isolate the
-cost of compiling the full probe suite. Then verify nested selection and
-image exchange with a reader that accepts the document body, not just the
-Figma-style HTML envelope.
-Image/icon acquisition and crop/replacement are still open.
+[Step 6 Figma Kiwi clipboard](../evidence/0209.md#step-6): the FIG adapter
+writes and reads a Figma Kiwi scene rather than a private JSON body. The
+pinned OpenPencil reader and writer verify both directions for nested frames,
+an image-filled rectangle and text, including image bytes and one-step
+undo. The legacy payload remains readable.
+
+Next open step: provision the pinned Exact SDK and run
+`python3 tools/parity/scratch.py run python3 tools/native.py --transfer`
+for the packaged cross-document proof. If the previously observed Swift
+signal 9 recurs, compare a production-only package with a transfer-only
+witness build. Live Figma, instances, image/icon acquisition and
+crop/replacement are still open.

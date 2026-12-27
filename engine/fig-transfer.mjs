@@ -1,6 +1,18 @@
 import { isEqual } from "es-toolkit/predicate";
+import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
+import { materializeFigFragment } from "@open-pencil/fig";
+import { convertFontFeatures, FONT_FEATURE_DEFAULTS, forEachImageReference } from "@open-pencil/fig/node-change";
+import { initCodec } from "@open-pencil/kiwi/fig/codec";
+import { figFileKind, parseFigKiwiChunks, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/container";
+import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
+import { SceneGraph } from "@open-pencil/scene-graph";
 import { computeImageHash, imageHeader } from "@open-pencil/scene-graph/images";
 import { createDefaultNode } from "@open-pencil/scene-graph/node-defaults";
+import { OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { inflateSync } from "fflate";
+import { preflight } from "./archive.mjs";
+import { checkSize, decodeFigmaHtmlPayload, wrapFigmaClipboardHtml } from "./transfer-format.mjs";
 import { TransferError } from "./transfer.mjs";
 
 const types = new Set(["RECTANGLE", "FRAME", "SECTION", "TEXT"]);
@@ -13,6 +25,8 @@ const colorKeys = ["r", "g", "b", "a"];
 const matrixKeys = ["m00", "m01", "m02", "m10", "m11", "m12"];
 const notCopied = new Set(["id", "parentId", "childIds", "type", "x", "y", "source", "expanded",
   "derivedLayout", "textPicture", "derivedTextGlyphs", "derivedTextHeight"]);
+const clipboardFileKey = "exact-open-pencil";
+const clipboardFontDefaults = new Map(convertFontFeatures(FONT_FEATURE_DEFAULTS).map(({ tag, enabled }) => [tag, enabled]));
 const bad = () => new TransferError("MALFORMED_PAYLOAD");
 const unsupported = () => new TransferError("UNSUPPORTED_FLAVOR");
 const fits = (width, height) => width > 0 && height > 0 && width <= 4096 && height <= 4096;
@@ -77,6 +91,73 @@ function capture(node, graph) {
   return { kind: "layer", type: node.type, props, assets };
 }
 
+function clipboardChunks(binary) {
+  if (figFileKind(binary) !== "design") throw bad();
+  const chunks = parseFigKiwiChunks(binary);
+  if (chunks?.length !== 2 || chunks.some(chunk => !chunk.length) ||
+      chunks.reduce((size, chunk) => size + 4 + chunk.length, 12) !== binary.length) throw bad();
+  return chunks;
+}
+
+async function decodeClipboard({ meta, binary }, { maxBytes, signal }) {
+  const kiwi = figFileKind(binary) === "design";
+  if (!kiwi && meta.dataType !== "scene") throw unsupported();
+  if (typeof meta.fileKey !== "string" || !meta.fileKey || !Number.isSafeInteger(meta.pasteID) ||
+      meta.dataType !== "scene") throw bad();
+  let fragment;
+  try {
+    const [schema, data] = clipboardChunks(binary);
+    await preflight(binary, maxBytes, signal);
+    signal?.throwIfAborted();
+    const { decodeMessage } = compileSchema(decodeBinarySchema(inflateSync(schema)));
+    const buffer = new ByteBuffer(await decompressFigKiwiDataAsync(data));
+    signal?.throwIfAborted();
+    const message = decodeMessage(buffer);
+    if (buffer.offset !== buffer.length || message.type !== "NODE_CHANGES" ||
+        !Array.isArray(message.nodeChanges)) throw bad();
+    if (message.pasteAssetType != null && message.pasteAssetType !== "UNKNOWN") throw unsupported();
+    for (const change of message.nodeChanges) {
+      if (!types.has(change.type) && change.type !== "DOCUMENT" && change.type !== "CANVAS")
+        throw unsupported();
+    }
+    const blobs = (message.blobs ?? []).map(blob => blob.bytes);
+    const images = new Map();
+    forEachImageReference(message.nodeChanges, ({ hash, dataBlob }) => {
+      if (dataBlob === undefined) return;
+      const bytes = blobs[dataBlob];
+      if (!(bytes instanceof Uint8Array) || !(hash instanceof Uint8Array)) throw bad();
+      images.set(bytesToHex(hash), bytes);
+    });
+    fragment = materializeFigFragment(message.nodeChanges, blobs, { images });
+  } catch (error) {
+    if (signal?.aborted) throw new TransferError("CANCELLED");
+    if (error instanceof TransferError) throw error;
+    if (error.message === "FIG expansion budget exceeded") throw new TransferError("PAYLOAD_TOO_LARGE");
+    throw bad();
+  }
+  const { graph, rootIds } = fragment;
+  const source = meta.fileKey === clipboardFileKey ? meta.portSource : null;
+  const sourceDocId = typeof source?.doc === "string" ? source.doc : undefined;
+  const sourcePageId = typeof source?.page === "string" ? source.page : undefined;
+  const nodes = [], seen = new Set();
+  const pending = rootIds.map(id => [id, sourcePageId]).reverse();
+  while (pending.length) {
+    const [id, parentId] = pending.pop();
+    if (seen.has(id)) throw bad();
+    seen.add(id);
+    const node = graph.getNode(id);
+    if (!node) throw bad();
+    const { x, y, childIds, name, text } = node;
+    const pluginData = node.pluginData.filter(entry => entry.pluginId !== OPEN_PENCIL_PLUGIN_ID ||
+      !["textDirection", "layoutDirection"].includes(entry.key) || entry.value !== "AUTO");
+    const fontFeatures = node.fontFeatures.filter(({ tag, enabled }) => clipboardFontDefaults.get(tag) !== enabled);
+    nodes.push({ id, parentId, x, y, childIds, name, text,
+      ...capture({ ...node, pluginData, fontFeatures }, graph) });
+    for (let i = childIds.length - 1; i >= 0; i--) pending.push([childIds[i], id]);
+  }
+  return { sourcePageId, sourceDocId, nodes };
+}
+
 export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage }) {
   const { doc: id, page } = state;
   const issued = new Set();
@@ -127,6 +208,32 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
   };
   return {
     id,
+    async encodeClipboard(nodes, { maxBytes }) {
+      ensureActive();
+      const scene = new SceneGraph();
+      scene.documentColorSpace = graph.documentColorSpace;
+      const [canvas] = scene.getPages();
+      const selected = new Set(nodes.map(node => node.id));
+      let imageBytes = 0;
+      for (const { id, parentId, x, y, type, props, assets } of nodes) {
+        if (assets) for (const { name, bytes } of assets) {
+          if (scene.images.has(name)) continue;
+          checkSize(imageBytes += bytes.length, maxBytes);
+          scene.images.set(name, bytes);
+        }
+        scene.createNode(type, selected.has(parentId) ? parentId : canvas.id, { ...props, x, y }, id);
+      }
+      await initCodec();
+      const html = await buildFigmaClipboardHTML(scene.getChildren(canvas.id), scene);
+      ensureActive();
+      const { meta, binary } = decodeFigmaHtmlPayload(html, { maxBytes });
+      const clipboard = wrapFigmaClipboardHtml({ meta: {
+        ...meta, fileKey: clipboardFileKey, portSource: { doc: id, page },
+      }, binary });
+      checkSize(clipboard.length, maxBytes);
+      return clipboard;
+    },
+    decodeClipboard,
     get nodes() { return transferNodes(); },
     nextId: () => graph.nextNodeId(issued),
     async commitBatch(label, inserted) {
