@@ -309,6 +309,8 @@ The background `python3 tools/parity/scratch.py run python3 tools/native.py --pa
 
 [Save layers with equal shader frames](../evidence/0205.md#save-layers-with-equal-shader-frames) checks layer count, opacity and stored pictures through repeated saves.
 
+[Restore nested shader frames](../evidence/0205.md#restore-nested-shader-frames) checks instance expansion over two saves. Old unmatched rectangles stay in the file.
+
 [Distort a layer's own shader fill](../evidence/0205.md#distort-a-layers-own-shader-fill) checks a shader fill and effect on one layer through a saved copy.
 
 [Draw several shader effects on one layer](../evidence/0205.md#draw-several-shader-effects-on-one-layer) checks the order, hidden effects and repeated saves.

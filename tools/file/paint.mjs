@@ -1108,6 +1108,18 @@ const vagueCard = layered.createNode("RECTANGLE", vaguePage.id, { name: "Photo",
 layered.updateNode(vagueCard.id, { pluginData: withShaderPaints(vagueCard, vagueCard.fills, [vague.shader], [vague.effect]) });
 await Bun.write(path + "-layered.fig", (await figFormat.writeDocument(layered)).data);
 
+// The reader expands a component's frame into its instance before restoring effects.
+const nestedWave = new SceneGraph(), wavePage = nestedWave.getPages()[0];
+nestedWave.images.set(partShader.image, posterBytes);
+const waveComponent = nestedWave.createNode("COMPONENT", wavePage.id, { width: 40, height: 20 });
+nestedWave.createNode("RECTANGLE", waveComponent.id, {
+  name: "Wave", width: 40, height: 20, fills: part.fills, opacity: 0.5,
+  effects: part.effects, pluginData: part.pluginData,
+});
+nestedWave.createInstance(waveComponent.id, wavePage.id, { x: 60 });
+nestedWave.createInstance(waveComponent.id, nestedWave.addPage("Other").id, { x: 60 });
+await Bun.write(path + "-nested-wave.fig", (await figFormat.writeDocument(nestedWave)).data);
+
 // The same photo through one wave, two waves, and one of two waves.
 const stacked = new SceneGraph(), waveOnly = { components: [{ type: "WaveDistortion" }] };
 stacked.images.set(posterHash, posterBytes);
