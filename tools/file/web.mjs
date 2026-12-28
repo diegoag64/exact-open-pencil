@@ -14751,6 +14751,32 @@ async function paintTwins(browser, engine) {
   }
 }
 
+async function paintNestedWave(browser, engine) {
+  let name = "nested-wave";
+  for (let round = 0; round <= 2; round++) {
+    await withPaintFixture(browser, engine, name, async (_, tab) => {
+      const state = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const [component, instance] = graph.getChildren(graph.getPages()[0].id);
+        const children = parent => graph.getChildren(parent.id).map(node =>
+          [node.name, node.opacity, node.effects.map(effect => effect.type), node.locked]);
+        return [instance.componentId === component.id, children(component), children(instance)];
+      });
+      const expected = [["Wave", 0.5, ["SHADER"], false]];
+      assert.deepEqual(state, [true, expected, expected], engine + " nested Wave after " + round + " saves");
+      if (round === 2) return;
+      await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-nested-wave-" + round;
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true, disableGPU: true });
+  }
+}
+
 // A shader effect distorts the frame of the layer's own shader fill.
 async function paintLayered(browser, engine) {
   let name = "layered", first;
@@ -27244,6 +27270,7 @@ async function paintOverlap(browser, engine, { paintHooks = false } = {}) {
   await paintShared(browser, engine);
   await paintMix(browser, engine);
   await paintTwins(browser, engine);
+  await paintNestedWave(browser, engine);
   await paintLayered(browser, engine);
   await paintStacked(browser, engine);
   await paintAround(browser, engine);

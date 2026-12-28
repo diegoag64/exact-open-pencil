@@ -263,6 +263,33 @@ def restore_fig_bindings(script):
       effect.type === "SHADER" && effect.shader && !isFigmaShaderEffect(effect) ? [] : [i]);
     indexes = indexes.map(i => i === null ? null : positions[i] ?? null);
   }""".replace("KEEP_UNRESOLVED", anchors[0][2]))
+    # A stand-in inside a component is copied during instance expansion.
+    # Prefer the sibling from the same family, keeping Core's fallback for
+    # unrelated layers and orphan frames with the same picture.
+    if ("function instanceLayerSource(" not in source or
+            "function restoreBakedShaderEffects(graph2, nodes) {" not in source or
+            "let shaders = readShaderPaints(node2), baked =" not in source):
+        raise ValueError("Check Fig's instance shader frame scope")
+    frames = {
+        "let frames = framesByImage(nodes),": """const siblings = new Map();
+  for (const node of nodes) {
+    const image = node.fills.find(fill => fill.type === "IMAGE")?.imageHash;
+    if (!image || readPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.shaderFrame) === undefined) continue;
+    if (!siblings.has(node.parentId)) siblings.set(node.parentId, new Map());
+    siblings.get(node.parentId).set(image, node);
+  }
+  const sourceFrame = frame => instanceLayerSource(graph2, frame) ?? frame;
+  let frames = framesByImage(nodes),""",
+        "baked.map(({ shader: shader2 }) => frames.get(shader2.image))": """baked.map(({ shader }) => {
+      const frame = frames.get(shader.image);
+      const local = siblings.get(node2.parentId)?.get(shader.image);
+      return local && frame && sourceFrame(local) === sourceFrame(frame) ? local : frame;
+    })""",
+    }
+    for lookup, replacement in frames.items():
+        if source.count(lookup) != 1:
+            raise ValueError("Check Fig's shader frame lookup: " + lookup)
+        source = source.replace(lookup, replacement)
     # Fig shifts variable IDs when inserting baked effects, but leaves
     # their multipliers at the raw record positions. Shift both maps
     # together in the same update, including for lazily loaded pages.

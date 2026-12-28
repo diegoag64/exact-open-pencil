@@ -1067,6 +1067,17 @@ twins.updateNode(part.id, { pluginData: withShaderPaints(part, [], [partShader],
 twins.createInstance(part.id, parts.id, { x: 60 });
 await Bun.write(path + "-twins.fig", (await figFormat.writeDocument(twins)).data);
 
+// The reader expands a component's frame into its instance before restoring effects.
+const nestedWave = new SceneGraph(), wavePage = nestedWave.getPages()[0];
+nestedWave.images.set(partShader.image, posterBytes);
+const waveComponent = nestedWave.createNode("COMPONENT", wavePage.id, { width: 40, height: 20 });
+nestedWave.createNode("RECTANGLE", waveComponent.id, {
+  name: "Wave", width: 40, height: 20, fills: part.fills, opacity: 0.5,
+  effects: part.effects, pluginData: part.pluginData,
+});
+nestedWave.createInstance(waveComponent.id, wavePage.id, { x: 60 });
+await Bun.write(path + "-nested-wave.fig", (await figFormat.writeDocument(nestedWave)).data);
+
 // A distorted Aurora, the same Aurora alone, and a distorted white layer.
 // The first saved frame is the poster, for hosts that cannot draw it.
 const layered = new SceneGraph(), layeredPage = layered.getPages()[0].id;
