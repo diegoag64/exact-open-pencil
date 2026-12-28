@@ -1426,12 +1426,23 @@ function sameImage(a, b) {
 // FIG writes a stand-in layer for each effect frame. Its reader matches them
 // by picture within a page. A repeated picture would leave a stand-in behind
 // and mix up the layers' opacity, so give the repeats their own bytes.
-function separateEffectFrames() {
+function separateEffectFrames(restore) {
   for (const page of graph.getPages(true)) {
     const seen = [], shared = new Set(), layers = [], unshown = [], copies = new Map();
     const match = bytes => seen.find(other => sameImage(other, bytes));
+    const inherited = [];
     for (const { node } of graph.flattenTree(page.id)) {
       if (["COMPONENT", "COMPONENT_SET", "INSTANCE"].includes(node.type) || shared.has(node.parentId)) shared.add(node.id);
+      // Instance roots inherit effects but not the component's plugin data.
+      // Fig hides them behind a frame even without an entry to restore them.
+      if (node.type === "INSTANCE" && node.componentId) {
+        const component = graph.getNode(node.componentId);
+        for (const effect of node.effects) {
+          if (!component || !effect.shader || shaderOfEffect(node, effect)) continue;
+          const shader = shaderOfEffect(component, effect);
+          if (shader) inherited.push({ node, shader, bytes: graph.images.get(shader.image) });
+        }
+      }
       const frame = shaderEffectChain(node)?.shader.image;
       for (const image of new Set(node.effects.map(effect => effect.shader?.image))) {
         const bytes = graph.images.get(image);
@@ -1448,7 +1459,7 @@ function separateEffectFrames() {
     }
     // The reader looks for all of a layer's effects among the stand-ins, so a
     // picture that isn't the layer's frame must not match one either.
-    for (const { node, shader, bytes } of [...unshown, ...layers]) {
+    function uniqueFrame(bytes) {
       const first = match(bytes);
       let next = bytes;
       // Count up so redrawing the same frames yields the same files.
@@ -1456,9 +1467,26 @@ function separateEffectFrames() {
         next = distinctImage(bytes, copy);
         copies.set(first, copy);
       }
-      if (!next) continue;
-      seen.push(next);
-      if (next !== bytes) moveShaderFrame(graph.getNode(node.id), shader, next);
+      if (next) seen.push(next);
+      return next;
+    }
+    for (const { node, shader, bytes } of [...unshown, ...layers]) {
+      const next = uniqueFrame(bytes);
+      if (next && next !== bytes) moveShaderFrame(graph.getNode(node.id), shader, next);
+    }
+    for (const { node, shader, bytes } of inherited) {
+      // Only the serialized instance needs a private entry. Updating the
+      // graph would record an override and resync nested instances.
+      const { effects, pluginData } = node;
+      const image = createStillPaint().image;
+      restore.push(() => {
+        Object.assign(node, { effects, pluginData });
+        graph.images.delete(image);
+      });
+      node.effects = effects.map(effect => effect.shader?.image === shader.image
+        ? { ...effect, shader: { ...effect.shader, image } } : effect);
+      node.pluginData = withShaderPaints(node, [...node.fills, ...node.strokes], [{ ...shader, image }], node.effects);
+      if (bytes) graph.images.set(image, uniqueFrame(bytes) ?? bytes);
     }
   }
 }
@@ -2333,9 +2361,14 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
 }
 
 async function serialize() {
-  separateEffectFrames();
   const write = archive?.save ?? (async () => saveFigGrids(graph, await figFormat.writeDocument(graph)));
-  return (await writeExportSettingsFig(graph, write)).data;
+  const restore = [];
+  try {
+    separateEffectFrames(restore);
+    return (await writeExportSettingsFig(graph, write)).data;
+  } finally {
+    for (const undo of restore.reverse()) undo();
+  }
 }
 
 async function publishLocalLibrary() {

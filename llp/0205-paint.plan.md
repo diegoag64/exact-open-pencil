@@ -305,6 +305,8 @@ The background `python3 tools/parity/scratch.py run python3 tools/native.py --pa
 
 [Use one image for shaders and photos on the same page](../evidence/0205.md#use-one-image-for-shaders-and-photos-on-the-same-page) checks seven layers against separate images, through an edit, undo and a saved copy.
 
+[Save an inherited component effect](../evidence/0205.md#save-an-inherited-component-effect) checks a newly created instance after two FIG saves. Already transparent instances with missing shader data remain ambiguous.
+
 [Save layers with equal shader frames](../evidence/0205.md#save-layers-with-equal-shader-frames) checks layer count, opacity and stored pictures through repeated saves.
 
 [Distort a layer's own shader fill](../evidence/0205.md#distort-a-layers-own-shader-fill) checks a shader fill and effect on one layer through a saved copy.
