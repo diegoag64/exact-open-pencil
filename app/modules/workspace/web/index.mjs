@@ -15,7 +15,7 @@ import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLa
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
-import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
+import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, sliderHex, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
@@ -2493,7 +2493,7 @@ class Workspace {
         const model = { ...base, [slider.dataset.axis]: slider.valueAsNumber, alpha: color.a };
         const rgb = convertToRgb(model);
         const paint = rgba255ToColor(rgb.r, rgb.g, rgb.b, rgb.alpha);
-        const edit = { slider, model, hex: colorToHexRaw(paint) };
+        const edit = { slider, model };
         if (this.styleDraft?.field === slider) this.styleDraft.track = edit;
         else slider.edit = edit;
         return paint;
@@ -7378,13 +7378,21 @@ class Workspace {
     if (this.paintTracks.hidden || !color) return;
     const [, , , , , , saturation, brightness, lightness, hslHint, hsbHint] = labels;
     this.paintTracks.lastElementChild.textContent = format === "hsl" ? hslHint : hsbHint;
-    const hex = colorToHexRaw(color);
+    const hex = sliderHex(paintChannels(color, "rgb"));
     this.modelSliders.forEach((slider, i) => {
-      const retained = !preview && slider.edit?.hex === hex ? slider.edit : null;
-      if (this.styleDraft?.pointer == null && !preview) slider.edit = retained;
-      const draft = this.styleDraft?.track;
-      const native = draft?.slider === slider ? draft.model : retained?.model ?? model;
       const axis = format[i + 1];
+      const draft = this.styleDraft?.track;
+      const previous = slider.edit?.model;
+      let native = model;
+      if (draft?.slider === slider) native = draft.model;
+      else if (previous && !preview) {
+        // Match Reka ColorSliderRoot: keep the whole model through an
+        // RGB round trip, but only this axis for drift below 2% of range.
+        if (sliderHex(previous) === hex) native = previous;
+        else if (Math.abs(previous[axis] - model[axis]) < 2)
+          native = { ...model, [axis]: previous[axis] };
+      }
+      if (this.styleDraft?.pointer == null && !preview) slider.edit = { slider, model: native };
       const channel = axis === "s" ? "saturation" : axis === "l" ? "lightness" : "brightness";
       slider.dataset.axis = axis;
       slider.dataset.testId = "color-slider-" + format + "-" + axis;
