@@ -21348,6 +21348,74 @@ async function labelPaintProfile(browser, engine) {
   });
 }
 
+async function labelPaintQuantization(browser, engine) {
+  await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
+    const position = await canvas.evaluate(c => {
+      const { e, f } = c.getContext("2d").getTransform();
+      return { x: e + 40, y: f + 30 };
+    });
+    const ready = revision => tab.locator(`[data-revision="${revision}"][aria-busy="false"]`).waitFor();
+    const hex = tab.getByRole("textbox", { name: "Decoration color", exact: true });
+    const slider = name => tab.getByRole("slider", { name, exact: true });
+    const area = slider("Saturation, Brightness");
+    const saturation = slider("Saturation");
+    const brightness = slider("Brightness");
+    await canvas.click({ position });
+    await tab.getByRole("button", { name: "Underline", exact: true }).click();
+    await ready(1);
+    await tab.getByRole("button", { name: "Add decoration color" }).click();
+    await ready(2);
+    await hex.fill("CC6666");
+    await hex.press("Enter");
+    await ready(3);
+    await tab.getByRole("button", { name: "Edit color", exact: true }).click();
+    await tab.getByRole("combobox", { name: "RGB / HSL / HSB" }).selectOption("hsb");
+    // Compare with the retained thumb, including the strict 2% boundary.
+    for (const [i, expected] of [50, 52, 52, 50, 50].entries()) {
+      await area.press(i === 2 || i === 3 ? "ArrowLeft" : "ArrowRight");
+      await ready(4 + i);
+      assert.equal(await saturation.inputValue(), String(expected));
+    }
+    assert.equal(await hex.inputValue(), "CC6464");
+    const gradient = () => brightness.evaluate(el => el.style.backgroundImage);
+    assert.match(await gradient(), /rgb\(255, 125, 125\)/);
+    await brightness.press("ArrowRight");
+    await ready(9);
+    assert.equal(await brightness.inputValue(), "80.1");
+    await saturation.press("ArrowRight");
+    await ready(10);
+    assert.equal(await saturation.inputValue(), "50.1");
+    assert.equal(await hex.inputValue(), "CC6666");
+    assert.match(await gradient(), /rgb\(255, 127, 127\)/);
+    await saturation.press("Escape");
+    await tab.getByTestId("undo").click();
+    await ready(11);
+    assert.equal(await hex.inputValue(), "CC6464");
+    await hex.fill("CC6666");
+    await hex.press("Enter");
+    await ready(12);
+    await tab.getByRole("button", { name: "Edit color", exact: true }).click();
+    await tab.getByRole("combobox", { name: "RGB / HSL / HSB" }).selectOption("hsb");
+    const box = await area.boundingBox();
+    const move = fraction => tab.mouse.move(box.x + box.width * fraction, box.y + box.height * 0.2);
+    for (const cancel of [true, false]) {
+      await move(0.525);
+      await tab.mouse.down();
+      await move(0.515);
+      assert.equal(await saturation.inputValue(), "52.5");
+      if (cancel) await tab.keyboard.press("Escape");
+      await tab.mouse.up();
+      if (cancel) assert.equal(await saturation.inputValue(), "50");
+    }
+    await ready(13);
+    assert.equal(await saturation.inputValue(), "52.5");
+    await saturation.press("ArrowRight");
+    await ready(14);
+    assert.equal(await hex.inputValue(), "CC6161");
+    console.log(engine, "HSB slider drift, 2% boundary, gradient, independent keyboard steps and Undo");
+  });
+}
+
 async function labelPaintTracks(browser, engine) {
   await withPaintFixture(browser, engine, "runs", async (canvas, tab) => {
     const position = await canvas.evaluate(c => {
@@ -27334,6 +27402,7 @@ async function paintOverlap(browser, engine, { paintHooks = false } = {}) {
   await labelChannelPreview(browser, engine);
   await labelChannelBlackEndpoint(browser, engine);
   await labelChannelTouch(browser, engine);
+  await labelPaintQuantization(browser, engine);
   await labelPaintTracks(browser, engine);
   await labelPaintFormats(browser, engine);
   await labelPaintProfile(browser, engine);
