@@ -27270,8 +27270,8 @@ async function paintOverlap(browser, engine, { paintHooks = false } = {}) {
   await paintShared(browser, engine);
   await paintMix(browser, engine);
   await paintTwins(browser, engine);
-  await paintNestedWave(browser, engine);
   await paintLayered(browser, engine);
+  await paintNestedWave(browser, engine);
   await paintStacked(browser, engine);
   await paintAround(browser, engine);
   await paintHiddenPhoto(browser, engine);
