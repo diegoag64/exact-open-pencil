@@ -270,7 +270,13 @@ def restore_fig_bindings(script):
             "function restoreBakedShaderEffects(graph2, nodes) {" not in source or
             "let shaders = readShaderPaints(node2), baked =" not in source):
         raise ValueError("Check Fig's instance shader frame scope")
+    # Lazy pages still expand the original FIG occurrences. A frame
+    # consumed on the component page has no live source left to share.
     frames = {
+        "if (sourceChildId && graph2.getNode(sourceChildId)?.type !== converted2.nodeType)": """const sourceChild = sourceChildId && graph2.getNode(sourceChildId);
+    const restoredFrame = sourceChildId && !sourceChild && converted2.nodeType === "RECTANGLE" &&
+      readPluginData(converted2.pluginData, OPEN_PENCIL_PLUGIN_DATA.shaderFrame) !== undefined;
+    if (sourceChildId && !restoredFrame && sourceChild?.type !== converted2.nodeType)""",
         "let frames = framesByImage(nodes),": """const siblings = new Map();
   for (const node of nodes) {
     const image = node.fills.find(fill => fill.type === "IMAGE")?.imageHash;

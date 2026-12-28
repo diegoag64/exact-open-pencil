@@ -1108,6 +1108,7 @@ nestedWave.createNode("RECTANGLE", waveComponent.id, {
   effects: part.effects, pluginData: part.pluginData,
 });
 nestedWave.createInstance(waveComponent.id, wavePage.id, { x: 60 });
+nestedWave.createInstance(waveComponent.id, nestedWave.addPage("Other").id, { x: 60 });
 await Bun.write(path + "-nested-wave.fig", (await figFormat.writeDocument(nestedWave)).data);
 
 // The same photo through one wave, two waves, and one of two waves.

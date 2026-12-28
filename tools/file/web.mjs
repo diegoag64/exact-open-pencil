@@ -14754,16 +14754,25 @@ async function paintTwins(browser, engine) {
 async function paintNestedWave(browser, engine) {
   let name = "nested-wave";
   for (let round = 0; round <= 2; round++) {
-    await withPaintFixture(browser, engine, name, async (_, tab) => {
-      const state = await tab.workers()[0].evaluate(() => {
+    await withPaintFixture(browser, engine, name, async (canvas, tab) => {
+      const inspect = page => tab.workers()[0].evaluate(index => {
         const graph = self.viewportTestGraph();
         const [component, instance] = graph.getChildren(graph.getPages()[0].id);
         const children = parent => graph.getChildren(parent.id).map(node =>
           [node.name, node.opacity, node.effects.map(effect => effect.type), node.locked]);
+        if (index === 1) {
+          const [other] = graph.getChildren(graph.getPages()[1].id);
+          return [other.componentId === component.id, children(other)];
+        }
         return [instance.componentId === component.id, children(component), children(instance)];
-      });
+      }, page);
       const expected = [["Wave", 0.5, ["SHADER"], false]];
-      assert.deepEqual(state, [true, expected, expected], engine + " nested Wave after " + round + " saves");
+      assert.deepEqual(await inspect(0), [true, expected, expected], engine + " nested Wave after " + round + " saves");
+      await canvas.press("PageDown");
+      await tab.locator("#page").filter({ hasText: "Other" }).waitFor();
+      assert.deepEqual(await inspect(1), [true, expected], engine + " linked Wave on second page");
+      await canvas.press("PageUp");
+      await tab.locator("#page").filter({ hasText: "Page 1" }).waitFor();
       if (round === 2) return;
       await tab.getByTestId("insert").click();
       await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
