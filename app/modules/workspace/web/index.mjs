@@ -2520,8 +2520,8 @@ class Workspace {
         const draft = this.styleDraft;
         if (draft?.field !== slider) return;
         this.styleDraft = null;
-        if (commit && draft.track) slider.edit = draft.track;
         if (!commit) {
+          this.modelSliders.forEach((track, i) => { track.edit = draft.trackEdits[i]; });
           this.areaHue = draft.areaHue;
           this.areaPoint = draft.areaPoint;
           this.areaHex = draft.areaHex;
@@ -2540,6 +2540,7 @@ class Workspace {
         slider.focus({ preventScroll: true });
         if (root.activeElement !== slider || !this.shownPaint) return;
         this.styleDraft = { field: slider, key: "decorationColor", pointer: event.pointerId, color: this.shownPaint,
+          trackEdits: this.modelSliders.map(track => track.edit),
           areaHue: this.areaHue, areaPoint: this.areaPoint, areaHex: this.areaHex, releaseSlider,
           id: this.state.textTarget, tab: this.active, label: this.textSelection };
         slider.setPointerCapture(event.pointerId);
@@ -7392,7 +7393,7 @@ class Workspace {
         else if (Math.abs(previous[axis] - model[axis]) < 2)
           native = { ...model, [axis]: previous[axis] };
       }
-      if (this.styleDraft?.pointer == null && !preview) slider.edit = { slider, model: native };
+      if (!preview) slider.edit = { slider, model: native };
       const channel = axis === "s" ? "saturation" : axis === "l" ? "lightness" : "brightness";
       slider.dataset.axis = axis;
       slider.dataset.testId = "color-slider-" + format + "-" + axis;

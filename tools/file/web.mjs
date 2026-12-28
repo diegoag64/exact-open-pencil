@@ -21391,6 +21391,27 @@ async function labelPaintQuantization(browser, engine) {
     await tab.getByTestId("undo").click();
     await ready(11);
     assert.equal(await hex.inputValue(), "CC6464");
+    await hex.fill("CC6666");
+    await hex.press("Enter");
+    await ready(12);
+    await tab.getByRole("button", { name: "Edit color", exact: true }).click();
+    await tab.getByRole("combobox", { name: "RGB / HSL / HSB" }).selectOption("hsb");
+    const box = await area.boundingBox();
+    const move = fraction => tab.mouse.move(box.x + box.width * fraction, box.y + box.height * 0.2);
+    for (const cancel of [true, false]) {
+      await move(0.525);
+      await tab.mouse.down();
+      await move(0.515);
+      assert.equal(await saturation.inputValue(), "52.5");
+      if (cancel) await tab.keyboard.press("Escape");
+      await tab.mouse.up();
+      if (cancel) assert.equal(await saturation.inputValue(), "50");
+    }
+    await ready(13);
+    assert.equal(await saturation.inputValue(), "52.5");
+    await saturation.press("ArrowRight");
+    await ready(14);
+    assert.equal(await hex.inputValue(), "CC6161");
     console.log(engine, "HSB slider drift, 2% boundary, gradient, independent keyboard steps and Undo");
   });
 }
