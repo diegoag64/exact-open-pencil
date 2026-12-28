@@ -14697,6 +14697,38 @@ async function paintMix(browser, engine) {
 }
 
 // Saving layers with equal shader frames must not add layers or mix up opacity.
+async function paintInstance(browser, engine) {
+  let name = "symbol";
+  for (let round = 0; round <= 2; round++) {
+    await withPaintFixture(browser, engine, name, async (_, tab) => {
+      if (!round) {
+        await tab.locator(".layers button[data-layer]").getByText("Wave component", { exact: true }).click();
+        await tab.getByTestId("edit-menu").click();
+        await tab.getByTestId("edit-instanceCreate").click();
+        await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      }
+      const inspect = () => tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const [component, instance, ...others] = graph.getChildren(graph.getPages()[0].id);
+        return [instance.componentId === component.id, instance.opacity, instance.effects[0]?.type,
+          others.filter(node => node.locked).length, graph.images.size, instance.pluginData, instance.effects];
+      });
+      const before = await inspect();
+      assert.deepEqual(before.slice(0, 4), [true, 1, "SHADER", 0], engine + " instance round " + round);
+      if (round === 2) return;
+      if (round) await tab.getByTestId("insert").click();
+      await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="1"][aria-busy="false"]').waitFor();
+      assert.deepEqual(await inspect(), before, "Save must not change the live instance or image table");
+      const pending = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      name = engine + "-symbol-" + round;
+      await (await pending).saveAs(capture + "/overlap-" + name + ".fig");
+    }, { persistent: true, disableGPU: true });
+  }
+}
+
 async function paintTwins(browser, engine) {
   let name = "twins", first, stored;
   for (let round = 0; round < 4; round++) {
@@ -27244,6 +27276,7 @@ async function paintOverlap(browser, engine, { paintHooks = false } = {}) {
   await paintShared(browser, engine);
   await paintMix(browser, engine);
   await paintTwins(browser, engine);
+  await paintInstance(browser, engine);
   await paintLayered(browser, engine);
   await paintStacked(browser, engine);
   await paintAround(browser, engine);

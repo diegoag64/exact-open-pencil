@@ -1067,6 +1067,15 @@ twins.updateNode(part.id, { pluginData: withShaderPaints(part, [], [partShader],
 twins.createInstance(part.id, parts.id, { x: 60 });
 await Bun.write(path + "-twins.fig", (await figFormat.writeDocument(twins)).data);
 
+// Start without an instance: writing one with Core would already lose its effect.
+const symbolGraph = new SceneGraph();
+symbolGraph.images.set(partShader.image, posterBytes);
+symbolGraph.createNode("COMPONENT", symbolGraph.getPages()[0].id, {
+  name: "Wave component", width: 40, height: 20, fills: part.fills,
+  effects: part.effects, pluginData: part.pluginData,
+});
+await Bun.write(path + "-symbol.fig", (await figFormat.writeDocument(symbolGraph)).data);
+
 // A distorted Aurora, the same Aurora alone, and a distorted white layer.
 // The first saved frame is the poster, for hosts that cannot draw it.
 const layered = new SceneGraph(), layeredPage = layered.getPages()[0].id;
