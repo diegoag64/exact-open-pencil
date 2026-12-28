@@ -22215,6 +22215,14 @@ async function labelPaintPicker(browser, engine) {
     await trigger.click();
     await dialog.waitFor();
     const format = dialog.getByRole("combobox", { name: "RGB / HSL / HSB", exact: true });
+    await format.selectOption("hsb");
+    await expect(channel("Brightness")).toBeVisible();
+    await format.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await trigger.click();
+    assert.equal(await format.inputValue(), "rgb");
+    await expect(channel("Red")).toBeFocused();
+    await ready(11);
     await format.focus();
     await expect(format).toBeFocused();
     await tab.keyboard.press("Escape");

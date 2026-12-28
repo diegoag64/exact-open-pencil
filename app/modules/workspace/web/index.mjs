@@ -2463,6 +2463,9 @@ class Workspace {
       }
       if (!this.shownPaint) return;
       for (const slider of this.modelSliders) slider.edit = null;
+      // OpenPencil mounts a fresh format selector on each open.
+      this.paintFormat.value = "rgb";
+      this.syncChannels(this.shownPaint);
       this.areaPoint = null;
       this.areaHue = paintHSB(this.shownPaint).h;
       this.syncArea(this.shownPaint);
