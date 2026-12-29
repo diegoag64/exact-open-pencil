@@ -21,9 +21,10 @@ const flexWrap = step === "15";
 const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
-const gapEditor = step === "30" || step === "31";
+const cancelSpacing = step === "32";
+const gapEditor = step === "30" || step === "31" || (cancelSpacing && canvasMode === "column");
 const canvasGap = step === "20" || crossGap || gapEditor;
-const canvasPadding = {
+const canvasPadding = cancelSpacing && !gapEditor ? canvasMode : {
   "22": "top", "23": "right", "24": "bottom", "25": "left",
   "26": "top", "27": "right", "28": "bottom", "29": "left",
 }[step];
@@ -284,7 +285,7 @@ if (gridReopen) {
   for (const [node, changes] of edits) editor.updateNodeWithUndo(node, changes);
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
-} else if (gapEditor || ["26", "27", "28", "29"].includes(step)) {
+} else if (gapEditor || cancelSpacing || ["26", "27", "28", "29"].includes(step)) {
   const { autoLayoutValueAnchor } = await import("./packages/vue/src/shared/input/auto-layout/hover.ts");
   const field = gapEditor ? "itemSpacing" : paddingField;
   const start = reference.getNode(id)[field];
@@ -309,7 +310,15 @@ if (gridReopen) {
   edit.update(value);
   const preview = boxes();
   marks.push(tick());
-  edit.cancel();
+  if (cancelSpacing) {
+    editor.clearSelection();
+    if (edit.edit.value) throw Error("Pinned editor stayed open after deselection");
+    edit.update(value + 1);
+    edit.commit(value + 1);
+    if (reference.getNode(id)[field] !== start || editor.undo.canUndo ||
+        JSON.stringify(boxes()) !== JSON.stringify(trace[0])) throw Error("Pinned selection cancellation failed");
+    editor.select([id]);
+  } else edit.cancel();
   for (const [point, next] of [[marks[0], value], [marks[1], -9]]) {
     open(point);
     edit.commit(next);
@@ -321,7 +330,17 @@ if (gridReopen) {
     trace.push(boxes());
   }
   const overlaps = [];
-  if (gapEditor && canvasMode === "column") {
+  if (cancelSpacing) {
+    editor.undo.undo();
+    editor.select([id]);
+    open(marks[1]);
+    edit.update(value + 1);
+    reference.deleteNode(id);
+    if (edit.edit.value) throw Error("Pinned editor stayed open after deletion");
+    edit.commit(value + 2);
+    if (reference.getNode(id)) throw Error("Pinned editor restored deleted frame");
+    console.log("Pinned " + field + " cancelled on selection change and deletion");
+  } else if (gapEditor && canvasMode === "column") {
     const compact = reference.getChildren(initial.parentId).find(node => node.name === "Compact");
     if (step === "31" && !compact.boundVariables.itemSpacing) throw Error("Lost fractional gap binding");
     editor.select([compact.id]);

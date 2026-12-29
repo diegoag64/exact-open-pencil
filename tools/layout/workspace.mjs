@@ -22,7 +22,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "canvas-reorder": { type: "string" }, "suppress-canvas-reorder-paint": { type: "boolean" },
     "canvas-gap": { type: "string" }, "canvas-counter-gap": { type: "string" },
     "suppress-canvas-gap-paint": { type: "boolean" }, "canvas-gap-editor": { type: "boolean" },
-    "scrub-field": { type: "boolean" },
+    "scrub-field": { type: "boolean" }, "cancel-spacing": { type: "boolean" },
     "canvas-padding": { type: "string" }, "canvas-padding-editor": { type: "boolean" },
     "suppress-canvas-padding-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
@@ -84,6 +84,14 @@ try {
       window.workspaceIntents = [];
       Worker.prototype.postMessage = function (message, ...args) {
         if (message?.op === "apply") window.workspaceIntents.push(structuredClone(message.intent));
+        if (window.holdSpacing && (message?.op === "draftCanvasGap" || message?.op === "draftCanvasPadding")) {
+          window.holdSpacing = false;
+          const receive = this.onmessage;
+          this.onmessage = event => {
+            if (!event.data.result?.marks) return receive.call(this, event);
+            window.resumeReply = () => receive.call(this, event);
+          };
+        }
         if (trackRows && message?.op === "open") this.addEventListener("message", ({ data }) => {
           if (data.result?.rows) window.workspaceRows = data.result.rows;
           if (data.result?.previewBoxes) window.workspacePreviewBoxes = data.result.previewBoxes;
@@ -276,14 +284,14 @@ try {
             stage + ": " + expected.name + " " + key + " " + box[key] + ", expected " + expected[key]);
       }
     }
-    const check = async (stage, revision, value, dirty) => {
+    const check = async (stage, revision, value, dirty, boxes = expected[revision]) => {
       await idle(revision);
       await expect(board).toHaveAttribute("data-dirty", String(dirty));
       const settledInput = left && value === 0
         ? page.getByRole("spinbutton", { name: "Horizontal padding", exact: true }) : input;
       await expect(settledInput).toHaveValue(String(value));
-      compareBoxes(await worker(root.id), projected(expected[revision]), stage);
-      await checkPixels(stage, revision, picked(expected[revision]));
+      compareBoxes(await worker(root.id), projected(boxes), stage);
+      await checkPixels(stage, revision, picked(boxes));
     };
     const origin = await point(marks[0]);
     const move = (from, delta) => page.mouse.move(from.x + (horizontal ? (right ? -delta : delta) * from.scale : 0),
@@ -359,6 +367,126 @@ try {
         await expect(canvas).toBeFocused();
         await expect(selected).toHaveAttribute("aria-pressed", "true");
       };
+      const saveAndReopen = async (revision, boxes) => {
+        await page.getByTestId("save").click();
+        await expect(board).toHaveAttribute("data-saved", String(revision));
+        await expect(board).toHaveAttribute("data-dirty", "false");
+        const reopened = await openWorkspace(await downloadColumn(field, value));
+        await reopened.idle(0);
+        await reopened.column.click();
+        await expect(reopened.page.getByRole("spinbutton", { name: editorLabels[field], exact: true }))
+          .toHaveValue(String(value));
+        await expect(reopened.board).toHaveAttribute("data-dirty", "false");
+        await expect(reopened.page.getByTestId("undo")).toBeDisabled();
+        await expect(reopened.page.getByTestId("redo")).toBeDisabled();
+        await checkPixels("Reopened " + field, 0, picked(boxes), reopened.canvas);
+        await reopened.page.close();
+      };
+      if (values["cancel-spacing"]) {
+        // Delete through a second attachment so the field keeps focus and capture.
+        const tab = page.locator('[data-testid^="tab-"][aria-pressed="true"]');
+        await Promise.all([tab.evaluate(async button => {
+          const { createBrowserAutomationClient } = await import("/automation-browser.mjs");
+          const { port1, port2 } = new MessageChannel();
+          const client = createBrowserAutomationClient(port2);
+          if (!window.testAttachAutomation(button.dataset.testid.slice(4), port1)) throw Error("No session");
+          const grant = await client.consent({ clientName: "Layout witness", access: "edit" });
+          if (!grant.ok) throw Error(grant.error.code);
+          window.deleteFrame = async id => {
+            const reply = await client.call(grant.result.credential, "delete", { id });
+            if (!reply.ok) throw Error(reply.error.code);
+          };
+        }), page.getByTestId("automation-allow-edit").click()]);
+        const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
+        // Activate without blurring the field first, like the pinned store selection.
+        const selectSibling = async () => {
+          await sibling.evaluate(button => button.click());
+          await expect(sibling).toHaveAttribute("aria-pressed", "true");
+          await expect(editor).toHaveCount(0);
+        };
+        await open(marks[0], start);
+        await editor.fill(String(value));
+        await checkPreview(preview, marks[1], 0);
+        await selectSibling();
+        await checkPixels("Cancelled typed preview", 0, picked(expected[0]));
+        await column.click();
+        await check(label + " reselected", 0, start, false);
+        await expect(undo).toBeDisabled();
+
+        await open(marks[0], start);
+        await scrub(start, value);
+        await release();
+        await check(label + " committed", 1, value, true);
+        await open(marks[1], value);
+        // Hold one decoded preview bitmap until the sibling is selected.
+        await page.evaluate(() => {
+          const decode = window.createImageBitmap;
+          window.createImageBitmap = async (...args) => {
+            window.createImageBitmap = decode;
+            const bitmap = await decode(...args);
+            await new Promise(resolve => { window.resumePreview = resolve; });
+            window.lateBitmap = bitmap;
+            return bitmap;
+          };
+        });
+        await scrub(value, value + 16);
+        await page.waitForFunction(() => !!window.resumePreview);
+        await selectSibling();
+        await page.evaluate(() => window.resumePreview());
+        await page.waitForFunction(() => window.lateBitmap?.width === 0);
+        await page.mouse.up();
+        await expect(sibling).toHaveAttribute("aria-pressed", "true");
+        await checkPixels("Cancelled scrub", 1, picked(expected[1]));
+        await column.click();
+        await check(label + " preserved", 1, value, true);
+        assert.deepEqual(await edits(), [command(value)]);
+        if (visual) await page.screenshot({ path: visual });
+
+        // A pending worker reply also blocks the snapshot that reports deletion.
+        await open(marks[1], value);
+        await page.evaluate(() => { window.holdSpacing = true; });
+        await scrub(value, 0);
+        await page.waitForFunction(() => !!window.resumeReply);
+        await page.evaluate(id => window.deleteFrame(id), root.id);
+        await expect(page.locator(".canvas-spacing-editor")).toHaveCount(0);
+        await expect(board).toHaveAttribute("data-revision", "1");
+        await page.mouse.up();
+        await page.evaluate(() => window.resumeReply());
+        await idle(2);
+        await expect(column).toHaveCount(0);
+        await undo.click();
+        await idle(3);
+        await column.click();
+        await check(label + " restored", 3, value, true, expected[1]);
+        await undo.click();
+        await check(label + " undone", 4, start, false, expected[0]);
+        await expect(undo).toBeDisabled();
+        await redo.click();
+        await check(label + " redone", 5, value, true, expected[1]);
+
+        const at = await point(marks[1]);
+        await page.mouse.move(at.x, at.y);
+        await page.mouse.down();
+        await move(at, start - value);
+        await expect(() => checkPixels("Tick preview", 5, picked(expected[0]))).toPass({ timeout: 5000 });
+        await page.evaluate(id => window.deleteFrame(id), root.id);
+        await idle(6);
+        await expect(column).toHaveCount(0);
+        await page.mouse.up();
+        await undo.click();
+        await idle(7);
+        await column.click();
+        await check(label + " restored after tick", 7, value, true, expected[1]);
+        await saveAndReopen(7, expected[1]);
+        await redo.click();
+        await idle(8);
+        await expect(column).toHaveCount(0);
+        assert.deepEqual(await edits(), [command(value), { kind: "undo" }, { kind: "undo" },
+          { kind: "redo" }, { kind: "undo" }, { kind: "redo" }]);
+        assert.deepEqual(errors, []);
+        console.log("Passed " + label + " cancellation · Chromium " + browser.version());
+        break spacingChecks;
+      }
       await expect(editor).toHaveCount(0);
       await open(marks[0], start);
       if (gapEditor) await checkAnchor(marks[0]);
@@ -493,19 +621,7 @@ try {
         if (revision === 4) await expect(undo).toBeDisabled();
         if ((left || gapEditor) && revision === 5) {
           // Save the nonzero spacing after the first Redo, before replaying the clamp.
-          await page.getByTestId("save").click();
-          await expect(board).toHaveAttribute("data-saved", String(revision));
-          await expect(board).toHaveAttribute("data-dirty", "false");
-          const reopened = await openWorkspace(await downloadColumn(field, value));
-          await reopened.idle(0);
-          await reopened.column.click();
-          await expect(reopened.page.getByRole("spinbutton", { name: editorLabels[field], exact: true }))
-            .toHaveValue(String(value));
-          await expect(reopened.board).toHaveAttribute("data-dirty", "false");
-          await expect(reopened.page.getByTestId("undo")).toBeDisabled();
-          await expect(reopened.page.getByTestId("redo")).toBeDisabled();
-          await checkPixels("Reopened " + field, 0, picked(expected[revision]), reopened.canvas);
-          await reopened.page.close();
+          await saveAndReopen(revision, expected[revision]);
         }
       }
       assert.deepEqual(await edits(), [command(value), command(0), { kind: "undo" }, { kind: "undo" },
