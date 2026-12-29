@@ -74,6 +74,7 @@ type DocumentTab = { id: string, label: string, status: string, query: string, p
 routes nav:
   home "/":
   open "/open"
+  demo "/demo"
 
 component App:
   state launchCount = 0
