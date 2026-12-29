@@ -732,6 +732,21 @@ function strokeLine(ctx, x, y, endX, endY) {
   ctx.stroke();
 }
 
+function startNumberScrub(field, event) {
+  field.setPointerCapture(event.pointerId);
+  return { pointer: event.pointerId, start: event.clientX, last: event.clientX, distance: 0 };
+}
+
+// NumberField counts horizontal CSS pixels, excluding samples inside the initial dead zone.
+function scrubNumber(drag, x, current, min, step, max) {
+  const dx = x - drag.last;
+  drag.last = x;
+  if (!drag.moved && Math.abs(x - drag.start) <= 2) return;
+  drag.moved = true;
+  drag.distance += dx;
+  return normalizeNumberValue(Math.min(max ?? Infinity, Math.max(min, current + Math.round(drag.distance) * step)));
+}
+
 const canvasSpacingTickHalf = 12;
 const paddingPriorityTickReach = 8;
 const paddingPriorityBandReach = 20;
@@ -2630,19 +2645,14 @@ class Workspace {
         const draft = this.styleDraft;
         if (draft?.field !== field) return;
         field.removeAttribute("data-scrub");
-        field.setPointerCapture(event.pointerId);
-        draft.drag = { pointer: event.pointerId, start: event.clientX, last: event.clientX, distance: 0 };
+        draft.drag = startNumberScrub(field, event);
       };
       field.onpointermove = event => {
         const draft = this.styleDraft, drag = draft?.drag;
         if (draft?.field !== field || drag?.pointer !== event.pointerId) return;
-        const dx = event.clientX - drag.last;
-        drag.last = event.clientX;
-        if (!drag.moved && Math.abs(event.clientX - drag.start) <= 2) return;
+        const value = scrubNumber(drag, event.clientX, draft.current, min, step, draft.max);
+        if (value === undefined) return;
         field.style.cursor = "ew-resize";
-        drag.moved = true;
-        drag.distance += dx;
-        const value = normalizeNumberValue(Math.min(draft.max ?? Infinity, Math.max(min, draft.current + Math.round(drag.distance) * step)));
         field.value = String(value);
         const underline = this.lengthInputs.includes(field);
         draft.changed = draft.mixed || (underline
@@ -10882,12 +10892,14 @@ class Workspace {
       input.setAttribute("aria-label", label);
       input.value = String(current);
       const draft = this.canvasSpacingEditor = { ...spacing, canvas: c, input, sampled: current, preview: null };
+      input.setAttribute("data-scrub", "");
       const number = () => {
         const parsed = evaluateNumberExpression(input.value, { current });
         const value = parsed.ok ? Math.max(0, parsed.value) : NaN;
         return Number.isFinite(Math.fround(value)) ? value : undefined;
       };
       input.oninput = () => {
+        input.removeAttribute("data-scrub");
         const value = number();
         if (value === undefined && input.value.trim()) input.setAttribute("aria-invalid", "true");
         else input.removeAttribute("aria-invalid");
@@ -10902,13 +10914,54 @@ class Workspace {
         if (restoreFocus) c.focus({ preventScroll: true });
         if (commit) this.apply({ kind: "layout", id: row.id, field, value });
       };
+      let drag;
+      input.onpointerdown = event => {
+        if (event.button || !input.hasAttribute("data-scrub")) return;
+        event.preventDefault();
+        if (drag || !event.isPrimary) return;
+        drag = startNumberScrub(input, event);
+        input.readOnly = true;
+      };
+      input.onpointermove = event => {
+        if (drag?.pointer !== event.pointerId) return;
+        const value = scrubNumber(drag, event.clientX, current, 0, 1);
+        if (value === undefined) return;
+        input.value = String(value);
+        void scrubSpacing(draft, value);
+      };
+      const cancelScrub = () => {
+        const { pointer } = drag;
+        drag = null;
+        if (input.hasPointerCapture(pointer)) input.releasePointerCapture(pointer);
+        input.readOnly = false;
+        input.value = String(current);
+        input.select();
+        void scrubSpacing(draft, current);
+      };
+      input.onpointercancel = input.onlostpointercapture = event => {
+        if (drag?.pointer === event.pointerId) cancelScrub();
+      };
+      input.onpointerup = event => {
+        if (drag?.pointer !== event.pointerId) return;
+        const { moved } = drag;
+        drag = null;
+        if (moved) return finish(false, true);
+        input.readOnly = false;
+        input.removeAttribute("data-scrub");
+        input.select();
+      };
       input.onkeydown = event => {
         if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat) finish(event.key === "Escape", true);
+        if (event.repeat) return;
+        if (drag) {
+          if (event.key === "Escape") cancelScrub();
+          return;
+        }
+        finish(event.key === "Escape", true);
       };
-      input.onblur = () => finish(false, false);
+      input.onblur = () => finish(Boolean(drag), false);
       pane.section.append(input);
       this.paintPane(pane, index);
       input.focus({ preventScroll: true });

@@ -21,7 +21,7 @@ const flexWrap = step === "15";
 const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
-const gapEditor = step === "30";
+const gapEditor = step === "30" || step === "31";
 const canvasGap = step === "20" || crossGap || gapEditor;
 const canvasPadding = {
   "22": "top", "23": "right", "24": "bottom", "25": "left",
@@ -282,7 +282,9 @@ if (gridReopen) {
 } else if (gapEditor || ["26", "27", "28", "29"].includes(step)) {
   const { autoLayoutValueAnchor } = await import("./packages/vue/src/shared/input/auto-layout/hover.ts");
   const field = gapEditor ? "itemSpacing" : paddingField;
-  const start = reference.getNode(id)[field], value = gapEditor ? 20 : 24;
+  const start = reference.getNode(id)[field];
+  // The pinned gap test drags the column's number field 40 CSS pixels to the right.
+  const value = step === "31" && canvasMode === "column" ? start + 40 : gapEditor ? 20 : 24;
   const gap = gapEditor && canvasMode === "wrapped-row" ? 2 : 0;
   const tick = () => autoLayoutValueAnchor(editor, id, field, gap);
   const marks = [tick()];
