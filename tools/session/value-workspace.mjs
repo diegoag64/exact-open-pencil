@@ -10,6 +10,7 @@ const { values } = parseArgs({ args, options: {
   "write-visual": { type: "string" }, "write-formula-visual": { type: "string" },
   "write-document-variable-visual": { type: "string" },
   "write-easing-visual": { type: "string" },
+  "write-collection-visual": { type: "string" },
 } });
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
@@ -117,6 +118,98 @@ try {
     `(width ${state.childWidth}), Sibling ${state.sibling}, Label width ${Math.round(state.labelWidth)}`);
 
   assert.equal(await tab.locator(".variable-values").isVisible(), false, "no selection");
+  const collection = name => tab.getByRole("textbox", { name: "Collection: " + name, exact: true });
+  const theme = collection("Theme");
+  assert.equal(await theme.count(), 1, "local collection name without a layer selection");
+  assert.ok(await collection("Library").isDisabled());
+  await assert.rejects(tab.evaluate(() => {
+    const { workspace } = window;
+    return workspace.ask(workspace.worker, {
+      op: "apply", visit: workspace.state.visit, revision: workspace.state.revision,
+      requestId: crypto.randomUUID(),
+      intent: { kind: "variableCollectionRename", collectionId: "920:1", name: "Private" },
+    });
+  }), /read-only/);
+  for (const draft of ["  ", " Theme ", "Cancelled"]) {
+    await theme.fill(draft);
+    await theme.press(draft === "Cancelled" ? "Escape" : "Enter");
+    await settled();
+    assert.equal(await theme.inputValue(), "Theme");
+  }
+  await select("Child");
+  async function checkCollection(name, revision, undo, redo) {
+    const state = await tab.evaluate(() => {
+      const { selection, variableModes, variableBindings, variableValues, dirty, undo, redo } = workspace.state;
+      const accent = variableValues.find(variable => variable.name === "Accent");
+      return { selection, mode: variableModes.find(mode => mode.collectionId === "910:1"),
+        bound: Object.fromEntries(variableBindings.filter(binding => binding.boundVariableId)
+          .map(binding => [binding.field, binding.boundVariableId])),
+        aliases: accent.modes.map(mode => mode.alias.id), dirty, undo, redo };
+    });
+    assert.deepEqual(state.selection, [(await layer("Child")).id]);
+    assert.deepEqual(state.mode, { collectionId: "910:1", collectionName: name,
+      modes: [{ id: "910:2", name: "Day" }, { id: "910:3", name: "Night" }],
+      explicitModeId: null, effectiveModeId: "910:3" });
+    assert.deepEqual(state.bound, { "fills/0/color": "910:5", width: "910:6", visible: "910:7" });
+    assert.deepEqual(state.aliases, ["910:4", "910:4"]);
+    assert.deepEqual([state.dirty, state.undo, state.redo], [!!undo, undo, redo]);
+    const picture = await snapshot();
+    assert.deepEqual([picture.revision, picture.child, picture.childWidth], [revision, "0,0,255", 32]);
+    assert.equal(await collection(name).inputValue(), name);
+    assert.equal(await (await field("Accent", "Night", "select")).locator("option:checked").textContent(), name + " / Brand");
+    assert.equal(await tab.locator('.variable-browser option[value="910:5"]').textContent(), name + " / Accent");
+  }
+  const renamed = "Product colors", step = "Rename collection";
+  await checkCollection("Theme", 0, null, null);
+  await theme.click();
+  await theme.fill("  Product colors  ");
+  await theme.press("Enter");
+  await settled();
+  await checkCollection(renamed, 1, step, null);
+  await tab.keyboard.press("Control+z");
+  await settled();
+  await checkCollection("Theme", 2, null, step);
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  await checkCollection(renamed, 3, step, null);
+  for (let copy = 1; copy <= 2; copy++) {
+    await tab.evaluate(async copy => {
+      const { workspace } = window;
+      const { data } = await workspace.ask(workspace.worker,
+        { op: "save", visit: workspace.state.visit, revision: workspace.state.revision });
+      await workspace.open(new File([data], "Collection " + copy + ".fig"));
+    }, copy);
+    await select("Parent");
+    assert.equal(await tab.getByRole("combobox", { name: "Variable mode: " + renamed }).inputValue(), "910:3");
+    await select("Child");
+    await checkCollection(renamed, 0, null, null);
+  }
+  if (values["write-collection-visual"]) {
+    await collection(renamed).evaluate(input => input.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-collection-visual"] });
+  }
+  await tab.getByRole("combobox", { name: "Variable mode: " + renamed }).selectOption("910:2");
+  await settled();
+  const switched = await snapshot();
+  assert.deepEqual([switched.child, switched.childWidth], ["255,0,0", 24]);
+  await collection(renamed).fill("  Updated  ");
+  const canvas = await tab.locator("canvas").first().boundingBox();
+  await tab.mouse.click(canvas.x + canvas.width / 4, canvas.y + canvas.height / 4);
+  await settled();
+  assert.deepEqual(await tab.evaluate(() => workspace.state.selection), []);
+  assert.equal(await collection("Updated").count(), 1, "canvas click commits and clears selection");
+  await collection("Updated").fill("Saved");
+  await tab.evaluate(() => workspace.command("saveCopy"));
+  await settled();
+  assert.equal(await collection("Saved").count(), 1, "Save commits the focused collection");
+  assert.equal(await tab.evaluate(() => workspace.state.dirty), false);
+  await tab.evaluate(async () => {
+    const { keys, getCopy } = await import("/copies.mjs");
+    await workspace.open(await getCopy((await keys()).at(-1)));
+  });
+  assert.equal(await collection("Saved").count(), 1, "saved copy contains the focused rename");
+  console.log("Collection rename kept modes, bindings and aliases through undo, redo and two FIG reopens");
+  await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Original.fig")));
   await select("Child");
   const labels = await tab.locator(".variable-values span").allTextContents();
   assert.deepEqual(labels, ["Accent", "CardWidth", "Shown", "Brand"].flatMap(name =>
