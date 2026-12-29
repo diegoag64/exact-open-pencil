@@ -689,6 +689,21 @@ export const minWidthLabels = {
   "zh-CN": ["最小宽", "添加最小宽度", "移除最小宽度"],
 };
 
+export const maxWidthLabels = {
+  "en": ["Max W", "Add max width", "Remove max width"],
+  "ar": ["أقصى ع", "إضافة حد أقصى للعرض", "إزالة الحد الأقصى للعرض"],
+  "de": ["Max B", "Maximalbreite hinzufuegen", "Maximalbreite entfernen"],
+  "es": ["Max A", "Agregar ancho max", "Eliminar ancho max"],
+  "fr": ["Max L", "Ajouter largeur max", "Supprimer largeur max"],
+  "it": ["Max L", "Aggiungi larghezza max", "Rimuovi larghezza max"],
+  "ja": ["最大幅", "最大幅を追加", "最大幅を削除"],
+  "ko": ["최대 W", "최대 너비 추가", "최대 너비 제거"],
+  "pl": ["Maks Sz", "Dodaj maks. szerokosc", "Usun maks. szerokosc"],
+  "pt-BR": ["Larg. máx.", "Adicionar largura máxima", "Remover largura máxima"],
+  "ru": ["Макс Ш", "Добавить макс. ширину", "Убрать макс. ширину"],
+  "zh-CN": ["最大宽", "添加最大宽度", "移除最大宽度"],
+};
+
 export const sizingLabels = {
   "en": ["Width", "Height", "Fixed", "Hug", "Relative", "Fill"],
   "ar": ["العرض", "الارتفاع", "ثابت", "احتواء", "نسبي", "ملء"],
