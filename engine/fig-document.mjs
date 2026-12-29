@@ -2841,8 +2841,8 @@ async function samplePresentationTransition(state, { fromSlideId, time, options,
 
 // Render the first page in a disposable worker. No editor, history, save
 // destination or recovery session is needed for a read-only preview.
-async function widgetPreview(data) {
-  const document = await openArchive(data);
+async function widgetPreview(file) {
+  const document = await openArchive(await file.arrayBuffer());
   try {
     const scene = document.graph;
     const [page] = scene.getPages();
@@ -2875,7 +2875,7 @@ async function widgetPreview(data) {
 }
 
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
-  if (message.op === "widgetPreview") return widgetPreview(message.data);
+  if (message.op === "widgetPreview") return widgetPreview(message.file);
   if (["scrubMotion", "samplePresentation", "samplePresentationTransition"].includes(message.op)) {
     if (!view || chapters) throw Error(message.op === "scrubMotion" ? "No motion view" : "No presentation view");
     const current = view.snapshot();

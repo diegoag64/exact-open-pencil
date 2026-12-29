@@ -115,6 +115,10 @@ async function check(engine) {
     await assert.rejects(page.evaluate(() => viewer.open(input, { save: true })), /read-only/);
     await assert.rejects(page.evaluate(() => viewer.open("bytes")), /bad arguments/);
     await assert.rejects(page.evaluate(() => viewer.open(new File([], "test.txt"))), /Choose a FIG/);
+    await assert.rejects(page.evaluate(() => {
+      const chunk = new Blob([new Uint8Array(1024 * 1024)]);
+      return viewer.open(new File(Array(385).fill(chunk), "oversize.fig"));
+    }), /384 MiB preview limit/);
     await page.evaluate(() => viewer.open(input));
     await expect(frame.getByRole("img", { name: "gold-preview.fig" })).toBeVisible();
     await expect(frame.locator("footer")).toHaveText("gold-preview.fig");

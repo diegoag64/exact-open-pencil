@@ -7,14 +7,14 @@ function start(origin) {
   const status = document.querySelector("[role=status]");
   const caption = document.querySelector("footer");
   status.textContent = "Waiting for a FIG file";
-  let current, worker, opening = false, stopped = false;
+  let current, worker, stopped = false;
 
   const connection = serveEmbedder({
     origin, listener: window, page: window.parent,
     handlers: {
       open,
       export() {
-        if (opening) throw Error("A file is opening");
+        if (worker) throw Error("A file is opening");
         if (!current) throw Error("No document is open");
         return { file: current };
       },
@@ -24,18 +24,18 @@ function start(origin) {
   async function open({ file, save }) {
     if (save) throw Error("The widget is read-only");
     if (!/\.fig$/i.test(file.name)) throw Error("Choose a FIG file");
-    if (opening) throw Error("A file is opening");
-    opening = true;
+    if (worker) throw Error("A file is opening");
+    // Match openArchive's expansion budget before allocating the input buffer.
+    if (file.size > 384 * 1024 * 1024) throw Error("FIG exceeds the 384 MiB preview limit");
     status.textContent = "Opening…";
     try {
-      const data = await file.arrayBuffer();
-      if (stopped) return {};
       worker = new Worker("/engine/worker.js", { type: "module", name: "pencil-widget" });
       const png = await new Promise((resolve, reject) => {
         const fail = () => reject(Error("Cannot preview this FIG file"));
         worker.onerror = worker.onmessageerror = fail;
         worker.onmessage = ({ data }) => data.result instanceof Uint8Array ? resolve(data.result) : fail();
-        worker.postMessage({ op: "widgetPreview", data }, [data]);
+        // Closing the frame can terminate the file read as well as rendering.
+        worker.postMessage({ op: "widgetPreview", file });
       });
       const preview = new Image();
       preview.alt = file.name;
@@ -59,7 +59,6 @@ function start(origin) {
     } finally {
       worker?.terminate();
       worker = undefined;
-      opening = false;
     }
   }
 
