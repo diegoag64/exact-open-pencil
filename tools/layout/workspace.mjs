@@ -237,9 +237,12 @@ try {
     if (collapsed) {
       assert.equal(pixels[0], null, stage + ": collapsed frame still painted");
       assert.ok(pixels[1] && pixels[2], stage + ": missing overflowing children");
+    } else if (sizeLimit === "current" && boxes[0].height < 1) {
+      // A subpixel cap may leave no fully opaque frame pixels.
+      assert.ok(pixels[1] && pixels[2], stage + ": missing overflowing children");
     } else assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
     // Use the first child as the origin when there is no painted frame.
-    const origin = collapsed ? 1 : 0;
+    const origin = pixels[0] ? 0 : 1;
     const frame = pixels[origin], blue = pixels[1];
     const scale = values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] ||
       sizeLimit || reorder || canvasGap || canvasPadding
@@ -1838,11 +1841,13 @@ try {
     const limits = JSON.parse(await readFile(join(work, "limits.json"), "utf8"));
     const { id } = expected[0][0];
     const dimension = key => key.endsWith("Height") ? "height" : "width";
-    const initial = expected[0][0][dimension(sizeLimit)];
+    const current = sizeLimit === "current";
+    const firstLimit = current ? "minHeight" : sizeLimit;
+    const initial = expected[0][0][dimension(firstLimit)];
     assert.ok(!Number.isInteger(initial), "Fixture must distinguish rounded and exact size");
-    assert.equal(limits[1][sizeLimit], Math.round(initial));
+    assert.equal(limits[1][firstLimit], Math.round(initial));
     const maximum = sizeLimit.startsWith("max");
-    const vertical = dimension(sizeLimit) === "height";
+    const vertical = dimension(firstLimit) === "height";
     const minimum = vertical ? "minHeight" : "minWidth";
     const cap = vertical ? 28 : 76;
     if (sizeLimit === "maxHeight") {
@@ -1855,6 +1860,8 @@ try {
     const action = (key, remove) => (remove ? "Remove " : "Add ") + (key.startsWith("max") ? "max " : "min ") + dimension(key);
     const sizing = (page, key) => page.getByRole("combobox", { name: dimension(key) === "height" ? "Height" : "Width", exact: true });
     const field = (page, key) => page.getByRole("spinbutton", { name: names[key], exact: true });
+    const menu = (page, key) => page.getByRole("combobox", { name: names[key], exact: true });
+    const setLabel = key => "Set to current " + dimension(key);
     const history = [];
     const check = async (revision, workspace = original, localRevision = workspace === original ? revision : 0) => {
       await workspace.idle(localRevision);
@@ -1864,12 +1871,23 @@ try {
       for (const [key, value] of Object.entries(limits[revision])) {
         const name = action(key, value != null);
         const option = sizing(workspace.page, key).getByRole("option", { name });
-        if (key.startsWith("min") && value == null && expected[revision][0][dimension(key)] === 0)
+        const rounded = Math.round(expected[revision][0][dimension(key)]);
+        if (key.startsWith("min") && value == null && rounded === 0)
           await expect(option).toHaveCount(0);
         else await expect(option).toBeEnabled();
         const input = field(workspace.page, key);
         if (value == null) await expect(input).toHaveCount(0);
         else await expect(input).toHaveValue(String(value));
+        if (current) {
+          const actions = menu(workspace.page, key);
+          if (value == null) await expect(actions).toHaveCount(0);
+          else {
+            await expect(actions).toHaveValue("");
+            await expect(actions.getByRole("option", { name })).toBeEnabled();
+            await expect(actions.getByRole("option", { name: setLabel(key) }))
+              .toBeEnabled({ enabled: !key.startsWith("min") || rounded > 0 });
+          }
+        }
       }
       if (workspace === original) {
         assert.deepEqual(await intents(), history);
@@ -1877,7 +1895,7 @@ try {
       }
       await checkPixels(JSON.stringify(limits[revision]), localRevision, expected[revision], workspace.canvas);
     };
-    const save = async (revision, removed) => {
+    const save = async (revision, second) => {
       await page.getByTestId("save").click();
       await expect(board).toHaveAttribute("data-saved", String(revision));
       const reopened = await openWorkspace(await downloadColumn("sizeLimits", JSON.stringify(limits[revision]), revision));
@@ -1887,19 +1905,24 @@ try {
       await expect(reopened.board).toHaveAttribute("data-dirty", "false");
       await expect(reopened.page.getByTestId("undo")).toBeDisabled();
       await expect(reopened.page.getByTestId("redo")).toBeDisabled();
-      if (limits[revision][sizeLimit] != null) {
-        // Clear a limit that came from source metadata, then decode the second copy.
-        await sizing(reopened.page, sizeLimit).selectOption({ label: action(sizeLimit, true) });
-        await reopened.idle(1);
-        await expect(field(reopened.page, sizeLimit)).toHaveCount(0);
+      if (second != null && (current || limits[revision][sizeLimit] != null)) {
+        // Change a limit that came from source metadata, then decode the second copy.
+        if (current) await menu(reopened.page, "maxHeight").selectOption({ label: setLabel("maxHeight") });
+        else await sizing(reopened.page, sizeLimit).selectOption({ label: action(sizeLimit, true) });
+        await check(second, reopened, 1);
         await reopened.page.getByTestId("save").click();
         await expect(reopened.board).toHaveAttribute("data-saved", "1");
-        await downloadColumn("sizeLimits", JSON.stringify(limits[removed]), removed, reopened.page);
+        await downloadColumn("sizeLimits", JSON.stringify(limits[second]), second, reopened.page);
       }
       await reopened.page.close();
     };
     const change = async (key, value) => {
-      if (value === "add" || value === null) {
+      if (value === "current") {
+        await menu(page, key).selectOption({ label: setLabel(key) });
+        value = Math.round(expected[history.length][0][dimension(key)]);
+      } else if (current && value === null) {
+        await menu(page, key).selectOption({ label: action(key, true) });
+      } else if (value === "add" || value === null) {
         await sizing(page, key).selectOption({ label: action(key, value === null) });
         if (value === "add") value = Math.round(expected[history.length][0][dimension(key)]);
       } else {
@@ -1911,33 +1934,55 @@ try {
     };
     await column.click();
     await check(0);
-    await change(sizeLimit, "add");
-    const input = field(page, sizeLimit);
-    const cancelled = [[maximum ? String(cap - 4) : "104", "Escape"], ["", "Enter"], ["-1", "Enter"],
-      ["1e-50", "Enter"], ["1e-500", "Enter"], ["1000001", "Enter"]];
-    if (!maximum) cancelled.push(["0", "Enter"]);
-    for (const [draft, key] of cancelled) {
-      await input.fill(draft);
-      await input.press(key);
-      await check(1);
+    if (!current) await change(sizeLimit, "add");
+    for (const limit of current ? ["maxHeight", "minHeight"] : [sizeLimit]) {
+      const input = field(page, limit);
+      const isMax = limit.startsWith("max");
+      const cancelled = [[isMax ? String(cap - 4) : "104", "Escape"], ["", "Enter"], ["-1", "Enter"],
+        ["1e-50", "Enter"], ["1e-500", "Enter"], ["1000001", "Enter"]];
+      if (!isMax) cancelled.push(["0", "Enter"]);
+      for (const [draft, key] of cancelled) {
+        await input.fill(draft);
+        await input.press(key);
+        await check(history.length);
+      }
     }
     if (values["suppress-sizing-paint"]) await canvas.evaluate(c => {
       c.getContext("2d").drawImage = () => {};
     });
-    await change(sizeLimit, maximum ? cap : 116);
-    if (sizeLimit === "minHeight") await change("minWidth", 112);
-    if (maximum) {
-      await change(sizeLimit, 0);
+    if (current) {
+      await change("minHeight", "current");
+      await change("maxHeight", 28);
+      await change("maxHeight", "current");
+      await change("maxWidth", "current");
+      await change("minWidth", "current");
+      // Repeating Set at the same size must leave the history cursor alone.
+      await menu(page, "minWidth").selectOption({ label: setLabel("minWidth") });
+      await check(history.length);
+      if (visual) {
+        await field(page, "maxHeight").evaluate(input => input.scrollIntoView({ block: "center" }));
+        await page.screenshot({ path: visual });
+      }
+      await change("minHeight", 0.25);
+      await change("maxHeight", 0.25);
+      await change("maxHeight", "current");
+      await change("minHeight", null);
+    } else {
+      await change(sizeLimit, maximum ? cap : 116);
+      if (sizeLimit === "minHeight") await change("minWidth", 112);
+      if (maximum) {
+        await change(sizeLimit, 0);
+        await change(sizeLimit, null);
+        await change(minimum, "add");
+        await change(minimum, vertical ? 48 : 80);
+        await change(sizeLimit, "add");
+        await change(sizeLimit, cap);
+        if (vertical) await change("maxWidth", 120);
+      }
+      if (visual) await page.screenshot({ path: visual });
+      if (maximum) await change(sizeLimit, 0);
       await change(sizeLimit, null);
-      await change(minimum, "add");
-      await change(minimum, vertical ? 48 : 80);
-      await change(sizeLimit, "add");
-      await change(sizeLimit, cap);
-      if (vertical) await change("maxWidth", 120);
     }
-    if (visual) await page.screenshot({ path: visual });
-    if (maximum) await change(sizeLimit, 0);
-    await change(sizeLimit, null);
     const edits = history.length;
     for (let revision = edits + 1; revision <= 3 * edits; revision++) {
       const kind = revision <= 2 * edits ? "undo" : "redo";
@@ -1951,7 +1996,11 @@ try {
       // Before adding the minimum, removing either cap restores the frame at edit 4.
       if (maximum && [2, 3].includes(revision - 2 * edits)) await save(revision, 4);
       if (sizeLimit === "minHeight" && revision === 2 * edits + 2) await save(revision, 0);
-      if (revision >= 3 * edits - (maximum ? 2 : 1)) await save(revision, 3 * edits);
+      if (current) {
+        const edit = revision - 2 * edits;
+        if ([2, 7].includes(edit)) await save(revision, revision + 1);
+        if ([5, 9].includes(edit)) await save(revision);
+      } else if (revision >= 3 * edits - (maximum ? 2 : 1)) await save(revision, 3 * edits);
     }
     await expect(page.getByTestId("redo")).toBeDisabled();
     if (sizeLimit === "minHeight") {

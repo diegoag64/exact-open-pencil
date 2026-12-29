@@ -13,7 +13,7 @@ import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewpor
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { Statuses } from "./statuses.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { styleBindingLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
@@ -504,6 +504,19 @@ const sizeLimits = new Map([
 const canSetLayoutSizing = (row, value) =>
   value === "FIXED" || (value === "HUG" && row.canHug) || (value === "FILL" && row.canFill) ||
   (sizeLimits.has(value) && row[value] !== undefined);
+
+function currentSizeLimit(row, field) {
+  const { axis } = sizeLimits.get(field);
+  const value = Math.round(row[axis]);
+  // FIG reads a zero minimum as absent, but preserves a zero maximum.
+  if (value >= (field.startsWith("min") ? 1 : 0) && value <= 1000000) return value;
+}
+
+function sizeLimitIntent(row, field, action) {
+  if (row?.[field] == null) return;
+  const value = action === "remove" ? null : currentSizeLimit(row, field);
+  if (value !== undefined && value !== row[field]) return { kind: "layout", id: row.id, field, value };
+}
 
 const flexPositions = ["MIN", "CENTER", "MAX"];
 
@@ -1632,9 +1645,13 @@ class Workspace {
                   .map(([key]) => `<option value="${key}" disabled hidden></option>`).join("")}
               </select>
             </label>`).join("")}
-            ${[...sizeLimits.keys()].map(key => `<label data-layout-field="${key}" hidden><span></span>
+            ${[...sizeLimits.keys()].map(key => `<div data-layout-field="${key}" hidden>
+              <select disabled>
+                <option value="" selected disabled hidden></option>
+                <option value="current"></option><option value="remove"></option>
+              </select>
               <input type="number" step="any" min="0" max="1000000" disabled>
-            </label>`).join("")}
+            </div>`).join("")}
           </div>
           <div class="flex-alignment fields" hidden>
             <div class="flex-align-grid" role="group" dir="ltr"></div>
@@ -3053,8 +3070,18 @@ class Workspace {
       else this.apply(layout);
     };
     this.layoutSizing = this.find(".layout-sizing");
-    this.sizingMenus = [...this.layoutSizing.querySelectorAll("select")];
+    this.sizingMenus = [...this.layoutSizing.querySelectorAll("[data-sizing-field]")];
     for (const menu of this.sizingMenus) menu.onchange = () => this.setLayoutSizing(menu);
+    this.limitMenus = [...this.layoutSizing.querySelectorAll("[data-layout-field] select")];
+    for (const menu of this.limitMenus) menu.onchange = () => {
+      const row = this.selected(), field = menu.parentElement.dataset.layoutField;
+      const action = menu.value;
+      menu.value = "";
+      if (menu.disabled || !action || row?.[field] == null) return;
+      if (this.editing) return this.pendingEdits.push({ id: row.id, limit: { field, action } });
+      const intent = sizeLimitIntent(row, field, action);
+      if (intent) this.apply(intent);
+    };
     this.gridTracks = this.find(".grid-tracks");
     this.gridTrackGroups = [...this.gridTracks.children];
     for (const group of this.gridTrackGroups)
@@ -4633,6 +4660,7 @@ class Workspace {
       this.layoutMode.disabled = true;
       this.layoutWrap.disabled = true;
       for (const menu of this.sizingMenus) menu.disabled = true;
+      for (const menu of this.limitMenus) menu.disabled = true;
       for (const control of this.gridTracks.querySelectorAll("button, input, select")) control.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
@@ -7304,6 +7332,13 @@ class Workspace {
           if (intent) await this.applyOnce(intent);
           continue;
         }
+        if (edit.limit) {
+          // A preceding edit may have reflowed the frame since the menu opened.
+          const row = this.selected();
+          const intent = row?.id === id && sizeLimitIntent(row, edit.limit.field, edit.limit.action);
+          if (intent) await this.applyOnce(intent);
+          continue;
+        }
         if (layout) {
           const row = findLayer(this.state.rows, layout.id);
           const fields = paddingPairs.get(layout.field) ?? [layout.field];
@@ -8048,7 +8083,7 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
+    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.limitMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
       this.variableSearch, this.slideNotesPicker, this.slideNotesField,
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
@@ -8324,9 +8359,17 @@ class Workspace {
         : gridGapAxes.get(field);
       const limit = sizeLimits.get(field);
       if (limit) {
-        const { labels } = limit;
+        const { labels, axis } = limit;
         const [short, add, remove] = labels[this.language] ?? labels.en;
-        input.previousElementSibling.textContent = short;
+        const current = currentSizeLabels[this.language] ?? currentSizeLabels.en;
+        const menu = input.previousElementSibling;
+        input.setAttribute("aria-label", short);
+        menu.setAttribute("aria-label", short);
+        menu.options[0].textContent = short;
+        menu.options[1].textContent = current[axis === "width" ? 0 : 1];
+        menu.options[2].textContent = remove;
+        menu.disabled = input.disabled;
+        menu.options[1].disabled = row?.[field] == null || currentSizeLimit(row, field) === undefined;
         this.layoutSizing.querySelector(`option[value="${field}"]`).textContent = row?.[field] == null ? add : remove;
       } else input.previousElementSibling.textContent = gap[axis] ?? padding[field] ?? "";
     }

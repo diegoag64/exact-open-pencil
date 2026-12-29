@@ -365,6 +365,8 @@ button:disabled {cursor:default;color:var(--muted)}
 #image-crop label {min-width:0}
 :is([data-layout-field=gridColumnGap],[data-layout-field=gridRowGap]) {min-width:0;overflow-wrap:anywhere}
 .layout-sizing {margin-top:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.layout-sizing [data-layout-field] {min-width:0;font-size:12px}
+.layout-sizing [data-layout-field] select {background:transparent;margin-top:0;padding:2px 0}
 .layout-mode {display:block;margin-top:8px}
 .layout-mode select {width:100%}
 .grid-track-heading {display:flex;align-items:center;justify-content:space-between;margin-block:8px 4px}
