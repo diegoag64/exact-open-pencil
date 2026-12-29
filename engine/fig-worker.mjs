@@ -257,10 +257,10 @@ self.onmessage = ({ data, ports }) => {
   queue = queue.then(
     async (module) => {
       try {
-        if (data.op === "roomAddComment") {
+        if (data.op === "roomAddComment" || data.op === "roomResolveComment") {
           waiting.delete(data);
           if (!activeRoom || activeRoom.room.roomId !== data.roomId) throw Error("Room changed");
-          module.addRoomComment(activeRoom.room, data);
+          module.editRoomComment(activeRoom.room, data);
           activeRoom.documentChanged();
           self.postMessage({ result: true });
           return module;

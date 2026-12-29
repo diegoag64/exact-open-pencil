@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReplyLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReplyLabels, roomResolveLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -6270,7 +6270,7 @@ class Workspace {
     };
     const comments = this.find(".room-comments");
     const composer = comments.querySelector("textarea");
-    const submitComment = comments.querySelector("button[type=submit]");
+    const submitComment = () => comments.querySelector("button[type=submit]");
     comments.querySelector(".room-reply-cancel").onclick = () => {
       const room = this.tabs.get(this.active)?.room;
       if (room) this.selectRoomReply(room, null);
@@ -6281,7 +6281,7 @@ class Workspace {
       const key = this.roomDraftKey(room);
       if (composer.value) room.drafts.set(key, composer.value);
       else room.drafts.delete(key);
-      submitComment.disabled = !composer.value.trim();
+      submitComment().disabled = !composer.value.trim();
       comments.querySelector(".room-error").hidden = true;
     };
     composer.onkeydown = event => {
@@ -6302,7 +6302,7 @@ class Workspace {
       await this.run(async () => {
         room.posting = true;
         composer.readOnly = true;
-        submitComment.disabled = true;
+        submitComment().disabled = true;
         comments.querySelector(".room-error").hidden = true;
         try {
           const target = threadId === undefined ? this.roomViewport() : { threadId };
@@ -6478,6 +6478,22 @@ class Workspace {
   roomDraftKey(room) {
     return JSON.stringify([this.state.page, room.replyTarget?.id]);
   }
+  resolveRoomComment(room, threadId) {
+    const tab = this.tabs.get(this.active);
+    if (tab?.room !== room || !room.hasDocument) return;
+    const comments = this.find(".room-comments");
+    const failure = () => this.roomError(comments, roomResolveLabels[this.language][1]);
+    if (this.busy) return failure();
+    const { page: pageId, visit } = this.state;
+    return this.run(async () => {
+      comments.querySelector(".room-error").hidden = true;
+      try {
+        await this.ask(tab.worker, { op: "roomResolveComment", roomId: room.id, pageId, visit, threadId });
+      } catch {
+        if (!this.closed && this.tabs.get(this.active)?.room === room) failure();
+      }
+    }, false, true, true);
+  }
   selectRoomReply(room, thread) {
     if (room.posting) return;
     room.replyTarget = thread;
@@ -6500,10 +6516,19 @@ class Workspace {
     const cancel = this.find(".room-reply-cancel");
     cancel.hidden = !thread;
     cancel.textContent = cancelReply;
-    const draft = room.drafts.get(this.roomDraftKey(room)) ?? "";
+    const key = this.roomDraftKey(room);
+    const draft = room.drafts.get(key) ?? "";
     if (composer.value !== draft) composer.value = draft;
     composer.readOnly = !!room.posting;
-    const submit = this.find(".room-comments button[type=submit]");
+    let submit = this.find(".room-comments button[type=submit]");
+    // Releasing a press begun on Post reply must never submit a different draft.
+    if (submit.dataset.draft !== key) {
+      const next = document.createElement("button");
+      next.type = "submit";
+      next.dataset.draft = key;
+      submit.replaceWith(next);
+      submit = next;
+    }
     submit.textContent = thread ? postReply : post;
     submit.disabled = room.posting || !draft.trim();
   }
@@ -6514,8 +6539,8 @@ class Workspace {
     room.replyTarget = threads.find(thread => thread.id === previous?.id);
     const list = this.find(".room-comments ol");
     const focused = this.host.shadowRoot.activeElement;
-    // Following a peer can change pages mid-keystroke. Don't redirect typing
-    // or Enter from a vanished reply target into the new page's composer.
+    // A page change or peer resolution can remove the target mid-keystroke.
+    // Don't redirect typing or Enter into the new-comment composer.
     if (previous && !room.replyTarget && focused?.closest(".room-comments") && !list.contains(focused))
       list.focus({ preventScroll: true });
     this.renderRoomDraft(room);
@@ -6528,15 +6553,23 @@ class Workspace {
     };
     const items = threads.map((thread, index) => {
       const item = document.createElement("li");
-      const reply = document.createElement("button");
-      reply.type = "button";
-      reply.textContent = roomReplyLabels[this.language][0];
-      reply.dataset.thread = thread.id;
-      reply.onclick = () => this.selectRoomReply(room, thread);
       const [name, body] = entry(thread);
       body.id = `room-comment-${index}`;
-      reply.setAttribute("aria-describedby", body.id);
-      item.append(reply, name, body);
+      const header = document.createElement("div");
+      header.append(name);
+      const action = (key, label, onclick) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.dataset.thread = thread.id;
+        button.dataset.action = key;
+        button.setAttribute("aria-describedby", body.id);
+        button.onclick = onclick;
+        header.append(button);
+      };
+      action("reply", roomReplyLabels[this.language][0], () => this.selectRoomReply(room, thread));
+      action("resolve", roomResolveLabels[this.language][0], () => this.resolveRoomComment(room, thread.id));
+      item.append(header, body);
       for (const response of thread.replies) {
         const article = document.createElement("article");
         article.append(...entry(response));
@@ -6549,7 +6582,7 @@ class Workspace {
     list.replaceChildren(...items);
     if (focusedThread !== undefined) {
       const index = threads.findIndex(thread => thread.id === focusedThread);
-      (items[index]?.querySelector("button") ?? list).focus({ preventScroll: true });
+      (items[index]?.querySelector(`[data-action="${focused.dataset.action}"]`) ?? list).focus({ preventScroll: true });
     }
   }
   roomViewport() {

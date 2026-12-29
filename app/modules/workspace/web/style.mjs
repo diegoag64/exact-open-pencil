@@ -29,7 +29,9 @@ export const style = `
 .room-comments h3 {font-size:inherit; margin:0 0 8px}
 .room-comments ol {list-style:none; padding:0; margin:0; max-height:24dvh; overflow:auto}
 .room-comments li {display:flow-root; overflow-wrap:anywhere; margin-bottom:10px}
-.room-comments li button {float:inline-end; margin-inline-start:6px; color:var(--primary)}
+.room-comments li > div {display:flex; align-items:center; flex-wrap:wrap; gap:6px}
+.room-comments li > div bdi {flex:1; min-width:5em}
+.room-comments li button {color:var(--primary)}
 .room-comments article {margin:6px 0; margin-inline-start:8px; border-inline-start:2px solid var(--border); padding-inline-start:8px}
 #room-reply-target {overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-bottom:6px; color:var(--muted)}
 .room-comments bdi {color:var(--muted); font-weight:600}
