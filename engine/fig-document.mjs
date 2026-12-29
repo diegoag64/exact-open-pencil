@@ -12,6 +12,7 @@ import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/cha
 import { isLibraryCollection } from "@open-pencil/scene-graph";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
+import { isVisibleMask } from "@open-pencil/scene-graph/masks";
 import { axisSizing, counterAxisSpacingOf, flowChildren, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
@@ -229,7 +230,7 @@ const rasterFields = new Set([
 // Headless rendering can allocate its own graph. Give only user insertions
 // deterministic IDs in the test bundle, independent of renderer startup.
 let nextId = 1;
-function insertShape(editor, page, intent) {
+function insertShape(editor, page, intent, index = -1) {
   const { shape = "RECTANGLE", parentId = page, name, x, y, width, height } = intent;
   if (shape === "TEXT") return editor.createShape(shape, x, y, width, height, parentId, name);
   let id;
@@ -241,8 +242,8 @@ function insertShape(editor, page, intent) {
   if (shape === "LINE") return insertLine(editor, page, intent, id);
   return editor.recordEdit(
     { label: "Create " + shape.toLowerCase(), selection: "keep" },
-    () =>
-      graph.createNode(
+    () => {
+      const created = graph.createNode(
         shape,
         parentId,
         {
@@ -263,7 +264,10 @@ function insertShape(editor, page, intent) {
             : [{ type: "SOLID", color: { r: 0.25, g: 0.5, b: 0.75, a: 1 }, opacity: 1, visible: true }],
         },
         id,
-      ).id,
+      );
+      if (index >= 0) graph.insertChildAt(created.id, parentId, index);
+      return created.id;
+    },
   );
 }
 
@@ -377,8 +381,13 @@ function supportedBox(n) {
     (container(n) && fitsRaster(n.width, n.height)));
 }
 
-function supported(page, scene = graph) {
+function supported(page, scene = graph, { widget = false } = {}) {
   const layers = page && scene.getChildren(page.id);
+  // The widget scales a single page image. It needs neither a leading
+  // container for section projection nor full-size per-layer rasters.
+  const checkBox = widget
+    ? node => [node.width, node.height].every(size => Number.isFinite(size) && size >= 0)
+    : supportedBox;
   return !(
     !layers ||
     layers.some(
@@ -386,9 +395,9 @@ function supported(page, scene = graph) {
         (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !vectorArtworkChildren(scene, n) &&
           !wholePageFrame(n, scene) && !shapeFrame(n, scene) &&
           (!container(n) ||
-            (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
+            (n.type === "SECTION" && (!n.visible || (!widget && i !== 0 && !container(layers[0])))) ||
             (n.rotation && !(i === 0 && transformedSection(scene, n))))) ||
-        !supportedBox(n),
+        !checkBox(n),
     )
   );
 }
@@ -454,7 +463,7 @@ const discoveredLibraries = new Map();
 let lastPublication, documentName;
 let browsedVariableId = null;
 
-async function open({ name, data, recovered, documentKind = "design" }) {
+async function open({ name, data, recovered, documentKind = "design" }, { widget = false } = {}) {
   if (session || !/\.(fig|jam|deck)$/i.test(name)) throw Error("Choose a .fig, .jam or .deck document");
   discoveredLibraries.clear();
   lastPublication = null;
@@ -462,7 +471,7 @@ async function open({ name, data, recovered, documentKind = "design" }) {
   graph = archive ? archive.graph : createDocumentGraph(documentKind, "light");
   documentName = name.replace(/\.(fig|jam|deck)$/i, "");
   const [page] = graph.getPages();
-  if (!supported(page)) {
+  if (!supported(page, graph, { widget })) {
     throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, slides, components, component sets, instances and supported section pages");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
@@ -515,7 +524,8 @@ async function open({ name, data, recovered, documentKind = "design" }) {
   graph.emitter.on("node:reparented", changeParent);
   graph.emitter.on("node:reordered", (id, parent, index, previous) => changeParent(id, previous, parent));
   await fonts();
-  session = bindDocument(crypto.randomUUID(), graph, insertShape, recovered || archive?.repaired,
+  const createShape = widget ? insertWidgetRectangle : insertShape;
+  session = bindDocument(crypto.randomUUID(), graph, createShape, recovered || archive?.repaired,
     ({ shape = "RECTANGLE", width, height }) => shape !== "RECTANGLE" || fitsRaster(width, height), positionableLayer);
   view = session.attach("canvas");
 }
@@ -2890,38 +2900,81 @@ async function samplePresentationTransition(state, { fromSlideId, time, options,
 async function widgetPreview(file) {
   const document = await openArchive(await file.arrayBuffer());
   try {
-    const scene = document.graph;
-    const [page] = scene.getPages();
     await fonts();
-    return await withHeadlessExport(async (renderer, ck) => {
-      const ids = page.childIds;
-      await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
-      await renderer.prepareForExport(scene, page.id, ids);
-      const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => exportBounds(scene, ids));
-      const color = toExtendedSRGB(getPageColor(page), scene.documentColorSpace);
-      const w = bounds ? bounds.maxX - bounds.minX : 1;
-      const h = bounds ? bounds.maxY - bounds.minY : 1;
-      const scale = Math.min(2, 1600 / w, 1600 / h);
-      const width = Math.min(1600, Math.ceil(w * scale)), height = Math.min(1600, Math.ceil(h * scale));
-      if (!fitsRaster(width, height)) throw new UnsupportedPage();
-      const png = renderToBytes(ck, renderer, {
-        graph: scene, pageId: page.id, width, height,
-        setup(canvas) {
-          canvas.clear(ck.Color4f(color.r, color.g, color.b, 1));
-          canvas.scale(scale, scale);
-          if (bounds) canvas.translate(-bounds.minX, -bounds.minY);
-        },
-      }, { format: "PNG", quality: 100, trimTransparent: false });
-      if (!png) throw new UnsupportedPage();
-      return png;
-    });
+    return (await widgetImage(document.graph)).png;
   } finally {
     document.close();
   }
 }
 
+async function widgetImage(scene) {
+  const [page] = scene.getPages();
+  return withHeadlessExport(async (renderer, ck) => {
+    const ids = page.childIds;
+    await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
+    await renderer.prepareForExport(scene, page.id, ids);
+    const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => exportBounds(scene, ids));
+    const color = toExtendedSRGB(getPageColor(page), scene.documentColorSpace);
+    const w = bounds ? bounds.maxX - bounds.minX : 1;
+    const h = bounds ? bounds.maxY - bounds.minY : 1;
+    const scale = Math.min(2, 1600 / w, 1600 / h);
+    const width = Math.min(1600, Math.ceil(w * scale)), height = Math.min(1600, Math.ceil(h * scale));
+    if (!fitsRaster(width, height)) throw new UnsupportedPage();
+    const png = renderToBytes(ck, renderer, {
+      graph: scene, pageId: page.id, width, height,
+      setup(canvas) {
+        canvas.clear(ck.Color4f(color.r, color.g, color.b, 1));
+        canvas.scale(scale, scale);
+        if (bounds) canvas.translate(-bounds.minX, -bounds.minY);
+      },
+    }, { format: "PNG", quality: 100, trimTransparent: false });
+    if (!png) throw new UnsupportedPage();
+    return { png, bounds };
+  });
+}
+
+function insertWidgetRectangle(editor, page, intent) {
+  const layers = graph.getChildren(page);
+  const index = layers.findIndex(isVisibleMask);
+  if (index < 0) return insertShape(editor, page, intent);
+  // Everything after the first visible mask belongs to a mask run. Place
+  // the new sibling below those runs and beside the artwork it could hide behind.
+  const bounds = computeBounds(layers.filter(node => node.visible).map(node => getAxisAlignedWorldBounds(node, graph)));
+  return insertShape(editor, page, { ...intent, x: bounds.x + bounds.width + 16 }, index);
+}
+
+function widgetState() {
+  const { dirty, revision, undo, redo } = view.snapshot();
+  return { dirty, revision, undo, redo };
+}
+
+async function widgetEdit(intent) {
+  if (!["create", "undo", "redo"].includes(intent.kind)) throw Error("Unsupported widget action");
+  const result = view.apply(view.request(intent));
+  if (result.reason) throw Error(result.reason);
+  // A rendering failure must never hide a committed edit from the host.
+  const state = widgetState();
+  try {
+    return { state, ...await widgetImage(graph) };
+  } catch {
+    return { state };
+  }
+}
+
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
   if (message.op === "widgetPreview") return widgetPreview(message.file);
+  if (message.op === "widgetOpen") {
+    await open({ name: message.file.name, data: await message.file.arrayBuffer() }, { widget: true });
+    return { state: widgetState(), ...await widgetImage(graph) };
+  }
+  if (message.op === "widgetMode") {
+    view.detach();
+    view = session.attach("canvas", message.mode === "edit" ? "edit" : "read");
+    return widgetState();
+  }
+  // The widget can keep editing while its host holds the previous save
+  // ticket. beginSave captures the history cursor that ack will commit.
+  if (message.op === "widgetEdit") return widgetEdit(message.intent);
   if (["scrubMotion", "samplePresentation", "samplePresentationTransition"].includes(message.op)) {
     if (!view || chapters) throw Error(message.op === "scrubMotion" ? "No motion view" : "No presentation view");
     const current = view.snapshot();
@@ -2968,6 +3021,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       throw Error("Invalid save acknowledgement");
     ticket.complete(message.written);
     ticket = null;
+    if (message.widget) return widgetState();
     return projection();
   }
   // A recovery draft writes the same bytes as Save without beginning one.
