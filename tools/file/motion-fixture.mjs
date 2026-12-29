@@ -122,6 +122,11 @@ if (process.argv.includes("compare")) {
     for (const deck of [original, sectioned]) deck.layers.sort((a, b) => a.id.localeCompare(b.id));
     assert.deepEqual(sectioned, original);
     console.log("PASS Core reopens", name, "new row layout and identity through Undo, Redo and a second save");
+
+    const fitted = await savedDeck(name + "-fitted");
+    const rows = fitted.layers.filter(node => node.type === "SLIDE_ROW");
+    assert.deepEqual(rows.map(row => [row.name, row.y]), [["Closing", 20], ["Section", 250]]);
+    assert.equal(fitted.layers.find(node => node.type === "SLIDE_GRID").height, 350);
   }
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
@@ -225,6 +230,10 @@ if (process.argv.includes("compare")) {
   orderGraph.insertChildAt(greenId, remaining.id, 0);
   orderGraph.insertChildAt(skippedId, remaining.id, 1);
   await Bun.write(fig("single-slide-row", "deck"), (await figFormat.writeDocument(orderGraph)).data);
+  // The lowest row is first in presenter order and disappears when Blue leaves.
+  orderGraph.updateNode(single.id, { y: 8050 });
+  orderGraph.updateNode(remaining.id, { y: 20, height: 230 });
+  await Bun.write(fig("low-source", "deck"), (await figFormat.writeDocument(orderGraph)).data);
   const afterDelay = (settings, delay) => ({ ...settings, timing: { type: "AFTER_DELAY", delay } });
   deck.updateNode(first.id, { slide: { ...first.slide, transition: afterDelay(transition, 2) } });
   for (const slide of [green, red])

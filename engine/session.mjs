@@ -1999,13 +1999,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             const row = createSlideRow(graph, grid.id);
             created = row.id;
             graph.insertChildAt(id, row.id, 0);
-            if (grid.layoutMode === "NONE") placeManualSection(graph, grid, row, slide);
           } else {
             const row = graph.getNode(graph.getNode(intent.afterId).parentId);
             avoidSlideOverlap(graph, slide, row);
             graph.insertChildAt(id, row.id, row.childIds.indexOf(intent.afterId) + 1);
           }
           if (!source.childIds.length) graph.deleteNode(source.id);
+          if (kind === "slideNewRow" && grid.layoutMode === "NONE")
+            placeManualSection(graph, grid, graph.getNode(created), slide);
           editor.runLayoutForNode(grid.id);
         });
         break;

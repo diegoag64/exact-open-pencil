@@ -345,6 +345,15 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await expect(board).toHaveAttribute("data-revision", "0");
   await expect(board).toHaveAttribute("data-dirty", "false");
   console.log("PASS", name, "refuses a new row beyond the grid raster limit");
+  await open("low-source", "deck");
+  await checkPosition(1, original);
+  await newRow.click();
+  await checkPosition(2, collapsed);
+  await save(name + "-fitted", "deck", 1, page);
+  await page.getByTestId("undo").click();
+  await checkPosition(1, original);
+  await expect(board).toHaveAttribute("data-revision", "2");
+  console.log("PASS", name, "ignores a removed source row when fitting a new section");
   await open("wide-deck", "deck");
   await checkPosition(1, initial);
   await next.click();
