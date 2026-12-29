@@ -1961,11 +1961,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       }
       case "slideMoveRow": {
+        const slide = graph.getNode(id);
+        const source = graph.getNode(slide.parentId);
         const row = graph.getNode(graph.getNode(intent.afterId).parentId);
         // Match Core's slide placement without renumbering imported names.
         editor.recordEdit({ label: "Move slide", selection: "keep" }, () => {
-          avoidSlideOverlap(graph, graph.getNode(id), row);
+          avoidSlideOverlap(graph, slide, row);
           graph.insertChildAt(id, row.id, row.childIds.indexOf(intent.afterId) + 1);
+          if (!source.childIds.length) graph.deleteNode(source.id);
           editor.runLayoutForNode(row.parentId);
         });
         break;

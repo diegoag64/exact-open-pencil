@@ -60,7 +60,9 @@ Step 20 adds Move earlier and Move later to the web DECK inspector. Each action 
 
 Step 21 adds Move to previous row and Move to next row. The web inspector appends one slide to an adjacent populated row and keeps at least one slide in the source row. In a manually positioned row, a slide that would overlap another moves to the right of the occupied area. The workspace refuses a move that would make a visible grid too large to render. Undo and Redo restore the slide's position, parent, both sibling lists and presenter order. The downloaded DECK reopens with imported names and notes intact.
 
-Next open step: support moving the last slide out of a row. Remove the empty row as Core does and verify its identity and position on Undo, Redo and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 22 lets the web inspector move a row's only slide to an adjacent row. The session removes the source row only when no children remain. One Undo restores its ID, name, grid position and geometry. Redo removes it again. The session checks auto layout against Core. Chromium and WebKit verify the manual grid, presenter and saved copies through FIG reopen.
+
+Next open step: move a slide into a new DECK row using Core's section placement. Verify the new row's layout, identity, presenter order and history through save and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -88,3 +90,4 @@ Next open step: support moving the last slide out of a row. Remove the empty row
 - [Step 19: reversible DECK slide skip editing](../evidence/0303.md#step-19-reversible-deck-slide-skip-editing)
 - [Step 20: reversible DECK row reordering](../evidence/0303.md#step-20-reversible-deck-row-reordering)
 - [Step 21: moving a slide between DECK rows](../evidence/0303.md#step-21-moving-a-slide-between-deck-rows)
+- [Step 22: removing and restoring an empty DECK row](../evidence/0303.md#step-22-removing-and-restoring-an-empty-deck-row)
