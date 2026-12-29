@@ -18,6 +18,7 @@ def main():
     parser.add_argument("--write-range-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-removal-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-style-binding-visual", type=Path, metavar="PNG")
+    parser.add_argument("--write-rename-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-binding-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-formula-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-document-variable-visual", type=Path, metavar="PNG")
@@ -36,6 +37,8 @@ def main():
         parser.error("--write-removal-visual requires --styles")
     if args.write_style_binding_visual and not args.styles:
         parser.error("--write-style-binding-visual requires --styles")
+    if args.write_rename_visual and not args.styles:
+        parser.error("--write-rename-visual requires --styles")
     if args.write_binding_visual and not args.styles:
         parser.error("--write-binding-visual requires --styles")
     if args.write_formula_visual and not args.values:
@@ -90,6 +93,8 @@ def main():
             command.extend(["--write-removal-visual", args.write_removal_visual.resolve()])
         if args.write_style_binding_visual:
             command.extend(["--write-style-binding-visual", args.write_style_binding_visual.resolve()])
+        if args.write_rename_visual:
+            command.extend(["--write-rename-visual", args.write_rename_visual.resolve()])
         if args.write_binding_visual:
             command.extend(["--write-binding-visual", args.write_binding_visual.resolve()])
         if args.write_formula_visual:

@@ -8857,7 +8857,8 @@ class Workspace {
   inspectSharedStyles(row = this.selected()) {
     const group = this.sharedStyleGroup;
     const choices = row ? this.state.sharedStyles ?? [] : [];
-    const [title, unavailable, nameLabel, createLabel, updateLabel, removeLabel, ...kinds] = sharedStyleLabels[this.language] ?? sharedStyleLabels.en;
+    const [title, unavailable, nameLabel, createLabel, updateLabel, renameLabel, removeLabel, ...kinds] =
+      sharedStyleLabels[this.language] ?? sharedStyleLabels.en;
     const [, none] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
     const kindLabels = { fill: kinds[0], stroke: kinds[1], text: kinds[2], effect: kinds[3], grid: kinds[4] };
     group.hidden = !choices.length;
@@ -8888,8 +8889,17 @@ class Workspace {
           this.applyLabelMenu(select, draft, intent, range);
         };
         label.append(document.createElement("span"), select);
-        const remove = document.createElement("button");
-        remove.type = "button";
+        const management = this.makeManagementForm("style-management");
+        const [input, rename, remove] = management.children;
+        management.onsubmit = async event => {
+          event.preventDefault();
+          if (!management.isConnected || group.hidden || this.busy || this.textSelection || rename.disabled) return;
+          const styleId = management.dataset.styleId;
+          if (!styleId || styleId !== select.value) return;
+          // A layer ID would also replace the style's values from that layer.
+          await this.apply({ kind: "styleUpdate", styleId, name: input.value });
+          if (!this.host.shadowRoot.activeElement) input.focus({ preventScroll: true });
+        };
         remove.onclick = async () => {
           if (!remove.isConnected || this.busy || this.textSelection) return;
           const choice = this.state.sharedStyles.find(style => style.kind === kind);
@@ -8897,7 +8907,7 @@ class Workspace {
           await this.apply({ kind: "styleRemove", styleId: choice.styleId });
           if (!this.host.shadowRoot.activeElement) select.focus({ preventScroll: true });
         };
-        entry.append(label, remove);
+        entry.append(label, management);
         if (kind === "stroke") return entry;
 
         const form = document.createElement("form"), name = document.createElement("input");
@@ -8933,7 +8943,7 @@ class Workspace {
     }
     group.firstElementChild.textContent = title;
     choices.forEach(({ kind, styleId, styles, missing, currentName, canCreate, canUpdate }, index) => {
-      const [label, remove, form, details] = group.children[index + 1].children;
+      const [label, management, form, details] = group.children[index + 1].children;
       const [text, select] = label.children;
       text.textContent = kindLabels[kind];
       const options = [{ id: "", name: none }, ...styles];
@@ -8953,8 +8963,15 @@ class Workspace {
       if (range) select.selectedIndex = 0;
       else select.value = styleId ?? "";
       select.disabled = this.busy && !(this.retainingLabel && select === this.formatDestination);
-      remove.hidden = !styleId || missing || !!draft;
-      remove.disabled = this.busy || remove.hidden;
+      management.hidden = !styleId || missing || !!draft;
+      const [input, , remove] = management.children;
+      const target = management.hidden ? "" : styleId;
+      if (management.dataset.styleId !== target) {
+        management.dataset.styleId = target;
+        delete input.dataset.committed;
+      }
+      this.inspectRenameField(management, currentName ?? "", renameLabel, !management.hidden, kindLabels[kind]);
+      remove.disabled = this.busy || management.hidden;
       remove.textContent = removeLabel;
       remove.setAttribute("aria-label", `${removeLabel}: ${currentName ?? ""} (${kindLabels[kind]})`);
       if (details) this.inspectStyleBindings(details, choices[index], draft);
@@ -12731,7 +12748,7 @@ class Workspace {
         const row = document.createElement(text ? "form" : "label");
         (wrapper || row).dataset.propertyId = id;
         if (wrapper && type === "INSTANCE_SWAP") {
-          wrapper.append(this.makePropertyManagement());
+          wrapper.append(this.makeManagementForm("property-management"));
           return wrapper;
         }
         const label = text ? document.createElement("label") : row;
@@ -12750,7 +12767,7 @@ class Workspace {
           row.append(label, button);
         }
         if (!wrapper) return row;
-        wrapper.append(row, this.makePropertyManagement());
+        wrapper.append(row, this.makeManagementForm("property-management"));
         return wrapper;
       }));
     }
@@ -12808,9 +12825,9 @@ class Workspace {
       update();
     });
   }
-  makePropertyManagement() {
+  makeManagementForm(className) {
     const form = document.createElement("form");
-    form.className = "property-management";
+    form.className = className;
     const input = document.createElement("input");
     input.type = "text";
     input.dir = "auto";
@@ -12822,20 +12839,17 @@ class Workspace {
     form.append(input, rename, remove);
     return form;
   }
-  inspectPropertyManagement(form, target, { id, name, management: { canRename, canDelete } }) {
-    const [, renameLabel, deleteLabel] = propertyManagementLabels[this.language];
-    const [input, rename, remove] = form.children;
+  inspectRenameField(form, name, renameLabel, canRename, kind) {
+    const [input, rename] = form.children;
     if (input.dataset.committed !== name) {
       input.dataset.committed = name;
       input.value = name;
     }
-    input.setAttribute("aria-label", renameLabel + ": " + name);
+    const label = renameLabel + ": " + name + (kind ? ` (${kind})` : "");
+    input.setAttribute("aria-label", label);
     rename.textContent = renameLabel;
-    rename.setAttribute("aria-label", renameLabel + ": " + name);
-    remove.textContent = deleteLabel;
-    remove.setAttribute("aria-label", deleteLabel + ": " + name);
+    rename.setAttribute("aria-label", label);
     input.readOnly = !canRename || this.busy;
-    remove.disabled = !canDelete || this.busy;
     const update = () => { rename.disabled = input.readOnly || !input.value.trim() || input.value.trim() === name; };
     input.oninput = update;
     input.onkeydown = event => {
@@ -12847,6 +12861,15 @@ class Workspace {
         update();
       }
     };
+    update();
+  }
+  inspectPropertyManagement(form, target, { id, name, management: { canRename, canDelete } }) {
+    const [, renameLabel, deleteLabel] = propertyManagementLabels[this.language];
+    const [input, rename, remove] = form.children;
+    this.inspectRenameField(form, name, renameLabel, canRename);
+    remove.textContent = deleteLabel;
+    remove.setAttribute("aria-label", deleteLabel + ": " + name);
+    remove.disabled = !canDelete || this.busy;
     form.onsubmit = event => {
       event.preventDefault();
       if (!rename.disabled && !this.busy)
@@ -12856,7 +12879,6 @@ class Workspace {
       if (!remove.disabled && !this.busy)
         this.apply({ kind: "componentPropertyDelete", id: target, propertyId: id });
     };
-    update();
   }
   inspectNestedInstances() {
     const panel = this.nestedPanel;
