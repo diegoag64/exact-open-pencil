@@ -178,6 +178,33 @@ export function motionCases(test, equal, ids, send) {
       () => checkSection(position));
   }
 
+  test("DECK insertion reuses space freed by a shrinking wrapped source in a manual grid", () => {
+    const graph = new SceneGraph(ids());
+    graph.documentKind = "slides";
+    const grid = graph.createNode("SLIDE_GRID", graph.getPages()[0].id, { width: 200, height: 300 });
+    const source = createSlideRow(graph, grid.id);
+    graph.updateNode(source.id, { width: 200, counterAxisSpacing: 0 });
+    const first = createSlide(graph, source.id);
+    graph.updateNode(first.id, { width: 200, height: 100 });
+    const moving = createSlide(graph, source.id);
+    const closing = graph.createNode("SLIDE_ROW", grid.id, { y: 200, width: 200, height: 100 });
+    graph.createNode("SLIDE", closing.id, { width: 200, height: 100 });
+    computeAllLayouts(graph);
+    const session = bindDocument("wrapped source", graph);
+    const writer = session.attach("writer");
+    const geometry = () => [source.height, moving.y, closing.y, grid.height];
+    equal(geometry(), [200, 100, 200, 300]);
+    const { created } = send(writer, { kind: "slideNewRow", id: moving.id, beforeId: closing.id });
+    equal(geometry(), [100, 0, 200, 300]);
+    equal(graph.getNode(created).y, 100);
+    send(writer, { kind: "undo" });
+    equal(geometry(), [200, 100, 200, 300]);
+    send(writer, { kind: "redo" });
+    equal(geometry(), [100, 0, 200, 300]);
+    equal(graph.getNode(created).y, 100);
+    session.close();
+  });
+
   test("DECK insertion protects manual rows and replays a newly created anchor by identity", () => {
     const { graph, page, slide, first, second, third, start, end, last } = rowDocument(ids);
     const session = bindDocument("insert", graph);

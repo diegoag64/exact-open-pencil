@@ -2033,8 +2033,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             graph.insertChildAt(id, row.id, row.childIds.indexOf(intent.afterId) + 1);
           }
           if (!source.childIds.length) graph.deleteNode(source.id);
-          if (kind === "slideNewRow" && grid.layoutMode === "NONE")
+          if (kind === "slideNewRow" && grid.layoutMode === "NONE") {
+            // A wrapped source may free a line before we measure the gap.
+            if (source.childIds.length && source.layoutMode !== "NONE") editor.runLayoutForNode(source.id);
             placeManualSection(graph, grid, graph.getNode(created), slide, intent.beforeId);
+          }
           editor.runLayoutForNode(grid.id);
         });
         break;
