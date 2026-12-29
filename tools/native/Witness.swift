@@ -5273,7 +5273,7 @@ extension Board {
       try await settle()
     }
     try await enter(false)
-    guard title.stringValue == "Leaf", Double(xField.stringValue) == 30, !xField.isEnabled
+    guard title.stringValue == "Leaf", Double(xField.stringValue) == 30, xField.isEnabled
       else { throw Failure("Enter nested frame") }
     try await enter(true)
     guard state?.selection == [children[0].id] else { throw Failure("Nested parent") }
@@ -5717,10 +5717,10 @@ extension Board {
     apply(["kind": "select", "ids": [frame.id]])
     try await settle()
     try await press(36)
-    guard state?.selection == parts.map(\.id), !xField.isEnabled, !yField.isEnabled
+    guard state?.selection == parts.map(\.id), xField.isEnabled, yField.isEnabled
       else { throw Failure("Return did not select children") }
     guard title.stringValue == "First, Second, Locked, Hidden",
-          xField.stringValue.isEmpty, yField.stringValue.isEmpty else { throw Failure("Single-layer inspector") }
+          xField.stringValue.isEmpty, yField.doubleValue == 30 else { throw Failure("Single-layer inspector") }
     try await press(36, shift: true)
     guard title.stringValue == frame.name, !xField.stringValue.isEmpty,
           state?.selection == [frame.id] else { throw Failure("Expected one parent") }
@@ -6133,13 +6133,15 @@ extension Board {
     for row in [rows[1], rows[rows.count - 1]] {
       let box = project(row.box)
       let point = convert(CGPoint(x: box.maxX - singlePane.scale, y: box.midY), to: nil)
-      let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-      mouseDown(with: click)
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        if type == .leftMouseDown { mouseDown(with: event) } else { mouseUp(with: event) }
+      }
       try await settle()
       guard state?.selection == [row.id], state?.revision == 0,
-            !xField.isEnabled, !yField.isEnabled else { throw Failure("Expected read-only card") }
+            xField.isEnabled, yField.isEnabled else { throw Failure("Expected movable card") }
     }
     var second = project(rows[1].box)
     @MainActor func shift(_ type: NSEvent.EventType, _ offset: CGFloat = 0) {
@@ -6380,7 +6382,7 @@ extension Board {
     fire(.leftMouseDown, 90, shift: true)
     fire(.leftMouseUp, 90)
     try await settle()
-    guard state?.selection == ids, !xField.isEnabled else { throw Failure("Missing Shift add") }
+    guard state?.selection == ids, xField.isEnabled, xField.stringValue.isEmpty else { throw Failure("Missing Shift add") }
     fire(.leftMouseDown, 20, shift: true)
     fire(.leftMouseDragged, 22, 1)
     fire(.leftMouseUp, 22, 1)
@@ -7314,6 +7316,12 @@ extension Board {
     queueNavigation(at: point, zoom: 0.5)
     try await check(grid)
     for distance: CGFloat in [1, 90] {
+      // Dragging an already selected frame moves it. Start the long drift
+      // on an unselected frame, as in the web pointer check.
+      if distance == 90 {
+        apply(["kind": "select", "ids": []])
+        try await check(nil)
+      }
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
         let location = type == .leftMouseDown ? point : CGPoint(x: point.x + distance, y: point.y)
         let event = NSEvent.mouseEvent(with: type, location: convert(location, to: nil), modifierFlags: [],

@@ -230,7 +230,8 @@ window.exchange = async message => {
                          'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)'))
         storage = module / "ScopedFiles.swift"
         storage.write_text(storage.read_text().replace("URL.applicationSupportDirectory",
-                           'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)'))
+                           'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS_RECORDS"] '
+                           '?? ProcessInfo.processInfo.environment["WITNESS"]!)'))
         if scoped_files:
             for original, replacement in (
                 ("      do { try FileManager.default.linkItem",
@@ -449,11 +450,13 @@ def launch(product, folder, trial, script, appearance=None, *, timeout=40):
     flags = [] if visible else ["--exact-background"]
     if appearance:
         flags.extend(["--exact-appearance", appearance, "--exact-snapshot-png", folder / (trial + "-host.png")])
+    # Viewport trials share preferences but each starts with the original document.
+    records = folder / trial if "page-visits" in folder.parts else folder
     result = subprocess.run([product / "Contents/MacOS/Pencil", *flags,
                              "--exact-probe", report, "--exact-exit-after-probe", "--exact-script",
                              "resize:1540:960;wait:200;" + opening + script],
                             cwd=folder, capture_output=True, text=True, timeout=timeout,
-                            env={**os.environ, "TRIAL": trial, "WITNESS": str(folder)})
+                            env={**os.environ, "TRIAL": trial, "WITNESS": str(folder), "WITNESS_RECORDS": str(records)})
     print(result.stderr, result.stdout, flush=True)
     result.check_returncode()
     data = json.loads(report.read_text())

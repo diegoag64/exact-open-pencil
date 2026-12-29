@@ -223,7 +223,7 @@ button:disabled {cursor:default;color:var(--muted)}
 .layer-row button {background:var(--panel)}
 .layer-row button:hover {background:var(--hover)}
 .layer-row [data-layer] {grid-area:1 / 2;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.layer-row [aria-pressed=true]{background:var(--selected);color:var(--surface)}
+.layer-row button[aria-pressed=true]{background:var(--selected);color:var(--surface)}
 .layer-row [data-layer]::before {content:"□";margin-right:8px}
 .layer-row [data-layer].frame::before {content:"#"}
 .layer-disclosure {grid-area:1 / 1;padding:0;width:1.5em;text-align:center}

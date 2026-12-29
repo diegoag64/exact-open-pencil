@@ -29,16 +29,17 @@ at its captured size. Opening a new design before the editing cases keeps
 their recovery draft out of the new-document check. WebKit and Chromium
 pass the saturation drag at 131 of 250 pixels.
 
-Two checks still fail on this Mac. Focused runs on `157af20c08` reproduce
-both results.
+Clicking Mono on a top-level board selects Card. The keyboard checks
+still follow the full chain from Mono through Card to Board. On macOS
+the board keeps the pointer location after a nested click so Command
+can change the hover target without another mouse move. A plain click
+on a member of a selection spanning parents keeps the selection intact.
 
-- `python3 tools/parity/scratch.py run python3 tools/file.py` stops at
-  `fontNoticeParents` in WebKit. Clicking Mono selects Card instead of
-  Board. Compare the first hit with the reopened fixture’s parent chain.
-- `python3 tools/parity/scratch.py run python3 tools/native.py` reaches
-  `nested-board` after the new-document check. Holding Command over the
-  selection leaves no hover target. Compare the pointer location before
-  and after selecting the grid.
+The web and macOS viewport probes check editable positions for movable
+layers, mixed coordinates and read-only positions for rotated children.
+The macOS trials share preferences and isolate document recovery records.
+The web probe also checks that hovering a selected layer preserves its
+highlight. These checks run in the background with disposable documents.
 
 ## Proof
 
