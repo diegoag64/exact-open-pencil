@@ -12,7 +12,7 @@ const { chromium, webkit, expect } = await import(source + "/node_modules/@playw
 const fontRequests = [];
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
-  const file = resolve(dist, "." + (path === "/" ? "/index.html" : path === "/demo/" ? "/demo/index.html" : path));
+  const file = resolve(dist, "." + (path === "/" ? "/index.html" : (path === "/demo" || path === "/demo/") ? "/demo/index.html" : path));
   try {
     if (!file.startsWith(dist + "/")) throw Error("outside site");
     const bytes = await readFile(file);

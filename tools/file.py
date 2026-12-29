@@ -209,15 +209,12 @@ roster["drawing-view"].view = class extends Workspace {
     motion = (SOURCE / "packages/vue/node_modules/motion-dom").resolve()
     for package in ("motion-dom", "motion-utils"):
         shutil.copyfile(motion.parent / package / "LICENSE.md", engine / (package + "-LICENSE.txt"))
-    # Static servers resolve /demo to /demo/. Keep the same root assets.
-    (dist / "demo").mkdir()
-    index = (dist / "index.html").read_text()
-    # The publisher uses a root-relative import on routed pages.
-    module, = dist.glob("exact-modules.*.mjs")
-    if index.count("<head>") != 1 or index.count(f'import("/{module.name}")') != 1:
-        raise ValueError("Exact web entry changed. Check the demo module URL.")
-    demo = index.replace("<head>", '<head><base href="../">', 1)
-    (dist / "demo/index.html").write_text(demo)
+    # The demo loads the same engine assets as the home page.
+    entry = dist / "demo/index.html"
+    demo = entry.read_text()
+    if demo.count("<head>") != 1:
+        raise ValueError("Missing demo document head")
+    entry.write_text(demo.replace("<head>", '<head><base href="../">', 1))
     publication_digest(dist)
 
 
