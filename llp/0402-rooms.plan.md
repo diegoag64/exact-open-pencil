@@ -21,6 +21,7 @@
 | `0402/browser-clusters` | Visible web room pins less than 28 CSS px apart on both axes join a count bubble, including bridges and overlapping centers. Zoom separates pins per pane. Resolution and local filters update counts on two WebRTC peers. (Step 12) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-cluster-activation` | Clicking or pressing Enter on a count fits its pins in that pane. Focus follows the first pin or its new cluster unless the user moves it. Other cameras and comment drafts survive on both WebRTC peers. (Step 13) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pin-threads` | Click, Enter or Space opens the pin's thread and focuses Reply. The active pin stays separate in its pane. A reply draft survives closing and remote resolution. Both WebRTC peers save the posted reply. (Step 14) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-pin-drag` | Dragging an individual pin 3 px or more previews locally. Release re-anchors the tip at the pane zoom on both WebRTC peers and in both FIGs. Escape and pointer cancellation discard the preview. (Step 15) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -140,7 +141,16 @@ pins and counts. Review checks also cover Z-click, Z-drag, scrolling
 through the conversation and closing via the pin down to 480 × 260.
 The hostless provider and demo loader limits persist.
 
-Next, move an individual pin by dragging it as in `usePinDrag.ts`.
-Check click suppression, anchor positions and saved FIGs on both peers.
+[Step 15 evidence](../evidence/0402.md#step-15-web-room-pin-drag)
+covers dragging a single pin, including across other pins and in an
+inactive pane. At 200% the base stayed still. A 40 px drag on both axes
+now moves the tip by 20 document units. Both peers reopened the layer
+and canvas anchors. Release supplies the final position even when it
+is the first event past the threshold. Skipping zoom conversion or
+committing on cancel failed the probe. The hostless provider and demo
+loader limits persist.
+
+Next, open a thread from the Share list and center its pin as in
+`focusThread` in `src/app/comments/use.ts`. Check focus and drafts.
 Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
