@@ -23,7 +23,7 @@ import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs"
 import { easingControls, easingEdit, showEasing } from "./variable-easing.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { createRoomId, createRoomLink, listCommentThreads, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
+import { createRoomId, createRoomLink, generateGuestName, listCommentThreads, nameForGuest, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
 import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, reportStockPhotoUse, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
@@ -1290,6 +1290,7 @@ const sizes = ["100", "110", "125", "150"];
 const pixelSnapKey = "pencil.snapToPixelGrid";
 const minimapKey = "pencil.showMinimap";
 const showResolvedKey = "pencil.showResolvedComments";
+const onlyMineKey = "pencil.onlyMyThreads";
 const mirrorKey = "pencil.mirrorInterface";
 const onlineFontsKey = "pencil.onlineFonts";
 const languageKey = "open-pencil-locale";
@@ -1458,7 +1459,8 @@ class Workspace {
               <div class="room-comments" hidden>
                 <h3 id="room-comments-title"></h3>
                 <input type="search" class="room-search" dir="auto" autocomplete="off">
-                <label class="room-show-resolved"><input type="checkbox"><span></span></label>
+                <label class="room-filter room-show-resolved"><input type="checkbox"><span></span></label>
+                <label class="room-filter room-only-mine"><input type="checkbox"><span></span></label>
                 <p class="room-no-matches" role="status"></p>
                 <ol aria-labelledby="room-comments-title" aria-live="polite"></ol>
                 <form>
@@ -5121,6 +5123,7 @@ class Workspace {
     search.placeholder = roomSearchLabels[code][0];
     search.setAttribute("aria-label", search.placeholder);
     this.find(".room-show-resolved span").textContent = roomReopenLabels[code][2];
+    this.find(".room-only-mine span").textContent = roomSearchLabels[code][2];
     const room = this.tabs.get(this.active)?.room;
     if (room) this.renderRoomComments(room);
     this.labelFind();
@@ -6387,11 +6390,14 @@ class Workspace {
         this.roomError(sharePanel, "Could not copy the link. Copy it from the Room link field.");
       }
     };
+    const onlyMine = this.find(".room-only-mine input");
     name.onchange = () => {
       const tab = this.tabs.get(this.active);
       if (tab?.room) {
-        tab.room.name = name.value.trim() || "Guest";
+        tab.room.name = nameForGuest(name.value, this.defaultGuestName);
+        name.value = tab.room.name;
         this.sendRoom(tab, "roomSetGuestName", { name: tab.room.name });
+        if (onlyMine.checked) this.renderRoomList(tab.room);
       }
     };
     const comments = this.find(".room-comments form");
@@ -6406,13 +6412,16 @@ class Workspace {
     this.find(".room-comments ol").onkeydown = event => {
       if (event.key === "Enter" && event.repeat) event.preventDefault();
     };
-    const showResolved = this.find(".room-show-resolved input");
-    try { showResolved.checked = localStorage.getItem(showResolvedKey) === "on"; } catch {}
-    showResolved.onchange = () => {
-      try { localStorage.setItem(showResolvedKey, showResolved.checked ? "on" : "off"); } catch {}
-      const room = this.tabs.get(this.active)?.room;
-      if (room) this.renderRoomComments(room);
+    const bindFilter = (input, key, render) => {
+      try { input.checked = localStorage.getItem(key) === "on"; } catch {}
+      input.onchange = () => {
+        try { localStorage.setItem(key, input.checked ? "on" : "off"); } catch {}
+        const room = this.tabs.get(this.active)?.room;
+        if (room) render(room);
+      };
     };
+    bindFilter(this.find(".room-show-resolved input"), showResolvedKey, room => this.renderRoomComments(room));
+    bindFilter(onlyMine, onlyMineKey, room => this.renderRoomList(room));
     comments.querySelector(".room-reply-cancel").onclick = () => {
       const room = this.tabs.get(this.active)?.room;
       if (room) this.selectRoomReply(room, null);
@@ -6563,7 +6572,8 @@ class Workspace {
   async attachRoom(id, roomId, seed) {
     const tab = this.tabs.get(id);
     if (!tab?.worker || tab.room) return;
-    const room = tab.room = { id: roomId, name: "Guest", peers: [], hasDocument: false, comments: [], drafts: new Map() };
+    this.defaultGuestName ??= generateGuestName();
+    const room = tab.room = { id: roomId, name: this.defaultGuestName, peers: [], hasDocument: false, comments: [], drafts: new Map() };
     try {
       const { attachWindowRoomTransport, createBroadcastRoomTransport, createTrysteroRoomTransport } = await import("./rooms.mjs");
       if (this.closed || this.tabs.get(id) !== tab || tab.room !== room) return;
@@ -6944,15 +6954,16 @@ class Workspace {
     this.renderRoomList(room);
   }
   renderRoomList(room) {
-    // Search only narrows the list. A hidden result can still be the reply target or open pin.
+    // Search and participation only narrow the list. A hidden result can still be the reply target or open pin.
     const search = this.find(".room-search");
+    const onlyMine = this.find(".room-only-mine input").checked;
     const query = room.commentQuery ?? "";
     if (search.value !== query) search.value = query;
     const threads = listCommentThreads(room.comments, {
       query, showResolved: this.find(".room-show-resolved input").checked,
-      onlyPage: true, pageId: this.state.page, onlyMine: false, author: "", sort: "oldest",
+      onlyPage: true, pageId: this.state.page, onlyMine, author: room.name, sort: "oldest",
     });
-    this.find(".room-no-matches").textContent = query.trim() && !threads.length ? roomSearchLabels[this.language][1] : "";
+    this.find(".room-no-matches").textContent = (onlyMine || query.trim()) && !threads.length ? roomSearchLabels[this.language][1] : "";
     const list = this.find(".room-comments ol");
     const focused = this.host.shadowRoot.activeElement;
     const items = threads.map((thread, index) => {

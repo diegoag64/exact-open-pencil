@@ -11,7 +11,8 @@ import { createAgentHost } from "./agent-host.mjs";
 // One worker owns the loaded graph, the editor and its original archive.
 // Queue requests from startup, including while Taffy initializes.
 let queue = import("./fig-document.mjs").then(module => {
-  module.keepOnlineFonts();
+  // A local widget has no access to the editor's persisted font cache.
+  if (self.name !== "pencil-widget") module.keepOnlineFonts();
   return module;
 });
 const waiting = new Set();

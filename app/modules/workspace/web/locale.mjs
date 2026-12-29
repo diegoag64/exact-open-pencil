@@ -2004,18 +2004,18 @@ export const roomCommentLabels = {
 };
 
 export const roomSearchLabels = {
-  "en": ["Search comments", "No comments match."],
-  "ar": ["البحث في التعليقات", "لا توجد تعليقات مطابقة."],
-  "de": ["Kommentare durchsuchen", "Keine passenden Kommentare."],
-  "es": ["Buscar comentarios", "Ningún comentario coincide."],
-  "fr": ["Rechercher dans les commentaires", "Aucun commentaire ne correspond."],
-  "it": ["Cerca nei commenti", "Nessun commento corrisponde."],
-  "ja": ["コメントを検索", "一致するコメントはありません。"],
-  "ko": ["댓글 검색", "일치하는 댓글이 없습니다."],
-  "pl": ["Szukaj w komentarzach", "Brak pasujących komentarzy."],
-  "pt-BR": ["Buscar comentários", "Nenhum comentário corresponde."],
-  "ru": ["Поиск по комментариям", "Нет подходящих комментариев."],
-  "zh-CN": ["搜索评论", "没有匹配的评论。"],
+  "en": ["Search comments", "No comments match.", "Only my threads"],
+  "ar": ["البحث في التعليقات", "لا توجد تعليقات مطابقة.", "سلاسلي فقط"],
+  "de": ["Kommentare durchsuchen", "Keine passenden Kommentare.", "Nur meine Unterhaltungen"],
+  "es": ["Buscar comentarios", "Ningún comentario coincide.", "Solo mis conversaciones"],
+  "fr": ["Rechercher dans les commentaires", "Aucun commentaire ne correspond.", "Mes fils uniquement"],
+  "it": ["Cerca nei commenti", "Nessun commento corrisponde.", "Solo le mie discussioni"],
+  "ja": ["コメントを検索", "一致するコメントはありません。", "自分のスレッドのみ"],
+  "ko": ["댓글 검색", "일치하는 댓글이 없습니다.", "내 스레드만"],
+  "pl": ["Szukaj w komentarzach", "Brak pasujących komentarzy.", "Tylko moje wątki"],
+  "pt-BR": ["Buscar comentários", "Nenhum comentário corresponde.", "Somente minhas conversas"],
+  "ru": ["Поиск по комментариям", "Нет подходящих комментариев.", "Только мои обсуждения"],
+  "zh-CN": ["搜索评论", "没有匹配的评论。", "仅我的讨论"],
 };
 
 export const roomReplyLabels = {

@@ -37,6 +37,7 @@ def bundle_web_helpers(folder):
                     "--outfile=" + str(folder / "room-info.mjs")], cwd=ROOT / "engine", check=True,
                    env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
                    input=(b'export * from "./room-info.mjs";'
+                          b'export { generateGuestName } from "../.parity/source/src/app/collab/guest-name.ts";'
                           b'export { listCommentThreads } from "@open-pencil/scene-graph/comments";'))
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "transfer.mjs")],
@@ -249,6 +250,14 @@ if ("serviceWorker" in navigator) {
             raise ValueError("Exact web entry changed. Check static routes and module URLs.")
         head = '<head><base href="/">' + (registration if offline else "")
         entry.write_text(html.replace("<head>", head, 1).replace(address, canonical, 1))
+    # A frame has a separate entry. Never boot the workspace, restore drafts
+    # or register a service worker on behalf of an embedding page.
+    widget = shutil.copytree(ROOT / "engine/widget", dist / "widget")
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "--outfile=" + str(widget.resolve() / "embed.mjs")], cwd=SOURCE, check=True,
+                   input=b'export { connectOpenPencil, readEmbedderOrigin, serveEmbedder } from "./packages/embed/src/index.ts";')
+    shutil.copyfile(SOURCE / "node_modules/ufo/LICENSE", widget / "ufo-LICENSE.txt")
+    shutil.copyfile(SOURCE / "node_modules/valibot/LICENSE.md", widget / "valibot-LICENSE.md")
     # Instrumented builds need network interception for failure injection.
     if offline:
         publish_worker(dist)
