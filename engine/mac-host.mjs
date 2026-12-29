@@ -10,6 +10,7 @@ import { allowOnlineFonts, downloadThroughHost } from "./online-fonts.mjs";
 import { forgetInstalledFonts, loadInstalledFont } from "./installed-fonts.mjs";
 import { nativeStorage } from "./storage-macos.mjs";
 import { MacOSTransferProvider } from "./transfer-providers.mjs";
+import { acquireIcon, ICONIFY_ORIGIN, iconPreviewUrl, MAX_ICON_BYTES, searchIcons } from "./transfer-media.mjs";
 import { decodeBase64, DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";
 
 // The private WebKit engine has no worker URL. Run Core’s compressor in this context.
@@ -94,7 +95,36 @@ function enqueue(run) {
 }
 const transfers = new Map();
 window.cancelTransfer = id => transfers.get(id)?.abort();
+// Search and previews must not hold the document queue while the network is slow.
+let iconSearch;
+window.cancelIconSearch = () => iconSearch?.abort();
+async function previewIcon(name, signal) {
+  const { markup } = await acquireIcon({
+    item: { assetUrl: iconPreviewUrl(name) }, allowedOrigins: [ICONIFY_ORIGIN], maxBytes: MAX_ICON_BYTES,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+  });
+  // Keep untrusted SVG in an image context. Only a fixed-size PNG crosses to AppKit.
+  const image = new Image();
+  image.src = URL.createObjectURL(new Blob([markup], { type: "image/svg+xml" }));
+  try {
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 48;
+    canvas.getContext("2d").drawImage(image, 0, 0, 48, 48);
+    return canvas.toDataURL().split(",")[1];
+  } finally {
+    URL.revokeObjectURL(image.src);
+  }
+}
 window.exchange = message => {
+  if (message.op === "iconSearch") {
+    window.cancelIconSearch();
+    iconSearch = new AbortController();
+    return searchIcons({ query: message.query, signal: iconSearch.signal }).then(names => JSON.stringify(names));
+  }
+  if (message.op === "iconPreview") {
+    return previewIcon(message.name, iconSearch.signal).then(data => JSON.stringify(data));
+  }
   const id = message.op === "transfer" ? message.transferId : null;
   const controller = id == null ? null : new AbortController();
   if (controller) transfers.set(id, controller);

@@ -44,6 +44,7 @@ def declare_documents(product):
 def package(work, out, test, scoped_files=False, automation=False, vectors=False, board_specs=False,
             negative_control=False, automation_projection_control=False, automation_reopen_control=False,
             image_crop_negative_control=False, image_replace=False, image_replace_negative_control=False,
+            icon_picker=False, icon_picker_negative_control=False,
             nested_placement=False, app_id=None, launch_control=False, file_associations=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
@@ -185,10 +186,19 @@ window.exchange = async message => {
             focused = "BoardSpecWitness.swift" if board_specs else "VectorWitness.swift"
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native" / focused).read_text())
+        elif icon_picker:
+            witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
+                              (ROOT / "tools/native/IconPickerWitness.swift").read_text())
+            with (assets / "engine.js").open("a") as script:
+                script.write("\n" + (ROOT / "tools/native/iconify.mjs").read_text())
         elif image_replace:
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native/ImageReplaceWitness.swift").read_text())
         board_source = board.read_text()
+        if icon_picker_negative_control:
+            anchor = 'message["point"] = ["x": center.x, "y": center.y]'
+            assert board_source.count(anchor) == 1
+            board_source = board_source.replace(anchor, 'message["point"] = ["x": center.x + 12, "y": center.y]')
         if image_replace:
             board_source = board_source.replace("chooseReplacementImage(window) {", "testReplacementURL {")
         if image_replace_negative_control:
@@ -203,7 +213,7 @@ window.exchange = async message => {
             anchor = 'let next: Snapshot = try await target.request(["op": "automationSnapshot"])'
             assert board_source.count(anchor) == 1
             board_source = board_source.replace(anchor, anchor + "\n        if next.revision == 6 { return }")
-        if not (scoped_files or automation or board_specs):
+        if not (scoped_files or automation or board_specs or icon_picker):
             witness_source += "\n" + (ROOT / "tools/native/SVGPlacementWitness.swift").read_text()
             board_source = board_source.replace("chooseSVGExportURL(window, name: name) {", "testSVGExportURL(name: name) {")
         board.write_text(board_source.replace(call, "testSaveURL {")
@@ -265,7 +275,7 @@ window.exchange = async message => {
         if engine.read_text().count(address) != 1:
             raise RuntimeError("Expected one font download to replace in the test engine")
         transfer_write = "replyHandler(writer.board.writeObjects([item]), nil)"
-        if not (scoped_files or automation or vectors or board_specs or image_replace):
+        if not (scoped_files or automation or vectors or board_specs or image_replace or icon_picker):
             engine.write_text(engine.read_text().replace(transfer_write,
                               "replyHandler(!denyWitnessTransfer() && writer.board.writeObjects([item]), nil)"))
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
@@ -1017,6 +1027,33 @@ def verify_transfer(product, folder, bun, visual_out=None):
     print("Independent XML reader: SVG pasteboard bytes parsed", flush=True)
     if proof := os.environ.get("TRANSFER_PROOF"):
         shutil.copyfile(folder / "canvas-transfer-host.png", proof)
+
+
+def verify_icon_picker(product, folder, bun, visual_out):
+    (folder / "welcome.done").touch()
+    result = launch(product, folder, "icon-picker", "wait:15000", "light")
+    assert "Passed background icon picker" in result, result
+    subprocess.run([bun, "-e", """
+      import assert from "node:assert/strict";
+      import { parseFigFile } from "@open-pencil/core/io/formats/fig";
+      const graph = await parseFigFile(await Bun.file(process.argv[1]).arrayBuffer());
+      const page = graph.getPages()[0];
+      const [frame] = graph.getChildren(page.id);
+      assert.equal(page.childIds.length, 1);
+      const [x, y] = JSON.parse(await Bun.file(process.argv[2]).text());
+      assert.deepEqual([frame.type, frame.name, frame.x, frame.y, frame.width, frame.height],
+        ["FRAME", "star", x, y, 24, 24]);
+      const [path] = graph.getChildren(frame.id);
+      assert.equal(frame.childIds.length, 1);
+      assert.equal(path.type, "VECTOR");
+      assert.equal(path.vectorNetwork.vertices.length, 10);
+      console.log("OpenPencil reader: centered star frame with a ten-vertex vector");
+    """, folder / "icon.fig", folder / "position.json"], cwd=SOURCE, check=True)
+    for name in ["icon-picker.png", "icon-placed.png"]:
+        assert (folder / name).stat().st_size > 0
+        if visual_out:
+            visual_out.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(folder / name, visual_out / name)
 
 
 def verify_image_crop(product, folder, visual_out):
@@ -3630,6 +3667,8 @@ if __name__ == "__main__":
     mode.add_argument("--image-crop", action="store_true", help="verify background image cropping")
     mode.add_argument("--image-crop-negative-control", action="store_true", help="drop the image crop Apply dispatch")
     mode.add_argument("--image-replace", action="store_true", help="verify background image replacement")
+    mode.add_argument("--icon-picker", action="store_true", help="search canned icons and reopen a saved vector")
+    mode.add_argument("--icon-picker-negative-control", action="store_true", help="offset icon placement by 12 px")
     mode.add_argument("--image-replace-negative-control", action="store_true", help="reset the crop on replacement")
     mode.add_argument("--foreground", action="store_true", help="include checks that activate the app and its dialogs")
     mode.add_argument("--check-panel", action="store_true", help="open and cancel real Open and Save panels in the foreground")
@@ -3643,6 +3682,7 @@ if __name__ == "__main__":
                   or args.automation_reopen_control)
     image_crop = args.image_crop or args.image_crop_negative_control
     image_replace = args.image_replace or args.image_replace_negative_control
+    icon_picker = args.icon_picker or args.icon_picker_negative_control
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -3657,7 +3697,7 @@ if __name__ == "__main__":
         target = out.resolve() if out else WORK / "native-test"
         if (args.viewport or args.paint or args.authoring or args.nested_placement or args.vectors
                 or args.workspace_keys or args.workspace_scenario
-                or args.board_specs or args.scoped_files or args.transfer or automation or image_crop or image_replace):
+                or args.board_specs or args.scoped_files or args.transfer or automation or image_crop or image_replace or icon_picker):
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
@@ -3665,6 +3705,7 @@ if __name__ == "__main__":
                           automation_reopen_control=args.automation_reopen_control,
                           image_crop_negative_control=args.image_crop_negative_control, image_replace=image_replace,
                           image_replace_negative_control=args.image_replace_negative_control,
+                          icon_picker=icon_picker, icon_picker_negative_control=args.icon_picker_negative_control,
                           nested_placement=args.nested_placement)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
@@ -3694,6 +3735,8 @@ if __name__ == "__main__":
                 verify_drop(product, folder)
             elif image_crop:
                 verify_image_crop(product, folder, args.visual_out)
+            elif icon_picker:
+                verify_icon_picker(product, folder, bun, args.visual_out)
             elif image_replace:
                 (folder / "welcome.done").touch()
                 capture_image_inspector(product, folder, args.visual_out, "image-replace", "replacement")
