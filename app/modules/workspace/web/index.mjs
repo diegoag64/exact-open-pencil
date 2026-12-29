@@ -8755,7 +8755,7 @@ class Workspace {
   inspectSharedStyles(row = this.selected()) {
     const group = this.sharedStyleGroup;
     const choices = row ? this.state.sharedStyles ?? [] : [];
-    const [title, unavailable, nameLabel, createLabel, updateLabel, ...kinds] = sharedStyleLabels[this.language] ?? sharedStyleLabels.en;
+    const [title, unavailable, nameLabel, createLabel, updateLabel, removeLabel, ...kinds] = sharedStyleLabels[this.language] ?? sharedStyleLabels.en;
     const [, none] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
     const kindLabels = { fill: kinds[0], stroke: kinds[1], text: kinds[2], effect: kinds[3], grid: kinds[4] };
     group.hidden = !choices.length;
@@ -8786,7 +8786,16 @@ class Workspace {
           this.applyLabelMenu(select, draft, intent, range);
         };
         label.append(document.createElement("span"), select);
-        entry.append(label);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.onclick = async () => {
+          if (!remove.isConnected || this.busy || this.textSelection) return;
+          const choice = this.state.sharedStyles.find(style => style.kind === kind);
+          if (!choice?.styleId || choice.missing || choice.styleId !== select.value) return;
+          await this.apply({ kind: "styleRemove", styleId: choice.styleId });
+          if (!this.host.shadowRoot.activeElement) select.focus({ preventScroll: true });
+        };
+        entry.append(label, remove);
         if (kind === "stroke") return entry;
 
         const form = document.createElement("form"), name = document.createElement("input");
@@ -8817,7 +8826,7 @@ class Workspace {
     }
     group.firstElementChild.textContent = title;
     choices.forEach(({ kind, styleId, styles, missing, currentName, canCreate, canUpdate }, index) => {
-      const [label, form] = group.children[index + 1].children;
+      const [label, remove, form] = group.children[index + 1].children;
       const [text, select] = label.children;
       text.textContent = kindLabels[kind];
       const options = [{ id: "", name: none }, ...styles];
@@ -8837,6 +8846,10 @@ class Workspace {
       if (range) select.selectedIndex = 0;
       else select.value = styleId ?? "";
       select.disabled = this.busy && !(this.retainingLabel && select === this.formatDestination);
+      remove.hidden = !styleId || missing || !!draft;
+      remove.disabled = this.busy || remove.hidden;
+      remove.textContent = removeLabel;
+      remove.setAttribute("aria-label", `${removeLabel}: ${currentName ?? ""} (${kindLabels[kind]})`);
       if (!form) return;
       const [name, create, update] = form.children;
       name.setAttribute("aria-label", nameLabel);

@@ -438,7 +438,8 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .shared-styles select {display:block;margin-top:4px;text-overflow:ellipsis}
 .shared-styles form {display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .shared-styles form input {margin-top:0}
-.shared-styles form button {font-size:12px;overflow-wrap:anywhere;max-width:100%}
+.shared-styles button {font-size:12px;overflow-wrap:anywhere;max-width:100%}
+.shared-styles > div > button {margin-top:4px}
 small,label,output {color:var(--muted);font-size:12px}
 output {display:block;margin:14px 0}
 output.error {overflow-wrap:anywhere;color:var(--error)}
