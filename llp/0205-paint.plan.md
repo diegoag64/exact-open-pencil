@@ -45,9 +45,13 @@ On arm64 macOS, Chromium stopped in `fontNoticeParents` because the design profi
 
 The next Chromium failure was the offline font reopen at 4,295 ms. Compare the installed and online font pixels in the browser so the 4,000 ms check includes drawing and comparison without transferring a million numbers through Playwright. Both engines passed on both pins. A 4,100 ms delay before aborting the request still failed the deadline. Next run the full `python3 tools/parity/scratch.py run python3 tools/file.py --paint` from Welcome through archive verification after the loader and parent expectations land together.
 
-The background `python3 tools/parity/scratch.py run python3 tools/native.py --paint` probe previously stopped at a Swift compiler signal 9. On arm64 macOS at `4b8167e3`, packaging without concurrent browser activity succeeded. AppKit stopped at `Range selection before position focus` after X accepted focus. Next isolate `range-length-position-focus` and log the selected string and Y visibility and enablement after settlement.
+On arm64 macOS, leaving X at 10 submitted a redundant move at revision 2. The busy board dropped the next range request while Y stayed visible and enabled. Ignore an unchanged single-layer coordinate when idle. A pending move can still make the displayed value a real edit. The background replay now reselects “test” with thickness 12 and saves thickness 13 and the immediate Y edit.
+
+At `ed2cfdf3` with the fix, `python3 tools/parity/scratch.py run python3 tools/native.py --paint` passed 44 launches before `font-notice` failed `Tab did not leave`. The same failure reproduced in isolation at `ad89f120`. Next trace the first responder and focus handoff from the split divider to the toolbar on the fifth Tab in the English light fixture. Later native paint cases and physical input remain open.
 
 ## Proof
+
+[Reopen the text range after leaving X](../evidence/0205.md#reopen-the-text-range-after-leaving-x) records both focus transitions, four negative controls, queued edits and the next Tab failure.
 
 [Compare font pixels inside the browser](../evidence/0205.md#compare-font-pixels-inside-the-browser) records the parent selection, reopen timings, pixel controls and deadline failure.
 
