@@ -3,7 +3,7 @@
 **Type:** Plan
 **Status:** Active
 **Governs:** `engine/room-info.mjs`, `engine/room-transport.mjs`, `engine/room-browser-transport.mjs`, `engine/room-port.mjs`, `engine/room-voice.mjs`, `engine/yjs-room.mjs`, `app/modules/workspace/web/comment-pins.mjs`, `tools/rooms.py`, `tools/rooms/`
-**Source:** `packages/collab/src/graph-sync.ts`, `packages/collab/src/shared-tree`, `src/app/collab/transport/trystero.ts`, `packages/docs/user-guide/collaboration.md`, `src/app/comments`, `src/components/comments`, `src/theme/comments.ts`, `packages/scene-graph/src/comments/threads.ts`, `packages/collab/tests`, `tests/integration/collab`, `tests/e2e/collab`, `tests/e2e/comments`
+**Source:** `packages/collab/src/graph-sync.ts`, `packages/collab/src/shared-tree`, `src/app/collab/transport/trystero.ts`, `packages/docs/user-guide/collaboration.md`, `src/app/comments`, `src/components/comments`, `src/theme/comments.ts`, `packages/scene-graph/src/comments/threads.ts`, `packages/scene-graph/src/comments/list.ts`, `packages/collab/tests`, `tests/integration/collab`, `tests/e2e/collab`, `tests/e2e/comments`
 **Related:** LLP 0202, LLP 0301
 
 ## Properties
@@ -23,6 +23,7 @@
 | `0402/browser-pin-threads` | Click, Enter or Space opens the pin's thread and focuses Reply. The active pin stays separate in its pane. A reply draft survives closing and remote resolution. Both WebRTC peers save the posted reply. (Step 14) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pin-drag` | Dragging an individual pin 3 px or more previews locally. Release re-anchors the tip at the pane zoom on both WebRTC peers and in both FIGs. Escape and pointer cancellation discard the preview. (Step 15) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-share-thread` | Click, Enter or Space on a Share thread centers its tip at the active pane's zoom and focuses Reply. Other cameras and drafts survive. Escape returns focus to the pin or cluster. (Step 16) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-comment-search` | Each WebRTC peer filters Share by thread, reply, author or anchor name on the current page. Search respects resolved visibility and preserves pins, focus and drafts across incoming replies. (Step 17) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -158,7 +159,16 @@ thread or a member of a cluster. Offscreen and clustered tips centered
 at 200% and 50% respectively. Removing navigation or resetting zoom
 failed the probe. The hostless provider and demo loader limits persist.
 
-Next, filter the Share list by text as in `CommentsPanel.vue` and
-`listCommentThreads`. Check reply matches, focus and drafts on both peers.
+[Step 17 evidence](../evidence/0402.md#step-17-web-room-comment-search)
+covers local text search with the pinned `listCommentThreads`. The base
+lacked a search field. A matching reply now reveals its thread while
+the guest types. Both peers kept their drafts and canvas pins. Search
+also works with Show resolved and keyboard activation.
+Static publication passed after the LLP 0404 merge. The hostless
+provider limit persists.
+
+Next, port the Only my threads filter from `CommentsPanel.vue`.
+Check participation through replies and interaction with search,
+guest name changes and resolved threads on both peers.
 Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
