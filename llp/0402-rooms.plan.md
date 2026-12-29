@@ -19,6 +19,7 @@
 | `0402/browser-reopen` | Each peer can reveal resolved threads locally and reopen one in Share. Both WebRTC copies become dirty, retain their drafts and save the reopened conversation in FIG. Replying to a resolved thread also reopens it. (Step 10) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pins` | Web room pins follow a shared layer on both peers. Each pane shows its own page at the displayed pan and zoom, with fixed-size pins that respect the local resolved filter. (Step 11) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-clusters` | Visible web room pins less than 28 CSS px apart on both axes join a count bubble, including bridges and overlapping centers. Zoom separates pins per pane. Resolution and local filters update counts on two WebRTC peers. (Step 12) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-cluster-activation` | Clicking or pressing Enter on a count fits its pins in that pane. Focus follows the first pin or its new cluster unless the user moves it. Other cameras and comment drafts survive on both WebRTC peers. (Step 13) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -117,8 +118,16 @@ one count at 50% and three pins at 200% in the adjacent pane. Both
 peers saw the count fall to two and then a single pin as they resolved
 threads. Changing the gap or skipping the center merges failed the probe.
 
-Next, make the count bubble zoom to its pins on click and Enter, and
-hand focus to the first pin or its new cluster as in `CommentsLayer.vue`.
-Individual pin interaction and native room controls remain open.
+[Step 13 evidence](../evidence/0402.md#step-13-web-room-cluster-activation)
+covers click and Enter on the count button. The base exposed an image.
+The left pane now fits three tips at 117% while the right stays at 200%.
+Focus follows the first pin or its remaining cluster unless moved.
+Both WebRTC peers retained their drafts. Reducing the zoom margin or
+removing focus transfer failed the probe. The hostless provider and
+demo loader checks still stop at the Step 12 limits on macOS.
+
+Next, open an individual canvas pin's thread by click and keyboard.
+Keep the open pin out of clusters as in `CommentsLayer.vue` and check
+draft recovery on close and remote resolution. Native room controls,
 LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
