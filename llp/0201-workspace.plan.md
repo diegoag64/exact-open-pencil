@@ -21,6 +21,22 @@
 
 3. Open two files, split one, focus a field, invoke undo and close the dirty tab. Compare menu availability and focus at each step. Exercise Arabic RTL, long German labels, keyboard-only operation, touch layout and a screen reader. Check back navigation and stale deep links.
 
+## SDK verification
+
+On macOS with Exact `d877907df3`, run
+`python3 tools/parity/scratch.py run python3 tools/native.py`.
+In `welcome-appearance-dark`, General settings stays light after selecting
+Dark even though the preference and window report dark. The background
+capture now contains the panel alone (880 × 1140 pixels). All six theme
+checks pass on `157af20c08`. Compare the open panel’s appearance with the
+parent window after selection and on relaunch before claiming parity.
+
+On the same Mac, `python3 tools/parity/scratch.py run python3 tools/file.py`
+passes direct demo entry and stops in WebKit at `labelPaintQuantization`.
+The focused check reads 52.4% instead of 52.5% on both pins. Check the
+pointer coordinate delivered to the 250-pixel color field before changing
+the expected saturation.
+
 ## Proof
 
 [Canvas letter shortcuts and closed-section Tab](../evidence/0201.md#canvas-letter-shortcuts-and-closed-section-tab) covers typed Latin shortcuts, non-Latin fallback and sibling navigation without opening the section to pointer selection on web.
