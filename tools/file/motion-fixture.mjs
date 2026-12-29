@@ -58,6 +58,19 @@ if (process.argv.includes("compare")) {
   for (const deck of [reordered, reopened]) deck.layers.sort((a, b) => a.id.localeCompare(b.id));
   assert.deepEqual(reopened, reordered);
   console.log("PASS Core reopens the DECK with only the first row child order and presenter order changed");
+  const moved = await savedDeck("deck");
+  const [source, destination] = moved.layers.filter(layer => layer.type === "SLIDE_ROW");
+  assert.equal(source.childIds.shift(), blue);
+  destination.childIds.push(blue);
+  moved.layers.find(layer => layer.id === blue).parentId = destination.id;
+  moved.order = ["Green", "Red", "Blue"];
+  moved.layers.sort((a, b) => a.id.localeCompare(b.id));
+  for (const name of ["deck-rows", "deck-rows-webkit"]) {
+    const copy = await savedDeck(name);
+    copy.layers.sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(copy, moved);
+    console.log("PASS Core reopens", name, "with only Blue's parent, both sibling lists and presenter order changed");
+  }
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
   const track = (from, to) => ({

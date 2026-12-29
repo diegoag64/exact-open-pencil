@@ -49,7 +49,7 @@ import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@op
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
 import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransition } from "./motion.mjs";
-import { deckSlideTarget, presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
+import { deckSlideEditorRows, deckSlideTarget, presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
 import { FILE_LOAD_ORIGIN, LOCAL_ORIGIN } from "./room-info.mjs";
@@ -297,7 +297,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideReorder", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideReorder", "slideMoveRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -1166,6 +1166,17 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!key(id) || typeof intent.skipped !== "boolean") return "invalid";
         if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
         return getNodeEditCapability(graph, id).reason ?? null;
+      case "slideMoveRow": {
+        if (!key(id) || !key(intent.afterId)) return "invalid";
+        const slide = deckSlideTarget(graph, page, id);
+        const after = deckSlideTarget(graph, page, intent.afterId);
+        if (!slide || !after) return "unknown-layer";
+        if (graph.closest(id, node => node.id !== page && node.locked) ||
+            graph.closest(after.id, node => node.id !== page && node.locked)) return "locked";
+        const target = deckSlideEditorRows(graph, page).find(entry => entry.id === id);
+        if (target?.previousRowEndId !== after.id && target?.nextRowEndId !== after.id) return "invalid";
+        return getNodeEditCapability(graph, id).reason ?? getNodeEditCapability(graph, after.id).reason ?? null;
+      }
       case "slideReorder": {
         if (!key(id) || !key(intent.besideId)) return "invalid";
         const slide = deckSlideTarget(graph, page, id);
@@ -1935,6 +1946,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if ((slide.skipped === true) !== intent.skipped)
           editor.updateNodeWithUndo(id, { slide: { ...slide, skipped: intent.skipped } },
             intent.skipped ? "Skip slide" : "Unskip slide");
+        break;
+      }
+      case "slideMoveRow": {
+        const row = graph.getNode(graph.getNode(intent.afterId).parentId);
+        // Match Core's slide placement without renumbering imported names.
+        editor.recordEdit({ label: "Move slide", selection: "keep" }, () => {
+          graph.insertChildAt(id, row.id, row.childIds.indexOf(intent.afterId) + 1);
+          editor.runLayoutForNode(row.parentId);
+        });
         break;
       }
       case "slideReorder": {
