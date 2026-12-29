@@ -24,21 +24,23 @@ const mutations = {
   "notes-reload": ["working || notesDraft ||", "working ||"],
   "skip-edit": ["skipped: !target.skipped", "skipped: target.skipped"],
   "slide-order": ["besideId: target[field]", "besideId: target.id"],
+  "slide-row": ["afterId: target[field]", "afterId: target.id"],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
 const source = readFileSync(workspaceURL, "utf8");
-const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer"]);
+const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer", "easing-data"]);
 const imports = new Map();
-const dependencies = ["./paint-channels.mjs", "./comment-pins.mjs"].map(path => readFileSync(new URL(path, workspaceURL), "utf8"));
+const dependencies = ["./paint-channels.mjs", "./comment-pins.mjs", "./variable-easing.mjs"]
+  .map(path => readFileSync(new URL(path, workspaceURL), "utf8"));
 for (const [, names, path, module] of [source, ...dependencies].join("\n").matchAll(/import\s*\{([^}]+)\}\s*from\s*"(\.\/([\w-]+)\.mjs)";/g)) {
   if (!generated.has(module)) continue;
   if (!imports.has(path)) imports.set(path, new Set());
-  for (const name of names.split(",")) imports.get(path).add(name.trim());
+  for (const name of names.split(",")) if (name.trim()) imports.get(path).add(name.trim());
 }
 const stubs = new Map();
 for (const [path, names] of imports) {
-  const exports = [...names].map(name =>
+  const exports = [...names].map(name => name.endsWith("_PRESETS") ? `export const ${name} = [];` :
     `export const ${name} = () => { throw Error("Unexpected generated helper: ${name}"); };`).join("\n");
   stubs.set(path, "data:text/javascript," + encodeURIComponent(exports));
 }
@@ -98,6 +100,7 @@ const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".r
   ".slide-notes-editor", ".slide-notes-editor select", ".slide-notes-editor textarea",
   ".slide-notes-editor label:first-child", ".slide-notes-editor label:first-child span",
   ".slide-notes-editor label:nth-child(2) span", ".slide-skip", ".slide-moves", ".slide-earlier", ".slide-later",
+  ".slide-previous-row", ".slide-next-row",
   ".room-share", ".room-details"]
   .map(key => [key, element()]));
 const find = key => els.get(key);
@@ -878,8 +881,8 @@ console.log("PASS inspector notes editor submits through applyOnce, hides during
 const skip = find(".slide-skip"), earlier = find(".slide-earlier"), later = find(".slide-later");
 assert.equal(find(".slide-moves").hidden, true, "non-DECK notes editor has no reorder buttons");
 assert.equal(skip.hidden, true, "non-DECK notes editor has no skip button");
-const deckRows = [{ ...editableSlides[0], skipped: false, laterId: "green" },
-  { ...editableSlides[1], skipped: true, earlierId: "blue" }];
+const deckRows = [{ ...editableSlides[0], rowNumber: 1, skipped: false, laterId: "green" },
+  { ...editableSlides[1], rowNumber: 1, skipped: true, earlierId: "blue" }];
 const deckProjection = (rows, revision = 9) => ({
   ...projection(rows.filter(slide => !slide.skipped)), revision, deckSlideEditorRows: rows,
 });
@@ -919,6 +922,15 @@ await earlier.onclick();
 assert.deepEqual(edits.at(-1), { kind: "slideReorder", id: "green", besideId: "blue" },
   "move earlier targets the adjacent slide");
 console.log("PASS DECK reorder is available for skipped slides and blocked at the row end and during playback");
+const nextRow = find(".slide-next-row");
+assert.equal(nextRow.disabled, true);
+ws.update(deckProjection([deckRows[0], { ...deckRows[1], nextRowEndId: "red" },
+  { id: "red", name: "Red", rowNumber: 2, skipped: false }]));
+assert.equal(find(".slide-previous-row").disabled, true);
+assert.equal(nextRow.disabled, false);
+await nextRow.onclick();
+assert.deepEqual(edits.at(-1), { kind: "slideMoveRow", id: "green", afterId: "red" });
+console.log("PASS moving a skipped slide to the next row uses the destination anchor");
 ws.update({ ...projection([]), page: "empty", deckSlideEditorRows: [] });
 assert.equal(editor.hidden, true);
 console.log("PASS DECK inspector can unskip, refreshes on history and page change, and is read-only during playback");

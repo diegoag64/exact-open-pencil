@@ -58,7 +58,9 @@ Step 19 adds reversible skip and unskip to the web inspector. Its slide picker i
 
 Step 20 adds Move earlier and Move later to the web DECK inspector. Each action moves a slide one place within its row and creates one undo step. The picker counts skipped slides. The presenter omits them before and after save and reopen. Imported slide names survive the move.
 
-Next open step: move a slide between two existing DECK rows while keeping both rows populated. Verify both parent and sibling order through Undo/Redo and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 21 adds Move to previous row and Move to next row. The web inspector appends one slide to an adjacent populated row and keeps at least one slide in the source row. In a manually positioned row, a slide that would overlap another moves to the right of the occupied area. The workspace refuses a move that would make a visible grid too large to render. Undo and Redo restore the slide's position, parent, both sibling lists and presenter order. The downloaded DECK reopens with imported names and notes intact.
+
+Next open step: support moving the last slide out of a row. Remove the empty row as Core does and verify its identity and position on Undo, Redo and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -85,3 +87,4 @@ Next open step: move a slide between two existing DECK rows while keeping both r
 - [Step 18: reversible DECK speaker notes editing](../evidence/0303.md#step-18-reversible-deck-speaker-notes-editing)
 - [Step 19: reversible DECK slide skip editing](../evidence/0303.md#step-19-reversible-deck-slide-skip-editing)
 - [Step 20: reversible DECK row reordering](../evidence/0303.md#step-20-reversible-deck-row-reordering)
+- [Step 21: moving a slide between DECK rows](../evidence/0303.md#step-21-moving-a-slide-between-deck-rows)

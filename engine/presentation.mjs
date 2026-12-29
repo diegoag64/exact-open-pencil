@@ -33,13 +33,20 @@ export function deckSlideEditorRows(graph, page, editable = () => true) {
   if (graph.documentKind !== "slides") return [];
   const grid = children(graph, page).find(node => node.type === "SLIDE_GRID");
   if (!grid) return [];
-  return gridRows(graph, grid).flatMap(slides => {
-    // Compute neighbors before filtering so a protected slide cannot be jumped.
-    const entries = slides.map(node => editable(node.id) ? node : null);
+  // Keep empty rows and protected positions so moves cannot jump over them.
+  const rows = gridRows(graph, grid).map(slides => slides.map(node => editable(node.id) ? node : null));
+  return rows.flatMap((entries, rowIndex) => {
+    const rowEnd = offset => {
+      const last = rows[rowIndex + offset]?.at(-1);
+      return entries.length > 1 && last && !graph.getNode(last.parentId)?.locked ? last : null;
+    };
     return entries.flatMap((node, index) => {
       if (!node) return [];
       const neighbor = other => other && !node.locked && !other.locked ? other.id : null;
+      const locked = grid.locked || graph.getNode(node.parentId)?.locked;
       return [{ id: node.id, name: node.name, skipped: node.slide?.skipped === true, notes: speakerNotes(node),
+        rowNumber: rowIndex + 1, previousRowEndId: locked ? null : neighbor(rowEnd(-1)),
+        nextRowEndId: locked ? null : neighbor(rowEnd(1)),
         earlierId: neighbor(entries[index - 1]), laterId: neighbor(entries[index + 1]) }];
     });
   });

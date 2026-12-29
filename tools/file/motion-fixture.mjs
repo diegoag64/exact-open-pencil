@@ -58,6 +58,30 @@ if (process.argv.includes("compare")) {
   for (const deck of [reordered, reopened]) deck.layers.sort((a, b) => a.id.localeCompare(b.id));
   assert.deepEqual(reopened, reordered);
   console.log("PASS Core reopens the DECK with only the first row child order and presenter order changed");
+  const moved = await savedDeck("deck");
+  const [source, destination] = moved.layers.filter(layer => layer.type === "SLIDE_ROW");
+  assert.equal(source.childIds.shift(), blue);
+  destination.childIds.push(blue);
+  moved.layers.find(layer => layer.id === blue).parentId = destination.id;
+  moved.order = ["Green", "Red", "Blue"];
+  moved.layers.sort((a, b) => a.id.localeCompare(b.id));
+  for (const name of ["deck-rows", "deck-rows-webkit"]) {
+    const copy = await savedDeck(name);
+    copy.layers.sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(copy, moved);
+    console.log("PASS Core reopens", name, "with only Blue's parent, both sibling lists and presenter order changed");
+    const collision = structuredClone(moved);
+    const layer = id => collision.layers.find(node => node.id === id);
+    layer(source.id).childIds = [skipped];
+    layer(destination.id).childIds.push(green);
+    layer(green).parentId = destination.id;
+    layer(green).x = layer(blue).x + layer(blue).width;
+    collision.order = ["Red", "Blue", "Green"];
+    const saved = await savedDeck(name + "-collision");
+    saved.layers.sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(saved, collision);
+    console.log("PASS Core reopens", name, "with Green clear of Red and Blue");
+  }
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
   const track = (from, to) => ({
@@ -152,6 +176,14 @@ if (process.argv.includes("compare")) {
     fills: [solid(1, 1, 1)], animation: { ...defaultLayerAnimation(1), trigger: "ON_CLICK",
       style: "FADE", duration: 1, easing: { easing: "LINEAR" } } });
   await Bun.write(fig("timed-deck", "deck"), (await figFormat.writeDocument(deck)).data);
+  // Moving Blue past Red would expand the visible grid beyond 8192 pixels.
+  deck.updateNode(grid.id, { width: 8180 });
+  deck.updateNode(row.id, { width: 8180 });
+  deck.updateNode(otherRow.id, { width: 8180 });
+  deck.updateNode(first.id, { x: 7980 });
+  deck.updateNode(red.id, { x: 7980 });
+  deck.updateNode(green.id, { x: 0 });
+  await Bun.write(fig("wide-deck", "deck"), (await figFormat.writeDocument(deck)).data);
   const { addMotionVariants } = await import(process.env.MOTION_VARIANTS_FIXTURE);
   const variants = new SceneGraph();
   const { frame: variantsFrame } = addMotionVariants(variants);
