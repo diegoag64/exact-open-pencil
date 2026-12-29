@@ -21,7 +21,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     reorder: { type: "boolean" }, "suppress-reorder-paint": { type: "boolean" },
     "canvas-reorder": { type: "string" }, "suppress-canvas-reorder-paint": { type: "boolean" },
     "canvas-gap": { type: "string" }, "canvas-counter-gap": { type: "string" },
-    "suppress-canvas-gap-paint": { type: "boolean" },
+    "suppress-canvas-gap-paint": { type: "boolean" }, "canvas-gap-editor": { type: "boolean" },
     "canvas-padding": { type: "string" }, "canvas-padding-editor": { type: "boolean" },
     "suppress-canvas-padding-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
@@ -30,6 +30,7 @@ const { chromium, expect } = await import(join(source, "node_modules/@playwright
 const canvasReorder = values["canvas-reorder"];
 const crossGap = values["canvas-counter-gap"];
 const canvasGap = values["canvas-gap"] || crossGap;
+const gapEditor = values["canvas-gap-editor"];
 const canvasPadding = values["canvas-padding"];
 const reorder = values.reorder || canvasReorder;
 const expected = JSON.parse(await readFile(join(work, "expected.json"), "utf8"));
@@ -244,20 +245,24 @@ try {
     return [row, ...(row.contents ?? [])].map(({ id, name, x, y, width, height }) => ({ id, name, x, y, width, height }));
   }, id);
   const edits = () => page.evaluate(() => window.workspaceIntents.filter(intent => intent.kind !== "select"));
-  if (canvasPadding) paddingChecks: {
-    const { start, value, marks, preview, overlaps } = JSON.parse(await readFile(join(work, "canvas-padding.json"), "utf8"));
+  if (canvasPadding || gapEditor) spacingChecks: {
+    const oracle = gapEditor ? "canvas-gap.json" : "canvas-padding.json";
+    const { start, value, marks, preview, overlaps, split } = JSON.parse(await readFile(join(work, oracle), "utf8"));
     const [root] = expected[0];
     const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
     const right = canvasPadding === "right";
     const bottom = canvasPadding === "bottom";
     const left = canvasPadding === "left";
-    const horizontal = right || left;
-    const input = right ? page.getByRole("spinbutton", { name: "Right padding", exact: true })
-      : bottom ? page.getByRole("spinbutton", { name: "Bottom padding", exact: true })
-      : left ? page.getByRole("spinbutton", { name: "Left padding", exact: true }) : paddingTop;
+    const horizontal = gapEditor ? canvasGap.endsWith("-row") : right || left;
+    const editorLabels = {
+      paddingTop: "Top padding", paddingRight: "Right padding", paddingBottom: "Bottom padding", paddingLeft: "Left padding",
+      itemSpacing: horizontal ? "Horizontal gap" : "Vertical gap",
+    };
+    const field = gapEditor ? "itemSpacing" : right ? "paddingRight" : bottom ? "paddingBottom" : left ? "paddingLeft" : "paddingTop";
+    const input = page.getByRole("spinbutton", { name: editorLabels[field], exact: true });
     const extent = horizontal ? "width" : "height";
-    const label = "Canvas " + canvasPadding + " padding";
-    const field = right ? "paddingRight" : bottom ? "paddingBottom" : left ? "paddingLeft" : "paddingTop";
+    const label = gapEditor ? "Canvas " + canvasGap + " gap" : "Canvas " + canvasPadding + " padding";
+    const projected = boxes => canvasGap === "mixed-row" ? boxes.slice(0, 1) : boxes;
     const command = value => ({ kind: "layout", id: root.id, field, value });
     function compareBoxes(actual, reference, stage) {
       assert.equal(actual.length, reference.length, stage + ": number of boxes");
@@ -275,36 +280,48 @@ try {
       const settledInput = left && value === 0
         ? page.getByRole("spinbutton", { name: "Horizontal padding", exact: true }) : input;
       await expect(settledInput).toHaveValue(String(value));
-      compareBoxes(await worker(root.id), expected[revision], stage);
-      await checkPixels(stage, revision, expected[revision]);
+      compareBoxes(await worker(root.id), projected(expected[revision]), stage);
+      await checkPixels(stage, revision, picked(expected[revision]));
     };
     const origin = await point(marks[0]);
     const move = (from, delta) => page.mouse.move(from.x + (horizontal ? (right ? -delta : delta) * from.scale : 0),
       from.y + (horizontal ? 0 : (bottom ? -delta : delta) * from.scale), { steps: 8 });
     await page.mouse.move(origin.x, origin.y);
-    assert.equal(await tick(marks[0]), false, "Unselected frame exposed a canvas padding handle");
+    assert.equal(await tick(marks[0]), false, "Unselected frame exposed a canvas spacing handle");
     await column.click();
     await expect(column).toHaveAttribute("aria-pressed", "true");
     await check(label + " open", 0, start, false);
     await page.mouse.move(origin.x, origin.y);
-    assert.equal(await tick(marks[0]), true, "Missing canvas " + canvasPadding + " padding handle");
+    assert.equal(await tick(marks[0]), true, label + ": missing handle");
     await expect(canvas).toHaveCSS("cursor", horizontal ? "ew-resize" : "ns-resize");
     await page.mouse.click(origin.x, origin.y);
-    assert.deepEqual(await edits(), [], "Click committed a padding edit");
-    if (values["suppress-canvas-padding-paint"]) await canvas.evaluate(c => {
+    assert.deepEqual(await edits(), [], "Click committed a spacing edit");
+    if (values["suppress-canvas-padding-paint"] || values["suppress-canvas-gap-paint"]) await canvas.evaluate(c => {
       c.getContext("2d").drawImage = () => {};
     });
-    if (values["canvas-padding-editor"]) {
-      const editorLabels = {
-        paddingTop: "Top padding", paddingRight: "Right padding", paddingBottom: "Bottom padding", paddingLeft: "Left padding",
-      };
+    if (values["canvas-padding-editor"] || gapEditor) {
       const editorFor = field => page.getByRole("textbox", { name: editorLabels[field], exact: true });
       const editor = editorFor(field);
-      const open = async (mark, padding, target = editor, context = "canvas " + canvasPadding + "-padding") => {
+      const open = async (mark, spacing, target = editor, context = label) => {
         const at = await point(mark);
         await page.mouse.dblclick(at.x, at.y);
         await expect(target, "Missing " + context + " numeric editor").toBeFocused();
-        await expect(target).toHaveValue(String(padding));
+        await expect(target).toHaveValue(String(spacing));
+      };
+      const checkAnchor = async anchor => {
+        const at = await point(anchor);
+        await expect.poll(async () => {
+          const box = await editor.boundingBox();
+          return Math.max(Math.abs(box.x + box.width / 2 - at.x - 18), Math.abs(box.y + box.height - at.y + 18));
+        }, { message: label + ": editor offset from pinned gap" }).toBeLessThan(1);
+      };
+      const checkPreview = async (boxes, anchor, revision) => {
+        if (gapEditor) await checkAnchor(anchor);
+        else {
+          await expect.poll(() => page.evaluate(key => window.workspacePreviewBoxes?.[0]?.[key], extent)).toBe(boxes[0][extent]);
+          compareBoxes(await page.evaluate(() => window.workspacePreviewBoxes), boxes, label + " editor preview");
+        }
+        await expect(() => checkPixels(label + " editor preview", revision, picked(boxes))).toPass({ timeout: 5000 });
       };
       const close = async (key, stage) => {
         await editor.press(key);
@@ -317,16 +334,19 @@ try {
       };
       await expect(editor).toHaveCount(0);
       await open(marks[0], start);
+      if (gapEditor) await checkAnchor(marks[0]);
       const beforePan = await editor.boundingBox();
       await page.mouse.wheel(-36, 0);
       await expect.poll(async () => (await editor.boundingBox()).x).toBeGreaterThan(beforePan.x + 20);
       await idle(0);
       await expect(editor).toBeFocused();
       const afterPan = await editor.boundingBox();
+      if (split) {
+        await editor.fill("40");
+        await checkPreview(split.boxes, split.anchor, 0);
+      }
       await editor.fill(String(value));
-      await expect.poll(() => page.evaluate(key => window.workspacePreviewBoxes?.[0]?.[key], extent)).toBe(preview[0][extent]);
-      compareBoxes(await page.evaluate(() => window.workspacePreviewBoxes), preview, label + " editor preview");
-      await expect(() => checkPixels(label + " editor preview", 0, preview)).toPass({ timeout: 5000 });
+      await checkPreview(preview, marks[1], 0);
       const axis = horizontal ? "x" : "y";
       const shift = (marks[1][axis] - marks[0][axis]) * origin.scale;
       await expect.poll(async () => (await editor.boundingBox())[axis] - afterPan[axis]).toBeCloseTo(shift);
@@ -334,7 +354,7 @@ try {
       await expect(board).toHaveAttribute("data-dirty", "false");
       await expect(input).toHaveValue(String(start));
       await expect(undo).toBeDisabled();
-      compareBoxes(await worker(root.id), expected[0], "Live worker during editor preview");
+      compareBoxes(await worker(root.id), projected(expected[0]), "Live worker during editor preview");
       assert.deepEqual(await edits(), []);
       if (visual) {
         await input.scrollIntoViewIfNeeded();
@@ -353,12 +373,11 @@ try {
       await check(label + " editor commit", 1, value, true);
       await open(marks[1], value);
       await editor.fill("-9");
-      await expect.poll(() => page.evaluate(key => window.workspacePreviewBoxes?.[0]?.[key], extent)).toBe(expected[2][0][extent]);
-      compareBoxes(await page.evaluate(() => window.workspacePreviewBoxes), expected[2], label + " clamp preview");
+      await checkPreview(expected[2], marks[2], 1);
       await expect(input).toHaveValue(String(value));
       assert.deepEqual(await edits(), [command(value)]);
       const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
-      if (right) {
+      if (right || gapEditor) {
         const at = await point(await page.evaluate(() => {
           const { x, y, width, height } = window.workspaceRows.find(row => row.name === "Sibling");
           return { x: x + width / 2, y: y + height / 2 };
@@ -369,9 +388,10 @@ try {
       await expect(sibling).toHaveAttribute("aria-pressed", "true");
       await column.click();
       await check(label + " editor clamp", 2, 0, true);
-      assert.equal(await page.evaluate(({ id, field }) =>
-        window.workspaceRows.find(row => row.id === id).canvasPadding.some(mark => mark.field === field),
-      { id: root.id, field }), false, label + ": zero padding still projected a canvas handle");
+      assert.equal(await page.evaluate(({ id, field }) => {
+        const row = window.workspaceRows.find(row => row.id === id);
+        return [...row.canvasGaps, ...row.canvasPadding].some(mark => mark.field === field);
+      }, { id: root.id, field }), false, label + ": zero spacing still projected a canvas handle");
       const [clamped] = expected[2];
       const oldTick = await point(right ? { x: clamped.x + clamped.width - 1, y: clamped.y + clamped.height / 2 }
         : bottom ? { x: clamped.x + clamped.width / 2, y: clamped.y + clamped.height - 1 } : marks[0]);
@@ -379,13 +399,13 @@ try {
       await expect(editor).toHaveCount(0);
       await column.click();
       await expect(column).toHaveAttribute("aria-pressed", "true");
-      for (const [button, revision, padding, dirty] of [[undo, 3, value, true], [undo, 4, start, false],
+      for (const [button, revision, spacing, dirty] of [[undo, 3, value, true], [undo, 4, start, false],
         [redo, 5, value, true], [redo, 6, 0, true]]) {
         await button.click();
-        await check(label + " editor history", revision, padding, dirty);
+        await check(label + " editor history", revision, spacing, dirty);
         if (revision === 4) await expect(undo).toBeDisabled();
-        if (left && revision === 5) {
-          // Save the nonzero padding after the first Redo, before replaying the clamp.
+        if ((left || gapEditor) && revision === 5) {
+          // Save the nonzero spacing after the first Redo, before replaying the clamp.
           await page.getByTestId("save").click();
           await expect(board).toHaveAttribute("data-saved", String(revision));
           await expect(board).toHaveAttribute("data-dirty", "false");
@@ -397,12 +417,29 @@ try {
           await expect(reopened.board).toHaveAttribute("data-dirty", "false");
           await expect(reopened.page.getByTestId("undo")).toBeDisabled();
           await expect(reopened.page.getByTestId("redo")).toBeDisabled();
-          await checkPixels("Reopened left padding", 0, expected[revision], reopened.canvas);
+          await checkPixels("Reopened " + field, 0, picked(expected[revision]), reopened.canvas);
           await reopened.page.close();
         }
       }
       assert.deepEqual(await edits(), [command(value), command(0), { kind: "undo" }, { kind: "undo" },
         { kind: "redo" }, { kind: "redo" }]);
+      if (gapEditor && canvasGap === "column") {
+        await page.locator(".layers button").filter({ hasText: /^Compact$/ }).click();
+        await idle(6);
+        assert.equal(overlaps.length, 2);
+        for (const { mark, anchor } of overlaps) {
+          await open(mark, start, editor, "first gap priority");
+          await checkAnchor(anchor);
+          await close("Escape");
+        }
+        await open(overlaps[0].mark, start);
+        await editor.fill("10");
+        await close("Enter");
+        await idle(7);
+        const compact = await page.evaluate(() => window.workspaceRows.find(row => row.name === "Compact"));
+        assert.equal(compact.paddingTop, 16);
+        assert.equal(compact.itemSpacing, 10);
+      }
       if (right || bottom || left) {
         const priorities = {
           right: ["paddingTop", "paddingRight"],
@@ -435,9 +472,8 @@ try {
         console.log("Passed overlapping canvas padding editors against pinned OpenPencil");
       }
       assert.deepEqual(errors, []);
-      console.log("Passed workspace canvas " + canvasPadding +
-        "-padding numeric editor, isolated preview and one-step history · Chromium " + browser.version());
-      break paddingChecks;
+      console.log("Passed " + label + " numeric editor, isolated preview and one-step history · Chromium " + browser.version());
+      break spacingChecks;
     }
     const previewDrag = async () => {
       await page.evaluate(() => { delete window.workspacePreviewBoxes; });

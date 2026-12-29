@@ -15,4 +15,4 @@ const box = ({ id, name, width, height }, x, y) => ({ id, name, x, y, width, hei
 const boxes = [box(root, root.x, root.y), ...graph.getChildren(root.id).map(child =>
   box(child, root.x + child.x, root.y + child.y))];
 assert.deepEqual(boxes, expected, "Downloaded FIG in Core: settled boxes");
-console.log("Downloaded FIG in Core: " + field + " " + value + " and 3 settled boxes matched");
+console.log("Downloaded FIG in Core: " + field + " " + value + " and " + boxes.length + " settled boxes matched");

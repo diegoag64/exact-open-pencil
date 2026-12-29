@@ -21,7 +21,8 @@ const flexWrap = step === "15";
 const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
-const canvasGap = step === "20" || crossGap;
+const gapEditor = step === "30";
+const canvasGap = step === "20" || crossGap || gapEditor;
 const canvasPadding = {
   "22": "top", "23": "right", "24": "bottom", "25": "left",
   "26": "top", "27": "right", "28": "bottom", "29": "left",
@@ -92,10 +93,24 @@ if (gridGaps || gridTracks) {
   graph.createNode("RECTANGLE", frame.id, { name: "Blue", width: 52, height: 20, fills: fill(0, 0.5, 1) });
   graph.createNode("FRAME", page.id, { name: "Flex", x: 224, y: 16, width: 40, height: 44, layoutMode: "HORIZONTAL" });
 }
-if (step === "20" && canvasMode === "wrapped-row") graph.createNode("RECTANGLE", frame.id, {
-  name: "Second line", width: 52, height: 20, fills: fill(0.65, 0.35, 0.65),
-});
-if (canvasPadding || ["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21"].includes(step)) {
+if (canvasGap && !crossGap && canvasMode === "wrapped-row") {
+  graph.createNode("RECTANGLE", frame.id, {
+    name: "Second line", width: 52, height: 20, fills: fill(0.65, 0.35, 0.65),
+  });
+  if (gapEditor) graph.createNode("RECTANGLE", frame.id, {
+    name: "Last", width: 68, height: 16, fills: fill(0.5, 0.6, 0.7),
+  });
+}
+if (gapEditor && canvasMode === "column") {
+  // Both the top padding tick and the second gap tick fall in the first gap's hit region.
+  const compact = graph.createNode("FRAME", page.id, {
+    name: "Compact", x: 212, y: 16, width: 80, height: 80, layoutMode: "VERTICAL",
+    paddingTop: 16, itemSpacing: 4, fills: fill(0.4, 0.35, 0.5),
+  });
+  for (const height of [2, 6, 12])
+    graph.createNode("RECTANGLE", compact.id, { width: 40, height, fills: fill(0.7, 0.6, 0.8) });
+}
+if (canvasPadding || canvasGap || ["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || ["rtl-row", "mixed-row"].includes(canvasMode) ||
       crossGap || (canvasGap && canvasMode === "wrapped-row") ? 256 : 148,
@@ -264,36 +279,53 @@ if (gridReopen) {
   for (const [node, changes] of edits) editor.updateNodeWithUndo(node, changes);
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
-} else if (["26", "27", "28", "29"].includes(step)) {
-  const start = reference.getNode(id)[paddingField], value = 24;
-  const tick = () => {
-    const root = reference.getNode(id);
-    const mark = paddingTick(root, canvasPadding);
-    return { x: root.x + mark.x, y: root.y + mark.y };
-  };
+} else if (gapEditor || ["26", "27", "28", "29"].includes(step)) {
+  const { autoLayoutValueAnchor } = await import("./packages/vue/src/shared/input/auto-layout/hover.ts");
+  const field = gapEditor ? "itemSpacing" : paddingField;
+  const start = reference.getNode(id)[field], value = gapEditor ? 20 : 24;
+  const gap = gapEditor && canvasMode === "wrapped-row" ? 2 : 0;
+  const tick = () => autoLayoutValueAnchor(editor, id, field, gap);
   const marks = [tick()];
   const { createAutoLayoutValueEdit } = await import("./packages/vue/src/canvas/auto-layout/value-edit.ts");
   editor.select([id]);
   const edit = createAutoLayoutValueEdit(editor);
   const open = point => {
-    if (!edit.start(point.x, point.y) || edit.edit.value?.field !== paddingField)
-      throw Error("Pinned " + canvasPadding + "-padding editor did not open");
+    if (!edit.start(point.x, point.y) || edit.edit.value?.field !== field || edit.edit.value.gap !== gap)
+      throw Error("Pinned editor did not open on " + field + " at index " + gap);
   };
   open(marks[0]);
+  let split;
+  if (gapEditor && canvasMode === "wrapped-row") {
+    edit.update(40);
+    split = { anchor: tick(), boxes: boxes() };
+  }
   edit.update(value);
   const preview = boxes();
   marks.push(tick());
   edit.cancel();
-  for (const [point, padding] of [[marks[0], value], [marks[1], -9]]) {
+  for (const [point, next] of [[marks[0], value], [marks[1], -9]]) {
     open(point);
-    edit.commit(padding);
+    edit.commit(next);
     trace.push(boxes());
   }
+  if (gapEditor) marks.push(tick());
   for (const action of ["undo", "undo", "redo", "redo"]) {
     editor.undo[action]();
     trace.push(boxes());
   }
   const overlaps = [];
+  if (gapEditor && canvasMode === "column") {
+    const compact = reference.getChildren(initial.parentId).find(node => node.name === "Compact");
+    editor.select([compact.id]);
+    const second = flowGaps(compact, reference)[1].tick;
+    for (const local of [paddingTick(compact, "top"), second]) {
+      const mark = { x: compact.x + local.x, y: compact.y + local.y };
+      if (!edit.start(mark.x, mark.y) || edit.edit.value.field !== "itemSpacing" || edit.edit.value.gap !== 0)
+        throw Error("Expected first gap priority in pinned Vue");
+      overlaps.push({ mark, anchor: autoLayoutValueAnchor(editor, compact.id, "itemSpacing", edit.edit.value.gap) });
+      edit.cancel();
+    }
+  }
   if (overlapSide || canvasPadding === "left") {
     for (const frame of reference.getChildren(reference.getPages()[0].id)) {
       const { id, name } = frame;
@@ -308,7 +340,8 @@ if (gridReopen) {
       overlaps.push({ id, name, mark, start, field, committed: updated[field] });
     }
   }
-  await Bun.write(join(work, "canvas-padding.json"), JSON.stringify({ start, value, marks, preview, overlaps }));
+  await Bun.write(join(work, gapEditor ? "canvas-gap.json" : "canvas-padding.json"),
+    JSON.stringify({ start, value, marks, preview, overlaps, split }));
 } else if (canvasPadding) {
   const start = reference.getNode(id)[paddingField];
   const value = 24;
