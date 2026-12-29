@@ -29,9 +29,11 @@ if (process.argv.includes("compare")) {
     const [page] = graph.getPages();
     return { kind: graph.documentKind, order: presentedSlides(graph, page.id).map(id => graph.getNode(id).name),
       layers: graph.flattenTree(page.id).map(({ node: { id, parentId, childIds, type, name, x, y, width, height,
-        visible, opacity, fills, slide, timeline, animation, keyframeTracks } }) =>
+        visible, opacity, fills, slide, timeline, animation, keyframeTracks,
+        layoutMode, layoutWrap, layoutAlignSelf, itemSpacing, counterAxisSpacing } }) =>
         ({ id, parentId, childIds, type, name, x, y, width, height, visible, opacity,
-          fills, slide, timeline, animation, keyframeTracks })) };
+          fills, slide, timeline, animation, keyframeTracks,
+          layoutMode, layoutWrap, layoutAlignSelf, itemSpacing, counterAxisSpacing })) };
   }
   assert.deepEqual(await savedDeck("deck-before"), await savedDeck("deck"));
   assert.deepEqual(await savedDeck("deck-after"), await savedDeck("deck"));
@@ -98,6 +100,27 @@ if (process.argv.includes("compare")) {
     for (const deck of [compact, collapsed]) deck.layers.sort((a, b) => a.id.localeCompare(b.id));
     assert.deepEqual(collapsed, compact);
     console.log("PASS Core reopens", name, "with the original row after Undo and only the surviving row after Redo");
+
+    const original = await savedDeck("new-row");
+    assert.deepEqual(await savedDeck(name + "-undo"), original);
+    const sectioned = await savedDeck(name + "-new");
+    assert.deepEqual(await savedDeck(name + "-redo"), sectioned);
+    assert.deepEqual(await savedDeck(name + "-resaved"), sectioned);
+    const section = sectioned.layers.find(node => node.type === "SLIDE_ROW" && node.name === "Section");
+    assert.ok(section && !original.layers.some(node => node.id === section.id));
+    const holder = original.layers.find(node => node.type === "SLIDE_GRID");
+    const opening = original.layers.find(node => node.id === holder.childIds[0]);
+    const blueSlide = original.layers.find(node => node.id === opening.childIds.shift());
+    holder.childIds.push(section.id);
+    holder.height = 350;
+    original.layers.push({ ...opening, id: section.id, name: "Section", childIds: [blueSlide.id],
+      x: 0, y: 250, width: 200, height: 100, layoutMode: "HORIZONTAL", layoutWrap: "WRAP",
+      layoutAlignSelf: "STRETCH", itemSpacing: 240, counterAxisSpacing: 240 });
+    Object.assign(blueSlide, { parentId: section.id, x: 0, y: 0 });
+    original.order = ["Green", "Red", "Blue"];
+    for (const deck of [original, sectioned]) deck.layers.sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(sectioned, original);
+    console.log("PASS Core reopens", name, "new row layout and identity through Undo, Redo and a second save");
   }
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
@@ -192,6 +215,9 @@ if (process.argv.includes("compare")) {
   orderGraph.updateNode(remaining.id, { name: "Closing", y: 150, width: 940 });
   orderGraph.updateNode(blueId, { x: 20 });
   orderGraph.updateNode(remaining.childIds[0], { x: 520 });
+  orderGraph.updateNode(greenId, { x: 520 });
+  await Bun.write(fig("new-row", "deck"), (await figFormat.writeDocument(orderGraph)).data);
+  orderGraph.updateNode(greenId, { x: 20 });
   orderGraph.insertChildAt(greenId, remaining.id, 0);
   orderGraph.insertChildAt(skippedId, remaining.id, 1);
   await Bun.write(fig("single-slide-row", "deck"), (await figFormat.writeDocument(orderGraph)).data);
