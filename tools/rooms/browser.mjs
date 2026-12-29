@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { resolve, sep } from "node:path";
 import { chromium, expect } from "@playwright/test";
+import { figFormat } from "@open-pencil/core/io";
+import { SceneGraph } from "@open-pencil/scene-graph";
 import { attachMqttRelay } from "./mqtt-relay.mjs";
 
 const negativeControl = process.argv.includes("--negative-control");
@@ -175,6 +177,29 @@ async function checkComments(host, guest) {
   console.log("PASS page comments by keyboard and button on both WebRTC peers");
 }
 
+async function checkFollowDuringReply(host, guest) {
+  const original = await guest.evaluate(() => workspace.state.page);
+  await guest.getByRole("button", { name: "Follow Trystero host" }).click();
+  await guest.getByRole("button", { name: "Unfollow Trystero host" }).waitFor();
+  const reply = comments(guest).first().getByRole("button", { name: "Reply" });
+  await reply.click();
+  const composer = guest.getByRole("textbox", { name: "Reply" });
+  await composer.fill("Still writing");
+  await host.evaluate(() => workspace.command("nextPage"));
+  await guest.waitForFunction(page => !workspace.busy && workspace.state.page !== page, original);
+  await guest.keyboard.type(" the reply");
+  await guest.keyboard.press("Enter");
+  await guest.waitForFunction(() => !workspace.busy);
+  assert.equal(await comments(guest).count(), 0, "reply fragment posted on the followed page");
+  await expect(guest.getByRole("textbox", { name: "Add a comment" })).toHaveValue("");
+  await host.evaluate(() => workspace.command("previousPage"));
+  await guest.waitForFunction(page => !workspace.busy && workspace.state.page === page, original);
+  await guest.getByRole("button", { name: "Unfollow Trystero host" }).click();
+  await reply.click();
+  await expect(composer).toHaveValue("Still writing");
+  console.log("PASS following a page switch preserves the draft and cannot post a reply fragment");
+}
+
 async function checkTrystero(origin) {
   const timeout = 20000;
   const relayUrl = origin.replace(/^http:/, "ws:") + "/mqtt";
@@ -231,7 +256,12 @@ async function checkTrystero(origin) {
       page.setDefaultTimeout(timeout);
       await page.goto(origin);
       await page.waitForFunction(() => window.workspace?.language);
-      await page.evaluate(() => workspace.open());
+      if (name === "Trystero host") {
+        const graph = new SceneGraph();
+        graph.addPage("Second");
+        const bytes = new Uint8Array((await figFormat.writeDocument(graph)).data);
+        await page.evaluate(data => workspace.open(new File([data], "Two pages.fig")), bytes);
+      } else await page.evaluate(() => workspace.open());
       pages.push(page);
     }
     const [host, guest] = pages;
@@ -276,6 +306,7 @@ async function checkTrystero(origin) {
     await move(host, 40);
     await waitX(guest, 40);
     await checkComments(host, guest);
+    if (!negativeControl) await checkFollowDuringReply(host, guest);
     await move(guest, 60);
     await waitX(guest, 60);
     if (negativeControl) {

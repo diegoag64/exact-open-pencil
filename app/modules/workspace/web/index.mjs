@@ -6510,9 +6510,15 @@ class Workspace {
   renderRoomComments(room) {
     this.find(".room-comments .room-error").hidden = true;
     const threads = room.comments.filter(thread => thread.pageId === this.state.page);
-    room.replyTarget = threads.find(thread => thread.id === room.replyTarget?.id);
-    this.renderRoomDraft(room);
+    const previous = room.replyTarget;
+    room.replyTarget = threads.find(thread => thread.id === previous?.id);
     const list = this.find(".room-comments ol");
+    const focused = this.host.shadowRoot.activeElement;
+    // Following a peer can change pages mid-keystroke. Don't redirect typing
+    // or Enter from a vanished reply target into the new page's composer.
+    if (previous && !room.replyTarget && focused?.closest(".room-comments") && !list.contains(focused))
+      list.focus({ preventScroll: true });
+    this.renderRoomDraft(room);
     const entry = ({ author, text }) => {
       const name = document.createElement("bdi"), body = document.createElement("p");
       name.textContent = author;
@@ -6520,7 +6526,6 @@ class Workspace {
       body.textContent = text;
       return [name, body];
     };
-    const focused = this.host.shadowRoot.activeElement;
     const items = threads.map((thread, index) => {
       const item = document.createElement("li");
       const reply = document.createElement("button");

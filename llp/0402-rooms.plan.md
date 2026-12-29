@@ -77,8 +77,10 @@ Canvas pin controls and native room UI remain open.
 [Step 8 evidence](../evidence/0402.md#step-8-web-room-replies) covers
 replies to open threads on the current page. The base lacked Reply.
 Both peers saw the other author's text over local WebRTC. Dropping the
-guest update left the host clean with no reply. The browser proof uses
-headless Chromium. Native room UI and public discovery remain open.
+guest update left the host clean with no reply. Following a page switch
+preserved the reply draft and prevented a new comment on the other page.
+The browser proof uses headless Chromium. Native room UI and public
+discovery remain open.
 
 Next, resolve an open thread in Share and check that it leaves both
 peers' open lists. LLP 0202 and LLP 0301 are still open.
