@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { resolve, sep } from "node:path";
 import { chromium, expect } from "@playwright/test";
+import { figFormat } from "@open-pencil/core/io";
+import { SceneGraph } from "@open-pencil/scene-graph";
 import { attachMqttRelay } from "./mqtt-relay.mjs";
 
 const negativeControl = process.argv.includes("--negative-control");
@@ -33,14 +35,92 @@ const relay = attachMqttRelay(server);
 const browser = await chromium.launch();
 let networkRequests = 0;
 
+const comments = page => page.getByRole("list", { name: "Comments on this page" }).getByRole("listitem");
+
+async function saveCopy(page) {
+  await page.waitForFunction(() => !workspace.busy);
+  await page.evaluate(() => workspace.command("saveCopy"));
+  await page.waitForFunction(() => !workspace.busy && !workspace.state.dirty);
+  return page.evaluate(() => workspace.state.revision);
+}
+
+async function checkReplies(host, guest) {
+  const thread = page => comments(page).filter({ hasText: "Looks good" });
+  const reply = thread(guest).getByRole("button", { name: "Reply" });
+  assert.equal(await reply.count(), 1, "Share is missing Reply on the host thread");
+  const [hostRevision, guestRevision] = await Promise.all([saveCopy(host), saveCopy(guest)]);
+  const composer = guest.getByRole("textbox", { name: "Reply" });
+  const post = guest.getByRole("button", { name: "Post reply" });
+  const draft = guest.getByRole("textbox", { name: "Add a comment" });
+  await draft.fill("New thread draft");
+  await reply.press("Enter");
+  await expect(composer).toBeFocused();
+  await composer.fill("  ");
+  await expect(post).toBeDisabled();
+  await composer.press("Enter");
+  await expect(thread(guest).getByRole("article")).toHaveCount(0);
+  await composer.fill("  Updated");
+  await composer.press("Shift+Enter");
+  await composer.pressSequentially("<16 px>  ");
+  await comments(guest).first().getByRole("button", { name: "Reply" }).click();
+  await expect(composer).toHaveValue("");
+  await guest.getByRole("button", { name: "Cancel reply" }).click();
+  await expect(draft).toHaveValue("New thread draft");
+  await reply.click();
+  await expect(composer).toHaveValue("  Updated\n<16 px>  ");
+  const answerDraft = host.getByRole("textbox", { name: "Reply" });
+  await thread(host).getByRole("button", { name: "Reply" }).click();
+  await answerDraft.fill("Thanks!");
+  assert.equal(await guest.evaluate(() => workspace.state.dirty), false);
+  assert.equal(await host.evaluate(() => workspace.state.dirty), false);
+  const dropped = await guest.evaluate(() => window.droppedTrysteroUpdates ?? 0);
+  await composer.press("Enter");
+  await expect(draft).toHaveValue("New thread draft");
+  const dirty = (page, before) => page.waitForFunction(
+    revision => !workspace.busy && workspace.state.dirty && workspace.state.revision > revision, before);
+  const checkReply = async page => {
+    await expect(comments(page)).toHaveCount(2);
+    const entry = thread(page).getByRole("article");
+    await expect(entry).toHaveCount(1);
+    await expect(entry.getByText("Trystero guest", { exact: true })).toBeVisible();
+    assert.equal(await entry.locator("p").textContent(), "Updated\n<16 px>");
+    await expect(comments(page).first().getByRole("article")).toHaveCount(0);
+  };
+  await checkReply(guest);
+  await dirty(guest, guestRevision);
+  if (negativeControl) {
+    await guest.waitForFunction(before => window.droppedTrysteroUpdates > before, dropped);
+    await assert.rejects(thread(host).getByRole("article").waitFor({ timeout: 1000 }), { name: "TimeoutError" });
+    await expect(thread(host)).toHaveCount(1);
+    await expect(thread(host).getByRole("article")).toHaveCount(0);
+    assert.equal(await host.evaluate(() => workspace.state.dirty), false);
+    console.error("FAIL room reply divergence: guest replied, host missed dropped WebRTC Yjs update");
+    process.exitCode = 1;
+    return;
+  }
+  await checkReply(host);
+  await dirty(host, hostRevision);
+  await expect(answerDraft).toHaveValue("Thanks!");
+  await expect(answerDraft).toBeFocused();
+  const answerButton = host.getByRole("button", { name: "Post reply" });
+  if (process.env.ROOM_REPLIES_SCREENSHOT) {
+    await answerButton.scrollIntoViewIfNeeded();
+    await host.screenshot({ path: process.env.ROOM_REPLIES_SCREENSHOT });
+  }
+  await answerButton.click();
+  await expect(thread(guest).getByRole("article")).toHaveCount(2);
+  const answer = thread(guest).getByRole("article").last();
+  await expect(answer.getByText("Trystero host", { exact: true })).toBeVisible();
+  await expect(answer.locator("p")).toHaveText("Thanks!");
+  await expect(draft).toHaveValue("New thread draft");
+  console.log("PASS threaded WebRTC replies, author, multiline text, drafts and both dirty states");
+}
+
 async function checkComments(host, guest) {
   const composer = guest.getByRole("textbox", { name: "Add a comment" });
   const post = guest.getByRole("button", { name: "Post comment" });
-  const comments = page => page.getByRole("list", { name: "Comments on this page" }).getByRole("listitem");
   assert.equal(await composer.count(), 1, "joined room is missing the comment composer");
-  await host.waitForFunction(() => !workspace.busy);
-  await host.evaluate(() => workspace.command("saveCopy"));
-  await host.waitForFunction(() => !workspace.busy && !workspace.state.dirty);
+  await saveCopy(host);
   await composer.fill("   ");
   await expect(post).toBeDisabled();
   await composer.press("Enter");
@@ -61,23 +141,24 @@ async function checkComments(host, guest) {
     await assert.rejects(comments(host).first().waitFor({ timeout: 1000 }), { name: "TimeoutError" });
     console.error("FAIL room comment divergence: guest posted, host missed dropped WebRTC Yjs update");
     process.exitCode = 1;
-    return;
   }
-  for (const page of [guest, host]) {
+  for (const page of negativeControl ? [guest] : [guest, host]) {
     await expect(comments(page)).toHaveCount(1);
     await expect(comments(page).getByText("Trystero guest", { exact: true })).toBeVisible();
     assert.equal(await comments(page).locator("p").textContent(), "Check the spacing\n<16 px>");
   }
   await expect(hostComposer).toHaveValue("Looks good");
-  await host.waitForFunction(() => !workspace.busy && workspace.state.dirty);
+  if (!negativeControl) await host.waitForFunction(() => !workspace.busy && workspace.state.dirty);
   await host.getByRole("button", { name: "Post comment" }).click();
   await expect(hostComposer).toHaveValue("");
   for (const page of [guest, host]) {
-    await expect(comments(page)).toHaveCount(2);
+    await expect(comments(page)).toHaveCount(negativeControl && page === host ? 1 : 2);
     await expect(comments(page).last()).toContainText("Trystero host");
     await expect(comments(page).last().locator("p")).toHaveText("Looks good");
   }
   if (process.env.ROOM_COMMENTS_SCREENSHOT) await host.screenshot({ path: process.env.ROOM_COMMENTS_SCREENSHOT });
+  await checkReplies(host, guest);
+  if (negativeControl) return;
   const list = guest.getByRole("list", { name: "Comments on this page" });
   await expect(list).toHaveAttribute("tabindex", "0");
   await guest.waitForFunction(() => !workspace.busy);
@@ -85,10 +166,38 @@ async function checkComments(host, guest) {
   await composer.press("Enter");
   await expect(comments(host)).toHaveCount(3);
   await composer.press("Shift+Tab");
+  for (const index of [2, 1, 0]) {
+    const reply = comments(guest).nth(index).getByRole("button", { name: "Reply" });
+    await expect(reply).toBeFocused();
+    await reply.press("Shift+Tab");
+  }
   await expect(list).toBeFocused();
   await list.press("End");
   await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
   console.log("PASS page comments by keyboard and button on both WebRTC peers");
+}
+
+async function checkFollowDuringReply(host, guest) {
+  const original = await guest.evaluate(() => workspace.state.page);
+  await guest.getByRole("button", { name: "Follow Trystero host" }).click();
+  await guest.getByRole("button", { name: "Unfollow Trystero host" }).waitFor();
+  const reply = comments(guest).first().getByRole("button", { name: "Reply" });
+  await reply.click();
+  const composer = guest.getByRole("textbox", { name: "Reply" });
+  await composer.fill("Still writing");
+  await host.evaluate(() => workspace.command("nextPage"));
+  await guest.waitForFunction(page => !workspace.busy && workspace.state.page !== page, original);
+  await guest.keyboard.type(" the reply");
+  await guest.keyboard.press("Enter");
+  await guest.waitForFunction(() => !workspace.busy);
+  assert.equal(await comments(guest).count(), 0, "reply fragment posted on the followed page");
+  await expect(guest.getByRole("textbox", { name: "Add a comment" })).toHaveValue("");
+  await host.evaluate(() => workspace.command("previousPage"));
+  await guest.waitForFunction(page => !workspace.busy && workspace.state.page === page, original);
+  await guest.getByRole("button", { name: "Unfollow Trystero host" }).click();
+  await reply.click();
+  await expect(composer).toHaveValue("Still writing");
+  console.log("PASS following a page switch preserves the draft and cannot post a reply fragment");
 }
 
 async function checkTrystero(origin) {
@@ -147,7 +256,12 @@ async function checkTrystero(origin) {
       page.setDefaultTimeout(timeout);
       await page.goto(origin);
       await page.waitForFunction(() => window.workspace?.language);
-      await page.evaluate(() => workspace.open());
+      if (name === "Trystero host") {
+        const graph = new SceneGraph();
+        graph.addPage("Second");
+        const bytes = new Uint8Array((await figFormat.writeDocument(graph)).data);
+        await page.evaluate(data => workspace.open(new File([data], "Two pages.fig")), bytes);
+      } else await page.evaluate(() => workspace.open());
       pages.push(page);
     }
     const [host, guest] = pages;
@@ -192,6 +306,7 @@ async function checkTrystero(origin) {
     await move(host, 40);
     await waitX(guest, 40);
     await checkComments(host, guest);
+    if (!negativeControl) await checkFollowDuringReply(host, guest);
     await move(guest, 60);
     await waitX(guest, 60);
     if (negativeControl) {

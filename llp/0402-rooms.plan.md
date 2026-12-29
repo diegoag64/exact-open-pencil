@@ -14,6 +14,7 @@
 | `0402/browser-rooms` | Two loopback browser tabs share, join, edit and see live presence without external requests. Leaving detaches the guest document from later host edits. (Step 5) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-trystero` | Two isolated Chromium contexts discover a room through a local MQTT relay, edit over WebRTC and converge after reconnecting with offline edits. (Step 6) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-comments` | Each WebRTC peer can post a page comment from Share and see the other peer's author and text. Blank input creates no thread. (Step 7) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-replies` | Share keeps drafts per thread. Both WebRTC peers see the reply author and text under the selected thread and both saved copies become dirty. (Step 8) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -73,7 +74,14 @@ open threads on the current page. Two local WebRTC peers verified both
 directions. Dropping the guest update left the host without its comment.
 Canvas pin controls and native room UI remain open.
 
-Next open step: reply to a thread in Share and verify the reply and
-author from the other peer, then cover resolution separately. Keep the
-plan Active; LLP 0202 and LLP 0301 are still open.
+[Step 8 evidence](../evidence/0402.md#step-8-web-room-replies) covers
+replies to open threads on the current page. The base lacked Reply.
+Both peers saw the other author's text over local WebRTC. Dropping the
+guest update left the host clean with no reply. Following a page switch
+preserved the reply draft and prevented a new comment on the other page.
+The browser proof uses headless Chromium. Native room UI and public
+discovery remain open.
+
+Next, resolve an open thread in Share and check that it leaves both
+peers' open lists. LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
