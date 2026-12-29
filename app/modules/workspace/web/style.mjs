@@ -25,6 +25,17 @@ export const style = `
 .room-peers {list-style:none; padding:0; margin:6px 0}
 .room-peers li {display:flex; justify-content:space-between; align-items:center; gap:8px; margin:4px 0}
 .room-peers bdi {overflow-wrap:anywhere; min-width:0}
+.room-comments {margin-top:12px; padding-top:12px; border-top:1px solid var(--border)}
+.room-comments h3 {font-size:inherit; margin:0 0 8px}
+.room-comments ol {list-style:none; padding:0; margin:0; max-height:24dvh; overflow:auto}
+.room-comments li {overflow-wrap:anywhere; margin-bottom:10px}
+.room-comments bdi {color:var(--muted); font-weight:600}
+.room-comments p {white-space:pre-wrap; margin:2px 0 0}
+.room-comments textarea {
+  display:block; width:100%; resize:vertical; margin-bottom:6px; padding:8px; border:0; border-radius:6px;
+  font:inherit; color:inherit; background:var(--field)
+}
+.room-comments button:not(:disabled) {background:var(--primary); color:var(--panel)}
 .mode-tools {
   position:absolute; inset:auto 50% 16px auto; transform:translateX(50%); z-index:1;
   display:flex; flex-wrap:wrap; justify-content:center; gap:4px; width:max-content; max-width:calc(100% - 16px);

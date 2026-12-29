@@ -36,7 +36,13 @@ function leaveRoom() {
 function attachRoom(module, { roomId, seed, guestName }, port) {
   const session = module.automationSession();
   if (!session || !port || activeRoom) throw Error("Cannot attach room to this document");
-  const binding = { publish };
+  const binding = { publish, documentChanged, includeComments: true };
+  function documentChanged() {
+    if (activeRoom !== binding) return;
+    binding.includeComments = true;
+    self.postMessage({ roomChanged: true });
+    publish();
+  }
   function publish() {
     if (binding.pending) return;
     binding.pending = true;
@@ -44,18 +50,20 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
       binding.pending = false;
       if (activeRoom !== binding) return;
       const { room } = binding;
-      self.postMessage({ roomState: { roomId, hasDocument: room.hasDocument(), peers: room.getPeers(),
-        following: room.getFollowingPeerId() } });
+      const roomState = { roomId, hasDocument: room.hasDocument(), peers: room.getPeers(),
+        following: room.getFollowingPeerId() };
+      // Cursor and viewport updates must not re-send the document's threads.
+      if (binding.includeComments) {
+        roomState.comments = room.getComments().map(({ pageId, author, text }) => ({ pageId, author, text }));
+        binding.includeComments = false;
+      }
+      self.postMessage({ roomState });
     });
   }
   binding.room = openYjsRoom({
     roomId, session, seed, joinRoom: () => createPortRoomTransport(port, enqueueRoomEvent),
     onPresenceChange: publish,
-    onDocumentChange: () => {
-      if (activeRoom !== binding) return;
-      self.postMessage({ roomChanged: true });
-      publish();
-    },
+    onDocumentChange: documentChanged,
     onFollowViewport: roomViewport => self.postMessage({ roomViewport }),
     onLeave: () => {
       if (activeRoom !== binding) return;
@@ -245,6 +253,14 @@ self.onmessage = ({ data, ports }) => {
   queue = queue.then(
     async (module) => {
       try {
+        if (data.op === "roomAddComment") {
+          waiting.delete(data);
+          if (!activeRoom || activeRoom.room.roomId !== data.roomId) throw Error("Room changed");
+          module.addRoomComment(activeRoom.room, data);
+          activeRoom.documentChanged();
+          self.postMessage({ result: true });
+          return module;
+        }
         if (data.op === "roomAttach" || data.op === "roomLeave") {
           waiting.delete(data);
           if (data.op === "roomAttach") attachRoom(module, data, ports[0]);

@@ -409,6 +409,28 @@ test("guest presence and following are transient and stop on navigation or depar
   console.log("Presence proof:", JSON.stringify({ pageChanges: follows.length, stored: false }));
 }));
 
+test("received comments after initial sync stay dirty across an older save", () => converge(async f => {
+  const source = sourceGraph(), pageId = source.getPages()[0].id;
+  const host = f.exact("host", source), guest = f.exact("guest");
+  const room = host.join({ seed: true });
+  room.addComment({ pageId, text: "Already saved" });
+  host.session.beginSave().complete(true);
+  const remote = guest.join();
+  await f.relay.settle();
+  assert.equal(remote.getComments().length, 1);
+  assert.equal(guest.view.snapshot().dirty, false, "initial sync must be clean");
+  assert.equal(host.view.snapshot().dirty, false);
+  const saving = host.session.beginSave();
+  remote.addComment({ pageId, text: "During save" });
+  await f.relay.settle();
+  assert.equal(room.getComments().length, 2);
+  saving.complete(true);
+  assert.equal(host.view.snapshot().dirty, true, "a received comment escaped the save prompt");
+  assert.equal(host.view.snapshot().undo, null);
+  host.session.beginSave().complete(true);
+  assert.equal(host.view.snapshot().dirty, false);
+}));
+
 test("guest comment actions sync, survive replay, and persist in a copy", () => converge(async f => {
   const source = sourceGraph(), pageId = source.getPages()[0].id;
   const host = f.exact("host", source), guest = f.exact("guest");

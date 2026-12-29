@@ -13,6 +13,7 @@
 | `0402/rooms` | A reference peer and an Exact peer converge after disconnection without sharing transient history or private media. (Step 3) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-rooms` | Two loopback browser tabs share, join, edit and see live presence without external requests. Leaving detaches the guest document from later host edits. (Step 5) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-trystero` | Two isolated Chromium contexts discover a room through a local MQTT relay, edit over WebRTC and converge after reconnecting with offline edits. (Step 6) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-comments` | Each WebRTC peer can post a page comment from Share and see the other peer's author and text. Blank input creates no thread. (Step 7) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -66,7 +67,13 @@ covers discovery over a controlled MQTT relay, bidirectional WebRTC edits
 and convergence after the original peer connections closed and both
 peers edited offline. The relay never reconnected during the peer outage.
 
-Next open step: expose room comment creation, replies and resolution in
-the web workspace and verify each action from a second peer. Keep the
+[Step 7 evidence](../evidence/0402.md#step-7-web-room-comment-creation)
+covers creation from Share at the active viewport center and a list of
+open threads on the current page. Two local WebRTC peers verified both
+directions. Dropping the guest update left the host without its comment.
+Canvas pin controls and native room UI remain open.
+
+Next open step: reply to a thread in Share and verify the reply and
+author from the other peer, then cover resolution separately. Keep the
 plan Active; LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
