@@ -7639,6 +7639,23 @@ extension Board {
     print("online fonts passed")
   }
 
+  private func tabFromLastDivider(_ tab: () -> Void) async throws {
+    guard let window, let workspace = superview as? WorkspaceView else { throw Failure("Missing workspace") }
+    tab()
+    guard let spec = window.firstResponder as? NSButton, spec.isDescendant(of: workspace),
+          spec.accessibilityIdentifier() == "tool-SPEC", spec.isEnabled, !spec.isHiddenOrHasHiddenAncestor
+      else { throw Failure("Cannot tab to Spec") }
+    tab()
+    // Exact handles the toolbar focus event asynchronously.
+    let deadline = ProcessInfo.processInfo.systemUptime + 1
+    while window.firstResponder === spec && ProcessInfo.processInfo.systemUptime < deadline {
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    guard let commands = window.firstResponder as? NSView, !commands.isDescendant(of: workspace),
+          commands.accessibilityIdentifier() == "commands", commands.accessibilityLabel() == "Commands"
+      else { throw Failure("Cannot tab to Commands") }
+  }
+
   private func testFontNotice() async throws {
     guard let workspace = superview as? WorkspaceView, let notice = workspace.subviews.first(where: { $0 !== self }),
           let window else { throw Failure("No font notice") }
@@ -7681,10 +7698,13 @@ extension Board {
     }
     let closed = notice.frame.height
     window.makeFirstResponder(self)
-    for id in ["font-status-select", "font-status-retry", "font-status-toggle"] {
-      key(48, "\t")
-      guard window.firstResponder === button(id) else { throw Failure("Tab did not reach " + id) }
+    func tabThroughNotice() throws {
+      for id in ["font-status-select", "font-status-retry", "font-status-toggle"] {
+        key(48, "\t")
+        guard window.firstResponder === button(id) else { throw Failure("Tab did not reach " + id) }
+      }
     }
+    try tabThroughNotice()
     key(48, "\t", [.shift])
     guard window.firstResponder === button("font-status-retry") else { throw Failure("Shift Tab in the notice") }
     key(48, "\t")
@@ -7713,16 +7733,14 @@ extension Board {
     try await settle()
     workspace.layoutSubtreeIfNeeded()
     guard !notice.isHidden, texts().count > 1, state?.dirty == false else { throw Failure("Notice after return") }
-    // Then the split divider, and the toolbar after the last stop.
     split(down: false)
     try await settle()
     workspace.layoutSubtreeIfNeeded()
     window.makeFirstResponder(self)
-    for _ in 0..<4 { key(48, "\t") }
-    guard window.firstResponder === handles[0] else { throw Failure("Tab did not reach the divider") }
+    try tabThroughNotice()
     key(48, "\t")
-    try await Task.sleep(nanoseconds: 300_000_000)
-    guard let next = window.firstResponder as? NSView, !next.isDescendant(of: workspace) else { throw Failure("Tab did not leave") }
+    guard window.firstResponder === handles[0] else { throw Failure("Tab did not reach the divider") }
+    try await tabFromLastDivider { key(48, "\t") }
     window.makeFirstResponder(self)
     toggleUI()
     workspace.layoutSubtreeIfNeeded()
@@ -9119,11 +9137,7 @@ extension Board {
       }
       for _ in 0..<6 { _ = right.accessibilityPerformIncrement() }
       guard dividers.map({ $0.bar }) == initial, state?.activePane == 1 else { throw Failure("Divider restore") }
-      tab()
-      try await Task.sleep(nanoseconds: 150_000_000)
-      let toolbar = window.firstResponder as? NSView
-      print("after-dividers", toolbar?.accessibilityLabel() ?? "", toolbar?.accessibilityIdentifier() ?? "")
-      guard toolbar?.accessibilityLabel() == "Commands" else { throw Failure("Cannot tab to Commands") }
+      try await tabFromLastDivider { tab() }
       print("divider-controls true")
       let bar = dividers[2].bar
       let point = CGPoint(x: bar.midX, y: bar.midY)
