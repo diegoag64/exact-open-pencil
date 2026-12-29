@@ -1904,7 +1904,7 @@ function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, pa
           : field === "paddingBottom" ? { x: width / 2, y: height }
           : field === "paddingLeft" ? { x: 0, y: height / 2 }
           : field === "paddingRight" ? { x: width, y: height / 2 }
-          : field === "itemSpacing" ? gapTick(frame, preview, index)
+          : field === "itemSpacing" ? gapTick(frame, preview, index) ?? { x: width / 2, y: height / 2 }
           : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
       const previewBoxes = padding ? [
         { id, x: frame.x, y: frame.y, width, height },

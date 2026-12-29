@@ -735,10 +735,23 @@ function strokeLine(ctx, x, y, endX, endY) {
 const canvasSpacingTickHalf = 12;
 const paddingPriorityTickReach = 8;
 const paddingPriorityBandReach = 20;
+const gapRegionReach = 12;
 const paddingHitOrder = ["paddingTop", "paddingBottom", "paddingLeft", "paddingRight"];
 
 function canvasSpacingMarks(row) {
   return [...(row.canvasGaps ?? []), ...(row.canvasPadding ?? [])];
+}
+
+// Vue resolves overlapping gap regions in flow order before padding.
+// Keep the narrower tick targets for scrubbing and single clicks.
+function spacingEditorMark(row, x, y, mark) {
+  return row.canvasGaps?.find(({ field, horizontal, rect }) => {
+    if (field !== "itemSpacing") return false;
+    const dx = horizontal ? gapRegionReach : 0;
+    const dy = horizontal ? 0 : gapRegionReach;
+    return x >= rect.x - dx && x <= rect.x + rect.width + dx &&
+      y >= rect.y - dy && y <= rect.y + rect.height + dy;
+  }) ?? mark;
 }
 
 function hitCanvasSpacing(row, x, y, scale) {
@@ -9737,7 +9750,7 @@ class Workspace {
         const { input } = spacingEditor;
         const half = input.offsetWidth / 2;
         const x = Math.max(half + 4, Math.min(width - half - 4, left + (row.x + tick.x) * scale + 18));
-        const y = Math.max(input.offsetHeight + 4, top + (row.y + tick.y) * scale - 18);
+        const y = Math.max(input.offsetHeight + 4, Math.min(height - 4, top + (row.y + tick.y) * scale - 18));
         input.style.left = canvas.offsetLeft + x + "px";
         input.style.top = canvas.offsetTop + y + "px";
       }
@@ -10622,7 +10635,10 @@ class Workspace {
           this.zoomKey || !this.state || this.state.tour || this.resizing || guideTarget(e)) return;
       if (spacingClick && !this.busy && currentSpacing(spacingClick)) {
         e.preventDefault();
-        openSpacingEditor(spacingClick);
+        const { row, mark } = spacingClick;
+        const x = (e.offsetX - pane.left) / pane.scale - row.x;
+        const y = (e.offsetY - pane.top) / pane.scale - row.y;
+        openSpacingEditor({ ...spacingClick, mark: spacingEditorMark(row, x, y, mark) });
         return;
       }
       const hit = this.canvasHit(index, e, false, true);
@@ -10827,14 +10843,14 @@ class Workspace {
       try {
         while (live() && draft.sampled !== draft.value) {
           const sample = draft.sampled = draft.value;
-          const { row, mark: { field, index }, worker, revision, visit } = draft;
+          const { row, mark: { field, index: markIndex }, worker, revision, visit } = draft;
           if (sample === row[field]) {
             draft.preview?.raster?.bitmap.close();
             draft.preview = null;
           } else {
             const { id } = row;
             const op = field.startsWith("padding") ? "draftCanvasPadding" : "draftCanvasGap";
-            const result = await this.ask(worker, { op, id, field, index, value: sample, revision, visit });
+            const result = await this.ask(worker, { op, id, field, index: markIndex, value: sample, revision, visit });
             if (!live() || draft.value !== sample) continue;
             const raster = (await this.decode(result)).get(id);
             if (!live() || draft.value !== sample) {
@@ -10861,7 +10877,9 @@ class Workspace {
       input.inputMode = "decimal";
       input.autocomplete = "off";
       input.spellcheck = false;
-      input.setAttribute("aria-label", (paddingLabels[this.language] ?? paddingLabels.en)[field]);
+      const label = field === "itemSpacing" ? (gapLabels[this.language] ?? gapLabels.en)[row.layoutMode]
+        : (paddingLabels[this.language] ?? paddingLabels.en)[field];
+      input.setAttribute("aria-label", label);
       input.value = String(current);
       const draft = this.canvasSpacingEditor = { ...spacing, canvas: c, input, sampled: current, preview: null };
       const number = () => {
@@ -11590,7 +11608,7 @@ class Workspace {
         const value = spacingValue(draft, e);
         const { field } = draft.mark;
         this.cancelMove();
-        if (!draft.started && paddingHitOrder.includes(field)) spacingClick = draft;
+        if (!draft.started && (field === "itemSpacing" || paddingHitOrder.includes(field))) spacingClick = draft;
         if (!this.busy && currentSpacing(draft) && value !== draft.row[field])
           return this.apply({ kind: "layout", id: draft.row.id, field, value });
         return;
