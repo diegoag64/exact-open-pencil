@@ -23,19 +23,22 @@
 
 ## SDK verification
 
-On macOS with Exact `d877907df3`, run
-`python3 tools/parity/scratch.py run python3 tools/native.py`.
-In `welcome-appearance-dark`, General settings stays light after selecting
-Dark even though the preference and window report dark. The background
-capture now contains the panel alone (880 × 1140 pixels). All six theme
-checks pass on `157af20c08`. Compare the open panel’s appearance with the
-parent window after selection and on relaunch before claiming parity.
+On macOS with Exact `d877907df3`, all six appearance cases pass after
+applying the saved scheme to the session and checking the settings dialog
+at its captured size. Opening a new design before the editing cases keeps
+their recovery draft out of the new-document check. WebKit and Chromium
+pass the saturation drag at 131 of 250 pixels.
 
-On the same Mac, `python3 tools/parity/scratch.py run python3 tools/file.py`
-passes direct demo entry and stops in WebKit at `labelPaintQuantization`.
-The focused check reads 52.4% instead of 52.5% on both pins. Check the
-pointer coordinate delivered to the 250-pixel color field before changing
-the expected saturation.
+Two checks still fail on this Mac. Focused runs on `157af20c08` reproduce
+both results.
+
+- `python3 tools/parity/scratch.py run python3 tools/file.py` stops at
+  `fontNoticeParents` in WebKit. Clicking Mono selects Card instead of
+  Board. Compare the first hit with the reopened fixture’s parent chain.
+- `python3 tools/parity/scratch.py run python3 tools/native.py` reaches
+  `nested-board` after the new-document check. Holding Command over the
+  selection leaves no hover target. Compare the pointer location before
+  and after selecting the grid.
 
 ## Proof
 
