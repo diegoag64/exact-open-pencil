@@ -2473,6 +2473,7 @@ async function transfer(message, state, native, rasterizer) {
   const controller = new WorkspaceTransferController({ provider });
   const doc = figTransferDocument({
     graph, view: target, state, signal: transferSignal, handleStore: controller.getHandleStore(state.doc),
+    pasteViewport: action === "paste" ? message.viewport : undefined,
     isWholeLayer: node => wholePageFrame(node),
     validatePage() {
       if (!supported(graph.getNode(state.page))) throw new UnsupportedPage();
