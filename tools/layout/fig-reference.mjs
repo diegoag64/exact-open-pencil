@@ -23,7 +23,7 @@ const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
 const navigation = step === "33";
 const panSpacing = step === "34";
-const sizeLimit = { 35: "minWidth", 36: "maxWidth", 37: "minHeight", 38: "maxHeight", 39: "current" }[step];
+const sizeLimit = { 35: "minWidth", 36: "maxWidth", 37: "minHeight", 38: "maxHeight", 39: "current", 40: "previewHeight" }[step];
 const cancelSpacing = step === "32" || navigation;
 const gapEditor = step === "30" || step === "31" || ((cancelSpacing || panSpacing) && canvasMode === "column");
 const canvasGap = step === "20" || crossGap || gapEditor;
@@ -61,11 +61,11 @@ const frame = graph.createNode("FRAME", page.id, {
   ...(step === "9" ? { paddingRight: 12 } : {}),
   ...(sizeLimit ? { counterAxisSizing: "HUG", counterAxisAlign: "CENTER", paddingRight: 8.75 } : {}),
   ...(step === "36" ? { paddingLeft: 0, paddingRight: 0 } : {}),
-  ...(["37", "38", "39"].includes(step) ? {
+  ...(["37", "38", "39", "40"].includes(step) ? {
     primaryAxisSizing: "HUG", primaryAxisAlign: "CENTER", paddingBottom: 8.75, minWidth: 100, maxWidth: 126,
   } : {}),
-  ...(["38", "39"].includes(step) ? { paddingTop: 0, paddingBottom: 0, itemSpacing: 4.75, clipsContent: false } : {}),
-  ...(step === "39" ? { minWidth: 64, minHeight: 16, maxHeight: 80 } : {}),
+  ...(["38", "39", "40"].includes(step) ? { paddingTop: 0, paddingBottom: 0, itemSpacing: 4.75, clipsContent: false } : {}),
+  ...(["39", "40"].includes(step) ? { minWidth: 64, minHeight: 16, maxHeight: 80 } : {}),
   ...(canvasPadding === "right" ? { paddingRight: 8 } : {}),
   ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
@@ -310,7 +310,31 @@ if (sizeLimit) {
     actions.commitSizeLimit(key, value, previous);
     record();
   };
-  if (sizeLimit === "current") {
+  if (sizeLimit === "previewHeight") {
+    const previews = [];
+    const preview = value => {
+      actions.updateSizeLimit("minHeight", value);
+      previews.push(boxes());
+    };
+    preview(68);
+    preview(116);
+    actions.cancelPreview();
+    if (node.value.minHeight !== limits[0].minHeight || JSON.stringify(boxes()) !== JSON.stringify(trace[0]))
+      throw Error("Vue did not restore the imported minimum on cancel");
+    preview(68);
+    preview(116);
+    actions.commitSizeLimit("minHeight", 116, 16);
+    record();
+    edit("minWidth", 112);
+    preview(52);
+    actions.commitSizeLimit("minHeight", 52, 116);
+    record();
+    edit("maxHeight", 28);
+    preview(12);
+    actions.commitSizeLimit("minHeight", 12, 52);
+    record();
+    await Bun.write(join(work, "previews.json"), JSON.stringify(previews));
+  } else if (sizeLimit === "current") {
     const current = key => {
       actions.setSizeLimitToCurrent(key);
       record();
