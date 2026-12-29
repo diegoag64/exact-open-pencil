@@ -3,7 +3,8 @@ import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { createSlidePlayer } from "@open-pencil/core/present";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { defaultLayerAnimation, defaultSlideSettings, defaultSlideTransition, presentedSlides } from "@open-pencil/scene-graph/slides";
+import { createSlide, createSlideGrid, createSlideRow, defaultLayerAnimation, defaultSlideSettings,
+  defaultSlideTransition, presentedSlides } from "@open-pencil/scene-graph/slides";
 import { bindDocument } from "../../engine/session.mjs";
 import { preserveRenderVariableModes } from "../../engine/variables.mjs";
 import { addMotionVariants, checkEasings, checkPresets, checkTrims, clocks, motionLayerReader } from "./motion-variants-fixture.mjs";
@@ -148,7 +149,7 @@ export function motionCases(test, equal, ids, send) {
     core.moveSlides([slide.id], { type: "beside", slideId: end.id, side: "after" });
     send(writer, move);
     equal(writer.apply(stale).reason, "stale");
-    equal(refuse(writer, { ...move, id: other.id, afterId: slide.id }), "invalid");
+    equal(refuse(writer, { ...move, id: other.id, afterId: last.id }), "invalid");
     check(1, true, [other.id], [...destination, slide.id], 300);
     core.undo.undo();
     send(writer, { kind: "undo" });
@@ -163,6 +164,64 @@ export function motionCases(test, equal, ids, send) {
     send(writer, { kind: "undo" });
     check(5, true, [other.id], [...destination, slide.id], 300);
     core.dispose();
+  });
+
+  test("DECK moving a lone slide removes and restores its middle row and reflows the grid like Core", () => {
+    function deck() {
+      const graph = new SceneGraph(ids());
+      graph.documentKind = "slides";
+      const [page] = graph.getPages();
+      const grid = createSlideGrid(graph, page.id);
+      const slides = ["First", "Middle", "Last"].map(name => {
+        const row = createSlideRow(graph, grid.id);
+        graph.updateNode(row.id, { name });
+        return createSlide(graph, row.id);
+      });
+      computeAllLayouts(graph);
+      return { graph, page, grid, slides };
+    }
+    const { graph, page, grid, slides: [first, middle, last] } = deck();
+    const rowId = middle.parentId;
+    const originalRows = [...grid.childIds];
+    const core = createEditor({ graph: deck().graph });
+    const writer = bindDocument("empty row", graph).attach("writer");
+    const geometry = scene => scene.flattenTree(page.id).map(({ node }) =>
+      [node.id, node.parentId, node.x, node.y, node.width, node.height]);
+    const original = geometry(graph);
+    function check(revision, moved) {
+      const state = writer.snapshot();
+      equal([state.revision, state.dirty], [revision, moved]);
+      equal(grid.childIds, moved ? [first.parentId, last.parentId] : originalRows);
+      equal(graph.getNode(rowId)?.name, moved ? undefined : "Middle");
+      equal(graph.getNode(middle.id).parentId, moved ? last.parentId : rowId);
+      equal(geometry(graph), geometry(core.graph));
+      if (!moved) equal(geometry(graph), original);
+      const order = moved ? [first.id, last.id, middle.id] : [first.id, middle.id, last.id];
+      equal(writer.presentationSlides().slides.map(s => s.id), order);
+      equal(presentedSlides(core.graph, page.id), order);
+    }
+    check(0, false);
+    core.moveSlides([middle.id], { type: "beside", slideId: last.id, side: "after" });
+    send(writer, { kind: "slideMoveRow", id: middle.id, afterId: last.id });
+    check(1, true);
+    core.undo.undo();
+    send(writer, { kind: "undo" });
+    check(2, false);
+    core.undo.redo();
+    send(writer, { kind: "redo" });
+    check(3, true);
+    core.dispose();
+  });
+
+  test("DECK moving the last slide preserves a row with non-slide content", () => {
+    const { graph, third, last, end } = rowDocument(ids);
+    const label = graph.createNode("TEXT", third.id, { text: "Keep me" });
+    const writer = bindDocument("mixed row", graph).attach("writer");
+    send(writer, { kind: "slideMoveRow", id: last.id, afterId: end.id });
+    equal(graph.getNode(third.id).childIds, [label.id]);
+    equal(graph.getNode(label.id).text, "Keep me");
+    send(writer, { kind: "undo" });
+    equal(graph.getNode(third.id).childIds, [last.id, label.id]);
   });
 
   test("DECK reorder moves one sibling per step and respects row, access and revision boundaries", () => {

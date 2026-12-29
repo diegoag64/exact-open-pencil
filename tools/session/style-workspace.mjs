@@ -7,7 +7,8 @@ import { parseArgs } from "node:util";
 
 const [source, work, ...args] = process.argv.slice(2);
 const { values } = parseArgs({ args, options: { "write-visual": { type: "string" }, "write-range-visual": { type: "string" },
-  "write-binding-visual": { type: "string" }, "write-removal-visual": { type: "string" } } });
+  "write-binding-visual": { type: "string" }, "write-removal-visual": { type: "string" },
+  "write-style-binding-visual": { type: "string" } } });
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
   ".ttf": "font/ttf", ".woff2": "font/woff2", ".fig": "application/octet-stream" };
@@ -50,8 +51,8 @@ try {
   const apply = intent => tab.evaluate(intent => workspace.apply(intent), intent);
   const select = (...names) => tab.evaluate(names => {
     const frame = workspace.state.rows.find(row => row.name === "Swatches");
-    return workspace.apply({ kind: "select", ids: names.map(name =>
-      [...workspace.state.rows, ...frame.parts].find(row => row.name === name).id) });
+    const rows = workspace.state.rows.concat(frame?.parts ?? []);
+    return workspace.apply({ kind: "select", ids: names.map(name => rows.find(row => row.name === name).id) });
   }, names);
   const snapshot = () => tab.evaluate(() => {
     const frame = workspace.state.rows.find(row => row.name === "Swatches");
@@ -538,6 +539,76 @@ try {
     assert.equal(await menu.count(), 0, "a detached field with no variables has no control");
   }
   console.log("Range bindings: characters detached from deleted variables");
+
+  await tab.evaluate(async () => {
+    await workspace.open(new File([await (await fetch("/headings.fig")).arrayBuffer()], "Headings.fig"));
+  });
+  const styleBindings = section("text").locator("details");
+  const styleSize = styleBindings.getByRole("combobox", { name: "Font size", exact: true });
+  const titleSize = "920:4";
+  await select("Label");
+  assert.equal(await styleBindings.isVisible(), false, "no style binding on an unlinked layer");
+  await select("Compact");
+  assert.equal(await styleBindings.isVisible(), true, "a linked text style offers variable bindings");
+  const summary = styleBindings.locator("summary");
+  assert.equal(await summary.textContent(), "Style variables · Heading");
+  await summary.press("Enter");
+  for (const field of ["Font family", "Font style", "Font size", "Font weight", "Letter spacing",
+    "Line height", "Paragraph spacing", "Paragraph indent"]) {
+    const menu = styleBindings.getByRole("combobox", { name: field, exact: true });
+    const strings = field === "Font family" || field === "Font style";
+    assert.deepEqual(await menu.locator("option").allTextContents(),
+      strings ? ["None", "Type scale / Family"] : ["None", "Palette / Display size", "Type scale / Title"], field);
+  }
+  const checkHeading = async (name, expected, variableId) => {
+    await select(name);
+    assert.equal(await menu("text").inputValue(), await id("text", "Heading"), name + " style link");
+    assert.equal(await tab.evaluate(() => workspace.state.fontSize), expected, name + " size");
+    assert.equal(await size.inputValue(), "", name + " layer stays unbound");
+    if (!await styleBindings.evaluate(details => details.open)) await styleBindings.locator("summary").click();
+    assert.equal(await styleSize.inputValue(), variableId, name + " style binding");
+  };
+  const checkModes = async (step, compact, roomy, variableId) => {
+    assert.equal(await revision(), step);
+    await checkHeading("Compact", compact, variableId);
+    await checkHeading("Roomy", roomy, variableId);
+  };
+  await styleSize.focus();
+  await styleSize.selectOption(titleSize);
+  await settled();
+  assert.ok(await styleSize.evaluate(menu => menu.getRootNode().activeElement === menu), "style menu keeps focus");
+  await checkModes(1, 18, 30, titleSize);
+  if (values["write-style-binding-visual"]) {
+    await styleSize.evaluate(select => select.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-style-binding-visual"] });
+  }
+  await apply({ kind: "undo" });
+  await checkModes(2, 14, 14, "");
+  await apply({ kind: "redo" });
+  await checkModes(3, 18, 30, titleSize);
+  await styleSize.selectOption("");
+  await settled();
+  await checkModes(4, 18, 18, "");
+  await apply({ kind: "undo" });
+  await checkModes(5, 18, 30, titleSize);
+  await saveAndReopen();
+  await checkModes(0, 18, 30, titleSize);
+  await tab.evaluate(() => workspace.activeCanvas().focus());
+  await tab.keyboard.press("Enter");
+  await editor.waitFor({ state: "attached" });
+  assert.equal(await styleBindings.isVisible(), false, "no shared binding edits in a text draft");
+  await editor.press("Escape");
+  await settled();
+  await tab.evaluate(() => workspace.command("nextPage"));
+  await settled();
+  await checkHeading("Later title", 30, titleSize);
+  await apply({ kind: "variableCollectionRemove", collectionId: "920:1" });
+  const stale = styleSize.locator("option:checked");
+  assert.deepEqual([await stale.textContent(), await stale.isDisabled()], ["Unavailable variable", true]);
+  await styleSize.selectOption("");
+  await settled();
+  assert.equal(await styleSize.inputValue(), "", "clear a stale style binding");
+  console.log("Shared Heading: 14/14 → 18/30, unbound 18/18, history and FIG reopen including Roomy on the unvisited page");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log("Chromium", browser.version(), "· web workspace shared style editing passed");

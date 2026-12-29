@@ -444,6 +444,9 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .shared-styles form input {margin-top:0}
 .shared-styles button {font-size:12px;overflow-wrap:anywhere;max-width:100%}
 .shared-styles > div > button {margin-top:4px}
+.shared-styles details {margin-block:8px;overflow-wrap:anywhere}
+.shared-styles summary {cursor:pointer;font-weight:500}
+.shared-styles details label {display:block;margin-top:8px}
 small,label,output {color:var(--muted);font-size:12px}
 output {display:block;margin:14px 0}
 output.error {overflow-wrap:anywhere;color:var(--error)}

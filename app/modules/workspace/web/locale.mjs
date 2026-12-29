@@ -614,6 +614,21 @@ export const variableFormulaLabels = {
   "zh-CN": ["公式", "编辑公式", "无法应用公式。"],
 };
 
+export const styleBindingLabels = {
+  "en": ["Style variables", "Font style"],
+  "ar": ["متغيرات النمط", "نمط الخط"],
+  "de": ["Stilvariablen", "Schriftschnitt"],
+  "es": ["Variables del estilo", "Estilo de fuente"],
+  "fr": ["Variables du style", "Style de police"],
+  "it": ["Variabili dello stile", "Stile del carattere"],
+  "ja": ["スタイルの変数", "フォントスタイル"],
+  "ko": ["스타일 변수", "글꼴 스타일"],
+  "pl": ["Zmienne stylu", "Styl czcionki"],
+  "pt-BR": ["Variáveis do estilo", "Estilo da fonte"],
+  "ru": ["Переменные стиля", "Начертание шрифта"],
+  "zh-CN": ["样式变量", "字体样式"],
+};
+
 export const sharedStyleLabels = {
   "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Remove style from file", "Fill", "Stroke", "Text", "Effect", "Grid"],
   "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "إزالة النمط من الملف", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
@@ -1986,6 +2001,21 @@ export const roomCommentLabels = {
   "pt-BR": ["Comentários nesta página", "Adicionar um comentário", "Publicar comentário", "Não foi possível publicar o comentário. Tente novamente."],
   "ru": ["Комментарии на этой странице", "Добавить комментарий", "Отправить комментарий", "Не удалось отправить комментарий. Повторите попытку."],
   "zh-CN": ["此页面上的评论", "添加评论", "发表评论", "无法发表评论。请重试。"],
+};
+
+export const roomSearchLabels = {
+  "en": ["Search comments", "No comments match."],
+  "ar": ["البحث في التعليقات", "لا توجد تعليقات مطابقة."],
+  "de": ["Kommentare durchsuchen", "Keine passenden Kommentare."],
+  "es": ["Buscar comentarios", "Ningún comentario coincide."],
+  "fr": ["Rechercher dans les commentaires", "Aucun commentaire ne correspond."],
+  "it": ["Cerca nei commenti", "Nessun commento corrisponde."],
+  "ja": ["コメントを検索", "一致するコメントはありません。"],
+  "ko": ["댓글 검색", "일치하는 댓글이 없습니다."],
+  "pl": ["Szukaj w komentarzach", "Brak pasujących komentarzy."],
+  "pt-BR": ["Buscar comentários", "Nenhum comentário corresponde."],
+  "ru": ["Поиск по комментариям", "Нет подходящих комментариев."],
+  "zh-CN": ["搜索评论", "没有匹配的评论。"],
 };
 
 export const roomReplyLabels = {
