@@ -1,7 +1,7 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, slideMoveLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
-import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard } from "./comment-pins.mjs";
+import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -3389,6 +3389,7 @@ class Workspace {
       this.zoomKey = null;
     };
     this.cancelMove = ({ keepSpacing = false } = {}) => {
+      if (this.drag?.pinPane) return this.drag.cancel();
       const pathEdit = this.pathEdit;
       this.pathEdit = null;
       const spacingEditor = !keepSpacing && this.closeCanvasSpacingEditor();
@@ -6556,6 +6557,7 @@ class Workspace {
   disposeRoom(tab) {
     const room = tab.room;
     if (!room) return;
+    if (this.drag?.pinPane && tab === this.tabs.get(this.active)) this.drag.cancel();
     if (room.listener) tab.worker.removeEventListener("message", room.listener);
     if (room.cursorFrame) cancelAnimationFrame(room.cursorFrame);
     room.dispose?.();
@@ -6734,10 +6736,31 @@ class Workspace {
     this.renderCommentPins(pane, index, room.comments);
     card.querySelector("textarea").focus({ preventScroll: true });
   }
+  startPinDrag(press, pane, index, thread, scale, suppressClick) {
+    const tab = this.tabs.get(this.active);
+    const room = tab?.room;
+    if (this.drag || this.resizing || !room?.hasDocument || this.inspectorBlocksNavigation()) return;
+    this.cancelWheel();
+    const { revision, paneVisits, visit } = this.state;
+    const card = this.openPin?.pane === pane && this.openPin.thread === thread ? this.threadCard : null;
+    this.drag = trackPinDrag(press, pane, thread, scale, card, (cancelled, at) => {
+      this.drag = null;
+      if (!cancelled && !at) return;
+      suppressClick();
+      if (cancelled || !pane.section.isConnected || this.tabs.get(this.active)?.room !== room ||
+          (at.x === thread.x && at.y === thread.y)) return;
+      void this.run(() => this.ask(tab.worker, {
+        op: "roomMoveComment", roomId: room.id, pageId: thread.pageId, threadId: thread.id,
+        revision, pane: index, visit: paneVisits?.[index] ?? visit, ...at,
+      }), false, true, true);
+    });
+  }
   renderCommentPins(pane, index, comments) {
     const prior = pane.pinState;
+    const drag = this.drag?.pinPane === pane ? this.drag : null;
     const open = this.openPin?.pane === pane ? this.openPin : null;
     if (!comments?.length || this.state.tour || this.presentation?.activePane === index || !pane.scale) {
+      drag?.cancel();
       if (open) this.threadCard.hidePopover();
       if (prior) pane.pins.replaceChildren();
       delete pane.pinState;
@@ -6762,11 +6785,12 @@ class Workspace {
       const outside = tip ? dx >= radius || dy >= radius : dx * dx + dy * dy >= radius * radius;
       if (button.inert !== outside) button.inert = outside;
     };
-    if (active) placeThreadCard(this.threadCard, pane.canvas, left + active.x * scale, top + active.y * scale);
+    if (active && !drag?.at) placeThreadCard(this.threadCard, pane.canvas, left + active.x * scale, top + active.y * scale);
     // A pan only translates the group. Rebuild bubbles when their content or spacing changes.
     if (prior?.comments === comments && prior.page === page && prior.active === active &&
         prior.showResolved === showResolved && prior.scale === scale && prior.language === this.language)
       return prior.marks.forEach(clip);
+    drag?.cancel();
     const visible = comments.filter(thread => thread.pageId === page && (showResolved || !thread.resolved));
     // Check focus at paint time. The user may have moved it while the
     // camera was in flight, or the first member may still be clustered.
@@ -6781,25 +6805,19 @@ class Workspace {
       pin.dataset.focusThread = members[0].thread.id;
       if (focusId && members.some(({ thread }) => thread.id === focusId)) nextFocus = pin;
       pane.bindPinch(pin);
-      let press, dragged;
+      let dragged;
       pin.onpointerdown = event => {
         event.stopPropagation();
         const canvasGesture = event.button === 1 || this.hand || (event.button === 0 && this.zoomKey);
         dragged = !event.isPrimary || event.button !== 0 || !!canvasGesture;
         if (canvasGesture) return pane.canvas.onpointerdown(event);
-        if (!dragged && members.length === 1) {
-          press = event;
-          pin.setPointerCapture(event.pointerId);
-        }
+        if (!dragged && members.length === 1)
+          this.startPinDrag(event, pane, index, members[0].thread, scale, () => { dragged = true; });
       };
-      pin.onpointermove = event => {
-        if (press?.pointerId === event.pointerId && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) >= 3)
-          dragged = true;
-      };
-      pin.onlostpointercapture = () => { press = null; };
       pin.onmousedown = event => event.preventDefault();
       pin.onwheel = event => {
         event.preventDefault();
+        if (this.drag?.pinPane) this.drag.cancel();
         pane.canvas.dispatchEvent(new WheelEvent("wheel", event));
       };
       pin.onclick = event => {
@@ -10559,6 +10577,7 @@ class Workspace {
       if (this.fling) this.cancelWheel();
       const continuing = tracking();
       const fingers = contacts(event);
+      if (fingers.length > 1 && this.drag?.pinPane === pane) this.drag.cancel();
       if (fingers.length !== 2) {
         if (continuing) this.cancelMove();
         return;
