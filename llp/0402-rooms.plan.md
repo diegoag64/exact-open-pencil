@@ -164,7 +164,8 @@ covers local text search with the pinned `listCommentThreads`. The base
 lacked a search field. A matching reply now reveals its thread while
 the guest types. Both peers kept their drafts and canvas pins. Search
 also works with Show resolved and keyboard activation.
-The hostless provider and demo loader limits persist.
+Static publication passed after the LLP 0404 merge. The hostless
+provider limit persists.
 
 Next, port the Only my threads filter from `CommentsPanel.vue`.
 Check participation through replies and interaction with search,
