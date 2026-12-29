@@ -39,11 +39,15 @@ The full background `python3 tools/parity/scratch.py run python3 tools/file.py -
 
 Desktop WebKit paint fixtures now wait for the modal's enabled Skip button to receive focus, press Enter and wait for dismissal. Run `python3 tools/parity/scratch.py run python3 tools/file.py --paint-aurora-photo` to isolate the photo, save and archive checks. At `699fda21` the demo loader guard stops the build before launch. Use the disposable procedure below until the routed publication from #409 lands.
 
-Next on web, trace the full Chromium `--paint` timeout in `styledLabelKeys` after Redo at revision 7. Compare canvas focus and selection before Enter with the passing isolated replay. On macOS, reproduce the packaging failure below.
+In `styledLabelKeys`, Undo at the saved checkpoint already returns focus to the canvas. An extra Escape cleared the selection if revision 6 had settled. Wait for the focused idle canvas and check the saved layer ID after Undo and Redo before reopening the label. Chromium passed revision 7 with the full paint lead-in on both SDK pins. Sending Escape on the idle canvas failed the new selection check.
+
+On arm64 macOS, the full `--paint` run with the disposable loader fix then stopped in Chromium before WebKit. The first click in `fontNoticeParents` selected Card instead of Board, also in isolation on the base. Next compare the pinned parent hit with the expectations already changing in #409, then rerun both browsers.
 
 The background `python3 tools/parity/scratch.py run python3 tools/native.py --paint` probe passed the Exact checks and tests, but `exact build macos` stopped before launch when the `LocalWorkspace` Swift compilation was killed by signal 9. Reproduce packaging without concurrent browser activity and record the compiler process's resource use before attributing the kill to a cause.
 
 ## Proof
+
+[Reopen the styled label after Redo](../evidence/0205.md#reopen-the-styled-label-after-redo) compares focus and selection in the full and isolated sequences and records the negative control.
 
 [Open the Aurora photo after Welcome](../evidence/0205.md#open-the-aurora-photo-after-welcome) compares both SDK pins, reproduces a WebKit stability timeout and checks dismissal, pixels and saved bytes.
 
