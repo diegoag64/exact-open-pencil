@@ -1573,6 +1573,7 @@ class Workspace {
               <button type="button" class="slide-later"></button>
               <button type="button" class="slide-previous-row"></button>
               <button type="button" class="slide-next-row"></button>
+              <button type="button" class="slide-new-row"></button>
             </div>
           </div>
           <h3 id="position-heading"></h3>
@@ -4658,7 +4659,7 @@ class Workspace {
     if (!editing) {
       this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       this.slideEarlier.disabled = this.slideLater.disabled = true;
-      this.slidePreviousRow.disabled = this.slideNextRow.disabled = true;
+      this.slidePreviousRow.disabled = this.slideNextRow.disabled = this.slideNewRow.disabled = true;
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
@@ -8928,7 +8929,8 @@ class Workspace {
   inspectSharedStyles(row = this.selected()) {
     const group = this.sharedStyleGroup;
     const choices = row ? this.state.sharedStyles ?? [] : [];
-    const [title, unavailable, nameLabel, createLabel, updateLabel, removeLabel, ...kinds] = sharedStyleLabels[this.language] ?? sharedStyleLabels.en;
+    const [title, unavailable, nameLabel, createLabel, updateLabel, renameLabel, removeLabel, ...kinds] =
+      sharedStyleLabels[this.language] ?? sharedStyleLabels.en;
     const [, none] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
     const kindLabels = { fill: kinds[0], stroke: kinds[1], text: kinds[2], effect: kinds[3], grid: kinds[4] };
     group.hidden = !choices.length;
@@ -8959,8 +8961,17 @@ class Workspace {
           this.applyLabelMenu(select, draft, intent, range);
         };
         label.append(document.createElement("span"), select);
-        const remove = document.createElement("button");
-        remove.type = "button";
+        const management = this.makeManagementForm("style-management");
+        const [input, rename, remove] = management.children;
+        management.onsubmit = async event => {
+          event.preventDefault();
+          if (!management.isConnected || group.hidden || this.busy || this.textSelection || rename.disabled) return;
+          const styleId = management.dataset.styleId;
+          if (!styleId || styleId !== select.value) return;
+          // A layer ID would also replace the style's values from that layer.
+          await this.apply({ kind: "styleUpdate", styleId, name: input.value });
+          if (!this.host.shadowRoot.activeElement) input.focus({ preventScroll: true });
+        };
         remove.onclick = async () => {
           if (!remove.isConnected || this.busy || this.textSelection) return;
           const choice = this.state.sharedStyles.find(style => style.kind === kind);
@@ -8968,7 +8979,7 @@ class Workspace {
           await this.apply({ kind: "styleRemove", styleId: choice.styleId });
           if (!this.host.shadowRoot.activeElement) select.focus({ preventScroll: true });
         };
-        entry.append(label, remove);
+        entry.append(label, management);
         if (kind === "stroke") return entry;
 
         const form = document.createElement("form"), name = document.createElement("input");
@@ -9004,7 +9015,7 @@ class Workspace {
     }
     group.firstElementChild.textContent = title;
     choices.forEach(({ kind, styleId, styles, missing, currentName, canCreate, canUpdate }, index) => {
-      const [label, remove, form, details] = group.children[index + 1].children;
+      const [label, management, form, details] = group.children[index + 1].children;
       const [text, select] = label.children;
       text.textContent = kindLabels[kind];
       const options = [{ id: "", name: none }, ...styles];
@@ -9024,8 +9035,15 @@ class Workspace {
       if (range) select.selectedIndex = 0;
       else select.value = styleId ?? "";
       select.disabled = this.busy && !(this.retainingLabel && select === this.formatDestination);
-      remove.hidden = !styleId || missing || !!draft;
-      remove.disabled = this.busy || remove.hidden;
+      management.hidden = !styleId || missing || !!draft;
+      const [input, , remove] = management.children;
+      const target = management.hidden ? "" : styleId;
+      if (management.dataset.styleId !== target) {
+        management.dataset.styleId = target;
+        delete input.dataset.committed;
+      }
+      this.inspectRenameField(management, currentName ?? "", renameLabel, !management.hidden, kindLabels[kind]);
+      remove.disabled = this.busy || management.hidden;
       remove.textContent = removeLabel;
       remove.setAttribute("aria-label", `${removeLabel}: ${currentName ?? ""} (${kindLabels[kind]})`);
       if (details) this.inspectStyleBindings(details, choices[index], draft);
@@ -9550,6 +9568,7 @@ class Workspace {
     this.slideLater = this.find(".slide-later");
     this.slidePreviousRow = this.find(".slide-previous-row");
     this.slideNextRow = this.find(".slide-next-row");
+    this.slideNewRow = this.find(".slide-new-row");
     this.slideNotesPicker.onchange = () => this.syncSlideNotesEditor(this.slideNotesPicker.value);
     this.slideNotesField.onchange = async () => {
       const target = this.slideNotesTarget;
@@ -9569,6 +9588,7 @@ class Workspace {
       if (!target || target.tab !== current?.tab || target.page !== current.page || target.visit !== current.visit ||
           target.id !== current.id || target[field] !== current[field]) return;
       if (typeof target.skipped !== "boolean" || this.presentation || this.busy || button.disabled) return;
+      if (field === "canMoveToNewRow") return this.apply({ kind: "slideNewRow", id: target.id });
       if (field === "previousRowEndId" || field === "nextRowEndId")
         return this.apply({ kind: "slideMoveRow", id: target.id, afterId: target[field] });
       if (field !== "skipped") return this.apply({ kind: "slideReorder", id: target.id, besideId: target[field] });
@@ -9579,6 +9599,7 @@ class Workspace {
     this.slideLater.onclick = () => editSlide(this.slideLater, "laterId");
     this.slidePreviousRow.onclick = () => editSlide(this.slidePreviousRow, "previousRowEndId");
     this.slideNextRow.onclick = () => editSlide(this.slideNextRow, "nextRowEndId");
+    this.slideNewRow.onclick = () => editSlide(this.slideNewRow, "canMoveToNewRow");
     this.presentationButton.onclick = async () => {
       const tab = this.active;
       if (this.slideNotesCommit) await this.slideNotesCommit;
@@ -9664,7 +9685,7 @@ class Workspace {
     const preferred = picked ?? (samePage && previous.selected === selected ? previous.id : selected);
     const slide = slides.find(slide => slide.id === preferred) ?? slides[0];
     const label = this.find(".slide-notes-editor label:first-child span");
-    const [rowLabel, previousRow, nextRow] = slideRowLabels[this.language] ?? slideRowLabels.en;
+    const [rowLabel, previousRow, nextRow, newRow] = slideRowLabels[this.language] ?? slideRowLabels.en;
     const position = deck?.length
       ? `${rowLabel} ${slide.rowNumber.toLocaleString(this.language)} · ` +
         `${slideLabel} ${(slides.indexOf(slide) + 1).toLocaleString(this.language)} / ${slides.length.toLocaleString(this.language)}`
@@ -9678,7 +9699,7 @@ class Workspace {
     picker.value = slide.id;
     const notes = typeof slide.notes === "string" ? slide.notes : "";
     if (!samePage || previous.id !== slide.id || previous.notes !== notes) field.value = notes;
-    const { skipped, earlierId, laterId, previousRowEndId, nextRowEndId } = slide;
+    const { skipped, earlierId, laterId, previousRowEndId, nextRowEndId, canMoveToNewRow } = slide;
     const skip = this.slideSkipButton;
     this.slideMoves.hidden = skip.hidden = typeof skipped !== "boolean";
     skip.disabled = skip.hidden || !!this.busy;
@@ -9686,15 +9707,17 @@ class Workspace {
     this.slideLater.disabled = !laterId || !!this.busy;
     this.slidePreviousRow.disabled = !previousRowEndId || !!this.busy;
     this.slideNextRow.disabled = !nextRowEndId || !!this.busy;
+    this.slideNewRow.disabled = !canMoveToNewRow || !!this.busy;
     if (!skip.hidden) {
       const labels = slideSkipLabels[this.language] ?? slideSkipLabels.en;
       skip.textContent = labels[Number(skipped)];
       [this.slideEarlier.textContent, this.slideLater.textContent] = slideMoveLabels[this.language] ?? slideMoveLabels.en;
       this.slidePreviousRow.textContent = previousRow;
       this.slideNextRow.textContent = nextRow;
+      this.slideNewRow.textContent = newRow;
     }
     this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected,
-      id: slide.id, notes, skipped, earlierId, laterId, previousRowEndId, nextRowEndId };
+      id: slide.id, notes, skipped, earlierId, laterId, previousRowEndId, nextRowEndId, canMoveToNewRow };
   }
   syncPresentationControl() {
     const language = this.language ?? "en";
@@ -12802,7 +12825,7 @@ class Workspace {
         const row = document.createElement(text ? "form" : "label");
         (wrapper || row).dataset.propertyId = id;
         if (wrapper && type === "INSTANCE_SWAP") {
-          wrapper.append(this.makePropertyManagement());
+          wrapper.append(this.makeManagementForm("property-management"));
           return wrapper;
         }
         const label = text ? document.createElement("label") : row;
@@ -12821,7 +12844,7 @@ class Workspace {
           row.append(label, button);
         }
         if (!wrapper) return row;
-        wrapper.append(row, this.makePropertyManagement());
+        wrapper.append(row, this.makeManagementForm("property-management"));
         return wrapper;
       }));
     }
@@ -12879,9 +12902,9 @@ class Workspace {
       update();
     });
   }
-  makePropertyManagement() {
+  makeManagementForm(className) {
     const form = document.createElement("form");
-    form.className = "property-management";
+    form.className = className;
     const input = document.createElement("input");
     input.type = "text";
     input.dir = "auto";
@@ -12893,20 +12916,17 @@ class Workspace {
     form.append(input, rename, remove);
     return form;
   }
-  inspectPropertyManagement(form, target, { id, name, management: { canRename, canDelete } }) {
-    const [, renameLabel, deleteLabel] = propertyManagementLabels[this.language];
-    const [input, rename, remove] = form.children;
+  inspectRenameField(form, name, renameLabel, canRename, kind) {
+    const [input, rename] = form.children;
     if (input.dataset.committed !== name) {
       input.dataset.committed = name;
       input.value = name;
     }
-    input.setAttribute("aria-label", renameLabel + ": " + name);
+    const label = renameLabel + ": " + name + (kind ? ` (${kind})` : "");
+    input.setAttribute("aria-label", label);
     rename.textContent = renameLabel;
-    rename.setAttribute("aria-label", renameLabel + ": " + name);
-    remove.textContent = deleteLabel;
-    remove.setAttribute("aria-label", deleteLabel + ": " + name);
+    rename.setAttribute("aria-label", label);
     input.readOnly = !canRename || this.busy;
-    remove.disabled = !canDelete || this.busy;
     const update = () => { rename.disabled = input.readOnly || !input.value.trim() || input.value.trim() === name; };
     input.oninput = update;
     input.onkeydown = event => {
@@ -12918,6 +12938,15 @@ class Workspace {
         update();
       }
     };
+    update();
+  }
+  inspectPropertyManagement(form, target, { id, name, management: { canRename, canDelete } }) {
+    const [, renameLabel, deleteLabel] = propertyManagementLabels[this.language];
+    const [input, rename, remove] = form.children;
+    this.inspectRenameField(form, name, renameLabel, canRename);
+    remove.textContent = deleteLabel;
+    remove.setAttribute("aria-label", deleteLabel + ": " + name);
+    remove.disabled = !canDelete || this.busy;
     form.onsubmit = event => {
       event.preventDefault();
       if (!rename.disabled && !this.busy)
@@ -12927,7 +12956,6 @@ class Workspace {
       if (!remove.disabled && !this.busy)
         this.apply({ kind: "componentPropertyDelete", id: target, propertyId: id });
     };
-    update();
   }
   inspectNestedInstances() {
     const panel = this.nestedPanel;

@@ -107,6 +107,67 @@ function rowDocument(ids) {
 }
 
 export function motionCases(test, equal, ids, send) {
+  test("DECK new final section matches Core's row identity, layout and presentation through history", () => {
+    function deck() {
+      const graph = new SceneGraph(ids());
+      graph.documentKind = "slides";
+      const [page] = graph.getPages();
+      const grid = createSlideGrid(graph, page.id);
+      const source = createSlideRow(graph, grid.id);
+      const first = createSlide(graph, source.id);
+      const second = createSlide(graph, source.id);
+      const last = createSlide(graph, createSlideRow(graph, grid.id).id);
+      graph.updateNode(first.id, { name: "Opening" });
+      computeAllLayouts(graph);
+      return { graph, page, grid, source, first, second, last };
+    }
+    const { graph, page, grid, source, first, second, last } = deck();
+    const core = createEditor({ graph: deck().graph });
+    const session = bindDocument("new section", graph);
+    const writer = session.attach("writer");
+    const move = { kind: "slideNewRow", id: first.id };
+    const refuse = (view, intent) => view.apply(view.request(intent)).reason;
+    equal(refuse(session.attach("reader", "read"), move), "forbidden");
+    equal(refuse(session.attach("mover", "move"), move), "forbidden");
+    equal(refuse(writer, { ...move, id: source.id }), "unknown-layer");
+    equal(refuse(writer, { ...move, id: last.id }), "invalid");
+    for (const node of [grid, source, first]) {
+      graph.updateNode(node.id, { locked: true });
+      equal(refuse(writer, move), "locked");
+      graph.updateNode(node.id, { locked: false });
+    }
+    const layout = scene => scene.flattenTree(page.id).map(({ node }) =>
+      [node.id, node.parentId, node.childIds, node.x, node.y, node.width, node.height,
+        node.layoutMode, node.layoutWrap, node.layoutAlignSelf, node.primaryAxisSizing, node.counterAxisSizing,
+        node.itemSpacing, node.counterAxisSpacing, node.maxWidth]);
+    const before = structuredClone(layout(graph));
+    const stale = writer.request(move);
+    core.moveSlides([first.id], { type: "section", before: null });
+    const { created } = send(writer, move);
+    equal(writer.apply(stale).reason, "stale");
+    equal(refuse(writer, move), "invalid");
+    function check(revision, moved) {
+      const state = writer.snapshot();
+      equal([state.revision, state.dirty], [revision, moved]);
+      equal(graph.getNode(first.id).name, "Opening");
+      equal(graph.getNode(created)?.name, moved ? "Section" : undefined);
+      equal(grid.childIds, moved ? [source.id, last.parentId, created] : [source.id, last.parentId]);
+      equal(layout(graph), layout(core.graph));
+      if (!moved) equal(layout(graph), before);
+      const order = moved ? [second.id, last.id, first.id] : [first.id, second.id, last.id];
+      equal(writer.presentationSlides().slides.map(s => s.id), order);
+      equal(presentedSlides(core.graph, page.id), order);
+    }
+    check(1, true);
+    core.undo.undo();
+    send(writer, { kind: "undo" });
+    check(2, false);
+    core.undo.redo();
+    send(writer, { kind: "redo" });
+    check(3, true);
+    core.dispose();
+  });
+
   test("DECK row moves keep both rows populated and restore parent, siblings and presenter in one step", () => {
     const { graph, page, slide, other, first, second, start, end, third, last, loose } = rowDocument(ids);
     const core = createEditor({ graph: rowDocument(ids).graph });

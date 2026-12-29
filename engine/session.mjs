@@ -34,7 +34,7 @@ import { motionTimeline } from "@open-pencil/scene-graph/motion";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
-import { defaultSlideSettings } from "@open-pencil/scene-graph/slides";
+import { createSlideRow, defaultSlideSettings } from "@open-pencil/scene-graph/slides";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
@@ -298,7 +298,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideReorder", "slideMoveRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -714,6 +714,26 @@ function avoidSlideOverlap(graph, slide, destination) {
   if (!occupied.some(box => intersectVisualBounds(moving, rectToVisualBounds(box)))) return;
   const bounds = computeBounds(occupied);
   graph.updateNode(slide.id, { x: slide.x + (bounds.x + bounds.width - moving.minX) });
+}
+
+// A manual grid won't position the new section. Account for slides extending
+// beyond their row boxes, and leave existing rows where the author put them.
+function placeManualSection(graph, grid, row, slide) {
+  let bottom = 0;
+  for (const sibling of graph.getChildren(grid.id)) {
+    if (sibling.id === row.id) continue;
+    bottom = Math.max(bottom, sibling.y + sibling.height);
+    for (const child of graph.getChildren(sibling.id)) {
+      const bounds = getNodeWorldBounds(child);
+      bottom = Math.max(bottom, sibling.y + bounds.y + bounds.height);
+    }
+  }
+  const y = bottom + Math.max(0, grid.itemSpacing);
+  // Stretch across the available width as in Core's vertical grid, so the
+  // next slide placed here can sit beside the first one.
+  const width = Math.max(grid.width, slide.width);
+  graph.updateNode(row.id, { y, width, height: slide.height });
+  graph.updateNode(grid.id, { width, height: Math.max(grid.height, y + slide.height) });
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -1178,6 +1198,14 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!key(id) || typeof intent.skipped !== "boolean") return "invalid";
         if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
         return getNodeEditCapability(graph, id).reason ?? null;
+      case "slideNewRow": {
+        if (!key(id)) return "invalid";
+        if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
+        if (graph.closest(id, node => node.id !== page && node.locked)) return "locked";
+        const target = deckSlideEditorRows(graph, page).find(entry => entry.id === id);
+        if (!target?.canMoveToNewRow) return "invalid";
+        return getNodeEditCapability(graph, id).reason ?? null;
+      }
       case "slideMoveRow": {
         if (!key(id) || !key(intent.afterId)) return "invalid";
         const slide = deckSlideTarget(graph, page, id);
@@ -1960,16 +1988,26 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             intent.skipped ? "Skip slide" : "Unskip slide");
         break;
       }
+      case "slideNewRow":
       case "slideMoveRow": {
         const slide = graph.getNode(id);
         const source = graph.getNode(slide.parentId);
-        const row = graph.getNode(graph.getNode(intent.afterId).parentId);
+        const grid = graph.getNode(source.parentId);
         // Match Core's slide placement without renumbering imported names.
         editor.recordEdit({ label: "Move slide", selection: "keep" }, () => {
-          avoidSlideOverlap(graph, slide, row);
-          graph.insertChildAt(id, row.id, row.childIds.indexOf(intent.afterId) + 1);
+          if (kind === "slideNewRow") {
+            const row = createSlideRow(graph, grid.id);
+            created = row.id;
+            graph.insertChildAt(id, row.id, 0);
+          } else {
+            const row = graph.getNode(graph.getNode(intent.afterId).parentId);
+            avoidSlideOverlap(graph, slide, row);
+            graph.insertChildAt(id, row.id, row.childIds.indexOf(intent.afterId) + 1);
+          }
           if (!source.childIds.length) graph.deleteNode(source.id);
-          editor.runLayoutForNode(row.parentId);
+          if (kind === "slideNewRow" && grid.layoutMode === "NONE")
+            placeManualSection(graph, grid, graph.getNode(created), slide);
+          editor.runLayoutForNode(grid.id);
         });
         break;
       }

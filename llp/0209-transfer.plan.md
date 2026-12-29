@@ -146,8 +146,15 @@ and the full sequence. The background witness checks field paste on the
 positionable PNG after Redo and checks selection restoration separately
 for the nested frame. The packaged transfer and File Open trials pass.
 
-Next, hold a native image decode until tab close requests cancellation
-and check that releasing it leaves other documents untouched (Step 5).
+[Step 20 macOS Close during PNG decode](../evidence/0209.md#step-20)
+holds delivery of a real WebKit bitmap through Cmd+W. The packaged
+workspace cancelled Paste with no new node or image and preserved four
+documents, including the source Cut and destination Paste histories.
+Disabling WebKit cancellation let the old canvas trial pass and made the
+new one detect a late insertion.
+
+Next, compare cross-page Paste placement and Undo/Redo in the packaged
+workspace with pinned OpenPencil.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
 Selecting and editing vectors inside frames, vector layers in the clipboard

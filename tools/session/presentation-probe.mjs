@@ -74,6 +74,8 @@ assert.deepEqual(deckSlideEditorRows(deck, "page").map(({ rowNumber, previousRow
   [[1, null, "earlier"], [1, null, "earlier"], [1, null, "earlier"], [2, "left", null]],
   "even a lone slide can move to the adjacent row's last slide");
 assert.equal(deckSlideEditorRows(deck, "page", id => id !== "earlier")[0].nextRowEndId, null);
+assert.deepEqual(deckSlideEditorRows(deck, "page").map(entry => entry.canMoveToNewRow),
+  [true, true, true, false], "a slide already alone in the final row cannot be moved to a new final row");
 console.log("PASS adjacent row targets include skipped slides and respect protected and single-slide rows");
 assert.deepEqual(deckSlideEditorRows(deck, "missing"), []);
 assert.deepEqual(deckSlideEditorRows({ ...deck, documentKind: "design" }, "page"), []);
