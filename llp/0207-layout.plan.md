@@ -81,13 +81,17 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 33. Cancel an open spacing field or direct tick drag before navigating to another page. Preserve the preview at a page boundary. Compare page changes and graph replacement with pinned Vue, then return to the original page or file and check delayed replies, bitmap disposal, late release, history and FIG reopen.
 
-**Next:** Follow the open padding editor through a canvas pan as in `padding-editor.spec.ts`. Check the gap anchor too and verify that a camera change keeps the preview editable through commit or Escape. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+34. Keep the open padding or gap editor focused and anchored to the displayed tick while panning. Follow the preview through pointer release and delayed camera updates. Check further typing, lost capture, Escape, one-step commit, history and FIG reopen.
+
+**Next:** Add and remove a frame's minimum width from the inspector as in `tests/e2e/editor/auto-layout/basic.spec.ts`. Check the rounded initial width, reflow, undo and FIG reopen. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 34 evidence](../evidence/0207.md#step-34-spacing-editors-during-canvas-pan) covers the column gap and top padding in headless Chromium and WebKit on arm64 macOS 26.6.2. Middle press blurred the editor on the base. The field now follows the same transform as the canvas, including a reflow between release and the camera reply. Stock `python3 tools/layout.py --step 34` stops at the demo URL guard. Rerun when the guard accepts the pinned SDK's root-relative import. Background AppKit authoring stopped at Polygon with revision 0 and nine nodes. Retry the shape in a fresh folder.
 
 [Step 33 evidence](../evidence/0207.md#step-33-page-changes-and-graph-replacement) covers gap and top padding in headless Chromium and WebKit on arm64 macOS 26.6.2. The base dropped Page Down during a tick drag and blurred the field at the first page boundary. The existing tab switch already cancelled previews when replacing the active graph. Stock `python3 tools/layout.py --step 33` still stops at the demo URL guard. Rerun when it accepts the pinned SDK's root-relative import. The browser runs used the Step 31 scratch adjustment.
 

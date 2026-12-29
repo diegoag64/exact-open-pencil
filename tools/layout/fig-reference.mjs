@@ -22,10 +22,11 @@ const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
 const navigation = step === "33";
+const panSpacing = step === "34";
 const cancelSpacing = step === "32" || navigation;
-const gapEditor = step === "30" || step === "31" || (cancelSpacing && canvasMode === "column");
+const gapEditor = step === "30" || step === "31" || ((cancelSpacing || panSpacing) && canvasMode === "column");
 const canvasGap = step === "20" || crossGap || gapEditor;
-const canvasPadding = cancelSpacing && !gapEditor ? canvasMode : {
+const canvasPadding = (cancelSpacing || panSpacing) && !gapEditor ? canvasMode : {
   "22": "top", "23": "right", "24": "bottom", "25": "left",
   "26": "top", "27": "right", "28": "bottom", "29": "left",
 }[step];
@@ -290,7 +291,7 @@ if (gridReopen) {
   for (const [node, changes] of edits) editor.updateNodeWithUndo(node, changes);
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
-} else if (gapEditor || cancelSpacing || ["26", "27", "28", "29"].includes(step)) {
+} else if (gapEditor || cancelSpacing || panSpacing || ["26", "27", "28", "29"].includes(step)) {
   const { autoLayoutValueAnchor } = await import("./packages/vue/src/shared/input/auto-layout/hover.ts");
   const field = gapEditor ? "itemSpacing" : paddingField;
   const start = reference.getNode(id)[field];
@@ -315,7 +316,20 @@ if (gridReopen) {
   edit.update(value);
   const preview = boxes();
   marks.push(tick());
-  if (navigation) {
+  if (panSpacing) {
+    const { worldToScreen } = await import("@open-pencil/core/geometry");
+    const screen = () => worldToScreen(editor.state, tick());
+    const before = screen();
+    editor.pan(40, 36);
+    const after = screen();
+    if (after.x !== before.x + 40 || after.y !== before.y + 36 || edit.edit.value?.value !== value ||
+        JSON.stringify(boxes()) !== JSON.stringify(preview) || editor.undo.canUndo)
+      throw Error("Pinned pan lost the " + field + " preview or anchor");
+    edit.cancel();
+    if (edit.edit.value || editor.undo.canUndo || JSON.stringify(boxes()) !== JSON.stringify(trace[0]))
+      throw Error("Pinned cancellation after pan failed");
+    console.log("Pinned " + field + " followed pan (40, 36) and cancelled cleanly");
+  } else if (navigation) {
     const [first, other] = reference.getPages();
     await editor.switchPage(other.id);
     if (editor.state.currentPageId !== other.id || edit.edit.value) throw Error("Pinned page change failed");
@@ -336,6 +350,10 @@ if (gridReopen) {
   } else edit.cancel();
   for (const [point, next] of [[marks[0], value], [marks[1], -9]]) {
     open(point);
+    if (panSpacing && next === value) {
+      edit.update(value);
+      editor.pan(40, 36);
+    }
     edit.commit(next);
     trace.push(boxes());
   }
