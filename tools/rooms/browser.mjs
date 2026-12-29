@@ -37,6 +37,7 @@ const browser = await chromium.launch();
 let networkRequests = 0;
 
 const comments = page => page.getByRole("list", { name: "Comments on this page" }).getByRole("listitem");
+const searchComments = page => page.getByRole("searchbox", { name: "Search comments" });
 const openSpacing = page => comments(page).first().getByRole("button", {
   name: "Trystero guest: Check the spacing <16 px>", exact: true,
 });
@@ -53,6 +54,48 @@ async function saveCopy(page) {
   await page.evaluate(() => workspace.command("saveCopy"));
   await page.waitForFunction(() => !workspace.busy && !workspace.state.dirty);
   return page.evaluate(() => workspace.state.revision);
+}
+
+async function checkCommentSearch(host, guest) {
+  const search = searchComments(host);
+  const reply = host.getByRole("textbox", { name: "Reply" });
+  if (process.env.ROOM_SEARCH_BEFORE) await host.screenshot({ path: process.env.ROOM_SEARCH_BEFORE });
+  assert.equal(await search.count(), 1, "Share is missing Search comments");
+  const revisions = () => Promise.all([host, guest].map(page => page.evaluate(() => workspace.state.revision)));
+  const before = await revisions();
+  await search.fill("  SPACİNG  ");
+  await expect(comments(host)).toHaveCount(1);
+  await expect(openSpacing(host)).toBeVisible();
+  await expect(reply).toHaveAccessibleDescription("Trystero host · Looks good");
+  await expect(reply).toHaveValue("Thanks!");
+  await expect(comments(guest)).toHaveCount(2);
+  await expect(pins(host)).toHaveCount(2);
+  await search.fill("Trystero guest");
+  await expect(comments(host)).toHaveCount(2); // One thread author, one reply author.
+  await search.fill("Page 1");
+  await expect(comments(host)).toHaveCount(2);
+  await search.fill("Cross-context room witness");
+  await expect(openSpacing(host)).toBeVisible();
+  await search.fill("");
+  await search.pressSequentially("Updated");
+  await search.press("Enter");
+  await expect(search).toBeFocused();
+  await expect(comments(host)).toHaveCount(1);
+  await expect(comments(host)).toContainText("Looks good");
+  await expect(comments(host).getByRole("article")).toHaveCount(1);
+  await expect(reply).toHaveValue("Thanks!");
+  if (process.env.ROOM_SEARCH_SCREENSHOT) await host.screenshot({ path: process.env.ROOM_SEARCH_SCREENSHOT });
+  await search.press("Tab");
+  await expect(host.getByRole("checkbox", { name: "Show resolved comments" })).toBeFocused();
+  await search.fill("   ");
+  await expect(comments(host)).toHaveCount(2);
+  await search.fill("");
+  await searchComments(guest).fill("Thanks!");
+  await expect(comments(guest)).toHaveCount(0);
+  await expect(guest.getByText("No comments match.")).toBeVisible();
+  await searchComments(guest).press("Enter");
+  await guest.keyboard.press("Shift+ArrowLeft");
+  assert.deepEqual(await revisions(), before);
 }
 
 async function checkReplies(host, guest) {
@@ -117,8 +160,16 @@ async function checkReplies(host, guest) {
     await answerButton.scrollIntoViewIfNeeded();
     await host.screenshot({ path: process.env.ROOM_REPLIES_SCREENSHOT });
   }
+  await checkCommentSearch(host, guest);
   await answerButton.click();
   await expect(thread(guest).getByRole("article")).toHaveCount(2);
+  await expect(searchComments(guest)).toBeFocused();
+  assert.equal(await searchComments(guest).evaluate(input => input.value.slice(input.selectionStart, input.selectionEnd)), "!");
+  await expect(comments(guest)).toHaveCount(1);
+  await expect(guest.getByText("No comments match.")).toHaveCount(0);
+  await searchComments(guest).fill("");
+  await expect(comments(guest)).toHaveCount(2);
+  console.log("PASS local Share search, authors, anchor names, remote reply, keyboard and both drafts");
   const answer = thread(guest).getByRole("article").last();
   await expect(answer.getByText("Trystero host", { exact: true })).toBeVisible();
   await expect(answer.locator("p")).toHaveText("Thanks!");
@@ -665,7 +716,11 @@ async function checkShareThread(host, guest) {
   await expect(reply).toHaveValue("Draft from card");
   await comments(guest).nth(1).getByRole("button", { name: "Reply" }).click();
   await reply.fill("Other reply");
-  await openSpacing(guest).focus();
+  await searchComments(guest).fill("spacing");
+  await guest.keyboard.press("Tab"); // Show resolved
+  await guest.keyboard.press("Tab"); // List
+  await guest.keyboard.press("Tab"); // First result
+  await expect(openSpacing(guest)).toBeFocused();
   await guest.keyboard.down("Enter");
   await expect(cardReply(guest)).toBeFocused();
   await guest.waitForFunction(() => !workspace.busy);
@@ -675,7 +730,10 @@ async function checkShareThread(host, guest) {
   await cardReply(guest).fill("");
   await guest.keyboard.press("Escape");
   await share.click();
+  await expect(searchComments(guest)).toHaveValue("spacing");
+  await expect(comments(guest)).toHaveCount(1);
   await expect(reply).toHaveValue("Other reply");
+  await searchComments(guest).fill("");
   await reply.fill("");
   await guest.getByRole("button", { name: "Cancel reply" }).click();
   await expect(draft).toHaveValue("Separate draft");
@@ -899,6 +957,11 @@ async function checkReopen(host, guest) {
     await expect(thread(guest, text)).toHaveCount(0);
   }
   const [hostSaved, guestSaved] = await Promise.all([saveCopy(host), saveCopy(guest)]);
+  if (!negativeControl) {
+    await searchComments(guest).fill("updated");
+    await expect(comments(guest)).toHaveCount(0);
+    await expect(guest.getByText("No comments match.")).toBeVisible();
+  }
   await show(guest).press("Space");
   await expect(show(guest)).toBeChecked();
   await expect(show(host)).not.toBeChecked();
@@ -906,8 +969,10 @@ async function checkReopen(host, guest) {
   const reopen = action(guest, text, "Reopen");
   await expect(reopen).toHaveAccessibleDescription(text);
   if (!negativeControl) {
-    await expect(comments(guest)).toHaveCount(3);
+    await expect(comments(guest)).toHaveCount(1);
     await expectCluster(guest, 3);
+    await searchComments(guest).fill("");
+    await expect(comments(guest)).toHaveCount(3);
     await expect(clusters(host)).toHaveCount(0);
     await guest.evaluate(() => workspace.navigate(0, { x: 50, y: 37.5, zoom: 1 }));
     await expect(pins(guest)).toHaveCount(3);
@@ -925,6 +990,7 @@ async function checkReopen(host, guest) {
     await nextWorkspace.goto(guest.url());
     await expect(nextWorkspace.locator(".room-show-resolved input")).toBeChecked();
     await nextWorkspace.close();
+    await searchComments(guest).fill("updated");
   }
   for (const page of [host, guest]) assert.equal(await page.evaluate(() => workspace.state.dirty), false);
   const dropped = await guest.evaluate(() => window.droppedTrysteroUpdates ?? 0);
@@ -950,6 +1016,9 @@ async function checkReopen(host, guest) {
   }
   await dirty(host, hostSaved);
   await show(guest).uncheck();
+  await expect(comments(guest)).toHaveCount(1);
+  await expect(action(guest, text, "Resolve")).toBeVisible();
+  await searchComments(guest).fill("");
   for (const page of [host, guest]) {
     await expect(comments(page)).toHaveCount(2);
     await expect(action(page, text, "Resolve")).toBeVisible();
