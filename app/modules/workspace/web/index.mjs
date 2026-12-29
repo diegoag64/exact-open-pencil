@@ -1,7 +1,7 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
-import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, trackPinDrag } from "./comment-pins.mjs";
+import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -6391,7 +6391,10 @@ class Workspace {
     };
     sharePanel.addEventListener("beforetoggle", event => {
       const room = this.tabs.get(this.active)?.room;
-      if (event.newState === "open" && room) this.renderRoomDraft(room);
+      if (event.newState !== "open" || !room) return;
+      this.renderRoomDraft(room);
+      for (const open of sharePanel.querySelectorAll('.room-comments [data-action="open"]'))
+        open.disabled = !!this.presentation;
     });
     this.bindRoomJoin(sharePanel, joinPanel);
   }
@@ -6715,19 +6718,19 @@ class Workspace {
     appendReplies(messages, thread);
     this.renderRoomDraft(room, thread);
   }
-  async activateCommentMark(pane, index, page, members) {
+  async activateCommentMark(pane, index, page, { members, listedThread }) {
     if (this.drag || this.resizing || this.inspectorBlocksNavigation()) return;
     this.cancelWheel();
     const room = this.tabs.get(this.active)?.room;
-    const single = members.length === 1;
+    const cluster = members?.length > 1;
     // Finish label editing before a focus change consumes the navigation.
-    if (this.textSelection && (single || index !== (this.state.activePane ?? 0))) {
+    if (this.textSelection && (!cluster || index !== (this.state.activePane ?? 0))) {
       await this.finishLabelInput();
       if (this.closed || this.textSelection || this.tabs.get(this.active)?.room !== room ||
           (this.state.panePages?.[index] ?? this.state).page !== page) return;
     }
-    if (!single) return this.navigate(index, clusterCamera(members, pane.canvas.clientWidth, pane.canvas.clientHeight));
-    const id = members[0].thread.id;
+    if (cluster) return this.navigate(index, clusterCamera(members, pane.canvas.clientWidth, pane.canvas.clientHeight));
+    const { id } = listedThread ?? members[0].thread;
     if (this.openPin?.pane === pane && this.openPin.thread.id === id) return this.closePinThread();
     if (this.busy || !room?.hasDocument) return;
     if (index !== (this.state.activePane ?? 0)) await this.command("focusPane", { index });
@@ -6735,6 +6738,14 @@ class Workspace {
         this.state.page !== page || !pane.section.isConnected) return;
     const thread = room.comments.find(item => item.id === id && item.pageId === page);
     if (!thread || (thread.resolved && !this.find(".room-show-resolved input").checked)) return;
+    if (listedThread) {
+      if (!this.find("#room-share").matches(":popover-open") || this.presentation?.activePane === index) return;
+      // Center the tip at the displayed scale, clamping automatic fit like Core's centerOn.
+      const zoom = Math.max(minZoom, Math.min(256, pane.scale));
+      const { x, y } = thread;
+      if (!Number.isFinite(x * zoom) || !Number.isFinite(y * zoom)) return;
+      void this.navigate(index, { x, y, zoom });
+    }
     const card = this.threadCard;
     if (this.openPin) card.hidePopover();
     this.openPin = { pane, index, thread };
@@ -6832,7 +6843,7 @@ class Workspace {
         event.stopPropagation();
         event.preventDefault();
         if (event.detail && dragged) return;
-        void this.activateCommentMark(pane, index, page, members);
+        void this.activateCommentMark(pane, index, page, { members });
       };
       if (members.length > 1) {
         pin.dataset.slot = "comment-cluster";
@@ -6848,7 +6859,7 @@ class Workspace {
       pin.popoverTargetElement = this.threadCard;
       pin.dataset.slot = "comment-pin";
       pin.toggleAttribute("data-resolved", thread.resolved);
-      pin.setAttribute("aria-label", thread.author + ": " + thread.text.replace(/\s+/gu, " ").trim());
+      pin.setAttribute("aria-label", threadLabel(thread));
       pin.style.left = thread.x * scale + "px";
       pin.style.top = thread.y * scale + "px";
       const avatar = document.createElement("bdi");
@@ -6890,24 +6901,33 @@ class Workspace {
     this.renderRoomDraft(room);
     const items = threads.map((thread, index) => {
       const item = document.createElement("li");
-      const [name, body] = commentEntry(thread);
+      const [name, body] = commentEntry(thread, "span");
       body.id = `room-comment-${index}`;
       const header = document.createElement("div");
-      header.append(name);
-      const action = (key, label, onclick) => {
+      const action = (key, onclick) => {
         const button = document.createElement("button");
         button.type = "button";
-        button.textContent = label;
         button.dataset.thread = thread.id;
         button.dataset.action = key;
-        button.setAttribute("aria-describedby", body.id);
+        if (key !== "open") button.setAttribute("aria-describedby", body.id);
         button.onclick = onclick;
         header.append(button);
+        return button;
       };
-      action("reply", roomReplyLabels[this.language][0], () => this.selectRoomReply(room, thread));
+      const open = action("open", () => {
+        const active = this.state.activePane ?? 0;
+        void this.activateCommentMark(this.panes[active], active, thread.pageId, { listedThread: thread });
+      });
+      open.disabled = !!this.presentation;
+      open.setAttribute("aria-haspopup", "dialog");
+      open.setAttribute("aria-label", threadLabel(thread));
+      open.append(name, body);
+      const reply = action("reply", () => this.selectRoomReply(room, thread));
+      reply.textContent = roomReplyLabels[this.language][0];
       const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
-      action("resolve", labels[this.language][0], () => this.toggleRoomResolution(room, thread));
-      item.append(header, body);
+      const resolve = action("resolve", () => this.toggleRoomResolution(room, thread));
+      resolve.textContent = labels[this.language][0];
+      item.append(header);
       appendReplies(item, thread);
       return item;
     });

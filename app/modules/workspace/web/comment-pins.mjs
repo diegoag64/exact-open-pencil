@@ -57,8 +57,12 @@ export function groupCommentPins(threads, scale, openThread) {
   }
 }
 
-export function commentEntry({ author, text }) {
-  const name = document.createElement("bdi"), body = document.createElement("p");
+export function threadLabel({ author, text }) {
+  return author + ": " + text.replace(/\s+/gu, " ").trim();
+}
+
+export function commentEntry({ author, text }, tag = "p") {
+  const name = document.createElement("bdi"), body = document.createElement(tag);
   name.textContent = author;
   body.dir = "auto";
   body.textContent = text;
