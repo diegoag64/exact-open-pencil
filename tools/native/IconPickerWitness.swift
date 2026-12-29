@@ -87,12 +87,14 @@ extension Board {
     try type("offline")
     try await waitFor("search failure") { status.stringValue == "Icons could not be loaded." }
     let stale = try await findStar()
+    try expect(result("test:missing")?.nextKeyView === photoButton, "Tab from last result to Insert photo")
     try type("empty")
     stale.performClick(nil)
     try expect(result("test:star") == nil, "stale result after typing")
     (search.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     try expect(search.isHiddenOrHasHiddenAncestor && window?.firstResponder === self &&
                !busy && state?.revision == 0, "Escape")
+    try expect(insert.nextKeyView === search && search.nextKeyView === photoButton, "Tab path after closing icons")
     insert.performClick(nil)
     _ = try await findStar()
     guard let missing = result("test:missing") else { throw Failure("Missing icon fixture") }

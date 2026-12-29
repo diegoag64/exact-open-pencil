@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/clipboard`, `packages/fig/src/clipboard`, `desktop/src/clipboard`, `src/components/photo-picker`, `src/components/icon-picker`, `tests/e2e/clipboard`, `tests/e2e/native/clipboard.spec.ts`
 **Related:** LLP 0200, LLP 0204, LLP 0205, LLP 0206
-**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/transfer-media.mjs`, `engine/fig-transfer.mjs`, `app/modules/workspace/macos/IconPicker.swift`, `tools/native/IconPickerWitness.swift`, `tools/native/iconify.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/kiwi.mjs`, `tools/transfer/web.mjs`, `tools/transfer/media-web.mjs`, `evidence/0209.md`
+**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/transfer-media.mjs`, `engine/fig-transfer.mjs`, `app/modules/workspace/macos/IconPicker.swift`, `tools/native/IconPickerWitness.swift`, `tools/native/iconify.mjs`, `app/modules/workspace/macos/PhotoPicker.swift`, `tools/native/PhotoPickerWitness.swift`, `tools/native/photos.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/kiwi.mjs`, `tools/transfer/web.mjs`, `tools/transfer/media-web.mjs`, `evidence/0209.md`
 
 ## Properties
 
@@ -134,9 +134,16 @@ at the active pane center through the shared FIG transaction. The background
 probe checks one-step Undo and Redo and reads the saved vector with pinned
 OpenPencil. It detects the missing control on the base and an offset placement.
 
-Next open implementation step: expose the stock photo picker in the macOS
-Design inspector with controlled fixtures. Verify search, placement and reporting in the web photo picker
-when live service keys are available.
+[Step 18 macOS stock photos](../evidence/0209.md#step-18) adds Unsplash and
+Pexels search, previews and photographer credits to the Design inspector.
+The host holds each key in memory and places a new image at the active
+pane center through the shared FIG action. The background probe uses
+controlled replies to check placement, reporting, history and saved bytes.
+
+Next, isolate the packaged transfer witness's field focus after Paste
+Redo from Step 15. Compare a fresh background launch with the full
+cross-document sequence. Verify live search, placement and reporting
+on both hosts when service keys are available.
 Selecting and editing vectors inside frames, vector layers in the clipboard
 codec and verification against live Figma remain open.
 For the outstanding clipboard

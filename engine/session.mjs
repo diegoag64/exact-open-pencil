@@ -1278,7 +1278,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
         if (sizingAxes.has(field))
           return autoModes.includes(layoutMode) && (value === "FIXED" || value === "HUG") ? null : "invalid";
-        if (field === "minWidth" || field === "maxWidth") {
+        if (field === "minWidth" || field === "maxWidth" || field === "minHeight") {
           if (!autoModes.includes(layoutMode) || !node.visible || node.locked) return "invalid";
           // FIG preserves an explicit zero maximum. A zero minimum is absent.
           if (value === null || (field === "maxWidth" && value === 0)) return null;

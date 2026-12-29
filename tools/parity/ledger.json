@@ -265,6 +265,17 @@
       "result": "matched"
     },
     {
+      "id": "viewport.depth.move.macos",
+      "host": "macos",
+      "mode": "native",
+      "selector": "tests/e2e/canvas/top-level-frame-click.spec.ts::dragging the empty area of a top-level auto layout frame moves it",
+      "owner": "0204",
+      "expected": "Drag Auto card by its padding to (160, 140) with both children, keep selection through undo and redo, and reopen the moved FIG.",
+      "evidence": "evidence/0204.md#move-a-top-level-auto-layout-frame-in-appkit",
+      "target": "python3 tools/native.py --nested-placement",
+      "result": "matched"
+    },
+    {
       "id": "viewport.depth.plain",
       "host": "web",
       "mode": "browser",

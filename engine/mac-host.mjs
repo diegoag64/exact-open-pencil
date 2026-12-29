@@ -10,7 +10,9 @@ import { allowOnlineFonts, downloadThroughHost } from "./online-fonts.mjs";
 import { forgetInstalledFonts, loadInstalledFont } from "./installed-fonts.mjs";
 import { nativeStorage } from "./storage-macos.mjs";
 import { MacOSTransferProvider } from "./transfer-providers.mjs";
-import { acquireIcon, ICONIFY_ORIGIN, iconPreviewUrl, MAX_ICON_BYTES, searchIcons } from "./transfer-media.mjs";
+import { imageHeader } from "@open-pencil/scene-graph/images";
+import { acquireIcon, fetchStockPhotoBytes, ICONIFY_ORIGIN, iconPreviewUrl, MAX_ICON_BYTES,
+  reportStockPhotoUse, searchIcons, searchStockPhotos } from "./transfer-media.mjs";
 import { decodeBase64, DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";
 
 // The private WebKit engine has no worker URL. Run Core’s compressor in this context.
@@ -96,6 +98,16 @@ function enqueue(run) {
 const transfers = new Map();
 window.cancelTransfer = id => transfers.get(id)?.abort();
 // Search and previews must not hold the document queue while the network is slow.
+let photoSearch;
+window.cancelPhotoSearch = () => photoSearch?.abort();
+async function previewPhoto(item, signal) {
+  const { bytes, mimeType } = await fetchStockPhotoBytes({ item, signal, maxBytes: 2 * 1024 * 1024 });
+  const header = imageHeader(bytes);
+  if (!header || header.type !== mimeType || header.width > 2048 || header.height > 2048)
+    throw Error("Invalid thumbnail");
+  return JSON.stringify(encode(bytes));
+}
+
 let iconSearch;
 window.cancelIconSearch = () => iconSearch?.abort();
 async function previewIcon(name, signal) {
@@ -121,6 +133,17 @@ async function previewIcon(name, signal) {
   }
 }
 window.exchange = message => {
+  if (message.op === "photoSearch") {
+    window.cancelPhotoSearch();
+    photoSearch = new AbortController();
+    const { provider, apiKey, query } = message;
+    return searchStockPhotos({ provider, apiKey, query, signal: photoSearch.signal })
+      .then(items => JSON.stringify(items));
+  }
+  if (message.op === "photoPreview") return previewPhoto(message.item, photoSearch.signal);
+  if (message.op === "photoReport") {
+    return reportStockPhotoUse({ item: message.item, apiKey: message.apiKey }).then(() => "true");
+  }
   if (message.op === "iconSearch") {
     window.cancelIconSearch();
     iconSearch = new AbortController();
@@ -237,6 +260,11 @@ async function exchange(message, signal) {
         const [file] = nativeTransfer.files;
         message.bytes = file?.bytes;
         message.mimeType = file?.mimeType;
+      }
+      if (nativeTransfer && message.action === "insertPhoto") {
+        const { bytes, mimeType } = await fetchStockPhotoBytes({ item: message.photo, signal });
+        delete message.photo;
+        Object.assign(message, { bytes, mimeType, name: "Stock photo" });
       }
       result = await dispatch(message, undefined, undefined, nativeTransfer);
       if (message.op === "open" || message.op === "new")
