@@ -75,7 +75,7 @@
 
 **Step 25:** [Reversing parent frames in AppKit](../evidence/0204.md#reverse-parent-frames-in-appkit) adds center drops for nested plain frames to the selection-only Layers rows. The background replay promoted Cell into Board and placed Grid before Label inside Cell. Two undos and redos preserved world bounds, raster order and Cell selection. Escape and cycle attempts left no delta. FIG reopen restored the reversed tree with fresh history. Inserting at index one failed the order check at the first drop.
 
-The recheck rejected a drop into a second page frame and moved Cell while Label's X field had focus. Drops cover the leading plain frame tree up to two nested frame levels. The background witness delivers mouse events directly to the hit-tested rows. Foreground routing remains unmeasured.
+The recheck rejected a drop into a second page frame and moved Cell while Label's X field had focus. Drops cover the leading plain frame tree up to two nested frame levels. Dropping a plain frame into grouped vector artwork hid rows with either clipping setting. AppKit now rejects both drops. In the other direction, only the clipped plain target accepted the artwork frame. All five rows stayed accessible and undo restored the original hierarchy. The background witness delivers mouse events directly to the hit-tested rows. Foreground routing remains unmeasured.
 
 Next, replay Step 13's Shift resize in background AppKit, including modifier changes during a drag, Escape, undo, redo and FIG reopen. Page-level rotated frames and rotated rectangle leaves remain read-only. The full authoring property remains unmeasured.
 

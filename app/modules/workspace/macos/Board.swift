@@ -117,10 +117,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           let parent = state.rows.layer(target.layerID), parent.frame == true,
           parent.locked != true, parent.ownsGaps != true,
           !state.rows.ancestors(of: parent.id).contains(id) else { return }
-    // hitRows opens nested plain frames only under the leading page frame,
-    // to two levels. A deeper drop would hide the moved subtree in Layers.
-    guard parent.id == root.id || (parent.parentId == root.id &&
-      !source.selectionRows.dropFirst().contains(where: { $0.frame == true })) else { return }
+    // Only nest where the engine can still project both subtrees in Layers.
+    if parent.id != root.id {
+      guard let destination = parent.acceptsFrame, let requirement = source.nestInto,
+            destination == .clipped || requirement == .contained else { return }
+    }
     layerDrop = target
   }
   private func endLayerPress(_ id: String, _ event: NSEvent) {

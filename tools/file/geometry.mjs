@@ -636,6 +636,25 @@ deepBoard.createNode("FRAME", deepBoard.getPages()[0].id, {
 });
 await Bun.write(process.env.GEOMETRY + ".second-board.fig", (await figFormat.writeDocument(deepBoard)).data);
 
+// A vector group is a container in Layers but does not consume a frame level.
+import { straightNetwork } from "@open-pencil/scene-graph/vector-network";
+for (const clipsContent of [false, true]) {
+  const scene = new SceneGraph();
+  const root = scene.createNode("FRAME", scene.getPages()[0].id, {
+    name: "Board", width: 300, height: 300, fills: [solid(1, 1, 1)],
+  });
+  const box = { x: 20, y: 20, width: 200, height: 200, clipsContent, fills: [solid(1, 1, 1)] };
+  scene.createNode("FRAME", root.id, { ...box, name: "Plain" });
+  const art = scene.createNode("FRAME", root.id, { ...box, name: "Art", width: 100, height: 100 });
+  const group = scene.createNode("GROUP", art.id, { name: "Group", width: 40, height: 40 });
+  scene.createNode("VECTOR", group.id, {
+    name: "Line", width: 40, height: 40, strokes: [solid(1, 0, 0)], strokeWeight: 4,
+    vectorNetwork: straightNetwork({ x: 0, y: 0 }, { x: 40, y: 40 }),
+  });
+  await Bun.write(process.env.GEOMETRY + ".art-" + Number(clipsContent) + ".fig",
+    (await figFormat.writeDocument(scene)).data);
+}
+
 depthCards.updateNode(roundCard, { cornerRadius: 24 });
 await Bun.write(process.env.GEOMETRY + ".round-card.fig", (await figFormat.writeDocument(depthCards)).data);
 

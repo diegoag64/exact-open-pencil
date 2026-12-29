@@ -1084,6 +1084,36 @@ extension Board {
     else { throw Failure("Properties focus consumed the Layers drag") }
     history("undo")
     try await settle()
+    for clipped in [false, true] {
+      open(folder.appendingPathComponent("geometry.fig.art-\(clipped ? 1 : 0).fig"))
+      try await settle()
+      guard let rows = state?.rows.flatMap(\.selectionRows),
+            rows.map(\.name) == ["Board", "Plain", "Art", "Group", "Line"]
+      else { throw Failure("Missing artwork fixture") }
+      let plain = rows[1], art = rows[2], line = rows[4]
+      func checkArtwork(_ nested: Bool, revision: Int) throws {
+        guard let state, state.revision == revision, state.dirty == nested,
+              state.rows.flatMap(\.selectionRows).map(\.id) == rows.map(\.id),
+              state.rows.layer(art.id)?.parentId == (nested ? plain.id : rows[0].id),
+              state.rows.layer(line.id)?.worldBox == line.worldBox,
+              Set(layerButtons.keys) == Set(rows.map(\.id))
+        else { throw Failure("Artwork drop clipped=\(clipped) expected revision \(revision), got \(state?.revision ?? -1), rows \(state?.rows.flatMap(\.selectionRows).map(\.name) ?? [])") }
+      }
+      try await drag(plain, art)
+      try checkArtwork(false, revision: 0)
+      try await drag(art, plain)
+      try checkArtwork(clipped, revision: clipped ? 1 : 0)
+      try layerMouse(.leftMouseDown, line.id)
+      try layerMouse(.leftMouseUp, line.id)
+      try await settle()
+      guard state?.selection == [line.id] else { throw Failure("Inaccessible artwork") }
+      if clipped {
+        history("undo")
+        try await settle()
+        try checkArtwork(false, revision: 2)
+      }
+      print("Passed artwork drops clipped=\(clipped)")
+    }
     print("Passed " + trial)
   }
 
