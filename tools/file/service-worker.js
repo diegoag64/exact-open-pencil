@@ -23,7 +23,11 @@ async function install() {
 }
 
 async function retire() {
-  for (const name of await caches.keys()) {
+  const names = await caches.keys();
+  // Closing the last editor can activate us while another install is
+  // filling its cache. Let that worker clean up on its own activation.
+  if (self.registration.installing || self.registration.waiting) return;
+  for (const name of names) {
     if (name !== current && name.startsWith(prefix) && /^[a-f0-9]{64}$/.test(name.slice(prefix.length))) {
       await caches.delete(name);
     }

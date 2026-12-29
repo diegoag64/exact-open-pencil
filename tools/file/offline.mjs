@@ -10,9 +10,15 @@ const { expect } = playwright;
 const first = join(work, "first");
 const second = join(work, "second");
 let site, unavailable, engineSite;
+let heldEngine;
 const server = createServer(async (req, res) => {
   if (unavailable) return req.socket.destroy();
   const path = new URL(req.url, "http://localhost").pathname;
+  if (path === "/observer") return res.writeHead(200, { "Content-Type": "text/html" }).end("<title>Observer</title>");
+  if (path === "/engine/worker.js" && heldEngine) {
+    heldEngine.started = true;
+    await heldEngine.release.promise;
+  }
   const root = path === "/engine/worker.js" ? engineSite : site;
   const file = resolve(root, "." + path + (path.endsWith("/") ? "index.html" : ""));
   if (!file.startsWith(root + "/")) return res.writeHead(404).end();
@@ -31,7 +37,7 @@ server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const origin = "http://127.0.0.1:" + server.address().port;
 
-async function update(page) {
+async function startUpdate(page) {
   await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.getRegistration();
     // A fast failed install can disappear from the registration before
@@ -43,6 +49,10 @@ async function update(page) {
     await registration.update();
     window.candidate ??= registration.installing;
   });
+}
+
+async function update(page) {
+  await startUpdate(page);
   await page.waitForFunction(() => ["installed", "redundant", "activated"].includes(window.candidate?.state));
   return page.evaluate(() => window.candidate.state);
 }
@@ -88,6 +98,9 @@ async function check(engine) {
   try {
     await context.route("**/*", route => new URL(route.request().url()).origin === origin
       ? route.continue() : route.abort());
+    // An uncontrolled page can watch activation after the last editor closes.
+    const observer = await context.newPage();
+    await observer.goto(origin + "/observer");
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
     page.on("dialog", dialog => dialog.accept());
@@ -168,7 +181,31 @@ async function check(engine) {
     assert.deepEqual(await names(next), [other, ...waiting], "retire only the previous publication");
     assert.deepEqual(errors, []);
     console.log("PASS", engine, "offline upgrade, old cache removed, sibling cache and draft retained");
+
+    await context.setOffline(false);
+    unavailable = false;
+    site = engineSite = first;
+    assert.equal(await update(observer), "installed");
+    await observer.evaluate(() => { window.rollback = window.candidate; });
+    site = engineSite = second;
+    heldEngine = { started: false, release: Promise.withResolvers() };
+    await startUpdate(observer);
+    await expect.poll(() => heldEngine.started, { timeout: 20000 }).toBe(true);
+    await next.close();
+    await observer.waitForFunction(() => window.rollback.state === "activated");
+    heldEngine.release.resolve();
+    await observer.waitForFunction(() => window.candidate.state === "activated");
+    assert.deepEqual(await names(observer), [other, ...waiting]);
+    unavailable = true;
+    await context.setOffline(true);
+    const reopened = await context.newPage();
+    await reopened.goto(origin);
+    await recovered(reopened);
+    assert.equal(await upgraded(reopened), true);
+    console.log("PASS", engine, "activation during a concurrent install keeps the next editor available offline");
   } finally {
+    heldEngine?.release.resolve();
+    heldEngine = undefined;
     await context.close();
   }
 }
