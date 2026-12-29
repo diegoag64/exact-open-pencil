@@ -520,6 +520,21 @@ try {
   const bounce = tab.getByRole("spinbutton", { name: "Bounce: Theme / Transition / Day" });
   await commit(bounce, "1.1");
   assert.equal(await bounce.inputValue(), "0.25");
+  await bounce.evaluate(input => {
+    const mode = input.closest(".variable-easing").querySelector(".spring-mode");
+    input.value = "0.4";
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    mode.value = "ANDROID";
+    mode.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await settled();
+  assert.deepEqual((await stored())[0].spring,
+    { stiffness: 100, damping: 12, mass: 1, type: "PHYSICAL", platform: "ANDROID" },
+    "queued platform change kept the edited bounce");
+  await history("undo");
+  assert.equal(await bounce.inputValue(), "0.4");
+  await history("undo");
+  assert.equal(await bounce.inputValue(), "0.25");
   await commit(bounce, "0.26");
   assert.deepEqual((await stored())[0], { easing: "CUSTOM_SPRING", spring: { stiffness: 100, damping: 14.8, mass: 1 } });
   const springMode = tab.getByRole("combobox", { name: "Spring timing mode: Theme / Transition / Day" });

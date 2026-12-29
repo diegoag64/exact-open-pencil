@@ -37,24 +37,24 @@ export function showEasing(row, title, value, language, disabled, draft) {
   mode.setAttribute("aria-label", labels.springMode + ": " + title);
   preset.disabled = mode.disabled = input.disabled = disabled || !value;
   preset.value = value ? listedCurve(value) : "";
-  preset.easingValue = mode.easingValue = value;
   const spring = value && easingSpring(value);
   mode.hidden = !spring;
   mode.value = spring?.type === "PHYSICAL" ? spring.platform ?? "IOS_WEB" : "TIME";
   if (draft === input && !input.disabled) return;
-  // Interpret a draft against the curve it displayed, even across a queued edit.
-  input.easingValue = value;
   const curve = value && easingBezier(value);
   details.hidden = !curve && !spring;
   if (details.hidden) return;
   input.type = spring && spring.type !== "PHYSICAL" ? "number" : "text";
   if (curve) {
+    input.dataset.component = "bezier";
     caption.textContent = labels.bezier;
     input.value = [curve.x1, curve.y1, curve.x2, curve.y2].map(n => Number(n.toFixed(3))).join(", ");
   } else if (spring.type === "PHYSICAL") {
+    input.dataset.component = "physics";
     caption.textContent = [labels.stiffness, labels.damping, labels.mass].join(", ");
     input.value = [spring.stiffness, spring.damping, spring.mass].join(", ");
   } else {
+    input.dataset.component = "bounce";
     caption.textContent = labels.bounce;
     input.min = "0";
     input.max = "1";
@@ -64,19 +64,26 @@ export function showEasing(row, title, value, language, disabled, draft) {
   input.setAttribute("aria-label", caption.textContent + ": " + title);
 }
 
-export function readEasing(field) {
-  const current = field.easingValue;
+// Capture what was typed, but take sibling values from the last worker reply.
+export function easingEdit(field) {
   const text = field.value.trim();
+  const component = field.matches(".spring-mode") ? "mode" : field.dataset.component ?? "preset";
+  return (variable, mode) => {
+    if (variable.type === "EASING" && !mode.alias) return readEasing(component, text, mode.value);
+  };
+}
+
+function readEasing(component, text, current) {
   if (!text || !current) return;
   const spring = easingSpring(current);
-  if (field.matches(".spring-mode")) {
+  if (component === "mode") {
     if (!spring || !["TIME", "IOS_WEB", "ANDROID"].includes(text)) return;
     const { stiffness, damping, mass } = spring;
     const physics = { stiffness, damping, mass };
     return { easing: "CUSTOM_SPRING", spring: text === "TIME" ? physics :
       { ...physics, type: "PHYSICAL", platform: text } };
   }
-  if (field.matches("select")) {
+  if (component === "preset") {
     if (!presets.some(({ curve }) => curve === text)) return;
     if (text === "CUSTOM_CUBIC")
       return { easing: text, bezier: easingBezier(current) ?? easingBezier(easingPreset("OUT_CUBIC")) };
@@ -84,7 +91,8 @@ export function readEasing(field) {
       return { easing: text, spring: spring ?? springWithBounce(0) };
     return easingPreset(text);
   }
-  if (spring && spring.type !== "PHYSICAL") {
+  if (component === "bounce") {
+    if (!spring || spring.type === "PHYSICAL") return;
     const bounce = Number(text);
     if (bounce >= 0 && bounce <= 1) return { easing: "CUSTOM_SPRING", spring: springWithBounce(bounce) };
     return;
@@ -92,11 +100,12 @@ export function readEasing(field) {
   // Reject empty components and values that overflow FIG's single-precision fields.
   const parts = text.split(",").map(part => part.trim());
   if (parts.some(part => !part || !Number.isFinite(Math.fround(Number(part))))) return;
-  if (spring) {
+  if (component === "physics") {
+    if (spring?.type !== "PHYSICAL") return;
     const [stiffness, damping, mass] = parts.map(Number);
     if (parts.length === 3 && stiffness >= 1 && damping >= 0 && mass >= 0.1)
       return { easing: "CUSTOM_SPRING", spring: { ...spring, stiffness, damping, mass } };
     return;
   }
-  return parseCSSEasing("cubic-bezier(" + text + ")") ?? undefined;
+  if (easingBezier(current)) return parseCSSEasing("cubic-bezier(" + text + ")") ?? undefined;
 }

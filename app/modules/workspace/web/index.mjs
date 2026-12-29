@@ -19,7 +19,7 @@ import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, sliderHex, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
-import { easingControls, readEasing, showEasing } from "./variable-easing.mjs";
+import { easingControls, easingEdit, showEasing } from "./variable-easing.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
 import { createRoomId, createRoomLink, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
@@ -3156,10 +3156,10 @@ class Workspace {
     };
     this.variableValueGroup.onchange = ({ target }) => {
       this.valueDraft = null;
+      if (target.closest(".variable-easing")) return this.editVariableValue(target, easingEdit(target));
       this.editVariableValue(target, (variable, mode) => {
         if (target.matches(".variable-formula"))
           return mode.formula === undefined ? undefined : { formulaSource: target.value };
-        if (!mode.alias && variable.type === "EASING") return readEasing(target);
         if (!mode.alias && target.matches("input,textarea")) return variableInputValue(variable.type, target);
         const aliasId = target.value;
         if (mode.alias?.targets.some(option => option.id === aliasId)) return { aliasId };
@@ -7089,7 +7089,9 @@ class Workspace {
           continue;
         }
         if (variableValue) {
-          const intent = detachAlias ? this.variableValueIntent(variableValue.id, variableValue.modeId) : variableValue;
+          const intent = detachAlias || edit.easingEdit
+            ? this.variableValueIntent(variableValue.id, variableValue.modeId, edit.easingEdit)
+            : variableValue;
           if (intent) await this.applyOnce(intent);
           continue;
         }
@@ -8410,8 +8412,9 @@ class Workspace {
     const { variableId, modeId } = target.dataset;
     const intent = !target.disabled && this.variableValueIntent(variableId, modeId, readValue);
     if (!intent) return this.inspectVariableValues();
-    if (this.editing) this.pendingEdits.push({ variableValue: intent, detachAlias: !readValue });
-    else this.apply(intent);
+    if (!this.editing) return this.apply(intent);
+    this.pendingEdits.push({ variableValue: intent, detachAlias: !readValue,
+      easingEdit: target.closest(".variable-easing") ? readValue : undefined });
   }
   inspectVariableBrowser() {
     const [search, picker, layer, empty] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
