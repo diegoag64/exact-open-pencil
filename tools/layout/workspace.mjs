@@ -23,7 +23,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "canvas-gap": { type: "string" }, "canvas-counter-gap": { type: "string" },
     "suppress-canvas-gap-paint": { type: "boolean" }, "canvas-gap-editor": { type: "boolean" },
     "scrub-field": { type: "boolean" }, "cancel-spacing": { type: "boolean" },
-    "navigate-spacing": { type: "boolean" },
+    "navigate-spacing": { type: "boolean" }, "pan-spacing": { type: "boolean" },
     "canvas-padding": { type: "string" }, "canvas-padding-editor": { type: "boolean" },
     "suppress-canvas-padding-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
@@ -85,6 +85,17 @@ try {
       window.workspaceIntents = [];
       Worker.prototype.postMessage = function (message, ...args) {
         if (message?.op === "apply") window.workspaceIntents.push(structuredClone(message.intent));
+        if (window.holdPan && message?.op === "zoomPane") {
+          window.holdPan = false;
+          const receive = this.onmessage;
+          this.onmessage = event => {
+            if (!event.data.result?.rows) return receive.call(this, event);
+            window.resumePan = () => {
+              delete window.resumePan;
+              receive.call(this, event);
+            };
+          };
+        }
         if (window.holdSpacing && (message?.op === "draftCanvasGap" || message?.op === "draftCanvasPadding")) {
           window.holdSpacing = false;
           const receive = this.onmessage;
@@ -327,7 +338,7 @@ try {
         await expect.poll(async () => {
           const box = await editor.boundingBox();
           return Math.max(Math.abs(box.x + box.width / 2 - at.x - 18), Math.abs(box.y + box.height - at.y + 18));
-        }, { message: label + ": editor offset from pinned gap" }).toBeLessThan(1);
+        }, { message: label + ": editor offset from pinned tick" }).toBeLessThan(1);
       };
       const checkPreview = async (boxes, anchor, revision) => {
         if (gapEditor) await checkAnchor(anchor);
@@ -396,6 +407,105 @@ try {
           return bitmap;
         };
       });
+      if (values["pan-spacing"]) {
+        const middle = { button: "middle" };
+        const dragPan = async anchor => {
+          const before = await point(anchor);
+          const box = await canvas.boundingBox();
+          const x = Math.round(box.x + 100), y = Math.round(box.y + box.height - 110);
+          await page.mouse.move(x, y);
+          await page.mouse.down(middle);
+          await expect(editor, "Pan blurred the spacing editor").toBeFocused();
+          await page.mouse.move(x + 40, y + 36, { steps: 4 });
+          const checkPan = async () => {
+            const at = await point(anchor);
+            assert.equal(at.x - before.x, 40, "Canvas lost horizontal pan");
+            assert.equal(at.y - before.y, 36, "Canvas lost vertical pan");
+          };
+          await checkPan();
+          await checkAnchor(anchor);
+          await expect(editor).toHaveValue(String(value));
+          return checkPan;
+        };
+        // Release while the draft request still owns the worker, then allow
+        // the reflow to paint before delivering the camera acknowledgement.
+        await open(marks[0], start);
+        await page.evaluate(() => { window.holdSpacing = window.holdPan = true; });
+        await editor.fill(String(value));
+        await page.waitForFunction(() => !!window.resumeReply);
+        const released = await dragPan(marks[0]);
+        await page.mouse.up(middle);
+        await expect(board).toHaveAttribute("aria-busy", "true");
+        await page.evaluate(() => window.resumeReply());
+        await page.waitForFunction(() => !!window.resumePan);
+        await checkPreview(preview, marks[1], 0);
+        await released();
+        await checkAnchor(marks[1]);
+        await page.evaluate(() => window.resumePan());
+        await idle(0);
+        await released();
+        await checkAnchor(marks[1]);
+        await expect(editor).toBeFocused();
+        await expect(undo).toBeDisabled();
+        compareBoxes(await worker(root.id), expected[0], "Pan changed committed geometry");
+        await editor.fill(String(start));
+        await checkAnchor(marks[0]);
+        await editor.fill(String(value));
+        await checkPreview(preview, marks[1], 0);
+        await close("Escape", "cancelled after pan");
+        await released();
+
+        // Escape while dragging also discards the uncommitted camera.
+        await open(marks[0], start);
+        await editor.fill(String(value));
+        await checkPreview(preview, marks[1], 0);
+        await dragPan(marks[1]);
+        await close("Escape", "cancelled during pan");
+        await page.mouse.up(middle);
+        await released();
+
+        // Pan an already painted draft. Enter can beat the camera reply.
+        await open(marks[0], start);
+        await editor.fill(String(value));
+        await checkPreview(preview, marks[1], 0);
+        await canvas.evaluate(c => c.addEventListener("pointerdown", e => {
+          c.panPointer = e.pointerId;
+        }, { once: true }));
+        await dragPan(marks[1]);
+        await canvas.evaluate(c => c.releasePointerCapture(c.panPointer));
+        await page.mouse.up(middle);
+        await released();
+        await expect(editor).toBeFocused();
+        await checkAnchor(marks[1]);
+        await checkPreview(preview, marks[1], 0);
+        const moved = await dragPan(marks[1]);
+        await checkPreview(preview, marks[1], 0);
+        if (visual) await page.screenshot({ path: visual });
+        await page.evaluate(() => { window.holdPan = true; });
+        await page.mouse.up(middle);
+        await page.waitForFunction(() => !!window.resumePan);
+        await expect(editor).toBeFocused();
+        await moved();
+        await checkAnchor(marks[1]);
+        const canLeave = () => page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+        assert.equal(await canLeave(), true, "A camera change alone blocked reload");
+        await close("Enter");
+        assert.equal(await canLeave(), false, "Reload would discard the submitted spacing edit");
+        await page.evaluate(() => window.resumePan());
+        await check(label + " committed after pan", 1, value, true);
+        await moved();
+        await undo.click();
+        await check(label + " undone", 2, start, false, expected[0]);
+        await expect(undo).toBeDisabled();
+        await redo.click();
+        await check(label + " redone", 3, value, true, expected[1]);
+        await expect(redo).toBeDisabled();
+        assert.deepEqual(await edits(), [command(value), { kind: "undo" }, { kind: "redo" }]);
+        await saveAndReopen(3, expected[1]);
+        assert.deepEqual(errors, []);
+        console.log("Passed " + label + " pan · Chromium " + browser.version());
+        break spacingChecks;
+      }
       if (values["navigate-spacing"]) {
         const firstPage = await board.getAttribute("data-page");
         const returnToColumn = async revision => {

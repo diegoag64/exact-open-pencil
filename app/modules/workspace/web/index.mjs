@@ -3351,10 +3351,10 @@ class Workspace {
       if (this.zoomKey) this.setZoomCursor("");
       this.zoomKey = null;
     };
-    this.cancelMove = () => {
+    this.cancelMove = ({ keepSpacing = false } = {}) => {
       const pathEdit = this.pathEdit;
       this.pathEdit = null;
-      const spacingEditor = this.closeCanvasSpacingEditor();
+      const spacingEditor = !keepSpacing && this.closeCanvasSpacingEditor();
       this.drawTool = null;
       this.syncModeTools();
       const pen = this.penDraft;
@@ -3453,7 +3453,9 @@ class Workspace {
     for (const { canvas } of this.panes) this.observer.observe(canvas);
   }
   beforeUnload(event) {
-    const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
+    // A submitted spacing edit can still be waiting for the camera reply.
+    const working = this.pendingEdits.some(edit => edit.spacing) ||
+      (this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit));
     const label = this.textSelection;
     const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
     if (working || notesDraft || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
@@ -6600,7 +6602,7 @@ class Workspace {
     }
     const page = (this.state.panePages?.[index] ?? this.state).page;
     const showResolved = this.find(".room-show-resolved input").checked;
-    const preview = this.drag?.canvas === pane.canvas && this.drag.pan;
+    const preview = this.panPreview(pane);
     const scale = preview?.zoom ?? pane.scale;
     pane.pins.parentElement.style.height = pane.canvas.clientHeight + "px";
     pane.pins.style.transform = `translate(${preview?.left ?? pane.left}px, ${preview?.top ?? pane.top}px)`;
@@ -9645,10 +9647,12 @@ class Workspace {
     const top = pane.top = anchor?.top ?? offset(height, y, h, 40, camera?.y);
     // Navigation still needs the current camera while drawing is unavailable.
     if (pane.lost) return;
-    const preview = this.drag?.canvas === canvas && this.drag.pan;
+    const preview = this.panPreview(pane);
     const displayScale = preview?.zoom ?? scale;
+    const displayLeft = preview?.left ?? left;
+    const displayTop = preview?.top ?? top;
     ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio,
-      (preview ? preview.left : left) * ratio, (preview ? preview.top : top) * ratio);
+      displayLeft * ratio, displayTop * ratio);
     const moving = this.drag?.reorderDraft ? null : this.drag ?? this.pendingMove;
     const selection = this.drag?.canvas === canvas && this.drag.boxIds
       || this.state.paneSelections?.[index] || this.state.selection;
@@ -9849,15 +9853,15 @@ class Workspace {
     }
     const spacingHover = this.hover?.index === index && this.hover.spacingRow && this.hover;
     if (canvasSpacing) {
-      const { row, mark, preview } = canvasSpacing;
-      const tick = preview?.tick ?? mark.tick;
-      drawCanvasSpacing(ctx, row, preview?.marks ?? canvasSpacingMarks(row), spacingEditor ? null : tick,
-        preview?.value ?? row[mark.field], displayScale);
+      const { row, mark, preview: spacing } = canvasSpacing;
+      const tick = spacing?.tick ?? mark.tick;
+      drawCanvasSpacing(ctx, row, spacing?.marks ?? canvasSpacingMarks(row), spacingEditor ? null : tick,
+        spacing?.value ?? row[mark.field], displayScale);
       if (spacingEditor) {
         const { input } = spacingEditor;
         const half = input.offsetWidth / 2;
-        const x = Math.max(half + 4, Math.min(width - half - 4, left + (row.x + tick.x) * scale + 18));
-        const y = Math.max(input.offsetHeight + 4, Math.min(height - 4, top + (row.y + tick.y) * scale - 18));
+        const x = Math.max(half + 4, Math.min(width - half - 4, displayLeft + (row.x + tick.x) * displayScale + 18));
+        const y = Math.max(input.offsetHeight + 4, Math.min(height - 4, displayTop + (row.y + tick.y) * displayScale - 18));
         input.style.left = canvas.offsetLeft + x + "px";
         input.style.top = canvas.offsetTop + y + "px";
       }
@@ -10258,13 +10262,19 @@ class Workspace {
       canvas.style.cursor = grab;
     }
   }
-  navigate(index, camera) {
+  panPreview(pane) {
+    return this.drag?.canvas === pane.canvas ? this.drag.pan : pane.releasedPan;
+  }
+  navigate(index, camera, pan) {
     const pane = this.panes[index];
     if (pane.requestedCamera) {
       pane.requestedCamera = camera;
       return;
     }
     return this.run(async () => {
+      // A spacing raster may finish between pointer-up and the camera reply.
+      // Keep that repaint on the last displayed frame.
+      if (pan && this.canvasSpacingEditor?.canvas === pane.canvas) pane.releasedPan = pan;
       pane.requestedCamera = camera;
       try {
         do {
@@ -10273,6 +10283,15 @@ class Workspace {
         } while (!this.closed && pane.requestedCamera !== camera);
       } finally {
         delete pane.requestedCamera;
+        if (pane.releasedPan) {
+          delete pane.releasedPan;
+          if (!this.closed) this.paintPane(pane, index);
+        }
+      }
+      const pending = this.pendingEdits.find(edit => edit.spacing);
+      if (pending?.current()) {
+        await this.applyOnce(pending.spacing);
+        if (!this.closed) this.showRevision();
       }
       // Keep keyboard zoom and page shortcuts on the newly active canvas.
       if (!this.closed && this.host.shadowRoot.activeElement?.matches("canvas"))
@@ -11005,11 +11024,16 @@ class Workspace {
       const finish = (cancel, restoreFocus) => {
         if (this.canvasSpacingEditor !== draft) return;
         const value = cancel ? undefined : number();
-        const commit = !this.busy && value !== undefined && value !== current && currentSpacing(draft);
+        const commit = value !== undefined && value !== current && currentSpacing(draft);
         this.closeCanvasSpacingEditor();
-        this.paintPane(pane, index);
+        if (this.drag?.canvas === c && this.drag.pan) this.cancelMove();
+        else this.paintPane(pane, index);
         if (restoreFocus) c.focus({ preventScroll: true });
-        if (commit) this.apply({ kind: "layout", id: row.id, field, value });
+        if (!commit) return;
+        const layout = { kind: "layout", id: row.id, field, value };
+        if (this.navigating && pane.requestedCamera)
+          this.pendingEdits.push({ spacing: layout, current: () => currentSpacing(draft) });
+        else if (!this.busy) this.apply(layout);
       };
       let drag;
       input.onpointerdown = event => {
@@ -11173,7 +11197,7 @@ class Workspace {
         if (this.busy || pane.scale < minZoom) return;
         // Keep keyboard cancellation on the active pane until the camera
         // commits, so a cancelled preview never switches the worker view.
-        this.activeCanvas().focus();
+        if (this.canvasSpacingEditor?.canvas !== c) this.activeCanvas().focus();
         if (this.busy) return;
         this.cancelWheel();
         c.setPointerCapture(e.pointerId);
@@ -11908,7 +11932,7 @@ class Workspace {
           y: (c.clientHeight / 2 - pan.top) / pane.scale,
           zoom: pane.scale,
         };
-        return this.navigate(index, camera);
+        return this.navigate(index, camera, pan);
       }
       if (dragStarted) {
         if (duplicate && !dx && !dy) return this.paint();
@@ -11962,7 +11986,7 @@ class Workspace {
     const cancelPreview = () => {
       const hand = this.drag?.pan && this.hand;
       const zoomKey = this.zoomKey;
-      this.cancelMove();
+      this.cancelMove({ keepSpacing: !!this.drag?.pan });
       if (zoomKey && this.host.shadowRoot.activeElement === zoomKey.canvas) {
         this.zoomKey = zoomKey;
         zoomAlt(zoomKey.out);

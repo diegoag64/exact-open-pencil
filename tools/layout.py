@@ -17,11 +17,11 @@ TAFFY = "taffy-15f262bc037c8d91ec6b6cebdb1a736e65d68389"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–33)")
-    parser.add_argument("--step", choices=tuple(map(str, range(1, 34))), default="1",
-                        help="session suite (1–3), FIG worker (4), or web workspace (5–33)")
+    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–34)")
+    parser.add_argument("--step", choices=tuple(map(str, range(1, 35))), default="1",
+                        help="session suite (1–3), FIG worker (4), or web workspace (5–34)")
     parser.add_argument("--suppress-gap-paint", action="store_true", help="steps 5 and 12 negative control")
-    parser.add_argument("--stale-save-bytes", action="store_true", help="steps 6, 13 and 29–33 negative control")
+    parser.add_argument("--stale-save-bytes", action="store_true", help="steps 6, 13 and 29–34 negative control")
     parser.add_argument("--suppress-padding-paint", action="store_true", help="steps 7–9 negative control")
     parser.add_argument("--suppress-alignment-paint", action="store_true", help="step 10 negative control")
     parser.add_argument("--suppress-sizing-paint", action="store_true", help="step 11 negative control")
@@ -31,13 +31,13 @@ def main():
     parser.add_argument("--suppress-grid-track-paint", action="store_true", help="step 17 negative control")
     parser.add_argument("--suppress-reorder-paint", action="store_true", help="step 18 negative control")
     parser.add_argument("--suppress-canvas-reorder-paint", action="store_true", help="step 19 negative control")
-    parser.add_argument("--suppress-canvas-gap-paint", action="store_true", help="steps 20, 21 and 30–33 negative control")
+    parser.add_argument("--suppress-canvas-gap-paint", action="store_true", help="steps 20, 21 and 30–34 negative control")
     parser.add_argument("--suppress-canvas-padding-paint", action="store_true", help="steps 22–29 negative control")
     args = parser.parse_args()
     if args.suppress_gap_paint and args.step not in ("5", "12"):
         parser.error("--suppress-gap-paint requires --step 5 or 12")
-    if args.stale_save_bytes and args.step not in ("6", "13", "29", "30", "31", "32", "33"):
-        parser.error("--stale-save-bytes requires --step 6, 13 or 29–33")
+    if args.stale_save_bytes and args.step not in ("6", "13", "29", "30", "31", "32", "33", "34"):
+        parser.error("--stale-save-bytes requires --step 6, 13 or 29–34")
     if args.suppress_padding_paint and args.step not in ("7", "8", "9"):
         parser.error("--suppress-padding-paint requires --step 7, 8 or 9")
     if args.suppress_alignment_paint and args.step != "10":
@@ -56,8 +56,8 @@ def main():
         parser.error("--suppress-reorder-paint requires --step 18")
     if args.suppress_canvas_reorder_paint and args.step != "19":
         parser.error("--suppress-canvas-reorder-paint requires --step 19")
-    if args.suppress_canvas_gap_paint and args.step not in ("20", "21", "30", "31", "32", "33"):
-        parser.error("--suppress-canvas-gap-paint requires --step 20, 21 or 30–33")
+    if args.suppress_canvas_gap_paint and args.step not in ("20", "21", "30", "31", "32", "33", "34"):
+        parser.error("--suppress-canvas-gap-paint requires --step 20, 21 or 30–34")
     if args.suppress_canvas_padding_paint and not 22 <= int(args.step) <= 29:
         parser.error("--suppress-canvas-padding-paint requires --step 22–29")
     bun = runtime()
@@ -83,8 +83,8 @@ def main():
                     sys.exit("Wrong SDK")
                 os.environ["EXACT_ROOT"] = str(SDK)
                 build(work, work / "dist", True, edit_content=args.step == "13", automation=args.step == "32")
-            if args.step in ("19", "20", "21", "30", "31", "32", "33"):
-                flow_step = {"30": "20", "31": "20", "33": "32"}.get(args.step, args.step)
+            if args.step in ("19", "20", "21", "30", "31", "32", "33", "34"):
+                flow_step = {"30": "20", "31": "20", "33": "32", "34": "32"}.get(args.step, args.step)
                 if args.step == "32":
                     shutil.copyfile(ROOT / "engine/automation-browser.mjs", work / "dist/automation-browser.mjs")
                 modes = {
@@ -107,7 +107,7 @@ def main():
                     if args.step == "31":
                         command.append("--scrub-field")
                     if flow_step == "32":
-                        scenario = "--cancel-spacing" if args.step == "32" else "--navigate-spacing"
+                        scenario = {"32": "--cancel-spacing", "33": "--navigate-spacing", "34": "--pan-spacing"}[args.step]
                         command.extend([flag + "-editor", scenario, "--bun", bun])
                     if args.stale_save_bytes:
                         command.append("--stale-save-bytes")
