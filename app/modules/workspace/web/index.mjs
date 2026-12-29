@@ -6486,6 +6486,7 @@ class Workspace {
       item.append(name, body);
       items.push(item);
     }
+    list.tabIndex = items.length ? 0 : -1;
     list.replaceChildren(...items);
   }
   roomViewport() {

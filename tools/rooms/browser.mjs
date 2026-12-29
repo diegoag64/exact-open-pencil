@@ -78,6 +78,16 @@ async function checkComments(host, guest) {
     await expect(comments(page).last().locator("p")).toHaveText("Looks good");
   }
   if (process.env.ROOM_COMMENTS_SCREENSHOT) await host.screenshot({ path: process.env.ROOM_COMMENTS_SCREENSHOT });
+  const list = guest.getByRole("list", { name: "Comments on this page" });
+  await expect(list).toHaveAttribute("tabindex", "0");
+  await guest.waitForFunction(() => !workspace.busy);
+  await composer.fill("Long comment\n".repeat(20));
+  await composer.press("Enter");
+  await expect(comments(host)).toHaveCount(3);
+  await composer.press("Shift+Tab");
+  await expect(list).toBeFocused();
+  await list.press("End");
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
   console.log("PASS page comments by keyboard and button on both WebRTC peers");
 }
 
