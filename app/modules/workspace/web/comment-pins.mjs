@@ -1,8 +1,24 @@
-import { groupMarks } from "./zoom.mjs";
+import { computeBounds, fitViewport, groupMarks, SELECTION_INSETS } from "./zoom.mjs";
 
 // OpenPencil's usePinClusters measures the centers of 32 px bubbles in the
 // translated layer. Pan moves the layer, so only zoom changes the groups.
 const gap = 28;
+
+// Fit the tips in document space. Stop once the nearest pair clears the
+// gap by 25% on either axis. Coincident tips use Core's full zoom range.
+export function clusterCamera(members, width, height) {
+  let nearest = Infinity;
+  const points = members.map(({ thread: { x, y } }) => ({ x, y, width: 0, height: 0 }));
+  for (const [index, a] of points.entries()) {
+    for (let i = 0; i < index; i++) {
+      const b = points[i];
+      nearest = Math.min(nearest, Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)));
+    }
+  }
+  const cap = nearest > 0 ? gap * 1.25 / nearest : undefined;
+  const { zoom, panX, panY } = fitViewport(computeBounds(points), { width, height }, SELECTION_INSETS, cap);
+  return { x: (width / 2 - panX) / zoom, y: (height / 2 - panY) / zoom, zoom };
+}
 
 function center(pins) {
   let x = 0, y = 0;

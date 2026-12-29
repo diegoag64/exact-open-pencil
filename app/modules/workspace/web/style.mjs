@@ -159,10 +159,12 @@ main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-
 section {position:relative;overflow:hidden;min-width:0;min-height:0;display:flex;flex-direction:column}
 .pair > section {min-width:160px;min-height:86px}
 section > canvas {flex:1;min-height:0}
-.comment-layer {position:absolute;inset:auto 0 0;height:0;overflow:hidden;pointer-events:none;user-select:none;direction:ltr}
+.comment-layer {position:absolute;inset:auto 0 0;height:0;overflow:clip;pointer-events:none;user-select:none;direction:ltr}
 /* Keep all bubble backgrounds behind the counts in the translated pins
    layer. A transform on each cluster would isolate its stacking order. */
-[data-slot=comment-cluster] {position:absolute;display:grid;place-items:center;margin:-32px 0 0 -32px;width:64px;height:64px;color:var(--surface);font:500 14px system-ui}
+button[data-slot=comment-cluster] {position:absolute;display:grid;place-items:center;margin:-32px 0 0 -32px;width:64px;height:64px;border-radius:50%;background:transparent;color:var(--surface);font:500 14px system-ui;pointer-events:auto}
+[data-slot=comment-cluster] span {z-index:1}
+[data-slot=comment-cluster]:focus-visible,[data-slot=comment-pin]:focus-visible {outline:2px solid var(--primary);outline-offset:2px}
 [data-slot=comment-cluster]::before {content:"";inset:0;z-index:-1;border-radius:50%}
 [data-slot=comment-pin],[data-slot=comment-cluster]::before {position:absolute;background:var(--panel);box-shadow:0 0 0 1px #0002,0 2px 6px #0002}
 [data-slot=comment-pin] {transform:translateY(-100%);padding:4px;border-radius:16px 16px 16px 0}

@@ -1,7 +1,7 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
-import { groupCommentPins } from "./comment-pins.mjs";
+import { clusterCamera, groupCommentPins } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -6602,28 +6602,57 @@ class Workspace {
     const showResolved = this.find(".room-show-resolved input").checked;
     const preview = this.drag?.canvas === pane.canvas && this.drag.pan;
     const scale = preview?.zoom ?? pane.scale;
-    pane.pins.parentElement.style.height = pane.canvas.clientHeight + "px";
-    pane.pins.style.transform = `translate(${preview?.left ?? pane.left}px, ${preview?.top ?? pane.top}px)`;
+    const left = preview?.left ?? pane.left, top = preview?.top ?? pane.top;
+    const width = pane.canvas.clientWidth, height = pane.canvas.clientHeight;
+    pane.pins.parentElement.style.height = height + "px";
+    pane.pins.style.transform = `translate(${left}px, ${top}px)`;
+    // Skip fully clipped buttons in the tab order even on pan-only frames.
+    const clip = ({ button, rect }) => {
+      const x = rect.x + left, y = rect.y + top;
+      const outside = x <= -32 || x >= width + 32 || y <= -32 || y >= height + 32;
+      if (button.inert !== outside) button.inert = outside;
+    };
     // A pan only translates the group. Rebuild bubbles when their content or spacing changes.
     if (prior?.comments === comments && prior.page === page &&
-        prior.showResolved === showResolved && prior.scale === scale && prior.language === this.language) return;
-    pane.pinState = { comments, page, showResolved, scale, language: this.language };
+        prior.showResolved === showResolved && prior.scale === scale && prior.language === this.language)
+      return prior.clusters.forEach(clip);
     const visible = comments.filter(thread => thread.pageId === page && (showResolved || !thread.resolved));
+    // Check focus at paint time. The user may have moved it while the
+    // camera was in flight, or the first member may still be clustered.
+    const focused = this.host.shadowRoot.activeElement;
+    const focusId = prior?.page === page && pane.pins.contains(focused) ? focused.dataset.focusThread : null;
+    let nextFocus;
     const clusters = [];
     const pins = [];
     for (const { item: members, rect } of groupCommentPins(visible, scale)) {
-      const pin = document.createElement("div");
-      pin.setAttribute("role", "img");
+      const pin = document.createElement(members.length > 1 ? "button" : "div");
+      pin.dataset.focusThread = members[0].thread.id;
+      if (focusId && members.some(({ thread }) => thread.id === focusId)) nextFocus = pin;
       if (members.length > 1) {
+        pin.type = "button";
         pin.dataset.slot = "comment-cluster";
         pin.setAttribute("aria-label", roomClusterLabels[this.language].replace("{count}", members.length));
-        pin.textContent = String(members.length);
+        pin.appendChild(document.createElement("span")).textContent = String(members.length);
         pin.style.left = rect.x + "px";
         pin.style.top = rect.y + "px";
-        clusters.push(pin);
+        pin.onpointerdown = event => event.stopPropagation();
+        pin.onmousedown = event => event.preventDefault();
+        pin.onwheel = event => {
+          event.preventDefault();
+          pane.canvas.dispatchEvent(new WheelEvent("wheel", event));
+        };
+        pin.onclick = event => {
+          event.stopPropagation();
+          if (this.drag || this.resizing || this.inspectorBlocksNavigation()) return;
+          this.cancelWheel();
+          this.navigate(index, clusterCamera(members, pane.canvas.clientWidth, pane.canvas.clientHeight));
+        };
+        clusters.push({ button: pin, rect });
         continue;
       }
       const { thread } = members[0];
+      pin.setAttribute("role", "img");
+      pin.tabIndex = -1;
       pin.dataset.slot = "comment-pin";
       pin.toggleAttribute("data-resolved", thread.resolved);
       pin.setAttribute("aria-label", thread.author + ": " + thread.text.replace(/\s+/gu, " ").trim());
@@ -6636,7 +6665,10 @@ class Workspace {
       pin.append(avatar);
       pins.push(pin);
     }
-    pane.pins.replaceChildren(...clusters, ...pins);
+    pane.pinState = { comments, page, showResolved, scale, language: this.language, clusters };
+    clusters.forEach(clip);
+    pane.pins.replaceChildren(...clusters.map(cluster => cluster.button), ...pins);
+    nextFocus?.focus({ preventScroll: true });
   }
   renderRoomComments(room) {
     this.find(".room-comments .room-error").hidden = true;
