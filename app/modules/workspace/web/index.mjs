@@ -1,7 +1,7 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, slideMoveLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
-import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard } from "./comment-pins.mjs";
+import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -3386,7 +3386,7 @@ class Workspace {
       this.zoomKey = null;
     };
     this.cancelMove = ({ keepSpacing = false } = {}) => {
-      if (this.drag?.pin) return this.drag.cancel();
+      if (this.drag?.pinPane) return this.drag.cancel();
       const pathEdit = this.pathEdit;
       this.pathEdit = null;
       const spacingEditor = !keepSpacing && this.closeCanvasSpacingEditor();
@@ -6554,7 +6554,7 @@ class Workspace {
   disposeRoom(tab) {
     const room = tab.room;
     if (!room) return;
-    if (this.drag?.room === room) this.drag.cancel();
+    if (this.drag?.pinPane && tab === this.tabs.get(this.active)) this.drag.cancel();
     if (room.listener) tab.worker.removeEventListener("message", room.listener);
     if (room.cursorFrame) cancelAnimationFrame(room.cursorFrame);
     room.dispose?.();
@@ -6737,56 +6737,20 @@ class Workspace {
     const tab = this.tabs.get(this.active);
     const room = tab?.room;
     if (this.drag || this.resizing || !room?.hasDocument || this.inspectorBlocksNavigation()) return;
+    this.cancelWheel();
     const { revision, paneVisits, visit } = this.state;
-    const pin = press.currentTarget;
-    const pointer = press.pointerId;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const place = ({ x, y }) => {
-      pin.style.left = x * scale + "px";
-      pin.style.top = y * scale + "px";
-      if (this.openPin?.pane === pane && this.openPin.thread === thread)
-        placeThreadCard(this.threadCard, pane.canvas, pane.left + x * scale, pane.top + y * scale);
-    };
-    const finish = cancelled => {
-      const { at } = drag;
-      controller.abort();
+    const card = this.openPin?.pane === pane && this.openPin.thread === thread ? this.threadCard : null;
+    this.drag = trackPinDrag(press, pane, thread, scale, card, (cancelled, at) => {
       this.drag = null;
-      if (cancelled || at) suppressClick();
-      if (cancelled && pin.hasPointerCapture(pointer)) pin.releasePointerCapture(pointer);
-      if (!at) return;
-      pin.removeAttribute("data-dragging");
-      place(thread);
-      if (cancelled || !pin.isConnected || this.tabs.get(this.active)?.room !== room ||
+      if (!cancelled && !at) return;
+      suppressClick();
+      if (cancelled || !pane.section.isConnected || this.tabs.get(this.active)?.room !== room ||
           (at.x === thread.x && at.y === thread.y)) return;
       void this.run(() => this.ask(tab.worker, {
         op: "roomMoveComment", roomId: room.id, pageId: thread.pageId, threadId: thread.id,
         revision, pane: index, visit: paneVisits?.[index] ?? visit, ...at,
       }), false, true, true);
-    };
-    const drag = this.drag = { pin, pinPane: pane, room, cancel: () => finish(true) };
-    pin.setPointerCapture(pointer);
-    // Move the captured button in place. Regrouping during preview can
-    // detach it just as it crosses another pin.
-    pin.addEventListener("pointermove", event => {
-      if (event.pointerId !== pointer) return;
-      const dx = event.clientX - press.clientX, dy = event.clientY - press.clientY;
-      if (!drag.at && Math.hypot(dx, dy) < 3) return;
-      drag.at = { x: thread.x + dx / scale, y: thread.y + dy / scale };
-      pin.toggleAttribute("data-dragging", true);
-      place(drag.at);
-    }, { signal });
-    const end = event => {
-      if (event.pointerId === pointer) finish(event.type !== "pointerup");
-    };
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
-      pin.addEventListener(type, end, { signal });
-    window.addEventListener("keydown", event => {
-      if (event.key !== "Escape" || event.isComposing) return;
-      event.stopPropagation();
-      event.preventDefault();
-      drag.cancel();
-    }, { signal, capture: true });
+    });
   }
   renderCommentPins(pane, index, comments) {
     const prior = pane.pinState;
@@ -6850,7 +6814,7 @@ class Workspace {
       pin.onmousedown = event => event.preventDefault();
       pin.onwheel = event => {
         event.preventDefault();
-        if (this.drag?.pin) this.drag.cancel();
+        if (this.drag?.pinPane) this.drag.cancel();
         pane.canvas.dispatchEvent(new WheelEvent("wheel", event));
       };
       pin.onclick = event => {

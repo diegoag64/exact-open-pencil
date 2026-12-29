@@ -187,18 +187,35 @@ async function checkPinDrag(host, guest, tip, moveLayer) {
   await host.mouse.up();
   await expect(cardReply(host)).toHaveValue("Draft while moving");
   await host.keyboard.press("Escape");
-  for (const event of ["pointercancel", "lostpointercapture"]) {
+  for (const event of ["pointercancel", "lostpointercapture", "blur"]) {
     await press(host, -40, -40);
-    await spacingPin(host).dispatchEvent(event, { pointerId: 1 });
+    if (event === "blur") await host.evaluate(() => window.dispatchEvent(new Event("blur")));
+    else await spacingPin(host).dispatchEvent(event, { pointerId: 1 });
     await host.mouse.up();
     await tip(host, 160, 130);
     await expect(card(host)).toHaveCount(0);
   }
+  const session = await host.context().newCDPSession(host);
+  const box = await spacingPin(host).boundingBox();
+  const finger = { x: box.x + 16, y: box.y + 16 };
+  const touch = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await touch("touchStart", [finger]);
+  await touch("touchMove", [{ ...finger, x: finger.x - 40 }]);
+  await tip(host, 120, 130);
+  await touch("touchCancel", []);
+  await session.detach();
+  await tip(host, 160, 130);
   assert.deepEqual(await Promise.all(peers.map(state)), clean);
   const share = guest.getByRole("button", { name: "Share", exact: true });
   await share.click();
   await checkDrop(guest, 60, 40, 160, 120, null, 0, 0);
+  // The guest starts a drag against the old graph. A peer edit invalidates
+  // the captured pin, so the eventual release cannot overwrite the edit.
+  await press(guest, -60, -40);
+  await expect(spacingPin(guest)).toHaveAttribute("data-dragging", "");
   await moveLayer(60);
+  await expect(spacingPin(guest)).not.toHaveAttribute("data-dragging", "");
+  await guest.mouse.up();
   await tip(guest, 80, 60);
   await moveLayer(40);
   await checkDrop(guest, -80, -60, 80, 60, original.nodeId, 40, 30);
@@ -251,6 +268,20 @@ async function checkPinPlacement(host, guest, moveLayer) {
   await host.evaluate(() => workspace.command("nextPage"));
   await expect(pins(panes.nth(1))).toHaveCount(0);
   await expect(pins(panes.first())).toHaveCount(1);
+  // Move the pin in the inactive pane while the active one visits page 2.
+  const box = await spacingPin(panes.first()).boundingBox();
+  await host.mouse.move(box.x + 8, box.y + 24);
+  await host.mouse.down();
+  await host.mouse.move(box.x - 32, box.y + 24);
+  await host.mouse.up();
+  await tip(guest, -20, 0);
+  await expect(pins(panes.nth(1))).toHaveCount(0);
+  await host.waitForFunction(() => !workspace.busy && workspace.state.activePane === 1);
+  await host.mouse.down();
+  await host.mouse.move(box.x + 8, box.y + 24);
+  await host.mouse.up();
+  await tip(guest, 0, 0);
+  await host.waitForFunction(() => !workspace.busy);
   await host.evaluate(() => workspace.command("closePane", { index: 1 }));
   await tip(host, 120, 90);
   await share.click();

@@ -73,6 +73,52 @@ export function appendReplies(container, thread) {
   }
 }
 
+// Keep the captured button in place in the DOM. Rebuilding the cluster
+// list mid-drag can detach it just as it crosses another pin.
+export function trackPinDrag(press, pane, thread, scale, card, finish) {
+  const pin = press.currentTarget;
+  const pointer = press.pointerId;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const place = ({ x, y }) => {
+    pin.style.left = x * scale + "px";
+    pin.style.top = y * scale + "px";
+    if (card) placeThreadCard(card, pane.canvas, pane.left + x * scale, pane.top + y * scale);
+  };
+  const end = cancelled => {
+    controller.abort();
+    if (cancelled && pin.hasPointerCapture(pointer)) pin.releasePointerCapture(pointer);
+    if (drag.at) {
+      pin.removeAttribute("data-dragging");
+      place(thread);
+    }
+    finish(cancelled, drag.at);
+  };
+  const drag = { pinPane: pane, cancel: () => end(true) };
+  pin.setPointerCapture(pointer);
+  pin.addEventListener("pointermove", event => {
+    if (event.pointerId !== pointer) return;
+    const dx = event.clientX - press.clientX, dy = event.clientY - press.clientY;
+    if (!drag.at && Math.hypot(dx, dy) < 3) return;
+    drag.at = { x: thread.x + dx / scale, y: thread.y + dy / scale };
+    pin.toggleAttribute("data-dragging", true);
+    place(drag.at);
+  }, { signal });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    pin.addEventListener(type, event => {
+      if (event.pointerId === pointer) end(type !== "pointerup");
+    }, { signal });
+  }
+  // Escape cancels the gesture before an open thread can dismiss itself.
+  window.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.isComposing) return;
+    event.stopPropagation();
+    event.preventDefault();
+    drag.cancel();
+  }, { signal, capture: true });
+  return drag;
+}
+
 // A pin rises 32 px above its tip. Keep an 8 px gap on whichever side fits.
 export function placeThreadCard(card, canvas, x, y) {
   const bounds = canvas.getBoundingClientRect();
