@@ -1,6 +1,8 @@
 // Text in fonts macOS installs, and in scripts Inter lacks, drawn by Core with
 // a loader over the system's font folders. Written for the Mac host's check.
+import assert from "node:assert/strict";
 import { open, readdir, stat } from "node:fs/promises";
+import { limitAsync } from "es-toolkit/promise";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { figFormat } from "@open-pencil/core/io";
 import { renderNodesToPixels, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
@@ -51,9 +53,23 @@ for (const folder of ["/System/Library/Fonts", "/System/Library/Fonts/Supplement
     } }), face => ({ file, face })));
     await handle.close();
   }
-fontManager.setHostFontLoader((family, style = "Regular") => loadInstalledFace(faces, family, style,
-  async ({ file, face }) => ({ data: new Uint8Array(await Bun.file(file).arrayBuffer()), index: face.index })));
+
+async function readFace({ file, face }) {
+  return { data: new Uint8Array(await Bun.file(file).arrayBuffer()), index: face.index };
+}
+
+// Core prepares scripts concurrently and appends to one CJK list as faces
+// arrive. Serve its requests in order so disk timing cannot pick the glyphs.
+const requested = new Set();
+const loadFace = limitAsync((family, style = "Regular") => loadInstalledFace(faces, family, style, readFace), 1);
+fontManager.setHostFontLoader((family, style) => {
+  requested.add(family);
+  return loadFace(family, style);
+});
 const drawn = await draw();
+const fallbacks = fontManager.getCJKFallbackFamilies();
+assert.deepEqual(fallbacks, [...requested].filter(family => fallbacks.includes(family)),
+  "Installed CJK fallbacks arrived out of request order");
 await Bun.write(path + "-installed.rgba", drawn);
 await Bun.write(path + "-installed.fig", file);
 await Bun.write(path + "-installed-plain.rgba", plain);

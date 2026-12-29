@@ -20,6 +20,7 @@
 | `0402/browser-pins` | Web room pins follow a shared layer on both peers. Each pane shows its own page at the displayed pan and zoom, with fixed-size pins that respect the local resolved filter. (Step 11) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-clusters` | Visible web room pins less than 28 CSS px apart on both axes join a count bubble, including bridges and overlapping centers. Zoom separates pins per pane. Resolution and local filters update counts on two WebRTC peers. (Step 12) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-cluster-activation` | Clicking or pressing Enter on a count fits its pins in that pane. Focus follows the first pin or its new cluster unless the user moves it. Other cameras and comment drafts survive on both WebRTC peers. (Step 13) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-pin-threads` | Click, Enter or Space opens the pin's thread and focuses Reply. The active pin stays separate in its pane. A reply draft survives closing and remote resolution. Both WebRTC peers save the posted reply. (Step 14) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -128,8 +129,18 @@ middle drag and pinch over counts, Tab near clipped corners and
 finishing a text edit in another pane. The hostless provider and
 demo loader checks still stop at the Step 12 limits on macOS.
 
-Next, open an individual canvas pin's thread by click and keyboard.
-Keep the open pin out of clusters as in `CommentsLayer.vue` and check
-draft recovery on close and remote resolution. Native room controls,
-LLP 0202 and LLP 0301 are still open.
+[Step 14 evidence](../evidence/0402.md#step-14-web-room-pin-threads)
+covers the individual pin buttons and anchored thread card. The base
+focused an image after splitting a cluster. The card now shares reply
+drafts with Share. Escape returns focus to the pin or its new cluster.
+Both peers saved the multiline reply after remote resolution and
+reopening. Dropping the draft on close or regrouping the active pin
+failed the probe. Wheel, middle drag and touch pinch passed on both
+pins and counts. Review checks also cover Z-click, Z-drag, scrolling
+through the conversation and closing via the pin down to 480 × 260.
+The hostless provider and demo loader limits persist.
+
+Next, move an individual pin by dragging it as in `usePinDrag.ts`.
+Check click suppression, anchor positions and saved FIGs on both peers.
+Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
