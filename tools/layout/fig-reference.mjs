@@ -23,7 +23,7 @@ const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
 const navigation = step === "33";
 const panSpacing = step === "34";
-const sizeLimit = { 35: "minWidth", 36: "maxWidth", 37: "minHeight", 38: "maxHeight" }[step];
+const sizeLimit = { 35: "minWidth", 36: "maxWidth", 37: "minHeight", 38: "maxHeight", 39: "current" }[step];
 const cancelSpacing = step === "32" || navigation;
 const gapEditor = step === "30" || step === "31" || ((cancelSpacing || panSpacing) && canvasMode === "column");
 const canvasGap = step === "20" || crossGap || gapEditor;
@@ -61,10 +61,11 @@ const frame = graph.createNode("FRAME", page.id, {
   ...(step === "9" ? { paddingRight: 12 } : {}),
   ...(sizeLimit ? { counterAxisSizing: "HUG", counterAxisAlign: "CENTER", paddingRight: 8.75 } : {}),
   ...(step === "36" ? { paddingLeft: 0, paddingRight: 0 } : {}),
-  ...(["37", "38"].includes(step) ? {
+  ...(["37", "38", "39"].includes(step) ? {
     primaryAxisSizing: "HUG", primaryAxisAlign: "CENTER", paddingBottom: 8.75, minWidth: 100, maxWidth: 126,
   } : {}),
-  ...(step === "38" ? { paddingTop: 0, paddingBottom: 0, itemSpacing: 4.75, clipsContent: false } : {}),
+  ...(["38", "39"].includes(step) ? { paddingTop: 0, paddingBottom: 0, itemSpacing: 4.75, clipsContent: false } : {}),
+  ...(step === "39" ? { minWidth: 64, minHeight: 16, maxHeight: 80 } : {}),
   ...(canvasPadding === "right" ? { paddingRight: 8 } : {}),
   ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
@@ -309,28 +310,49 @@ if (sizeLimit) {
     actions.commitSizeLimit(key, value, previous);
     record();
   };
-  actions.addSizeLimit(sizeLimit);
-  record();
-  actions.updateSizeLimit(sizeLimit, maximum ? cap - 4 : 104);
-  actions.cancelPreview();
-  if (node.value[sizeLimit] !== limits[1][sizeLimit] || JSON.stringify(boxes()) !== JSON.stringify(trace[1]))
-    throw Error("Vue did not restore the added limit on cancel");
-  edit(sizeLimit, maximum ? cap : 116);
-  if (maximum) edit(sizeLimit, 0);
-  if (step === "37") edit("minWidth", 112);
-  actions.removeSizeLimit(sizeLimit);
-  record();
-  if (maximum) {
-    actions.addSizeLimit(minimum);
+  if (sizeLimit === "current") {
+    const current = key => {
+      actions.setSizeLimitToCurrent(key);
+      record();
+    };
+    actions.updateSizeLimit("maxHeight", 24);
+    actions.cancelPreview();
+    if (node.value.maxHeight !== limits[0].maxHeight || JSON.stringify(boxes()) !== JSON.stringify(trace[0]))
+      throw Error("Vue did not restore the imported maximum on cancel");
+    current("minHeight");
+    edit("maxHeight", 28);
+    current("maxHeight");
+    current("maxWidth");
+    current("minWidth");
+    edit("minHeight", 0.25);
+    edit("maxHeight", 0.25);
+    current("maxHeight");
+    actions.removeSizeLimit("minHeight");
     record();
-    edit(minimum, step === "38" ? 48 : 80);
+  } else {
     actions.addSizeLimit(sizeLimit);
     record();
-    edit(sizeLimit, cap);
-    if (step === "38") edit("maxWidth", 120);
-    edit(sizeLimit, 0);
+    actions.updateSizeLimit(sizeLimit, maximum ? cap - 4 : 104);
+    actions.cancelPreview();
+    if (node.value[sizeLimit] !== limits[1][sizeLimit] || JSON.stringify(boxes()) !== JSON.stringify(trace[1]))
+      throw Error("Vue did not restore the added limit on cancel");
+    edit(sizeLimit, maximum ? cap : 116);
+    if (maximum) edit(sizeLimit, 0);
+    if (step === "37") edit("minWidth", 112);
     actions.removeSizeLimit(sizeLimit);
     record();
+    if (maximum) {
+      actions.addSizeLimit(minimum);
+      record();
+      edit(minimum, step === "38" ? 48 : 80);
+      actions.addSizeLimit(sizeLimit);
+      record();
+      edit(sizeLimit, cap);
+      if (step === "38") edit("maxWidth", 120);
+      edit(sizeLimit, 0);
+      actions.removeSizeLimit(sizeLimit);
+      record();
+    }
   }
   const edits = trace.length - 1;
   for (const action of ["undo", "redo"]) {

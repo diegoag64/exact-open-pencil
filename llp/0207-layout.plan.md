@@ -91,13 +91,19 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 38. Add, edit and remove Max H from the Height menu on editable top-level auto-layout frames. Round the current height on Add and preserve explicit zero across FIG saves. Compare unclipped overflow, Min H precedence, independent Max W edits, cancellation and history with pinned Vue and Core.
 
-**Next:** Compare the size-limit field's Set to current action with pinned Vue's `setSizeLimitToCurrent`, including rounded zero, history and FIG reopen. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+39. Give each existing Min W, Max W, Min H and Max H field a localized menu with Set to current and Remove. Round the settled axis as in `packages/vue/src/controls/layout/helpers.ts` and use one layout edit for a changed value. Preserve explicit zero maxima and disable a rounded zero minimum because FIG would drop it. Compare minimum precedence, independent width and height changes, cancellation, reflow, history and FIG reopen.
+
+**Next:** Compare transient Min H numeric preview with Vue's `updateSizeLimit`, `cancelPreview` and `commitSizeLimit`. Check that Escape restores the original boxes and a commit adds one history entry. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 39 evidence](../evidence/0207.md#step-39-set-to-current) covers the missing field menu on `e00a3483`, nine edits and six decoded FIG copies per browser on arm64 macOS 26.6.2. Stock `python3 tools/layout.py --step 39` passed in Chromium after integrating `29305479`. Headless WebKit passed with separate persistent profiles. The full layout property remains unmeasured.
+
+On that host Step 4 still accepts Flatten with two populated frames remaining. Compare those frames individually against the worker eligibility check. Raw `exact check web` needs generated imports and passes via the publication build. Retry `exact verify` with a hostless newDesign provider and `exact governs tools/layout.py` after repairing LLP 0202's property format. Background `python3 tools/native.py --authoring` stopped at Polygon at revision 0 after Section. Polygon, Star and nested rectangle passed with fresh folders. Isolate files left by the first trial individually.
 
 [Step 38 evidence](../evidence/0207.md#step-38-maximum-height) compares the missing action and invalid intent on `03347737` with 11 edits, undo, redo and nine decoded FIG copies per browser on arm64 macOS 26.6.2. Headless Chromium and WebKit passed with the root-relative import in scratch. Rerun stock `python3 tools/layout.py --step 38` when the demo URL guard accepts that import. Step 4 still fails at Flatten on base and head. Inspect the remaining nodes there. Exact verify and governs still hit the hostless provider and LLP 0202 format gaps below. Background AppKit again passed Polygon only in a fresh folder. Isolate shared witness state next.
 
