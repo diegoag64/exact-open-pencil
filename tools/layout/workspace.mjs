@@ -12,7 +12,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "suppress-padding-paint": { type: "boolean" }, "padding-sides": { type: "boolean" },
     "padding-pairs": { type: "boolean" }, alignment: { type: "boolean" },
     "suppress-alignment-paint": { type: "boolean" },
-    sizing: { type: "boolean" }, "suppress-sizing-paint": { type: "boolean" },
+    sizing: { type: "boolean" }, "size-limit": { type: "string" }, "suppress-sizing-paint": { type: "boolean" },
     "grid-gaps": { type: "boolean" }, "grid-reopen": { type: "boolean" },
     "grid-mode": { type: "boolean" }, "suppress-grid-mode-paint": { type: "boolean" },
     wrap: { type: "boolean" }, "suppress-wrap-paint": { type: "boolean" },
@@ -21,7 +21,9 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     reorder: { type: "boolean" }, "suppress-reorder-paint": { type: "boolean" },
     "canvas-reorder": { type: "string" }, "suppress-canvas-reorder-paint": { type: "boolean" },
     "canvas-gap": { type: "string" }, "canvas-counter-gap": { type: "string" },
-    "suppress-canvas-gap-paint": { type: "boolean" },
+    "suppress-canvas-gap-paint": { type: "boolean" }, "canvas-gap-editor": { type: "boolean" },
+    "scrub-field": { type: "boolean" }, "cancel-spacing": { type: "boolean" },
+    "navigate-spacing": { type: "boolean" }, "pan-spacing": { type: "boolean" },
     "canvas-padding": { type: "string" }, "canvas-padding-editor": { type: "boolean" },
     "suppress-canvas-padding-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
@@ -30,7 +32,10 @@ const { chromium, expect } = await import(join(source, "node_modules/@playwright
 const canvasReorder = values["canvas-reorder"];
 const crossGap = values["canvas-counter-gap"];
 const canvasGap = values["canvas-gap"] || crossGap;
+const gapEditor = values["canvas-gap-editor"];
+const scrubField = values["scrub-field"];
 const canvasPadding = values["canvas-padding"];
+const sizeLimit = values["size-limit"];
 const reorder = values.reorder || canvasReorder;
 const expected = JSON.parse(await readFile(join(work, "expected.json"), "utf8"));
 const gridOracle = join(work, "grid-expected.json");
@@ -81,6 +86,28 @@ try {
       window.workspaceIntents = [];
       Worker.prototype.postMessage = function (message, ...args) {
         if (message?.op === "apply") window.workspaceIntents.push(structuredClone(message.intent));
+        if (window.holdPan && message?.op === "zoomPane") {
+          window.holdPan = false;
+          const receive = this.onmessage;
+          this.onmessage = event => {
+            if (!event.data.result?.rows) return receive.call(this, event);
+            window.resumePan = () => {
+              delete window.resumePan;
+              receive.call(this, event);
+            };
+          };
+        }
+        if (window.holdSpacing && (message?.op === "draftCanvasGap" || message?.op === "draftCanvasPadding")) {
+          window.holdSpacing = false;
+          const receive = this.onmessage;
+          this.onmessage = event => {
+            if (!event.data.result?.marks) return receive.call(this, event);
+            window.resumeReply = () => {
+              delete window.resumeReply;
+              receive.call(this, event);
+            };
+          };
+        }
         if (trackRows && message?.op === "open") this.addEventListener("message", ({ data }) => {
           if (data.result?.rows) window.workspaceRows = data.result.rows;
           if (data.result?.previewBoxes) window.workspacePreviewBoxes = data.result.previewBoxes;
@@ -110,7 +137,7 @@ try {
       }
     }, { staleBytes, gridId, shader: canvasGap === "shader-column",
       trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] ||
-        reorder || canvasGap || canvasPadding) });
+        sizeLimit || reorder || canvasGap || canvasPadding) });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -132,6 +159,19 @@ try {
     values["stale-save-bytes"] ? (await readFile(fixture)).toString("base64") : undefined,
     seedGrid ? expected[0][0].id : undefined);
   const { page, board, idle, column, gap, paddingTop, canvas } = original;
+  async function downloadColumn(field, value, revision = 1, sourcePage = page, fileName) {
+    const pending = sourcePage.waitForEvent("download");
+    await sourcePage.getByRole("link", { name: "Download FIG" }).click();
+    const download = await pending;
+    const name = download.suggestedFilename();
+    assert.equal(name, fileName ?? (sourcePage === page ? "layout copy.fig" : "layout copy copy.fig"));
+    const copy = join(work, name);
+    await download.saveAs(copy);
+    const decoder = await readFile(new URL("./fig-reopen.mjs", import.meta.url), "utf8");
+    execFileSync(values.bun, ["-e", decoder, copy, join(work, "expected.json"), field, String(value), String(revision)],
+      { cwd: source, stdio: "inherit" });
+    return copy;
+  }
   await idle(seedGrid ? 1 : 0);
   const measure = canvas => canvas.evaluate(canvas => {
     const { width, height } = canvas;
@@ -193,16 +233,26 @@ try {
       }
       return boxes;
     });
-    assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
-    const [frame, blue] = pixels;
+    const collapsed = sizeLimit && (boxes[0].width === 0 || boxes[0].height === 0);
+    if (collapsed) {
+      assert.equal(pixels[0], null, stage + ": collapsed frame still painted");
+      assert.ok(pixels[1] && pixels[2], stage + ": missing overflowing children");
+    } else if (sizeLimit === "current" && boxes[0].height < 1) {
+      // A subpixel cap may leave no fully opaque frame pixels.
+      assert.ok(pixels[1] && pixels[2], stage + ": missing overflowing children");
+    } else assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
+    // Use the first child as the origin when there is no painted frame.
+    const origin = pixels[0] ? 0 : 1;
+    const frame = pixels[origin], blue = pixels[1];
     const scale = values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] ||
-      reorder || canvasGap || canvasPadding
+      sizeLimit || reorder || canvasGap || canvasPadding
       ? await drawing.evaluate(canvas => canvas.getContext("2d").getTransform().a)
       : (blue.bottom - blue.top + 1) / boxes[1].height;
-    for (const [index, { left, top, right, bottom }] of pixels.entries()) {
+    for (let index = origin; index < pixels.length; index++) {
+      const { left, top, right, bottom } = pixels[index];
       const box = boxes[index];
       const actual = [left - frame.left, top - frame.top, right - left + 1, bottom - top + 1];
-      const target = [box.x - boxes[0].x, box.y - boxes[0].y, box.width, box.height];
+      const target = [box.x - boxes[origin].x, box.y - boxes[origin].y, box.width, box.height];
       for (const [axis, value] of actual.entries()) {
         assert.ok(Math.abs(value / scale - target[axis]) <= 2,
           stage + ": " + box.name + " " + ["x", "y", "width", "height"][axis] +
@@ -211,7 +261,7 @@ try {
     }
     console.log(stage + ": revision " + revision + ", frame " + boxes[0].width + " × " + boxes[0].height +
       ", blue left offset " + (boxes[1].x - boxes[0].x) +
-      (values["padding-pairs"] || values.alignment || values.sizing || values["grid-mode"] || values.wrap || seedGrid
+      (values["padding-pairs"] || values.alignment || values.sizing || sizeLimit || values["grid-mode"] || values.wrap || seedGrid
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
   const point = ({ x, y }) => canvas.evaluate((c, { x, y }) => {
@@ -231,20 +281,24 @@ try {
     return [row, ...(row.contents ?? [])].map(({ id, name, x, y, width, height }) => ({ id, name, x, y, width, height }));
   }, id);
   const edits = () => page.evaluate(() => window.workspaceIntents.filter(intent => intent.kind !== "select"));
-  if (canvasPadding) paddingChecks: {
-    const { start, value, marks, preview, overlaps } = JSON.parse(await readFile(join(work, "canvas-padding.json"), "utf8"));
+  if (canvasPadding || gapEditor) spacingChecks: {
+    const oracle = gapEditor ? "canvas-gap.json" : "canvas-padding.json";
+    const { start, value, marks, preview, overlaps, split } = JSON.parse(await readFile(join(work, oracle), "utf8"));
     const [root] = expected[0];
     const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
     const right = canvasPadding === "right";
     const bottom = canvasPadding === "bottom";
     const left = canvasPadding === "left";
-    const horizontal = right || left;
-    const input = right ? page.getByRole("spinbutton", { name: "Right padding", exact: true })
-      : bottom ? page.getByRole("spinbutton", { name: "Bottom padding", exact: true })
-      : left ? page.getByRole("spinbutton", { name: "Left padding", exact: true }) : paddingTop;
+    const horizontal = gapEditor ? canvasGap.endsWith("-row") : right || left;
+    const editorLabels = {
+      paddingTop: "Top padding", paddingRight: "Right padding", paddingBottom: "Bottom padding", paddingLeft: "Left padding",
+      itemSpacing: horizontal ? "Horizontal gap" : "Vertical gap",
+    };
+    const field = gapEditor ? "itemSpacing" : right ? "paddingRight" : bottom ? "paddingBottom" : left ? "paddingLeft" : "paddingTop";
+    const input = page.getByRole("spinbutton", { name: editorLabels[field], exact: true });
     const extent = horizontal ? "width" : "height";
-    const label = "Canvas " + canvasPadding + " padding";
-    const field = right ? "paddingRight" : bottom ? "paddingBottom" : left ? "paddingLeft" : "paddingTop";
+    const label = gapEditor ? "Canvas " + canvasGap + " gap" : "Canvas " + canvasPadding + " padding";
+    const projected = boxes => canvasGap === "mixed-row" ? boxes.slice(0, 1) : boxes;
     const command = value => ({ kind: "layout", id: root.id, field, value });
     function compareBoxes(actual, reference, stage) {
       assert.equal(actual.length, reference.length, stage + ": number of boxes");
@@ -256,41 +310,54 @@ try {
             stage + ": " + expected.name + " " + key + " " + box[key] + ", expected " + expected[key]);
       }
     }
-    const check = async (stage, revision, value, dirty) => {
+    const check = async (stage, revision, value, dirty, boxes = expected[revision]) => {
       await idle(revision);
       await expect(board).toHaveAttribute("data-dirty", String(dirty));
       const settledInput = left && value === 0
         ? page.getByRole("spinbutton", { name: "Horizontal padding", exact: true }) : input;
       await expect(settledInput).toHaveValue(String(value));
-      compareBoxes(await worker(root.id), expected[revision], stage);
-      await checkPixels(stage, revision, expected[revision]);
+      compareBoxes(await worker(root.id), projected(boxes), stage);
+      await checkPixels(stage, revision, picked(boxes));
     };
     const origin = await point(marks[0]);
     const move = (from, delta) => page.mouse.move(from.x + (horizontal ? (right ? -delta : delta) * from.scale : 0),
       from.y + (horizontal ? 0 : (bottom ? -delta : delta) * from.scale), { steps: 8 });
     await page.mouse.move(origin.x, origin.y);
-    assert.equal(await tick(marks[0]), false, "Unselected frame exposed a canvas padding handle");
+    assert.equal(await tick(marks[0]), false, "Unselected frame exposed a canvas spacing handle");
     await column.click();
     await expect(column).toHaveAttribute("aria-pressed", "true");
     await check(label + " open", 0, start, false);
     await page.mouse.move(origin.x, origin.y);
-    assert.equal(await tick(marks[0]), true, "Missing canvas " + canvasPadding + " padding handle");
+    assert.equal(await tick(marks[0]), true, label + ": missing handle");
     await expect(canvas).toHaveCSS("cursor", horizontal ? "ew-resize" : "ns-resize");
     await page.mouse.click(origin.x, origin.y);
-    assert.deepEqual(await edits(), [], "Click committed a padding edit");
-    if (values["suppress-canvas-padding-paint"]) await canvas.evaluate(c => {
+    assert.deepEqual(await edits(), [], "Click committed a spacing edit");
+    if (values["suppress-canvas-padding-paint"] || values["suppress-canvas-gap-paint"]) await canvas.evaluate(c => {
       c.getContext("2d").drawImage = () => {};
     });
-    if (values["canvas-padding-editor"]) {
-      const editorFor = field => page.getByRole("textbox", {
-        name: field === "paddingRight" ? "Right padding" : "Top padding", exact: true,
-      });
+    if (values["canvas-padding-editor"] || gapEditor) {
+      const editorFor = field => page.getByRole("textbox", { name: editorLabels[field], exact: true });
       const editor = editorFor(field);
-      const open = async (mark, padding, target = editor) => {
+      const open = async (mark, spacing, target = editor, context = label) => {
         const at = await point(mark);
         await page.mouse.dblclick(at.x, at.y);
-        await expect(target, "Missing canvas " + canvasPadding + "-padding numeric editor").toBeFocused();
-        await expect(target).toHaveValue(String(padding));
+        await expect(target, "Missing " + context + " numeric editor").toBeFocused();
+        await expect(target).toHaveValue(String(spacing));
+      };
+      const checkAnchor = async anchor => {
+        const at = await point(anchor);
+        await expect.poll(async () => {
+          const box = await editor.boundingBox();
+          return Math.max(Math.abs(box.x + box.width / 2 - at.x - 18), Math.abs(box.y + box.height - at.y + 18));
+        }, { message: label + ": editor offset from pinned tick" }).toBeLessThan(1);
+      };
+      const checkPreview = async (boxes, anchor, revision) => {
+        if (gapEditor) await checkAnchor(anchor);
+        else {
+          await expect.poll(() => page.evaluate(key => window.workspacePreviewBoxes?.[0]?.[key], extent)).toBe(boxes[0][extent]);
+          compareBoxes(await page.evaluate(() => window.workspacePreviewBoxes), boxes, label + " editor preview");
+        }
+        await expect(() => checkPixels(label + " editor preview", revision, picked(boxes))).toPass({ timeout: 5000 });
       };
       const close = async (key, stage) => {
         await editor.press(key);
@@ -301,24 +368,435 @@ try {
           assert.deepEqual(await edits(), []);
         }
       };
+      const pressField = async () => {
+        const box = await editor.boundingBox();
+        const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2);
+        await page.mouse.move(x, y);
+        await editor.evaluate(input => input.addEventListener("pointerdown", event => {
+          input.testPointer = event.pointerId;
+        }, { once: true }));
+        await page.mouse.down();
+        return (dx, steps = 1) => page.mouse.move(x + dx, y, { steps });
+      };
+      const scrub = async (from, to) => {
+        const move = await pressField();
+        if (split && from === start) {
+          await move(40 - from);
+          await checkPreview(split.boxes, split.anchor, 0);
+        }
+        await move(to - from, to - from === 40 ? 10 : 4);
+        await expect(editor).toHaveValue(String(Math.max(0, to)));
+      };
+      const release = async (selected = column) => {
+        await page.mouse.up();
+        await expect(editor).toHaveCount(0);
+        await expect(canvas).toBeFocused();
+        await expect(selected).toHaveAttribute("aria-pressed", "true");
+      };
+      const saveAndReopen = async (revision, boxes) => {
+        await page.getByTestId("save").click();
+        await expect(board).toHaveAttribute("data-saved", String(revision));
+        await expect(board).toHaveAttribute("data-dirty", "false");
+        const reopened = await openWorkspace(await downloadColumn(field, value));
+        await reopened.idle(0);
+        await reopened.column.click();
+        await expect(reopened.page.getByRole("spinbutton", { name: editorLabels[field], exact: true }))
+          .toHaveValue(String(value));
+        await expect(reopened.board).toHaveAttribute("data-dirty", "false");
+        await expect(reopened.page.getByTestId("undo")).toBeDisabled();
+        await expect(reopened.page.getByTestId("redo")).toBeDisabled();
+        await checkPixels("Reopened " + field, 0, picked(boxes), reopened.canvas);
+        await reopened.page.close();
+      };
+      const holdBitmap = () => page.evaluate(() => {
+        const decode = window.createImageBitmap;
+        window.createImageBitmap = async (...args) => {
+          window.createImageBitmap = decode;
+          const bitmap = await decode(...args);
+          await new Promise(resolve => { window.resumePreview = resolve; });
+          window.lateBitmap = bitmap;
+          return bitmap;
+        };
+      });
+      if (values["pan-spacing"]) {
+        const middle = { button: "middle" };
+        const dragPan = async anchor => {
+          const before = await point(anchor);
+          const box = await canvas.boundingBox();
+          const x = Math.round(box.x + 100), y = Math.round(box.y + box.height - 110);
+          await page.mouse.move(x, y);
+          await page.mouse.down(middle);
+          await expect(editor, "Pan blurred the spacing editor").toBeFocused();
+          await page.mouse.move(x + 40, y + 36, { steps: 4 });
+          const checkPan = async () => {
+            const at = await point(anchor);
+            assert.equal(at.x - before.x, 40, "Canvas lost horizontal pan");
+            assert.equal(at.y - before.y, 36, "Canvas lost vertical pan");
+          };
+          await checkPan();
+          await checkAnchor(anchor);
+          await expect(editor).toHaveValue(String(value));
+          return checkPan;
+        };
+        // Release while the draft request still owns the worker, then allow
+        // the reflow to paint before delivering the camera acknowledgement.
+        await open(marks[0], start);
+        await page.evaluate(() => { window.holdSpacing = window.holdPan = true; });
+        await editor.fill(String(value));
+        await page.waitForFunction(() => !!window.resumeReply);
+        const released = await dragPan(marks[0]);
+        await page.mouse.up(middle);
+        await expect(board).toHaveAttribute("aria-busy", "true");
+        await page.evaluate(() => window.resumeReply());
+        await page.waitForFunction(() => !!window.resumePan);
+        await checkPreview(preview, marks[1], 0);
+        await released();
+        await checkAnchor(marks[1]);
+        await page.evaluate(() => window.resumePan());
+        await idle(0);
+        await released();
+        await checkAnchor(marks[1]);
+        await expect(editor).toBeFocused();
+        await expect(undo).toBeDisabled();
+        compareBoxes(await worker(root.id), expected[0], "Pan changed committed geometry");
+        await editor.fill(String(start));
+        await checkAnchor(marks[0]);
+        await editor.fill(String(value));
+        await checkPreview(preview, marks[1], 0);
+        await close("Escape", "cancelled after pan");
+        await released();
+
+        // Escape while dragging also discards the uncommitted camera.
+        await open(marks[0], start);
+        await editor.fill(String(value));
+        await checkPreview(preview, marks[1], 0);
+        await dragPan(marks[1]);
+        await close("Escape", "cancelled during pan");
+        await page.mouse.up(middle);
+        await released();
+
+        // Pan an already painted draft. Enter can beat the camera reply.
+        await open(marks[0], start);
+        await editor.fill(String(value));
+        await checkPreview(preview, marks[1], 0);
+        await canvas.evaluate(c => c.addEventListener("pointerdown", e => {
+          c.panPointer = e.pointerId;
+        }, { once: true }));
+        await dragPan(marks[1]);
+        await canvas.evaluate(c => c.releasePointerCapture(c.panPointer));
+        await page.mouse.up(middle);
+        await released();
+        await expect(editor).toBeFocused();
+        await checkAnchor(marks[1]);
+        await checkPreview(preview, marks[1], 0);
+        const moved = await dragPan(marks[1]);
+        await checkPreview(preview, marks[1], 0);
+        if (visual) await page.screenshot({ path: visual });
+        await page.evaluate(() => { window.holdPan = true; });
+        await page.mouse.up(middle);
+        await page.waitForFunction(() => !!window.resumePan);
+        await expect(editor).toBeFocused();
+        await moved();
+        await checkAnchor(marks[1]);
+        const canLeave = () => page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+        assert.equal(await canLeave(), true, "A camera change alone blocked reload");
+        await close("Enter");
+        assert.equal(await canLeave(), false, "Reload would discard the submitted spacing edit");
+        await page.evaluate(() => window.resumePan());
+        await check(label + " committed after pan", 1, value, true);
+        await moved();
+        await undo.click();
+        await check(label + " undone", 2, start, false, expected[0]);
+        await expect(undo).toBeDisabled();
+        await redo.click();
+        await check(label + " redone", 3, value, true, expected[1]);
+        await expect(redo).toBeDisabled();
+        assert.deepEqual(await edits(), [command(value), { kind: "undo" }, { kind: "redo" }]);
+        await saveAndReopen(3, expected[1]);
+        assert.deepEqual(errors, []);
+        console.log("Passed " + label + " pan · Chromium " + browser.version());
+        break spacingChecks;
+      }
+      if (values["navigate-spacing"]) {
+        const firstPage = await board.getAttribute("data-page");
+        const returnToColumn = async revision => {
+          await expect(page.locator(".layers button").filter({ hasText: /^Destination$/ })).toBeVisible();
+          await idle(revision);
+          await expect(board).not.toHaveAttribute("data-page", firstPage);
+          await canvas.press("PageUp");
+          await expect(board).toHaveAttribute("data-page", firstPage);
+          await idle(revision);
+          await column.evaluate(button => button.click());
+          await expect(column).toHaveAttribute("aria-pressed", "true");
+        };
+
+        // A menu command can arrive before the field loses capture or its worker replies.
+        await open(marks[0], start);
+        await page.evaluate(() => { window.holdSpacing = true; });
+        await scrub(start, value);
+        await page.waitForFunction(() => !!window.resumeReply);
+        await page.getByTestId("previous-page").evaluate(button => button.click());
+        await expect(editor).toBeFocused();
+        await expect(editor).toHaveValue(String(value));
+        await page.getByTestId("next-page").evaluate(button => button.click());
+        await expect(page.locator(".canvas-spacing-editor")).toHaveCount(0);
+        await expect(board).toHaveAttribute("data-page", firstPage);
+        await page.evaluate(() => window.resumeReply());
+        await returnToColumn(0);
+        await page.mouse.up();
+        await check(label + " after page return", 0, start, false);
+        await expect(undo).toBeDisabled();
+
+        await open(marks[0], start);
+        await scrub(start, value);
+        await checkPreview(preview, marks[1], 0);
+        await release();
+        await check(label + " committed", 1, value, true);
+
+        const dragTick = async () => {
+          const at = await point(marks[1]);
+          await page.mouse.move(at.x, at.y);
+          await page.mouse.down();
+          await move(at, start - value);
+        };
+        await dragTick();
+        await expect(() => checkPixels("Tick preview", 1, picked(expected[0]))).toPass({ timeout: 5000 });
+        await page.keyboard.press("PageUp");
+        await checkPixels("Tick at page boundary", 1, picked(expected[0]));
+        await page.keyboard.press("PageDown");
+        await returnToColumn(1);
+        await page.mouse.up();
+        await check(label + " after tick", 1, value, true);
+
+        // Reopen the same IDs in a new worker while the old preview is decoding.
+        const activeTab = page.locator('[data-testid^="tab-"][aria-pressed="true"]');
+        const originalTab = page.getByTestId(await activeTab.getAttribute("data-testid"));
+        await open(marks[1], value);
+        await holdBitmap();
+        await scrub(value, value + 16);
+        await page.waitForFunction(() => !!window.resumePreview);
+        await page.locator("#open-fig-file").setInputFiles(fixture);
+        await expect(originalTab).toHaveAttribute("aria-pressed", "false");
+        await idle(0);
+        const replacementTab = page.getByTestId(await activeTab.getAttribute("data-testid"));
+        await expect(editor).toHaveCount(0);
+        await column.evaluate(button => button.click());
+        await expect(column).toHaveAttribute("aria-pressed", "true");
+        await check(label + " replacement", 0, start, false);
+        await expect(undo).toBeDisabled();
+        await expect(redo).toBeDisabled();
+        await originalTab.evaluate(button => button.click());
+        await idle(1);
+        await page.evaluate(() => window.resumePreview());
+        await page.waitForFunction(() => window.lateBitmap?.width === 0);
+        await page.mouse.up();
+        await expect(input).toHaveValue(String(value));
+        await checkPixels("Restored original", 1, picked(expected[1]));
+
+        // Return to the same worker, revision, selection and visit before delivery.
+        await page.evaluate(() => { window.holdSpacing = true; });
+        await dragTick();
+        await page.waitForFunction(() => !!window.resumeReply);
+        await replacementTab.evaluate(button => button.click());
+        await idle(0);
+        await expect(input).toHaveValue(String(start));
+        await checkPixels("Replacement during tick", 0, picked(expected[0]));
+        await originalTab.evaluate(button => button.click());
+        await idle(1);
+        await page.evaluate(() => window.resumeReply());
+        await page.mouse.up();
+        await expect(input).toHaveValue(String(value));
+        await checkPixels("Tick after tab return", 1, picked(expected[1]));
+        await undo.click();
+        await check(label + " undone", 2, start, false, expected[0]);
+        await expect(undo).toBeDisabled();
+        await redo.click();
+        await check(label + " redone", 3, value, true, expected[1]);
+        await expect(redo).toBeDisabled();
+        assert.deepEqual(await edits(), [command(value), { kind: "undo" }, { kind: "redo" }]);
+        if (visual) await page.screenshot({ path: visual });
+        await saveAndReopen(3, expected[1]);
+        assert.deepEqual(errors, []);
+        console.log("Passed " + label + " navigation · Chromium " + browser.version());
+        break spacingChecks;
+      }
+      if (values["cancel-spacing"]) {
+        // Delete through a second attachment so the field keeps focus and capture.
+        const tab = page.locator('[data-testid^="tab-"][aria-pressed="true"]');
+        await Promise.all([tab.evaluate(async button => {
+          const { createBrowserAutomationClient } = await import("/automation-browser.mjs");
+          const { port1, port2 } = new MessageChannel();
+          const client = createBrowserAutomationClient(port2);
+          if (!window.testAttachAutomation(button.dataset.testid.slice(4), port1)) throw Error("No session");
+          const grant = await client.consent({ clientName: "Layout witness", access: "edit" });
+          if (!grant.ok) throw Error(grant.error.code);
+          window.deleteFrame = async id => {
+            const reply = await client.call(grant.result.credential, "delete", { id });
+            if (!reply.ok) throw Error(reply.error.code);
+          };
+        }), page.getByTestId("automation-allow-edit").click()]);
+        const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
+        // Activate without blurring the field first, like the pinned store selection.
+        const selectSibling = async () => {
+          await sibling.evaluate(button => button.click());
+          await expect(sibling).toHaveAttribute("aria-pressed", "true");
+          await expect(editor).toHaveCount(0);
+        };
+        await open(marks[0], start);
+        await editor.fill(String(value));
+        await checkPreview(preview, marks[1], 0);
+        await selectSibling();
+        await checkPixels("Cancelled typed preview", 0, picked(expected[0]));
+        await column.click();
+        await check(label + " reselected", 0, start, false);
+        await expect(undo).toBeDisabled();
+
+        await open(marks[0], start);
+        await scrub(start, value);
+        await release();
+        await check(label + " committed", 1, value, true);
+        await open(marks[1], value);
+        // Hold one decoded preview bitmap until the sibling is selected.
+        await holdBitmap();
+        await scrub(value, value + 16);
+        await page.waitForFunction(() => !!window.resumePreview);
+        await selectSibling();
+        await page.evaluate(() => window.resumePreview());
+        await page.waitForFunction(() => window.lateBitmap?.width === 0);
+        await page.mouse.up();
+        await expect(sibling).toHaveAttribute("aria-pressed", "true");
+        await checkPixels("Cancelled scrub", 1, picked(expected[1]));
+        await column.click();
+        await check(label + " preserved", 1, value, true);
+        assert.deepEqual(await edits(), [command(value)]);
+        if (visual) await page.screenshot({ path: visual });
+
+        // A pending worker reply also blocks the snapshot that reports deletion.
+        await open(marks[1], value);
+        await page.evaluate(() => { window.holdSpacing = true; });
+        await scrub(value, 0);
+        await page.waitForFunction(() => !!window.resumeReply);
+        await page.evaluate(id => window.deleteFrame(id), root.id);
+        await expect(page.locator(".canvas-spacing-editor")).toHaveCount(0);
+        await expect(board).toHaveAttribute("data-revision", "1");
+        await page.mouse.up();
+        await page.evaluate(() => window.resumeReply());
+        await idle(2);
+        await expect(column).toHaveCount(0);
+        await undo.click();
+        await idle(3);
+        await column.click();
+        await check(label + " restored", 3, value, true, expected[1]);
+        await undo.click();
+        await check(label + " undone", 4, start, false, expected[0]);
+        await expect(undo).toBeDisabled();
+        await redo.click();
+        await check(label + " redone", 5, value, true, expected[1]);
+
+        const at = await point(marks[1]);
+        await page.mouse.move(at.x, at.y);
+        await page.mouse.down();
+        await move(at, start - value);
+        await expect(() => checkPixels("Tick preview", 5, picked(expected[0]))).toPass({ timeout: 5000 });
+        await page.evaluate(id => window.deleteFrame(id), root.id);
+        await idle(6);
+        await expect(column).toHaveCount(0);
+        await page.mouse.up();
+        await undo.click();
+        await idle(7);
+        await column.click();
+        await check(label + " restored after tick", 7, value, true, expected[1]);
+        await saveAndReopen(7, expected[1]);
+        await redo.click();
+        await idle(8);
+        await expect(column).toHaveCount(0);
+        assert.deepEqual(await edits(), [command(value), { kind: "undo" }, { kind: "undo" },
+          { kind: "redo" }, { kind: "undo" }, { kind: "redo" }]);
+        assert.deepEqual(errors, []);
+        console.log("Passed " + label + " cancellation · Chromium " + browser.version());
+        break spacingChecks;
+      }
       await expect(editor).toHaveCount(0);
       await open(marks[0], start);
+      if (gapEditor) await checkAnchor(marks[0]);
       const beforePan = await editor.boundingBox();
       await page.mouse.wheel(-36, 0);
       await expect.poll(async () => (await editor.boundingBox()).x).toBeGreaterThan(beforePan.x + 20);
       await idle(0);
       await expect(editor).toBeFocused();
-      await editor.fill(String(value));
-      await expect.poll(() => page.evaluate(key => window.workspacePreviewBoxes?.[0]?.[key], extent)).toBe(preview[0][extent]);
-      compareBoxes(await page.evaluate(() => window.workspacePreviewBoxes), preview, label + " editor preview");
-      await expect(() => checkPixels(label + " editor preview", 0, preview)).toPass({ timeout: 5000 });
+      const afterPan = await editor.boundingBox();
+      if (!scrubField && gapEditor && canvasGap === "column") {
+        const pane = await canvas.boundingBox();
+        await editor.fill("1400");
+        await expect.poll(async () => {
+          const box = await editor.boundingBox();
+          return pane.y + pane.height - (box.y + box.height);
+        }, { message: "Growing gap should keep the editor inside the canvas" }).toBeCloseTo(4, 0);
+        await expect(editor).toBeFocused();
+      }
+      if (scrubField) await scrub(start, value);
+      else {
+        if (split) {
+          await editor.fill("40");
+          await checkPreview(split.boxes, split.anchor, 0);
+        }
+        await editor.fill(String(value));
+      }
+      await checkPreview(preview, marks[1], 0);
+      const axis = horizontal ? "x" : "y";
+      const shift = (marks[1][axis] - marks[0][axis]) * origin.scale;
+      await expect.poll(async () => (await editor.boundingBox())[axis] - afterPan[axis]).toBeCloseTo(shift);
       await idle(0);
       await expect(board).toHaveAttribute("data-dirty", "false");
       await expect(input).toHaveValue(String(start));
       await expect(undo).toBeDisabled();
-      compareBoxes(await worker(root.id), expected[0], "Live worker during editor preview");
+      compareBoxes(await worker(root.id), projected(expected[0]), "Live worker during editor preview");
       assert.deepEqual(await edits(), []);
-      if (visual) await page.screenshot({ path: visual });
+      if (visual) {
+        await input.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: visual });
+      }
+      if (scrubField) {
+        for (const reason of ["Escape", "pointercancel", "lostpointercapture"]) {
+          if (reason === "Escape") {
+            await page.keyboard.down("Escape");
+            await page.keyboard.down("Escape");
+            await page.keyboard.up("Escape");
+          } else {
+            await scrub(start, value);
+            await editor.evaluate((input, reason) => {
+              if (!input.hasPointerCapture(input.testPointer)) throw Error("Field lost the pointer");
+              if (reason === "pointercancel")
+                input.dispatchEvent(new PointerEvent(reason, { pointerId: input.testPointer }));
+              else input.releasePointerCapture(input.testPointer);
+            }, reason);
+          }
+          await page.mouse.up();
+          await expect(editor).toBeFocused();
+          await expect(editor).toHaveValue(String(start));
+          if (gapEditor) await checkAnchor(marks[0]);
+          await check(label + " " + reason, 0, start, false);
+          assert.deepEqual(await edits(), []);
+        }
+        const move = await pressField();
+        await move(2);
+        await expect(editor).toHaveValue(String(start));
+        await move(6);
+        await expect(editor).toHaveValue(String(start + 4));
+        await move(2);
+        await release();
+        await check(label + " returned to start", 0, start, false);
+        assert.deepEqual(await edits(), []);
+        await open(marks[0], start);
+        await editor.click();
+        await expect(editor).toBeFocused();
+        await page.keyboard.type("16");
+        await expect(editor).toHaveValue("16");
+        const select = await pressField();
+        await select(16);
+        await page.mouse.up();
+        await expect(editor).toHaveValue("16");
+      }
       await close("Escape", "editor Escape");
       for (const [draft, stage] of [["", "empty"], ["1/0", "invalid"], [String(start), "unchanged"]]) {
         await open(marks[0], start);
@@ -327,14 +805,23 @@ try {
         await close("Enter", "editor " + stage);
       }
       await open(marks[0], start);
-      await editor.fill(String(value));
-      await close("Enter");
+      if (scrubField) {
+        await scrub(start, value);
+        await release();
+      } else {
+        await editor.fill(String(value));
+        await close("Enter");
+      }
       await check(label + " editor commit", 1, value, true);
       await open(marks[1], value);
-      await editor.fill("-9");
-      await expect.poll(() => page.evaluate(key => window.workspacePreviewBoxes?.[0]?.[key], extent)).toBe(expected[2][0][extent]);
+      if (scrubField) await scrub(value, -9);
+      else await editor.fill("-9");
+      await checkPreview(expected[2], marks[2], 1);
+      await expect(input).toHaveValue(String(value));
+      assert.deepEqual(await edits(), [command(value)]);
       const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
-      if (right) {
+      if (scrubField) await release();
+      else if (right || gapEditor) {
         const at = await point(await page.evaluate(() => {
           const { x, y, width, height } = window.workspaceRows.find(row => row.name === "Sibling");
           return { x: x + width / 2, y: y + height / 2 };
@@ -342,30 +829,73 @@ try {
         await page.mouse.click(at.x, at.y);
       } else await canvas.click({ position: await siblingPoint() });
       await expect(editor).toHaveCount(0);
-      await expect(sibling).toHaveAttribute("aria-pressed", "true");
+      if (!scrubField) await expect(sibling).toHaveAttribute("aria-pressed", "true");
       await column.click();
       await check(label + " editor clamp", 2, 0, true);
-      if (right) assert.equal(await page.evaluate(({ id, field }) =>
-        window.workspaceRows.find(row => row.id === id).canvasPadding.some(mark => mark.field === field),
-      { id: root.id, field }), false, "Zero right padding still projected a canvas handle");
+      assert.equal(await page.evaluate(({ id, field }) => {
+        const row = window.workspaceRows.find(row => row.id === id);
+        return [...row.canvasGaps, ...row.canvasPadding].some(mark => mark.field === field);
+      }, { id: root.id, field }), false, label + ": zero spacing still projected a canvas handle");
       const [clamped] = expected[2];
-      const oldTick = await point(right ? { x: clamped.x + clamped.width - 1, y: clamped.y + clamped.height / 2 } : marks[0]);
+      const oldTick = await point(right ? { x: clamped.x + clamped.width - 1, y: clamped.y + clamped.height / 2 }
+        : bottom ? { x: clamped.x + clamped.width / 2, y: clamped.y + clamped.height - 1 } : marks[0]);
       await page.mouse.dblclick(oldTick.x, oldTick.y);
       await expect(editor).toHaveCount(0);
       await column.click();
       await expect(column).toHaveAttribute("aria-pressed", "true");
-      for (const [button, revision, padding, dirty] of [[undo, 3, value, true], [undo, 4, start, false],
+      for (const [button, revision, spacing, dirty] of [[undo, 3, value, true], [undo, 4, start, false],
         [redo, 5, value, true], [redo, 6, 0, true]]) {
         await button.click();
-        await check(label + " editor history", revision, padding, dirty);
+        await check(label + " editor history", revision, spacing, dirty);
         if (revision === 4) await expect(undo).toBeDisabled();
+        if ((left || gapEditor) && revision === 5) {
+          // Save the nonzero spacing after the first Redo, before replaying the clamp.
+          await saveAndReopen(revision, expected[revision]);
+        }
       }
       assert.deepEqual(await edits(), [command(value), command(0), { kind: "undo" }, { kind: "undo" },
         { kind: "redo" }, { kind: "redo" }]);
-      if (right) {
-        assert.deepEqual(overlaps.map(({ field }) => field), ["paddingTop", "paddingRight"]);
+      if (gapEditor && canvasGap === "column") {
+        const layer = page.locator(".layers button").filter({ hasText: /^Compact$/ });
+        await layer.click();
+        await idle(6);
+        assert.equal(overlaps.length, 2);
+        for (const { mark, anchor, start } of overlaps) {
+          await open(mark, start, editor, "first gap priority");
+          await checkAnchor(anchor);
+          await close("Escape");
+        }
+        const first = overlaps[0];
+        if (scrubField) {
+          const before = await edits();
+          await open(first.mark, first.start);
+          const move = await pressField();
+          await move(6);
+          await expect(editor).not.toHaveValue(String(first.start));
+          await move(0);
+          await expect(editor).toHaveValue(String(first.start));
+          await release(layer);
+          await idle(6);
+          assert.deepEqual(await edits(), before, "Returning to a fractional gap must preserve its binding");
+        }
+        await open(first.mark, first.start);
+        await editor.fill("10");
+        await close("Enter");
+        await idle(7);
+        const compact = await page.evaluate(() => window.workspaceRows.find(row => row.name === "Compact"));
+        assert.equal(compact.paddingTop, 16);
+        assert.equal(compact.itemSpacing, 10);
+      }
+      if (right || bottom || left) {
+        const priorities = {
+          right: ["paddingTop", "paddingRight"],
+          bottom: ["paddingBottom", "paddingRight", "paddingTop"],
+          left: ["paddingTop", "paddingBottom", "paddingLeft", "paddingLeft", "paddingLeft"],
+        };
+        assert.deepEqual(overlaps.map(({ field }) => field), priorities[canvasPadding]);
         let revision = 6;
-        for (const { id, name, mark, start, field } of overlaps) {
+        for (const { id, name, mark, start, field, committed } of overlaps) {
+          assert.equal(committed, start + 6, name + ": pinned padding commit");
           const layer = page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
           await layer.click();
           await expect(layer).toHaveAttribute("aria-pressed", "true");
@@ -374,22 +904,23 @@ try {
           assert.equal(row.canvasPadding?.length, 2, name + ": both padding marks must be projected");
           assert.equal((await point(mark)).scale, 1, name + ": test requires 100% zoom");
           const target = editorFor(field);
-          await open(mark, start, target);
+          await open(mark, start, target, name + " " + field);
           const before = await edits();
           await target.fill(String(start + 6));
           await target.press("Enter");
           await expect(target).toHaveCount(0);
           await idle(++revision);
-          assert.deepEqual(await edits(), [...before, { kind: "layout", id, field, value: start + 6 }]);
-          assert.equal(await page.evaluate(({ id, field }) => window.workspaceRows.find(row => row.id === id)[field],
-            { id, field }), start + 6);
+          assert.deepEqual(await edits(), [...before, { kind: "layout", id, field, value: committed }]);
+          const updated = await page.evaluate(id => window.workspaceRows.find(row => row.id === id), id);
+          for (const mark of row.canvasPadding)
+            assert.equal(updated[mark.field], mark.field === field ? committed : row[mark.field], name + ": " + mark.field);
         }
         console.log("Passed overlapping canvas padding editors against pinned OpenPencil");
       }
       assert.deepEqual(errors, []);
-      console.log("Passed workspace canvas " + canvasPadding +
-        "-padding numeric editor, isolated preview and one-step history · Chromium " + browser.version());
-      break paddingChecks;
+      const gesture = scrubField ? "field scrub" : "numeric editor";
+      console.log("Passed " + label + " " + gesture + ", isolated preview and one-step history · Chromium " + browser.version());
+      break spacingChecks;
     }
     const previewDrag = async () => {
       await page.evaluate(() => { delete window.workspacePreviewBoxes; });
@@ -950,15 +1481,15 @@ try {
     const height = page.getByRole("combobox", { name: "Height", exact: true });
     const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
     const [root, child] = expected[0];
-    const options = async choices => {
-      for (const menu of [width, height]) {
+    const options = async (widthChoices, heightChoices = widthChoices) => {
+      for (const [menu, choices] of [[width, widthChoices], [height, heightChoices]]) {
         await expect(menu).toBeVisible();
         assert.deepEqual(await menu.locator("option:not([hidden]):not([disabled])").allTextContents(), choices);
       }
     };
     await expect(width).toBeHidden();
     await column.click();
-    await options(["Fixed", "Hug"]);
+    await options(["Fixed", "Hug", "Add min width", "Add max width"], ["Fixed", "Hug", "Add min height", "Add max height"]);
     const plain = page.locator(".layers button").filter({ hasText: /^Plain$/ });
     await plain.click();
     const freeformPoint = await colorPoint([255, 0, 255]);
@@ -1306,6 +1837,191 @@ try {
     if (visual) await page.screenshot({ path: visual });
     assert.deepEqual(errors, []);
     console.log("Passed workspace grid gaps, canvas repaint and one-step history · Chromium " + browser.version());
+  } else if (sizeLimit) {
+    const limits = JSON.parse(await readFile(join(work, "limits.json"), "utf8"));
+    const { id } = expected[0][0];
+    const dimension = key => key.endsWith("Height") ? "height" : "width";
+    const current = sizeLimit === "current";
+    const firstLimit = current ? "minHeight" : sizeLimit;
+    const initial = expected[0][0][dimension(firstLimit)];
+    assert.ok(!Number.isInteger(initial), "Fixture must distinguish rounded and exact size");
+    assert.equal(limits[1][firstLimit], Math.round(initial));
+    const maximum = sizeLimit.startsWith("max");
+    const vertical = dimension(firstLimit) === "height";
+    const minimum = vertical ? "minHeight" : "minWidth";
+    const cap = vertical ? 28 : 76;
+    if (sizeLimit === "maxHeight") {
+      assert.equal(expected[2][0].height, cap);
+      assert.equal(expected[3][0].height, 0);
+      assert.equal(expected[4][0].height, initial);
+      assert.equal(expected[10][0].height, limits[10].minHeight);
+    }
+    const names = { minWidth: "Min W", maxWidth: "Max W", minHeight: "Min H", maxHeight: "Max H" };
+    const action = (key, remove) => (remove ? "Remove " : "Add ") + (key.startsWith("max") ? "max " : "min ") + dimension(key);
+    const sizing = (page, key) => page.getByRole("combobox", { name: dimension(key) === "height" ? "Height" : "Width", exact: true });
+    const field = (page, key) => page.getByRole("spinbutton", { name: names[key], exact: true });
+    const menu = (page, key) => page.getByRole("combobox", { name: names[key], exact: true });
+    const setLabel = key => "Set to current " + dimension(key);
+    const history = [];
+    const check = async (revision, workspace = original, localRevision = workspace === original ? revision : 0) => {
+      await workspace.idle(localRevision);
+      await expect(workspace.column).toHaveAttribute("aria-pressed", "true");
+      await expect(sizing(workspace.page, "minWidth")).toHaveValue("HUG");
+      await expect(sizing(workspace.page, "minHeight")).toHaveValue(vertical ? "HUG" : "FIXED");
+      for (const [key, value] of Object.entries(limits[revision])) {
+        const name = action(key, value != null);
+        const option = sizing(workspace.page, key).getByRole("option", { name });
+        const rounded = Math.round(expected[revision][0][dimension(key)]);
+        if (key.startsWith("min") && value == null && rounded === 0)
+          await expect(option).toHaveCount(0);
+        else await expect(option).toBeEnabled();
+        const input = field(workspace.page, key);
+        if (value == null) await expect(input).toHaveCount(0);
+        else await expect(input).toHaveValue(String(value));
+        if (current) {
+          const actions = menu(workspace.page, key);
+          if (value == null) await expect(actions).toHaveCount(0);
+          else {
+            await expect(actions).toHaveValue("");
+            await expect(actions.getByRole("option", { name })).toBeEnabled();
+            await expect(actions.getByRole("option", { name: setLabel(key) }))
+              .toBeEnabled({ enabled: !key.startsWith("min") || rounded > 0 });
+          }
+        }
+      }
+      if (workspace === original) {
+        assert.deepEqual(await intents(), history);
+        assert.deepEqual(await worker(id), expected[revision]);
+      }
+      await checkPixels(JSON.stringify(limits[revision]), localRevision, expected[revision], workspace.canvas);
+    };
+    const save = async (revision, second) => {
+      await page.getByTestId("save").click();
+      await expect(board).toHaveAttribute("data-saved", String(revision));
+      const reopened = await openWorkspace(await downloadColumn("sizeLimits", JSON.stringify(limits[revision]), revision));
+      await reopened.idle(0);
+      await reopened.column.click();
+      await check(revision, reopened);
+      await expect(reopened.board).toHaveAttribute("data-dirty", "false");
+      await expect(reopened.page.getByTestId("undo")).toBeDisabled();
+      await expect(reopened.page.getByTestId("redo")).toBeDisabled();
+      if (second != null && (current || limits[revision][sizeLimit] != null)) {
+        // Change a limit that came from source metadata, then decode the second copy.
+        if (current) await menu(reopened.page, "maxHeight").selectOption({ label: setLabel("maxHeight") });
+        else await sizing(reopened.page, sizeLimit).selectOption({ label: action(sizeLimit, true) });
+        await check(second, reopened, 1);
+        await reopened.page.getByTestId("save").click();
+        await expect(reopened.board).toHaveAttribute("data-saved", "1");
+        await downloadColumn("sizeLimits", JSON.stringify(limits[second]), second, reopened.page);
+      }
+      await reopened.page.close();
+    };
+    const change = async (key, value) => {
+      if (value === "current") {
+        await menu(page, key).selectOption({ label: setLabel(key) });
+        value = Math.round(expected[history.length][0][dimension(key)]);
+      } else if (current && value === null) {
+        await menu(page, key).selectOption({ label: action(key, true) });
+      } else if (value === "add" || value === null) {
+        await sizing(page, key).selectOption({ label: action(key, value === null) });
+        if (value === "add") value = Math.round(expected[history.length][0][dimension(key)]);
+      } else {
+        await field(page, key).fill(String(value));
+        await field(page, key).press("Enter");
+      }
+      history.push({ kind: "layout", id, field: key, value });
+      await check(history.length);
+    };
+    await column.click();
+    await check(0);
+    if (!current) await change(sizeLimit, "add");
+    for (const limit of current ? ["maxHeight", "minHeight"] : [sizeLimit]) {
+      const input = field(page, limit);
+      const isMax = limit.startsWith("max");
+      const cancelled = [[isMax ? String(cap - 4) : "104", "Escape"], ["", "Enter"], ["-1", "Enter"],
+        ["1e-50", "Enter"], ["1e-500", "Enter"], ["1000001", "Enter"]];
+      if (!isMax) cancelled.push(["0", "Enter"]);
+      for (const [draft, key] of cancelled) {
+        await input.fill(draft);
+        await input.press(key);
+        await check(history.length);
+      }
+    }
+    if (values["suppress-sizing-paint"]) await canvas.evaluate(c => {
+      c.getContext("2d").drawImage = () => {};
+    });
+    if (current) {
+      await change("minHeight", "current");
+      await change("maxHeight", 28);
+      await change("maxHeight", "current");
+      await change("maxWidth", "current");
+      await change("minWidth", "current");
+      // Repeating Set at the same size must leave the history cursor alone.
+      await menu(page, "minWidth").selectOption({ label: setLabel("minWidth") });
+      await check(history.length);
+      if (visual) {
+        await field(page, "maxHeight").evaluate(input => input.scrollIntoView({ block: "center" }));
+        await page.screenshot({ path: visual });
+      }
+      await change("minHeight", 0.25);
+      await change("maxHeight", 0.25);
+      await change("maxHeight", "current");
+      await change("minHeight", null);
+    } else {
+      await change(sizeLimit, maximum ? cap : 116);
+      if (sizeLimit === "minHeight") await change("minWidth", 112);
+      if (maximum) {
+        await change(sizeLimit, 0);
+        await change(sizeLimit, null);
+        await change(minimum, "add");
+        await change(minimum, vertical ? 48 : 80);
+        await change(sizeLimit, "add");
+        await change(sizeLimit, cap);
+        if (vertical) await change("maxWidth", 120);
+      }
+      if (visual) await page.screenshot({ path: visual });
+      if (maximum) await change(sizeLimit, 0);
+      await change(sizeLimit, null);
+    }
+    const edits = history.length;
+    for (let revision = edits + 1; revision <= 3 * edits; revision++) {
+      const kind = revision <= 2 * edits ? "undo" : "redo";
+      await page.getByTestId(kind).click();
+      history.push({ kind });
+      await check(revision);
+      if (revision === 2 * edits) {
+        await expect(board).toHaveAttribute("data-dirty", "false");
+        await expect(page.getByTestId("undo")).toBeDisabled();
+      }
+      // Before adding the minimum, removing either cap restores the frame at edit 4.
+      if (maximum && [2, 3].includes(revision - 2 * edits)) await save(revision, 4);
+      if (sizeLimit === "minHeight" && revision === 2 * edits + 2) await save(revision, 0);
+      if (current) {
+        const edit = revision - 2 * edits;
+        if ([2, 7].includes(edit)) await save(revision, revision + 1);
+        if ([5, 9].includes(edit)) await save(revision);
+      } else if (revision >= 3 * edits - (maximum ? 2 : 1)) await save(revision, 3 * edits);
+    }
+    await expect(page.getByTestId("redo")).toBeDisabled();
+    if (sizeLimit === "minHeight") {
+      const capped = await openWorkspace(join(work, "capped.fig"));
+      const collapsed = limits.length - 1;
+      await capped.column.click();
+      await check(collapsed - 1, capped);
+      await sizing(capped.page, sizeLimit).selectOption({ label: action(sizeLimit, true) });
+      await check(collapsed, capped, 1);
+      await capped.page.getByTestId("save").click();
+      await expect(capped.board).toHaveAttribute("data-saved", "1");
+      const copy = await downloadColumn("sizeLimits", JSON.stringify(limits[collapsed]), collapsed, capped.page, "capped copy.fig");
+      const reopened = await openWorkspace(copy);
+      await reopened.column.click();
+      await check(collapsed, reopened);
+      await expect(reopened.board).toHaveAttribute("data-dirty", "false");
+      await reopened.page.close();
+      await capped.page.close();
+    }
+    assert.deepEqual(errors, []);
+    console.log("Passed " + sizeLimit + ", history and FIG reopen · Chromium " + browser.version());
   } else if (values.sizing) {
     const width = page.getByRole("combobox", { name: "Width", exact: true });
     const height = page.getByRole("combobox", { name: "Height", exact: true });
@@ -1775,17 +2491,8 @@ try {
     await page.getByTestId("save").click();
     await expect(board).toHaveAttribute("data-saved", "1");
     await check("Saved", 1, 18, expected[1], false);
-    const pending = page.waitForEvent("download");
-    await page.getByRole("link", { name: "Download FIG" }).click();
-    const download = await pending;
-    const name = download.suggestedFilename();
-    assert.equal(name, "layout copy.fig");
-    const copy = join(work, name);
-    await download.saveAs(copy);
+    const copy = await downloadColumn(edit.field, edit.value);
     await page.close();
-    const decoder = await readFile(new URL("./fig-reopen.mjs", import.meta.url), "utf8");
-    execFileSync(values.bun, ["-e", decoder, copy, join(work, "expected.json")],
-      { cwd: source, stdio: "inherit" });
 
     const reopened = await openWorkspace(copy);
     await reopened.idle(0);

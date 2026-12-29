@@ -1049,7 +1049,9 @@ private final class Assets: NSObject, WKURLSchemeHandler {
         type = "text/html"
         data = Data("""
         <!doctype html><meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src pencil: 'wasm-unsafe-eval'; connect-src pencil:; font-src pencil: data:">
+        content="default-src 'none'; script-src pencil: 'wasm-unsafe-eval';
+        connect-src pencil: https://api.iconify.design https://api.unsplash.com https://images.unsplash.com https://api.pexels.com https://images.pexels.com;
+        img-src blob:; font-src pencil: data:">
         <script src="start.js"></script>
         """.utf8)
       } else if url.path == "/start.js" {
@@ -1300,6 +1302,14 @@ struct CanvasTransferReply: Decodable {
   func cancelTransfer(_ id: String) {
     transferClipboard.writer = nil
     web.evaluateJavaScript("window.cancelTransfer?.(" + String(reflecting: id) + ")", completionHandler: nil)
+  }
+
+  func cancelIconSearch() {
+    web.evaluateJavaScript("window.cancelIconSearch?.()", completionHandler: nil)
+  }
+
+  func cancelPhotoSearch() {
+    web.evaluateJavaScript("window.cancelPhotoSearch?.()", completionHandler: nil)
   }
 
   func transfer(_ message: [String: Any], id: String, writingTo board: NSPasteboard?) async throws -> CanvasTransferReply {

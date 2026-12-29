@@ -1,6 +1,8 @@
 """Build the Exact web workspace or verify the first FIG exchange."""
 import argparse
+import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -31,8 +33,12 @@ def bundle_web_helpers(folder):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", ROOT / "engine/room-browser-transport.mjs",
                     "--bundle", "--format=esm", "--outfile=" + str(folder / "rooms.mjs")],
                    env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")), check=True)
-    subprocess.run([SOURCE / "node_modules/.bin/esbuild", ROOT / "engine/room-info.mjs",
-                    "--bundle", "--format=esm", "--outfile=" + str(folder / "room-info.mjs")], check=True)
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "--outfile=" + str(folder / "room-info.mjs")], cwd=ROOT / "engine", check=True,
+                   env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
+                   input=(b'export * from "./room-info.mjs";'
+                          b'export { generateGuestName } from "../.parity/source/src/app/collab/guest-name.ts";'
+                          b'export { listCommentThreads } from "@open-pencil/scene-graph/comments";'))
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "transfer.mjs")],
                    cwd=ROOT / "engine", check=True,
@@ -46,6 +52,17 @@ def bundle_web_helpers(folder):
                     "--bundle", "--format=esm", "--outfile=" + str(folder / "shaders.mjs")],
                    cwd=SOURCE, check=True)
     bundle_palette(folder / "palette.mjs")
+    # The pinned token editor's preset order, translated names and curve math.
+    locales = SOURCE / "packages/vue/src/i18n/locales"
+    translations = {path.parent.parent.name: json.loads(path.read_text())
+                    for path in sorted(locales.glob("*/variables/easing.json"))}
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "--outfile=" + str(folder / "easing-data.mjs")], cwd=SOURCE, check=True, text=True,
+                   input=('export { CURVE_PRESETS, SPRING_PRESETS, listedCurve } from "./src/components/variables/easing/presets.ts";'
+                          'export { easingBezier, easingPreset, easingSpring, springBounce, springWithBounce } from "./packages/scene-graph/src/variables/easing.ts";'
+                          'export { parseCSSEasing } from "./packages/scene-graph/src/css/motion.ts";'
+                          'export { variableEasingMessageDefaults } from "./packages/vue/src/i18n/messages/variables/easing.ts";'
+                          'export const easingTranslations = ' + json.dumps(translations)))
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", ROOT / "engine/drafts.mjs", "--bundle",
                     "--format=esm", "--outfile=" + str(folder / "drafts.mjs")], cwd=SOURCE, check=True)
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
@@ -98,11 +115,13 @@ def bundle_web_helpers(folder):
                           b'export { isPastPointerDragThreshold } from "./packages/vue/src/shared/input/drag-threshold.ts";'
                           b'export { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX } from "./packages/core/src/constants.ts";'
                           b'export { tileWorldSize, exactTileLevel } from "./packages/core/src/canvas/renderer/tiles/geometry.ts";'
+                          b'export { groupMarks } from "./packages/core/src/canvas/marks/group.ts";'
                           b'export { panelNumber } from "./packages/core/src/geometry/figma.ts";'
                           b'export { hasTransformHandles } from "./packages/core/src/geometry/transform-zones.ts";'
                           b'export { SIZE_FONT_SIZE, SIZE_PILL_PADDING_X, SIZE_PILL_PADDING_Y, SIZE_PILL_HEIGHT, '
                           b'SIZE_PILL_RADIUS, SIZE_PILL_TEXT_OFFSET_Y } from "./packages/core/src/constants.ts";'
-                          b'export { fitViewport } from "@open-pencil/core";'))
+                          b'export { computeBounds } from "./packages/scene-graph/src/geometry.ts";'
+                          b'export { fitViewport, SELECTION_INSETS } from "@open-pencil/core";'))
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "src/app/editor/canvas/minimap/geometry.ts",
                     "--outfile=" + str(folder / "minimap.mjs")], cwd=SOURCE, check=True)
@@ -209,13 +228,57 @@ roster["drawing-view"].view = class extends Workspace {
     motion = (SOURCE / "packages/vue/node_modules/motion-dom").resolve()
     for package in ("motion-dom", "motion-utils"):
         shutil.copyfile(motion.parent / package / "LICENSE.md", engine / (package + "-LICENSE.txt"))
-    # The demo loads the same engine assets as the home page.
-    entry = dist / "demo/index.html"
-    demo = entry.read_text()
-    if demo.count("<head>") != 1:
-        raise ValueError("Missing demo document head")
-    entry.write_text(demo.replace("<head>", '<head><base href="../">', 1))
+    publish_entries(dist, offline=not fixed)
     publication_digest(dist)
+
+
+def publish_entries(dist, offline):
+    # Static servers redirect /demo to /demo/. Exact accepts only the
+    # declared path. The workspace owns the query (e.g. room links).
+    # Give the router only the canonical path so it keeps the original URL.
+    address = "routeAddress=()=>location.pathname+location.search"
+    canonical = r'routeAddress=()=>location.pathname.replace(/\/(index\.html)?$/, "") || "/"'
+    registration = """<script>
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" })
+    .catch(() => console.warn("Offline workspace unavailable"));
+}
+</script>"""
+    modules, = dist.glob("exact-modules.*.mjs")
+    loader = f'import("/{modules.name}")'
+    for entry in dist.rglob("index.html"):
+        html = entry.read_text()
+        if html.count("<head>") != 1 or html.count(address) != 1 or html.count(loader) != 1:
+            raise ValueError("Exact web entry changed. Check static routes and module URLs.")
+        head = '<head><base href="/">' + (registration if offline else "")
+        entry.write_text(html.replace("<head>", head, 1).replace(address, canonical, 1))
+    # A frame has a separate entry. Never boot the workspace, restore drafts
+    # or register a service worker on behalf of an embedding page.
+    widget = shutil.copytree(ROOT / "engine/widget", dist / "widget")
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "--outfile=" + str(widget.resolve() / "embed.mjs")], cwd=SOURCE, check=True,
+                   input=b'export { connectOpenPencil, readEmbedderOrigin, serveEmbedder } from "./packages/embed/src/index.ts";')
+    shutil.copyfile(SOURCE / "node_modules/ufo/LICENSE", widget / "ufo-LICENSE.txt")
+    shutil.copyfile(SOURCE / "node_modules/valibot/LICENSE.md", widget / "valibot-LICENSE.md")
+    # Instrumented builds need network interception for failure injection.
+    if offline:
+        publish_worker(dist)
+
+
+def publish_worker(dist):
+    assets = {}
+    for path in sorted(dist.rglob("*")):
+        if path.name != "index.html" and path.suffix not in {".mjs", ".js", ".wasm", ".ttf", ".woff2", ".css"}:
+            continue
+        name = path.relative_to(dist).as_posix()
+        if name == "sw.js":
+            continue
+        digest = hashlib.sha256(path.read_bytes()).digest()
+        assets["/" + name] = "sha256-" + base64.b64encode(digest).decode()
+    worker = (ROOT / "tools/file/service-worker.js").read_text()
+    script = "const assets = " + json.dumps(assets, indent=2) + ";\n" + worker
+    version = hashlib.sha256(script.encode()).hexdigest()
+    (dist / "sw.js").write_text(f'const version = "{version}";\n' + script)
 
 
 def font_decoder(work):
@@ -620,12 +683,12 @@ await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-edge.fig",
                                   "PLACEMENT_LOCKED": str(int(locked_control))})
 
 
-def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
+def verify(dist, bun, native=None, *, viewport=False, paint=False, aurora_photo=False, prepare_page=False,
            cancellation=False, effect_undo=False, fill_undo=False, preset_redraw=False, multi_fill=False, stroke_weight=False,
            previous_paint=False, split_effects=False, hidden_effects=False,
            settle_frame=False, content_redraw=False, copy_image=False, copy_stale=False, authoring=False, help_menu=False,
            drafts=False, drafts_negative=False):
-    focused = (prepare_page or cancellation or effect_undo or fill_undo or preset_redraw or multi_fill or
+    focused = (aurora_photo or prepare_page or cancellation or effect_undo or fill_undo or preset_redraw or multi_fill or
                stroke_weight or previous_paint or split_effects or hidden_effects or
                settle_frame or content_redraw or copy_image or copy_stale or authoring or help_menu or drafts or drafts_negative)
     if (viewport or paint or focused) and native is not None:
@@ -742,6 +805,7 @@ await Bun.write(process.env.POSITION_FIXTURE, (await figFormat.writeDocument(gra
             else "--paint-fill-undo" if fill_undo
             else "--paint-effect-undo" if effect_undo
             else "--paint-cancellation" if cancellation
+            else "--paint-aurora-photo" if aurora_photo
             else "--paint-prepare-page" if prepare_page else "--paint" if paint
             else "--viewport" if viewport else "--authoring" if authoring
             else "--help-menu" if help_menu else native)
@@ -751,10 +815,11 @@ await Bun.write(process.env.POSITION_FIXTURE, (await figFormat.writeDocument(gra
         subprocess.run(["node", ROOT / "tools/file/drafts.mjs", SOURCE, dist, SOURCE / FIXTURE, capture],
                        check=True)
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
+    if aurora_photo or (not focused and not viewport and native is None):
+        verify_aurora_photo(capture)
     if focused:
         return capture
     if not viewport and native is None:
-        verify_aurora_photo(capture)
         verify_photo_archive(capture)
         subprocess.run([bun, "-e", (ROOT / "tools/file/read-shared.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "CAPTURE": str(capture)})
@@ -777,6 +842,7 @@ if __name__ == "__main__":
     mode.add_argument("--find", action="store_true", help="check workspace Find on Chromium and WebKit")
     mode.add_argument("--statuses", action="store_true", help="check layer statuses on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
+    mode.add_argument("--paint-aurora-photo", action="store_true", help="check Aurora photo pixels and saved image bytes on Chromium and WebKit")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
     mode.add_argument("--paint-effect-undo", action="store_true", help="check shader effect edits and undo on Chromium and WebKit")
@@ -908,6 +974,7 @@ await Bun.write(process.argv[1] + "/nested.id", root.childIds[0]);
             sys.exit(result.returncode)
         else:
             verify(dist, bun, viewport=options.viewport, paint=options.paint,
+                   aurora_photo=options.paint_aurora_photo,
                    prepare_page=options.paint_prepare_page, cancellation=options.paint_cancellation,
                    effect_undo=options.paint_effect_undo, fill_undo=options.paint_fill_undo,
                    preset_redraw=options.paint_preset_redraw, multi_fill=options.paint_multi_fill,

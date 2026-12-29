@@ -368,8 +368,10 @@ function supportedBox(n) {
     return [n.width, n.height].every(size => Number.isFinite(size) && size >= 0);
   if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
   if (n.type === "SHAPE_WITH_TEXT") return supportedShapeWithTextSize(n.width, n.height);
-  if (vectorLayer(n) || n.type === "GROUP" || n.type === "CONNECTOR") return n.width >= 0 && n.height >= 0 &&
-    fitsRaster(Math.max(1, n.width), Math.max(1, n.height));
+  // A zero maximum can collapse either axis. Overflowing children still
+  // go through the actual ink budget in render().
+  if (frameTypes.has(n.type) || vectorLayer(n) || n.type === "GROUP" || n.type === "CONNECTOR")
+    return n.width >= 0 && n.height >= 0 && fitsRaster(Math.max(1, n.width), Math.max(1, n.height));
   return n.width > 0 && n.height > 0 && ((n.width <= 4096 && n.height <= 4096) ||
     (container(n) && fitsRaster(n.width, n.height)));
 }
@@ -763,6 +765,16 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     }
     projectSizing(row, n);
     if (row.layoutMode != null && row.layoutMode !== "NONE") {
+      const roundedWidth = Math.round(n.width);
+      if (n.minWidth != null || (roundedWidth > 0 && roundedWidth <= MAX_LAYOUT_LENGTH))
+        row.minWidth = n.minWidth;
+      if (n.maxWidth != null || (roundedWidth >= 0 && roundedWidth <= MAX_LAYOUT_LENGTH))
+        row.maxWidth = n.maxWidth;
+      const roundedHeight = Math.round(n.height);
+      if (n.minHeight != null || (roundedHeight > 0 && roundedHeight <= MAX_LAYOUT_LENGTH))
+        row.minHeight = n.minHeight;
+      if (n.maxHeight != null || (roundedHeight >= 0 && roundedHeight <= MAX_LAYOUT_LENGTH))
+        row.maxHeight = n.maxHeight;
       row.paddingTop = n.paddingTop;
       row.paddingRight = n.paddingRight;
       row.paddingBottom = n.paddingBottom;
@@ -1072,6 +1084,7 @@ async function projection(index = chapter, prepared) {
       }));
     }
     state.paneSelections = snapshots.map(snapshot => snapshot.selection);
+    state.paneVisits = snapshots.map(snapshot => snapshot.visit);
     state.paneCameras = panes.map((pane, i) => fixed(pane, snapshots[i].page) ? snapshots[i].camera : null);
   } else if (fixed(view, state.page)) {
     state.paneCameras = [state.camera];
@@ -1098,8 +1111,7 @@ async function projection(index = chapter, prepared) {
     state.toolProfile = boardProfile(state.documentKind);
     state.motionTarget = motionTarget(state);
     if (state.access === "edit")
-      state.deckSlideEditorRows = deckSlideEditorRows(graph, state.page)
-        .filter(({ id }) => getNodeEditCapability(graph, id).editable);
+      state.deckSlideEditorRows = deckSlideEditorRows(graph, state.page, id => getNodeEditCapability(graph, id).editable);
     const presentation = view.presentationSlides();
     if (!presentation.reason) state.presentationSlides = { ...presentation, slides: presentation.slides.map(slide => {
       const node = graph.getNode(slide.id);
@@ -1904,7 +1916,7 @@ function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, pa
           : field === "paddingBottom" ? { x: width / 2, y: height }
           : field === "paddingLeft" ? { x: 0, y: height / 2 }
           : field === "paddingRight" ? { x: width, y: height / 2 }
-          : field === "itemSpacing" ? gapTick(frame, preview, index)
+          : field === "itemSpacing" ? gapTick(frame, preview, index) ?? { x: width / 2, y: height / 2 }
           : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
       const previewBoxes = padding ? [
         { id, x: frame.x, y: frame.y, width, height },
@@ -2610,6 +2622,31 @@ async function inspectLocalLibrary(data) {
 }
 
 export const automationSession = () => chapters ? null : session;
+
+export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId, replyToResolved, pane, revision }) {
+  if (ticket) throw Error("Save in progress");
+  // The pressed pane can be inactive. Hit testing a drop requires the same
+  // page visit and graph the user saw when they grabbed the pin.
+  if (op === "roomMoveComment") {
+    const current = (tree ? leaves(tree) : [view])[pane]?.snapshot();
+    if (!current || current.page !== pageId || current.visit !== visit) throw Error("Page changed");
+    if (current.revision !== revision) throw Error("Revision changed");
+    if (!room.getComments({ pageId, includeResolved: true }).some(thread => thread.id === threadId))
+      throw Error("Thread changed");
+    return room.moveComment(threadId, { x, y });
+  }
+  // Concurrent edits can advance the revision without changing the page.
+  const current = view.snapshot();
+  if (current.page !== pageId || current.visit !== visit) throw Error("Page changed");
+  if (op === "roomAddComment" && threadId === undefined) return room.addComment({ pageId, x, y, text });
+  // Only a reply composed against a visibly resolved thread may reopen it.
+  const resolved = op === "roomReopenComment" || (op === "roomAddComment" && replyToResolved === true);
+  const threads = room.getComments({ pageId, includeResolved: resolved });
+  if (!threads.some(thread => thread.id === threadId && thread.resolved === resolved)) throw Error("Thread changed");
+  if (op === "roomResolveComment") room.resolveComment(threadId);
+  else if (op === "roomReopenComment") room.reopenComment(threadId);
+  else room.replyToComment(threadId, text);
+}
 export const canRunAutomation = () => !ticket;
 export function agentViews() {
   if (chapters) return null;
@@ -2802,7 +2839,43 @@ async function samplePresentationTransition(state, { fromSlideId, time, options,
   });
 }
 
+// Render the first page in a disposable worker. No editor, history, save
+// destination or recovery session is needed for a read-only preview.
+async function widgetPreview(file) {
+  const document = await openArchive(await file.arrayBuffer());
+  try {
+    const scene = document.graph;
+    const [page] = scene.getPages();
+    await fonts();
+    return await withHeadlessExport(async (renderer, ck) => {
+      const ids = page.childIds;
+      await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
+      await renderer.prepareForExport(scene, page.id, ids);
+      const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => exportBounds(scene, ids));
+      const color = toExtendedSRGB(getPageColor(page), scene.documentColorSpace);
+      const w = bounds ? bounds.maxX - bounds.minX : 1;
+      const h = bounds ? bounds.maxY - bounds.minY : 1;
+      const scale = Math.min(2, 1600 / w, 1600 / h);
+      const width = Math.min(1600, Math.ceil(w * scale)), height = Math.min(1600, Math.ceil(h * scale));
+      if (!fitsRaster(width, height)) throw new UnsupportedPage();
+      const png = renderToBytes(ck, renderer, {
+        graph: scene, pageId: page.id, width, height,
+        setup(canvas) {
+          canvas.clear(ck.Color4f(color.r, color.g, color.b, 1));
+          canvas.scale(scale, scale);
+          if (bounds) canvas.translate(-bounds.minX, -bounds.minY);
+        },
+      }, { format: "PNG", quality: 100, trimTransparent: false });
+      if (!png) throw new UnsupportedPage();
+      return png;
+    });
+  } finally {
+    document.close();
+  }
+}
+
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
+  if (message.op === "widgetPreview") return widgetPreview(message.file);
   if (["scrubMotion", "samplePresentation", "samplePresentationTransition"].includes(message.op)) {
     if (!view || chapters) throw Error(message.op === "scrubMotion" ? "No motion view" : "No presentation view");
     const current = view.snapshot();
@@ -3097,7 +3170,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
       !boardEdits.has(intent.kind) && !statusEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
       !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
-      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "slideNotes", "slideSkip", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "slideNotes", "slideSkip", "slideReorder", "slideMoveRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
@@ -3112,6 +3185,12 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     intent = selectionTranslation(graph, current, intent, canNudge, movableLayer);
   }
   await checkNestedPlacement(current, intent);
+  if (intent.kind === "slideMoveRow") {
+    // Preserve an existing grid image. Oversized imports can already be
+    // presenter-only, so keep their slide editing available.
+    const grid = graph.closest(intent.id, node => node.type === "SLIDE_GRID");
+    if (grid && published.has(grid.id)) await withEditTrial(grid, current.page, intent, checkTrialRaster);
+  }
   const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
   const layoutRoot = !layoutTarget ? null : intent.kind === "layout" && intent.field === "childOrder"
     ? childOrderParent(graph, layoutTarget, current.page)

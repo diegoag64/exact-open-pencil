@@ -56,7 +56,13 @@ Step 18 adds reversible speaker notes editing in the web inspector for imported 
 
 Step 19 adds reversible skip and unskip to the web inspector. Its slide picker includes skipped slides without changing the presenter's filtering or transition order. The edit changes only the chosen slide's skip setting.
 
-Next open step: add reversible reordering within a DECK row and verify presenter order and saved sibling order after reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 20 adds Move earlier and Move later to the web DECK inspector. Each action moves a slide one place within its row and creates one undo step. The picker counts skipped slides. The presenter omits them before and after save and reopen. Imported slide names survive the move.
+
+Step 21 adds Move to previous row and Move to next row. The web inspector appends one slide to an adjacent populated row and keeps at least one slide in the source row. In a manually positioned row, a slide that would overlap another moves to the right of the occupied area. The workspace refuses a move that would make a visible grid too large to render. Undo and Redo restore the slide's position, parent, both sibling lists and presenter order. The downloaded DECK reopens with imported names and notes intact.
+
+Step 22 lets the web inspector move a row's only slide to an adjacent row. The session removes the source row only when no children remain. One Undo restores its ID, name, grid position and geometry. Redo removes it again. The session checks auto layout against Core. Chromium and WebKit verify the manual grid, presenter and saved copies through FIG reopen.
+
+Next open step: move a slide into a new DECK row using Core's section placement. Verify the new row's layout, identity, presenter order and history through save and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -82,3 +88,6 @@ Next open step: add reversible reordering within a DECK row and verify presenter
 - [Step 17: packaged DECK transitions and WebKit presenter keyboard routes](../evidence/0303.md#step-17-packaged-deck-transitions-and-webkit-presenter-keyboard-routes)
 - [Step 18: reversible DECK speaker notes editing](../evidence/0303.md#step-18-reversible-deck-speaker-notes-editing)
 - [Step 19: reversible DECK slide skip editing](../evidence/0303.md#step-19-reversible-deck-slide-skip-editing)
+- [Step 20: reversible DECK row reordering](../evidence/0303.md#step-20-reversible-deck-row-reordering)
+- [Step 21: moving a slide between DECK rows](../evidence/0303.md#step-21-moving-a-slide-between-deck-rows)
+- [Step 22: removing and restoring an empty DECK row](../evidence/0303.md#step-22-removing-and-restoring-an-empty-deck-row)

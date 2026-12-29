@@ -1,6 +1,8 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
+import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
+import { roomClusterLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, polygonVertices, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
@@ -11,15 +13,17 @@ import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewpor
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { Statuses } from "./statuses.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { styleBindingLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, sliderHex, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
+import { easingControls, easingEdit, showEasing } from "./variable-easing.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { createRoomId, createRoomLink, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
+import { createRoomId, createRoomLink, generateGuestName, listCommentThreads, nameForGuest, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
 import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, reportStockPhotoUse, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
@@ -491,8 +495,28 @@ const gridTrackFields = ["gridTemplateColumns", "gridTemplateRows"];
 const gridTrackModes = ["FR", "FIXED", "AUTO"];
 const layoutModes = ["NONE", "VERTICAL", "HORIZONTAL", "GRID"];
 const sizingFields = ["widthSizing", "heightSizing"];
+const sizeLimits = new Map([
+  ["minWidth", { axis: "width", labels: minWidthLabels }],
+  ["maxWidth", { axis: "width", labels: maxWidthLabels }],
+  ["minHeight", { axis: "height", labels: minHeightLabels }],
+  ["maxHeight", { axis: "height", labels: maxHeightLabels }],
+]);
 const canSetLayoutSizing = (row, value) =>
-  value === "FIXED" || (value === "HUG" && row.canHug) || (value === "FILL" && row.canFill);
+  value === "FIXED" || (value === "HUG" && row.canHug) || (value === "FILL" && row.canFill) ||
+  (sizeLimits.has(value) && row[value] !== undefined);
+
+function currentSizeLimit(row, field) {
+  const { axis } = sizeLimits.get(field);
+  const value = Math.round(row[axis]);
+  // FIG reads a zero minimum as absent, but preserves a zero maximum.
+  if (value >= (field.startsWith("min") ? 1 : 0) && value <= 1000000) return value;
+}
+
+function sizeLimitIntent(row, field, action) {
+  if (row?.[field] == null) return;
+  const value = action === "remove" ? null : currentSizeLimit(row, field);
+  if (value !== undefined && value !== row[field]) return { kind: "layout", id: row.id, field, value };
+}
 
 const flexPositions = ["MIN", "CENTER", "MAX"];
 
@@ -732,13 +756,41 @@ function strokeLine(ctx, x, y, endX, endY) {
   ctx.stroke();
 }
 
+function startNumberScrub(field, event) {
+  field.setPointerCapture(event.pointerId);
+  return { pointer: event.pointerId, start: event.clientX, last: event.clientX, distance: 0 };
+}
+
+// NumberField counts horizontal CSS pixels, excluding samples inside the initial dead zone.
+function scrubSteps(drag, x) {
+  const dx = x - drag.last;
+  drag.last = x;
+  if (!drag.moved && Math.abs(x - drag.start) <= 2) return;
+  drag.moved = true;
+  drag.distance += dx;
+  return Math.round(drag.distance);
+}
+
 const canvasSpacingTickHalf = 12;
 const paddingPriorityTickReach = 8;
 const paddingPriorityBandReach = 20;
+const gapRegionReach = 12;
 const paddingHitOrder = ["paddingTop", "paddingBottom", "paddingLeft", "paddingRight"];
 
 function canvasSpacingMarks(row) {
   return [...(row.canvasGaps ?? []), ...(row.canvasPadding ?? [])];
+}
+
+// Vue resolves overlapping gap regions in flow order before padding.
+// Keep the narrower tick targets for scrubbing and single clicks.
+function spacingEditorMark(row, x, y, mark) {
+  return row.canvasGaps?.find(({ field, horizontal, rect }) => {
+    if (field !== "itemSpacing") return false;
+    const dx = horizontal ? gapRegionReach : 0;
+    const dy = horizontal ? 0 : gapRegionReach;
+    return x >= rect.x - dx && x <= rect.x + rect.width + dx &&
+      y >= rect.y - dy && y <= rect.y + rect.height + dy;
+  }) ?? mark;
 }
 
 function hitCanvasSpacing(row, x, y, scale) {
@@ -1237,6 +1289,8 @@ const scaleKey = "pencil.interfaceScale";
 const sizes = ["100", "110", "125", "150"];
 const pixelSnapKey = "pencil.snapToPixelGrid";
 const minimapKey = "pencil.showMinimap";
+const showResolvedKey = "pencil.showResolvedComments";
+const onlyMineKey = "pencil.onlyMyThreads";
 const mirrorKey = "pencil.mirrorInterface";
 const onlineFontsKey = "pencil.onlineFonts";
 const languageKey = "open-pencil-locale";
@@ -1270,6 +1324,7 @@ class DocumentFailure extends Error {
 }
 
 function variableInputText(type, value) {
+  if (type === "TIMING") return String(Number((value * 1000).toFixed(2)));
   if (type === "FLOAT") return String(Number(value.toPrecision(7)));
   if (type !== "COLOR") return value;
   const hex = "#" + colorToHexRaw(value).toUpperCase();
@@ -1279,6 +1334,11 @@ function variableInputText(type, value) {
 
 // The value an input holds, or nothing when it does not spell one.
 function variableInputValue(type, input) {
+  if (type === "TIMING") {
+    const seconds = input.valueAsNumber / 1000;
+    if (seconds >= 0 && Number.isFinite(Math.fround(seconds))) return seconds;
+    return;
+  }
   if (type === "BOOLEAN") return input.checked;
   if (type === "STRING") return input.value;
   if (type === "FLOAT") return input.value.trim() === "" ? undefined : Number(input.value);
@@ -1396,7 +1456,35 @@ class Workspace {
               <p class="room-count" role="status"></p>
               <ul class="room-peers" aria-label="Peers"></ul>
               <button type="button" class="room-leave">Leave</button>
+              <div class="room-comments" hidden>
+                <h3 id="room-comments-title"></h3>
+                <input type="search" class="room-search" dir="auto" autocomplete="off">
+                <label class="room-filter room-show-resolved"><input type="checkbox"><span></span></label>
+                <label class="room-filter room-only-mine"><input type="checkbox"><span></span></label>
+                <p class="room-no-matches" role="status"></p>
+                <ol aria-labelledby="room-comments-title" aria-live="polite"></ol>
+                <form>
+                  <div id="room-reply-target" dir="auto" hidden></div>
+                  <textarea rows="2" dir="auto" required></textarea>
+                  <button type="submit" disabled></button>
+                  <button type="button" class="room-reply-cancel" hidden></button>
+                  <p class="room-error" role="alert" hidden></p>
+                </form>
+              </div>
             </div>
+          </div>
+          <div class="room-panel thread-card" data-slot="comment-thread" popover="auto" role="dialog">
+            <header>
+              <bdi></bdi>
+              <button type="button" data-action="resolve"></button>
+              <button type="button" data-action="close">×</button>
+            </header>
+            <div class="thread-messages"></div>
+            <form>
+              <textarea rows="2" dir="auto" required></textarea>
+              <button type="submit" disabled></button>
+              <p class="room-error" role="alert" hidden></p>
+            </form>
           </div>
           <div id="room-join" class="room-panel" popover="auto" role="dialog" aria-labelledby="room-join-title">
             <form>
@@ -1439,6 +1527,7 @@ class Workspace {
                 <button class="activate"></button>
                 <button class="close-pane">×</button>
               </div>
+              <div class="comment-layer"><div></div></div>
               <svg class="guides" aria-hidden="true"></svg>
               <canvas tabindex="0"></canvas>
               <svg class="rulers" aria-hidden="true"></svg>
@@ -1472,9 +1561,15 @@ class Workspace {
             </div>
           </div>
           <div class="slide-notes-editor" hidden>
-            <label><span></span><select></select></label>
+            <label><span aria-live="polite"></span><select></select></label>
             <label><span></span><textarea rows="3" dir="auto"></textarea></label>
-            <button type="button" hidden></button>
+            <button type="button" class="slide-skip" hidden></button>
+            <div class="slide-moves" hidden>
+              <button type="button" class="slide-earlier"></button>
+              <button type="button" class="slide-later"></button>
+              <button type="button" class="slide-previous-row"></button>
+              <button type="button" class="slide-next-row"></button>
+            </div>
           </div>
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
@@ -1547,8 +1642,17 @@ class Workspace {
               <select data-sizing-field="${field}" disabled>
                 <option value="FIXED"></option><option value="HUG"></option>
                 <option value="RELATIVE" disabled hidden></option><option value="FILL"></option>
+                ${[...sizeLimits].filter(([, limit]) => field === limit.axis + "Sizing")
+                  .map(([key]) => `<option value="${key}" disabled hidden></option>`).join("")}
               </select>
             </label>`).join("")}
+            ${[...sizeLimits.keys()].map(key => `<div data-layout-field="${key}" hidden>
+              <select disabled>
+                <option value="" selected disabled hidden></option>
+                <option value="current"></option><option value="remove"></option>
+              </select>
+              <input type="number" step="any" min="0" max="1000000" disabled>
+            </div>`).join("")}
           </div>
           <div class="flex-alignment fields" hidden>
             <div class="flex-align-grid" role="group" dir="ltr"></div>
@@ -1793,7 +1897,8 @@ class Workspace {
         this.command("zoomPane", { index, level });
       };
       const canvas = section.querySelector("canvas");
-      const pane = { section, activate, zoom, map: section.querySelector(".minimap"), canvas };
+      const pane = { section, activate, zoom, map: section.querySelector(".minimap"), canvas,
+        pins: section.querySelector(".comment-layer > div") };
       canvas.addEventListener("contextlost", () => {
         pane.lost = true;
         releaseTiles(pane);
@@ -2608,19 +2713,15 @@ class Workspace {
         const draft = this.styleDraft;
         if (draft?.field !== field) return;
         field.removeAttribute("data-scrub");
-        field.setPointerCapture(event.pointerId);
-        draft.drag = { pointer: event.pointerId, start: event.clientX, last: event.clientX, distance: 0 };
+        draft.drag = startNumberScrub(field, event);
       };
       field.onpointermove = event => {
         const draft = this.styleDraft, drag = draft?.drag;
         if (draft?.field !== field || drag?.pointer !== event.pointerId) return;
-        const dx = event.clientX - drag.last;
-        drag.last = event.clientX;
-        if (!drag.moved && Math.abs(event.clientX - drag.start) <= 2) return;
+        const steps = scrubSteps(drag, event.clientX);
+        if (steps === undefined) return;
         field.style.cursor = "ew-resize";
-        drag.moved = true;
-        drag.distance += dx;
-        const value = normalizeNumberValue(Math.min(draft.max ?? Infinity, Math.max(min, draft.current + Math.round(drag.distance) * step)));
+        const value = normalizeNumberValue(Math.min(draft.max ?? Infinity, Math.max(min, draft.current + steps * step)));
         field.value = String(value);
         const underline = this.lengthInputs.includes(field);
         draft.changed = draft.mixed || (underline
@@ -2970,8 +3071,18 @@ class Workspace {
       else this.apply(layout);
     };
     this.layoutSizing = this.find(".layout-sizing");
-    this.sizingMenus = [...this.layoutSizing.querySelectorAll("select")];
+    this.sizingMenus = [...this.layoutSizing.querySelectorAll("[data-sizing-field]")];
     for (const menu of this.sizingMenus) menu.onchange = () => this.setLayoutSizing(menu);
+    this.limitMenus = [...this.layoutSizing.querySelectorAll("[data-layout-field] select")];
+    for (const menu of this.limitMenus) menu.onchange = () => {
+      const row = this.selected(), field = menu.parentElement.dataset.layoutField;
+      const action = menu.value;
+      menu.value = "";
+      if (menu.disabled || !action || row?.[field] == null) return;
+      if (this.editing) return this.pendingEdits.push({ id: row.id, limit: { field, action } });
+      const intent = sizeLimitIntent(row, field, action);
+      if (intent) this.apply(intent);
+    };
     this.gridTracks = this.find(".grid-tracks");
     this.gridTrackGroups = [...this.gridTracks.children];
     for (const group of this.gridTrackGroups)
@@ -3092,13 +3203,20 @@ class Workspace {
       if (target.matches(".variable-formula") && !this.busy) this.inspectVariableValues();
     };
     this.variableValueGroup.onkeydown = event => {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.target.matches(".variable-formula")) {
+      if (event.isComposing) return;
+      const motion = event.target.matches(".variable-timing, .variable-easing input");
+      if (event.key === "Escape" && motion) {
+        event.preventDefault();
+        this.valueDraft = null;
+        this.inspectVariableValues();
+      } else if (event.key === "Enter" && !event.shiftKey && (motion || event.target.matches(".variable-formula"))) {
         event.preventDefault();
         this.activeCanvas().focus({ preventScroll: true });
       }
     };
     this.variableValueGroup.onchange = ({ target }) => {
       this.valueDraft = null;
+      if (target.closest(".variable-easing")) return this.editVariableValue(target, easingEdit(target));
       this.editVariableValue(target, (variable, mode) => {
         if (target.matches(".variable-formula"))
           return mode.formula === undefined ? undefined : { formulaSource: target.value };
@@ -3310,10 +3428,11 @@ class Workspace {
       if (this.zoomKey) this.setZoomCursor("");
       this.zoomKey = null;
     };
-    this.cancelMove = () => {
+    this.cancelMove = ({ keepSpacing = false } = {}) => {
+      if (this.drag?.pinPane) return this.drag.cancel();
       const pathEdit = this.pathEdit;
       this.pathEdit = null;
-      const spacingEditor = this.closeCanvasSpacingEditor();
+      const spacingEditor = !keepSpacing && this.closeCanvasSpacingEditor();
       this.drawTool = null;
       this.syncModeTools();
       const pen = this.penDraft;
@@ -3354,7 +3473,7 @@ class Workspace {
     window.addEventListener("keyup", this.refreshHover);
     window.addEventListener("blur", this.cancelMove);
     this.panes.forEach(({ canvas }, index) => this.bindInput(canvas, index));
-    const demo = /^\/demo\/?$/.test(location.pathname);
+    const demo = ["/demo", "/demo/", "/demo/index.html"].includes(location.pathname);
     // Exact replays clicks made before mount. Hold them until the language
     // and saved settings below are ready.
     this.early = [];
@@ -3412,7 +3531,9 @@ class Workspace {
     for (const { canvas } of this.panes) this.observer.observe(canvas);
   }
   beforeUnload(event) {
-    const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
+    // A submitted spacing edit can still be waiting for the camera reply.
+    const working = this.pendingEdits.some(edit => edit.spacing) ||
+      (this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit));
     const label = this.textSelection;
     const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
     if (working || notesDraft || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
@@ -4532,12 +4653,15 @@ class Workspace {
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
       this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
+      this.slideEarlier.disabled = this.slideLater.disabled = true;
+      this.slidePreviousRow.disabled = this.slideNextRow.disabled = true;
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
       this.layoutMode.disabled = true;
       this.layoutWrap.disabled = true;
       for (const menu of this.sizingMenus) menu.disabled = true;
+      for (const menu of this.limitMenus) menu.disabled = true;
       for (const control of this.gridTracks.querySelectorAll("button, input, select")) control.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
@@ -4993,6 +5117,14 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    this.find("#room-comments-title").textContent = roomCommentLabels[code][0];
+    const search = this.find(".room-search");
+    search.placeholder = roomSearchLabels[code][0];
+    search.setAttribute("aria-label", search.placeholder);
+    this.find(".room-show-resolved span").textContent = roomReopenLabels[code][2];
+    this.find(".room-only-mine span").textContent = roomSearchLabels[code][2];
+    const room = this.tabs.get(this.active)?.room;
+    if (room) this.renderRoomComments(room);
     this.labelFind();
     if (this.state) this.statuses.inspect();
     this.syncModeTools();
@@ -5467,7 +5599,9 @@ class Workspace {
       if (name === "resolveClose" && args.choice !== "save") return this.resolveClose(args.choice);
       if (name === "resolveClose") this.afterEdit ??= [name, args];
     }
-    if (this.busy || this.drag || this.resizing || this.closed) return;
+    if (this.busy || this.resizing || this.closed) return;
+    const pageCommand = name === "previousPage" || name === "nextPage";
+    if (this.drag && !(pageCommand && this.drag.canvasSpacing)) return;
     if (name === "contextSelect") {
       this.activeCanvas().focus();
       if (args.ids !== this.state.selection) return this.apply({ kind: "select", ids: args.ids });
@@ -5564,10 +5698,16 @@ class Workspace {
       this.activeCanvas().focus();
       return;
     }
-    if (name === "previousPage" || name === "nextPage") {
+    if (pageCommand) {
       // A boundary is a no-op. Keep the worker free for the next key.
       const available = name === "nextPage" ? this.state.hasNextPage : this.state.hasPreviousPage;
-      if (!available) return this.activeCanvas().focus();
+      const spacing = this.drag?.canvasSpacing || this.canvasSpacingEditor;
+      if (!available) {
+        if (!spacing) this.activeCanvas().focus();
+        return;
+      }
+      // Navigation queues behind the preview. Cancel before its reply or a late release.
+      if (spacing) this.cancelMove();
       const id = this.active;
       return void this.apply(null, { op: name, revision: this.state.revision }).then(() => {
         if (!this.closed && this.active === id && !this.textSelection) this.activeCanvas().focus();
@@ -6106,7 +6246,7 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -6249,13 +6389,120 @@ class Workspace {
         this.roomError(sharePanel, "Could not copy the link. Copy it from the Room link field.");
       }
     };
+    const onlyMine = this.find(".room-only-mine input");
     name.onchange = () => {
       const tab = this.tabs.get(this.active);
       if (tab?.room) {
-        tab.room.name = name.value.trim() || "Guest";
+        tab.room.name = nameForGuest(name.value, this.defaultGuestName);
+        name.value = tab.room.name;
         this.sendRoom(tab, "roomSetGuestName", { name: tab.room.name });
+        if (onlyMine.checked) this.renderRoomList(tab.room);
       }
     };
+    const comments = this.find(".room-comments form");
+    const search = this.find(".room-search");
+    search.oninput = () => {
+      const room = this.tabs.get(this.active)?.room;
+      if (!room) return;
+      room.commentQuery = search.value;
+      this.renderRoomList(room);
+    };
+    // Focus follows Reopen to Resolve. A held Enter must not undo that edit.
+    this.find(".room-comments ol").onkeydown = event => {
+      if (event.key === "Enter" && event.repeat) event.preventDefault();
+    };
+    const bindFilter = (input, key, render) => {
+      try { input.checked = localStorage.getItem(key) === "on"; } catch {}
+      input.onchange = () => {
+        try { localStorage.setItem(key, input.checked ? "on" : "off"); } catch {}
+        const room = this.tabs.get(this.active)?.room;
+        if (room) render(room);
+      };
+    };
+    bindFilter(this.find(".room-show-resolved input"), showResolvedKey, room => this.renderRoomComments(room));
+    bindFilter(onlyMine, onlyMineKey, room => this.renderRoomList(room));
+    comments.querySelector(".room-reply-cancel").onclick = () => {
+      const room = this.tabs.get(this.active)?.room;
+      if (room) this.selectRoomReply(room, null);
+    };
+    const card = this.threadCard = this.find(".thread-card");
+    this.bindCommentForm(comments);
+    this.bindCommentForm(card.querySelector("form"));
+    card.onbeforetoggle = event => {
+      if (event.newState === "closed") this.clearOpenPin();
+    };
+    card.querySelector('[data-action="close"]').onclick = () => this.closePinThread();
+    card.onkeydown = event => {
+      if (event.key === "Escape" && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closePinThread();
+      }
+      if (event.key === "Enter" && event.repeat) event.preventDefault();
+    };
+    sharePanel.addEventListener("beforetoggle", event => {
+      const room = this.tabs.get(this.active)?.room;
+      if (event.newState !== "open" || !room) return;
+      this.renderRoomDraft(room);
+      for (const open of sharePanel.querySelectorAll('.room-comments [data-action="open"]'))
+        open.disabled = !!this.presentation;
+    });
+    this.bindRoomJoin(sharePanel, joinPanel);
+  }
+  bindCommentForm(comments) {
+    const composer = comments.querySelector("textarea");
+    const submitComment = () => comments.querySelector("button[type=submit]");
+    const fromPin = this.threadCard.contains(comments);
+    const targetThread = room => fromPin ? this.openPin?.thread : room.replyTarget;
+    composer.oninput = () => {
+      const room = this.tabs.get(this.active)?.room;
+      if (!room || (fromPin && !this.openPin)) return;
+      const key = this.roomDraftKey(targetThread(room));
+      if (composer.value) room.drafts.set(key, composer.value);
+      else room.drafts.delete(key);
+      submitComment().disabled = !composer.value.trim();
+      comments.querySelector(".room-error").hidden = true;
+    };
+    composer.onkeydown = event => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      if (!event.repeat && composer.value.trim()) comments.requestSubmit();
+    };
+    comments.onsubmit = async event => {
+      event.preventDefault();
+      const tab = this.tabs.get(this.active), room = tab?.room;
+      const text = composer.value.trim();
+      if (!room?.hasDocument || room.posting || !text) return;
+      const { page: pageId, visit } = this.state;
+      const thread = targetThread(room);
+      if (fromPin && !thread) return;
+      const key = this.roomDraftKey(thread);
+      const failure = () => this.roomError(comments, roomCommentLabels[this.language][3]);
+      if (this.busy) return failure();
+      await this.run(async () => {
+        room.posting = true;
+        composer.readOnly = true;
+        submitComment().disabled = true;
+        comments.querySelector(".room-error").hidden = true;
+        try {
+          const target = thread ? { threadId: thread.id, replyToResolved: thread.resolved } : this.roomViewport();
+          if (!target) throw Error("Missing viewport");
+          await this.ask(tab.worker, { op: "roomAddComment", roomId: room.id, pageId, visit, ...target, text });
+          room.drafts.delete(key);
+          if (!fromPin) room.replyTarget = null;
+        } catch {
+          if (!this.closed && this.tabs.get(this.active)?.room === room) failure();
+        } finally {
+          room.posting = false;
+          if (!this.closed && this.tabs.get(this.active)?.room === room) {
+            this.renderRoomDraft(room);
+            if (this.openPin) this.renderRoomDraft(room, this.openPin.thread);
+          }
+        }
+      }, false, true, true);
+    };
+  }
+  bindRoomJoin(sharePanel, joinPanel) {
     this.find(".room-leave").onclick = async () => {
       const tab = this.tabs.get(this.active);
       if (!tab?.room) return;
@@ -6324,7 +6571,8 @@ class Workspace {
   async attachRoom(id, roomId, seed) {
     const tab = this.tabs.get(id);
     if (!tab?.worker || tab.room) return;
-    const room = tab.room = { id: roomId, name: "Guest", peers: [], hasDocument: seed };
+    this.defaultGuestName ??= generateGuestName();
+    const room = tab.room = { id: roomId, name: this.defaultGuestName, peers: [], hasDocument: false, comments: [], drafts: new Map() };
     try {
       const { attachWindowRoomTransport, createBroadcastRoomTransport, createTrysteroRoomTransport } = await import("./rooms.mjs");
       if (this.closed || this.tabs.get(id) !== tab || tab.room !== room) return;
@@ -6338,7 +6586,7 @@ class Workspace {
         if (data.roomChanged) this.refreshAutomationTab(id, tab);
         if (data.roomViewport) {
           room.followViewport = data.roomViewport;
-          this.refreshAutomationTab(id, tab);
+          this.refreshAutomationTab(id, tab, true);
         }
         const state = data.roomState;
         if (state?.roomId !== roomId) return;
@@ -6349,6 +6597,10 @@ class Workspace {
           room.peers = state.peers;
           room.following = state.following;
           room.hasDocument = state.hasDocument;
+          if (state.comments) {
+            room.comments = state.comments;
+            if (this.active === id) this.renderRoomComments(room);
+          }
         }
         if (this.active === id) this.renderRoom();
       };
@@ -6368,6 +6620,7 @@ class Workspace {
   disposeRoom(tab) {
     const room = tab.room;
     if (!room) return;
+    if (this.drag?.pinPane && tab === this.tabs.get(this.active)) this.drag.cancel();
     if (room.listener) tab.worker.removeEventListener("message", room.listener);
     if (room.cursorFrame) cancelAnimationFrame(room.cursorFrame);
     room.dispose?.();
@@ -6378,7 +6631,11 @@ class Workspace {
     const room = tab?.room;
     this.find(".room-share").disabled = !tab?.worker || tab.state.tour;
     this.find(".room-details").hidden = !room;
-    if (!room) return;
+    this.find(".room-comments").hidden = !room?.hasDocument;
+    if (!room) {
+      for (const pane of this.panes) this.renderCommentPins(pane);
+      return;
+    }
     this.find(".room-link").value = createRoomLink(location.href, room.id);
     const name = this.find(".room-name");
     if (this.host.shadowRoot.activeElement !== name) name.value = room.name;
@@ -6408,13 +6665,357 @@ class Workspace {
     }
     for (const item of prior.values()) item.remove();
   }
-  publishRoomViewport(force = false) {
+  roomDraftKey(thread) {
+    return JSON.stringify([this.state.page, thread?.id]);
+  }
+  toggleRoomResolution(room, thread, comments = this.find(".room-comments")) {
     const tab = this.tabs.get(this.active);
-    if (!tab?.room?.listener || !this.state) return;
+    if (tab?.room !== room || !room.hasDocument) return;
+    const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
+    const failure = () => this.roomError(comments, labels[this.language][1]);
+    if (this.busy) return failure();
+    const { page: pageId, visit } = this.state;
+    return this.run(async () => {
+      comments.querySelector(".room-error").hidden = true;
+      try {
+        const op = thread.resolved ? "roomReopenComment" : "roomResolveComment";
+        await this.ask(tab.worker, { op, roomId: room.id, pageId, visit, threadId: thread.id });
+      } catch {
+        if (!this.closed && this.tabs.get(this.active)?.room === room) failure();
+      }
+    }, false, true, true);
+  }
+  selectRoomReply(room, thread) {
+    if (room.posting) return;
+    room.replyTarget = thread;
+    this.find(".room-comments .room-error").hidden = true;
+    this.renderRoomDraft(room);
+    this.find(".room-comments textarea").focus();
+  }
+  renderRoomDraft(room, pinThread) {
+    const panel = pinThread ? this.threadCard : this.find(".room-comments");
+    const composer = panel.querySelector("textarea");
+    const thread = pinThread ?? room.replyTarget;
+    const [, add, post] = roomCommentLabels[this.language];
+    const [reply, postReply, cancelReply] = roomReplyLabels[this.language];
+    if (!pinThread) {
+      const target = this.find("#room-reply-target");
+      target.hidden = !thread;
+      target.textContent = thread ? `${thread.author} · ${thread.text}` : "";
+      if (thread) composer.setAttribute("aria-describedby", target.id);
+      else composer.removeAttribute("aria-describedby");
+      const cancel = this.find(".room-reply-cancel");
+      cancel.hidden = !thread;
+      cancel.textContent = cancelReply;
+    }
+    composer.placeholder = thread ? reply : add;
+    composer.setAttribute("aria-label", composer.placeholder);
+    const key = this.roomDraftKey(thread);
+    const draft = room.drafts.get(key) ?? "";
+    if (composer.value !== draft) composer.value = draft;
+    composer.readOnly = !!room.posting;
+    let submit = panel.querySelector("button[type=submit]");
+    // Keep the draft across resolution changes, but cancel a held press
+    // when posting would now reopen the thread or send a different draft.
+    const submission = JSON.stringify([key, thread?.resolved]);
+    if (submit.dataset.submission !== submission) {
+      const next = document.createElement("button");
+      next.type = "submit";
+      next.dataset.submission = submission;
+      submit.replaceWith(next);
+      submit = next;
+    }
+    submit.textContent = thread ? postReply : post;
+    submit.disabled = room.posting || !draft.trim();
+  }
+  clearOpenPin() {
+    const open = this.openPin;
+    if (!open) return;
+    this.openPin = null;
+    const room = this.tabs.get(this.active)?.room;
+    if (room && open.pane.section.isConnected)
+      this.renderCommentPins(open.pane, open.index, room.comments);
+  }
+  closePinThread() {
+    const { pane, thread } = this.openPin;
+    this.threadCard.hidePopover();
+    // Zoom may have regrouped the former standalone pin.
+    const mark = pane.pinState?.marks.find(mark => mark.members.some(pin => pin.thread.id === thread.id));
+    mark?.button.focus({ preventScroll: true });
+  }
+  renderPinThread(thread) {
+    const card = this.threadCard;
+    const room = this.tabs.get(this.active).room;
+    const { thread: previous } = this.openPin;
+    this.openPin.thread = thread;
+    card.setAttribute("aria-label", thread.author + ": " + thread.text);
+    card.toggleAttribute("data-resolved", thread.resolved);
+    card.querySelector("header bdi").textContent = thread.author;
+    card.querySelector('[data-action="close"]').setAttribute("aria-label", homeActions[this.language].close);
+    let resolve = card.querySelector('[data-action="resolve"]');
+    if (previous.resolved !== thread.resolved) {
+      // Cancel a held press if a peer just reversed its meaning.
+      const next = resolve.cloneNode(false);
+      const focused = this.host.shadowRoot.activeElement === resolve;
+      resolve.replaceWith(next);
+      resolve = next;
+      if (focused) resolve.focus({ preventScroll: true });
+    }
+    const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
+    resolve.textContent = labels[this.language][0];
+    resolve.onclick = () => this.toggleRoomResolution(room, thread, card);
+    const messages = card.querySelector(".thread-messages");
+    const [, body] = commentEntry(thread);
+    messages.replaceChildren(body);
+    appendReplies(messages, thread);
+    this.renderRoomDraft(room, thread);
+  }
+  async activateCommentMark(pane, index, page, { members, listedThread }) {
+    if (this.drag || this.resizing || this.inspectorBlocksNavigation()) return;
+    this.cancelWheel();
+    const room = this.tabs.get(this.active)?.room;
+    const cluster = members?.length > 1;
+    // Finish label editing before a focus change consumes the navigation.
+    if (this.textSelection && (!cluster || index !== (this.state.activePane ?? 0))) {
+      await this.finishLabelInput();
+      if (this.closed || this.textSelection || this.tabs.get(this.active)?.room !== room ||
+          (this.state.panePages?.[index] ?? this.state).page !== page) return;
+    }
+    if (cluster) return this.navigate(index, clusterCamera(members, pane.canvas.clientWidth, pane.canvas.clientHeight));
+    const { id } = listedThread ?? members[0].thread;
+    if (this.openPin?.pane === pane && this.openPin.thread.id === id) return this.closePinThread();
+    if (this.busy || !room?.hasDocument) return;
+    if (index !== (this.state.activePane ?? 0)) await this.command("focusPane", { index });
+    if (this.closed || this.tabs.get(this.active)?.room !== room || (this.state.activePane ?? 0) !== index ||
+        this.state.page !== page || !pane.section.isConnected) return;
+    const thread = room.comments.find(item => item.id === id && item.pageId === page);
+    if (!thread || (thread.resolved && !this.find(".room-show-resolved input").checked)) return;
+    if (listedThread) {
+      if (!this.find("#room-share").matches(":popover-open") || this.presentation?.activePane === index) return;
+      // Center the tip at the displayed scale, clamping automatic fit like Core's centerOn.
+      const zoom = Math.max(minZoom, Math.min(256, pane.scale));
+      const { x, y } = thread;
+      if (!Number.isFinite(x * zoom) || !Number.isFinite(y * zoom)) return;
+      void this.navigate(index, { x, y, zoom });
+    }
+    const card = this.threadCard;
+    if (this.openPin) card.hidePopover();
+    this.openPin = { pane, index, thread };
+    card.querySelector(".room-error").hidden = true;
+    this.renderPinThread(thread);
+    card.showPopover();
+    this.renderCommentPins(pane, index, room.comments);
+    card.querySelector("textarea").focus({ preventScroll: true });
+  }
+  startPinDrag(press, pane, index, thread, scale, suppressClick) {
+    const tab = this.tabs.get(this.active);
+    const room = tab?.room;
+    if (this.drag || this.resizing || !room?.hasDocument || this.inspectorBlocksNavigation()) return;
+    this.cancelWheel();
+    const { revision, paneVisits, visit } = this.state;
+    const card = this.openPin?.pane === pane && this.openPin.thread === thread ? this.threadCard : null;
+    this.drag = trackPinDrag(press, pane, thread, scale, card, (cancelled, at) => {
+      this.drag = null;
+      if (!cancelled && !at) return;
+      suppressClick();
+      if (cancelled || !pane.section.isConnected || this.tabs.get(this.active)?.room !== room ||
+          (at.x === thread.x && at.y === thread.y)) return;
+      void this.run(() => this.ask(tab.worker, {
+        op: "roomMoveComment", roomId: room.id, pageId: thread.pageId, threadId: thread.id,
+        revision, pane: index, visit: paneVisits?.[index] ?? visit, ...at,
+      }), false, true, true);
+    });
+  }
+  renderCommentPins(pane, index, comments) {
+    const prior = pane.pinState;
+    const drag = this.drag?.pinPane === pane ? this.drag : null;
+    const open = this.openPin?.pane === pane ? this.openPin : null;
+    if (!comments?.length || this.state.tour || this.presentation?.activePane === index || !pane.scale) {
+      drag?.cancel();
+      if (open) this.threadCard.hidePopover();
+      if (prior) pane.pins.replaceChildren();
+      delete pane.pinState;
+      return;
+    }
+    const page = (this.state.panePages?.[index] ?? this.state).page;
+    const showResolved = this.find(".room-show-resolved input").checked;
+    const active = open?.thread;
+    const preview = this.panPreview(pane);
+    const scale = preview?.zoom ?? pane.scale;
+    const left = preview?.left ?? pane.left, top = preview?.top ?? pane.top;
+    const width = pane.canvas.clientWidth, height = pane.canvas.clientHeight;
+    pane.pins.parentElement.style.height = height + "px";
+    pane.pins.style.transform = `translate(${left}px, ${top}px)`;
+    // Skip fully clipped buttons in the tab order even on pan-only frames.
+    const clip = ({ button, rect, members }) => {
+      const x = rect.x + left, y = rect.y + top;
+      const dx = Math.max(0, -x, x - width), dy = Math.max(0, -y, y - height);
+      // The lower left corner of an individual pin ends in a square tip.
+      const tip = members.length === 1 && x >= width && y <= 0;
+      const radius = members.length === 1 ? 16 : 32;
+      const outside = tip ? dx >= radius || dy >= radius : dx * dx + dy * dy >= radius * radius;
+      if (button.inert !== outside) button.inert = outside;
+    };
+    if (active && !drag?.at) placeThreadCard(this.threadCard, pane.canvas, left + active.x * scale, top + active.y * scale);
+    // A pan only translates the group. Rebuild bubbles when their content or spacing changes.
+    if (prior?.comments === comments && prior.page === page && prior.active === active &&
+        prior.showResolved === showResolved && prior.scale === scale && prior.language === this.language)
+      return prior.marks.forEach(clip);
+    drag?.cancel();
+    const visible = comments.filter(thread => thread.pageId === page && (showResolved || !thread.resolved));
+    // Check focus at paint time. The user may have moved it while the
+    // camera was in flight, or the first member may still be clustered.
+    const focused = this.host.shadowRoot.activeElement;
+    const focusId = prior?.page === page && pane.pins.contains(focused) ? focused.dataset.focusThread : null;
+    let nextFocus;
+    const marks = [];
+    for (const { item: members, rect } of groupCommentPins(visible, scale, active)) {
+      const pin = document.createElement("button");
+      pin.type = "button";
+      marks.push({ button: pin, rect, members });
+      pin.dataset.focusThread = members[0].thread.id;
+      if (focusId && members.some(({ thread }) => thread.id === focusId)) nextFocus = pin;
+      pane.bindPinch(pin);
+      let dragged;
+      pin.onpointerdown = event => {
+        event.stopPropagation();
+        const canvasGesture = event.button === 1 || this.hand || (event.button === 0 && this.zoomKey);
+        dragged = !event.isPrimary || event.button !== 0 || !!canvasGesture;
+        if (canvasGesture) return pane.canvas.onpointerdown(event);
+        if (!dragged && members.length === 1)
+          this.startPinDrag(event, pane, index, members[0].thread, scale, () => { dragged = true; });
+      };
+      pin.onmousedown = event => event.preventDefault();
+      pin.onwheel = event => {
+        event.preventDefault();
+        if (this.drag?.pinPane) this.drag.cancel();
+        pane.canvas.dispatchEvent(new WheelEvent("wheel", event));
+      };
+      pin.onclick = event => {
+        event.stopPropagation();
+        event.preventDefault();
+        if (event.detail && dragged) return;
+        void this.activateCommentMark(pane, index, page, { members });
+      };
+      if (members.length > 1) {
+        pin.dataset.slot = "comment-cluster";
+        pin.setAttribute("aria-label", roomClusterLabels[this.language].replace("{count}", members.length));
+        pin.appendChild(document.createElement("span")).textContent = String(members.length);
+        pin.style.left = rect.x + "px";
+        pin.style.top = rect.y + "px";
+        continue;
+      }
+      const { thread } = members[0];
+      pin.setAttribute("aria-haspopup", "dialog");
+      pin.setAttribute("aria-expanded", String(thread === active));
+      pin.popoverTargetElement = this.threadCard;
+      pin.dataset.slot = "comment-pin";
+      pin.toggleAttribute("data-resolved", thread.resolved);
+      pin.setAttribute("aria-label", threadLabel(thread));
+      pin.style.left = thread.x * scale + "px";
+      pin.style.top = thread.y * scale + "px";
+      const avatar = document.createElement("bdi");
+      avatar.style.backgroundColor = thread.fill;
+      avatar.textContent = thread.author.split(" ").filter(Boolean).slice(0, 2)
+        .map(word => String.fromCodePoint(word.codePointAt(0))).join("").toUpperCase() || "?";
+      pin.append(avatar);
+    }
+    pane.pinState = { comments, page, showResolved, scale, active, language: this.language, marks };
+    marks.forEach(clip);
+    marks.sort((a, b) => Number(b.members.length > 1) - Number(a.members.length > 1));
+    pane.pins.replaceChildren(...marks.map(mark => mark.button));
+    nextFocus?.focus({ preventScroll: true });
+  }
+  renderRoomComments(room) {
+    this.find(".room-comments .room-error").hidden = true;
+    const showResolved = this.find(".room-show-resolved input");
+    const threads = room.comments.filter(thread => thread.pageId === this.state.page &&
+      (showResolved.checked || !thread.resolved));
+    if (this.openPin) {
+      const { index, thread } = this.openPin;
+      const current = threads.find(item => item.id === thread.id);
+      if (current && index === (this.state.activePane ?? 0)) this.renderPinThread(current);
+      else this.threadCard.hidePopover();
+    }
+    // A room seeded with existing comments can publish before another canvas paint.
+    this.panes.forEach((pane, index) => {
+      if (pane.section.isConnected) this.renderCommentPins(pane, index, room.comments);
+    });
+    const previous = room.replyTarget;
+    room.replyTarget = threads.find(thread => thread.id === previous?.id);
+    const list = this.find(".room-comments ol");
+    const focused = this.host.shadowRoot.activeElement;
+    // A page change or peer resolution can remove the target mid-keystroke.
+    // Don't redirect typing or Enter into the new-comment composer.
+    if (previous && !room.replyTarget && focused?.closest(".room-comments form"))
+      list.focus({ preventScroll: true });
+    this.renderRoomDraft(room);
+    this.renderRoomList(room);
+  }
+  renderRoomList(room) {
+    // Search and participation only narrow the list. A hidden result can still be the reply target or open pin.
+    const search = this.find(".room-search");
+    const onlyMine = this.find(".room-only-mine input").checked;
+    const query = room.commentQuery ?? "";
+    if (search.value !== query) search.value = query;
+    const threads = listCommentThreads(room.comments, {
+      query, showResolved: this.find(".room-show-resolved input").checked,
+      onlyPage: true, pageId: this.state.page, onlyMine, author: room.name, sort: "oldest",
+    });
+    this.find(".room-no-matches").textContent = (onlyMine || query.trim()) && !threads.length ? roomSearchLabels[this.language][1] : "";
+    const list = this.find(".room-comments ol");
+    const focused = this.host.shadowRoot.activeElement;
+    const items = threads.map((thread, index) => {
+      const item = document.createElement("li");
+      const [name, body] = commentEntry(thread, "span");
+      body.id = `room-comment-${index}`;
+      const header = document.createElement("div");
+      const action = (key, onclick) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.thread = thread.id;
+        button.dataset.action = key;
+        if (key !== "open") button.setAttribute("aria-describedby", body.id);
+        button.onclick = onclick;
+        header.append(button);
+        return button;
+      };
+      const open = action("open", () => {
+        const active = this.state.activePane ?? 0;
+        void this.activateCommentMark(this.panes[active], active, thread.pageId, { listedThread: thread });
+      });
+      open.disabled = !!this.presentation;
+      open.setAttribute("aria-haspopup", "dialog");
+      open.setAttribute("aria-label", threadLabel(thread));
+      open.append(name, body);
+      const reply = action("reply", () => this.selectRoomReply(room, thread));
+      reply.textContent = roomReplyLabels[this.language][0];
+      const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
+      const resolve = action("resolve", () => this.toggleRoomResolution(room, thread));
+      resolve.textContent = labels[this.language][0];
+      item.append(header);
+      appendReplies(item, thread);
+      return item;
+    });
+    const focusedThread = list.contains(focused) ? focused.dataset.thread : undefined;
+    list.tabIndex = items.length ? 0 : -1;
+    list.replaceChildren(...items);
+    if (focusedThread !== undefined) {
+      const index = threads.findIndex(thread => thread.id === focusedThread);
+      (items[index]?.querySelector(`[data-action="${focused.dataset.action}"]`) ?? list).focus({ preventScroll: true });
+    }
+  }
+  roomViewport() {
     const pane = this.panes[this.state.activePane ?? 0];
     const { canvas, left, top, scale: zoom } = pane;
     if (!(zoom > 0)) return;
-    const viewport = { x: (canvas.clientWidth / 2 - left) / zoom, y: (canvas.clientHeight / 2 - top) / zoom, zoom };
+    return { x: (canvas.clientWidth / 2 - left) / zoom, y: (canvas.clientHeight / 2 - top) / zoom, zoom };
+  }
+  publishRoomViewport(force = false) {
+    const tab = this.tabs.get(this.active);
+    if (!tab?.room?.listener || !this.state) return;
+    const viewport = this.roomViewport();
+    if (!viewport) return;
     const pageId = this.state.page;
     const key = JSON.stringify([pageId, viewport]);
     if (force || tab.room.viewportKey !== key) {
@@ -6507,7 +7108,11 @@ class Workspace {
     const decision = choice === "read" ? { approved: true, access: "read" } : { approved: choice === "edit" };
     pending.tab.worker.postMessage({ automationConsentReply: { id: pending.id, decision } });
   }
-  refreshAutomationTab(id, tab) {
+  refreshAutomationTab(id, tab, viewportOnly = false) {
+    // A spacing drag blocks refresh, and a pending preview can delay the
+    // snapshot. Retire the old revision before a pointer release can use it.
+    if (!viewportOnly && this.active === id && (this.drag?.canvasSpacing || this.canvasSpacingEditor))
+      this.cancelMove();
     if (tab.automationRefresh) return;
     const refresh = async () => {
       tab.automationRefresh = null;
@@ -6726,7 +7331,9 @@ class Workspace {
           continue;
         }
         if (variableValue) {
-          const intent = detachAlias ? this.variableValueIntent(variableValue.id, variableValue.modeId) : variableValue;
+          const intent = detachAlias || edit.easingEdit
+            ? this.variableValueIntent(variableValue.id, variableValue.modeId, edit.easingEdit)
+            : variableValue;
           if (intent) await this.applyOnce(intent);
           continue;
         }
@@ -6735,11 +7342,18 @@ class Workspace {
           if (intent) await this.applyOnce(intent);
           continue;
         }
+        if (edit.limit) {
+          // A preceding edit may have reflowed the frame since the menu opened.
+          const row = this.selected();
+          const intent = row?.id === id && sizeLimitIntent(row, edit.limit.field, edit.limit.action);
+          if (intent) await this.applyOnce(intent);
+          continue;
+        }
         if (layout) {
           const row = findLayer(this.state.rows, layout.id);
           const fields = paddingPairs.get(layout.field) ?? [layout.field];
           if (gridTrackCount != null ? row?.[layout.field]?.length === gridTrackCount
-            : fields.every(field => row?.[field] != null) && fields.some(field => row[field] !== layout.value) &&
+            : fields.every(field => row?.[field] !== undefined) && fields.some(field => row[field] !== layout.value) &&
               (!sizingFields.includes(layout.field) || canSetLayoutSizing(row, layout.value)))
             await this.applyOnce(layout);
           continue;
@@ -7076,6 +7690,7 @@ class Workspace {
       this.hoverPoint = null;
     this.panes.forEach(releaseTiles);
     this.state = state;
+    if (changedPage && tab.room) this.renderRoomComments(tab.room);
     const search = this.documentFind;
     if (search && search.context !== this.findContext(search.options.scope)) this.searchDocument();
     if (this.draft && !this.currentPosition(this.draft)) this.draft = null;
@@ -7478,7 +8093,7 @@ class Workspace {
     if (field !== this.colorHex) this.colorHex.value = hex || "";
   }
   get inspectorInputs() {
-    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
+    return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.limitMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
       this.variableSearch, this.slideNotesPicker, this.slideNotesField,
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
@@ -7725,9 +8340,14 @@ class Workspace {
     const draft = entry.draft;
     const value = entry.input.valueAsNumber;
     const current = layoutFieldValue(row, entry.field);
+    if (sizeLimits.has(entry.field) && Math.fround(value) === 0) {
+      // FIG preserves explicit zero maxima. Even valueAsNumber can underflow.
+      const [significand] = entry.input.value.split(/[eE]/);
+      if (!entry.field.startsWith("max") || /[1-9]/.test(significand)) return;
+    }
     if ((this.busy && !this.editing) || draft?.tab !== this.active || draft?.id !== row?.id ||
         current == null || value === current ||
-        !Number.isFinite(Math.fround(value)) || value < 0) return;
+        !Number.isFinite(Math.fround(value)) || value < 0 || entry.input.validity.rangeOverflow) return;
     return { kind: "layout", id: row.id, field: entry.field, value };
   }
   labelLayout(row = this.selected()) {
@@ -7747,7 +8367,21 @@ class Workspace {
       const axis = field === "itemSpacing" ? row?.layoutMode
         : field === "counterAxisSpacing" ? (row?.layoutMode === "HORIZONTAL" ? "VERTICAL" : row?.layoutMode === "VERTICAL" ? "HORIZONTAL" : undefined)
         : gridGapAxes.get(field);
-      input.previousElementSibling.textContent = gap[axis] ?? padding[field] ?? "";
+      const limit = sizeLimits.get(field);
+      if (limit) {
+        const { labels, axis } = limit;
+        const [short, add, remove] = labels[this.language] ?? labels.en;
+        const current = currentSizeLabels[this.language] ?? currentSizeLabels.en;
+        const menu = input.previousElementSibling;
+        input.setAttribute("aria-label", short);
+        menu.setAttribute("aria-label", short);
+        menu.options[0].textContent = short;
+        menu.options[1].textContent = current[axis === "width" ? 0 : 1];
+        menu.options[2].textContent = remove;
+        menu.disabled = input.disabled;
+        menu.options[1].disabled = row?.[field] == null || currentSizeLimit(row, field) === undefined;
+        this.layoutSizing.querySelector(`option[value="${field}"]`).textContent = row?.[field] == null ? add : remove;
+      } else input.previousElementSibling.textContent = gap[axis] ?? padding[field] ?? "";
     }
     this.paddingToggle.textContent = padding.individualPadding;
     this.flexAlignment.firstElementChild.setAttribute("aria-label", alignment);
@@ -7760,9 +8394,14 @@ class Workspace {
     const row = this.selected();
     const field = menu.dataset.sizingField, value = menu.value;
     if (menu.disabled || row?.[field] == null || !canSetLayoutSizing(row, value)) return;
-    const layout = { kind: "layout", id: row.id, field, value };
+    // A limit is a menu action. Keep the current sizing mode selected.
+    const limit = sizeLimits.get(value);
+    if (limit) menu.value = row[field];
+    const layout = limit
+      ? { kind: "layout", id: row.id, field: value, value: row[value] == null ? Math.round(row[limit.axis]) : null }
+      : { kind: "layout", id: row.id, field, value };
     if (this.editing) this.pendingEdits.push({ layout });
-    else if (row[field] !== value) this.apply(layout);
+    else if (row[layout.field] !== layout.value) this.apply(layout);
   }
   inspectLayoutSizing(row) {
     this.layoutSizing.hidden = row?.widthSizing == null;
@@ -7928,9 +8567,13 @@ class Workspace {
     });
   }
   inspectVariableBindings(row = this.selected()) {
-    const group = this.variableBindingGroup;
     const choices = row ? this.state?.variableBindings ?? [] : [];
-    const [prefix, none, unavailable, fields] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
+    const [prefix, , , fields] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
+    const draft = row && this.textSelection?.id === row.id ? this.textSelection : null;
+    this.bindingMenus(this.variableBindingGroup, choices, field => `${prefix}: ${fields[field] ?? field}`, draft);
+  }
+  bindingMenus(group, choices, fieldLabel, draft) {
+    const [, none, unavailable] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
     group.hidden = !choices.length;
     if (group.children.length !== choices.length ||
         choices.some(({ field }, index) => group.children[index].dataset.field !== field)) {
@@ -7941,18 +8584,17 @@ class Workspace {
         label.dataset.field = field;
         const select = document.createElement("select");
         select.dataset.field = field;
-        if (rangeBindingFields.includes(field)) this.bindLabelMenu(select);
+        if (group === this.variableBindingGroup && rangeBindingFields.includes(field)) this.bindLabelMenu(select);
         label.append(document.createElement("span"), select);
         return label;
       }));
     }
     choices.forEach(({ field, boundVariableId, variables }, index) => {
       const [labelText, select] = group.children[index].children;
-      labelText.textContent = `${prefix}: ${fields[field] ?? field}`;
+      labelText.textContent = fieldLabel(field);
       const options = [{ id: "", name: none }, ...variables.map(({ id, name, collectionName }) => ({
         id, name: collectionName ? `${collectionName} / ${name}` : name,
       }))];
-      const draft = this.textSelection?.id === row.id ? this.textSelection : null;
       const range = rangeBindingFields.includes(field) && this.hasBindingRange(draft);
       if (range) options.unshift({ id: "__range__", name: "—", disabled: true });
       else if (boundVariableId !== null && !variables.some(({ id }) => id === boundVariableId))
@@ -8039,8 +8681,9 @@ class Workspace {
     const { variableId, modeId } = target.dataset;
     const intent = !target.disabled && this.variableValueIntent(variableId, modeId, readValue);
     if (!intent) return this.inspectVariableValues();
-    if (this.editing) this.pendingEdits.push({ variableValue: intent, detachAlias: !readValue });
-    else this.apply(intent);
+    if (!this.editing) return this.apply(intent);
+    this.pendingEdits.push({ variableValue: intent, detachAlias: !readValue,
+      easingEdit: target.closest(".variable-easing") ? readValue : undefined });
   }
   inspectVariableBrowser() {
     const [search, picker, layer, empty] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
@@ -8104,14 +8747,22 @@ class Workspace {
           label.append(name, select, button);
           return label;
         }
+        if (variable.type === "EASING") {
+          easingControls(label, variable.id, mode.id);
+          return label;
+        }
         label.className = "variable-expression";
         const literal = document.createElement("label");
         // A one-line input would drop a string's line breaks.
         const input = document.createElement(variable.type === "STRING" ? "textarea" : "input");
         if (variable.type === "BOOLEAN") input.type = "checkbox";
-        else if (variable.type === "FLOAT") {
+        else if (variable.type === "FLOAT" || variable.type === "TIMING") {
           input.type = "number";
           input.step = "any";
+          if (variable.type === "TIMING") {
+            input.className = "variable-timing";
+            input.min = "0";
+          }
         }
         input.dir = variable.type === "STRING" ? "auto" : "ltr";
         input.dataset.variableId = variable.id;
@@ -8156,13 +8807,21 @@ class Workspace {
         button.disabled = disabled || detachValue === undefined;
         return;
       }
+      const pending = this.pendingEdits.findLast(edit =>
+        edit.variableValue?.id === variable.id && edit.variableValue.modeId === mode.id &&
+        !edit.detachAlias && typeof edit.variableValue.value?.aliasId !== "string");
+      const pendingValue = pending?.variableValue.value;
+      if (variable.type === "EASING") {
+        showEasing(group.children[index], title, pendingValue ?? mode.value, this.language, disabled, this.valueDraft);
+        return;
+      }
       const [label, formula] = controls;
       const [name, input] = label.children;
-      name.textContent = title;
+      name.textContent = variable.type === "TIMING" ? title + " (ms)" : title;
       const literal = mode.value !== null;
       const activeFormula = !literal && mode.formula !== undefined;
       input.hidden = activeFormula;
-      input.disabled = disabled || !literal;
+      input.disabled = disabled || (!literal && !mode.unset);
       if (literal && mode.formula !== undefined) {
         const option = new Option(title, String(index));
         option.disabled = variable.readOnly;
@@ -8171,10 +8830,6 @@ class Workspace {
       formula.hidden = !activeFormula && (mode.formula === undefined || this.host.shadowRoot.activeElement !== formula);
       formula.disabled = disabled || mode.formula === undefined;
       formula.setAttribute("aria-label", `${formulaLabel}: ${title}`);
-      const pending = this.pendingEdits.findLast(edit =>
-        edit.variableValue?.id === variable.id && edit.variableValue.modeId === mode.id &&
-        !edit.detachAlias && typeof edit.variableValue.value?.aliasId !== "string");
-      const pendingValue = pending?.variableValue.value;
       if (this.valueDraft !== formula)
         formula.value = pendingValue?.formulaSource ?? mode.formula ?? "";
       if (activeFormula || (!input.disabled && this.valueDraft === input)) return;
@@ -8183,8 +8838,8 @@ class Workspace {
         input.checked = value === true;
         input.indeterminate = !literal;
       } else {
-        input.placeholder = literal ? "" : "= " + mode.references.join(", ");
-        input.value = literal ? variableInputText(variable.type, value) : "";
+        input.placeholder = literal || mode.unset ? "" : "= " + mode.references.join(", ");
+        input.value = value === null ? "" : variableInputText(variable.type, value);
       }
     });
     const menu = this.variableFormulaMenu;
@@ -8228,10 +8883,35 @@ class Workspace {
     this.formatDestination = select;
     return this.formatLabel(draft, "inspectorIntent", undefined, { intent, range });
   }
+  inspectStyleBindings(details, choice, draft) {
+    details.hidden = !!draft || !choice.bindings?.length;
+    if (details.hidden) return;
+    const language = this.language ?? "en";
+    const [title, fontStyle] = styleBindingLabels[language];
+    const [lineHeight, letterSpacing] = textLengthLabels[language];
+    const [, paragraphSpacing, paragraphIndent] = spacingLabels[language];
+    const fields = { fontStyle, lineHeight, letterSpacing, paragraphSpacing, paragraphIndent,
+      fontFamily: fontFamilyLabels[language], fontWeight: fontWeightLabels[language],
+      fontSize: variableBindingLabels[language][3].fontSize };
+    const [summary, group] = details.children;
+    summary.textContent = `${title} · ${choice.currentName}`;
+    this.bindingMenus(group, choice.bindings, field => fields[field]);
+    group.onchange = async ({ target }) => {
+      const { field } = target.dataset;
+      const binding = choice.bindings.find(binding => binding.field === field);
+      const variableId = target.value || null;
+      if (!group.isConnected || details.hidden || this.busy || this.textSelection || !binding ||
+          (variableId && !binding.variables.some(variable => variable.id === variableId)))
+        return this.inspectSharedStyles();
+      if (variableId === binding.boundVariableId) return;
+      await this.apply({ kind: "styleBinding", styleId: choice.styleId, field, variableId });
+      if (!this.host.shadowRoot.activeElement) (target.isConnected ? target : summary).focus({ preventScroll: true });
+    };
+  }
   inspectSharedStyles(row = this.selected()) {
     const group = this.sharedStyleGroup;
     const choices = row ? this.state.sharedStyles ?? [] : [];
-    const [title, unavailable, nameLabel, createLabel, updateLabel, ...kinds] = sharedStyleLabels[this.language] ?? sharedStyleLabels.en;
+    const [title, unavailable, nameLabel, createLabel, updateLabel, removeLabel, ...kinds] = sharedStyleLabels[this.language] ?? sharedStyleLabels.en;
     const [, none] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
     const kindLabels = { fill: kinds[0], stroke: kinds[1], text: kinds[2], effect: kinds[3], grid: kinds[4] };
     group.hidden = !choices.length;
@@ -8262,7 +8942,16 @@ class Workspace {
           this.applyLabelMenu(select, draft, intent, range);
         };
         label.append(document.createElement("span"), select);
-        entry.append(label);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.onclick = async () => {
+          if (!remove.isConnected || this.busy || this.textSelection) return;
+          const choice = this.state.sharedStyles.find(style => style.kind === kind);
+          if (!choice?.styleId || choice.missing || choice.styleId !== select.value) return;
+          await this.apply({ kind: "styleRemove", styleId: choice.styleId });
+          if (!this.host.shadowRoot.activeElement) select.focus({ preventScroll: true });
+        };
+        entry.append(label, remove);
         if (kind === "stroke") return entry;
 
         const form = document.createElement("form"), name = document.createElement("input");
@@ -8288,12 +8977,17 @@ class Workspace {
         };
         form.append(name, create, update);
         entry.append(form);
+        if (kind === "text") {
+          const details = document.createElement("details");
+          details.append(document.createElement("summary"), document.createElement("div"));
+          entry.append(details);
+        }
         return entry;
       }));
     }
     group.firstElementChild.textContent = title;
     choices.forEach(({ kind, styleId, styles, missing, currentName, canCreate, canUpdate }, index) => {
-      const [label, form] = group.children[index + 1].children;
+      const [label, remove, form, details] = group.children[index + 1].children;
       const [text, select] = label.children;
       text.textContent = kindLabels[kind];
       const options = [{ id: "", name: none }, ...styles];
@@ -8313,6 +9007,11 @@ class Workspace {
       if (range) select.selectedIndex = 0;
       else select.value = styleId ?? "";
       select.disabled = this.busy && !(this.retainingLabel && select === this.formatDestination);
+      remove.hidden = !styleId || missing || !!draft;
+      remove.disabled = this.busy || remove.hidden;
+      remove.textContent = removeLabel;
+      remove.setAttribute("aria-label", `${removeLabel}: ${currentName ?? ""} (${kindLabels[kind]})`);
+      if (details) this.inspectStyleBindings(details, choices[index], draft);
       if (!form) return;
       const [name, create, update] = form.children;
       name.setAttribute("aria-label", nameLabel);
@@ -8828,7 +9527,12 @@ class Workspace {
     this.slideNotesEditor = this.find(".slide-notes-editor");
     this.slideNotesPicker = this.find(".slide-notes-editor select");
     this.slideNotesField = this.find(".slide-notes-editor textarea");
-    this.slideSkipButton = this.find(".slide-notes-editor button");
+    this.slideSkipButton = this.find(".slide-skip");
+    this.slideMoves = this.find(".slide-moves");
+    this.slideEarlier = this.find(".slide-earlier");
+    this.slideLater = this.find(".slide-later");
+    this.slidePreviousRow = this.find(".slide-previous-row");
+    this.slideNextRow = this.find(".slide-next-row");
     this.slideNotesPicker.onchange = () => this.syncSlideNotesEditor(this.slideNotesPicker.value);
     this.slideNotesField.onchange = async () => {
       const target = this.slideNotesTarget;
@@ -8841,15 +9545,23 @@ class Workspace {
       try { await commit; }
       finally { if (this.slideNotesCommit === commit) this.slideNotesCommit = null; }
     };
-    this.slideSkipButton.onclick = async () => {
+    const editSlide = async (button, field) => {
       const target = this.slideNotesTarget;
       if (this.slideNotesCommit) await this.slideNotesCommit;
       const current = this.slideNotesTarget;
-      if (target?.tab !== current?.tab || target?.page !== current?.page || target?.visit !== current?.visit ||
-          target?.id !== current?.id || target?.skipped !== current?.skipped) return;
-      if (typeof target?.skipped !== "boolean" || this.presentation || this.busy || this.slideSkipButton.disabled) return;
+      if (!target || target.tab !== current?.tab || target.page !== current.page || target.visit !== current.visit ||
+          target.id !== current.id || target[field] !== current[field]) return;
+      if (typeof target.skipped !== "boolean" || this.presentation || this.busy || button.disabled) return;
+      if (field === "previousRowEndId" || field === "nextRowEndId")
+        return this.apply({ kind: "slideMoveRow", id: target.id, afterId: target[field] });
+      if (field !== "skipped") return this.apply({ kind: "slideReorder", id: target.id, besideId: target[field] });
       return this.apply({ kind: "slideSkip", id: target.id, skipped: !target.skipped });
     };
+    this.slideSkipButton.onclick = () => editSlide(this.slideSkipButton, "skipped");
+    this.slideEarlier.onclick = () => editSlide(this.slideEarlier, "earlierId");
+    this.slideLater.onclick = () => editSlide(this.slideLater, "laterId");
+    this.slidePreviousRow.onclick = () => editSlide(this.slidePreviousRow, "previousRowEndId");
+    this.slideNextRow.onclick = () => editSlide(this.slideNextRow, "nextRowEndId");
     this.presentationButton.onclick = async () => {
       const tab = this.active;
       if (this.slideNotesCommit) await this.slideNotesCommit;
@@ -8924,7 +9636,6 @@ class Workspace {
       return;
     }
     const { slideLabel, notesLabel } = speakerNotesLabels(this.language ?? "en");
-    this.find(".slide-notes-editor label:first-child span").textContent = slideLabel;
     this.find(".slide-notes-editor label:nth-child(2) span").textContent = notesLabel;
     picker.setAttribute("aria-label", slideLabel);
     field.setAttribute("aria-label", notesLabel);
@@ -8935,6 +9646,13 @@ class Workspace {
     const samePage = previous?.tab === this.active && previous?.page === state.page && previous?.visit === state.visit;
     const preferred = picked ?? (samePage && previous.selected === selected ? previous.id : selected);
     const slide = slides.find(slide => slide.id === preferred) ?? slides[0];
+    const label = this.find(".slide-notes-editor label:first-child span");
+    const [rowLabel, previousRow, nextRow] = slideRowLabels[this.language] ?? slideRowLabels.en;
+    const position = deck?.length
+      ? `${rowLabel} ${slide.rowNumber.toLocaleString(this.language)} · ` +
+        `${slideLabel} ${(slides.indexOf(slide) + 1).toLocaleString(this.language)} / ${slides.length.toLocaleString(this.language)}`
+      : slideLabel;
+    if (label.textContent !== position) label.textContent = position;
     const options = JSON.stringify(slides.map(({ id, name }) => [id, name]));
     if (options !== this.slideNotesOptions) {
       picker.replaceChildren(...slides.map(({ id, name }) => new Option(name, id)));
@@ -8943,15 +9661,23 @@ class Workspace {
     picker.value = slide.id;
     const notes = typeof slide.notes === "string" ? slide.notes : "";
     if (!samePage || previous.id !== slide.id || previous.notes !== notes) field.value = notes;
-    const { skipped } = slide;
+    const { skipped, earlierId, laterId, previousRowEndId, nextRowEndId } = slide;
     const skip = this.slideSkipButton;
-    skip.hidden = typeof skipped !== "boolean";
+    this.slideMoves.hidden = skip.hidden = typeof skipped !== "boolean";
     skip.disabled = skip.hidden || !!this.busy;
+    this.slideEarlier.disabled = !earlierId || !!this.busy;
+    this.slideLater.disabled = !laterId || !!this.busy;
+    this.slidePreviousRow.disabled = !previousRowEndId || !!this.busy;
+    this.slideNextRow.disabled = !nextRowEndId || !!this.busy;
     if (!skip.hidden) {
       const labels = slideSkipLabels[this.language] ?? slideSkipLabels.en;
       skip.textContent = labels[Number(skipped)];
+      [this.slideEarlier.textContent, this.slideLater.textContent] = slideMoveLabels[this.language] ?? slideMoveLabels.en;
+      this.slidePreviousRow.textContent = previousRow;
+      this.slideNextRow.textContent = nextRow;
     }
-    this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected, id: slide.id, notes, skipped };
+    this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected,
+      id: slide.id, notes, skipped, earlierId, laterId, previousRowEndId, nextRowEndId };
   }
   syncPresentationControl() {
     const language = this.language ?? "en";
@@ -9345,10 +10071,12 @@ class Workspace {
     const top = pane.top = anchor?.top ?? offset(height, y, h, 40, camera?.y);
     // Navigation still needs the current camera while drawing is unavailable.
     if (pane.lost) return;
-    const preview = this.drag?.canvas === canvas && this.drag.pan;
+    const preview = this.panPreview(pane);
     const displayScale = preview?.zoom ?? scale;
+    const displayLeft = preview?.left ?? left;
+    const displayTop = preview?.top ?? top;
     ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio,
-      (preview ? preview.left : left) * ratio, (preview ? preview.top : top) * ratio);
+      displayLeft * ratio, displayTop * ratio);
     const moving = this.drag?.reorderDraft ? null : this.drag ?? this.pendingMove;
     const selection = this.drag?.canvas === canvas && this.drag.boxIds
       || this.state.paneSelections?.[index] || this.state.selection;
@@ -9373,6 +10101,8 @@ class Workspace {
         sample = null;
       }
     }
+    const comments = this.tabs.get(this.active)?.room?.comments;
+    if (comments || pane.pinState) this.renderCommentPins(pane, index, comments);
     if (this.presentation && sample?.activePane === index) {
       ctx.resetTransform();
       if (sample.bitmap) ctx.drawImage(sample.bitmap, 0, 0, canvas.width, canvas.height);
@@ -9547,15 +10277,15 @@ class Workspace {
     }
     const spacingHover = this.hover?.index === index && this.hover.spacingRow && this.hover;
     if (canvasSpacing) {
-      const { row, mark, preview } = canvasSpacing;
-      const tick = preview?.tick ?? mark.tick;
-      drawCanvasSpacing(ctx, row, preview?.marks ?? canvasSpacingMarks(row), spacingEditor ? null : tick,
-        preview?.value ?? row[mark.field], displayScale);
+      const { row, mark, preview: spacing } = canvasSpacing;
+      const tick = spacing?.tick ?? mark.tick;
+      drawCanvasSpacing(ctx, row, spacing?.marks ?? canvasSpacingMarks(row), spacingEditor ? null : tick,
+        spacing?.value ?? row[mark.field], displayScale);
       if (spacingEditor) {
         const { input } = spacingEditor;
         const half = input.offsetWidth / 2;
-        const x = Math.max(half + 4, Math.min(width - half - 4, left + (row.x + tick.x) * scale + 18));
-        const y = Math.max(input.offsetHeight + 4, top + (row.y + tick.y) * scale - 18);
+        const x = Math.max(half + 4, Math.min(width - half - 4, displayLeft + (row.x + tick.x) * displayScale + 18));
+        const y = Math.max(input.offsetHeight + 4, Math.min(height - 4, displayTop + (row.y + tick.y) * displayScale - 18));
         input.style.left = canvas.offsetLeft + x + "px";
         input.style.top = canvas.offsetTop + y + "px";
       }
@@ -9956,13 +10686,19 @@ class Workspace {
       canvas.style.cursor = grab;
     }
   }
-  navigate(index, camera) {
+  panPreview(pane) {
+    return this.drag?.canvas === pane.canvas ? this.drag.pan : pane.releasedPan;
+  }
+  navigate(index, camera, pan) {
     const pane = this.panes[index];
     if (pane.requestedCamera) {
       pane.requestedCamera = camera;
       return;
     }
     return this.run(async () => {
+      // A spacing raster may finish between pointer-up and the camera reply.
+      // Keep that repaint on the last displayed frame.
+      if (pan && this.canvasSpacingEditor?.canvas === pane.canvas) pane.releasedPan = pan;
       pane.requestedCamera = camera;
       try {
         do {
@@ -9971,6 +10707,15 @@ class Workspace {
         } while (!this.closed && pane.requestedCamera !== camera);
       } finally {
         delete pane.requestedCamera;
+        if (pane.releasedPan) {
+          delete pane.releasedPan;
+          if (!this.closed) this.paintPane(pane, index);
+        }
+      }
+      const pending = this.pendingEdits.find(edit => edit.spacing);
+      if (pending?.current()) {
+        await this.applyOnce(pending.spacing);
+        if (!this.closed) this.showRevision();
       }
       // Keep keyboard zoom and page shortcuts on the newly active canvas.
       if (!this.closed && this.host.shadowRoot.activeElement?.matches("canvas"))
@@ -9991,10 +10736,18 @@ class Workspace {
         distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
       };
     };
-    c.addEventListener("touchstart", event => {
+    // A pinch can straddle the canvas and a count. Touch targets stay
+    // fixed even if the zoom preview replaces the original button.
+    const contacts = event => event.touches
+      ? Array.from(event.touches).filter(({ target }) => target === c ||
+          target.closest?.("[data-cluster-pane]")?.dataset.clusterPane === String(index))
+      : event.targetTouches;
+    const startPinch = event => {
       if (this.fling) this.cancelWheel();
       const continuing = tracking();
-      if (event.targetTouches.length !== 2) {
+      const fingers = contacts(event);
+      if (fingers.length > 1 && this.drag?.pinPane === pane) this.drag.cancel();
+      if (fingers.length !== 2) {
         if (continuing) this.cancelMove();
         return;
       }
@@ -10003,7 +10756,7 @@ class Workspace {
           (!continuing && this.drag && (!this.drag.touch || this.drag.canvas !== c))) return;
       event.preventDefault();
       if (!continuing) this.cancelMove();
-      const start = measure(event.targetTouches);
+      const start = measure(fingers);
       if (!start.distance || this.busy) return this.cancelMove();
       this.activeCanvas().focus();
       if (this.busy) return;
@@ -10012,35 +10765,37 @@ class Workspace {
         distance: start.distance, scale: pan.zoom,
         x: (start.x - pan.left) / pan.zoom, y: (start.y - pan.top) / pan.zoom,
       } };
-    }, { passive: false });
-    c.addEventListener("touchmove", event => {
+    };
+    const movePinch = event => {
       const start = tracking();
       if (!start) return;
+      const fingers = contacts(event);
       if (start.remaining) {
-        if (event.targetTouches.length !== 1) return;
+        if (fingers.length !== 1) return;
         event.preventDefault();
-        const [finger] = event.targetTouches;
+        const [finger] = fingers;
         momentum.track(finger.clientX, finger.clientY, event.timeStamp);
         this.drag.pan.left = finger.clientX - start.x;
         this.drag.pan.top = finger.clientY - start.y;
         return this.paint();
       }
-      if (event.targetTouches.length !== 2) return;
+      if (fingers.length !== 2) return;
       event.preventDefault();
-      const { x, y, distance } = measure(event.targetTouches);
+      const { x, y, distance } = measure(fingers);
       const zoom = Math.max(minZoom, Math.min(256, start.scale * distance / start.distance));
       this.drag.pan = { zoom, left: x - start.x * zoom, top: y - start.y * zoom };
       this.paint();
-    }, { passive: false });
-    c.addEventListener("touchcancel", () => {
+    };
+    const cancelPinch = () => {
       if (tracking()) this.cancelMove();
-    });
-    c.addEventListener("touchend", event => {
+    };
+    const endPinch = event => {
       if (!tracking()) return;
       event.preventDefault();
       const { left, top, zoom } = this.drag.pan;
-      if (event.targetTouches.length === 1) {
-        const [finger] = event.targetTouches;
+      const fingers = contacts(event);
+      if (fingers.length === 1) {
+        const [finger] = fingers;
         const remaining = { x: finger.clientX, y: finger.clientY, time: event.timeStamp };
         momentum.reset();
         momentum.track(remaining.x, remaining.y, remaining.time);
@@ -10057,7 +10812,15 @@ class Workspace {
       this.navigate(index, {
         zoom, x: (c.clientWidth / 2 - left) / zoom, y: (c.clientHeight / 2 - top) / zoom,
       });
-    }, { passive: false });
+    };
+    pane.bindPinch = target => {
+      if (target !== c) target.dataset.clusterPane = index;
+      target.addEventListener("touchstart", startPinch, { passive: false });
+      target.addEventListener("touchmove", movePinch, { passive: false });
+      target.addEventListener("touchcancel", cancelPinch);
+      target.addEventListener("touchend", endPinch, { passive: false });
+    };
+    pane.bindPinch(c);
   }
   togglePixelSnap() {
     this.pixelSnapOff = !this.pixelSnapOff;
@@ -10440,7 +11203,10 @@ class Workspace {
           this.zoomKey || !this.state || this.state.tour || this.resizing || guideTarget(e)) return;
       if (spacingClick && !this.busy && currentSpacing(spacingClick)) {
         e.preventDefault();
-        openSpacingEditor(spacingClick);
+        const { row, mark } = spacingClick;
+        const x = (e.offsetX - pane.left) / pane.scale - row.x;
+        const y = (e.offsetY - pane.top) / pane.scale - row.y;
+        openSpacingEditor({ ...spacingClick, mark: spacingEditorMark(row, x, y, mark) });
         return;
       }
       const hit = this.canvasHit(index, e, false, true);
@@ -10645,14 +11411,14 @@ class Workspace {
       try {
         while (live() && draft.sampled !== draft.value) {
           const sample = draft.sampled = draft.value;
-          const { row, mark: { field, index }, worker, revision, visit } = draft;
+          const { row, mark: { field, index: markIndex }, worker, revision, visit } = draft;
           if (sample === row[field]) {
             draft.preview?.raster?.bitmap.close();
             draft.preview = null;
           } else {
             const { id } = row;
             const op = field.startsWith("padding") ? "draftCanvasPadding" : "draftCanvasGap";
-            const result = await this.ask(worker, { op, id, field, index, value: sample, revision, visit });
+            const result = await this.ask(worker, { op, id, field, index: markIndex, value: sample, revision, visit });
             if (!live() || draft.value !== sample) continue;
             const raster = (await this.decode(result)).get(id);
             if (!live() || draft.value !== sample) {
@@ -10679,15 +11445,19 @@ class Workspace {
       input.inputMode = "decimal";
       input.autocomplete = "off";
       input.spellcheck = false;
-      input.setAttribute("aria-label", (paddingLabels[this.language] ?? paddingLabels.en)[field]);
+      const label = field === "itemSpacing" ? (gapLabels[this.language] ?? gapLabels.en)[row.layoutMode]
+        : (paddingLabels[this.language] ?? paddingLabels.en)[field];
+      input.setAttribute("aria-label", label);
       input.value = String(current);
       const draft = this.canvasSpacingEditor = { ...spacing, canvas: c, input, sampled: current, preview: null };
+      input.setAttribute("data-scrub", "");
       const number = () => {
         const parsed = evaluateNumberExpression(input.value, { current });
         const value = parsed.ok ? Math.max(0, parsed.value) : NaN;
         return Number.isFinite(Math.fround(value)) ? value : undefined;
       };
       input.oninput = () => {
+        input.removeAttribute("data-scrub");
         const value = number();
         if (value === undefined && input.value.trim()) input.setAttribute("aria-invalid", "true");
         else input.removeAttribute("aria-invalid");
@@ -10696,19 +11466,67 @@ class Workspace {
       const finish = (cancel, restoreFocus) => {
         if (this.canvasSpacingEditor !== draft) return;
         const value = cancel ? undefined : number();
-        const commit = !this.busy && value !== undefined && value !== current && currentSpacing(draft);
+        const commit = value !== undefined && value !== current && currentSpacing(draft);
         this.closeCanvasSpacingEditor();
-        this.paintPane(pane, index);
+        if (this.drag?.canvas === c && this.drag.pan) this.cancelMove();
+        else this.paintPane(pane, index);
         if (restoreFocus) c.focus({ preventScroll: true });
-        if (commit) this.apply({ kind: "layout", id: row.id, field, value });
+        if (!commit) return;
+        const layout = { kind: "layout", id: row.id, field, value };
+        if (this.navigating && pane.requestedCamera)
+          this.pendingEdits.push({ spacing: layout, current: () => currentSpacing(draft) });
+        else if (!this.busy) this.apply(layout);
+      };
+      let drag;
+      input.onpointerdown = event => {
+        if (event.button || !input.hasAttribute("data-scrub")) return;
+        event.preventDefault();
+        if (drag || !event.isPrimary) return;
+        drag = startNumberScrub(input, event);
+        input.readOnly = true;
+      };
+      input.onpointermove = event => {
+        if (drag?.pointer !== event.pointerId) return;
+        const steps = scrubSteps(drag, event.clientX);
+        if (steps === undefined) return;
+        // Rounding an unchanged FIG float would commit an edit and detach its variable.
+        const value = steps === 0 ? current : normalizeNumberValue(Math.max(0, current + steps));
+        input.value = String(value);
+        void scrubSpacing(draft, value);
+      };
+      const cancelScrub = () => {
+        const { pointer } = drag;
+        drag = null;
+        if (input.hasPointerCapture(pointer)) input.releasePointerCapture(pointer);
+        input.readOnly = false;
+        input.value = String(current);
+        input.select();
+        void scrubSpacing(draft, current);
+      };
+      input.onpointercancel = input.onlostpointercapture = event => {
+        if (drag?.pointer === event.pointerId) cancelScrub();
+      };
+      input.onpointerup = event => {
+        if (drag?.pointer !== event.pointerId) return;
+        const { moved } = drag;
+        drag = null;
+        if (moved) return finish(false, true);
+        input.readOnly = false;
+        input.removeAttribute("data-scrub");
+        input.select();
       };
       input.onkeydown = event => {
         if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat) finish(event.key === "Escape", true);
+        if (event.repeat) return;
+        if (drag) {
+          if (event.key === "Escape") cancelScrub();
+          return;
+        }
+        finish(event.key === "Escape", true);
       };
-      input.onblur = () => finish(false, false);
+      input.onblur = () => finish(Boolean(drag), false);
       pane.section.append(input);
       this.paintPane(pane, index);
       input.focus({ preventScroll: true });
@@ -10821,7 +11639,7 @@ class Workspace {
         if (this.busy || pane.scale < minZoom) return;
         // Keep keyboard cancellation on the active pane until the camera
         // commits, so a cancelled preview never switches the worker view.
-        this.activeCanvas().focus();
+        if (this.canvasSpacingEditor?.canvas !== c) this.activeCanvas().focus();
         if (this.busy) return;
         this.cancelWheel();
         c.setPointerCapture(e.pointerId);
@@ -11408,7 +12226,7 @@ class Workspace {
         const value = spacingValue(draft, e);
         const { field } = draft.mark;
         this.cancelMove();
-        if (!draft.started && (field === "paddingTop" || field === "paddingRight")) spacingClick = draft;
+        if (!draft.started && (field === "itemSpacing" || paddingHitOrder.includes(field))) spacingClick = draft;
         if (!this.busy && currentSpacing(draft) && value !== draft.row[field])
           return this.apply({ kind: "layout", id: draft.row.id, field, value });
         return;
@@ -11556,7 +12374,7 @@ class Workspace {
           y: (c.clientHeight / 2 - pan.top) / pane.scale,
           zoom: pane.scale,
         };
-        return this.navigate(index, camera);
+        return this.navigate(index, camera, pan);
       }
       if (dragStarted) {
         if (duplicate && !dx && !dy) return this.paint();
@@ -11610,7 +12428,7 @@ class Workspace {
     const cancelPreview = () => {
       const hand = this.drag?.pan && this.hand;
       const zoomKey = this.zoomKey;
-      this.cancelMove();
+      this.cancelMove({ keepSpacing: !!this.drag?.pan });
       if (zoomKey && this.host.shadowRoot.activeElement === zoomKey.canvas) {
         this.zoomKey = zoomKey;
         zoomAlt(zoomKey.out);

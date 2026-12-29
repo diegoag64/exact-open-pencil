@@ -26,7 +26,8 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { generatedFrameText } from "@open-pencil/scene-graph/generated";
 import { readComments, writeComments } from "@open-pencil/scene-graph/comments";
 import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
-import { getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
+import { getNodeWorldBounds, getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
+import { computeBounds, intersectVisualBounds, rectToVisualBounds } from "@open-pencil/scene-graph/geometry";
 import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
 import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { motionTimeline } from "@open-pencil/scene-graph/motion";
@@ -49,7 +50,7 @@ import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@op
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
 import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransition } from "./motion.mjs";
-import { deckSlideTarget, presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
+import { deckSlideEditorRows, deckSlideTarget, presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
 import { FILE_LOAD_ORIGIN, LOCAL_ORIGIN } from "./room-info.mjs";
@@ -297,7 +298,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideReorder", "slideMoveRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -702,6 +703,17 @@ function boundTextTarget(graph, node, page) {
   const context = componentAuthoringContext(graph, node.id);
   return context ? context.owners.some(owner => defines(owner.componentPropertyDefinitions))
     : !!graph.closest(node.parentId, item => item.type === "INSTANCE" && defines(componentPropertyDefinitions(graph, item)));
+}
+
+// Imported rows without auto layout retain each slide's row-relative position.
+// Preserve it unless it would cover a slide already in the destination.
+function avoidSlideOverlap(graph, slide, destination) {
+  if (destination.layoutMode !== "NONE") return;
+  const moving = rectToVisualBounds(getNodeWorldBounds(slide));
+  const occupied = graph.getChildren(destination.id).filter(node => node.type === "SLIDE").map(getNodeWorldBounds);
+  if (!occupied.some(box => intersectVisualBounds(moving, rectToVisualBounds(box)))) return;
+  const bounds = computeBounds(occupied);
+  graph.updateNode(slide.id, { x: slide.x + (bounds.x + bounds.width - moving.minX) });
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -1166,6 +1178,28 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!key(id) || typeof intent.skipped !== "boolean") return "invalid";
         if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
         return getNodeEditCapability(graph, id).reason ?? null;
+      case "slideMoveRow": {
+        if (!key(id) || !key(intent.afterId)) return "invalid";
+        const slide = deckSlideTarget(graph, page, id);
+        const after = deckSlideTarget(graph, page, intent.afterId);
+        if (!slide || !after) return "unknown-layer";
+        if (graph.closest(id, node => node.id !== page && node.locked) ||
+            graph.closest(after.id, node => node.id !== page && node.locked)) return "locked";
+        const target = deckSlideEditorRows(graph, page).find(entry => entry.id === id);
+        if (target?.previousRowEndId !== after.id && target?.nextRowEndId !== after.id) return "invalid";
+        return getNodeEditCapability(graph, id).reason ?? getNodeEditCapability(graph, after.id).reason ?? null;
+      }
+      case "slideReorder": {
+        if (!key(id) || !key(intent.besideId)) return "invalid";
+        const slide = deckSlideTarget(graph, page, id);
+        const beside = graph.getNode(intent.besideId);
+        if (!slide || beside?.type !== "SLIDE" || beside.parentId !== slide.parentId) return "unknown-layer";
+        const siblings = graph.getChildren(slide.parentId).filter(node => node.type === "SLIDE");
+        const index = siblings.indexOf(slide);
+        if (Math.abs(index - siblings.indexOf(beside)) !== 1) return "invalid";
+        if (slide.locked || beside.locked) return "locked";
+        return getNodeEditCapability(graph, id).reason ?? getNodeEditCapability(graph, beside.id).reason ?? null;
+      }
       case "setShaderPaint": {
         const targets = shaderPaintTargets(intent);
         const { list, index, preset } = intent;
@@ -1267,6 +1301,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
         if (sizingAxes.has(field))
           return autoModes.includes(layoutMode) && (value === "FIXED" || value === "HUG") ? null : "invalid";
+        if (field === "minWidth" || field === "maxWidth" || field === "minHeight" || field === "maxHeight") {
+          if (!autoModes.includes(layoutMode) || !node.visible || node.locked) return "invalid";
+          // FIG preserves an explicit zero maximum. A zero minimum is absent.
+          if (value === null || (field.startsWith("max") && value === 0)) return null;
+          return Number.isFinite(value) && Math.fround(value) > 0 && value <= MAX_LAYOUT_LENGTH ? null : "invalid";
+        }
         return layoutLengths.get(field)?.includes(layoutMode) &&
           (field !== "counterAxisSpacing" || layoutWrap === "WRAP") &&
           Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value)) ? null : "invalid";
@@ -1920,6 +1960,26 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             intent.skipped ? "Skip slide" : "Unskip slide");
         break;
       }
+      case "slideMoveRow": {
+        const slide = graph.getNode(id);
+        const source = graph.getNode(slide.parentId);
+        const row = graph.getNode(graph.getNode(intent.afterId).parentId);
+        // Match Core's slide placement without renumbering imported names.
+        editor.recordEdit({ label: "Move slide", selection: "keep" }, () => {
+          avoidSlideOverlap(graph, slide, row);
+          graph.insertChildAt(id, row.id, row.childIds.indexOf(intent.afterId) + 1);
+          if (!source.childIds.length) graph.deleteNode(source.id);
+          editor.runLayoutForNode(row.parentId);
+        });
+        break;
+      }
+      case "slideReorder": {
+        const row = graph.getNode(graph.getNode(id).parentId);
+        // Core inserts after removing the moving slide, so the neighbor's
+        // original child index works in either direction.
+        editor.reorderChildWithUndo(id, row.id, row.childIds.indexOf(intent.besideId));
+        break;
+      }
       case "variableMode":
         setMode(editor, history, intent);
         break;
@@ -2426,8 +2486,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         assertReadable();
         return readComments(graph);
       },
-      adopt() {
+      adopt({ commentsChanged } = {}) {
         active();
+        if (commentsChanged) commentEdits++;
         adoptRoomChanges();
       },
       setComment(thread) {

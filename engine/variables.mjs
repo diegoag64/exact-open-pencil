@@ -12,7 +12,7 @@ import { isLibraryCollection, TEXT_BINDABLE_FIELDS } from "@open-pencil/scene-gr
 import { TEXT_SHAPING_FIELDS } from "@open-pencil/scene-graph/fields";
 import { TEXT_PARAGRAPH_SPACING_FIELDS } from "@open-pencil/scene-graph/text";
 import {
-  easingSchema, effectBindableProperties, effectBindingTarget,
+  easingSchema, effectBindableProperties, effectBindingTarget, formulaTypeOf,
   effectBindingVariableType, formatVariableFormula, getNodeExplicitVariableModeId, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
   parseVariableFormula,
   resolveVariableInModes, TEXT_CONTENT_VARIABLE_TYPES, variableColorExpressionSchema,
@@ -231,27 +231,35 @@ function applicableBindingField(node, field) {
 
 export function layerVariableBindings(graph, node) {
   if (!node || node.internalOnly || node.type === "CANVAS") return [];
+  return bindingChoices(graph, node, workspaceBindingFields, field => {
+    const canBind = applicableBindingField(node, field) && !(node.textPathData && TEXT_SHAPING_FIELDS.includes(field));
+    return canBind ? bindingTypes(node, field) : undefined;
+  });
+}
+
+export function textStyleBindings(graph, style) {
+  return bindingChoices(graph, style, TEXT_BINDABLE_FIELDS, field => [textBindingType(field)]);
+}
+
+function bindingChoices(graph, node, fields, typesForField) {
   const collections = new Map(graph.getLiveCollections().map(collection => [collection.id, collection.name]));
   const live = graph.getLiveVariables();
   const bindings = [];
-  for (const field of workspaceBindingFields) {
+  for (const field of fields) {
     const boundVariableId = node.boundVariables[field] ?? null;
-    const canBind = applicableBindingField(node, field) && !(node.textPathData && TEXT_SHAPING_FIELDS.includes(field));
-    const types = canBind ? bindingTypes(node, field) : undefined;
+    const types = typesForField(field);
     const variables = types ? live
       .filter(variable => types.includes(variable.type))
       .map(({ id, name, collectionId }) => ({ id, name, collectionName: collections.get(collectionId) ?? "" })) : [];
     // Characters can hold a binding the layer does not, even to a deleted variable.
     if (variables.length || boundVariableId !== null ||
-        node.styleRuns?.some(run => run.style.boundVariables?.[field] !== undefined))
+        (!node.internalOnly && node.styleRuns?.some(run => run.style.boundVariables?.[field] !== undefined)))
       bindings.push({ field, boundVariableId, variables });
   }
   return bindings;
 }
 
-const editableTypes = ["COLOR", "FLOAT", "STRING", "BOOLEAN"];
-
-const hasEditableValues = (graph, variable) => editableTypes.includes(variable.type) &&
+const hasEditableValues = (graph, variable) => Object.hasOwn(literals, variable.type) &&
   graph.variableCollections.get(variable.collectionId)?.modes.length;
 
 export function documentVariableCatalog(graph) {
@@ -309,9 +317,12 @@ function projectVariableValue(graph, variable, live) {
       }
       if (value?.expression === "FORMULA")
         return { id: modeId, name, value: null, formula: formatVariableFormula(graph, value) };
-      return references.length || value === undefined || value.expression
-        ? { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?") }
-        : { id: modeId, name, value, formula: formatVariableFormula(graph, value) };
+      if (value === undefined && variable.type === "TIMING")
+        return { id: modeId, name, value: null, unset: true };
+      if (references.length || value === undefined || value.expression)
+        return { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?") };
+      if (!formulaTypeOf(variable.type)) return { id: modeId, name, value };
+      return { id: modeId, name, value, formula: formatVariableFormula(graph, value) };
     }),
   };
 }

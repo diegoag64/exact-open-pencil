@@ -25,6 +25,32 @@ export const style = `
 .room-peers {list-style:none; padding:0; margin:6px 0}
 .room-peers li {display:flex; justify-content:space-between; align-items:center; gap:8px; margin:4px 0}
 .room-peers bdi {overflow-wrap:anywhere; min-width:0}
+.room-comments {margin-top:12px; padding-top:12px; border-top:1px solid var(--border)}
+.room-comments h3 {font-size:inherit; margin:0 0 8px}
+.room-comments .room-filter {display:flex; align-items:center; gap:6px}
+.room-filter input {width:auto; margin:0; accent-color:var(--primary)}
+.room-comments ol {list-style:none; padding:0; margin:0; max-height:24dvh; overflow:auto}
+.room-comments li {display:flow-root; overflow-wrap:anywhere; margin-bottom:10px}
+.room-comments li > div {display:flex; align-items:flex-start; flex-wrap:wrap; gap:6px}
+.room-comments li button {color:var(--primary)}
+.room-comments button[data-action=open] {flex:1 0 5em; text-align:start; color:var(--surface); overflow-wrap:anywhere}
+.room-comments button[data-action=open] span {display:block; white-space:pre-wrap; margin-top:4px}
+:is(.room-comments,.thread-card) article {margin:6px 0; margin-inline-start:8px; border-inline-start:2px solid var(--border); padding-inline-start:8px}
+#room-reply-target {overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-bottom:6px; color:var(--muted)}
+:is(.room-comments,.thread-card) bdi {color:var(--muted); font-weight:600}
+:is(.room-comments,.thread-card) p {white-space:pre-wrap; margin:2px 0 0}
+:is(.room-comments,.thread-card) textarea {
+  display:block; width:100%; resize:vertical; margin-bottom:6px; padding:8px; border:0; border-radius:6px;
+  font:inherit; color:inherit; background:var(--field)
+}
+:is(.room-comments,.thread-card) button[type=submit]:not(:disabled) {background:var(--primary); color:var(--panel)}
+.thread-card:popover-open {display:flex; flex-direction:column; inset:auto; max-height:min(28rem,70dvh,var(--thread-space,100dvh)); overflow-wrap:anywhere}
+.thread-card header {display:flex; align-items:center; gap:6px}
+.thread-card header bdi {flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--surface)}
+.thread-card header button {color:var(--primary)}
+.thread-card .thread-messages {overflow:auto; min-height:4lh; margin:8px 0}
+.thread-card form {border-top:1px solid var(--border); padding-top:10px}
+.thread-card textarea {resize:none}
 .mode-tools {
   position:absolute; inset:auto 50% 16px auto; transform:translateX(50%); z-index:1;
   display:flex; flex-wrap:wrap; justify-content:center; gap:4px; width:max-content; max-width:calc(100% - 16px);
@@ -141,7 +167,21 @@ main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-
 section {position:relative;overflow:hidden;min-width:0;min-height:0;display:flex;flex-direction:column}
 .pair > section {min-width:160px;min-height:86px}
 section > canvas {flex:1;min-height:0}
+.comment-layer {position:absolute;inset:auto 0 0;height:0;overflow:clip;pointer-events:none;user-select:none;direction:ltr}
+/* Keep all bubble backgrounds behind the counts in the translated pins
+   layer. A transform on each cluster would isolate its stacking order. */
+button[data-slot=comment-cluster] {position:absolute;display:grid;place-items:center;margin:-32px 0 0 -32px;width:64px;height:64px;border-radius:50%;background:transparent;color:var(--surface);font:500 14px system-ui;pointer-events:auto;touch-action:none}
+[data-slot=comment-cluster] span {z-index:1}
+[data-slot=comment-cluster]:focus-visible,[data-slot=comment-pin]:focus-visible {outline:2px solid var(--primary);outline-offset:2px}
+[data-slot=comment-cluster]::before {content:"";inset:0;z-index:-1;border-radius:50%}
+[data-slot=comment-pin],[data-slot=comment-cluster]::before {position:absolute;background:var(--panel);box-shadow:0 0 0 1px #0002,0 2px 6px #0002}
+button[data-slot=comment-pin] {transform:translateY(-100%);padding:4px;border-radius:16px 16px 16px 0;pointer-events:auto;touch-action:none}
+[data-slot=comment-pin][aria-expanded=true] {outline:2px solid var(--primary);z-index:2}
+[data-slot=comment-pin][data-dragging] {cursor:grabbing;z-index:3;box-shadow:0 4px 12px #0004}
+[data-slot=comment-pin][data-resolved] {filter:grayscale(1)}
+[data-slot=comment-pin] bdi {display:grid;place-items:center;width:24px;height:24px;border-radius:50%;color:white;font:600 10px system-ui}
 .canvas-spacing-editor {position:absolute;z-index:1;transform:translate(-50%,-100%);width:76px;margin:0;padding:5px 8px;border:1px solid var(--primary);border-radius:6px;background:var(--panel);color:var(--surface);font:inherit;font-variant-numeric:tabular-nums;direction:ltr;box-shadow:0 2px 6px #0002}
+.canvas-spacing-editor[data-scrub] {cursor:ew-resize;touch-action:none}
 .minimap {position:absolute;inset-inline-end:12px;bottom:12px;overflow:hidden;border-radius:8px;touch-action:none;cursor:pointer;background:var(--canvas);box-shadow:0 0 0 1px #0002,0 2px 6px #0001}
 .mirrored .minimap {left:20px;right:auto}
 :is(.map-menu,.vectorize-menu) {position:fixed;inset:auto;margin:0;padding:4px;min-width:160px;max-width:90vw;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 24px #18244126}
@@ -325,6 +365,8 @@ button:disabled {cursor:default;color:var(--muted)}
 #image-crop label {min-width:0}
 :is([data-layout-field=gridColumnGap],[data-layout-field=gridRowGap]) {min-width:0;overflow-wrap:anywhere}
 .layout-sizing {margin-top:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.layout-sizing [data-layout-field] {min-width:0;font-size:12px}
+.layout-sizing [data-layout-field] select {background:transparent;margin-top:0;padding:2px 0}
 .layout-mode {display:block;margin-top:8px}
 .layout-mode select {width:100%}
 .grid-track-heading {display:flex;align-items:center;justify-content:space-between;margin-block:8px 4px}
@@ -353,6 +395,8 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-browser select {text-overflow:ellipsis}
 .variable-alias,.variable-expression {min-width:0;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
 .variable-expression label {display:block}
+.variable-easing {grid-column:1/-1}
+.variable-easing select {display:block;width:100%;margin:4px 0;color:var(--surface)}
 .variable-alias select,.variable-alias button {display:block;margin-top:4px}
 .variable-alias select {text-overflow:ellipsis}
 .variable-alias button {max-width:100%;font-size:inherit;overflow-wrap:anywhere}
@@ -398,7 +442,11 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .shared-styles select {display:block;margin-top:4px;text-overflow:ellipsis}
 .shared-styles form {display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .shared-styles form input {margin-top:0}
-.shared-styles form button {font-size:12px;overflow-wrap:anywhere;max-width:100%}
+.shared-styles button {font-size:12px;overflow-wrap:anywhere;max-width:100%}
+.shared-styles > div > button {margin-top:4px}
+.shared-styles details {margin-block:8px;overflow-wrap:anywhere}
+.shared-styles summary {cursor:pointer;font-weight:500}
+.shared-styles details label {display:block;margin-top:8px}
 small,label,output {color:var(--muted);font-size:12px}
 output {display:block;margin:14px 0}
 output.error {overflow-wrap:anywhere;color:var(--error)}
@@ -409,6 +457,8 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 .presentation-notes {white-space:pre-wrap;overflow-wrap:anywhere}
 .slide-notes-editor {display:grid;gap:6px;margin-block:8px}
 .slide-notes-editor label {display:grid;gap:4px}
+.slide-moves:not([hidden]) {display:flex;flex-wrap:wrap;gap:6px}
+.slide-moves button {flex:auto}
 .slide-notes-editor textarea {box-sizing:border-box;width:100%;min-width:0;resize:vertical;font:inherit}
 .drawer,.mobile-history {display:none}
 

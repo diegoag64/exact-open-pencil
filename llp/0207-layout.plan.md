@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/taffy/release.json`, `packages/core/src/layout`, `packages/scene-graph/src/constraints.ts`, `packages/core/tests/layout`, `packages/vue/src/shared/input/flow-reorder.ts`, `packages/vue/src/shared/input/auto-layout/insertion.ts`, `packages/vue/src/shared/input/auto-layout/hover.ts`, `packages/vue/src/canvas/auto-layout/value-edit.ts`, `tests/e2e/editor/auto-layout`
+**Source:** `packages/taffy/release.json`, `packages/core/src/layout`, `packages/scene-graph/src/constraints.ts`, `packages/core/tests/layout`, `packages/vue/src/shared/input/flow-reorder.ts`, `packages/vue/src/shared/input/auto-layout/insertion.ts`, `packages/vue/src/shared/input/auto-layout/hover.ts`, `packages/vue/src/canvas/auto-layout/value-edit.ts`, `packages/vue/src/primitives/NumberField/NumberFieldRoot.vue`, `src/components/inputs/NumberField.vue`, `tests/e2e/editor/auto-layout`
 **Related:** LLP 0204, LLP 0206
 **Governs:** `engine/layout.mjs`, `engine/fig-document.mjs`, `engine/fig-grid.mjs`, `tools/layout.py`, `tools/layout`
 
@@ -69,13 +69,73 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 27. Double-click the right-padding tick of the same eligible frame to open its numeric editor. Compare transient and settled reflow and history with pinned Core, and verify that overlapping top- and right-padding ticks open and edit the field chosen by the pinned padding editor.
 
-**Next:** Extend the numeric editor to the bottom-padding tick and compare overlapping-handle priority with pinned OpenPencil. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+28. Double-click the bottom-padding tick to edit its value. Compare the preview, Escape, zero clamp and undo/redo with pinned OpenPencil. At the Step 24 overlap points, verify which editor opens and which field changes on Enter.
+
+29. Double-click the left-padding tick to edit its value. Compare preview, cancellation, clamping, reflow and history with pinned OpenPencil. Check which field opens and changes at the five Step 25 points and reopen the saved edit in Core and the workspace.
+
+30. Double-click a primary-axis gap tick to edit `itemSpacing` on the selected frame. Match pinned Vue's gap priority at overlapping ticks and track the chosen pair through reflow, including a split across wrapped lines. Compare preview, cancellation, zero clamp, history and FIG reopen in the Step 20 flows.
+
+31. Drag the open canvas gap or padding number field horizontally. Match the pinned number field's 2 px threshold and whole steps. Preview reflow, restore the open field on cancellation and commit one change on release. Check typing, zero clamp, history and FIG reopen alongside direct tick dragging.
+
+32. Cancel a canvas spacing edit when selection changes or the frame disappears. Check the open field and direct tick while a preview is pending. Release late, undo deletion and reopen the saved FIG to verify that only the committed spacing survives.
+
+33. Cancel an open spacing field or direct tick drag before navigating to another page. Preserve the preview at a page boundary. Compare page changes and graph replacement with pinned Vue, then return to the original page or file and check delayed replies, bitmap disposal, late release, history and FIG reopen.
+
+34. Keep the open padding or gap editor focused and anchored to the displayed tick while panning. Follow the preview through pointer release and delayed camera updates. Check further typing, lost capture, Escape, one-step commit, history and FIG reopen.
+
+35. Add and remove a minimum width from the Width menu on an editable top-level auto-layout frame. Start at the rounded width, keep the current sizing mode and allow positive numeric edits in Min W. FIG reserves zero for an absent minimum. Compare cancellation, reflow, history and FIG reopen with pinned Vue and Core.
+
+36. Add, edit and remove Max W on the same frames. Preserve Hug, explicit zero and the existing minimum. Compare the pinned actions, settled boxes, overflow and history with and without Min W. Reopen both limits and save again after removal.
+
+37. Add and remove Min H from the Height menu on editable top-level auto-layout frames. Round the current height on Add, keep both sizing modes and reject minima that FIG reads as absent. Compare vertical reflow, cancellation, independent width edits, history and FIG reopen with pinned Vue and Core.
+
+38. Add, edit and remove Max H from the Height menu on editable top-level auto-layout frames. Round the current height on Add and preserve explicit zero across FIG saves. Compare unclipped overflow, Min H precedence, independent Max W edits, cancellation and history with pinned Vue and Core.
+
+39. Give each existing Min W, Max W, Min H and Max H field a localized menu with Set to current and Remove. Round the settled axis as in `packages/vue/src/controls/layout/helpers.ts` and use one layout edit for a changed value. Preserve explicit zero maxima and disable a rounded zero minimum because FIG would drop it. Compare minimum precedence, independent width and height changes, cancellation, reflow, history and FIG reopen.
+
+**Next:** Compare transient Min H numeric preview with Vue's `updateSizeLimit`, `cancelPreview` and `commitSizeLimit`. Check that Escape restores the original boxes and a commit adds one history entry. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 39 evidence](../evidence/0207.md#step-39-set-to-current) covers the missing field menu on `e00a3483`, nine edits and six decoded FIG copies per browser on arm64 macOS 26.6.2. Stock `python3 tools/layout.py --step 39` passed in Chromium after integrating `29305479`. Headless WebKit passed with separate persistent profiles. The full layout property remains unmeasured.
+
+On that host Step 4 still accepts Flatten with two populated frames remaining. Compare those frames individually against the worker eligibility check. Raw `exact check web` needs generated imports and passes via the publication build. Retry `exact verify` with a hostless newDesign provider and `exact governs tools/layout.py` after repairing LLP 0202's property format. Background `python3 tools/native.py --authoring` stopped at Polygon at revision 0 after Section. Polygon, Star and nested rectangle passed with fresh folders. Isolate files left by the first trial individually.
+
+[Step 38 evidence](../evidence/0207.md#step-38-maximum-height) compares the missing action and invalid intent on `03347737` with 11 edits, undo, redo and nine decoded FIG copies per browser on arm64 macOS 26.6.2. Headless Chromium and WebKit passed with the root-relative import in scratch. Rerun stock `python3 tools/layout.py --step 38` when the demo URL guard accepts that import. Step 4 still fails at Flatten on base and head. Inspect the remaining nodes there. Exact verify and governs still hit the hostless provider and LLP 0202 format gaps below. Background AppKit again passed Polygon only in a fresh folder. Isolate shared witness state next.
+
+[Step 37 evidence](../evidence/0207.md#step-37-minimum-height) covers the missing action on `e79c22a1`, zero and underflow rejection, four edits and a second fixture that collapses on removal. Headless Chromium and WebKit each checked six FIG copies on arm64 macOS 26.6.2. Stock `python3 tools/layout.py --step 37` hits the same demo URL guard as Step 36. Retest with the emitted root-relative import. Step 4 still stops at Flatten on base and head. Inspect the remaining nodes in that fixture. The hostless provider and LLP 0202 format gaps below persist. Background AppKit again passed Polygon only in a fresh folder. Isolate the shared witness state next.
+
+[Step 36 evidence](../evidence/0207.md#step-36-maximum-width) covers rounding, numeric underflow, zero-width frames, minimum precedence, ten edits and FIG round trips in headless Chromium and WebKit on arm64 macOS 26.6.2. Stock `python3 tools/layout.py --step 36` hits the demo URL guard. Rerun when the guard accepts the root-relative module import emitted by Exact `157af20c`.
+
+On that host, background `python3 tools/native.py --authoring` stopped at Polygon after Section. The same signed build passed each remaining launch in a fresh folder. Compare the shared folder state before Polygon. Hostless `exact verify` still needs a provider for `drawing-view.newDesign`, exercised in the target build. Recheck `exact governs tools/layout.py` when the existing LLP 0202 check format is corrected.
+
+[Step 35 evidence](../evidence/0207.md#step-35-minimum-width) covers the Width menu, numeric drafts, frame and child boxes, three undo steps and FIG copies with and without the limit in headless Chromium and WebKit on arm64 macOS 26.6.2. The base lacked Add min width. Stock `python3 tools/layout.py --step 35` stops at the demo URL guard. Rerun once it matches the root-relative import from Exact `157af20c`.
+
+[Step 34 evidence](../evidence/0207.md#step-34-spacing-editors-during-canvas-pan) covers the column gap and top padding in headless Chromium and WebKit on arm64 macOS 26.6.2. Middle press blurred the editor on the base. The field now follows the same transform as the canvas, including a reflow between release and the camera reply. Stock `python3 tools/layout.py --step 34` stops at the demo URL guard. Rerun when the guard accepts the pinned SDK's root-relative import. Background AppKit authoring stopped at Polygon with revision 0 and nine nodes. Retry the shape in a fresh folder.
+
+[Step 33 evidence](../evidence/0207.md#step-33-page-changes-and-graph-replacement) covers gap and top padding in headless Chromium and WebKit on arm64 macOS 26.6.2. The base dropped Page Down during a tick drag and blurred the field at the first page boundary. The existing tab switch already cancelled previews when replacing the active graph. Stock `python3 tools/layout.py --step 33` still stops at the demo URL guard. Rerun when it accepts the pinned SDK's root-relative import. The browser runs used the Step 31 scratch adjustment.
+
+On the same host, `python3 tools/file.py --viewport` stops in `pageWorker` reading `panePages.slice`. The focused background AppKit page probe also opened the Unsupported page where it expected refusal. Inspect the third page's nodes and worker response alongside the Step 4 Flatten fixture and the missing error in `pageCanvas`. The full layout property remains unmeasured.
+
+[Step 32 evidence](../evidence/0207.md#step-32-cancelling-canvas-spacing-edits) covers gap and top padding in headless Chromium and WebKit on arm64 macOS 26.6.2. The base kept the field open behind a delayed worker reply. A direct tick drag also delayed showing the deletion until release. Cancel the active spacing gesture when the document changes, before waiting for its snapshot. Rerun stock `python3 tools/layout.py --step 32` when the demo URL guard accepts the pinned SDK output. The browser probes used the Step 31 scratch adjustment.
+
+[Step 31 evidence](../evidence/0207.md#step-31-workspace-canvas-number-field-scrubbing) covers five gap flows, pointer cancellation, reflow, history and saved FIGs. On arm64 macOS 26.6.2, `python3 tools/layout.py --step 31` stops at the same demo URL guard as Step 30. Rerun stock when it recognizes the pinned SDK's root-relative import. Step 4 still fails on base and candidate. Inspect the remaining nodes in the unsupported-page Flatten fixture.
+
+The field is web-only. Background `python3 tools/native.py --authoring` stopped at Polygon with revision 0 and nine nodes. Try Polygon first in a fresh folder. Hostless `exact verify` still needs the drawing view's new-design provider. Exercise that action on the target host.
+
+[Step 30 evidence](../evidence/0207.md#step-30-workspace-canvas-primary-axis-gap-numeric-editor) covers five flows, two priority points, the wrapped preview camera regression and FIG reopen in headless Chromium and WebKit. The web editor targets the existing ticks. On arm64 macOS 26.6.2, `python3 tools/layout.py --step 30` hits the Step 29 URL guard. Rerun stock when the guard matches the pinned SDK. Step 4 still fails on base and candidate at the unsupported-page Flatten assertion. Isolate the remaining nodes in that fixture. Hostless Exact verification still needs the drawing view's new-design provider. Check that path on a host.
+
+On the same host, `python3 tools/native.py --authoring` stopped at Polygon with revision 0 and nine nodes. Run Polygon first in a fresh folder to isolate the effect of prior trials.
+
+[Step 29 evidence](../evidence/0207.md#step-29-workspace-canvas-left-padding-numeric-editor) covers the five overlap cases and FIG reopen in headless Chromium and WebKit. On macOS 26.6.2, `python3 tools/layout.py --step 29` hit the Step 28 demo URL guard. Rerun the stock command when the SDK and guard agree. The Step 4 unsupported-page assertion also fails on the Step 28 base. Isolate its Flatten fixture before rerunning the worker suite. The numeric editor is web-only.
+
+On the same host, `python3 tools/native.py --authoring` stopped at the background Polygon trial at revision 0. Run Polygon first in a fresh probe folder to check for state carried over from Rectangle. Hostless `exact verify` still lacks the newDesign provider.
+
+[Step 28 evidence](../evidence/0207.md#step-28-workspace-canvas-bottom-padding-numeric-editor) covers the bottom-padding editor in headless Chromium and WebKit. On macOS, `python3 tools/layout.py --step 28` stops at the demo URL guard because the pinned SDK emits a root-relative module URL. The probes used the matching guard in disposable copies. Rerun the unmodified command after the SDK update. AppKit interaction and reopening this edit remain untested.
 
 [Step 27 evidence](../evidence/0207.md#step-27-workspace-canvas-right-padding-numeric-editor) covers the right-padding numeric editor, transient reflow, cancellation, click-away commit, clamp, history and overlapping tick priority.
 

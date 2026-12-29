@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/clipboard`, `packages/fig/src/clipboard`, `desktop/src/clipboard`, `src/components/photo-picker`, `src/components/icon-picker`, `tests/e2e/clipboard`, `tests/e2e/native/clipboard.spec.ts`
 **Related:** LLP 0200, LLP 0204, LLP 0205, LLP 0206
-**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/transfer-media.mjs`, `engine/fig-transfer.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/kiwi.mjs`, `tools/transfer/web.mjs`, `tools/transfer/media-web.mjs`, `evidence/0209.md`
+**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/transfer-media.mjs`, `engine/fig-transfer.mjs`, `app/modules/workspace/macos/IconPicker.swift`, `tools/native/IconPickerWitness.swift`, `tools/native/iconify.mjs`, `app/modules/workspace/macos/PhotoPicker.swift`, `tools/native/PhotoPickerWitness.swift`, `tools/native/photos.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/kiwi.mjs`, `tools/transfer/web.mjs`, `tools/transfer/media-web.mjs`, `evidence/0209.md`
 
 ## Properties
 
@@ -120,24 +120,37 @@ image-space window of a selected image fill in the native Design inspector.
 Apply uses the shared FIG crop transaction without resizing the layer.
 Cancel, Escape, invalid bounds and a stale target do not commit.
 The packaged crop probe passed; it failed on the base and when Apply
-dispatch was omitted. The broader native transfer witness still fails
-at its field-focus assertion after Paste Redo on both the change and base.
+dispatch was omitted. The broader transfer witness failed at field
+focus on both the change and base. Step 19 resolves that failure.
 
 [Step 16 macOS image replacement](../evidence/0209.md#step-16): replace
 the selected editable image fill with a PNG, JPEG or WebP from the native
 Design inspector. The shared FIG replacement transaction keeps the layer
 and crop intact in one undo step.
 
-Next open implementation step: expose the icon picker in the macOS Design
-inspector. Verify search, placement and reporting in the web photo picker
-when live service keys are available.
+[Step 17 macOS icon picker](../evidence/0209.md#step-17): search Iconify
+and preview results in the Design inspector. Insert a selected 24 px frame
+at the active pane center through the shared FIG transaction. The background
+probe checks one-step Undo and Redo and reads the saved vector with pinned
+OpenPencil. It detects the missing control on the base and an offset placement.
+
+[Step 18 macOS stock photos](../evidence/0209.md#step-18) adds Unsplash and
+Pexels search, previews and photographer credits to the Design inspector.
+The host holds each key in memory and places a new image at the active
+pane center through the shared FIG action. The background probe uses
+controlled replies to check placement, reporting, history and saved bytes.
+
+[Step 19 macOS field focus after Paste Redo](../evidence/0209.md#step-19)
+found X disabled for the selected Clipboard Frame in both a fresh launch
+and the full sequence. The background witness checks field paste on the
+positionable PNG after Redo and checks selection restoration separately
+for the nested frame. The packaged transfer and File Open trials pass.
+
+Next, hold a native image decode until tab close requests cancellation
+and check that releasing it leaves other documents untouched (Step 5).
+Verify live search, placement and reporting on both hosts when service
+keys are available.
 Selecting and editing vectors inside frames, vector layers in the clipboard
-codec, the native icon picker and verification against live Figma remain open.
-For the outstanding clipboard
-verification, run
-`python3 tools/parity/scratch.py run python3 tools/native.py --transfer`
-for the packaged cross-document proof, then exercise the component scene
-against live Figma. On this host the Swift compile of that test package
-still stops with signal 9, so compare it with a production-only package.
+codec and verification against live Figma remain open.
 Broader instance features and packaged media workflows remain open;
 `0209/transfer` remains unmeasured.

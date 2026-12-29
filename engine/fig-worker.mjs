@@ -4,12 +4,15 @@ import { createAutomationHost } from "./automation.mjs";
 import { attachBrowserAutomationTransport } from "./automation-browser.mjs";
 import { createPortRoomTransport } from "./room-port.mjs";
 import { openYjsRoom } from "./yjs-room.mjs";
+import { liveReplies } from "@open-pencil/scene-graph/comments";
+import { darkenForContrast } from "@open-pencil/scene-graph/color";
 import { createAgentHost } from "./agent-host.mjs";
 
 // One worker owns the loaded graph, the editor and its original archive.
 // Queue requests from startup, including while Taffy initializes.
 let queue = import("./fig-document.mjs").then(module => {
-  module.keepOnlineFonts();
+  // A local widget has no access to the editor's persisted font cache.
+  if (self.name !== "pencil-widget") module.keepOnlineFonts();
   return module;
 });
 const waiting = new Set();
@@ -33,10 +36,22 @@ function leaveRoom() {
   activeRoom?.room.leave();
 }
 
+// PersonAvatar uses the first peer color for guest comments without an author color.
+function pinFill(color = { r: 0.96, g: 0.26, b: 0.21 }) {
+  const { r, g, b } = darkenForContrast({ ...color, a: 1 });
+  return `rgb(${[r, g, b].map(channel => Math.floor(channel * 255)).join(" ")})`;
+}
+
 function attachRoom(module, { roomId, seed, guestName }, port) {
   const session = module.automationSession();
   if (!session || !port || activeRoom) throw Error("Cannot attach room to this document");
-  const binding = { publish };
+  const binding = { publish, documentChanged, includeComments: true };
+  function documentChanged() {
+    if (activeRoom !== binding) return;
+    binding.includeComments = true;
+    self.postMessage({ roomChanged: true });
+    publish();
+  }
   function publish() {
     if (binding.pending) return;
     binding.pending = true;
@@ -44,18 +59,33 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
       binding.pending = false;
       if (activeRoom !== binding) return;
       const { room } = binding;
-      self.postMessage({ roomState: { roomId, hasDocument: room.hasDocument(), peers: room.getPeers(),
-        following: room.getFollowingPeerId() } });
+      const roomState = { roomId, hasDocument: room.hasDocument(), peers: room.getPeers(),
+        following: room.getFollowingPeerId() };
+      // Cursor and viewport updates must not re-send the document's threads.
+      if (binding.includeComments) {
+        const threads = room.getComments({ includeResolved: true });
+        binding.hasAnchors = threads.some(thread => thread.nodeId);
+        roomState.comments = threads.map(thread => ({
+          id: thread.id, pageId: thread.pageId, author: thread.author, text: thread.text, resolved: thread.resolved,
+          createdAt: thread.createdAt, pageName: thread.pageName, nodeName: thread.nodeName,
+          ...room.commentPosition(thread), fill: pinFill(thread.authorColor),
+          replies: liveReplies(thread).map(({ author, text }) => ({ author, text })),
+        }));
+        binding.includeComments = false;
+      }
+      self.postMessage({ roomState });
     });
   }
   binding.room = openYjsRoom({
     roomId, session, seed, joinRoom: () => createPortRoomTransport(port, enqueueRoomEvent),
     onPresenceChange: publish,
-    onDocumentChange: () => {
-      if (activeRoom !== binding) return;
-      self.postMessage({ roomChanged: true });
+    // Local layer edits already refresh the canvas but can also move anchored threads.
+    onLocalEdit() {
+      if (!binding.hasAnchors) return;
+      binding.includeComments = true;
       publish();
     },
+    onDocumentChange: documentChanged,
     onFollowViewport: roomViewport => self.postMessage({ roomViewport }),
     onLeave: () => {
       if (activeRoom !== binding) return;
@@ -245,6 +275,15 @@ self.onmessage = ({ data, ports }) => {
   queue = queue.then(
     async (module) => {
       try {
+        if (data.op === "roomAddComment" || data.op === "roomMoveComment" ||
+            data.op === "roomResolveComment" || data.op === "roomReopenComment") {
+          waiting.delete(data);
+          if (!activeRoom || activeRoom.room.roomId !== data.roomId) throw Error("Room changed");
+          module.editRoomComment(activeRoom.room, data);
+          activeRoom.documentChanged();
+          self.postMessage({ result: true });
+          return module;
+        }
         if (data.op === "roomAttach" || data.op === "roomLeave") {
           waiting.delete(data);
           if (data.op === "roomAttach") attachRoom(module, data, ports[0]);

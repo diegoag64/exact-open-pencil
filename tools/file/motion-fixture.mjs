@@ -48,6 +48,57 @@ if (process.argv.includes("compare")) {
   skippedDeck.order = ["Skipped", "Green", "Red"];
   assert.deepEqual(await savedDeck("deck-skip"), skippedDeck);
   console.log("PASS saving DECK skip edits changes only the target flags and presented order");
+  const reordered = await savedDeck("deck");
+  const row = reordered.layers.find(layer => layer.type === "SLIDE_ROW");
+  const [blue, skipped, green] = row.childIds;
+  row.childIds = [green, blue, skipped];
+  reordered.order = ["Green", "Blue", "Red"];
+  // Compare by identity because a different sibling order also changes tree traversal.
+  const reopened = await savedDeck("deck-order");
+  for (const deck of [reordered, reopened]) deck.layers.sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual(reopened, reordered);
+  console.log("PASS Core reopens the DECK with only the first row child order and presenter order changed");
+  const moved = await savedDeck("deck");
+  const [source, destination] = moved.layers.filter(layer => layer.type === "SLIDE_ROW");
+  assert.equal(source.childIds.shift(), blue);
+  destination.childIds.push(blue);
+  moved.layers.find(layer => layer.id === blue).parentId = destination.id;
+  moved.order = ["Green", "Red", "Blue"];
+  moved.layers.sort((a, b) => a.id.localeCompare(b.id));
+  for (const name of ["deck-rows", "deck-rows-webkit"]) {
+    const copy = await savedDeck(name);
+    copy.layers.sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(copy, moved);
+    console.log("PASS Core reopens", name, "with only Blue's parent, both sibling lists and presenter order changed");
+    const collision = structuredClone(moved);
+    const layer = id => collision.layers.find(node => node.id === id);
+    layer(source.id).childIds = [skipped];
+    layer(destination.id).childIds.push(green);
+    layer(green).parentId = destination.id;
+    layer(green).x = layer(blue).x + layer(blue).width;
+    collision.order = ["Red", "Blue", "Green"];
+    const saved = await savedDeck(name + "-collision");
+    saved.layers.sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(saved, collision);
+    console.log("PASS Core reopens", name, "with Green clear of Red and Blue");
+
+    const compact = await savedDeck("single-slide-row");
+    assert.deepEqual(await savedDeck(name + "-restored"), compact);
+    const grid = compact.layers.find(node => node.type === "SLIDE_GRID");
+    const [single, remaining] = compact.layers.filter(node => node.type === "SLIDE_ROW");
+    const [moving] = single.childIds;
+    const slide = compact.layers.find(node => node.id === moving);
+    grid.childIds = [remaining.id];
+    remaining.childIds.push(moving);
+    slide.parentId = remaining.id;
+    slide.x = 720;
+    compact.layers = compact.layers.filter(node => node.id !== single.id);
+    compact.order = ["Green", "Red", "Blue"];
+    const collapsed = await savedDeck(name + "-collapsed");
+    for (const deck of [compact, collapsed]) deck.layers.sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(collapsed, compact);
+    console.log("PASS Core reopens", name, "with the original row after Undo and only the surviving row after Redo");
+  }
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
   const track = (from, to) => ({
@@ -133,6 +184,17 @@ if (process.argv.includes("compare")) {
   assert.deepEqual(reopenedSlides[0].slide.transition, transition);
   assert.deepEqual(reopenedSlides.map(slide => slide.slide.notes), ["Blue cue\nSecond line", "Green cue", ""]);
   await Bun.write(fig("deck", "deck"), deckFile.data);
+  // A visible manual grid. Blue will collide with Green when its row disappears.
+  const [single, remaining] = orderGraph.getChildren(orderGraph.getNode(reopenedSlides[0].parentId).parentId);
+  const [blueId, skippedId, greenId] = single.childIds;
+  orderGraph.updateNode(single.parentId, { width: 940, height: 270 });
+  orderGraph.updateNode(single.id, { name: "Opening", y: 20, width: 940 });
+  orderGraph.updateNode(remaining.id, { name: "Closing", y: 150, width: 940 });
+  orderGraph.updateNode(blueId, { x: 20 });
+  orderGraph.updateNode(remaining.childIds[0], { x: 520 });
+  orderGraph.insertChildAt(greenId, remaining.id, 0);
+  orderGraph.insertChildAt(skippedId, remaining.id, 1);
+  await Bun.write(fig("single-slide-row", "deck"), (await figFormat.writeDocument(orderGraph)).data);
   const afterDelay = (settings, delay) => ({ ...settings, timing: { type: "AFTER_DELAY", delay } });
   deck.updateNode(first.id, { slide: { ...first.slide, transition: afterDelay(transition, 2) } });
   for (const slide of [green, red])
@@ -142,6 +204,14 @@ if (process.argv.includes("compare")) {
     fills: [solid(1, 1, 1)], animation: { ...defaultLayerAnimation(1), trigger: "ON_CLICK",
       style: "FADE", duration: 1, easing: { easing: "LINEAR" } } });
   await Bun.write(fig("timed-deck", "deck"), (await figFormat.writeDocument(deck)).data);
+  // Moving Blue past Red would expand the visible grid beyond 8192 pixels.
+  deck.updateNode(grid.id, { width: 8180 });
+  deck.updateNode(row.id, { width: 8180 });
+  deck.updateNode(otherRow.id, { width: 8180 });
+  deck.updateNode(first.id, { x: 7980 });
+  deck.updateNode(red.id, { x: 7980 });
+  deck.updateNode(green.id, { x: 0 });
+  await Bun.write(fig("wide-deck", "deck"), (await figFormat.writeDocument(deck)).data);
   const { addMotionVariants } = await import(process.env.MOTION_VARIANTS_FIXTURE);
   const variants = new SceneGraph();
   const { frame: variantsFrame } = addMotionVariants(variants);

@@ -614,19 +614,34 @@ export const variableFormulaLabels = {
   "zh-CN": ["公式", "编辑公式", "无法应用公式。"],
 };
 
+export const styleBindingLabels = {
+  "en": ["Style variables", "Font style"],
+  "ar": ["متغيرات النمط", "نمط الخط"],
+  "de": ["Stilvariablen", "Schriftschnitt"],
+  "es": ["Variables del estilo", "Estilo de fuente"],
+  "fr": ["Variables du style", "Style de police"],
+  "it": ["Variabili dello stile", "Stile del carattere"],
+  "ja": ["スタイルの変数", "フォントスタイル"],
+  "ko": ["스타일 변수", "글꼴 스타일"],
+  "pl": ["Zmienne stylu", "Styl czcionki"],
+  "pt-BR": ["Variáveis do estilo", "Estilo da fonte"],
+  "ru": ["Переменные стиля", "Начертание шрифта"],
+  "zh-CN": ["样式变量", "字体样式"],
+};
+
 export const sharedStyleLabels = {
-  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Fill", "Stroke", "Text", "Effect", "Grid"],
-  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
-  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
-  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
-  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
-  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
-  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "塗り", "線", "テキスト", "効果", "グリッド"],
-  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "채우기", "선", "텍스트", "효과", "그리드"],
-  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
-  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
-  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
-  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "填充", "描边", "文本", "效果", "网格"],
+  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Remove style from file", "Fill", "Stroke", "Text", "Effect", "Grid"],
+  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "إزالة النمط من الملف", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
+  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Stil aus Datei entfernen", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
+  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Eliminar estilo del archivo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
+  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Supprimer le style du fichier", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
+  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Rimuovi stile dal file", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
+  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "ファイルからスタイルを削除", "塗り", "線", "テキスト", "効果", "グリッド"],
+  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "파일에서 스타일 삭제", "채우기", "선", "텍스트", "효과", "그리드"],
+  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Usuń styl z pliku", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
+  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Remover estilo do arquivo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
+  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Удалить стиль из файла", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
+  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "从文件中移除样式", "填充", "描边", "文本", "效果", "网格"],
 };
 
 export const flexAlignmentLabels = {
@@ -672,6 +687,81 @@ export const layoutWrapLabels = {
   "pt-BR": "Layout com quebra",
   "ru": "Перенос элементов",
   "zh-CN": "自动换行",
+};
+
+export const minWidthLabels = {
+  "en": ["Min W", "Add min width", "Remove min width"],
+  "ar": ["أدنى ع", "إضافة حد أدنى للعرض", "إزالة الحد الأدنى للعرض"],
+  "de": ["Min B", "Mindestbreite hinzufuegen", "Mindestbreite entfernen"],
+  "es": ["Min A", "Agregar ancho min", "Eliminar ancho min"],
+  "fr": ["Min L", "Ajouter largeur min", "Supprimer largeur min"],
+  "it": ["Min L", "Aggiungi larghezza min", "Rimuovi larghezza min"],
+  "ja": ["最小幅", "最小幅を追加", "最小幅を削除"],
+  "ko": ["최소 W", "최소 너비 추가", "최소 너비 제거"],
+  "pl": ["Min Sz", "Dodaj min. szerokosc", "Usun min. szerokosc"],
+  "pt-BR": ["Larg. mín.", "Adicionar largura mínima", "Remover largura mínima"],
+  "ru": ["Мин Ш", "Добавить мин. ширину", "Убрать мин. ширину"],
+  "zh-CN": ["最小宽", "添加最小宽度", "移除最小宽度"],
+};
+
+export const maxWidthLabels = {
+  "en": ["Max W", "Add max width", "Remove max width"],
+  "ar": ["أقصى ع", "إضافة حد أقصى للعرض", "إزالة الحد الأقصى للعرض"],
+  "de": ["Max B", "Maximalbreite hinzufuegen", "Maximalbreite entfernen"],
+  "es": ["Max A", "Agregar ancho max", "Eliminar ancho max"],
+  "fr": ["Max L", "Ajouter largeur max", "Supprimer largeur max"],
+  "it": ["Max L", "Aggiungi larghezza max", "Rimuovi larghezza max"],
+  "ja": ["最大幅", "最大幅を追加", "最大幅を削除"],
+  "ko": ["최대 W", "최대 너비 추가", "최대 너비 제거"],
+  "pl": ["Maks Sz", "Dodaj maks. szerokosc", "Usun maks. szerokosc"],
+  "pt-BR": ["Larg. máx.", "Adicionar largura máxima", "Remover largura máxima"],
+  "ru": ["Макс Ш", "Добавить макс. ширину", "Убрать макс. ширину"],
+  "zh-CN": ["最大宽", "添加最大宽度", "移除最大宽度"],
+};
+
+export const minHeightLabels = {
+  "en": ["Min H", "Add min height", "Remove min height"],
+  "ar": ["أدنى ا", "إضافة حد أدنى للارتفاع", "إزالة الحد الأدنى للارتفاع"],
+  "de": ["Min H", "Mindesthoehe hinzufuegen", "Mindesthoehe entfernen"],
+  "es": ["Min Al", "Agregar alto min", "Eliminar alto min"],
+  "fr": ["Min H", "Ajouter hauteur min", "Supprimer hauteur min"],
+  "it": ["Min A", "Aggiungi altezza min", "Rimuovi altezza min"],
+  "ja": ["最小高", "最小高さを追加", "最小高さを削除"],
+  "ko": ["최소 H", "최소 높이 추가", "최소 높이 제거"],
+  "pl": ["Min W", "Dodaj min. wysokosc", "Usun min. wysokosc"],
+  "pt-BR": ["Alt. mín.", "Adicionar altura mínima", "Remover altura mínima"],
+  "ru": ["Мин В", "Добавить мин. высоту", "Убрать мин. высоту"],
+  "zh-CN": ["最小高", "添加最小高度", "移除最小高度"],
+};
+
+export const maxHeightLabels = {
+  "en": ["Max H", "Add max height", "Remove max height"],
+  "ar": ["أقصى ا", "إضافة حد أقصى للارتفاع", "إزالة الحد الأقصى للارتفاع"],
+  "de": ["Max H", "Maximalhoehe hinzufuegen", "Maximalhoehe entfernen"],
+  "es": ["Max Al", "Agregar alto max", "Eliminar alto max"],
+  "fr": ["Max H", "Ajouter hauteur max", "Supprimer hauteur max"],
+  "it": ["Max A", "Aggiungi altezza max", "Rimuovi altezza max"],
+  "ja": ["最大高", "最大高さを追加", "最大高さを削除"],
+  "ko": ["최대 H", "최대 높이 추가", "최대 높이 제거"],
+  "pl": ["Maks W", "Dodaj maks. wysokosc", "Usun maks. wysokosc"],
+  "pt-BR": ["Alt. máx.", "Adicionar altura máxima", "Remover altura máxima"],
+  "ru": ["Макс В", "Добавить макс. высоту", "Убрать макс. высоту"],
+  "zh-CN": ["最大高", "添加最大高度", "移除最大高度"],
+};
+
+export const currentSizeLabels = {
+  "en": ["Set to current width", "Set to current height"],
+  "ar": ["تعيين إلى العرض الحالي", "تعيين إلى الارتفاع الحالي"],
+  "de": ["Auf aktuelle Breite setzen", "Auf aktuelle Hoehe setzen"],
+  "es": ["Establecer ancho actual", "Establecer alto actual"],
+  "fr": ["Largeur actuelle", "Hauteur actuelle"],
+  "it": ["Imposta larghezza attuale", "Imposta altezza attuale"],
+  "ja": ["現在の幅に設定", "現在の高さに設定"],
+  "ko": ["현재 너비로 설정", "현재 높이로 설정"],
+  "pl": ["Ustaw biezaca szerokosc", "Ustaw biezaca wysokosc"],
+  "pt-BR": ["Definir como a largura atual", "Definir como a altura atual"],
+  "ru": ["Установить текущую ширину", "Установить текущую высоту"],
+  "zh-CN": ["设为当前宽度", "设为当前高度"],
 };
 
 export const sizingLabels = {
@@ -1732,6 +1822,36 @@ export function speakerNotesLabels(language) {
   return { slideLabel: labels[4], notesLabel: labels[8] };
 }
 
+export const slideMoveLabels = {
+  en: ["Move earlier", "Move later"],
+  ar: ["نقل إلى موضع سابق", "نقل إلى موضع لاحق"],
+  de: ["Nach vorne", "Nach hinten"],
+  es: ["Mover antes", "Mover después"],
+  fr: ["Avancer", "Reculer"],
+  it: ["Sposta prima", "Sposta dopo"],
+  ja: ["前に移動", "後ろに移動"],
+  ko: ["앞으로 이동", "뒤로 이동"],
+  pl: ["Przenieś wcześniej", "Przenieś później"],
+  "pt-BR": ["Mover antes", "Mover depois"],
+  ru: ["Переместить раньше", "Переместить позже"],
+  "zh-CN": ["前移", "后移"],
+};
+
+export const slideRowLabels = {
+  en: ["Row", "Move to previous row", "Move to next row"],
+  ar: ["الصف", "نقل إلى الصف السابق", "نقل إلى الصف التالي"],
+  de: ["Zeile", "In die vorherige Zeile verschieben", "In die nächste Zeile verschieben"],
+  es: ["Fila", "Mover a la fila anterior", "Mover a la fila siguiente"],
+  fr: ["Ligne", "Déplacer vers la ligne précédente", "Déplacer vers la ligne suivante"],
+  it: ["Riga", "Sposta nella riga precedente", "Sposta nella riga successiva"],
+  ja: ["行", "前の行に移動", "次の行に移動"],
+  ko: ["행", "이전 행으로 이동", "다음 행으로 이동"],
+  pl: ["Wiersz", "Przenieś do poprzedniego wiersza", "Przenieś do następnego wiersza"],
+  "pt-BR": ["Linha", "Mover para a linha anterior", "Mover para a próxima linha"],
+  ru: ["Ряд", "Переместить в предыдущий ряд", "Переместить в следующий ряд"],
+  "zh-CN": ["行", "移至上一行", "移至下一行"],
+};
+
 export const slideSkipLabels = {
   en: ["Skip slide", "Unskip slide"],
   ar: ["تخطي الشريحة", "إظهار الشريحة في العرض"],
@@ -1851,6 +1971,96 @@ export const newBoardLabels = {
   en: "New board", ar: "لوحة جديدة", de: "Neues Board", es: "Nuevo tablero",
   fr: "Nouveau tableau", it: "Nuova lavagna", ja: "新規ボード", ko: "새 보드",
   pl: "Nowa tablica", "pt-BR": "Novo quadro", ru: "Новая доска", "zh-CN": "新建白板",
+};
+
+export const roomClusterLabels = {
+  "en": "Comments: {count}",
+  "ar": "التعليقات: {count}",
+  "de": "Kommentare: {count}",
+  "es": "Comentarios: {count}",
+  "fr": "Commentaires : {count}",
+  "it": "Commenti: {count}",
+  "ja": "コメント: {count}",
+  "ko": "댓글: {count}",
+  "pl": "Komentarze: {count}",
+  "pt-BR": "Comentários: {count}",
+  "ru": "Комментарии: {count}",
+  "zh-CN": "评论：{count}",
+};
+
+export const roomCommentLabels = {
+  "en": ["Comments on this page", "Add a comment", "Post comment", "Could not post the comment. Try again."],
+  "ar": ["التعليقات على هذه الصفحة", "أضف تعليقًا", "نشر التعليق", "تعذّر نشر التعليق. حاول مرة أخرى."],
+  "de": ["Kommentare auf dieser Seite", "Kommentar hinzufügen", "Kommentar senden", "Kommentar konnte nicht gesendet werden. Versuche es erneut."],
+  "es": ["Comentarios en esta página", "Añadir un comentario", "Publicar comentario", "No se pudo publicar el comentario. Vuelve a intentarlo."],
+  "fr": ["Commentaires sur cette page", "Ajouter un commentaire", "Publier le commentaire", "Impossible de publier le commentaire. Réessayez."],
+  "it": ["Commenti su questa pagina", "Aggiungi un commento", "Pubblica commento", "Impossibile pubblicare il commento. Riprova."],
+  "ja": ["このページのコメント", "コメントを追加", "コメントを投稿", "コメントを投稿できませんでした。もう一度お試しください。"],
+  "ko": ["이 페이지의 댓글", "댓글 추가", "댓글 게시", "댓글을 게시할 수 없습니다. 다시 시도하세요."],
+  "pl": ["Komentarze na tej stronie", "Dodaj komentarz", "Opublikuj komentarz", "Nie udało się opublikować komentarza. Spróbuj ponownie."],
+  "pt-BR": ["Comentários nesta página", "Adicionar um comentário", "Publicar comentário", "Não foi possível publicar o comentário. Tente novamente."],
+  "ru": ["Комментарии на этой странице", "Добавить комментарий", "Отправить комментарий", "Не удалось отправить комментарий. Повторите попытку."],
+  "zh-CN": ["此页面上的评论", "添加评论", "发表评论", "无法发表评论。请重试。"],
+};
+
+export const roomSearchLabels = {
+  "en": ["Search comments", "No comments match.", "Only my threads"],
+  "ar": ["البحث في التعليقات", "لا توجد تعليقات مطابقة.", "سلاسلي فقط"],
+  "de": ["Kommentare durchsuchen", "Keine passenden Kommentare.", "Nur meine Unterhaltungen"],
+  "es": ["Buscar comentarios", "Ningún comentario coincide.", "Solo mis conversaciones"],
+  "fr": ["Rechercher dans les commentaires", "Aucun commentaire ne correspond.", "Mes fils uniquement"],
+  "it": ["Cerca nei commenti", "Nessun commento corrisponde.", "Solo le mie discussioni"],
+  "ja": ["コメントを検索", "一致するコメントはありません。", "自分のスレッドのみ"],
+  "ko": ["댓글 검색", "일치하는 댓글이 없습니다.", "내 스레드만"],
+  "pl": ["Szukaj w komentarzach", "Brak pasujących komentarzy.", "Tylko moje wątki"],
+  "pt-BR": ["Buscar comentários", "Nenhum comentário corresponde.", "Somente minhas conversas"],
+  "ru": ["Поиск по комментариям", "Нет подходящих комментариев.", "Только мои обсуждения"],
+  "zh-CN": ["搜索评论", "没有匹配的评论。", "仅我的讨论"],
+};
+
+export const roomReplyLabels = {
+  "en": ["Reply", "Post reply", "Cancel reply"],
+  "ar": ["رد", "نشر الرد", "إلغاء الرد"],
+  "de": ["Antworten", "Antwort senden", "Antwort abbrechen"],
+  "es": ["Responder", "Publicar respuesta", "Cancelar respuesta"],
+  "fr": ["Répondre", "Publier la réponse", "Annuler la réponse"],
+  "it": ["Rispondi", "Pubblica risposta", "Annulla risposta"],
+  "ja": ["返信", "返信を投稿", "返信をキャンセル"],
+  "ko": ["답글", "답글 게시", "답글 취소"],
+  "pl": ["Odpowiedz", "Opublikuj odpowiedź", "Anuluj odpowiedź"],
+  "pt-BR": ["Responder", "Publicar resposta", "Cancelar resposta"],
+  "ru": ["Ответить", "Отправить ответ", "Отменить ответ"],
+  "zh-CN": ["回复", "发布回复", "取消回复"],
+};
+
+export const roomResolveLabels = {
+  "en": ["Resolve", "Could not resolve the comment. Try again."],
+  "ar": ["حل", "تعذّر حلّ التعليق. حاول مرة أخرى."],
+  "de": ["Erledigen", "Kommentar konnte nicht erledigt werden. Versuche es erneut."],
+  "es": ["Resolver", "No se pudo resolver el comentario. Inténtalo de nuevo."],
+  "fr": ["Résoudre", "Impossible de résoudre le commentaire. Réessayez."],
+  "it": ["Risolvi", "Impossibile risolvere il commento. Riprova."],
+  "ja": ["解決", "コメントを解決できませんでした。もう一度お試しください。"],
+  "ko": ["해결", "댓글을 해결하지 못했습니다. 다시 시도하세요."],
+  "pl": ["Rozwiąż", "Nie udało się rozwiązać komentarza. Spróbuj ponownie."],
+  "pt-BR": ["Resolver", "Não foi possível resolver o comentário. Tente novamente."],
+  "ru": ["Решить", "Не удалось решить комментарий. Повторите попытку."],
+  "zh-CN": ["解决", "无法解决评论。请重试。"],
+};
+
+export const roomReopenLabels = {
+  "en": ["Reopen", "Could not reopen the comment. Try again.", "Show resolved comments"],
+  "ar": ["إعادة فتح", "تعذّرت إعادة فتح التعليق. حاول مرة أخرى.", "إظهار التعليقات المحلولة"],
+  "de": ["Wieder öffnen", "Kommentar konnte nicht wieder geöffnet werden. Versuche es erneut.", "Erledigte Kommentare anzeigen"],
+  "es": ["Reabrir", "No se pudo reabrir el comentario. Inténtalo de nuevo.", "Mostrar comentarios resueltos"],
+  "fr": ["Rouvrir", "Impossible de rouvrir le commentaire. Réessayez.", "Afficher les commentaires résolus"],
+  "it": ["Riapri", "Impossibile riaprire il commento. Riprova.", "Mostra commenti risolti"],
+  "ja": ["再開", "コメントを再開できませんでした。もう一度お試しください。", "解決済みのコメントを表示"],
+  "ko": ["다시 열기", "댓글을 다시 열지 못했습니다. 다시 시도하세요.", "해결된 댓글 표시"],
+  "pl": ["Otwórz ponownie", "Nie udało się ponownie otworzyć komentarza. Spróbuj ponownie.", "Pokaż rozwiązane komentarze"],
+  "pt-BR": ["Reabrir", "Não foi possível reabrir o comentário. Tente novamente.", "Mostrar comentários resolvidos"],
+  "ru": ["Открыть снова", "Не удалось снова открыть комментарий. Повторите попытку.", "Показывать решённые комментарии"],
+  "zh-CN": ["重新打开", "无法重新打开评论。请重试。", "显示已解决的评论"],
 };
 
 export const boardWorkspaceLabels = {

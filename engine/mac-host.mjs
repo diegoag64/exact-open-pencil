@@ -10,6 +10,9 @@ import { allowOnlineFonts, downloadThroughHost } from "./online-fonts.mjs";
 import { forgetInstalledFonts, loadInstalledFont } from "./installed-fonts.mjs";
 import { nativeStorage } from "./storage-macos.mjs";
 import { MacOSTransferProvider } from "./transfer-providers.mjs";
+import { imageHeader } from "@open-pencil/scene-graph/images";
+import { acquireIcon, fetchStockPhotoBytes, ICONIFY_ORIGIN, iconPreviewUrl, MAX_ICON_BYTES,
+  reportStockPhotoUse, searchIcons, searchStockPhotos } from "./transfer-media.mjs";
 import { decodeBase64, DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";
 
 // The private WebKit engine has no worker URL. Run Core’s compressor in this context.
@@ -94,7 +97,61 @@ function enqueue(run) {
 }
 const transfers = new Map();
 window.cancelTransfer = id => transfers.get(id)?.abort();
+// Search and previews must not hold the document queue while the network is slow.
+let photoSearch;
+window.cancelPhotoSearch = () => photoSearch?.abort();
+async function previewPhoto(item, signal) {
+  const { bytes, mimeType } = await fetchStockPhotoBytes({ item, signal, maxBytes: 2 * 1024 * 1024 });
+  const header = imageHeader(bytes);
+  if (!header || header.type !== mimeType || header.width > 2048 || header.height > 2048)
+    throw Error("Invalid thumbnail");
+  return JSON.stringify(encode(bytes));
+}
+
+let iconSearch;
+window.cancelIconSearch = () => iconSearch?.abort();
+async function previewIcon(name, signal) {
+  const { markup } = await acquireIcon({
+    item: { assetUrl: iconPreviewUrl(name) }, allowedOrigins: [ICONIFY_ORIGIN], maxBytes: MAX_ICON_BYTES,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+  });
+  // Keep untrusted SVG in an image context. Only a fixed-size PNG crosses to AppKit.
+  const image = new Image();
+  image.src = URL.createObjectURL(new Blob([markup], { type: "image/svg+xml" }));
+  try {
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 48;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0, 48, 48);
+    // Only tint black masks. Template rendering would erase a flag's colors.
+    const pixels = context.getImageData(0, 0, 48, 48).data;
+    const template = pixels.every((value, index) => index % 4 === 3 || value === 0);
+    return { png: canvas.toDataURL().split(",")[1], template };
+  } finally {
+    URL.revokeObjectURL(image.src);
+  }
+}
 window.exchange = message => {
+  if (message.op === "photoSearch") {
+    window.cancelPhotoSearch();
+    photoSearch = new AbortController();
+    const { provider, apiKey, query } = message;
+    return searchStockPhotos({ provider, apiKey, query, signal: photoSearch.signal })
+      .then(items => JSON.stringify(items));
+  }
+  if (message.op === "photoPreview") return previewPhoto(message.item, photoSearch.signal);
+  if (message.op === "photoReport") {
+    return reportStockPhotoUse({ item: message.item, apiKey: message.apiKey }).then(() => "true");
+  }
+  if (message.op === "iconSearch") {
+    window.cancelIconSearch();
+    iconSearch = new AbortController();
+    return searchIcons({ query: message.query, signal: iconSearch.signal }).then(names => JSON.stringify(names));
+  }
+  if (message.op === "iconPreview") {
+    return previewIcon(message.name, iconSearch.signal).then(data => JSON.stringify(data));
+  }
   const id = message.op === "transfer" ? message.transferId : null;
   const controller = id == null ? null : new AbortController();
   if (controller) transfers.set(id, controller);
@@ -203,6 +260,11 @@ async function exchange(message, signal) {
         const [file] = nativeTransfer.files;
         message.bytes = file?.bytes;
         message.mimeType = file?.mimeType;
+      }
+      if (nativeTransfer && message.action === "insertPhoto") {
+        const { bytes, mimeType } = await fetchStockPhotoBytes({ item: message.photo, signal });
+        delete message.photo;
+        Object.assign(message, { bytes, mimeType, name: "Stock photo" });
       }
       result = await dispatch(message, undefined, undefined, nativeTransfer);
       if (message.op === "open" || message.op === "new")

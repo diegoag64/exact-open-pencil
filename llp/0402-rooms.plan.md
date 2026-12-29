@@ -2,8 +2,8 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/room-info.mjs`, `engine/room-transport.mjs`, `engine/room-browser-transport.mjs`, `engine/room-port.mjs`, `engine/room-voice.mjs`, `engine/yjs-room.mjs`, `tools/rooms.py`, `tools/rooms/`
-**Source:** `packages/collab/src/graph-sync.ts`, `packages/collab/src/shared-tree`, `src/app/collab/transport/trystero.ts`, `packages/docs/user-guide/collaboration.md`, `src/app/comments`, `packages/collab/tests`, `tests/integration/collab`, `tests/e2e/collab`, `tests/e2e/comments`
+**Governs:** `engine/room-info.mjs`, `engine/room-transport.mjs`, `engine/room-browser-transport.mjs`, `engine/room-port.mjs`, `engine/room-voice.mjs`, `engine/yjs-room.mjs`, `app/modules/workspace/web/comment-pins.mjs`, `tools/rooms.py`, `tools/rooms/`
+**Source:** `packages/collab/src/graph-sync.ts`, `packages/collab/src/shared-tree`, `src/app/collab/transport/trystero.ts`, `packages/docs/user-guide/collaboration.md`, `src/app/comments`, `src/components/comments`, `src/theme/comments.ts`, `packages/scene-graph/src/comments/threads.ts`, `packages/scene-graph/src/comments/list.ts`, `packages/collab/tests`, `tests/integration/collab`, `tests/e2e/collab`, `tests/e2e/comments`
 **Related:** LLP 0202, LLP 0301
 
 ## Properties
@@ -13,6 +13,18 @@
 | `0402/rooms` | A reference peer and an Exact peer converge after disconnection without sharing transient history or private media. (Step 3) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-rooms` | Two loopback browser tabs share, join, edit and see live presence without external requests. Leaving detaches the guest document from later host edits. (Step 5) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-trystero` | Two isolated Chromium contexts discover a room through a local MQTT relay, edit over WebRTC and converge after reconnecting with offline edits. (Step 6) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-comments` | Each WebRTC peer can post a page comment from Share and see the other peer's author and text. Blank input creates no thread. (Step 7) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-replies` | Share keeps drafts per thread. Both WebRTC peers see the reply author and text under the selected thread and both saved copies become dirty. (Step 8) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-resolution` | Either WebRTC peer can resolve a thread in Share. Both open lists drop it, both copies become dirty and both saved FIGs keep its replies. An interrupted reply cannot post a separate draft. (Step 9) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-reopen` | Each peer can reveal resolved threads locally and reopen one in Share. Both WebRTC copies become dirty, retain their drafts and save the reopened conversation in FIG. Replying to a resolved thread also reopens it. (Step 10) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-pins` | Web room pins follow a shared layer on both peers. Each pane shows its own page at the displayed pan and zoom, with fixed-size pins that respect the local resolved filter. (Step 11) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-clusters` | Visible web room pins less than 28 CSS px apart on both axes join a count bubble, including bridges and overlapping centers. Zoom separates pins per pane. Resolution and local filters update counts on two WebRTC peers. (Step 12) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-cluster-activation` | Clicking or pressing Enter on a count fits its pins in that pane. Focus follows the first pin or its new cluster unless the user moves it. Other cameras and comment drafts survive on both WebRTC peers. (Step 13) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-pin-threads` | Click, Enter or Space opens the pin's thread and focuses Reply. The active pin stays separate in its pane. A reply draft survives closing and remote resolution. Both WebRTC peers save the posted reply. (Step 14) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-pin-drag` | Dragging an individual pin 3 px or more previews locally. Release re-anchors the tip at the pane zoom on both WebRTC peers and in both FIGs. Escape and pointer cancellation discard the preview. (Step 15) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-share-thread` | Click, Enter or Space on a Share thread centers its tip at the active pane's zoom and focuses Reply. Other cameras and drafts survive. Escape returns focus to the pin or cluster. (Step 16) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-comment-search` | Each WebRTC peer filters Share by thread, reply, author or anchor name on the current page. Search respects resolved visibility and preserves pins, focus and drafts across incoming replies. (Step 17) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-my-threads` | Only my threads in Share lists current-page conversations the guest started or replied to under their current name. The local filter follows renames, search and resolved visibility while preserving drafts and canvas pins on two WebRTC peers. (Step 18) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -66,7 +78,104 @@ covers discovery over a controlled MQTT relay, bidirectional WebRTC edits
 and convergence after the original peer connections closed and both
 peers edited offline. The relay never reconnected during the peer outage.
 
-Next open step: expose room comment creation, replies and resolution in
-the web workspace and verify each action from a second peer. Keep the
-plan Active; LLP 0202 and LLP 0301 are still open.
+[Step 7 evidence](../evidence/0402.md#step-7-web-room-comment-creation)
+covers creation from Share at the active viewport center and a list of
+open threads on the current page. Two local WebRTC peers verified both
+directions. Dropping the guest update left the host without its comment.
+Canvas pin controls and native room UI remain open.
+
+[Step 8 evidence](../evidence/0402.md#step-8-web-room-replies) covers
+replies to open threads on the current page. The base lacked Reply.
+Both peers saw the other author's text over local WebRTC. Dropping the
+guest update left the host clean with no reply. Following a page switch
+preserved the reply draft and prevented a new comment on the other page.
+The browser proof uses headless Chromium. Native room UI and public
+discovery remain open.
+
+[Step 9 evidence](../evidence/0402.md#step-9-web-room-resolution) covers
+Resolve from Share in both directions over local WebRTC. The worker
+checks the room, page visit and open thread before resolving it. Both
+saved FIGs retained the conversation. Moving focus to the list and
+replacing the submit button when its draft changes protected typing
+and a held press during remote resolution. Dropping the guest update
+left the host clean with its thread open.
+
+[Step 10 evidence](../evidence/0402.md#step-10-web-room-reopening) covers
+Show resolved comments and Reopen in Share. The filter was missing on
+the Step 9 base. Each browser now remembers its own filter. Both peers
+reopened threads, recovered their reply drafts and saved the conversations.
+Held clicks and repeated Enter cannot reverse a resolution change, and
+Enter on the filter leaves the separate draft unsent.
+Dropping the guest update left the host clean with its thread resolved.
+
+[Step 11 evidence](../evidence/0402.md#step-11-web-room-canvas-pins) covers
+32 px web room pins. The worker reads the current anchor from the shared
+graph. Each pane places pins with the camera it draws, including the pan
+preview. Present hides editor pins in the presenting pane until exit.
+The two WebRTC peers checked moves, split pages, following,
+local resolved visibility, reopening and leaving. The base lacked pins.
+Ignoring the horizontal pan preview misplaced the tip by 60 px.
+
+[Step 12 evidence](../evidence/0402.md#step-12-web-room-pin-clusters)
+covers 64 px count bubbles at the mean of the visible pin centers.
+On the base three individual pins overlapped. The same view now shows
+one count at 50% and three pins at 200% in the adjacent pane. Both
+peers saw the count fall to two and then a single pin as they resolved
+threads. Changing the gap or skipping the center merges failed the probe.
+
+[Step 13 evidence](../evidence/0402.md#step-13-web-room-cluster-activation)
+covers click and Enter on the count button. The base exposed an image.
+The left pane now fits three tips at 117% while the right stays at 200%.
+Focus follows the first pin or its remaining cluster unless moved.
+Both WebRTC peers retained their drafts. Reducing the zoom margin or
+removing focus transfer failed the probe. Review probes also cover
+middle drag and pinch over counts, Tab near clipped corners and
+finishing a text edit in another pane. The hostless provider and
+demo loader checks still stop at the Step 12 limits on macOS.
+
+[Step 14 evidence](../evidence/0402.md#step-14-web-room-pin-threads)
+covers the individual pin buttons and anchored thread card. The base
+focused an image after splitting a cluster. The card now shares reply
+drafts with Share. Escape returns focus to the pin or its new cluster.
+Both peers saved the multiline reply after remote resolution and
+reopening. Dropping the draft on close or regrouping the active pin
+failed the probe. Wheel, middle drag and touch pinch passed on both
+pins and counts. Review checks also cover Z-click, Z-drag, scrolling
+through the conversation and closing via the pin down to 480 × 260.
+The hostless provider and demo loader limits persist.
+
+[Step 15 evidence](../evidence/0402.md#step-15-web-room-pin-drag)
+covers dragging a single pin, including across other pins and in an
+inactive pane. At 200% the base stayed still. A 40 px drag on both axes
+now moves the tip by 20 document units. Both peers reopened the layer
+and canvas anchors. Release supplies the final position even when it
+is the first event past the threshold. Skipping zoom conversion or
+committing on cancel failed the probe. The hostless provider and demo
+loader limits persist.
+
+[Step 16 evidence](../evidence/0402.md#step-16-web-room-threads-from-share)
+covers the current-page branch of `focusThread`. The base lacked an
+opener. Both peers now open a thread from Share, including a resolved
+thread or a member of a cluster. Offscreen and clustered tips centered
+at 200% and 50% respectively. Removing navigation or resetting zoom
+failed the probe. The hostless provider and demo loader limits persist.
+
+[Step 17 evidence](../evidence/0402.md#step-17-web-room-comment-search)
+covers local text search with the pinned `listCommentThreads`. The base
+lacked a search field. A matching reply now reveals its thread while
+the guest types. Both peers kept their drafts and canvas pins. Search
+also works with Show resolved and keyboard activation.
+Static publication passed after the LLP 0404 merge. The hostless
+provider limit persists.
+
+[Step 18 evidence](../evidence/0402.md#step-18-web-room-only-my-threads)
+covers the missing Only my threads preference. Share uses the current
+guest name and live replies. Both peers kept drafts and pins while the
+list changed. Ignoring replies and skipping the refresh on rename each
+failed the probe. The hostless provider limit persists.
+
+Next, port newest and oldest sorting from `CommentsPanel.vue`. Check the
+pinned default, preference restoration and ordering by thread creation
+through incoming replies, search, participation and resolution.
+Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.

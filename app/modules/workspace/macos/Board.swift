@@ -588,6 +588,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return
     }
     guard !busy, !closed, start == nil, resizing == nil, state?.tour == false else { return }
+    iconPicker.close()
+    photoPicker.close()
     layoutSubtreeIfNeeded()
     beforeToggle = panes.isEmpty ? [singlePane] : panes
     anchors.removeAll()
@@ -1182,6 +1184,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let vectorSwap = NSButton()
   private let vectorRadius = InspectorField()
   private let svgExportButton = NSButton(title: "Export SVG", target: nil, action: nil)
+  private let iconButton = NSButton(title: "Insert icon", target: nil, action: nil)
+  private let iconPicker = IconPicker(frame: .zero)
+  private var iconFailure = "The icon could not be inserted."
+  private let photoButton = NSButton(title: "Insert photo", target: nil, action: nil)
+  private let photoPicker = PhotoPicker(frame: .zero)
+  private var photoFailure = "The photo could not be inserted."
   private let imageReplaceButton = NSButton(title: "Replace image", target: nil, action: nil)
   private var imageReplaceFailure = "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."
   private let imageCropButton = NSButton(title: "Crop image", target: nil, action: nil)
@@ -2627,7 +2635,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let unlink = DecorationButton()
   private var validLink: ((String) -> Bool)?
   private var inspectorFocused: Bool {
-    xField.currentEditor() != nil || yField.currentEditor() != nil || linkField.currentEditor() != nil ||
+    photoPicker.editing || iconPicker.search.currentEditor() != nil || xField.currentEditor() != nil ||
+      yField.currentEditor() != nil || linkField.currentEditor() != nil ||
       colorHex.currentEditor() != nil || vectorRadius.currentEditor() != nil ||
       (channels + lengthFields + imageCropFields).contains { $0.currentEditor() != nil }
   }
@@ -3085,7 +3094,32 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     svgExportButton.action = #selector(exportSVG(_:))
     svgExportButton.isHidden = true
     inspectorContent.addSubview(svgExportButton)
+    iconButton.setAccessibilityIdentifier("insert-icon")
+    iconButton.target = self
+    iconButton.action = #selector(toggleIconPicker)
+    iconButton.isHidden = true
+    inspectorContent.addSubview(iconButton)
+    inspectorContent.addSubview(iconPicker)
+    iconPicker.onResize = { [weak self] in
+      self?.needsLayout = true
+      self?.layoutSubtreeIfNeeded()
+    }
+    iconPicker.onFinish = { [weak self] name in
+      guard let self else { return }
+      self.iconPicker.close()
+      self.window?.makeFirstResponder(self)
+      if let name { self.transferCanvas("insertIcon", icon: name) }
+    }
+    inspectorContent.addSubview(photoPicker)
+    photoPicker.onResize = iconPicker.onResize
+    photoPicker.onFinish = { [weak self] photo in
+      guard let self else { return }
+      self.photoPicker.close()
+      self.window?.makeFirstResponder(self)
+      if let photo { self.transferCanvas("insertPhoto", photo: photo) }
+    }
     for (button, id, action) in [
+      (photoButton, "insert-photo", #selector(togglePhotoPicker)),
       (imageReplaceButton, "replace-image", #selector(replaceImage)),
       (imageCropButton, "crop-image", #selector(toggleImageCrop)),
       (imageCropApply, "apply-image-crop", #selector(applyImageCrop)),
@@ -3112,6 +3146,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     imageReplaceButton.nextKeyView = imageCropButton
     imageCropButton.nextKeyView = imageCropFields[0]
     imageCropApply.nextKeyView = imageCropCancel
+    imageCropCancel.nextKeyView = iconButton
+    iconButton.nextKeyView = iconPicker.search
+    iconPicker.search.nextKeyView = photoButton
+    photoButton.nextKeyView = photoPicker.service
     let symbols = ["text.alignleft", "text.aligncenter", "text.alignright", "text.justify",
                    "arrow.up.to.line", "arrow.up.and.down", "arrow.down.to.line"]
     for (i, button) in alignButtons.enumerated() {
@@ -3957,6 +3995,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           inspectorBottom = button.frame.maxY + 4
         }
       }
+      if !iconButton.isHidden {
+        iconButton.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
+        inspectorBottom = iconButton.frame.maxY + 4
+        if !iconPicker.isHidden {
+          iconPicker.arrange(at: CGPoint(x: left, y: inspectorBottom))
+          inspectorBottom = iconPicker.frame.maxY
+        }
+        photoButton.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
+        inspectorBottom = photoButton.frame.maxY + 4
+        if !photoPicker.isHidden {
+          photoPicker.arrange(at: CGPoint(x: left, y: inspectorBottom))
+          inspectorBottom = photoPicker.frame.maxY
+        }
+      }
       notice.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 160)
       let bottom = notice.stringValue.isEmpty ? notice.frame.minY : notice.frame.maxY
       inspectorContent.setFrameSize(NSSize(width: 180, height: max(bottom, inspectorScroll.contentSize.height)))
@@ -4583,6 +4635,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     imageReplaceButton.isHidden = imageChoice == nil
     imageReplaceButton.isEnabled = !imageReplaceButton.isHidden && canTransferCanvas
     inspectImageCrop()
+    iconButton.isHidden = state?.documentKind != "design" || state?.tour != false
+    iconButton.isEnabled = !iconButton.isHidden && canTransferCanvas
+    if busy || iconButton.isHidden { iconPicker.close() }
+    photoButton.isHidden = iconButton.isHidden
+    photoButton.isEnabled = iconButton.isEnabled
+    if busy || photoButton.isHidden { photoPicker.close() }
     linkField.isEnabled = rangeLink != nil || (!busy && state?.textTarget != nil && inspectedLink?.type != "NODE")
     unlink.isEnabled = !busy && inspectedLink != nil
     if linkField.currentEditor() == nil {
@@ -4854,6 +4912,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private func switchTab(_ id: String, focusTab: Bool = false) {
     guard !closed, active != id, id.isEmpty || pickers.contains(id) || tabs[id] != nil else { return }
+    iconPicker.close()
+    photoPicker.close()
     // A delayed mouse-up belongs to the outgoing document. Cancel
     // before parking it, even when the board keeps first responder.
     wheelSteps.removeAll()
@@ -5146,6 +5206,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                               drop: (pane: Int, page: String, point: CGPoint)? = nil,
                               imageCrop: (nodeId: String, crop: [String: Double])? = nil,
                               imageReplacement: (nodeId: String, file: ScopedFile)? = nil,
+                              icon: String? = nil,
+                              photo: PhotoPicker.Photo? = nil,
                               opening: [URL] = []) {
     guard canTransferCanvas, let state, let engine else { return }
     let id = UUID().uuidString
@@ -5169,6 +5231,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if let imageCrop {
         message["nodeId"] = imageCrop.nodeId
         message["crop"] = imageCrop.crop
+      }
+      if icon != nil || photo != nil {
+        let pane = panes.isEmpty ? singlePane : panes[state.activePane ?? 0]
+        let center = pane.unproject(CGPoint(x: pane.bounds.midX, y: pane.bounds.midY))
+        message["point"] = ["x": center.x, "y": center.y]
+      }
+      if let icon { message["name"] = icon }
+      if let photo {
+        message["photo"] = ["provider": photo.provider, "assetUrl": photo.assetUrl]
       }
       if let imageReplacement {
         message["nodeId"] = imageReplacement.nodeId
@@ -5202,7 +5273,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         throw Failure(imageCropFailure)
       } catch where imageReplacement != nil {
         throw Failure(imageReplaceFailure)
+      } catch where icon != nil {
+        throw Failure(iconFailure)
+      } catch where photo != nil {
+        throw Failure(photoFailure)
       }
+      if let photo, reply.state != nil { photoPicker.reportUse(photo, engine: engine) }
       guard !closed, active == owner, self.engine === engine else { return }
       if let next = reply.state { try show(next) }
       else { showRevision(state) }
@@ -5316,6 +5392,42 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         guard current?.revision == snapshot.revision else { return }
         board.save(to: url, closeAfter: closeAfter, target: id)
       }
+    }
+  }
+
+  func configureIconPicker(_ labels: [String]) {
+    iconButton.title = labels[0]
+    iconPicker.configure(labels)
+    iconFailure = labels[4]
+  }
+
+  @objc private func toggleIconPicker() {
+    guard canTransferCanvas, let engine else { return }
+    if iconPicker.isHidden {
+      photoPicker.close()
+      if notice.stringValue == iconFailure, let state { showRevision(state) }
+      iconPicker.open(engine)
+    } else {
+      iconPicker.close()
+      window?.makeFirstResponder(self)
+    }
+  }
+
+  func configurePhotoPicker(_ labels: [String]) {
+    photoButton.title = labels[0]
+    photoPicker.configure(labels)
+    photoFailure = labels[9]
+  }
+
+  @objc private func togglePhotoPicker() {
+    guard canTransferCanvas, let engine else { return }
+    if photoPicker.isHidden {
+      iconPicker.close()
+      if notice.stringValue == photoFailure, let state { showRevision(state) }
+      photoPicker.open(engine)
+    } else {
+      photoPicker.close()
+      window?.makeFirstResponder(self)
     }
   }
 
@@ -6062,8 +6174,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       inspect()
       return
     }
-    // Tab through a rounded common coordinate must not quantize the selection.
-    if rows.count > 1, commonPosition(field, rows) == number { return }
+    // Blurring an unchanged field must leave the board ready for the next input.
+    // A pending single-layer edit can still move away from this displayed value.
+    if (rows.count > 1 || !busy), commonPosition(field, rows) == number { return }
     let axis = field === xField ? "x" : "y"
     guard let row = state?.selected, row.id == rangeLengthBlurTarget else {
       if !busy || editingInspector {
@@ -8418,6 +8531,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if endingZoom { flushWheel() }
   }
   func dispose() {
+    iconPicker.close()
+    photoPicker.close()
     clearDecorationPreview()
     resumeWheelLabel = nil
     clearSelectedText()

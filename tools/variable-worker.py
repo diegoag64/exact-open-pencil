@@ -16,9 +16,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-range-visual", type=Path, metavar="PNG")
+    parser.add_argument("--write-removal-visual", type=Path, metavar="PNG")
+    parser.add_argument("--write-style-binding-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-binding-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-formula-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-document-variable-visual", type=Path, metavar="PNG")
+    parser.add_argument("--write-easing-visual", type=Path, metavar="PNG")
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--negative-control", action="store_true", help="keep the saved boxes instead of measuring")
     control.add_argument("--base-admission", action="store_true", help="admit variable/style intents without installing the measurer")
@@ -29,12 +32,18 @@ def main():
     args = parser.parse_args()
     if args.write_range_visual and not args.styles:
         parser.error("--write-range-visual requires --styles")
+    if args.write_removal_visual and not args.styles:
+        parser.error("--write-removal-visual requires --styles")
+    if args.write_style_binding_visual and not args.styles:
+        parser.error("--write-style-binding-visual requires --styles")
     if args.write_binding_visual and not args.styles:
         parser.error("--write-binding-visual requires --styles")
     if args.write_formula_visual and not args.values:
         parser.error("--write-formula-visual requires --values")
     if args.write_document_variable_visual and not args.values:
         parser.error("--write-document-variable-visual requires --values")
+    if args.write_easing_visual and not args.values:
+        parser.error("--write-easing-visual requires --values")
     bun = runtime()
     print("OpenPencil", LEDGER["source"], "· Bun", LEDGER["bun"], flush=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
@@ -77,16 +86,22 @@ def main():
             command.extend(["--write-visual", args.write_visual.resolve()])
         if args.write_range_visual:
             command.extend(["--write-range-visual", args.write_range_visual.resolve()])
+        if args.write_removal_visual:
+            command.extend(["--write-removal-visual", args.write_removal_visual.resolve()])
+        if args.write_style_binding_visual:
+            command.extend(["--write-style-binding-visual", args.write_style_binding_visual.resolve()])
         if args.write_binding_visual:
             command.extend(["--write-binding-visual", args.write_binding_visual.resolve()])
         if args.write_formula_visual:
             command.extend(["--write-formula-visual", args.write_formula_visual.resolve()])
         if args.write_document_variable_visual:
             command.extend(["--write-document-variable-visual", args.write_document_variable_visual.resolve()])
+        if args.write_easing_visual:
+            command.extend(["--write-easing-visual", args.write_easing_visual.resolve()])
         if args.base_admission:
             command.append("--base-admission")
         if args.values or args.styles:
-            for name in ("values.fig", "effects.fig") if args.values else ("styles.fig",):
+            for name in ("values.fig", "effects.fig") if args.values else ("styles.fig", "headings.fig"):
                 shutil.copyfile(work / name, work / "site" / name)
         subprocess.run(command, check=True)
 

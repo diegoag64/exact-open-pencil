@@ -1,11 +1,11 @@
 // An account-free room on the pinned OpenPencil Yjs protocol and shared tree.
-import { openCollabRoom } from "@open-pencil/collab";
+import { openCollabRoom, roomDocumentData } from "@open-pencil/collab";
 import {
-  byCreatedAt, commentTimestamp, createCommentReply, createCommentThread, deleteCommentThread,
+  byCreatedAt, commentAnchor, commentPosition, commentTimestamp, createCommentReply, createCommentThread, deleteCommentThread,
   findLiveCommentThread, replyToCommentThread, resolveCommentThread,
 } from "@open-pencil/scene-graph/comments";
 import { isEqual } from "es-toolkit/predicate";
-import { isRoomId, LOCAL_ORIGIN } from "./room-info.mjs";
+import { isRoomId, LOCAL_ORIGIN, nameForGuest } from "./room-info.mjs";
 import { bindRoomTransport } from "./room-transport.mjs";
 import { createRoomVoice } from "./room-voice.mjs";
 
@@ -15,8 +15,6 @@ const camera = value => {
   const at = point(value);
   return at && Number.isFinite(value.zoom) && value.zoom > 0 ? { ...at, zoom: value.zoom } : null;
 };
-const nameForGuest = value => (typeof value === "string" &&
-  Array.from(value.replace(/\p{Cc}/gu, "").trim()).slice(0, 40).join("").trimEnd()) || "Guest";
 const commentText = text => {
   if (typeof text !== "string" || !text.trim()) throw new TypeError("invalid comment text");
   return text.trim();
@@ -30,7 +28,7 @@ function readPresence(state) {
 }
 
 export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMicrophone,
-  onFollowViewport, onDocumentChange, onPresenceChange, onLeave }) {
+  onFollowViewport, onDocumentChange, onLocalEdit, onPresenceChange, onLeave }) {
   if (!isRoomId(roomId) || typeof joinRoom !== "function") throw new TypeError("invalid room");
   let room, left = false, backgrounded = false, loadGeneration = 0;
   let guestName = "Guest", following = null, followedView = null;
@@ -45,6 +43,7 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
     // Editing before the room's document arrives keeps the draft and gives up the room.
     onEdit(origin) {
       if (origin === LOCAL_ORIGIN && awaiting()) leave();
+      else if (origin === LOCAL_ORIGIN) onLocalEdit?.();
     },
     onClose: leave,
   });
@@ -155,10 +154,15 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
       followViewport();
       onPresenceChange?.();
     });
+    const { threads } = roomDocumentData(room.ydoc);
+    room.ydoc.on("beforeTransaction", transaction => {
+      // Existing threads in the initial guest document are its clean baseline.
+      if (!transaction.local && available()) transaction.meta.set(document, true);
+    });
     room.ydoc.on("afterTransaction", transaction => {
       if (!left && !transaction.local && transaction.changed.size) {
         loadGeneration++;
-        document.adopt();
+        document.adopt({ commentsChanged: transaction.meta.has(document) && transaction.changedParentTypes.has(threads) });
         onDocumentChange?.();
       }
     });
@@ -198,6 +202,12 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
       setComment(thread);
       return thread.id;
     },
+    moveComment(id, at) {
+      if (!point(at)) throw new TypeError("invalid room comment position");
+      const thread = findComment(id);
+      const anchor = commentAnchor(document.editor.graph, thread.pageId, at);
+      setComment({ ...thread, ...anchor, updatedAt: commentTimestamp() });
+    },
     replyToComment(id, text) {
       const thread = findComment(id), now = commentTimestamp();
       const reply = createCommentReply({ name: guestName }, commentText(text), now);
@@ -212,6 +222,7 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
     deleteComment(id) {
       setComment({ ...deleteCommentThread(findComment(id)), updatedAt: commentTimestamp() });
     },
+    commentPosition: thread => commentPosition(document.editor.graph, thread),
     getComments({ pageId, includeResolved = false } = {}) {
       if (!available()) return [];
       return structuredClone(document.getComments().filter(thread => !thread.deleted &&

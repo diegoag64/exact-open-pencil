@@ -7,7 +7,8 @@ import { parseArgs } from "node:util";
 
 const [source, work, ...args] = process.argv.slice(2);
 const { values } = parseArgs({ args, options: { "write-visual": { type: "string" }, "write-range-visual": { type: "string" },
-  "write-binding-visual": { type: "string" } } });
+  "write-binding-visual": { type: "string" }, "write-removal-visual": { type: "string" },
+  "write-style-binding-visual": { type: "string" } } });
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
   ".ttf": "font/ttf", ".woff2": "font/woff2", ".fig": "application/octet-stream" };
@@ -45,12 +46,13 @@ try {
   const group = tab.locator(".shared-styles");
   const menu = kind => group.locator(`select[data-style-kind="${kind}"]`);
   const section = kind => group.locator(`div[data-style-kind="${kind}"]`);
+  const remove = kind => section(kind).getByRole("button", { name: "Remove style from file" });
   const settled = () => tab.waitForFunction(() => !workspace.busy);
   const apply = intent => tab.evaluate(intent => workspace.apply(intent), intent);
   const select = (...names) => tab.evaluate(names => {
     const frame = workspace.state.rows.find(row => row.name === "Swatches");
-    return workspace.apply({ kind: "select", ids: names.map(name =>
-      [...workspace.state.rows, ...frame.parts].find(row => row.name === name).id) });
+    const rows = workspace.state.rows.concat(frame?.parts ?? []);
+    return workspace.apply({ kind: "select", ids: names.map(name => rows.find(row => row.name === name).id) });
   }, names);
   const snapshot = () => tab.evaluate(() => {
     const frame = workspace.state.rows.find(row => row.name === "Swatches");
@@ -91,6 +93,7 @@ try {
   await select("Stale");
   const selected = menu("fill").locator("option:checked");
   assert.deepEqual([await selected.textContent(), await selected.isDisabled()], ["Unavailable style", true]);
+  assert.equal(await remove("fill").count(), 0, "a missing style can only be detached");
   await pick("fill", "");
   assert.equal(await menu("fill").inputValue(), "");
   console.log("Unavailable style stayed visible and could be detached");
@@ -136,6 +139,9 @@ try {
   assert.equal(await id("fill", "Indigo"), created);
   await pick("fill", created);
   assert.equal(await menu("fill").inputValue(), created);
+  await select("Peer");
+  await pick("stroke", created);
+  assert.equal(await menu("stroke").inputValue(), created);
   console.log("Blank create blocked; named creation and its undo/redo restored the same style ID");
 
   await select("Swatches");
@@ -159,32 +165,48 @@ try {
   assert.equal(await menu("fill").inputValue(), "");
   await select("Peer");
   assert.equal(await menu("fill").inputValue(), await id("fill", "Ocean"));
+  const reopened = await id("stroke", "Indigo");
+  assert.equal(await menu("stroke").inputValue(), reopened);
   await select("Target");
-  const reopened = await id("fill", "Indigo");
   assert.notEqual(reopened, created);
   assert.equal(await menu("fill").inputValue(), reopened);
   assert.deepEqual(await snapshot(), { ...restyled, revision: 0 });
   console.log("FIG reopen preserved style links, updated pixels and text geometry; created style got a new ID");
 
-  await apply({ kind: "styleRemove", styleId: reopened });
+  const checkConsumers = async (linked, revision) => {
+    const expected = linked ? reopened : "";
+    await select("Peer");
+    assert.equal(await menu("stroke").inputValue(), expected, "peer stroke link");
+    assert.equal(await menu("fill").inputValue(), await id("fill", "Ocean"), "other style stays linked");
+    await select("Target");
+    assert.equal(await menu("fill").inputValue(), expected, "target fill link");
+    assert.deepEqual(await menu("fill").locator("option").allTextContents(),
+      linked ? ["None", "Indigo", "Ocean"] : ["None", "Ocean"], "style catalog");
+    assert.equal(await remove("fill").count(), Number(linked));
+    assert.deepEqual(await snapshot(), { ...restyled, revision }, "removal keeps pixels and geometry");
+  };
+  assert.equal(await remove("fill").count(), 1, "linked fill has a removal action");
+  if (values["write-removal-visual"]) {
+    await remove("fill").evaluate(button => button.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-removal-visual"] });
+  }
+  await remove("fill").click();
+  await settled();
+  assert.equal(await tab.evaluate(() => workspace.selected().name), "Target", "removal keeps selection");
   assert.equal(await menu("fill").inputValue(), "");
-  assert.deepEqual(await menu("fill").locator("option").allTextContents(), ["None", "Ocean"]);
-  assert.deepEqual(await snapshot(), { ...restyled, revision: 1 }, "removal keeps pixels and geometry");
+  await checkConsumers(false, 1);
   await apply({ kind: "undo" });
-  assert.equal(await menu("fill").inputValue(), reopened);
+  await checkConsumers(true, 2);
   await apply({ kind: "redo" });
-  assert.equal(await menu("fill").inputValue(), "");
+  await checkConsumers(false, 3);
   await tab.evaluate(async () => {
     const { visit, revision } = workspace.state;
     const { data } = await workspace.ask(workspace.worker, { op: "save", visit, revision });
     await workspace.open(new File([data], "After removal.fig"));
   });
-  await select("Target");
-  assert.equal(await menu("fill").inputValue(), "");
-  assert.deepEqual(await menu("fill").locator("option").allTextContents(), ["None", "Ocean"]);
-  assert.deepEqual(await snapshot(), { ...restyled, revision: 0 });
+  await checkConsumers(false, 0);
   if (values["write-visual"]) await tab.screenshot({ path: values["write-visual"] });
-  console.log("Removal cleared the link and the picker entry, kept pixels, and survived undo, redo and FIG reopen");
+  console.log("Inspector removal cleared fill and stroke links, preserved Ocean, pixels and geometry through undo, redo and FIG reopen");
 
   await tab.evaluate(async () => {
     const { data } = await workspace.ask(workspace.worker, { op: "snapshot" });
@@ -289,6 +311,20 @@ try {
   console.log("Range styles: selected red glyphs", ranged.red, "untouched black glyphs", ranged.black,
     "· undo, redo and FIG reopen preserved the expected rasters");
 
+  await select("Label");
+  const large = await id("text", "Large label");
+  assert.equal(await menu("text").inputValue(), large);
+  await remove("text").press("Enter");
+  await settled();
+  assert.ok(await menu("text").evaluate(select => select.getRootNode().activeElement === select),
+    "keyboard focus returns to the style picker");
+  assert.deepEqual(await menu("text").locator("option").allTextContents(), ["None"]);
+  assert.equal((await snapshot()).width, restyled.width, "the layer keeps its size");
+  assert.equal((await captureRange()).image, ranged.image, "the styled characters keep their appearance");
+  await apply({ kind: "undo" });
+  assert.equal(await menu("text").inputValue(), large);
+  console.log("Enter removed a shared text style, kept the layer and range appearance and returned focus to Text");
+
   await tab.evaluate(() => workspace.open(window.beforeRangeStyles));
   await select("Range label");
   const reopenedInk = await id("fill", "Ocean");
@@ -306,6 +342,7 @@ try {
   await menu("fill").focus();
   await pick("fill", reopenedInk);
   assert.equal(await menu("fill").inputValue(), reopenedInk, "a collapsed selection applies a layer style");
+  assert.equal(await remove("fill").count(), 0, "editing characters hides document-wide removal");
   assert.deepEqual((await captureRange()).black, [], "the layer style affects both words");
   await editor.press("Escape");
   await settled();
@@ -502,6 +539,76 @@ try {
     assert.equal(await menu.count(), 0, "a detached field with no variables has no control");
   }
   console.log("Range bindings: characters detached from deleted variables");
+
+  await tab.evaluate(async () => {
+    await workspace.open(new File([await (await fetch("/headings.fig")).arrayBuffer()], "Headings.fig"));
+  });
+  const styleBindings = section("text").locator("details");
+  const styleSize = styleBindings.getByRole("combobox", { name: "Font size", exact: true });
+  const titleSize = "920:4";
+  await select("Label");
+  assert.equal(await styleBindings.isVisible(), false, "no style binding on an unlinked layer");
+  await select("Compact");
+  assert.equal(await styleBindings.isVisible(), true, "a linked text style offers variable bindings");
+  const summary = styleBindings.locator("summary");
+  assert.equal(await summary.textContent(), "Style variables · Heading");
+  await summary.press("Enter");
+  for (const field of ["Font family", "Font style", "Font size", "Font weight", "Letter spacing",
+    "Line height", "Paragraph spacing", "Paragraph indent"]) {
+    const menu = styleBindings.getByRole("combobox", { name: field, exact: true });
+    const strings = field === "Font family" || field === "Font style";
+    assert.deepEqual(await menu.locator("option").allTextContents(),
+      strings ? ["None", "Type scale / Family"] : ["None", "Palette / Display size", "Type scale / Title"], field);
+  }
+  const checkHeading = async (name, expected, variableId) => {
+    await select(name);
+    assert.equal(await menu("text").inputValue(), await id("text", "Heading"), name + " style link");
+    assert.equal(await tab.evaluate(() => workspace.state.fontSize), expected, name + " size");
+    assert.equal(await size.inputValue(), "", name + " layer stays unbound");
+    if (!await styleBindings.evaluate(details => details.open)) await styleBindings.locator("summary").click();
+    assert.equal(await styleSize.inputValue(), variableId, name + " style binding");
+  };
+  const checkModes = async (step, compact, roomy, variableId) => {
+    assert.equal(await revision(), step);
+    await checkHeading("Compact", compact, variableId);
+    await checkHeading("Roomy", roomy, variableId);
+  };
+  await styleSize.focus();
+  await styleSize.selectOption(titleSize);
+  await settled();
+  assert.ok(await styleSize.evaluate(menu => menu.getRootNode().activeElement === menu), "style menu keeps focus");
+  await checkModes(1, 18, 30, titleSize);
+  if (values["write-style-binding-visual"]) {
+    await styleSize.evaluate(select => select.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-style-binding-visual"] });
+  }
+  await apply({ kind: "undo" });
+  await checkModes(2, 14, 14, "");
+  await apply({ kind: "redo" });
+  await checkModes(3, 18, 30, titleSize);
+  await styleSize.selectOption("");
+  await settled();
+  await checkModes(4, 18, 18, "");
+  await apply({ kind: "undo" });
+  await checkModes(5, 18, 30, titleSize);
+  await saveAndReopen();
+  await checkModes(0, 18, 30, titleSize);
+  await tab.evaluate(() => workspace.activeCanvas().focus());
+  await tab.keyboard.press("Enter");
+  await editor.waitFor({ state: "attached" });
+  assert.equal(await styleBindings.isVisible(), false, "no shared binding edits in a text draft");
+  await editor.press("Escape");
+  await settled();
+  await tab.evaluate(() => workspace.command("nextPage"));
+  await settled();
+  await checkHeading("Later title", 30, titleSize);
+  await apply({ kind: "variableCollectionRemove", collectionId: "920:1" });
+  const stale = styleSize.locator("option:checked");
+  assert.deepEqual([await stale.textContent(), await stale.isDisabled()], ["Unavailable variable", true]);
+  await styleSize.selectOption("");
+  await settled();
+  assert.equal(await styleSize.inputValue(), "", "clear a stale style binding");
+  console.log("Shared Heading: 14/14 → 18/30, unbound 18/18, history and FIG reopen including Roomy on the unvisited page");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log("Chromium", browser.version(), "· web workspace shared style editing passed");

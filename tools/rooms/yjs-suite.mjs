@@ -409,6 +409,28 @@ test("guest presence and following are transient and stop on navigation or depar
   console.log("Presence proof:", JSON.stringify({ pageChanges: follows.length, stored: false }));
 }));
 
+test("received comments after initial sync stay dirty across an older save", () => converge(async f => {
+  const source = sourceGraph(), pageId = source.getPages()[0].id;
+  const host = f.exact("host", source), guest = f.exact("guest");
+  const room = host.join({ seed: true });
+  room.addComment({ pageId, text: "Already saved" });
+  host.session.beginSave().complete(true);
+  const remote = guest.join();
+  await f.relay.settle();
+  assert.equal(remote.getComments().length, 1);
+  assert.equal(guest.view.snapshot().dirty, false, "initial sync must be clean");
+  assert.equal(host.view.snapshot().dirty, false);
+  const saving = host.session.beginSave();
+  remote.addComment({ pageId, text: "During save" });
+  await f.relay.settle();
+  assert.equal(room.getComments().length, 2);
+  saving.complete(true);
+  assert.equal(host.view.snapshot().dirty, true, "a received comment escaped the save prompt");
+  assert.equal(host.view.snapshot().undo, null);
+  host.session.beginSave().complete(true);
+  assert.equal(host.view.snapshot().dirty, false);
+}));
+
 test("guest comment actions sync, survive replay, and persist in a copy", () => converge(async f => {
   const source = sourceGraph(), pageId = source.getPages()[0].id;
   const host = f.exact("host", source), guest = f.exact("guest");
@@ -446,12 +468,16 @@ test("guest comment actions sync, survive replay, and persist in a copy", () => 
   f.relay.reconnect("host");
   await f.relay.settle({ reverse: true, duplicate: true });
   const visible = { includeResolved: true };
+  assert.throws(() => room.moveComment(id, { x: NaN, y: 2 }), /comment position/);
+  remote.moveComment(id, { x: -4.5, y: 27 });
+  await f.relay.settle();
   const replies = room.getComments(visible)[0].replies.map(reply => reply.text).sort();
   assert.deepEqual(replies, ["Fixed", "Guest reply", "Host reply"]);
   assert.deepEqual(remote.getComments(visible)[0].replies.map(reply => reply.text).sort(), replies);
   for (const peer of [room, remote]) {
     const [thread] = peer.getComments(visible);
     assert.equal(thread.text, "Edited offline");
+    assert.deepEqual(peer.commentPosition(thread), { x: -4.5, y: 27 });
     assert.equal(thread.resolved, true);
   }
   assert.equal(host.view.snapshot().dirty, true);
@@ -465,6 +491,7 @@ test("guest comment actions sync, survive replay, and persist in a copy", () => 
   }
   room.deleteComment(id);
   await f.relay.settle();
+  assert.throws(() => remote.moveComment(id, { x: 1, y: 2 }), /unknown comment/);
   assert.deepEqual(remote.getComments({ includeResolved: true }), []);
   assert.equal(readComments(guest.graph)[0].deleted, true);
   remote.leave();

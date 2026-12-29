@@ -235,6 +235,14 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "placement-frame" {
+          try await checkNestedFrameMove()
+          return
+        }
+        if trial == "placement-gap" {
+          try await checkCardGapMove()
+          return
+        }
         if trial.hasPrefix("placement-") {
           try await checkNestedPlacement()
           return
@@ -742,6 +750,220 @@ extension Board {
     }
   }
 
+  private func placementSample(_ image: NSBitmapImageRep, _ point: CGPoint) -> NSColor? {
+    let px = Int(point.x * CGFloat(image.pixelsWide) / bounds.width)
+    let py = Int(point.y * CGFloat(image.pixelsHigh) / bounds.height)
+    guard (0..<image.pixelsWide).contains(px), (0..<image.pixelsHigh).contains(py) else { return nil }
+    return image.colorAt(x: px, y: py)?.usingColorSpace(.sRGB)
+  }
+
+  private func placementCapture() throws -> NSBitmapImageRep {
+    guard let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Placement capture") }
+    cacheDisplay(in: bounds, to: image)
+    return image
+  }
+
+  private func placementPoint(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+    project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+  }
+
+  private func placementMouse(_ window: NSWindow, _ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat,
+                              _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    NSEvent.mouseEvent(with: type, location: convert(placementPoint(x, y), to: nil), modifierFlags: flags,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+  }
+
+  private func placementEscape(_ window: NSWindow) {
+    window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+  }
+
+  private func checkCardGapMove() async throws {
+    guard let window, window.makeFirstResponder(self), let initial = state, let card = initial.rows.first
+    else { throw Failure("Missing card scene") }
+    let ids = initial.rows.flatMap(\.selectionRows).map(\.id)
+    func check(_ revision: Int, selected: Bool, moved: Bool) throws {
+      let edited = revision == 1 || revision == 3
+      guard let state, state.revision == revision, state.selection == (selected ? [card.id] : []),
+            state.dirty == edited, state.undo == (edited ? "Move" : nil),
+            state.redo == (revision == 2 ? "Move" : nil)
+      else { throw Failure("Card selection or history at \(revision): \(notice.stringValue)") }
+      guard state.rows.map(\.name) == ["Auto card", "Plain card"],
+            state.rows.flatMap(\.selectionRows).map(\.id) == ids else { throw Failure("Card order or IDs") }
+      let auto = moved ? CGPoint(x: 160, y: 140) : CGPoint(x: 100, y: 100)
+      for (frame, origin) in zip(state.rows, [auto, CGPoint(x: 400, y: 100)]) {
+        guard frame.ownsGaps == (frame.id == card.id),
+              frame.worldBox == CGRect(origin: origin, size: CGSize(width: 200, height: 240)),
+              let children = frame.contents, children.map(\.name) == [frame.name + " title", frame.name + " button"]
+        else { throw Failure("\(frame.name) bounds, layout or children at \(revision): \(frame.worldBox)") }
+        for (child, y) in zip(children, [CGFloat(24), 88]) {
+          guard child.parentId == frame.id, let panel = child.panel,
+                panel.x + panel.dx == 24, panel.y + panel.dy == y,
+                child.worldBox == CGRect(x: origin.x + 24, y: origin.y + y, width: 152, height: 40)
+          else { throw Failure("\(child.name) parent or bounds at \(revision): \(child.worldBox)") }
+        }
+      }
+    }
+    @discardableResult
+    func checkInk(_ stage: String, moved: Bool) throws -> NSBitmapImageRep {
+      let image = try placementCapture()
+      let x: CGFloat = moved ? 160 : 100, y: CGFloat = moved ? 140 : 100
+      func sample(_ x: CGFloat, _ y: CGFloat) -> NSColor? {
+        placementSample(image, placementPoint(x, y))
+      }
+      // Compare channels for blue across display profiles. Straddle the child edges in white padding.
+      for top: CGFloat in [24, 88] {
+        func inside(_ dx: CGFloat, _ dy: CGFloat) -> Bool {
+          guard let color = sample(x + dx, y + top + dy) else { return false }
+          return top == 88 ? color.blueComponent - color.redComponent > 0.5
+            : (0.80...0.92).contains(color.redComponent)
+        }
+        guard inside(24.5, 20), inside(175.5, 20), inside(100, 0.5), inside(100, 39.5),
+              !inside(23.5, 20), !inside(176.5, 20), !inside(100, -0.5), !inside(100, 40.5)
+        else { throw Failure("\(stage) card child at \(top)") }
+      }
+      guard (sample(x + 100, y + 200)?.redComponent ?? 0) > 0.98,
+            let cleared = moved ? sample(140, 208) : sample(320, 248), cleared.redComponent > 0.75
+      else { throw Failure("\(stage) card ink") }
+      return image
+    }
+    mouseDown(with: placementMouse(window, .leftMouseDown, 500, 300))
+    let plainDrag = placementMouse(window, .leftMouseDragged, 560, 340)
+    mouseDragged(with: plainDrag)
+    release(plainDrag)
+    try await settle()
+    try check(0, selected: false, moved: false)
+    try checkInk("Initial", moved: false)
+    for cancel in [true, false] {
+      mouseDown(with: placementMouse(window, .leftMouseDown, 200, 300))
+      let drag = placementMouse(window, .leftMouseDragged, 260, 340)
+      mouseDragged(with: drag)
+      try await settle()
+      try check(0, selected: true, moved: false)
+      let held = try checkInk("Held", moved: true)
+      if cancel {
+        placementEscape(window)
+      } else {
+        guard let png = held.representation(using: .png, properties: [:]) else { throw Failure("Card capture") }
+        try png.write(to: folder.appendingPathComponent(trial + ".png"))
+      }
+      release(drag)
+      try await settle()
+      try check(cancel ? 0 : 1, selected: true, moved: !cancel)
+      try checkInk("Released", moved: !cancel)
+      if cancel {
+        let background = placementMouse(window, .leftMouseDown, 350, 300)
+        mouseDown(with: background)
+        release(background)
+        try await settle()
+        try check(0, selected: false, moved: false)
+      }
+    }
+    history("undo")
+    try await settle()
+    try check(2, selected: true, moved: false)
+    try checkInk("Undo", moved: false)
+    history("redo")
+    try await settle()
+    try check(3, selected: true, moved: true)
+    try checkInk("Redo", moved: true)
+    saveCopy()
+    try await settle()
+    open(folder.appendingPathComponent(trial + "-copy.fig"))
+    try await settle()
+    try check(0, selected: false, moved: true)
+    try checkInk("Reopened", moved: true)
+    print("Passed " + trial)
+  }
+
+  private func checkNestedFrameMove() async throws {
+    guard let window, window.makeFirstResponder(self), let initial = state,
+          let cell = initial.rows.first?.parts?.first?.contents?.first
+    else { throw Failure("Missing nested Cell") }
+    let ids = initial.rows.flatMap(\.selectionRows).map(\.id)
+    func check(_ revision: Int, moved: Bool, reopened: Bool = false) throws {
+      guard let state, state.revision == revision, state.selection == (reopened ? [] : [cell.id]),
+            state.dirty == (moved && !reopened), (state.undo != nil) == (moved && !reopened),
+            (state.redo != nil) == (revision == 2)
+      else { throw Failure("Cell selection or history at \(revision): \(state?.selection ?? []), \(notice.stringValue)") }
+      let rows = state.rows.flatMap(\.selectionRows)
+      guard rows.map(\.name) == ["Board", "Grid", "Cell", "Label"], rows.map(\.id) == ids,
+            rows[1].parentId == rows[0].id, rows[2].parentId == rows[1].id, rows[3].parentId == rows[2].id
+      else { throw Failure("Nested board hierarchy at \(revision)") }
+      let x: CGFloat = moved ? 220 : 160, y: CGFloat = moved ? 190 : 160
+      let boxes = [CGRect(x: 100, y: 100, width: 300, height: 300),
+                   CGRect(x: 120, y: 120, width: 260, height: 260),
+                   CGRect(x: x, y: y, width: 80, height: 80),
+                   CGRect(x: x + 20, y: y + 20, width: 40, height: 40)]
+      for (index, row) in rows.enumerated() {
+        let parent = index == 0 ? CGPoint.zero : boxes[index - 1].origin
+        let box = boxes[index]
+        guard abs(row.worldBox.minX - box.minX) < 0.01, abs(row.worldBox.minY - box.minY) < 0.01,
+              row.worldBox.size == box.size, let panel = row.panel,
+              abs(panel.x + panel.dx - (box.minX - parent.x)) < 0.01,
+              abs(panel.y + panel.dy - (box.minY - parent.y)) < 0.01
+        else { throw Failure("\(row.name) bounds or local position at \(revision): \(row.worldBox), \(String(describing: row.panel))") }
+      }
+    }
+    func matches(_ image: NSBitmapImageRep, moved: Bool) -> Bool {
+      func red(_ x: CGFloat, _ y: CGFloat) -> CGFloat {
+        placementSample(image, placementPoint(x, y))?.redComponent ?? 0.5
+      }
+      // Straddle each Label edge at pixel centers so a one-unit shift fails in either axis.
+      let x: CGFloat = moved ? 220 : 160, y: CGFloat = moved ? 190 : 160
+      return (moved ? red(168, 168) : red(253, 198)) > 0.8 &&
+        red(x + 8, y + 8) < 0.3 &&
+        [19.5, 60.5].allSatisfy { red(x + $0, y + 40) < 0.3 && red(x + 40, y + $0) < 0.3 } &&
+        [20.5, 59.5].allSatisfy { red(x + $0, y + 40) > 0.98 && red(x + 40, y + $0) > 0.98 }
+    }
+    let select = placementMouse(window, .leftMouseDown, 168, 168, .command)
+    mouseDown(with: select)
+    release(select)
+    try await settle()
+    try check(0, moved: false)
+    guard matches(try placementCapture(), moved: false) else { throw Failure("Initial Cell and Label ink") }
+    for cancel in [true, false] {
+      // Cancel a press on the frame fill, then commit through its child.
+      let start: CGFloat = cancel ? 168 : 200
+      mouseDown(with: placementMouse(window, .leftMouseDown, start, start))
+      let drag = placementMouse(window, .leftMouseDragged, start + 60, start + 30)
+      mouseDragged(with: drag)
+      var held = try placementCapture()
+      for _ in 0..<80 {
+        if matches(held, moved: true) { break }
+        try await Task.sleep(nanoseconds: 25_000_000)
+        held = try placementCapture()
+      }
+      guard matches(held, moved: true) else { throw Failure("Held Cell or Label ink") }
+      try check(0, moved: false)
+      if cancel {
+        placementEscape(window)
+      } else {
+        guard let png = held.representation(using: .png, properties: [:]) else { throw Failure("Held Cell capture") }
+        try png.write(to: folder.appendingPathComponent(trial + ".png"))
+      }
+      release(drag)
+      try await settle()
+      try check(cancel ? 0 : 1, moved: !cancel)
+      guard matches(try placementCapture(), moved: !cancel) else { throw Failure("Cell ink after release") }
+    }
+    history("undo")
+    try await settle()
+    try check(2, moved: false)
+    history("redo")
+    try await settle()
+    try check(3, moved: true)
+    saveCopy()
+    try await settle()
+    open(folder.appendingPathComponent(trial + "-copy.fig"))
+    try await settle()
+    try check(0, moved: true, reopened: true)
+    guard matches(try placementCapture(), moved: true) else { throw Failure("Reopened Cell and Label ink") }
+    print("Passed " + trial)
+  }
+
   private func checkNestedPlacement() async throws {
     guard let window, let initial = state else { throw Failure("Placement fixture") }
     let turned = trial.contains("transformed")
@@ -820,22 +1042,11 @@ extension Board {
         eventNumber: 1, clickCount: 1, pressure: 1)!)
       try await settle()
     }
-    func sample(_ image: NSBitmapImageRep, _ point: CGPoint) -> NSColor? {
-      let px = Int(point.x * CGFloat(image.pixelsWide) / bounds.width)
-      let py = Int(point.y * CGFloat(image.pixelsHigh) / bounds.height)
-      guard (0..<image.pixelsWide).contains(px), (0..<image.pixelsHigh).contains(py) else { return nil }
-      return image.colorAt(x: px, y: py)?.usingColorSpace(.sRGB)
-    }
-    func capture() throws -> NSBitmapImageRep {
-      guard let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Placement capture") }
-      cacheDisplay(in: bounds, to: image)
-      return image
-    }
     func ink(_ image: NSBitmapImageRep, _ y: CGFloat) -> [Bool] {
       x.enumerated().map { i, x in
         // Sample below the old fill but above the single selection's size label.
         let sampleY = single && !turned && i == 0 && y > initialY + 67 ? initialY + 71 : y
-        guard let color = sample(image, canvas(x, sampleY)) else { return false }
+        guard let color = placementSample(image, canvas(x, sampleY)) else { return false }
         return i == 0 ? color.blueComponent - color.redComponent > 0.3
           : color.greenComponent - color.redComponent > 0.3
       }
@@ -906,7 +1117,7 @@ extension Board {
         func guide(_ bitmap: NSBitmapImageRep) -> Bool {
           let anchor = canvas(turned ? 293 : 205, initialY + 20)
           return (-2...2).contains { dy in (0...12).contains { dx in
-            guard let color = sample(bitmap, CGPoint(x: anchor.x + CGFloat(dx), y: anchor.y + CGFloat(dy))) else {
+            guard let color = placementSample(bitmap, CGPoint(x: anchor.x + CGFloat(dx), y: anchor.y + CGFloat(dy))) else {
               return false
             }
             // A one-point pink stroke can straddle two backing pixels.
@@ -914,7 +1125,7 @@ extension Board {
               color.blueComponent - color.greenComponent > 0.16
           } }
         }
-        let baseline = try capture()
+        let baseline = try placementCapture()
         guard !guide(baseline), ink(baseline, old) == [true, true], ink(baseline, new) == [false, false]
         else { throw Failure("Placement fixture ink") }
         let heldOld = [false, single], heldNew = [true, !single]
@@ -923,11 +1134,11 @@ extension Board {
           pointer(.leftMouseDragged, end)
           guard snapLines.contains(where: { $0.axis == "y" && abs($0.position - initialY - 20) < 0.01 })
           else { throw Failure("Nested drag did not paint the snapped guide") }
-          var held = try capture()
+          var held = try placementCapture()
           for _ in 0..<80 {
             if ink(held, old) == heldOld && ink(held, new) == heldNew { break }
             try await Task.sleep(nanoseconds: 25_000_000)
-            held = try capture()
+            held = try placementCapture()
           }
           guard ink(held, old) == heldOld, ink(held, new) == heldNew
           else { throw Failure("Held nested ink old \(ink(held, old)), new \(ink(held, new))") }
@@ -942,7 +1153,7 @@ extension Board {
           guard snapLines.isEmpty else { throw Failure("Nested snap line survived release") }
           if cancel {
             try check(0, selected, 0, false, false)
-            guard ink(try capture(), old) == [true, true] else { throw Failure("Escape did not restore ink") }
+            guard ink(try placementCapture(), old) == [true, true] else { throw Failure("Escape did not restore ink") }
           }
         }
       } else {
@@ -7647,6 +7858,23 @@ extension Board {
     print("online fonts passed")
   }
 
+  private func tabFromLastDivider(_ tab: () -> Void) async throws {
+    guard let window, let workspace = superview as? WorkspaceView else { throw Failure("Missing workspace") }
+    tab()
+    guard let spec = window.firstResponder as? NSButton, spec.isDescendant(of: workspace),
+          spec.accessibilityIdentifier() == "tool-SPEC", spec.isEnabled, !spec.isHiddenOrHasHiddenAncestor
+      else { throw Failure("Cannot tab to Spec") }
+    tab()
+    // Exact handles the toolbar focus event asynchronously.
+    let deadline = ProcessInfo.processInfo.systemUptime + 1
+    while window.firstResponder === spec && ProcessInfo.processInfo.systemUptime < deadline {
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    guard let commands = window.firstResponder as? NSView, !commands.isDescendant(of: workspace),
+          commands.accessibilityIdentifier() == "commands", commands.accessibilityLabel() == "Commands"
+      else { throw Failure("Cannot tab to Commands") }
+  }
+
   private func testFontNotice() async throws {
     guard let workspace = superview as? WorkspaceView, let notice = workspace.subviews.first(where: { $0 !== self }),
           let window else { throw Failure("No font notice") }
@@ -7689,10 +7917,13 @@ extension Board {
     }
     let closed = notice.frame.height
     window.makeFirstResponder(self)
-    for id in ["font-status-select", "font-status-retry", "font-status-toggle"] {
-      key(48, "\t")
-      guard window.firstResponder === button(id) else { throw Failure("Tab did not reach " + id) }
+    func tabThroughNotice() throws {
+      for id in ["font-status-select", "font-status-retry", "font-status-toggle"] {
+        key(48, "\t")
+        guard window.firstResponder === button(id) else { throw Failure("Tab did not reach " + id) }
+      }
     }
+    try tabThroughNotice()
     key(48, "\t", [.shift])
     guard window.firstResponder === button("font-status-retry") else { throw Failure("Shift Tab in the notice") }
     key(48, "\t")
@@ -7721,16 +7952,14 @@ extension Board {
     try await settle()
     workspace.layoutSubtreeIfNeeded()
     guard !notice.isHidden, texts().count > 1, state?.dirty == false else { throw Failure("Notice after return") }
-    // Then the split divider, and the toolbar after the last stop.
     split(down: false)
     try await settle()
     workspace.layoutSubtreeIfNeeded()
     window.makeFirstResponder(self)
-    for _ in 0..<4 { key(48, "\t") }
-    guard window.firstResponder === handles[0] else { throw Failure("Tab did not reach the divider") }
+    try tabThroughNotice()
     key(48, "\t")
-    try await Task.sleep(nanoseconds: 300_000_000)
-    guard let next = window.firstResponder as? NSView, !next.isDescendant(of: workspace) else { throw Failure("Tab did not leave") }
+    guard window.firstResponder === handles[0] else { throw Failure("Tab did not reach the divider") }
+    try await tabFromLastDivider { key(48, "\t") }
     window.makeFirstResponder(self)
     toggleUI()
     workspace.layoutSubtreeIfNeeded()
@@ -9127,11 +9356,7 @@ extension Board {
       }
       for _ in 0..<6 { _ = right.accessibilityPerformIncrement() }
       guard dividers.map({ $0.bar }) == initial, state?.activePane == 1 else { throw Failure("Divider restore") }
-      tab()
-      try await Task.sleep(nanoseconds: 150_000_000)
-      let toolbar = window.firstResponder as? NSView
-      print("after-dividers", toolbar?.accessibilityLabel() ?? "", toolbar?.accessibilityIdentifier() ?? "")
-      guard toolbar?.accessibilityLabel() == "Commands" else { throw Failure("Cannot tab to Commands") }
+      try await tabFromLastDivider { tab() }
       print("divider-controls true")
       let bar = dividers[2].bar
       let point = CGPoint(x: bar.midX, y: bar.midY)
@@ -9808,12 +10033,16 @@ extension Board {
           state?.textDecorationThickness == nil else { throw Failure("Range length position setup") }
     for (i, field) in [xField, yField].enumerated() {
       guard window.makeFirstResponder(self) else { throw Failure("Board focus before opening range") }
+      guard !busy else { throw Failure("Unchanged position started an edit before opening range") }
       openLabel(id, in: state?.activePane ?? 0)
       requestLabelSelection(id, engine: engine, edit: .move("right", false))
       for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
       try await settle()
       guard selectedText?.selectedString == "test", !field.isHidden, field.isEnabled
         else { throw Failure("Range selection before position focus") }
+      if i == 1, selectedText?.caseStyle?.textDecorationThickness != 12 {
+        throw Failure("Range thickness lost after X focus")
+      }
       lengthFields[0].selectText(nil)
       guard let editor = lengthFields[0].currentEditor() as? NSTextView else { throw Failure("Range thickness editor") }
       editor.insertText(String(12 + i), replacementRange: editor.selectedRange())
@@ -10012,6 +10241,35 @@ extension Board {
     print("Passed background image crop: pixels and dimensions; invalid, empty, cancelled and stale draft; Undo/Redo")
   }
 
+  private func verifyTransferField(_ board: NSPasteboard) async throws {
+    guard let window, let before = state, let image = before.selected,
+          image.positionable == true, xField.isEnabled, !xField.isHiddenOrHasHiddenAncestor,
+          window.makeFirstResponder(xField), let editor = xField.currentEditor() as? NSTextView,
+          window.firstResponder === editor else { throw Failure("PNG Paste redo did not focus X") }
+    // Exercise the canvas action and AppKit's field editor on the same private pasteboard.
+    board.clearContents()
+    guard board.setString("91", forType: .string) else { throw Failure("Field pasteboard") }
+    paste(nil)
+    guard !busy, window.firstResponder === editor, state?.revision == before.revision,
+          state?.selection == before.selection, state?.undo == "Paste" else {
+      throw Failure("Canvas Paste intercepted field input")
+    }
+    editor.selectAll(nil)
+    guard editor.string != "91", editor.readSelection(from: board, type: .string), editor.string == "91" else {
+      throw Failure("X field editor did not accept paste")
+    }
+    guard let capture = try placementCapture().representation(using: .png, properties: [:]) else {
+      throw Failure("X field capture")
+    }
+    try capture.write(to: folder.appendingPathComponent("transfer-field.png"))
+    guard xField.abortEditing() else { throw Failure("Could not discard X draft") }
+    try await settle()
+    guard window.makeFirstResponder(self), state?.revision == before.revision else {
+      throw Failure("Field draft changed the document")
+    }
+    print("Passed native X field paste after PNG Redo at revision", before.revision)
+  }
+
   private func verifyCanvasTransfer() async throws {
     struct Tree: Decodable {
       let name: String
@@ -10108,8 +10366,18 @@ extension Board {
     paste(nil)
     try await settle()
     try expect(state?.rows.count == 1 && state?.undo == "Paste", "PNG paste")
+    let imageID = state?.rows.first?.id
     history("undo")
     try await settle()
+    try expect(state?.rows.isEmpty == true, "one-step PNG Paste undo")
+    history("redo")
+    try await settle()
+    try expect(state?.rows.count == 1 && state?.selected?.id == imageID, "PNG Paste redo selection")
+    // This rectangle supports position edits. The populated Clipboard Frame below does not.
+    try await verifyTransferField(board)
+    history("undo")
+    try await settle()
+    try expect(state?.rows.isEmpty == true, "field paste left PNG Paste at the history boundary")
     try put(Data(names.utf8), .string)
     paste(nil)
     try await settle()
@@ -10154,13 +10422,8 @@ extension Board {
     try expect(state?.rows.isEmpty == true, "one-step Paste undo")
     history("redo")
     try await settle()
-    try expect(state?.rows.count == 1, "Paste redo")
-    window.makeFirstResponder(xField)
-    try expect(xField.currentEditor() != nil, "native field responder")
-    let beforeField = state?.revision
-    paste(nil)
-    try expect(!busy && state?.revision == beforeField, "native field bypass")
-    window.makeFirstResponder(self)
+    try expect(state?.rows.map(\.id) == [pasted.id] && state?.selection == [pasted.id] &&
+               state?.undo == "Paste", "nested Paste redo selection")
     newDesign()
     try await settle()
     let closing = active
