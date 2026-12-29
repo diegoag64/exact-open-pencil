@@ -552,6 +552,29 @@ async function checkClusterDuringEdit(page) {
   console.log("PASS cross-pane count click commits text and fits pins");
 }
 
+async function checkDragAmongPins(host, guest) {
+  const pin = spacingPin(host);
+  await pin.click();
+  await cardReply(host).fill("Preserve through drop");
+  // Cross the middle pin in both directions, restoring the fixture.
+  for (const dx of [-100, 100]) {
+    const box = await pin.boundingBox();
+    const revision = await guest.evaluate(() => workspace.state.revision);
+    await host.mouse.move(box.x + 8, box.y + 24);
+    await host.mouse.down();
+    await host.mouse.move(box.x + 8 + dx, box.y + 24, { steps: 10 });
+    await expect(pin).toHaveAttribute("data-dragging", "");
+    await host.mouse.up();
+    await dirty(guest, revision);
+    await host.mouse.move(box.x + 200, box.y + 200, { steps: 4 });
+    await expect(pin).not.toHaveAttribute("data-dragging", "");
+    await expect(cardReply(host)).toHaveValue("Preserve through drop");
+    assert.deepEqual(await pin.boundingBox(), { ...box, x: box.x + dx });
+  }
+  await cardReply(host).fill("");
+  await host.keyboard.press("Escape");
+}
+
 async function checkClusters(host, guest) {
   const share = host.getByRole("button", { name: "Share", exact: true });
   await share.click();
@@ -581,6 +604,7 @@ async function checkClusters(host, guest) {
   const resetPins = () => host.evaluate(() => workspace.navigate(0, { x: 50, y: 37.5, zoom: 1 }));
   await checkMarkGestures(host, spacingPin(host), resetPins);
   await resetPins();
+  await checkDragAmongPins(host, guest);
   await share.click();
   await checkClusterThresholds(host);
   console.log("PASS WebRTC bridge cluster, bubble center, independent pane and peer zoom, zoom separation");
