@@ -763,6 +763,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     }
     projectSizing(row, n);
     if (row.layoutMode != null && row.layoutMode !== "NONE") {
+      const roundedWidth = Math.round(n.width);
+      if (n.minWidth != null || (roundedWidth > 0 && roundedWidth <= MAX_LAYOUT_LENGTH))
+        row.minWidth = n.minWidth;
       row.paddingTop = n.paddingTop;
       row.paddingRight = n.paddingRight;
       row.paddingBottom = n.paddingBottom;
