@@ -322,7 +322,10 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await page.getByTestId("redo").click();
   await checkPosition(3, moved, 3);
   await expect(board).toHaveAttribute("data-dirty", "true");
-  if (screenshot) await page.screenshot({ path: screenshot + ".new-after.png" });
+  if (screenshot) {
+    await editor.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: screenshot + ".new-after.png" });
+  }
   await checkPresenter();
   await save(name + "-redo", "deck", 3, page);
   await open(name + "-redo", "deck");
