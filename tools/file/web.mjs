@@ -23860,6 +23860,23 @@ async function paintSmallCaps(browser, engine) {
   }
 }
 
+// Keep the offline deadline from charging Playwright for serializing a million
+// numbers. Compare the same red samples against Core's RGBA in the browser.
+function fontPixelDifferences(tab, reference) {
+  return tab.locator("canvas[tabindex]:visible").evaluate((canvas, encoded) => {
+    const ctx = canvas.getContext("2d"), { a, e, f } = ctx.getTransform();
+    if (a !== 1) throw Error("Expected unit scale");
+    const { data } = ctx.getImageData(Math.round(e), Math.round(f), 850, 340);
+    const expected = atob(encoded);
+    if (expected.length !== data.length) throw Error("Unexpected font reference size");
+    let differences = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (Math.abs(data[i] - expected.charCodeAt(i)) > 8) differences++;
+    }
+    return differences;
+  }, reference.toString("base64"));
+}
+
 // Installed fonts need the browser's permission, then draw like Core with the
 // same files. A stand-in answers for the browser and lists two of the fixtures.
 async function paintSystemFonts(browser, engine) {
@@ -23908,17 +23925,9 @@ async function paintSystemFonts(browser, engine) {
     await tab.reload();
     return tab;
   };
-  const wrong = async (tab, want) => {
-    const got = await tab.locator("canvas[tabindex]:visible").evaluate(c => {
-      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
-      if (a !== 1) throw Error("Expected unit scale");
-      return [...ctx.getImageData(Math.round(e), Math.round(f), 850, 340).data];
-    });
-    return got.reduce((sum, value, i) => sum + (i % 4 === 0 && Math.abs(value - want[i]) > 8), 0);
-  };
   const matches = async (tab, want, what) => {
-    for (let tries = 0; await wrong(tab, want) && tries < 40; tries++) await tab.waitForTimeout(100);
-    assert.equal(await wrong(tab, want), 0, engine + " " + what);
+    for (let tries = 0; await fontPixelDifferences(tab, want) && tries < 40; tries++) await tab.waitForTimeout(100);
+    assert.equal(await fontPixelDifferences(tab, want), 0, engine + " " + what);
   };
   try {
     let tab = await start("prompt", ["denied", "granted"]);
@@ -23960,8 +23969,8 @@ async function paintSystemFonts(browser, engine) {
     // meanwhile appears when the window comes back.
     tab = await start("granted", [], ["mono"]);
     await openFile(tab, capture + "/overlap-online.fig");
-    for (let tries = 0; !await wrong(tab, off) && tries < 40; tries++) await tab.waitForTimeout(100);
-    assert(await wrong(tab, off) && await wrong(tab, on), engine + " drew one of two fonts");
+    for (let tries = 0; !await fontPixelDifferences(tab, off) && tries < 40; tries++) await tab.waitForTimeout(100);
+    assert(await fontPixelDifferences(tab, off) && await fontPixelDifferences(tab, on), engine + " drew one of two fonts");
     await tab.evaluate(() => { testFonts.listed = ["mono", "chinese"]; dispatchEvent(new Event("focus")); });
     await matches(tab, on, "with a font installed later");
     await tab.locator(idle).waitFor();
@@ -24211,14 +24220,6 @@ async function paintOnline(browser, engine) {
   const profile = await browser.browserType().launchPersistentContext("", { locale: "en", colorScheme: "light", viewport: { width: 2000, height: 1200 } });
   const asked = [];
   let answer = "files";
-  const wrong = async (tab, want) => {
-    const got = await tab.locator("canvas[tabindex]:visible").evaluate(c => {
-      const ctx = c.getContext("2d"), { a, e, f } = ctx.getTransform();
-      if (a !== 1) throw Error("Expected unit scale");
-      return [...ctx.getImageData(Math.round(e), Math.round(f), 850, 340).data];
-    });
-    return got.reduce((sum, value, i) => sum + (i % 4 === 0 && Math.abs(value - want[i]) > 8), 0);
-  };
   const open = openFile, start = () => fontWindow(profile, asked, () => answer);
   const count = tab => tab.getByTestId("font-cache-count"), clear = tab => tab.getByTestId("settings-clear-fonts");
   const forget = async () => forgetFonts(await start());
@@ -24227,7 +24228,7 @@ async function paintOnline(browser, engine) {
     let tab = await start();
     await tab.getByTestId("welcome-skip").click();
     await open(tab, capture + "/overlap-online.fig");
-    assert.equal(await wrong(tab, off), 0, engine + " without online fonts");
+    assert.equal(await fontPixelDifferences(tab, off), 0, engine + " without online fonts");
     assert.deepEqual(asked, [], engine + " asked for fonts while off");
     // Turning them on draws the open page again, without an edit.
     await tab.keyboard.press("ControlOrMeta+,");
@@ -24245,8 +24246,8 @@ async function paintOnline(browser, engine) {
     assert.match(await count(tab).textContent(), RegExp(`^${files} fonts? · \\d+\\.\\d MB$`));
     await tab.getByTestId("settings").screenshot({ path: capture + "/" + engine + "-online-settings.png" });
     await tab.getByTestId("app-settings-done").click();
-    for (let tries = 0; await wrong(tab, on) && tries < 40; tries++) await tab.waitForTimeout(100);
-    assert.equal(await wrong(tab, on), 0, engine + " with online fonts");
+    for (let tries = 0; await fontPixelDifferences(tab, on) && tries < 40; tries++) await tab.waitForTimeout(100);
+    assert.equal(await fontPixelDifferences(tab, on), 0, engine + " with online fonts");
     await tab.locator("canvas[tabindex]:visible").screenshot({ path: capture + "/" + engine + "-online.png" });
     assert(asked.length > 0);
     for (const { url, headers } of asked) {
@@ -24270,14 +24271,14 @@ async function paintOnline(browser, engine) {
     asked.length = 0;
     tab = await start();
     await open(tab, capture + "/overlap-online.fig");
-    assert.equal(await wrong(tab, on), 0, engine + " with kept fonts");
+    assert.equal(await fontPixelDifferences(tab, on), 0, engine + " with kept fonts");
     // Like OpenPencil, they also draw while online fonts are off.
     await tab.keyboard.press("ControlOrMeta+,");
     await tab.getByTestId("settings-online-fonts").click();
     await tab.getByTestId("app-settings-done").click();
     await tab.getByTestId("tabbar-new").click();
     await open(tab, capture + "/overlap-online.fig");
-    assert.equal(await wrong(tab, on), 0, engine + " with kept fonts while off");
+    assert.equal(await fontPixelDifferences(tab, on), 0, engine + " with kept fonts while off");
     assert.deepEqual(asked, [], engine + " asked for kept fonts");
     await tab.keyboard.press("ControlOrMeta+,");
     await tab.getByTestId("settings-online-fonts").click();
@@ -24293,7 +24294,7 @@ async function paintOnline(browser, engine) {
       if (mode === "silent") tab.setDefaultTimeout(25000);
       const began = Date.now();
       await open(tab, mode === "files" ? saved : capture + "/overlap-online.fig");
-      assert.equal(await wrong(tab, mode === "files" ? on : off), 0, engine + " reopened " + mode);
+      assert.equal(await fontPixelDifferences(tab, mode === "files" ? on : off), 0, engine + " reopened " + mode);
       assert(asked.length > 0, engine + " did not ask for fonts " + mode);
       console.log(engine, "online fonts", mode, asked.length, Date.now() - began + " ms");
       if (mode === "offline") assert(Date.now() - began < 4000, engine + " waited for a missing network");
@@ -24354,7 +24355,7 @@ async function paintOnline(browser, engine) {
     asked.length = 0;
     await tab.getByTestId("tabbar-new").click();
     await open(tab, capture + "/overlap-online.fig");
-    assert.equal(await wrong(tab, off), 0, engine + " drew a font it never downloaded");
+    assert.equal(await fontPixelDifferences(tab, off), 0, engine + " drew a font it never downloaded");
     assert.equal(asked.length, 0, engine + " asked after it was turned off");
     // A font that an open file downloads after the others were cleared also
     // draws on the next visit.
