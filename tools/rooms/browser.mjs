@@ -207,6 +207,16 @@ async function checkFollowDuringReply(host, guest) {
   console.log("PASS following a page switch preserves the draft and cannot post a reply fragment");
 }
 
+async function savedComments(page) {
+  await saveCopy(page);
+  const encoded = await page.evaluate(async () => {
+    const copy = await fetch(workspace.url);
+    return (await copy.bytes()).toBase64();
+  });
+  const { graph } = await figFormat.readDocument({ name: "Comments.fig", data: Buffer.from(encoded, "base64") });
+  return readComments(graph);
+}
+
 async function checkResolution(host, guest) {
   const thread = page => comments(page).filter({ hasText: "Looks good" });
   const [hostRevision, guestRevision] = await Promise.all([saveCopy(host), saveCopy(guest)]);
@@ -263,18 +273,118 @@ async function checkResolution(host, guest) {
   for (const page of [host, guest]) {
     await expect(comments(page)).toHaveCount(1);
     await expect(comments(page)).toContainText("Long comment");
-    await saveCopy(page);
-    const encoded = await page.evaluate(async () => {
-      const copy = await fetch(workspace.url);
-      return (await copy.bytes()).toBase64();
-    });
-    const { graph } = await figFormat.readDocument({ name: "Resolved.fig", data: Buffer.from(encoded, "base64") });
-    const resolved = readComments(graph).filter(thread => thread.resolved && thread.resolvedAt && !thread.deleted);
+    const resolved = (await savedComments(page)).filter(thread => thread.resolved && thread.resolvedAt && !thread.deleted);
     assert.equal(resolved.length, 2);
     const conversation = resolved.find(thread => thread.text === "Looks good");
     assert.deepEqual(conversation.replies.map(entry => entry.text), ["Updated\n<16 px>", "Thanks!"]);
   }
   console.log("PASS WebRTC resolution, both dirty states, in-flight drafts and both resolved FIG copies");
+}
+
+async function checkReopen(host, guest) {
+  const show = page => page.getByRole("checkbox", { name: "Show resolved comments" });
+  const thread = (page, text) => comments(page).filter({ hasText: text });
+  const action = (page, text, name) => thread(page, text).getByRole("button", { name, exact: true });
+  assert.equal(await show(guest).count(), 1, "Share is missing Show resolved comments");
+  await expect(show(guest)).not.toBeChecked();
+  // The dropped guest edits left the earlier conversation divergent. Start
+  // with a fresh host thread that both peers have observed becoming resolved.
+  const text = negativeControl ? "Ready to revisit" : "Looks good";
+  if (negativeControl) {
+    await host.getByRole("button", { name: "Cancel reply" }).click();
+    const composer = host.getByRole("textbox", { name: "Add a comment" });
+    await composer.fill(text);
+    await composer.press("Enter");
+    await expect(thread(guest, text)).toHaveCount(1);
+    await action(host, text, "Resolve").click();
+    await expect(thread(guest, text)).toHaveCount(0);
+  }
+  const [hostSaved, guestSaved] = await Promise.all([saveCopy(host), saveCopy(guest)]);
+  await show(guest).press("Space");
+  await expect(show(guest)).toBeChecked();
+  await expect(show(host)).not.toBeChecked();
+  await expect(thread(host, text)).toHaveCount(0);
+  const reopen = action(guest, text, "Reopen");
+  await expect(reopen).toHaveAccessibleDescription(text);
+  if (!negativeControl) {
+    await expect(comments(guest)).toHaveCount(3);
+    await expect(thread(guest, text).getByRole("article")).toHaveCount(2);
+    await expect(comments(host)).toHaveCount(1);
+    const nextWorkspace = await guest.context().newPage();
+    await nextWorkspace.goto(guest.url());
+    await expect(nextWorkspace.locator(".room-show-resolved input")).toBeChecked();
+    await nextWorkspace.close();
+    if (process.env.ROOM_REOPEN_SCREENSHOT) {
+      await reopen.focus();
+      await guest.screenshot({ path: process.env.ROOM_REOPEN_SCREENSHOT });
+    }
+  }
+  for (const page of [host, guest]) assert.equal(await page.evaluate(() => workspace.state.dirty), false);
+  const dropped = await guest.evaluate(() => window.droppedTrysteroUpdates ?? 0);
+  await reopen.press("Enter");
+  await dirty(guest, guestSaved);
+  await expect(action(guest, text, "Resolve")).toBeFocused();
+  if (negativeControl) {
+    await guest.waitForFunction(before => window.droppedTrysteroUpdates > before, dropped);
+    await assert.rejects(thread(host, text).waitFor({ timeout: 1000 }), { name: "TimeoutError" });
+    await show(host).check();
+    await expect(action(host, text, "Reopen")).toBeVisible();
+    assert.equal(await host.evaluate(() => workspace.state.dirty), false);
+    console.error("FAIL room reopen divergence: guest reopened, host missed dropped WebRTC Yjs update");
+    process.exitCode = 1;
+    return;
+  }
+  await dirty(host, hostSaved);
+  await show(guest).uncheck();
+  for (const page of [host, guest]) {
+    await expect(comments(page)).toHaveCount(2);
+    await expect(action(page, text, "Resolve")).toBeVisible();
+    const saved = await savedComments(page);
+    assert.equal(saved.length, 3);
+    const reopened = saved.find(thread => thread.text === text);
+    assert.ok(!reopened.deleted && !reopened.resolved);
+    assert.equal(reopened.resolvedAt, null);
+    assert.deepEqual(reopened.replies.map(entry => entry.text), ["Updated\n<16 px>", "Thanks!"]);
+    assert.ok(saved.some(thread => thread.text.startsWith("Check the spacing") && thread.resolved && thread.resolvedAt));
+  }
+  await action(host, text, "Reply").click();
+  await expect(host.getByRole("textbox", { name: "Reply" })).toHaveValue("Still reviewing");
+  await show(host).check();
+  const spacing = "Check the spacing";
+  const [hostRevision, guestRevision] = await Promise.all([saveCopy(host), saveCopy(guest)]);
+  await action(host, spacing, "Reopen").click();
+  await Promise.all([dirty(host, hostRevision), dirty(guest, guestRevision)]);
+  for (const page of [host, guest]) {
+    await expect(comments(page)).toHaveCount(3);
+    await expect(action(page, spacing, "Resolve")).toBeVisible();
+  }
+  await action(guest, spacing, "Reply").click();
+  await expect(guest.getByRole("textbox", { name: "Reply" })).toHaveValue("Still writing");
+  // With resolved threads visible, the selected thread keeps its composer.
+  await action(guest, text, "Resolve").click();
+  await expect(action(host, text, "Reopen")).toBeVisible();
+  await expect(host.getByRole("textbox", { name: "Reply" })).toHaveValue("Still reviewing");
+  await show(host).uncheck();
+  await expect(host.getByRole("textbox", { name: "Add a comment" })).toHaveValue("Separate note");
+  await show(host).check();
+  await action(host, text, "Reply").click();
+  const reply = host.getByRole("textbox", { name: "Reply" });
+  await expect(reply).toHaveValue("Still reviewing");
+  const [hostClean, guestClean] = await Promise.all([saveCopy(host), saveCopy(guest)]);
+  await reply.press("Enter");
+  await Promise.all([dirty(host, hostClean), dirty(guest, guestClean)]);
+  for (const page of [host, guest]) {
+    await expect(action(page, text, "Resolve")).toBeVisible();
+    const saved = await savedComments(page);
+    assert.equal(saved.length, 3);
+    assert.ok(saved.every(thread => !thread.deleted && !thread.resolved && !thread.resolvedAt));
+    assert.equal(saved.find(thread => thread.text.startsWith(spacing)).resolvedAt, null);
+    assert.deepEqual(saved.find(thread => thread.text === text).replies.map(entry => entry.text),
+      ["Updated\n<16 px>", "Thanks!", "Still reviewing"]);
+  }
+  await expect(guest.getByRole("textbox", { name: "Reply" })).toHaveValue("Still writing");
+  await expect(host.getByRole("textbox", { name: "Add a comment" })).toHaveValue("Separate note");
+  console.log("PASS WebRTC reopen both ways, local filters, drafts, reply to reopen, dirty states and both FIGs");
 }
 
 async function checkTrystero(origin) {
@@ -385,6 +495,7 @@ async function checkTrystero(origin) {
     await checkComments(host, guest);
     if (!negativeControl) await checkFollowDuringReply(host, guest);
     await checkResolution(host, guest);
+    await checkReopen(host, guest);
     await move(guest, 60);
     await waitX(guest, 60);
     if (negativeControl) {

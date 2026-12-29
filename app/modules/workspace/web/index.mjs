@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReplyLabels, roomResolveLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -1250,6 +1250,7 @@ const scaleKey = "pencil.interfaceScale";
 const sizes = ["100", "110", "125", "150"];
 const pixelSnapKey = "pencil.snapToPixelGrid";
 const minimapKey = "pencil.showMinimap";
+const showResolvedKey = "pencil.showResolvedComments";
 const mirrorKey = "pencil.mirrorInterface";
 const onlineFontsKey = "pencil.onlineFonts";
 const languageKey = "open-pencil-locale";
@@ -1411,6 +1412,7 @@ class Workspace {
               <button type="button" class="room-leave">Leave</button>
               <form class="room-comments" hidden>
                 <h3 id="room-comments-title"></h3>
+                <label class="room-show-resolved"><input type="checkbox"><span></span></label>
                 <ol aria-labelledby="room-comments-title" aria-live="polite"></ol>
                 <div id="room-reply-target" dir="auto" hidden></div>
                 <textarea rows="2" dir="auto" required></textarea>
@@ -5016,6 +5018,7 @@ class Workspace {
   publishLanguage(code) {
     this.language = code;
     this.find("#room-comments-title").textContent = roomCommentLabels[code][0];
+    this.find(".room-show-resolved span").textContent = roomReopenLabels[code][2];
     const room = this.tabs.get(this.active)?.room;
     if (room) this.renderRoomComments(room);
     this.labelFind();
@@ -6282,6 +6285,13 @@ class Workspace {
       }
     };
     const comments = this.find(".room-comments");
+    const showResolved = comments.querySelector(".room-show-resolved input");
+    try { showResolved.checked = localStorage.getItem(showResolvedKey) === "on"; } catch {}
+    showResolved.onchange = () => {
+      try { localStorage.setItem(showResolvedKey, showResolved.checked ? "on" : "off"); } catch {}
+      const room = this.tabs.get(this.active)?.room;
+      if (room) this.renderRoomComments(room);
+    };
     const composer = comments.querySelector("textarea");
     const submitComment = () => comments.querySelector("button[type=submit]");
     comments.querySelector(".room-reply-cancel").onclick = () => {
@@ -6308,7 +6318,7 @@ class Workspace {
       const text = composer.value.trim();
       if (!room?.hasDocument || room.posting || !text) return;
       const { page: pageId, visit } = this.state;
-      const threadId = room.replyTarget?.id;
+      const thread = room.replyTarget;
       const key = this.roomDraftKey(room);
       const failure = () => this.roomError(comments, roomCommentLabels[this.language][3]);
       if (this.busy) return failure();
@@ -6318,7 +6328,7 @@ class Workspace {
         submitComment().disabled = true;
         comments.querySelector(".room-error").hidden = true;
         try {
-          const target = threadId === undefined ? this.roomViewport() : { threadId };
+          const target = thread ? { threadId: thread.id, replyToResolved: thread.resolved } : this.roomViewport();
           if (!target) throw Error("Missing viewport");
           await this.ask(tab.worker, { op: "roomAddComment", roomId: room.id, pageId, visit, ...target, text });
           room.drafts.delete(key);
@@ -6491,17 +6501,19 @@ class Workspace {
   roomDraftKey(room) {
     return JSON.stringify([this.state.page, room.replyTarget?.id]);
   }
-  resolveRoomComment(room, threadId) {
+  toggleRoomResolution(room, thread) {
     const tab = this.tabs.get(this.active);
     if (tab?.room !== room || !room.hasDocument) return;
     const comments = this.find(".room-comments");
-    const failure = () => this.roomError(comments, roomResolveLabels[this.language][1]);
+    const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
+    const failure = () => this.roomError(comments, labels[this.language][1]);
     if (this.busy) return failure();
     const { page: pageId, visit } = this.state;
     return this.run(async () => {
       comments.querySelector(".room-error").hidden = true;
       try {
-        await this.ask(tab.worker, { op: "roomResolveComment", roomId: room.id, pageId, visit, threadId });
+        const op = thread.resolved ? "roomReopenComment" : "roomResolveComment";
+        await this.ask(tab.worker, { op, roomId: room.id, pageId, visit, threadId: thread.id });
       } catch {
         if (!this.closed && this.tabs.get(this.active)?.room === room) failure();
       }
@@ -6547,14 +6559,17 @@ class Workspace {
   }
   renderRoomComments(room) {
     this.find(".room-comments .room-error").hidden = true;
-    const threads = room.comments.filter(thread => thread.pageId === this.state.page);
+    const showResolved = this.find(".room-show-resolved input");
+    const threads = room.comments.filter(thread => thread.pageId === this.state.page &&
+      (showResolved.checked || !thread.resolved));
     const previous = room.replyTarget;
     room.replyTarget = threads.find(thread => thread.id === previous?.id);
     const list = this.find(".room-comments ol");
     const focused = this.host.shadowRoot.activeElement;
     // A page change or peer resolution can remove the target mid-keystroke.
     // Don't redirect typing or Enter into the new-comment composer.
-    if (previous && !room.replyTarget && focused?.closest(".room-comments") && !list.contains(focused))
+    if (previous && !room.replyTarget && focused !== showResolved &&
+        focused?.closest(".room-comments") && !list.contains(focused))
       list.focus({ preventScroll: true });
     this.renderRoomDraft(room);
     const entry = ({ author, text }) => {
@@ -6581,7 +6596,8 @@ class Workspace {
         header.append(button);
       };
       action("reply", roomReplyLabels[this.language][0], () => this.selectRoomReply(room, thread));
-      action("resolve", roomResolveLabels[this.language][0], () => this.resolveRoomComment(room, thread.id));
+      const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
+      action("resolve", labels[this.language][0], () => this.toggleRoomResolution(room, thread));
       item.append(header, body);
       for (const response of thread.replies) {
         const article = document.createElement("article");

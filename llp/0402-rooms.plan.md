@@ -16,6 +16,7 @@
 | `0402/browser-comments` | Each WebRTC peer can post a page comment from Share and see the other peer's author and text. Blank input creates no thread. (Step 7) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-replies` | Share keeps drafts per thread. Both WebRTC peers see the reply author and text under the selected thread and both saved copies become dirty. (Step 8) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-resolution` | Either WebRTC peer can resolve a thread in Share. Both open lists drop it, both copies become dirty and both saved FIGs keep its replies. An interrupted reply cannot post a separate draft. (Step 9) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-reopen` | Each peer can reveal resolved threads locally and reopen one in Share. Both WebRTC copies become dirty, retain their drafts and save the reopened conversation in FIG. Replying to a resolved thread also reopens it. (Step 10) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -91,7 +92,13 @@ replacing the submit button when its draft changes protected typing
 and a held press during remote resolution. Dropping the guest update
 left the host clean with its thread open.
 
-Next, show resolved threads on request and reopen one in Share.
-Check both peers' lists and restoration of the unsent reply.
+[Step 10 evidence](../evidence/0402.md#step-10-web-room-reopening) covers
+Show resolved comments and Reopen in Share. The filter was missing on
+the Step 9 base. Each browser now remembers its own filter. Both peers
+reopened threads, recovered their reply drafts and saved the conversations.
+Dropping the guest update left the host clean with its thread resolved.
+
+Next, show current-page comment pins on the web canvas and check their
+positions through pan and zoom and their visibility after peer resolution.
 LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
