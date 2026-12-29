@@ -17,14 +17,14 @@ TAFFY = "taffy-15f262bc037c8d91ec6b6cebdb1a736e65d68389"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–35)")
-    parser.add_argument("--step", choices=tuple(map(str, range(1, 36))), default="1",
-                        help="session suite (1–3), FIG worker (4), or web workspace (5–35)")
+    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–36)")
+    parser.add_argument("--step", choices=tuple(map(str, range(1, 37))), default="1",
+                        help="session suite (1–3), FIG worker (4), or web workspace (5–36)")
     parser.add_argument("--suppress-gap-paint", action="store_true", help="steps 5 and 12 negative control")
-    parser.add_argument("--stale-save-bytes", action="store_true", help="steps 6, 13 and 29–35 negative control")
+    parser.add_argument("--stale-save-bytes", action="store_true", help="steps 6, 13 and 29–36 negative control")
     parser.add_argument("--suppress-padding-paint", action="store_true", help="steps 7–9 negative control")
     parser.add_argument("--suppress-alignment-paint", action="store_true", help="step 10 negative control")
-    parser.add_argument("--suppress-sizing-paint", action="store_true", help="steps 11 and 35 negative control")
+    parser.add_argument("--suppress-sizing-paint", action="store_true", help="steps 11, 35 and 36 negative control")
     parser.add_argument("--suppress-grid-mode-paint", action="store_true", help="step 14 negative control")
     parser.add_argument("--suppress-wrap-paint", action="store_true", help="step 15 negative control")
     parser.add_argument("--suppress-fill-paint", action="store_true", help="step 16 negative control")
@@ -36,14 +36,14 @@ def main():
     args = parser.parse_args()
     if args.suppress_gap_paint and args.step not in ("5", "12"):
         parser.error("--suppress-gap-paint requires --step 5 or 12")
-    if args.stale_save_bytes and args.step not in ("6", "13", "29", "30", "31", "32", "33", "34", "35"):
-        parser.error("--stale-save-bytes requires --step 6, 13 or 29–35")
+    if args.stale_save_bytes and args.step not in ("6", "13") and not 29 <= int(args.step) <= 36:
+        parser.error("--stale-save-bytes requires --step 6, 13 or 29–36")
     if args.suppress_padding_paint and args.step not in ("7", "8", "9"):
         parser.error("--suppress-padding-paint requires --step 7, 8 or 9")
     if args.suppress_alignment_paint and args.step != "10":
         parser.error("--suppress-alignment-paint requires --step 10")
-    if args.suppress_sizing_paint and args.step not in ("11", "35"):
-        parser.error("--suppress-sizing-paint requires --step 11 or 35")
+    if args.suppress_sizing_paint and args.step not in ("11", "35", "36"):
+        parser.error("--suppress-sizing-paint requires --step 11, 35 or 36")
     if args.suppress_grid_mode_paint and args.step != "14":
         parser.error("--suppress-grid-mode-paint requires --step 14")
     if args.suppress_wrap_paint and args.step != "15":
@@ -137,8 +137,8 @@ def main():
                 command.append("--alignment")
             if args.step == "11":
                 command.append("--sizing")
-            if args.step == "35":
-                command.extend(["--min-width", "--bun", bun])
+            if args.step in ("35", "36"):
+                command.extend(["--width-limit", "minWidth" if args.step == "35" else "maxWidth", "--bun", bun])
             if args.step == "12":
                 command.append("--grid-gaps")
             if args.step == "13":

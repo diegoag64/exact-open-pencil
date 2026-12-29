@@ -10,7 +10,9 @@ computeAllLayouts(graph);
 const [page] = graph.getPages();
 const root = graph.getChildren(page.id).find(node => node.id === expected[0].id);
 assert.ok(root, "Downloaded FIG in Core: missing Column");
-assert.equal(root[field], JSON.parse(value), "Downloaded FIG in Core: " + field);
+if (field === "widthLimits") {
+  assert.deepEqual({ minWidth: root.minWidth, maxWidth: root.maxWidth }, JSON.parse(value), "Downloaded FIG in Core: width limits");
+} else assert.equal(root[field], JSON.parse(value), "Downloaded FIG in Core: " + field);
 const box = ({ id, name, width, height }, x, y) => ({ id, name, x, y, width, height });
 const boxes = [box(root, root.x, root.y), ...graph.getChildren(root.id).map(child =>
   box(child, root.x + child.x, root.y + child.y))];

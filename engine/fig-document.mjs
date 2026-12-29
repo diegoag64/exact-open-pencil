@@ -367,6 +367,9 @@ function supportedBox(n) {
   if (n.type === "SLIDE_GRID")
     return [n.width, n.height].every(size => Number.isFinite(size) && size >= 0);
   if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
+  // Max W can collapse a frame to zero, including before switching to Fixed.
+  // Overflowing children still go through the actual ink budget in render().
+  if (frameTypes.has(n.type) && n.width === 0) return fitsRaster(1, n.height);
   if (n.type === "SHAPE_WITH_TEXT") return supportedShapeWithTextSize(n.width, n.height);
   if (vectorLayer(n) || n.type === "GROUP" || n.type === "CONNECTOR") return n.width >= 0 && n.height >= 0 &&
     fitsRaster(Math.max(1, n.width), Math.max(1, n.height));
@@ -766,6 +769,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const roundedWidth = Math.round(n.width);
       if (n.minWidth != null || (roundedWidth > 0 && roundedWidth <= MAX_LAYOUT_LENGTH))
         row.minWidth = n.minWidth;
+      if (n.maxWidth != null || (roundedWidth >= 0 && roundedWidth <= MAX_LAYOUT_LENGTH))
+        row.maxWidth = n.maxWidth;
       row.paddingTop = n.paddingTop;
       row.paddingRight = n.paddingRight;
       row.paddingBottom = n.paddingBottom;
