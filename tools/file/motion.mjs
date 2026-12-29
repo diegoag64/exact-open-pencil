@@ -334,6 +334,14 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await expect(board).toHaveAttribute("data-dirty", "false");
   await save(name + "-resaved", "deck", 0, page);
   console.log("PASS", name, "new final row, picked slide, history, presenter and clean reopen");
+  await open("tall-deck", "deck");
+  await checkPosition(1, initial);
+  await newRow.click();
+  await expect(page.locator("output.error")).toHaveText("This page has unsupported layers.");
+  await checkPosition(1, initial);
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  console.log("PASS", name, "refuses a new row beyond the grid raster limit");
   await open("wide-deck", "deck");
   await checkPosition(1, initial);
   await next.click();

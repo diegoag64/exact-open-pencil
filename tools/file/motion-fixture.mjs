@@ -110,11 +110,12 @@ if (process.argv.includes("compare")) {
     assert.ok(section && !original.layers.some(node => node.id === section.id));
     const holder = original.layers.find(node => node.type === "SLIDE_GRID");
     const opening = original.layers.find(node => node.id === holder.childIds[0]);
-    const blueSlide = original.layers.find(node => node.id === opening.childIds.shift());
+    const movingId = opening.childIds.shift();
+    const blueSlide = original.layers.find(node => node.id === movingId);
     holder.childIds.push(section.id);
     holder.height = 350;
     original.layers.push({ ...opening, id: section.id, name: "Section", childIds: [blueSlide.id],
-      x: 0, y: 250, width: 200, height: 100, layoutMode: "HORIZONTAL", layoutWrap: "WRAP",
+      x: 0, y: 250, width: 940, height: 100, layoutMode: "HORIZONTAL", layoutWrap: "WRAP",
       layoutAlignSelf: "STRETCH", itemSpacing: 240, counterAxisSpacing: 240 });
     Object.assign(blueSlide, { parentId: section.id, x: 0, y: 0 });
     original.order = ["Green", "Red", "Blue"];
@@ -217,6 +218,9 @@ if (process.argv.includes("compare")) {
   orderGraph.updateNode(remaining.childIds[0], { x: 520 });
   orderGraph.updateNode(greenId, { x: 520 });
   await Bun.write(fig("new-row", "deck"), (await figFormat.writeDocument(orderGraph)).data);
+  orderGraph.updateNode(remaining.id, { y: 8050 });
+  await Bun.write(fig("tall-deck", "deck"), (await figFormat.writeDocument(orderGraph)).data);
+  orderGraph.updateNode(remaining.id, { y: 150 });
   orderGraph.updateNode(greenId, { x: 20 });
   orderGraph.insertChildAt(greenId, remaining.id, 0);
   orderGraph.insertChildAt(skippedId, remaining.id, 1);

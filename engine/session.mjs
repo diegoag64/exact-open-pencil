@@ -729,8 +729,11 @@ function placeManualSection(graph, grid, row, slide) {
     }
   }
   const y = bottom + Math.max(0, grid.itemSpacing);
-  graph.updateNode(row.id, { y, width: slide.width, height: slide.height });
-  graph.updateNode(grid.id, { width: Math.max(grid.width, slide.width), height: Math.max(grid.height, y + slide.height) });
+  // Stretch across the available width as in Core's vertical grid, so the
+  // next slide placed here can sit beside the first one.
+  const width = Math.max(grid.width, slide.width);
+  graph.updateNode(row.id, { y, width, height: slide.height });
+  graph.updateNode(grid.id, { width, height: Math.max(grid.height, y + slide.height) });
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
