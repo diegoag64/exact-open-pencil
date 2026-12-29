@@ -104,6 +104,41 @@ window.exchange = async message => {
             script.write("""
 const gridExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testHoldPasteDecode") {
+    // Only this disposable tab is armed. Keep the real bitmap pending at
+    // the decoder boundary while the workspace sends Close to WebKit.
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const exchange = window.exchange;
+    const decode = window.createImageBitmap;
+    let paste, size;
+    window.exchange = async request => {
+      if (request.op === "testAwaitDecode") {
+        const timeout = setTimeout(() => started.reject(Error("PNG decode did not start")), 3000);
+        return started.promise.finally(() => clearTimeout(timeout));
+      }
+      if (request.op === "testReleaseDecode") {
+        release.resolve();
+        const outcome = await paste.then(() => "committed", error => error.code ?? String(error));
+        const graph = self.viewportTestGraph();
+        return JSON.stringify({ outcome, size, nodes: graph.nodes.size, images: graph.images.size });
+      }
+      if (request.op !== "transfer" || request.action !== "paste") return exchange(request);
+      window.createImageBitmap = async (...args) => {
+        const pending = decode.apply(window, args);
+        if (args[0].type !== "image/png") return pending;
+        window.createImageBitmap = decode;
+        started.resolve("true");
+        const bitmap = await pending;
+        size = [bitmap.width, bitmap.height];
+        await release.promise;
+        return bitmap;
+      };
+      paste = exchange(request);
+      return paste;
+    };
+    return "true";
+  }
   if (message.op === "testTransferFixture") {
     const graph = self.viewportTestGraph();
     const photo = graph.getNode(message.photo);
@@ -1009,12 +1044,14 @@ def verify_transfer(product, folder, bun, visual_out=None):
     (folder / "welcome.done").touch()
     result = launch(product, folder, "canvas-transfer", "wait:22000", "light")
     assert "native canvas transfer passed" in result, result
+    assert "Passed Close during PNG decode" in result, result
     svg_capture = folder / "svg-placement.png"
     assert "Passed background SVG paste, file drop, history and vector editing" in result and svg_capture.exists(), result
     field_capture = folder / "transfer-field.png"
     assert "Passed native X field paste after PNG Redo" in result and field_capture.exists(), result
     if visual_out is not None:
         visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(folder / "canvas-transfer-host.png", visual_out / "transfer-close.png")
         for capture in (svg_capture, field_capture):
             shutil.copy(capture, visual_out / capture.name)
     print("Passed background SVG paste, file drop, history and vector editing", flush=True)
