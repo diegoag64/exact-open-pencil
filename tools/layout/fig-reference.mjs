@@ -21,7 +21,8 @@ const flexWrap = step === "15";
 const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
-const cancelSpacing = step === "32";
+const navigation = step === "33";
+const cancelSpacing = step === "32" || navigation;
 const gapEditor = step === "30" || step === "31" || (cancelSpacing && canvasMode === "column");
 const canvasGap = step === "20" || crossGap || gapEditor;
 const canvasPadding = cancelSpacing && !gapEditor ? canvasMode : {
@@ -225,6 +226,10 @@ if (canvasMode === "shader-column") {
   graph.updateNode(frame.id, { effects: [effect],
     pluginData: withShaderPaints(frame, frame.fills, [shader], [effect]) });
 }
+if (navigation) {
+  const other = graph.addPage("Other page");
+  graph.createNode("RECTANGLE", other.id, { name: "Destination", width: 80, height: 80 });
+}
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "layout.fig"), data);
 
@@ -310,7 +315,17 @@ if (gridReopen) {
   edit.update(value);
   const preview = boxes();
   marks.push(tick());
-  if (cancelSpacing) {
+  if (navigation) {
+    const [first, other] = reference.getPages();
+    await editor.switchPage(other.id);
+    if (editor.state.currentPageId !== other.id || edit.edit.value) throw Error("Pinned page change failed");
+    await editor.switchPage(first.id);
+    edit.update(value + 1);
+    edit.commit(value + 1);
+    if (reference.getNode(id)[field] !== start || editor.undo.canUndo ||
+        JSON.stringify(boxes()) !== JSON.stringify(trace[0])) throw Error("Pinned page cancellation failed");
+    editor.select([id]);
+  } else if (cancelSpacing) {
     editor.clearSelection();
     if (edit.edit.value) throw Error("Pinned editor stayed open after deselection");
     edit.update(value + 1);
@@ -330,7 +345,21 @@ if (gridReopen) {
     trace.push(boxes());
   }
   const overlaps = [];
-  if (cancelSpacing) {
+  if (navigation) {
+    editor.undo.undo();
+    editor.select([id]);
+    open(marks[1]);
+    edit.update(value + 1);
+    const replacement = await figFormat.readDocument({ name: "Layout.fig", data });
+    editor.replaceGraph(replacement.graph);
+    if (edit.edit.value) throw Error("Pinned editor stayed open after graph replacement");
+    edit.update(value + 2);
+    edit.commit(value + 2);
+    if (reference.getNode(id)[field] !== value || JSON.stringify(boxes()) !== JSON.stringify(trace[1]) ||
+        editor.graph.getNode(id)[field] !== start || editor.undo.canUndo || editor.undo.canRedo)
+      throw Error("Pinned graph cancellation failed");
+    console.log("Pinned " + field + " cancelled on page change and graph replacement");
+  } else if (cancelSpacing) {
     editor.undo.undo();
     editor.select([id]);
     open(marks[1]);
