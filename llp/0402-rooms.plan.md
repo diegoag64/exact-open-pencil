@@ -3,7 +3,7 @@
 **Type:** Plan
 **Status:** Active
 **Governs:** `engine/room-info.mjs`, `engine/room-transport.mjs`, `engine/room-browser-transport.mjs`, `engine/room-port.mjs`, `engine/room-voice.mjs`, `engine/yjs-room.mjs`, `tools/rooms.py`, `tools/rooms/`
-**Source:** `packages/collab/src/graph-sync.ts`, `packages/collab/src/shared-tree`, `src/app/collab/transport/trystero.ts`, `packages/docs/user-guide/collaboration.md`, `src/app/comments`, `packages/collab/tests`, `tests/integration/collab`, `tests/e2e/collab`, `tests/e2e/comments`
+**Source:** `packages/collab/src/graph-sync.ts`, `packages/collab/src/shared-tree`, `src/app/collab/transport/trystero.ts`, `packages/docs/user-guide/collaboration.md`, `src/app/comments`, `src/components/comments`, `src/theme/comments.ts`, `packages/scene-graph/src/comments/threads.ts`, `packages/collab/tests`, `tests/integration/collab`, `tests/e2e/collab`, `tests/e2e/comments`
 **Related:** LLP 0202, LLP 0301
 
 ## Properties
@@ -17,6 +17,7 @@
 | `0402/browser-replies` | Share keeps drafts per thread. Both WebRTC peers see the reply author and text under the selected thread and both saved copies become dirty. (Step 8) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-resolution` | Either WebRTC peer can resolve a thread in Share. Both open lists drop it, both copies become dirty and both saved FIGs keep its replies. An interrupted reply cannot post a separate draft. (Step 9) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-reopen` | Each peer can reveal resolved threads locally and reopen one in Share. Both WebRTC copies become dirty, retain their drafts and save the reopened conversation in FIG. Replying to a resolved thread also reopens it. (Step 10) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-pins` | Web room pins follow a shared layer on both peers. Each pane shows its own page at the displayed pan and zoom, with fixed-size pins that respect the local resolved filter. (Step 11) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -100,7 +101,15 @@ Held clicks and repeated Enter cannot reverse a resolution change, and
 Enter on the filter leaves the separate draft unsent.
 Dropping the guest update left the host clean with its thread resolved.
 
-Next, show current-page comment pins on the web canvas and check their
-positions through pan and zoom and their visibility after peer resolution.
+[Step 11 evidence](../evidence/0402.md#step-11-web-room-canvas-pins) covers
+32 px web room pins. The worker reads the current anchor from the shared
+graph. Each pane places pins with the camera it draws, including the pan
+preview. The two WebRTC peers checked moves, split pages, following,
+local resolved visibility, reopening and leaving. The base lacked pins.
+Ignoring the horizontal pan preview misplaced the tip by 60 px.
+
+Next, group nearby pins at the pinned screen-space threshold and check
+that zooming in separates them and resolving a thread updates the group.
+Pin interaction and native room controls remain open.
 LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.

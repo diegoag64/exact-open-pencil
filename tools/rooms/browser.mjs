@@ -37,6 +37,8 @@ const browser = await chromium.launch();
 let networkRequests = 0;
 
 const comments = page => page.getByRole("list", { name: "Comments on this page" }).getByRole("listitem");
+const pins = page => page.locator('[data-slot="comment-pin"]');
+const spacingPin = page => page.getByRole("img", { name: "Trystero guest: Check the spacing <16 px>" });
 const dirty = (page, before) => page.waitForFunction(
   revision => !workspace.busy && workspace.state.dirty && workspace.state.revision > revision, before);
 
@@ -118,7 +120,56 @@ async function checkReplies(host, guest) {
   console.log("PASS threaded WebRTC replies, author, multiline text, drafts and both dirty states");
 }
 
-async function checkComments(host, guest) {
+async function checkPinPlacement(host, guest, moveLayer) {
+  const share = host.getByRole("button", { name: "Share", exact: true });
+  await share.click();
+  const center = async page => page.evaluate(() => {
+    const canvas = workspace.activeCanvas();
+    const box = canvas.getBoundingClientRect();
+    return { x: box.x + canvas.clientWidth / 2, y: box.y + canvas.clientHeight / 2 };
+  });
+  const tip = async (page, dx, dy) => {
+    const { x, y } = await center(page);
+    await expect.poll(async () => {
+      const box = await spacingPin(page).boundingBox();
+      return box && [box.x - x, box.y + box.height - y, box.width, box.height];
+    }).toEqual([dx, dy, 32, 32]);
+  };
+  await expect(spacingPin(host)).toHaveText("TG");
+  await tip(host, 0, 0);
+  await tip(guest, 0, 0);
+  // The guest posted at (80,60), 40px into the shared layer.
+  await moveLayer(60);
+  await tip(host, 20, 0);
+  await tip(guest, 20, 0);
+  await moveLayer(40);
+  await tip(host, 0, 0);
+  await tip(guest, 0, 0);
+  const { x, y } = await center(host);
+  await host.mouse.move(x + 8, y - 8);
+  await host.mouse.down({ button: "middle" });
+  await host.mouse.move(x + 68, y + 37, { steps: 4 });
+  await tip(host, 60, 45);
+  await host.mouse.up({ button: "middle" });
+  await host.waitForFunction(() => !workspace.busy);
+  await tip(host, 60, 45);
+  await host.locator(".single-zoom select").selectOption("2");
+  await tip(host, 120, 90);
+  await tip(guest, 0, 0);
+  await host.evaluate(() => workspace.command("splitRight"));
+  const panes = host.locator("section:visible");
+  await expect(pins(panes.first())).toHaveCount(1);
+  await expect(pins(panes.nth(1))).toHaveCount(1);
+  await host.evaluate(() => workspace.command("nextPage"));
+  await expect(pins(panes.nth(1))).toHaveCount(0);
+  await expect(pins(panes.first())).toHaveCount(1);
+  await host.evaluate(() => workspace.command("closePane", { index: 1 }));
+  await tip(host, 120, 90);
+  await share.click();
+  console.log("PASS WebRTC pin tip follows layer, middle-drag preview, release, 200% zoom and split pages");
+}
+
+async function checkComments(host, guest, moveLayer) {
   const composer = guest.getByRole("textbox", { name: "Add a comment" });
   const post = guest.getByRole("button", { name: "Post comment" });
   assert.equal(await composer.count(), 1, "joined room is missing the comment composer");
@@ -150,7 +201,13 @@ async function checkComments(host, guest) {
     assert.equal(await comments(page).locator("p").textContent(), "Check the spacing\n<16 px>");
   }
   await expect(hostComposer).toHaveValue("Looks good");
-  if (!negativeControl) await host.waitForFunction(() => !workspace.busy && workspace.state.dirty);
+  if (!negativeControl) {
+    await host.waitForFunction(() => !workspace.busy && workspace.state.dirty);
+    await checkPinPlacement(host, guest, moveLayer);
+  } else {
+    await expect(pins(guest)).toHaveCount(1);
+    await expect(pins(host)).toHaveCount(0);
+  }
   await host.getByRole("button", { name: "Post comment" }).click();
   await expect(hostComposer).toHaveValue("");
   for (const page of [guest, host]) {
@@ -163,6 +220,13 @@ async function checkComments(host, guest) {
   assert.equal(await comments(guest).last().getByRole("button", { name: "Resolve" }).count(), 1,
     "Share is missing Resolve on the host thread");
   if (negativeControl) return;
+  for (const page of [host, guest]) await expect(pins(page)).toHaveCount(2);
+  if (process.env.ROOM_PINS_SCREENSHOT) {
+    const share = host.getByRole("button", { name: "Share", exact: true });
+    await share.click();
+    await host.screenshot({ path: process.env.ROOM_PINS_SCREENSHOT });
+    await share.click();
+  }
   const list = guest.getByRole("list", { name: "Comments on this page" });
   await expect(list).toHaveAttribute("tabindex", "0");
   await guest.waitForFunction(() => !workspace.busy);
@@ -198,9 +262,11 @@ async function checkFollowDuringReply(host, guest) {
   await guest.keyboard.press("Enter");
   await guest.waitForFunction(() => !workspace.busy);
   assert.equal(await comments(guest).count(), 0, "reply fragment posted on the followed page");
+  for (const page of [host, guest]) await expect(pins(page)).toHaveCount(0);
   await expect(guest.getByRole("textbox", { name: "Add a comment" })).toHaveValue("");
   await host.evaluate(() => workspace.command("previousPage"));
   await guest.waitForFunction(page => !workspace.busy && workspace.state.page === page, original);
+  for (const page of [host, guest]) await expect(pins(page)).toHaveCount(3);
   await guest.getByRole("button", { name: "Unfollow Trystero host" }).click();
   await reply.click();
   await expect(composer).toHaveValue("Still writing");
@@ -273,6 +339,8 @@ async function checkResolution(host, guest) {
   for (const page of [host, guest]) {
     await expect(comments(page)).toHaveCount(1);
     await expect(comments(page)).toContainText("Long comment");
+    await expect(pins(page)).toHaveCount(1);
+    await expect(spacingPin(page)).toHaveCount(0);
     const resolved = (await savedComments(page)).filter(thread => thread.resolved && thread.resolvedAt && !thread.deleted);
     assert.equal(resolved.length, 2);
     const conversation = resolved.find(thread => thread.text === "Looks good");
@@ -308,6 +376,9 @@ async function checkReopen(host, guest) {
   await expect(reopen).toHaveAccessibleDescription(text);
   if (!negativeControl) {
     await expect(comments(guest)).toHaveCount(3);
+    await expect(pins(guest)).toHaveCount(3);
+    await expect(spacingPin(guest)).toHaveCSS("filter", "grayscale(1)");
+    await expect(pins(host)).toHaveCount(1);
     await expect(thread(guest, text).getByRole("article")).toHaveCount(2);
     await expect(comments(host)).toHaveCount(1);
     const nextWorkspace = await guest.context().newPage();
@@ -360,6 +431,8 @@ async function checkReopen(host, guest) {
   for (const page of [host, guest]) {
     await expect(comments(page)).toHaveCount(3);
     await expect(action(page, spacing, "Resolve")).toBeVisible();
+    await expect(spacingPin(page)).toHaveCSS("filter", "none");
+    await expect(pins(page)).toHaveCount(3);
   }
   await action(guest, spacing, "Reply").click();
   await expect(guest.getByRole("textbox", { name: "Reply" })).toHaveValue("Still writing");
@@ -504,9 +577,14 @@ async function checkTrystero(origin) {
     await waitPeers();
     assert.equal(relay.stats.connects, 2);
     assert.ok(relay.stats.deliveries > 0, "the MQTT relay did not deliver cross-context signaling");
-    await move(host, 40);
-    await waitX(guest, 40);
-    await checkComments(host, guest);
+    const moveLayer = async x => {
+      await host.waitForFunction(() => !workspace.busy);
+      await move(host, x);
+      await Promise.all(pages.map(page => waitX(page, x)));
+    };
+    await moveLayer(40);
+    await Promise.all(pages.map(page => page.evaluate(() => workspace.navigate(0, { x: 80, y: 60, zoom: 1 }))));
+    await checkComments(host, guest, moveLayer);
     if (!negativeControl) await checkFollowDuringReply(host, guest);
     await checkResolution(host, guest);
     await checkReopen(host, guest);
@@ -548,6 +626,14 @@ async function checkTrystero(origin) {
       assert.deepEqual(errors, []);
       assert.deepEqual(relay.errors, []);
       await host.screenshot({ path: process.env.ROOM_TRYSTERO_SCREENSHOT || "/tmp/0402-step6-rooms.png" });
+      await expect(pins(guest)).toHaveCount(3);
+      await button(panel(guest), "Leave").click();
+      await expect(pins(guest)).toHaveCount(0);
+      await expect(pins(host)).toHaveCount(3);
+      // A fresh room seeded from the detached copy has no incoming edit to trigger a paint.
+      await button(guest, "Share").click();
+      await expect(comments(guest)).toHaveCount(3);
+      await expect(pins(guest)).toHaveCount(3);
       console.log("PASS cross-context Trystero discovery, bidirectional edits and offline convergence after WebRTC reconnect");
     }
     console.log(JSON.stringify({ mqtt: relay.stats, networkRequests, negativeControl }));

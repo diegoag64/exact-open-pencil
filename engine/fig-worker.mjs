@@ -5,6 +5,7 @@ import { attachBrowserAutomationTransport } from "./automation-browser.mjs";
 import { createPortRoomTransport } from "./room-port.mjs";
 import { openYjsRoom } from "./yjs-room.mjs";
 import { liveReplies } from "@open-pencil/scene-graph/comments";
+import { darkenForContrast } from "@open-pencil/scene-graph/color";
 import { createAgentHost } from "./agent-host.mjs";
 
 // One worker owns the loaded graph, the editor and its original archive.
@@ -34,6 +35,12 @@ function leaveRoom() {
   activeRoom?.room.leave();
 }
 
+// PersonAvatar uses the first peer color for guest comments without an author color.
+function pinFill(color = { r: 0.96, g: 0.26, b: 0.21 }) {
+  const { r, g, b } = darkenForContrast({ ...color, a: 1 });
+  return `rgb(${[r, g, b].map(channel => Math.floor(channel * 255)).join(" ")})`;
+}
+
 function attachRoom(module, { roomId, seed, guestName }, port) {
   const session = module.automationSession();
   if (!session || !port || activeRoom) throw Error("Cannot attach room to this document");
@@ -55,8 +62,11 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
         following: room.getFollowingPeerId() };
       // Cursor and viewport updates must not re-send the document's threads.
       if (binding.includeComments) {
-        roomState.comments = room.getComments({ includeResolved: true }).map(thread => ({
+        const threads = room.getComments({ includeResolved: true });
+        binding.hasAnchors = threads.some(thread => thread.nodeId);
+        roomState.comments = threads.map(thread => ({
           id: thread.id, pageId: thread.pageId, author: thread.author, text: thread.text, resolved: thread.resolved,
+          ...room.commentPosition(thread), fill: pinFill(thread.authorColor),
           replies: liveReplies(thread).map(({ author, text }) => ({ author, text })),
         }));
         binding.includeComments = false;
@@ -67,6 +77,12 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
   binding.room = openYjsRoom({
     roomId, session, seed, joinRoom: () => createPortRoomTransport(port, enqueueRoomEvent),
     onPresenceChange: publish,
+    // Local layer edits already refresh the canvas but can also move anchored threads.
+    onLocalEdit() {
+      if (!binding.hasAnchors) return;
+      binding.includeComments = true;
+      publish();
+    },
     onDocumentChange: documentChanged,
     onFollowViewport: roomViewport => self.postMessage({ roomViewport }),
     onLeave: () => {
