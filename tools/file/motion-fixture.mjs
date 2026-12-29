@@ -123,6 +123,25 @@ if (process.argv.includes("compare")) {
     assert.deepEqual(sectioned, original);
     console.log("PASS Core reopens", name, "new row layout and identity through Undo, Redo and a second save");
 
+    const inserted = await savedDeck(name + "-insert");
+    assert.deepEqual(await savedDeck(name + "-insert-undo"), await savedDeck("new-row"));
+    assert.deepEqual(await savedDeck(name + "-insert-redo"), inserted);
+    assert.deepEqual(await savedDeck(name + "-insert-resaved"), inserted);
+    // Same slide and section defaults as append. The 30-unit gap leaves
+    // 70 units to make up by moving Closing down.
+    const middle = inserted.layers.find(node => node.type === "SLIDE_ROW" && node.name === "Section");
+    assert.ok(middle && !original.layers.some(node => node.id !== section.id && node.id === middle.id));
+    const closing = original.layers.find(node => node.id === holder.childIds[1]);
+    holder.childIds = [opening.id, middle.id, closing.id];
+    holder.height = 320;
+    closing.y = 220;
+    Object.assign(original.layers.find(node => node.id === section.id), { id: middle.id, y: 120 });
+    blueSlide.parentId = middle.id;
+    original.order = ["Green", "Blue", "Red"];
+    for (const deck of [original, inserted]) deck.layers.sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(inserted, original);
+    console.log("PASS Core reopens", name, "inserted section ID, layout, order, Undo, Redo and second save");
+
     const fitted = await savedDeck(name + "-fitted");
     const rows = fitted.layers.filter(node => node.type === "SLIDE_ROW");
     assert.deepEqual(rows.map(row => [row.name, row.y]), [["Closing", 20], ["Section", 250]]);
