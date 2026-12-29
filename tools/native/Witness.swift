@@ -9489,19 +9489,26 @@ extension Board {
     return window.performKeyEquivalent(with: key)
   }
 
+  @discardableResult
+  private func dispatchShortcut(_ window: NSWindow, _ key: String, _ code: UInt16,
+                                _ flags: NSEvent.ModifierFlags = .command) -> Bool {
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+    // A hidden test window never becomes key by itself. AppKit asks the key
+    // window, then the menu bar, then types the key.
+    window.becomeKey()
+    let handled = window.performKeyEquivalent(with: event)
+    if !handled, NSApp.mainMenu?.performKeyEquivalent(with: event) != true {
+      window.sendEvent(event)
+    }
+    return handled
+  }
+
   private func verifyShortcuts(_ window: NSWindow) async throws {
     @discardableResult
     func press(_ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) async throws -> Bool {
-      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
-      // A hidden test window never becomes key by itself. AppKit asks the key
-      // window, then the menu bar, then types the key.
-      window.becomeKey()
-      let handled = window.performKeyEquivalent(with: event)
-      if !handled, NSApp.mainMenu?.performKeyEquivalent(with: event) != true {
-        window.sendEvent(event)
-      }
+      let handled = dispatchShortcut(window, key, code, flags)
       try await Task.sleep(nanoseconds: 350_000_000)
       try await settle()
       return handled
@@ -10262,8 +10269,55 @@ extension Board {
     print("Passed native X field paste after PNG Redo at revision", before.revision)
   }
 
+  private func closeDuringPasteDecode(width: Int, height: Int) async throws {
+    struct DecodeResult: Decodable {
+      let size: [Int]
+      let nodes, images: Int
+      let outcome: String
+    }
+    let survivors = order
+    newDesign()
+    try await settle()
+    let closing = active
+    let parked = tabs
+    guard let engine, let clean = state, order == survivors + [closing], !clean.dirty,
+          let window, window.makeFirstResponder(self) else { throw Failure("Missing clean Paste tab") }
+    let armed: Bool = try await engine.request(["op": "testHoldPasteDecode"])
+    guard armed, shortcut("v", code: 9), busy else { throw Failure("PNG Paste did not start") }
+    let started: Bool = try await engine.request(["op": "testAwaitDecode"])
+    guard started, canvasTransfer != nil, active == closing else { throw Failure("PNG Paste left decode") }
+    dispatchShortcut(window, "w", 13)
+    // Contract may dispatch Close on the next turn. Releasing before the
+    // workspace asks for cancellation would race the ordinary Paste commit.
+    let deadline = ContinuousClock.now + .seconds(3)
+    while afterTransfer == nil && .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    guard afterTransfer != nil, busy, active == closing else { throw Failure("Close bypassed pending Paste") }
+    let result: DecodeResult = try await engine.request(["op": "testReleaseDecode"])
+    guard result.size == [width, height], result.outcome == "CANCELLED",
+          result.nodes == clean.nodes, result.images == 0 else {
+      throw Failure("Late PNG Paste \(result.outcome) \(result.size), \(result.nodes) nodes, \(result.images) images")
+    }
+    try await settle()
+    guard order == survivors, active == survivors.last, tabs[closing] == nil, pendingClose == nil else {
+      throw Failure("Close did not remove only the decoding tab")
+    }
+    for (id, document) in parked {
+      let before = document.state
+      guard let after = id == active ? state : tabs[id]?.state,
+            document.engine === (id == active ? self.engine : tabs[id]?.engine),
+            before.doc == after.doc, before.incarnation == after.incarnation,
+            before.revision == after.revision, before.dirty == after.dirty, before.nodes == after.nodes,
+            before.rows.map(\.id) == after.rows.map(\.id), before.selection == after.selection,
+            before.undo == after.undo, before.redo == after.redo else {
+        throw Failure("Close during decode changed another document")
+      }
+    }
+    print("Passed Close during PNG decode", result.size, result.outcome, result.nodes, "nodes",
+          result.images, "images", parked.count, "surviving documents")
+  }
+
   private func verifyCanvasTransfer() async throws {
-    struct Tree: Decodable {
+    struct Tree: Decodable, Equatable {
       let name: String
       let x, y: Int
       let children: [Tree]
@@ -10425,6 +10479,27 @@ extension Board {
     try expect(!order.contains(closing) && tabs[closing] == nil, "close cancelled the outstanding Paste")
     activate(target)
     try expect(state?.rows.count == 1, "closed tab did not mutate destination")
+    try put(png, .png)
+    try await closeDuringPasteDecode(width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+
+    // Check the live histories too. Parked snapshots alone can hide a late edit.
+    activate(source)
+    try expect(state?.redo == "Cut", "lost source Redo")
+    history("redo")
+    try await settle()
+    try expect(state?.rows.map(\.id) == [photoLayer.id] && state?.undo == "Cut", "source Redo after close")
+    history("undo")
+    try await settle()
+    try expect(state?.rows.contains(where: { $0.id == root }) == true && state?.redo == "Cut", "source Undo after close")
+    activate(target)
+    history("undo")
+    try await settle()
+    try expect(state?.rows.isEmpty == true && state?.redo == "Paste", "destination Undo after close")
+    history("redo")
+    try await settle()
+    let restored: Tree = try await destinationEngine.request(["op": "testTransferTree", "id": pasted.id])
+    try expect(restored == tree && state?.rows.map(\.id) == [pasted.id] &&
+               state?.selection == [pasted.id] && state?.undo == "Paste", "destination Redo after close")
     print("native canvas transfer passed: nested PNG and coordinates; cut confirmation; undo/redo; field bypass; FIG/PEN; close")
   }
 
