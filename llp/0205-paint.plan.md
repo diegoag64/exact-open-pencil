@@ -41,11 +41,15 @@ Desktop WebKit paint fixtures now wait for the modal's enabled Skip button to re
 
 In `styledLabelKeys`, Undo at the saved checkpoint already returns focus to the canvas. An extra Escape cleared the selection if revision 6 had settled. Wait for the focused idle canvas and check the saved layer ID after Undo and Redo before reopening the label. Chromium passed revision 7 with the full paint lead-in on both SDK pins. Sending Escape on the idle canvas failed the new selection check.
 
-On arm64 macOS, the full `--paint` run with the disposable loader fix then stopped in Chromium before WebKit. The first click in `fontNoticeParents` selected Card instead of Board, also in isolation on the base. Next compare the pinned parent hit with the expectations already changing in #409, then rerun both browsers.
+On arm64 macOS, Chromium stopped in `fontNoticeParents` because the design profile opens the top-level Board frame. Pinned OpenPencil selected Card. Both plain clicks and the keyboard traversal passed on a disposable #409 export. Use its two Card expectations only in scratch while testing ahead of that change.
 
-The background `python3 tools/parity/scratch.py run python3 tools/native.py --paint` probe passed the Exact checks and tests, but `exact build macos` stopped before launch when the `LocalWorkspace` Swift compilation was killed by signal 9. Reproduce packaging without concurrent browser activity and record the compiler process's resource use before attributing the kill to a cause.
+The next Chromium failure was the offline font reopen at 4,295 ms. Compare the installed and online font pixels in the browser so the 4,000 ms check includes drawing and comparison without transferring a million numbers through Playwright. Both engines passed on both pins. A 4,100 ms delay before aborting the request still failed the deadline. Next run the full `python3 tools/parity/scratch.py run python3 tools/file.py --paint` from Welcome through archive verification after the loader and parent expectations land together.
+
+The background `python3 tools/parity/scratch.py run python3 tools/native.py --paint` probe previously stopped at a Swift compiler signal 9. On arm64 macOS at `4b8167e3`, packaging without concurrent browser activity succeeded. AppKit stopped at `Range selection before position focus` after X accepted focus. Next isolate `range-length-position-focus` and log the selected string and Y visibility and enablement after settlement.
 
 ## Proof
+
+[Compare font pixels inside the browser](../evidence/0205.md#compare-font-pixels-inside-the-browser) records the parent selection, reopen timings, pixel controls and deadline failure.
 
 [Reopen the styled label after Redo](../evidence/0205.md#reopen-the-styled-label-after-redo) compares focus and selection in the full and isolated sequences and records the negative control.
 
