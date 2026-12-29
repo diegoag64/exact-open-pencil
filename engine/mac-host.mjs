@@ -110,8 +110,12 @@ async function previewIcon(name, signal) {
     await image.decode();
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 48;
-    canvas.getContext("2d").drawImage(image, 0, 0, 48, 48);
-    return canvas.toDataURL().split(",")[1];
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0, 48, 48);
+    // Only tint black masks. Template rendering would erase a flag's colors.
+    const pixels = context.getImageData(0, 0, 48, 48).data;
+    const template = pixels.every((value, index) => index % 4 === 3 || value === 0);
+    return { png: canvas.toDataURL().split(",")[1], template };
   } finally {
     URL.revokeObjectURL(image.src);
   }

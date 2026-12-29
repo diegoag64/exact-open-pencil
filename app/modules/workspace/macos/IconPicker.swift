@@ -1,6 +1,11 @@
 import AppKit
 
 @MainActor final class IconPicker: NSView, NSSearchFieldDelegate {
+  private struct Preview: Decodable {
+    let png: String
+    let template: Bool
+  }
+
   private final class ResultButton: NSButton {
     override func becomeFirstResponder() -> Bool {
       guard super.becomeFirstResponder() else { return false }
@@ -118,10 +123,10 @@ import AppKit
     // A missing thumbnail still leaves a named, usable result.
     Task { [weak button] in
       guard button?.superview != nil,
-            let encoded: String = try? await engine.request(["op": "iconPreview", "name": name]),
-            let data = Data(base64Encoded: encoded), let image = NSImage(data: data) else { return }
+            let preview: Preview = try? await engine.request(["op": "iconPreview", "name": name]),
+            let data = Data(base64Encoded: preview.png), let image = NSImage(data: data) else { return }
       image.size = CGSize(width: 22, height: 22)
-      image.isTemplate = true
+      image.isTemplate = preview.template
       button?.image = image
     }
   }

@@ -72,7 +72,11 @@ extension Board {
     func result(_ name: String) -> NSButton? { control("icon-" + name, in: inspectorContent) as? NSButton }
     func findStar() async throws -> NSButton {
       try type("star & moon")
-      try await waitFor("filtered results and preview") { result("test:star")?.image != nil }
+      try await waitFor("filtered results and previews") {
+        result("test:star")?.image != nil && result("test:missing")?.image != nil
+      }
+      try expect(result("test:star")?.image?.isTemplate == true &&
+                 result("test:missing")?.image?.isTemplate == false, "preserve flag colors and tint the star")
       guard let star = result("test:star"), star.accessibilityLabel() == "test:star",
             !star.isHiddenOrHasHiddenAncestor, star.isEnabled, result("../escape:x") == nil
         else { throw Failure("Icon search results") }
