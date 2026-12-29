@@ -1410,16 +1410,18 @@ class Workspace {
               <p class="room-count" role="status"></p>
               <ul class="room-peers" aria-label="Peers"></ul>
               <button type="button" class="room-leave">Leave</button>
-              <form class="room-comments" hidden>
+              <div class="room-comments" hidden>
                 <h3 id="room-comments-title"></h3>
                 <label class="room-show-resolved"><input type="checkbox"><span></span></label>
                 <ol aria-labelledby="room-comments-title" aria-live="polite"></ol>
-                <div id="room-reply-target" dir="auto" hidden></div>
-                <textarea rows="2" dir="auto" required></textarea>
-                <button type="submit" disabled></button>
-                <button type="button" class="room-reply-cancel" hidden></button>
-                <p class="room-error" role="alert" hidden></p>
-              </form>
+                <form>
+                  <div id="room-reply-target" dir="auto" hidden></div>
+                  <textarea rows="2" dir="auto" required></textarea>
+                  <button type="submit" disabled></button>
+                  <button type="button" class="room-reply-cancel" hidden></button>
+                  <p class="room-error" role="alert" hidden></p>
+                </form>
+              </div>
             </div>
           </div>
           <div id="room-join" class="room-panel" popover="auto" role="dialog" aria-labelledby="room-join-title">
@@ -6284,8 +6286,12 @@ class Workspace {
         this.sendRoom(tab, "roomSetGuestName", { name: tab.room.name });
       }
     };
-    const comments = this.find(".room-comments");
-    const showResolved = comments.querySelector(".room-show-resolved input");
+    const comments = this.find(".room-comments form");
+    // Focus follows Reopen to Resolve. A held Enter must not undo that edit.
+    this.find(".room-comments ol").onkeydown = event => {
+      if (event.key === "Enter" && event.repeat) event.preventDefault();
+    };
+    const showResolved = this.find(".room-show-resolved input");
     try { showResolved.checked = localStorage.getItem(showResolvedKey) === "on"; } catch {}
     showResolved.onchange = () => {
       try { localStorage.setItem(showResolvedKey, showResolved.checked ? "on" : "off"); } catch {}

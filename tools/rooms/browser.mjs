@@ -314,15 +314,18 @@ async function checkReopen(host, guest) {
     await nextWorkspace.goto(guest.url());
     await expect(nextWorkspace.locator(".room-show-resolved input")).toBeChecked();
     await nextWorkspace.close();
-    if (process.env.ROOM_REOPEN_SCREENSHOT) {
-      await reopen.focus();
-      await guest.screenshot({ path: process.env.ROOM_REOPEN_SCREENSHOT });
-    }
   }
   for (const page of [host, guest]) assert.equal(await page.evaluate(() => workspace.state.dirty), false);
   const dropped = await guest.evaluate(() => window.droppedTrysteroUpdates ?? 0);
-  await reopen.press("Enter");
+  await reopen.focus();
+  if (!negativeControl && process.env.ROOM_REOPEN_SCREENSHOT)
+    await guest.screenshot({ path: process.env.ROOM_REOPEN_SCREENSHOT });
+  await guest.keyboard.down("Enter");
   await dirty(guest, guestSaved);
+  await expect(action(guest, text, "Resolve")).toBeFocused();
+  await guest.keyboard.down("Enter");
+  await guest.keyboard.up("Enter");
+  await guest.waitForFunction(() => !workspace.busy);
   await expect(action(guest, text, "Resolve")).toBeFocused();
   if (negativeControl) {
     await guest.waitForFunction(before => window.droppedTrysteroUpdates > before, dropped);
@@ -366,6 +369,11 @@ async function checkReopen(host, guest) {
   await expect(host.getByRole("textbox", { name: "Reply" })).toHaveValue("Still reviewing");
   await show(host).uncheck();
   await expect(host.getByRole("textbox", { name: "Add a comment" })).toHaveValue("Separate note");
+  // Enter on the filter must not implicitly submit the restored draft.
+  await show(host).press("Enter");
+  await host.waitForFunction(() => !workspace.busy);
+  await expect(host.getByRole("textbox", { name: "Add a comment" })).toHaveValue("Separate note");
+  await expect(thread(host, "Separate note")).toHaveCount(0);
   await show(host).check();
   await action(host, text, "Reply").click();
   const reply = host.getByRole("textbox", { name: "Reply" });
