@@ -157,7 +157,7 @@ extension Board {
   }
 
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
-    if trial.hasPrefix("placement-") {
+    if trial.hasPrefix("placement-") || trial == "shift-resize" {
       completion(folder.appendingPathComponent(trial + "-copy.fig"))
       return
     }
@@ -245,6 +245,11 @@ extension Board {
         }
         if trial.hasPrefix("placement-") {
           try await checkNestedPlacement()
+          return
+        }
+        if trial == "shift-resize" {
+          guard let window else { throw Failure("Missing document window") }
+          try await checkShiftResize(window)
           return
         }
         if ["authoring-rectangle", "authoring-polygon", "authoring-star", "authoring-nested-rectangle"].contains(trial) {
@@ -1183,6 +1188,116 @@ extension Board {
     print("Passed " + trial)
   }
 
+  private func shift(_ held: Bool) throws {
+    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: held)
+      else { throw Failure("Could not construct Shift event") }
+    event.type = .flagsChanged
+    event.flags = held ? .maskShift : []
+    guard let flags = NSEvent(cgEvent: event) else { throw Failure("Could not bridge Shift event") }
+    flagsChanged(with: flags)
+  }
+
+  private func checkShiftResize(_ window: NSWindow) async throws {
+    newDesign()
+    try await settle()
+    guard window.makeFirstResponder(self) else { throw Failure("Resize focus") }
+    let original = CGRect(x: 200, y: 150, width: 200, height: 100)
+    let free = CGRect(x: 200, y: 150, width: 260, height: 140)
+    let corner = CGRect(x: 200, y: 150, width: 280, height: 140)
+    let edge = CGRect(x: 200, y: 125, width: 300, height: 150)
+    func drag(_ x: CGFloat, _ y: CGFloat, to endX: CGFloat, _ endY: CGFloat,
+              _ flags: NSEvent.ModifierFlags = []) {
+      mouseDown(with: placementMouse(window, .leftMouseDown, x, y, flags))
+      mouseDragged(with: placementMouse(window, .leftMouseDragged, endX, endY, flags))
+    }
+    func finish(_ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = []) async throws {
+      mouseUp(with: placementMouse(window, .leftMouseUp, x, y, flags))
+      try await settle()
+    }
+    keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "r",
+      charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15)!)
+    drag(200, 150, to: 400, 250)
+    try await finish(400, 250)
+    guard let id = state?.selected?.id else { throw Failure("Missing resize rectangle") }
+    func check(_ revision: Int, _ box: CGRect, redo: Bool = false) throws {
+      guard let state, state.revision == revision, state.rows.map(\.id) == [id], state.selection == [id],
+            state.selected?.box == box, state.selected?.resizeAspect == nil, state.dirty,
+            state.undo == (box == original ? "Create rectangle" : "Resize"),
+            state.redo == (redo ? "Resize" : nil)
+      else { throw Failure("Resize at \(revision): \(String(describing: state?.selected?.box)), \(notice.stringValue)") }
+    }
+    @discardableResult
+    func handles(_ box: CGRect) throws -> NSBitmapImageRep {
+      let image = try placementCapture()
+      for x in [box.minX, box.midX, box.maxX] {
+        for y in [box.minY, box.midY, box.maxY] where x != box.midX || y != box.midY {
+          let center = placementPoint(x, y)
+          let rim = CGPoint(x: center.x + 3.5, y: center.y + 3.5)
+          guard let white = placementSample(image, center), white.redComponent > 0.97,
+                let blue = placementSample(image, rim), blue.blueComponent - blue.redComponent > 0.45
+          else { throw Failure("Missing handle at \(x), \(y)") }
+        }
+      }
+      return image
+    }
+    try check(1, original)
+    try handles(original)
+    drag(400, 250, to: 460, 290)
+    try await finish(460, 290)
+    try check(2, free)
+    history("undo")
+    try await settle()
+    try check(3, original, redo: true)
+    drag(400, 250, to: 460, 290)
+    try handles(free)
+    try shift(true)
+    try handles(corner)
+    try shift(false)
+    try handles(free)
+    try shift(true)
+    try check(3, original, redo: true)
+    try await finish(460, 290, .shift)
+    try shift(false)
+    try check(4, corner)
+    history("undo")
+    try await settle()
+    try check(5, original, redo: true)
+    drag(400, 200, to: 500, 200, .shift)
+    try handles(edge)
+    try check(5, original, redo: true)
+    placementEscape(window)
+    try await finish(500, 200, .shift)
+    try check(5, original, redo: true)
+    try handles(original)
+    drag(400, 200, to: 500, 200, .shift)
+    try await finish(500, 200, .shift)
+    try check(6, edge)
+    history("undo")
+    try await settle()
+    try check(7, original, redo: true)
+    history("redo")
+    try await settle()
+    try check(8, edge)
+    guard let png = try handles(edge).representation(using: .png, properties: [:])
+    else { throw Failure("Resize capture") }
+    try png.write(to: folder.appendingPathComponent(trial + ".png"))
+    saveCopy()
+    try await settle()
+    open(folder.appendingPathComponent(trial + "-copy.fig"))
+    try await settle()
+    guard let reopened = state, reopened.revision == 0, !reopened.dirty, reopened.undo == nil,
+          reopened.redo == nil, reopened.rows.count == 1, let row = reopened.rows.first,
+          row.box == edge, row.resizeAspect == nil else { throw Failure("Resize FIG reopen") }
+    let press = placementMouse(window, .leftMouseDown, 350, 200)
+    mouseDown(with: press)
+    release(press)
+    try await settle()
+    guard state?.selection == [row.id], state?.revision == 0 else { throw Failure("Resize FIG selection") }
+    try handles(edge)
+    print("Passed " + trial)
+  }
+
   private func checkTrialAuthoringRectangle() async throws {
     newDesign()
     try await settle()
@@ -1357,14 +1472,6 @@ extension Board {
       }
       let actual = [selected.x, selected.y, selected.width, selected.height]
       guard actual == expected else { throw Failure("Rectangle bounds: expected \(expected), got \(actual)") }
-    }
-    @MainActor func shift(_ held: Bool) throws {
-      guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: held)
-        else { throw Failure("Could not construct Shift event") }
-      event.type = .flagsChanged
-      event.flags = held ? .maskShift : []
-      guard let flags = NSEvent(cgEvent: event) else { throw Failure("Could not bridge Shift event") }
-      flagsChanged(with: flags)
     }
     key(15, "r")
     pointer(.leftMouseDown, 245, 166)
