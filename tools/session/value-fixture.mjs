@@ -32,6 +32,9 @@ add("910:16", "Transition", "EASING", { easing: "INOUT_CUBIC" }, {
 });
 add("910:17", "Linked transition", "EASING", { aliasId: "910:16" });
 add("910:18", "Delay", "TIMING", 0.5, undefined, theme, { valuesByMode: { [day]: 0.5 } });
+add("910:19", "Light spring", "EASING", {
+  easing: "CUSTOM_SPRING", spring: { stiffness: 0.5, damping: 2, mass: 0.0625, type: "PHYSICAL", platform: "IOS_WEB" },
+});
 graph.addCollection({ id: "920:1", name: "Library", key: "library-collection", defaultModeId: "920:2",
   modes: [{ modeId: "920:2", name: "Default" }], variableIds: [] });
 add("920:3", "Locked", "COLOR", gray, gray, "920:1", { key: "library-variable" });

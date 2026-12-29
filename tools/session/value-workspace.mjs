@@ -502,6 +502,14 @@ try {
   assert.equal(await delay.inputValue(), "");
   await history("redo");
   assert.equal(await delay.inputValue(), "125");
+  await choose("Light spring", "Theme / Light spring");
+  const light = tab.getByRole("textbox", { name: "Stiffness, Damping, Mass: Theme / Light spring / Day" });
+  assert.equal(await light.inputValue(), "0.5, 2, 0.0625");
+  await commit(light, "0.5, 3, 0.0625");
+  assert.equal(await light.inputValue(), "0.5, 3, 0.0625", "keep imported stiffness and mass when editing damping");
+  await commit(light, "0.25, 3, 0.0625");
+  await commit(light, "0.5, 3, 0.05");
+  assert.equal(await light.inputValue(), "0.5, 3, 0.0625", "apply minimums to changed components");
   await choose("Locked curve", "Library / Locked curve");
   assert.ok(await tab.getByRole("combobox", { name: "Library / Locked curve / Default" }).isDisabled());
   assert.ok(await tab.locator(".variable-values input:visible").isDisabled());

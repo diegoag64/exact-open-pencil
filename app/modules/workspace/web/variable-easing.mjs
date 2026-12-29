@@ -101,11 +101,13 @@ function readEasing(component, text, current) {
   const parts = text.split(",").map(part => part.trim());
   if (parts.some(part => !part || !Number.isFinite(Math.fround(Number(part))))) return;
   if (component === "physics") {
-    if (spring?.type !== "PHYSICAL") return;
+    if (spring?.type !== "PHYSICAL" || parts.length !== 3) return;
     const [stiffness, damping, mass] = parts.map(Number);
-    if (parts.length === 3 && stiffness >= 1 && damping >= 0 && mass >= 0.1)
-      return { easing: "CUSTOM_SPRING", spring: { ...spring, stiffness, damping, mass } };
-    return;
+    // Imported springs can have valid values below the editor's field minima.
+    if (stiffness !== spring.stiffness && stiffness < 1) return;
+    if (mass !== spring.mass && mass < 0.1) return;
+    if (damping < 0) return;
+    return { easing: "CUSTOM_SPRING", spring: { ...spring, stiffness, damping, mass } };
   }
   if (easingBezier(current)) return parseCSSEasing("cubic-bezier(" + text + ")") ?? undefined;
 }
