@@ -6,6 +6,7 @@ import { resolve, sep } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { readComments } from "@open-pencil/scene-graph/comments";
 import { attachMqttRelay } from "./mqtt-relay.mjs";
 
 const negativeControl = process.argv.includes("--negative-control");
@@ -36,6 +37,8 @@ const browser = await chromium.launch();
 let networkRequests = 0;
 
 const comments = page => page.getByRole("list", { name: "Comments on this page" }).getByRole("listitem");
+const dirty = (page, before) => page.waitForFunction(
+  revision => !workspace.busy && workspace.state.dirty && workspace.state.revision > revision, before);
 
 async function saveCopy(page) {
   await page.waitForFunction(() => !workspace.busy);
@@ -76,8 +79,6 @@ async function checkReplies(host, guest) {
   const dropped = await guest.evaluate(() => window.droppedTrysteroUpdates ?? 0);
   await composer.press("Enter");
   await expect(draft).toHaveValue("New thread draft");
-  const dirty = (page, before) => page.waitForFunction(
-    revision => !workspace.busy && workspace.state.dirty && workspace.state.revision > revision, before);
   const checkReply = async page => {
     await expect(comments(page)).toHaveCount(2);
     const entry = thread(page).getByRole("article");
@@ -94,6 +95,7 @@ async function checkReplies(host, guest) {
     await expect(thread(host)).toHaveCount(1);
     await expect(thread(host).getByRole("article")).toHaveCount(0);
     assert.equal(await host.evaluate(() => workspace.state.dirty), false);
+    await host.getByRole("button", { name: "Cancel reply" }).click();
     console.error("FAIL room reply divergence: guest replied, host missed dropped WebRTC Yjs update");
     process.exitCode = 1;
     return;
@@ -158,6 +160,8 @@ async function checkComments(host, guest) {
   }
   if (process.env.ROOM_COMMENTS_SCREENSHOT) await host.screenshot({ path: process.env.ROOM_COMMENTS_SCREENSHOT });
   await checkReplies(host, guest);
+  assert.equal(await comments(guest).last().getByRole("button", { name: "Resolve" }).count(), 1,
+    "Share is missing Resolve on the host thread");
   if (negativeControl) return;
   const list = guest.getByRole("list", { name: "Comments on this page" });
   await expect(list).toHaveAttribute("tabindex", "0");
@@ -167,6 +171,9 @@ async function checkComments(host, guest) {
   await expect(comments(host)).toHaveCount(3);
   await composer.press("Shift+Tab");
   for (const index of [2, 1, 0]) {
+    const resolve = comments(guest).nth(index).getByRole("button", { name: "Resolve" });
+    await expect(resolve).toBeFocused();
+    await resolve.press("Shift+Tab");
     const reply = comments(guest).nth(index).getByRole("button", { name: "Reply" });
     await expect(reply).toBeFocused();
     await reply.press("Shift+Tab");
@@ -198,6 +205,76 @@ async function checkFollowDuringReply(host, guest) {
   await reply.click();
   await expect(composer).toHaveValue("Still writing");
   console.log("PASS following a page switch preserves the draft and cannot post a reply fragment");
+}
+
+async function checkResolution(host, guest) {
+  const thread = page => comments(page).filter({ hasText: "Looks good" });
+  const [hostRevision, guestRevision] = await Promise.all([saveCopy(host), saveCopy(guest)]);
+  const draft = host.getByRole("textbox", { name: "Add a comment" });
+  await draft.fill("Separate note");
+  await thread(host).getByRole("button", { name: "Reply" }).click();
+  const reply = host.getByRole("textbox", { name: "Reply" });
+  await reply.fill("Still reviewing");
+  const post = host.getByRole("button", { name: "Post reply" });
+  await post.hover();
+  await host.mouse.down();
+  const dropped = await guest.evaluate(() => window.droppedTrysteroUpdates ?? 0);
+  const resolve = thread(guest).getByRole("button", { name: "Resolve" });
+  await expect(resolve).toHaveAccessibleDescription("Looks good");
+  if (process.env.ROOM_RESOLVE_SCREENSHOT) {
+    await resolve.focus();
+    await guest.screenshot({ path: process.env.ROOM_RESOLVE_SCREENSHOT });
+  }
+  await resolve.press("Enter");
+  await expect(thread(guest)).toHaveCount(0);
+  await dirty(guest, guestRevision);
+  await expect(guest.getByRole("list", { name: "Comments on this page" })).toBeFocused();
+  if (negativeControl) {
+    await guest.waitForFunction(before => window.droppedTrysteroUpdates > before, dropped);
+    await assert.rejects(thread(host).waitFor({ state: "detached", timeout: 1000 }), { name: "TimeoutError" });
+    await host.mouse.move(0, 0);
+    await host.mouse.up();
+    await expect(reply).toHaveValue("Still reviewing");
+    assert.equal(await host.evaluate(() => workspace.state.dirty), false);
+    console.error("FAIL room resolution divergence: guest resolved, host missed dropped WebRTC Yjs update");
+    process.exitCode = 1;
+    return;
+  }
+  await expect(thread(host)).toHaveCount(0);
+  await dirty(host, hostRevision);
+  await expect(host.getByRole("list", { name: "Comments on this page" })).toBeFocused();
+  await host.mouse.up();
+  await host.waitForFunction(() => !workspace.busy);
+  await expect(draft).toHaveValue("Separate note");
+  await expect(guest.getByRole("textbox", { name: "Reply" })).toHaveValue("Still writing");
+  for (const page of [host, guest]) {
+    await expect(comments(page)).toHaveCount(2);
+    await expect(comments(page).first()).toContainText("Check the spacing");
+  }
+  const [hostSaved, guestSaved] = await Promise.all([saveCopy(host), saveCopy(guest)]);
+  await guest.getByRole("textbox", { name: "Reply" }).focus();
+  await comments(host).first().getByRole("button", { name: "Resolve" }).click();
+  await Promise.all([dirty(host, hostSaved), dirty(guest, guestSaved)]);
+  await expect(guest.getByRole("list", { name: "Comments on this page" })).toBeFocused();
+  await guest.keyboard.type(" the reply");
+  await guest.keyboard.press("Enter");
+  await guest.waitForFunction(() => !workspace.busy);
+  await expect(guest.getByRole("textbox", { name: "Add a comment" })).toHaveValue("");
+  for (const page of [host, guest]) {
+    await expect(comments(page)).toHaveCount(1);
+    await expect(comments(page)).toContainText("Long comment");
+    await saveCopy(page);
+    const encoded = await page.evaluate(async () => {
+      const copy = await fetch(workspace.url);
+      return (await copy.bytes()).toBase64();
+    });
+    const { graph } = await figFormat.readDocument({ name: "Resolved.fig", data: Buffer.from(encoded, "base64") });
+    const resolved = readComments(graph).filter(thread => thread.resolved && thread.resolvedAt && !thread.deleted);
+    assert.equal(resolved.length, 2);
+    const conversation = resolved.find(thread => thread.text === "Looks good");
+    assert.deepEqual(conversation.replies.map(entry => entry.text), ["Updated\n<16 px>", "Thanks!"]);
+  }
+  console.log("PASS WebRTC resolution, both dirty states, in-flight drafts and both resolved FIG copies");
 }
 
 async function checkTrystero(origin) {
@@ -307,6 +384,7 @@ async function checkTrystero(origin) {
     await waitX(guest, 40);
     await checkComments(host, guest);
     if (!negativeControl) await checkFollowDuringReply(host, guest);
+    await checkResolution(host, guest);
     await move(guest, 60);
     await waitX(guest, 60);
     if (negativeControl) {

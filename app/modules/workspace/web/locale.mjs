@@ -1883,6 +1883,21 @@ export const roomReplyLabels = {
   "zh-CN": ["回复", "发布回复", "取消回复"],
 };
 
+export const roomResolveLabels = {
+  "en": ["Resolve", "Could not resolve the comment. Try again."],
+  "ar": ["حل", "تعذّر حلّ التعليق. حاول مرة أخرى."],
+  "de": ["Erledigen", "Kommentar konnte nicht erledigt werden. Versuche es erneut."],
+  "es": ["Resolver", "No se pudo resolver el comentario. Inténtalo de nuevo."],
+  "fr": ["Résoudre", "Impossible de résoudre le commentaire. Réessayez."],
+  "it": ["Risolvi", "Impossibile risolvere il commento. Riprova."],
+  "ja": ["解決", "コメントを解決できませんでした。もう一度お試しください。"],
+  "ko": ["해결", "댓글을 해결하지 못했습니다. 다시 시도하세요."],
+  "pl": ["Rozwiąż", "Nie udało się rozwiązać komentarza. Spróbuj ponownie."],
+  "pt-BR": ["Resolver", "Não foi possível resolver o comentário. Tente novamente."],
+  "ru": ["Решить", "Не удалось решить комментарий. Повторите попытку."],
+  "zh-CN": ["解决", "无法解决评论。请重试。"],
+};
+
 export const boardWorkspaceLabels = {
   "en": ["Canvas tools", "Shape", "Sticky note", "Connector", "Section", "Text", "Spec", "Edit Markdown", "Cancel", "Apply"],
   "ar": ["أدوات اللوحة", "شكل", "ملاحظة لاصقة", "موصّل", "قسم", "نص", "مواصفات", "تحرير Markdown", "إلغاء", "تطبيق"],
