@@ -2839,7 +2839,43 @@ async function samplePresentationTransition(state, { fromSlideId, time, options,
   });
 }
 
+// Render the first page in a disposable worker. No editor, history, save
+// destination or recovery session is needed for a read-only preview.
+async function widgetPreview(data) {
+  const document = await openArchive(data);
+  try {
+    const scene = document.graph;
+    const [page] = scene.getPages();
+    await fonts();
+    return await withHeadlessExport(async (renderer, ck) => {
+      const ids = page.childIds;
+      await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
+      await renderer.prepareForExport(scene, page.id, ids);
+      const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => exportBounds(scene, ids));
+      const color = toExtendedSRGB(getPageColor(page), scene.documentColorSpace);
+      const w = bounds ? bounds.maxX - bounds.minX : 1;
+      const h = bounds ? bounds.maxY - bounds.minY : 1;
+      const scale = Math.min(2, 1600 / w, 1600 / h);
+      const width = Math.min(1600, Math.ceil(w * scale)), height = Math.min(1600, Math.ceil(h * scale));
+      if (!fitsRaster(width, height)) throw new UnsupportedPage();
+      const png = renderToBytes(ck, renderer, {
+        graph: scene, pageId: page.id, width, height,
+        setup(canvas) {
+          canvas.clear(ck.Color4f(color.r, color.g, color.b, 1));
+          canvas.scale(scale, scale);
+          if (bounds) canvas.translate(-bounds.minX, -bounds.minY);
+        },
+      }, { format: "PNG", quality: 100, trimTransparent: false });
+      if (!png) throw new UnsupportedPage();
+      return png;
+    });
+  } finally {
+    document.close();
+  }
+}
+
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
+  if (message.op === "widgetPreview") return widgetPreview(message.data);
   if (["scrubMotion", "samplePresentation", "samplePresentationTransition"].includes(message.op)) {
     if (!view || chapters) throw Error(message.op === "scrubMotion" ? "No motion view" : "No presentation view");
     const current = view.snapshot();
