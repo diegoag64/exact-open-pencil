@@ -13,7 +13,7 @@ import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewpor
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { Statuses } from "./statuses.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -494,10 +494,14 @@ const gridTrackFields = ["gridTemplateColumns", "gridTemplateRows"];
 const gridTrackModes = ["FR", "FIXED", "AUTO"];
 const layoutModes = ["NONE", "VERTICAL", "HORIZONTAL", "GRID"];
 const sizingFields = ["widthSizing", "heightSizing"];
-const widthLimits = ["minWidth", "maxWidth"];
+const sizeLimits = new Map([
+  ["minWidth", { axis: "width", labels: minWidthLabels }],
+  ["maxWidth", { axis: "width", labels: maxWidthLabels }],
+  ["minHeight", { axis: "height", labels: minHeightLabels }],
+]);
 const canSetLayoutSizing = (row, value) =>
   value === "FIXED" || (value === "HUG" && row.canHug) || (value === "FILL" && row.canFill) ||
-  (widthLimits.includes(value) && row[value] !== undefined);
+  (sizeLimits.has(value) && row[value] !== undefined);
 
 const flexPositions = ["MIN", "CENTER", "MAX"];
 
@@ -1619,10 +1623,11 @@ class Workspace {
               <select data-sizing-field="${field}" disabled>
                 <option value="FIXED"></option><option value="HUG"></option>
                 <option value="RELATIVE" disabled hidden></option><option value="FILL"></option>
-                ${field === "widthSizing" ? widthLimits.map(key => `<option value="${key}" disabled hidden></option>`).join("") : ""}
+                ${[...sizeLimits].filter(([, limit]) => field === limit.axis + "Sizing")
+                  .map(([key]) => `<option value="${key}" disabled hidden></option>`).join("")}
               </select>
             </label>`).join("")}
-            ${widthLimits.map(key => `<label data-layout-field="${key}" hidden><span></span>
+            ${[...sizeLimits.keys()].map(key => `<label data-layout-field="${key}" hidden><span></span>
               <input type="number" step="any" min="0" max="1000000" disabled>
             </label>`).join("")}
           </div>
@@ -8242,10 +8247,10 @@ class Workspace {
     const draft = entry.draft;
     const value = entry.input.valueAsNumber;
     const current = layoutFieldValue(row, entry.field);
-    if (widthLimits.includes(entry.field) && Math.fround(value) === 0) {
+    if (sizeLimits.has(entry.field) && Math.fround(value) === 0) {
       // Only explicit Max W zero survives FIG. Even valueAsNumber can underflow.
       const [significand] = entry.input.value.split(/[eE]/);
-      if (entry.field === "minWidth" || /[1-9]/.test(significand)) return;
+      if (entry.field !== "maxWidth" || /[1-9]/.test(significand)) return;
     }
     if ((this.busy && !this.editing) || draft?.tab !== this.active || draft?.id !== row?.id ||
         current == null || value === current ||
@@ -8269,11 +8274,12 @@ class Workspace {
       const axis = field === "itemSpacing" ? row?.layoutMode
         : field === "counterAxisSpacing" ? (row?.layoutMode === "HORIZONTAL" ? "VERTICAL" : row?.layoutMode === "VERTICAL" ? "HORIZONTAL" : undefined)
         : gridGapAxes.get(field);
-      if (widthLimits.includes(field)) {
-        const labels = field === "minWidth" ? minWidthLabels : maxWidthLabels;
+      const limit = sizeLimits.get(field);
+      if (limit) {
+        const { labels } = limit;
         const [short, add, remove] = labels[this.language] ?? labels.en;
         input.previousElementSibling.textContent = short;
-        this.sizingMenus[0].querySelector(`[value="${field}"]`).textContent = row?.[field] == null ? add : remove;
+        this.layoutSizing.querySelector(`option[value="${field}"]`).textContent = row?.[field] == null ? add : remove;
       } else input.previousElementSibling.textContent = gap[axis] ?? padding[field] ?? "";
     }
     this.paddingToggle.textContent = padding.individualPadding;
@@ -8288,10 +8294,10 @@ class Workspace {
     const field = menu.dataset.sizingField, value = menu.value;
     if (menu.disabled || row?.[field] == null || !canSetLayoutSizing(row, value)) return;
     // A limit is a menu action. Keep the current sizing mode selected.
-    const limit = widthLimits.includes(value);
+    const limit = sizeLimits.get(value);
     if (limit) menu.value = row[field];
     const layout = limit
-      ? { kind: "layout", id: row.id, field: value, value: row[value] == null ? Math.round(row.width) : null }
+      ? { kind: "layout", id: row.id, field: value, value: row[value] == null ? Math.round(row[limit.axis]) : null }
       : { kind: "layout", id: row.id, field, value };
     if (this.editing) this.pendingEdits.push({ layout });
     else if (row[layout.field] !== layout.value) this.apply(layout);

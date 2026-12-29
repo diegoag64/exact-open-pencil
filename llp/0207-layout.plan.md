@@ -87,13 +87,17 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 36. Add, edit and remove Max W on the same frames. Preserve Hug, explicit zero and the existing minimum. Compare the pinned actions, settled boxes, overflow and history with and without Min W. Reopen both limits and save again after removal.
 
-**Next:** Add minimum height to the Height menu. Compare the pinned actions, vertical reflow of a Hug frame, cancellation, history and FIG reopen with an existing width limit. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+37. Add and remove Min H from the Height menu on editable top-level auto-layout frames. Round the current height on Add, keep both sizing modes and reject minima that FIG reads as absent. Compare vertical reflow, cancellation, independent width edits, history and FIG reopen with pinned Vue and Core.
+
+**Next:** Add Max H to the Height menu. Compare zero-height overflow, minimum precedence, independent width limits, cancellation, history and FIG reopen against the pinned actions. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 37 evidence](../evidence/0207.md#step-37-minimum-height) covers the missing action on `e79c22a1`, zero and underflow rejection, four edits and a second fixture that collapses on removal. Headless Chromium and WebKit each checked six FIG copies on arm64 macOS 26.6.2. Stock `python3 tools/layout.py --step 37` hits the same demo URL guard as Step 36. Retest with the emitted root-relative import. Step 4 still stops at Flatten on base and head. Inspect the remaining nodes in that fixture. The hostless provider and LLP 0202 format gaps below persist. Background AppKit again passed Polygon only in a fresh folder. Isolate the shared witness state next.
 
 [Step 36 evidence](../evidence/0207.md#step-36-maximum-width) covers rounding, numeric underflow, zero-width frames, minimum precedence, ten edits and FIG round trips in headless Chromium and WebKit on arm64 macOS 26.6.2. Stock `python3 tools/layout.py --step 36` hits the demo URL guard. Rerun when the guard accepts the root-relative module import emitted by Exact `157af20c`.
 
