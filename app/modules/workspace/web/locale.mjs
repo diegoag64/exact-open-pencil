@@ -734,6 +734,21 @@ export const maxHeightLabels = {
   "zh-CN": ["最大高", "添加最大高度", "移除最大高度"],
 };
 
+export const currentSizeLabels = {
+  "en": ["Set to current width", "Set to current height"],
+  "ar": ["تعيين إلى العرض الحالي", "تعيين إلى الارتفاع الحالي"],
+  "de": ["Auf aktuelle Breite setzen", "Auf aktuelle Hoehe setzen"],
+  "es": ["Establecer ancho actual", "Establecer alto actual"],
+  "fr": ["Largeur actuelle", "Hauteur actuelle"],
+  "it": ["Imposta larghezza attuale", "Imposta altezza attuale"],
+  "ja": ["現在の幅に設定", "現在の高さに設定"],
+  "ko": ["현재 너비로 설정", "현재 높이로 설정"],
+  "pl": ["Ustaw biezaca szerokosc", "Ustaw biezaca wysokosc"],
+  "pt-BR": ["Definir como a largura atual", "Definir como a altura atual"],
+  "ru": ["Установить текущую ширину", "Установить текущую высоту"],
+  "zh-CN": ["设为当前宽度", "设为当前高度"],
+};
+
 export const sizingLabels = {
   "en": ["Width", "Height", "Fixed", "Hug", "Relative", "Fill"],
   "ar": ["العرض", "الارتفاع", "ثابت", "احتواء", "نسبي", "ملء"],
