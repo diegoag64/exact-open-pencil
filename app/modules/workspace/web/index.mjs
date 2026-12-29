@@ -1,6 +1,8 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
+import { groupCommentPins } from "./comment-pins.mjs";
+import { roomClusterLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, polygonVertices, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
@@ -6596,15 +6598,26 @@ class Workspace {
     pane.pins.style.transform = `translate(${preview?.left ?? pane.left}px, ${preview?.top ?? pane.top}px)`;
     // A pan only translates the group. Rebuild bubbles when their content or spacing changes.
     if (prior?.comments === comments && prior.page === page &&
-        prior.showResolved === showResolved && prior.scale === scale) return;
-    pane.pinState = { comments, page, showResolved, scale };
+        prior.showResolved === showResolved && prior.scale === scale && prior.language === this.language) return;
+    pane.pinState = { comments, page, showResolved, scale, language: this.language };
+    const visible = comments.filter(thread => thread.pageId === page && (showResolved || !thread.resolved));
+    const clusters = [];
     const pins = [];
-    for (const thread of comments) {
-      if (thread.pageId !== page || (thread.resolved && !showResolved)) continue;
+    for (const { item: members, rect } of groupCommentPins(visible, scale)) {
       const pin = document.createElement("div");
+      pin.setAttribute("role", "img");
+      if (members.length > 1) {
+        pin.dataset.slot = "comment-cluster";
+        pin.setAttribute("aria-label", roomClusterLabels[this.language].replace("{count}", members.length));
+        pin.textContent = String(members.length);
+        pin.style.left = rect.x + "px";
+        pin.style.top = rect.y + "px";
+        clusters.push(pin);
+        continue;
+      }
+      const { thread } = members[0];
       pin.dataset.slot = "comment-pin";
       pin.toggleAttribute("data-resolved", thread.resolved);
-      pin.setAttribute("role", "img");
       pin.setAttribute("aria-label", thread.author + ": " + thread.text.replace(/\s+/gu, " ").trim());
       pin.style.left = thread.x * scale + "px";
       pin.style.top = thread.y * scale + "px";
@@ -6615,7 +6628,7 @@ class Workspace {
       pin.append(avatar);
       pins.push(pin);
     }
-    pane.pins.replaceChildren(...pins);
+    pane.pins.replaceChildren(...clusters, ...pins);
   }
   renderRoomComments(room) {
     this.find(".room-comments .room-error").hidden = true;

@@ -38,6 +38,7 @@ let networkRequests = 0;
 
 const comments = page => page.getByRole("list", { name: "Comments on this page" }).getByRole("listitem");
 const pins = page => page.locator('[data-slot="comment-pin"]');
+const clusters = page => page.locator('[data-slot="comment-cluster"]');
 const spacingPin = page => page.getByRole("img", { name: "Trystero guest: Check the spacing <16 px>" });
 const dirty = (page, before) => page.waitForFunction(
   revision => !workspace.busy && workspace.state.dirty && workspace.state.revision > revision, before);
@@ -120,16 +121,18 @@ async function checkReplies(host, guest) {
   console.log("PASS threaded WebRTC replies, author, multiline text, drafts and both dirty states");
 }
 
-async function checkPinPlacement(host, guest, moveLayer) {
-  const share = host.getByRole("button", { name: "Share", exact: true });
-  await share.click();
-  const center = async page => page.evaluate(() => {
-    const canvas = workspace.activeCanvas();
+function canvasCenter(scope) {
+  return scope.locator("section:visible > canvas").first().evaluate(canvas => {
     const box = canvas.getBoundingClientRect();
     return { x: box.x + canvas.clientWidth / 2, y: box.y + canvas.clientHeight / 2 };
   });
+}
+
+async function checkPinPlacement(host, guest, moveLayer) {
+  const share = host.getByRole("button", { name: "Share", exact: true });
+  await share.click();
   const tip = async (page, dx, dy) => {
-    const { x, y } = await center(page);
+    const { x, y } = await canvasCenter(page);
     await expect.poll(async () => {
       const box = await spacingPin(page).boundingBox();
       return box && [box.x - x, box.y + box.height - y, box.width, box.height];
@@ -145,7 +148,7 @@ async function checkPinPlacement(host, guest, moveLayer) {
   await moveLayer(40);
   await tip(host, 0, 0);
   await tip(guest, 0, 0);
-  const { x, y } = await center(host);
+  const { x, y } = await canvasCenter(host);
   await host.mouse.move(x + 8, y - 8);
   await host.mouse.down({ button: "middle" });
   await host.mouse.move(x + 68, y + 37, { steps: 4 });
@@ -173,6 +176,73 @@ async function checkPinPlacement(host, guest, moveLayer) {
   await tip(host, 120, 90);
   await share.click();
   console.log("PASS WebRTC pins follow layer, middle-drag preview, release, 200% zoom, split pages and presentation");
+}
+
+async function expectCluster(scope, count) {
+  await expect(clusters(scope)).toHaveText(String(count));
+  await expect(clusters(scope)).toHaveAccessibleName("Comments: " + count);
+  await expect(pins(scope)).toHaveCount(0);
+}
+
+async function checkClusterThresholds(page) {
+  const placements = await page.evaluate(async () => {
+    const { groupCommentPins } = await import("/workspace/comment-pins.mjs");
+    const place = (points, zoom = 1) => groupCommentPins(points.map(([x, y]) => ({ x, y })), zoom)
+      .map(({ item, rect }) => [item.length, rect.x, rect.y]);
+    // The ring's center joins the first inner pin, then reaches the second
+    // on a further pass. Both inner pins are clear of every ring member.
+    const ring = [-48, -24, 0, 24, 48].flatMap(x => [[x, -30], [x, 30]]);
+    ring.push([-48, -10], [-48, 10], [48, -10], [48, 10]);
+    const sample = [[0, 0], [30, 40], [70, 10]];
+    return [
+      place([[0, 0], [27, 27]]),
+      place([[0, 0], [28, 0]]),
+      place([[0, 0], [0, 28]]),
+      place([[0, 0], [0, 0]], 2),
+      place([[-16, 0], [16, 0], ...ring]),
+      place(sample),
+      place(sample, 0.25),
+    ];
+  });
+  assert.deepEqual(placements, [
+    [[2, 29.5, -2.5]],
+    [[1, 16, -16], [1, 44, -16]],
+    [[1, 16, -16], [1, 16, 12]],
+    [[2, 16, -16]],
+    [[16, 16, -16]],
+    [[1, 16, -16], [1, 46, 24], [1, 86, -6]],
+    [[3, 73 / 3, -35.5 / 3]],
+  ]);
+  console.log("PASS 28 px threshold on each axis, coincident pins, repeated center merges and pinned zoom sample");
+}
+
+async function checkClusters(host, guest) {
+  const share = host.getByRole("button", { name: "Share", exact: true });
+  await share.click();
+  // At 50% the first two pins are still 30 px apart. The third bridges them.
+  await host.evaluate(() => workspace.navigate(0, { x: 50, y: 37.5, zoom: 0.5 }));
+  await host.evaluate(() => workspace.command("splitRight"));
+  await host.evaluate(() => workspace.command("zoomPane", { index: 1, level: 2 }));
+  const panes = host.locator("section:visible");
+  if (process.env.ROOM_CLUSTERS_SCREENSHOT) await host.screenshot({ path: process.env.ROOM_CLUSTERS_SCREENSHOT });
+  await expectCluster(panes.first(), 3);
+  const { x, y } = await canvasCenter(host);
+  const bubble = await clusters(panes.first()).boundingBox();
+  assert.deepEqual([bubble.width, bubble.height], [64, 64]);
+  assert.equal(bubble.x + 32, x + 16);
+  assert.equal(bubble.y + 32, y - 16);
+  for (const scope of [panes.nth(1), guest]) {
+    await expect(pins(scope)).toHaveCount(3);
+    await expect(clusters(scope)).toHaveCount(0);
+  }
+  await host.evaluate(() => workspace.command("closePane", { index: 1 }));
+  await expectCluster(host, 3);
+  await host.locator(".single-zoom select").selectOption("1");
+  await expect(pins(host)).toHaveCount(3);
+  await expect(clusters(host)).toHaveCount(0);
+  await share.click();
+  await checkClusterThresholds(host);
+  console.log("PASS WebRTC bridge cluster, bubble center, independent pane and peer zoom, zoom separation");
 }
 
 async function checkComments(host, guest, moveLayer) {
@@ -236,6 +306,7 @@ async function checkComments(host, guest, moveLayer) {
   const list = guest.getByRole("list", { name: "Comments on this page" });
   await expect(list).toHaveAttribute("tabindex", "0");
   await guest.waitForFunction(() => !workspace.busy);
+  await guest.evaluate(() => workspace.navigate(0, { x: 50, y: 37.5, zoom: 1 }));
   await composer.fill("Long comment\n".repeat(20));
   await composer.press("Enter");
   await expect(comments(host)).toHaveCount(3);
@@ -251,6 +322,7 @@ async function checkComments(host, guest, moveLayer) {
   await expect(list).toBeFocused();
   await list.press("End");
   await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await checkClusters(host, guest);
   console.log("PASS page comments by keyboard and button on both WebRTC peers");
 }
 
@@ -268,7 +340,10 @@ async function checkFollowDuringReply(host, guest) {
   await guest.keyboard.press("Enter");
   await guest.waitForFunction(() => !workspace.busy);
   assert.equal(await comments(guest).count(), 0, "reply fragment posted on the followed page");
-  for (const page of [host, guest]) await expect(pins(page)).toHaveCount(0);
+  for (const page of [host, guest]) {
+    await expect(pins(page)).toHaveCount(0);
+    await expect(clusters(page)).toHaveCount(0);
+  }
   await expect(guest.getByRole("textbox", { name: "Add a comment" })).toHaveValue("");
   await host.evaluate(() => workspace.command("previousPage"));
   await guest.waitForFunction(page => !workspace.busy && workspace.state.page === page, original);
@@ -291,6 +366,12 @@ async function savedComments(page) {
 
 async function checkResolution(host, guest) {
   const thread = page => comments(page).filter({ hasText: "Looks good" });
+  if (!negativeControl) {
+    for (const page of [host, guest]) {
+      await page.evaluate(() => workspace.navigate(0, { x: 50, y: 37.5, zoom: 0.5 }));
+      await expectCluster(page, 3);
+    }
+  }
   const [hostRevision, guestRevision] = await Promise.all([saveCopy(host), saveCopy(guest)]);
   const draft = host.getByRole("textbox", { name: "Add a comment" });
   await draft.fill("Separate note");
@@ -332,6 +413,7 @@ async function checkResolution(host, guest) {
   for (const page of [host, guest]) {
     await expect(comments(page)).toHaveCount(2);
     await expect(comments(page).first()).toContainText("Check the spacing");
+    await expectCluster(page, 2);
   }
   const [hostSaved, guestSaved] = await Promise.all([saveCopy(host), saveCopy(guest)]);
   await guest.getByRole("textbox", { name: "Reply" }).focus();
@@ -345,6 +427,7 @@ async function checkResolution(host, guest) {
   for (const page of [host, guest]) {
     await expect(comments(page)).toHaveCount(1);
     await expect(comments(page)).toContainText("Long comment");
+    await expect(clusters(page)).toHaveCount(0);
     await expect(pins(page)).toHaveCount(1);
     await expect(spacingPin(page)).toHaveCount(0);
     const resolved = (await savedComments(page)).filter(thread => thread.resolved && thread.resolvedAt && !thread.deleted);
@@ -382,6 +465,9 @@ async function checkReopen(host, guest) {
   await expect(reopen).toHaveAccessibleDescription(text);
   if (!negativeControl) {
     await expect(comments(guest)).toHaveCount(3);
+    await expectCluster(guest, 3);
+    await expect(clusters(host)).toHaveCount(0);
+    await guest.evaluate(() => workspace.navigate(0, { x: 50, y: 37.5, zoom: 1 }));
     await expect(pins(guest)).toHaveCount(3);
     await expect(spacingPin(guest)).toHaveCSS("filter", "grayscale(1)");
     await expect(pins(host)).toHaveCount(1);
@@ -430,6 +516,8 @@ async function checkReopen(host, guest) {
   await action(host, text, "Reply").click();
   await expect(host.getByRole("textbox", { name: "Reply" })).toHaveValue("Still reviewing");
   await show(host).check();
+  await expectCluster(host, 3);
+  await host.evaluate(() => workspace.navigate(0, { x: 50, y: 37.5, zoom: 1 }));
   const spacing = "Check the spacing";
   const [hostRevision, guestRevision] = await Promise.all([saveCopy(host), saveCopy(guest)]);
   await action(host, spacing, "Reopen").click();

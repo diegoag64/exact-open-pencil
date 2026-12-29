@@ -1853,6 +1853,21 @@ export const newBoardLabels = {
   pl: "Nowa tablica", "pt-BR": "Novo quadro", ru: "Новая доска", "zh-CN": "新建白板",
 };
 
+export const roomClusterLabels = {
+  "en": "Comments: {count}",
+  "ar": "التعليقات: {count}",
+  "de": "Kommentare: {count}",
+  "es": "Comentarios: {count}",
+  "fr": "Commentaires : {count}",
+  "it": "Commenti: {count}",
+  "ja": "コメント: {count}",
+  "ko": "댓글: {count}",
+  "pl": "Komentarze: {count}",
+  "pt-BR": "Comentários: {count}",
+  "ru": "Комментарии: {count}",
+  "zh-CN": "评论：{count}",
+};
+
 export const roomCommentLabels = {
   "en": ["Comments on this page", "Add a comment", "Post comment", "Could not post the comment. Try again."],
   "ar": ["التعليقات على هذه الصفحة", "أضف تعليقًا", "نشر التعليق", "تعذّر نشر التعليق. حاول مرة أخرى."],
