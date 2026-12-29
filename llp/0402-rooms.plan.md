@@ -145,8 +145,10 @@ The hostless provider and demo loader limits persist.
 covers dragging a single pin, including across other pins and in an
 inactive pane. At 200% the base stayed still. A 40 px drag on both axes
 now moves the tip by 20 document units. Both peers reopened the layer
-and canvas anchors. Skipping zoom conversion or committing on cancel
-failed the probe. The hostless provider and demo loader limits persist.
+and canvas anchors. Release supplies the final position even when it
+is the first event past the threshold. Skipping zoom conversion or
+committing on cancel failed the probe. The hostless provider and demo
+loader limits persist.
 
 Next, open a thread from the Share list and center its pin as in
 `focusThread` in `src/app/comments/use.ts`. Check focus and drafts.
