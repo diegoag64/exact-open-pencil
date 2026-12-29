@@ -658,8 +658,11 @@ try {
   await editor.waitFor({ state: "attached" });
   assert.equal(await styleBindings.isVisible(), false, "no shared binding edits in a text draft");
   assert.equal(await rename("text").count(), 0);
+  const collection = tab.getByRole("textbox", { name: "Collection: Type scale", exact: true });
+  assert.ok(await collection.isDisabled(), "no collection rename in a text draft");
   await editor.press("Escape");
   await settled();
+  assert.ok(await collection.isEnabled(), "collection rename returns after Escape");
   await tab.evaluate(() => workspace.command("nextPage"));
   await settled();
   await checkHeading("Later title", 30, titleSize, renamed);

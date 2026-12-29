@@ -4670,6 +4670,7 @@ class Workspace {
     selection.input.onblur = null;
     selection.input.remove();
     this.inspectLink();
+    this.inspectVariableCollections();
     this.inspectVariableBindings();
     this.inspectSharedStyles();
     if (focused && repaint && !this.closed) selection.canvas.focus({ preventScroll: true });
@@ -4709,6 +4710,7 @@ class Workspace {
       for (const menu of this.sizingMenus) menu.disabled = true;
       for (const menu of this.limitMenus) menu.disabled = true;
       for (const control of this.gridTracks.querySelectorAll("button, input, select")) control.disabled = true;
+      for (const input of this.variableCollectionGroup.querySelectorAll("input")) input.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
       this.autoGap.disabled = true;
