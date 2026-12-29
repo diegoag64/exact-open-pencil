@@ -6583,7 +6583,7 @@ class Workspace {
   }
   renderCommentPins(pane, index, comments) {
     const prior = pane.pinState;
-    if (!comments?.length || this.state.tour || !pane.scale) {
+    if (!comments?.length || this.state.tour || this.presentation?.activePane === index || !pane.scale) {
       if (prior) pane.pins.replaceChildren();
       delete pane.pinState;
       return;
@@ -9622,8 +9622,6 @@ class Workspace {
     if (pane.lost) return;
     const preview = this.drag?.canvas === canvas && this.drag.pan;
     const displayScale = preview?.zoom ?? scale;
-    const comments = this.tabs.get(this.active)?.room?.comments;
-    if (comments || pane.pinState) this.renderCommentPins(pane, index, comments);
     ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio,
       (preview ? preview.left : left) * ratio, (preview ? preview.top : top) * ratio);
     const moving = this.drag?.reorderDraft ? null : this.drag ?? this.pendingMove;
@@ -9650,6 +9648,8 @@ class Workspace {
         sample = null;
       }
     }
+    const comments = this.tabs.get(this.active)?.room?.comments;
+    if (comments || pane.pinState) this.renderCommentPins(pane, index, comments);
     if (this.presentation && sample?.activePane === index) {
       ctx.resetTransform();
       if (sample.bitmap) ctx.drawImage(sample.bitmap, 0, 0, canvas.width, canvas.height);

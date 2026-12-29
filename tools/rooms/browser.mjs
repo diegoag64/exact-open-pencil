@@ -160,13 +160,19 @@ async function checkPinPlacement(host, guest, moveLayer) {
   const panes = host.locator("section:visible");
   await expect(pins(panes.first())).toHaveCount(1);
   await expect(pins(panes.nth(1))).toHaveCount(1);
+  await host.getByRole("button", { name: "Present", exact: true }).click();
+  await expect(host.locator("#presentation-bar")).toHaveAttribute("data-slide", "1");
+  await expect(pins(panes.nth(1))).toHaveCount(0);
+  await expect(pins(panes.first())).toHaveCount(1);
+  await host.keyboard.press("Escape");
+  await expect(pins(panes.nth(1))).toHaveCount(1);
   await host.evaluate(() => workspace.command("nextPage"));
   await expect(pins(panes.nth(1))).toHaveCount(0);
   await expect(pins(panes.first())).toHaveCount(1);
   await host.evaluate(() => workspace.command("closePane", { index: 1 }));
   await tip(host, 120, 90);
   await share.click();
-  console.log("PASS WebRTC pin tip follows layer, middle-drag preview, release, 200% zoom and split pages");
+  console.log("PASS WebRTC pins follow layer, middle-drag preview, release, 200% zoom, split pages and presentation");
 }
 
 async function checkComments(host, guest, moveLayer) {
@@ -532,6 +538,7 @@ async function checkTrystero(origin) {
       await page.waitForFunction(() => window.workspace?.language);
       if (name === "Trystero host") {
         const graph = new SceneGraph();
+        graph.createNode("FRAME", graph.getPages()[0].id, { name: "Slide", x: 500, width: 200, height: 100 });
         graph.addPage("Second");
         const bytes = new Uint8Array((await figFormat.writeDocument(graph)).data);
         await page.evaluate(data => workspace.open(new File([data], "Two pages.fig")), bytes);

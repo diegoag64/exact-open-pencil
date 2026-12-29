@@ -104,7 +104,8 @@ Dropping the guest update left the host clean with its thread resolved.
 [Step 11 evidence](../evidence/0402.md#step-11-web-room-canvas-pins) covers
 32 px web room pins. The worker reads the current anchor from the shared
 graph. Each pane places pins with the camera it draws, including the pan
-preview. The two WebRTC peers checked moves, split pages, following,
+preview. Present hides editor pins in the presenting pane until exit.
+The two WebRTC peers checked moves, split pages, following,
 local resolved visibility, reopening and leaving. The base lacked pins.
 Ignoring the horizontal pan preview misplaced the tip by 60 px.
 
