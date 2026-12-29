@@ -503,6 +503,12 @@ export const gapLabels = {
   "zh-CN": { HORIZONTAL: "水平间距", VERTICAL: "垂直间距" },
 };
 
+export const variableCollectionLabels = {
+  "en": "Collection", "ar": "المجموعة", "de": "Sammlung", "es": "Colección",
+  "fr": "Collection", "it": "Raccolta", "ja": "コレクション", "ko": "컬렉션",
+  "pl": "Kolekcja", "pt-BR": "Coleção", "ru": "Коллекция", "zh-CN": "集合",
+};
+
 export const variableModeLabels = {
   "en": ["Variable mode", "Inherit", "Unavailable mode"],
   "ar": ["وضع المتغير", "وراثة", "وضع غير متاح"],
