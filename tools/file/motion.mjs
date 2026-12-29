@@ -277,6 +277,11 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await checkPosition(2, moved);
   await checkPresenter();
   await expect(board).toHaveAttribute("data-dirty", "false");
+  // Green's original position overlaps Red in this manually positioned row.
+  await picker.selectOption({ label: "Green" });
+  await next.click();
+  await expect(picker.locator("option")).toHaveText(["Skipped", "Red", "Blue", "Green"]);
+  await save(name + "-collision", "deck", 1, page);
   assert.deepEqual(errors, []);
   console.log("PASS", name, "cross-row moves, history, presenter order and clean reopen");
 }

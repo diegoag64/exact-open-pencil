@@ -70,6 +70,17 @@ if (process.argv.includes("compare")) {
     copy.layers.sort((a, b) => a.id.localeCompare(b.id));
     assert.deepEqual(copy, moved);
     console.log("PASS Core reopens", name, "with only Blue's parent, both sibling lists and presenter order changed");
+    const collision = structuredClone(moved);
+    const layer = id => collision.layers.find(node => node.id === id);
+    layer(source.id).childIds = [skipped];
+    layer(destination.id).childIds.push(green);
+    layer(green).parentId = destination.id;
+    layer(green).x = layer(blue).x + layer(blue).width;
+    collision.order = ["Red", "Blue", "Green"];
+    const saved = await savedDeck(name + "-collision");
+    saved.layers.sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(saved, collision);
+    console.log("PASS Core reopens", name, "with Green clear of Red and Blue");
   }
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });

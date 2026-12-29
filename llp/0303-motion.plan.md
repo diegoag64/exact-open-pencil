@@ -58,7 +58,7 @@ Step 19 adds reversible skip and unskip to the web inspector. Its slide picker i
 
 Step 20 adds Move earlier and Move later to the web DECK inspector. Each action moves a slide one place within its row and creates one undo step. The picker counts skipped slides. The presenter omits them before and after save and reopen. Imported slide names survive the move.
 
-Step 21 adds Move to previous row and Move to next row. The web inspector appends one slide to an adjacent populated row and keeps at least one slide in the source row. Undo and Redo restore the parent, both sibling lists and presenter order. The downloaded DECK reopens with imported names and notes intact.
+Step 21 adds Move to previous row and Move to next row. The web inspector appends one slide to an adjacent populated row and keeps at least one slide in the source row. In a manually positioned row, a slide that would overlap another moves to the right of the occupied area. Undo and Redo restore its position, parent, both sibling lists and presenter order. The downloaded DECK reopens with imported names and notes intact.
 
 Next open step: support moving the last slide out of a row. Remove the empty row as Core does and verify its identity and position on Undo, Redo and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 

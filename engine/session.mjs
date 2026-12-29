@@ -26,7 +26,8 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { generatedFrameText } from "@open-pencil/scene-graph/generated";
 import { readComments, writeComments } from "@open-pencil/scene-graph/comments";
 import { componentPropertyDefinitions } from "@open-pencil/scene-graph/components";
-import { getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
+import { getNodeWorldBounds, getWorldMatrix, isTransformed } from "@open-pencil/scene-graph/coordinate";
+import { computeBounds, intersectVisualBounds, rectToVisualBounds } from "@open-pencil/scene-graph/geometry";
 import { createsComponentCycle } from "@open-pencil/scene-graph/instances";
 import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { motionTimeline } from "@open-pencil/scene-graph/motion";
@@ -702,6 +703,17 @@ function boundTextTarget(graph, node, page) {
   const context = componentAuthoringContext(graph, node.id);
   return context ? context.owners.some(owner => defines(owner.componentPropertyDefinitions))
     : !!graph.closest(node.parentId, item => item.type === "INSTANCE" && defines(componentPropertyDefinitions(graph, item)));
+}
+
+// Imported rows without auto layout retain each slide's row-relative position.
+// Preserve it unless it would cover a slide already in the destination.
+function avoidSlideOverlap(graph, slide, destination) {
+  if (destination.layoutMode !== "NONE") return;
+  const moving = rectToVisualBounds(getNodeWorldBounds(slide));
+  const occupied = graph.getChildren(destination.id).filter(node => node.type === "SLIDE").map(getNodeWorldBounds);
+  if (!occupied.some(box => intersectVisualBounds(moving, rectToVisualBounds(box)))) return;
+  const bounds = computeBounds(occupied);
+  graph.updateNode(slide.id, { x: slide.x + (bounds.x + bounds.width - moving.minX) });
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -1952,6 +1964,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         const row = graph.getNode(graph.getNode(intent.afterId).parentId);
         // Match Core's slide placement without renumbering imported names.
         editor.recordEdit({ label: "Move slide", selection: "keep" }, () => {
+          avoidSlideOverlap(graph, graph.getNode(id), row);
           graph.insertChildAt(id, row.id, row.childIds.indexOf(intent.afterId) + 1);
           editor.runLayoutForNode(row.parentId);
         });

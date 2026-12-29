@@ -97,8 +97,8 @@ function rowDocument(ids) {
   const { graph, page, slide, other } = notesDocument(ids, true);
   const first = graph.getNode(slide.parentId);
   const second = graph.createNode("SLIDE_ROW", first.parentId, { y: 400 });
-  const start = graph.createNode("SLIDE", second.id);
-  const end = graph.createNode("SLIDE", second.id);
+  const start = graph.createNode("SLIDE", second.id, { x: 200, width: 100 });
+  const end = graph.createNode("SLIDE", second.id, { x: 0, width: 100 });
   const third = graph.createNode("SLIDE_ROW", first.parentId);
   const last = graph.createNode("SLIDE", third.id);
   const loose = graph.createNode("SLIDE", page.id);
@@ -127,9 +127,10 @@ export function motionCases(test, equal, ids, send) {
       identity: { libraryId: "library", assetKey: "slide", revisionId: "v1" } } });
     equal(refuse(writer, move), "library-definition");
     graph.updateNode(end.id, { librarySource: null });
-    const check = (revision, dirty, left, right) => {
+    const check = (revision, dirty, left, right, x) => {
       const state = writer.snapshot();
       equal([state.revision, state.dirty], [revision, dirty]);
+      equal(graph.getNode(slide.id).x, x);
       equal(first.childIds, left);
       equal(second.childIds, right);
       equal(third.childIds, [last.id]);
@@ -142,25 +143,25 @@ export function motionCases(test, equal, ids, send) {
       equal(presentedSlides(core.graph, page.id), order);
     };
     const initial = [slide.id, other.id], destination = [start.id, end.id];
-    check(0, false, initial, destination);
+    check(0, false, initial, destination, 0);
     const stale = writer.request(move);
     core.moveSlides([slide.id], { type: "beside", slideId: end.id, side: "after" });
     send(writer, move);
     equal(writer.apply(stale).reason, "stale");
     equal(refuse(writer, { ...move, id: other.id, afterId: slide.id }), "invalid");
-    check(1, true, [other.id], [...destination, slide.id]);
+    check(1, true, [other.id], [...destination, slide.id], 300);
     core.undo.undo();
     send(writer, { kind: "undo" });
-    check(2, false, initial, destination);
+    check(2, false, initial, destination, 0);
     core.undo.redo();
     send(writer, { kind: "redo" });
-    check(3, true, [other.id], [...destination, slide.id]);
+    check(3, true, [other.id], [...destination, slide.id], 300);
     core.moveSlides([slide.id], { type: "beside", slideId: other.id, side: "after" });
     send(writer, { ...move, afterId: other.id });
-    check(4, true, [other.id, slide.id], destination);
+    check(4, true, [other.id, slide.id], destination, 300);
     core.undo.undo();
     send(writer, { kind: "undo" });
-    check(5, true, [other.id], [...destination, slide.id]);
+    check(5, true, [other.id], [...destination, slide.id], 300);
     core.dispose();
   });
 
