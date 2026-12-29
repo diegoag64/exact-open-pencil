@@ -232,14 +232,14 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   const { expectNotes, greenNotes, blueNotes } = presentationNotes(bar);
   const initial = ["Blue", "Skipped", "Green", "Red"];
   const moved = ["Skipped", "Green", "Red", "Blue"];
-  async function checkPosition(row, order) {
+  async function checkPosition(row, order, rowCount = 2) {
     await expect(picker.locator("option")).toHaveText(order);
     await expect(picker.locator("option:checked")).toHaveText("Blue");
     await expect(editor.getByText(`Row ${row} · Slide ${order.indexOf("Blue") + 1} / 4`, { exact: true })).toBeVisible();
     await expect(editor.getByRole("textbox")).toHaveValue(blueNotes);
     await expect(board).toHaveAttribute("aria-busy", "false");
-    await expect(previous).toBeEnabled({ enabled: row === 2 });
-    await expect(next).toBeEnabled({ enabled: row === 1 });
+    await expect(previous).toBeEnabled({ enabled: row > 1 });
+    await expect(next).toBeEnabled({ enabled: row < rowCount });
   }
   async function checkPresenter() {
     await page.getByRole("button", { name: "Present", exact: true }).click();
@@ -252,7 +252,7 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
     await expect(editor).toBeVisible();
   }
   await picker.selectOption({ label: "Red" });
-  await expect(previous).toBeDisabled();
+  await expect(previous).toBeEnabled();
   await expect(next).toBeDisabled();
   await picker.selectOption({ label: "Blue" });
   await checkPosition(1, initial);
@@ -282,6 +282,30 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await next.click();
   await expect(picker.locator("option")).toHaveText(["Skipped", "Red", "Blue", "Green"]);
   await save(name + "-collision", "deck", 1, page);
+  await open("single-slide-row", "deck");
+  const original = ["Blue", "Green", "Skipped", "Red"];
+  const collapsed = ["Green", "Skipped", "Red", "Blue"];
+  await checkPosition(1, original);
+  if (screenshot) await page.screenshot({ path: screenshot + ".before.png" });
+  await next.press("Enter");
+  await checkPosition(1, collapsed, 1);
+  await page.getByTestId("undo").click();
+  await checkPosition(1, original);
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  await save(name + "-restored", "deck", 2, page);
+  await page.getByTestId("redo").click();
+  await checkPosition(1, collapsed, 1);
+  await expect(board).toHaveAttribute("data-dirty", "true");
+  if (screenshot) await page.screenshot({ path: screenshot + ".after.png" });
+  await checkPresenter();
+  await save(name + "-collapsed", "deck", 3, page);
+  await open(name + "-collapsed", "deck");
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await picker.selectOption({ label: "Blue" });
+  await checkPosition(1, collapsed, 1);
+  await checkPresenter();
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  console.log("PASS", name, "single-slide row removal, restoration, presenter and clean reopen");
   await open("wide-deck", "deck");
   await checkPosition(1, initial);
   await next.click();
