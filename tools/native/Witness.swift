@@ -9800,12 +9800,16 @@ extension Board {
           state?.textDecorationThickness == nil else { throw Failure("Range length position setup") }
     for (i, field) in [xField, yField].enumerated() {
       guard window.makeFirstResponder(self) else { throw Failure("Board focus before opening range") }
+      guard !busy else { throw Failure("Unchanged position started an edit before opening range") }
       openLabel(id, in: state?.activePane ?? 0)
       requestLabelSelection(id, engine: engine, edit: .move("right", false))
       for _ in 0..<4 { requestLabelSelection(id, engine: engine, edit: .move("left", true)) }
       try await settle()
       guard selectedText?.selectedString == "test", !field.isHidden, field.isEnabled
         else { throw Failure("Range selection before position focus") }
+      if i == 1, selectedText?.caseStyle?.textDecorationThickness != 12 {
+        throw Failure("Range thickness lost after X focus")
+      }
       lengthFields[0].selectText(nil)
       guard let editor = lengthFields[0].currentEditor() as? NSTextView else { throw Failure("Range thickness editor") }
       editor.insertText(String(12 + i), replacementRange: editor.selectedRange())
