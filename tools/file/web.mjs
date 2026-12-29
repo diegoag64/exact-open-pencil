@@ -21466,16 +21466,17 @@ async function labelPaintQuantization(browser, engine) {
     const box = await area.boundingBox();
     const move = fraction => tab.mouse.move(box.x + box.width * fraction, box.y + box.height * 0.2);
     for (const cancel of [true, false]) {
-      await move(0.525);
+      // 131 of 250 pixels is an exact pointer position in both browsers.
+      await move(0.524);
       await tab.mouse.down();
       await move(0.515);
-      assert.equal(await saturation.inputValue(), "52.5");
+      assert.equal(await saturation.inputValue(), "52.4");
       if (cancel) await tab.keyboard.press("Escape");
       await tab.mouse.up();
       if (cancel) assert.equal(await saturation.inputValue(), "50");
     }
     await ready(13);
-    assert.equal(await saturation.inputValue(), "52.5");
+    assert.equal(await saturation.inputValue(), "52.4");
     await saturation.press("ArrowRight");
     await ready(14);
     assert.equal(await hex.inputValue(), "CC6161");
