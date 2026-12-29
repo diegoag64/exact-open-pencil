@@ -68,7 +68,8 @@ import AppKit
     pending?.cancel()
     pending = nil
     engine?.cancelIconSearch()
-    search.nextKeyView = nil
+    // Remove the dynamic results from the inspector's key-view chain.
+    if let last = results.last { search.nextKeyView = last.nextKeyView }
     for button in results { button.removeFromSuperview() }
     results.removeAll()
     status.stringValue = ""
@@ -117,9 +118,10 @@ import AppKit
     button.imageScaling = .scaleProportionallyDown
     button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     let previous: NSView = results.last ?? search
-    previous.nextKeyView = button
     results.append(button)
     addSubview(button)
+    button.nextKeyView = previous.nextKeyView
+    previous.nextKeyView = button
     // A missing thumbnail still leaves a named, usable result.
     Task { [weak button] in
       guard button?.superview != nil,

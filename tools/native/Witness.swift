@@ -239,6 +239,10 @@ extension Board {
           try await checkNestedFrameMove()
           return
         }
+        if trial == "placement-gap" {
+          try await checkCardGapMove()
+          return
+        }
         if trial.hasPrefix("placement-") {
           try await checkNestedPlacement()
           return
@@ -759,6 +763,121 @@ extension Board {
     return image
   }
 
+  private func placementPoint(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+    project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+  }
+
+  private func placementMouse(_ window: NSWindow, _ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat,
+                              _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    NSEvent.mouseEvent(with: type, location: convert(placementPoint(x, y), to: nil), modifierFlags: flags,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+  }
+
+  private func placementEscape(_ window: NSWindow) {
+    window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+  }
+
+  private func checkCardGapMove() async throws {
+    guard let window, window.makeFirstResponder(self), let initial = state, let card = initial.rows.first
+    else { throw Failure("Missing card scene") }
+    let ids = initial.rows.flatMap(\.selectionRows).map(\.id)
+    func check(_ revision: Int, selected: Bool, moved: Bool) throws {
+      let edited = revision == 1 || revision == 3
+      guard let state, state.revision == revision, state.selection == (selected ? [card.id] : []),
+            state.dirty == edited, state.undo == (edited ? "Move" : nil),
+            state.redo == (revision == 2 ? "Move" : nil)
+      else { throw Failure("Card selection or history at \(revision): \(notice.stringValue)") }
+      guard state.rows.map(\.name) == ["Auto card", "Plain card"],
+            state.rows.flatMap(\.selectionRows).map(\.id) == ids else { throw Failure("Card order or IDs") }
+      let auto = moved ? CGPoint(x: 160, y: 140) : CGPoint(x: 100, y: 100)
+      for (frame, origin) in zip(state.rows, [auto, CGPoint(x: 400, y: 100)]) {
+        guard frame.ownsGaps == (frame.id == card.id),
+              frame.worldBox == CGRect(origin: origin, size: CGSize(width: 200, height: 240)),
+              let children = frame.contents, children.map(\.name) == [frame.name + " title", frame.name + " button"]
+        else { throw Failure("\(frame.name) bounds, layout or children at \(revision): \(frame.worldBox)") }
+        for (child, y) in zip(children, [CGFloat(24), 88]) {
+          guard child.parentId == frame.id, let panel = child.panel,
+                panel.x + panel.dx == 24, panel.y + panel.dy == y,
+                child.worldBox == CGRect(x: origin.x + 24, y: origin.y + y, width: 152, height: 40)
+          else { throw Failure("\(child.name) parent or bounds at \(revision): \(child.worldBox)") }
+        }
+      }
+    }
+    @discardableResult
+    func checkInk(_ stage: String, moved: Bool) throws -> NSBitmapImageRep {
+      let image = try placementCapture()
+      let x: CGFloat = moved ? 160 : 100, y: CGFloat = moved ? 140 : 100
+      func sample(_ x: CGFloat, _ y: CGFloat) -> NSColor? {
+        placementSample(image, placementPoint(x, y))
+      }
+      // Compare channels for blue across display profiles. Straddle the child edges in white padding.
+      for top: CGFloat in [24, 88] {
+        func inside(_ dx: CGFloat, _ dy: CGFloat) -> Bool {
+          guard let color = sample(x + dx, y + top + dy) else { return false }
+          return top == 88 ? color.blueComponent - color.redComponent > 0.5
+            : (0.80...0.92).contains(color.redComponent)
+        }
+        guard inside(24.5, 20), inside(175.5, 20), inside(100, 0.5), inside(100, 39.5),
+              !inside(23.5, 20), !inside(176.5, 20), !inside(100, -0.5), !inside(100, 40.5)
+        else { throw Failure("\(stage) card child at \(top)") }
+      }
+      guard (sample(x + 100, y + 200)?.redComponent ?? 0) > 0.98,
+            let cleared = moved ? sample(140, 208) : sample(320, 248), cleared.redComponent > 0.75
+      else { throw Failure("\(stage) card ink") }
+      return image
+    }
+    mouseDown(with: placementMouse(window, .leftMouseDown, 500, 300))
+    let plainDrag = placementMouse(window, .leftMouseDragged, 560, 340)
+    mouseDragged(with: plainDrag)
+    release(plainDrag)
+    try await settle()
+    try check(0, selected: false, moved: false)
+    try checkInk("Initial", moved: false)
+    for cancel in [true, false] {
+      mouseDown(with: placementMouse(window, .leftMouseDown, 200, 300))
+      let drag = placementMouse(window, .leftMouseDragged, 260, 340)
+      mouseDragged(with: drag)
+      try await settle()
+      try check(0, selected: true, moved: false)
+      let held = try checkInk("Held", moved: true)
+      if cancel {
+        placementEscape(window)
+      } else {
+        guard let png = held.representation(using: .png, properties: [:]) else { throw Failure("Card capture") }
+        try png.write(to: folder.appendingPathComponent(trial + ".png"))
+      }
+      release(drag)
+      try await settle()
+      try check(cancel ? 0 : 1, selected: true, moved: !cancel)
+      try checkInk("Released", moved: !cancel)
+      if cancel {
+        let background = placementMouse(window, .leftMouseDown, 350, 300)
+        mouseDown(with: background)
+        release(background)
+        try await settle()
+        try check(0, selected: false, moved: false)
+      }
+    }
+    history("undo")
+    try await settle()
+    try check(2, selected: true, moved: false)
+    try checkInk("Undo", moved: false)
+    history("redo")
+    try await settle()
+    try check(3, selected: true, moved: true)
+    try checkInk("Redo", moved: true)
+    saveCopy()
+    try await settle()
+    open(folder.appendingPathComponent(trial + "-copy.fig"))
+    try await settle()
+    try check(0, selected: false, moved: true)
+    try checkInk("Reopened", moved: true)
+    print("Passed " + trial)
+  }
+
   private func checkNestedFrameMove() async throws {
     guard let window, window.makeFirstResponder(self), let initial = state,
           let cell = initial.rows.first?.parts?.first?.contents?.first
@@ -788,17 +907,9 @@ extension Board {
         else { throw Failure("\(row.name) bounds or local position at \(revision): \(row.worldBox), \(String(describing: row.panel))") }
       }
     }
-    func canvas(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-      project(CGRect(x: x, y: y, width: 0, height: 0)).origin
-    }
-    func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
-      NSEvent.mouseEvent(with: type, location: convert(canvas(x, y), to: nil), modifierFlags: flags,
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-    }
     func matches(_ image: NSBitmapImageRep, moved: Bool) -> Bool {
       func red(_ x: CGFloat, _ y: CGFloat) -> CGFloat {
-        placementSample(image, canvas(x, y))?.redComponent ?? 0.5
+        placementSample(image, placementPoint(x, y))?.redComponent ?? 0.5
       }
       // Straddle each Label edge at pixel centers so a one-unit shift fails in either axis.
       let x: CGFloat = moved ? 220 : 160, y: CGFloat = moved ? 190 : 160
@@ -807,7 +918,7 @@ extension Board {
         [19.5, 60.5].allSatisfy { red(x + $0, y + 40) < 0.3 && red(x + 40, y + $0) < 0.3 } &&
         [20.5, 59.5].allSatisfy { red(x + $0, y + 40) > 0.98 && red(x + 40, y + $0) > 0.98 }
     }
-    let select = event(.leftMouseDown, 168, 168, .command)
+    let select = placementMouse(window, .leftMouseDown, 168, 168, .command)
     mouseDown(with: select)
     release(select)
     try await settle()
@@ -816,8 +927,8 @@ extension Board {
     for cancel in [true, false] {
       // Cancel a press on the frame fill, then commit through its child.
       let start: CGFloat = cancel ? 168 : 200
-      mouseDown(with: event(.leftMouseDown, start, start))
-      let drag = event(.leftMouseDragged, start + 60, start + 30)
+      mouseDown(with: placementMouse(window, .leftMouseDown, start, start))
+      let drag = placementMouse(window, .leftMouseDragged, start + 60, start + 30)
       mouseDragged(with: drag)
       var held = try placementCapture()
       for _ in 0..<80 {
@@ -828,9 +939,7 @@ extension Board {
       guard matches(held, moved: true) else { throw Failure("Held Cell or Label ink") }
       try check(0, moved: false)
       if cancel {
-        window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+        placementEscape(window)
       } else {
         guard let png = held.representation(using: .png, properties: [:]) else { throw Failure("Held Cell capture") }
         try png.write(to: folder.appendingPathComponent(trial + ".png"))
