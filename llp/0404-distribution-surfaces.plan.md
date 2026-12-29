@@ -2,15 +2,16 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/embed/src/protocol.ts`, `src/app/embed`, `src/views/widget`, `src/service-worker`, `packages/feedback/src`, `src/app/telemetry`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
+**Source:** `packages/embed/src/protocol.ts`, `src/app/embed`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
 **Related:** LLP 0202
-**Governs:** `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `tools/embed.py`, `tools/embed/`
+**Governs:** `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
 | `0404/embed-protocol` | The standalone host and frame exchange local files and enforce protocol, peer, edit mode and teardown boundaries without Cloud. (Step 1) | `python3 tools/parity/scratch.py run python3 tools/embed.py` | holds |
+| `0404/offline-reload` | After activation the static workspace reloads offline, restores a local edit, rejects stale engine bytes and retires the previous cache only after controlled editors close. (Steps 1 and 3) | `python3 tools/parity/scratch.py run python3 tools/offline.py` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -29,6 +30,10 @@ frame protocol with synthetic local files and a document handler double.
 This does not mount the frame in the workspace or claim wire compatibility with
 OpenPencil's public embed API.
 
-Next open step: cover service-worker caches, offline reload and updates, and
-the widget and host page lifecycle (Step 1), then inventory diagnostics and
-consent surfaces (Step 2).
+[Offline reload and cache upgrades](../evidence/0404.md#offline-reload-and-cache-upgrades)
+covers the root-hosted static editor in headless Chromium and WebKit.
+The first visit requires connectivity. Updates wait for controlled editors
+to close. The in-app update prompt and periodic checks remain open.
+
+Next open step: connect the local widget and host page lifecycle (Step 1),
+then inventory diagnostics and consent surfaces (Step 2).
