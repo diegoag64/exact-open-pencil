@@ -6635,7 +6635,11 @@ class Workspace {
         pin.appendChild(document.createElement("span")).textContent = String(members.length);
         pin.style.left = rect.x + "px";
         pin.style.top = rect.y + "px";
-        pin.onpointerdown = event => event.stopPropagation();
+        pane.bindPinch(pin);
+        pin.onpointerdown = event => {
+          event.stopPropagation();
+          if (event.button === 1 || this.hand) pane.canvas.onpointerdown(event);
+        };
         pin.onmousedown = event => event.preventDefault();
         pin.onwheel = event => {
           event.preventDefault();
@@ -10325,10 +10329,17 @@ class Workspace {
         distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
       };
     };
-    c.addEventListener("touchstart", event => {
+    // A pinch can straddle the canvas and a count. Touch targets stay
+    // fixed even if the zoom preview replaces the original button.
+    const contacts = event => event.touches
+      ? Array.from(event.touches).filter(({ target }) => target === c ||
+          target.closest?.("[data-cluster-pane]")?.dataset.clusterPane === String(index))
+      : event.targetTouches;
+    const startPinch = event => {
       if (this.fling) this.cancelWheel();
       const continuing = tracking();
-      if (event.targetTouches.length !== 2) {
+      const fingers = contacts(event);
+      if (fingers.length !== 2) {
         if (continuing) this.cancelMove();
         return;
       }
@@ -10337,7 +10348,7 @@ class Workspace {
           (!continuing && this.drag && (!this.drag.touch || this.drag.canvas !== c))) return;
       event.preventDefault();
       if (!continuing) this.cancelMove();
-      const start = measure(event.targetTouches);
+      const start = measure(fingers);
       if (!start.distance || this.busy) return this.cancelMove();
       this.activeCanvas().focus();
       if (this.busy) return;
@@ -10346,35 +10357,37 @@ class Workspace {
         distance: start.distance, scale: pan.zoom,
         x: (start.x - pan.left) / pan.zoom, y: (start.y - pan.top) / pan.zoom,
       } };
-    }, { passive: false });
-    c.addEventListener("touchmove", event => {
+    };
+    const movePinch = event => {
       const start = tracking();
       if (!start) return;
+      const fingers = contacts(event);
       if (start.remaining) {
-        if (event.targetTouches.length !== 1) return;
+        if (fingers.length !== 1) return;
         event.preventDefault();
-        const [finger] = event.targetTouches;
+        const [finger] = fingers;
         momentum.track(finger.clientX, finger.clientY, event.timeStamp);
         this.drag.pan.left = finger.clientX - start.x;
         this.drag.pan.top = finger.clientY - start.y;
         return this.paint();
       }
-      if (event.targetTouches.length !== 2) return;
+      if (fingers.length !== 2) return;
       event.preventDefault();
-      const { x, y, distance } = measure(event.targetTouches);
+      const { x, y, distance } = measure(fingers);
       const zoom = Math.max(minZoom, Math.min(256, start.scale * distance / start.distance));
       this.drag.pan = { zoom, left: x - start.x * zoom, top: y - start.y * zoom };
       this.paint();
-    }, { passive: false });
-    c.addEventListener("touchcancel", () => {
+    };
+    const cancelPinch = () => {
       if (tracking()) this.cancelMove();
-    });
-    c.addEventListener("touchend", event => {
+    };
+    const endPinch = event => {
       if (!tracking()) return;
       event.preventDefault();
       const { left, top, zoom } = this.drag.pan;
-      if (event.targetTouches.length === 1) {
-        const [finger] = event.targetTouches;
+      const fingers = contacts(event);
+      if (fingers.length === 1) {
+        const [finger] = fingers;
         const remaining = { x: finger.clientX, y: finger.clientY, time: event.timeStamp };
         momentum.reset();
         momentum.track(remaining.x, remaining.y, remaining.time);
@@ -10391,7 +10404,15 @@ class Workspace {
       this.navigate(index, {
         zoom, x: (c.clientWidth / 2 - left) / zoom, y: (c.clientHeight / 2 - top) / zoom,
       });
-    }, { passive: false });
+    };
+    pane.bindPinch = target => {
+      if (target !== c) target.dataset.clusterPane = index;
+      target.addEventListener("touchstart", startPinch, { passive: false });
+      target.addEventListener("touchmove", movePinch, { passive: false });
+      target.addEventListener("touchcancel", cancelPinch);
+      target.addEventListener("touchend", endPinch, { passive: false });
+    };
+    pane.bindPinch(c);
   }
   togglePixelSnap() {
     this.pixelSnapOff = !this.pixelSnapOff;

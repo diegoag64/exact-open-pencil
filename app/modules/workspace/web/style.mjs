@@ -162,7 +162,7 @@ section > canvas {flex:1;min-height:0}
 .comment-layer {position:absolute;inset:auto 0 0;height:0;overflow:clip;pointer-events:none;user-select:none;direction:ltr}
 /* Keep all bubble backgrounds behind the counts in the translated pins
    layer. A transform on each cluster would isolate its stacking order. */
-button[data-slot=comment-cluster] {position:absolute;display:grid;place-items:center;margin:-32px 0 0 -32px;width:64px;height:64px;border-radius:50%;background:transparent;color:var(--surface);font:500 14px system-ui;pointer-events:auto}
+button[data-slot=comment-cluster] {position:absolute;display:grid;place-items:center;margin:-32px 0 0 -32px;width:64px;height:64px;border-radius:50%;background:transparent;color:var(--surface);font:500 14px system-ui;pointer-events:auto;touch-action:none}
 [data-slot=comment-cluster] span {z-index:1}
 [data-slot=comment-cluster]:focus-visible,[data-slot=comment-pin]:focus-visible {outline:2px solid var(--primary);outline-offset:2px}
 [data-slot=comment-cluster]::before {content:"";inset:0;z-index:-1;border-radius:50%}

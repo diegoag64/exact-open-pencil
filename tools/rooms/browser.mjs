@@ -300,6 +300,25 @@ async function checkClusterActivation(host, guest, panes) {
   await expect.poll(async () => (await cluster.boundingBox()).y).toBeLessThan(box.y);
   await host.waitForFunction(() => !workspace.busy);
   await reset();
+  const center = { x: box.x + 32, y: box.y + 32 };
+  await host.mouse.move(center.x, center.y);
+  await host.mouse.down({ button: "middle" });
+  await host.mouse.move(center.x + 40, center.y);
+  await host.mouse.up({ button: "middle" });
+  await expect.poll(async () => (await cluster.boundingBox()).x).toBe(box.x + 40);
+  await host.waitForFunction(() => !workspace.busy);
+  await reset();
+  // One contact starts on the button, the other on the same pane's canvas.
+  const session = await host.context().newCDPSession(host);
+  const touch = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await touch("touchStart", [center, { ...center, x: center.x - 50 }]);
+  await touch("touchMove", [center, { ...center, x: center.x - 100 }]);
+  await touch("touchEnd", []);
+  await session.detach();
+  await expect.poll(async () => (await camera(left)).scale).toBe(1);
+  await host.waitForFunction(() => !workspace.busy);
+  assert.deepEqual(await snapshot(), before);
+  await reset();
   console.log("PASS inactive pane click, pin tip fit, Enter focus handoff, later focus and peer isolation");
 }
 
