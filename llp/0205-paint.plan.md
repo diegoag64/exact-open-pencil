@@ -37,11 +37,15 @@
 
 The full background `python3 tools/parity/scratch.py run python3 tools/file.py --paint` probe passed at `f92cfc1b` on arm64 macOS in headless Chromium and WebKit, including the shader checks. Chromium had no WebGPU adapter and skipped live GPU checks. Later WebKit runs timed out clicking Skip in `paintAuroraPhoto` before the fixture opened.
 
-Next on web: trace why the welcome dialog does not become interactive in the isolated WebKit `paintAuroraPhoto` case. On macOS, reproduce the packaging failure below.
+Desktop WebKit paint fixtures now wait for the modal's enabled Skip button to receive focus, press Enter and wait for dismissal. Run `python3 tools/parity/scratch.py run python3 tools/file.py --paint-aurora-photo` to isolate the photo, save and archive checks. At `699fda21` the demo loader guard stops the build before launch. Use the disposable procedure below until the routed publication from #409 lands.
+
+Next on web, trace the full Chromium `--paint` timeout in `styledLabelKeys` after Redo at revision 7. Compare canvas focus and selection before Enter with the passing isolated replay. On macOS, reproduce the packaging failure below.
 
 The background `python3 tools/parity/scratch.py run python3 tools/native.py --paint` probe passed the Exact checks and tests, but `exact build macos` stopped before launch when the `LocalWorkspace` Swift compilation was killed by signal 9. Reproduce packaging without concurrent browser activity and record the compiler process's resource use before attributing the kill to a cause.
 
 ## Proof
+
+[Open the Aurora photo after Welcome](../evidence/0205.md#open-the-aurora-photo-after-welcome) compares both SDK pins, reproduces a WebKit stability timeout and checks dismissal, pixels and saved bytes.
 
 [Run the full web paint probe through the shader checks](../evidence/0205.md#run-the-full-web-paint-probe-through-the-shader-checks) records the failing cases, their causes, a negative control and the skipped checks.
 
