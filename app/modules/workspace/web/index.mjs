@@ -3328,7 +3328,14 @@ class Workspace {
       entry.input.onfocus = () => {
         entry.draft = { tab: this.active, id: this.selected()?.id };
       };
-      entry.input.oninput = () => this.publishHistory(this.layoutEdit(entry) !== undefined);
+      entry.input.oninput = () => {
+        const intent = this.layoutEdit(entry);
+        if (entry.field === "minHeight") {
+          if (intent) void this.previewMinHeight(intent);
+          else this.clearHeightPreview(true);
+        }
+        this.publishHistory(intent !== undefined);
+      };
       entry.input.onkeydown = event => {
         if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
         event.preventDefault();
@@ -3339,6 +3346,7 @@ class Workspace {
       entry.input.onblur = () => {
         const intent = this.layoutEdit(entry);
         entry.draft = null;
+        if (entry.field === "minHeight") this.clearHeightPreview(true);
         if (!intent) return this.inspect();
         if (this.editing) this.pendingEdits.push({ layout: intent });
         else this.apply(intent);
@@ -6241,7 +6249,7 @@ class Workspace {
         else resolve(data.result);
       };
       worker.onerror = () => reject(Error("Document worker failed"));
-      if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding"].includes(message.op) ||
+      if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding", "draftMinHeight"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
@@ -6302,6 +6310,7 @@ class Workspace {
     const changed = this.active !== id;
     if (changed) {
       this.clearNudge();
+      this.clearHeightPreview();
       this.draft = null;
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
@@ -7667,6 +7676,10 @@ class Workspace {
         spacingEditor.visit !== state.visit || spacingEditor.revision !== state.revision ||
         this.state.activePane !== state.activePane || state.selection.length !== 1 ||
         state.selection[0] !== spacingEditor.row.id)) this.closeCanvasSpacingEditor();
+    const height = this.heightDraft;
+    if (height && (!sameDocument || state.tour || height.visit !== state.visit || height.revision !== state.revision ||
+        this.state.activePane !== state.activePane || state.selection.length !== 1 ||
+        state.selection[0] !== height.id)) this.clearHeightPreview();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -8324,6 +8337,41 @@ class Workspace {
     const link = { kind: "formatText", id, toggle: "link", start: 0, end: 0, input };
     if (this.editing) this.pendingEdits.push({ format: link });
     else this.apply(link);
+  }
+  clearHeightPreview(repaint = false) {
+    const preview = this.heightDraft?.preview;
+    this.heightDraft = null;
+    preview?.raster?.bitmap.close();
+    if (repaint && preview) this.paint();
+  }
+  async previewMinHeight({ id, value }) {
+    const { revision, visit } = this.state;
+    const draft = this.heightDraft ??= { id, revision, visit };
+    draft.value = value;
+    // Coalesce typing while the worker renders. A blur or cancellation retires this draft.
+    if (draft.drawing) return;
+    draft.drawing = true;
+    while (this.heightDraft === draft && draft.preview?.value !== draft.value) {
+      const sample = draft.value;
+      const current = () => this.heightDraft === draft && draft.value === sample;
+      try {
+        const result = await this.ask(this.worker, { op: "draftMinHeight", id, revision, visit, value: sample });
+        if (!current()) continue;
+        const raster = (await this.decode(result)).get(id);
+        if (!current()) {
+          raster?.bitmap.close();
+          continue;
+        }
+        draft.preview?.raster?.bitmap.close();
+        draft.preview = { ready: true, id, raster, box: result.box, value: sample };
+        this.paint();
+      } catch (error) {
+        if (!current()) continue;
+        this.clearHeightPreview(true);
+        this.notice(error.message, true);
+      }
+    }
+    draft.drawing = false;
   }
   layoutEdit(entry, row = this.selected()) {
     const draft = entry.draft;
@@ -10077,7 +10125,8 @@ class Workspace {
     const nestedMove = this.drag?.canvas === canvas && this.drag.nestedMove;
     const moveDraft = nestedMove?.revision === this.state.revision && nestedMove.visit === this.state.visit &&
       nestedMove.page === page.page ? nestedMove.preview : null;
-    const draft = moveDraft ?? canvasSpacing?.preview ?? (style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
+    const heightPreview = canvas === this.activeCanvas() ? this.heightDraft?.preview : null;
+    const draft = moveDraft ?? canvasSpacing?.preview ?? heightPreview ?? (style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
       style.label === this.textSelection && canvas === this.activeCanvas()
       ? style : this.textSelection?.canvas === canvas ? this.textSelection : null);
     let outlines = [];
@@ -13090,6 +13139,7 @@ class Workspace {
     this.endPresentation(false);
     this.clearLibraryPreview();
     this.cancelLayerDrag();
+    this.clearHeightPreview();
     this.styleDraft?.raster?.bitmap.close();
     this.styleDraft = null;
     this.releaseStylePreview(false);

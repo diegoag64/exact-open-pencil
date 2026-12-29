@@ -84,8 +84,10 @@ try {
       }
       const post = Worker.prototype.postMessage;
       window.workspaceIntents = [];
+      window.heightDrafts = [];
       Worker.prototype.postMessage = function (message, ...args) {
         if (message?.op === "apply") window.workspaceIntents.push(structuredClone(message.intent));
+        if (message?.op === "draftMinHeight") window.heightDrafts.push(message.value);
         if (window.holdPan && message?.op === "zoomPane") {
           window.holdPan = false;
           const receive = this.onmessage;
@@ -97,11 +99,12 @@ try {
             };
           };
         }
-        if (window.holdSpacing && (message?.op === "draftCanvasGap" || message?.op === "draftCanvasPadding")) {
+        if (window.holdSpacing && ["draftCanvasGap", "draftCanvasPadding", "draftMinHeight"].includes(message?.op)) {
           window.holdSpacing = false;
           const receive = this.onmessage;
           this.onmessage = event => {
-            if (!event.data.result?.marks) return receive.call(this, event);
+            if (!event.data.result?.marks && !event.data.result?.previewBoxes) return receive.call(this, event);
+            this.onmessage = receive;
             window.resumeReply = () => {
               delete window.resumeReply;
               receive.call(this, event);
@@ -1842,10 +1845,12 @@ try {
     const { id } = expected[0][0];
     const dimension = key => key.endsWith("Height") ? "height" : "width";
     const current = sizeLimit === "current";
-    const firstLimit = current ? "minHeight" : sizeLimit;
+    const previewHeight = sizeLimit === "previewHeight";
+    const firstLimit = current || previewHeight ? "minHeight" : sizeLimit;
     const initial = expected[0][0][dimension(firstLimit)];
     assert.ok(!Number.isInteger(initial), "Fixture must distinguish rounded and exact size");
-    assert.equal(limits[1][firstLimit], Math.round(initial));
+    if (previewHeight) assert.equal(limits[1].minHeight, 116);
+    else assert.equal(limits[1][firstLimit], Math.round(initial));
     const maximum = sizeLimit.startsWith("max");
     const vertical = dimension(firstLimit) === "height";
     const minimum = vertical ? "minHeight" : "minWidth";
@@ -1905,9 +1910,13 @@ try {
       await expect(reopened.board).toHaveAttribute("data-dirty", "false");
       await expect(reopened.page.getByTestId("undo")).toBeDisabled();
       await expect(reopened.page.getByTestId("redo")).toBeDisabled();
-      if (second != null && (current || limits[revision][sizeLimit] != null)) {
+      if (second != null && (current || previewHeight || limits[revision][sizeLimit] != null)) {
         // Change a limit that came from source metadata, then decode the second copy.
-        if (current) await menu(reopened.page, "maxHeight").selectOption({ label: setLabel("maxHeight") });
+        if (previewHeight) {
+          const input = field(reopened.page, "minHeight");
+          await input.fill(String(limits[second].minHeight));
+          await input.press("Enter");
+        } else if (current) await menu(reopened.page, "maxHeight").selectOption({ label: setLabel("maxHeight") });
         else await sizing(reopened.page, sizeLimit).selectOption({ label: action(sizeLimit, true) });
         await check(second, reopened, 1);
         await reopened.page.getByTestId("save").click();
@@ -1934,8 +1943,8 @@ try {
     };
     await column.click();
     await check(0);
-    if (!current) await change(sizeLimit, "add");
-    for (const limit of current ? ["maxHeight", "minHeight"] : [sizeLimit]) {
+    if (!current && !previewHeight) await change(sizeLimit, "add");
+    for (const limit of current ? ["maxHeight", "minHeight"] : [firstLimit]) {
       const input = field(page, limit);
       const isMax = limit.startsWith("max");
       const cancelled = [[isMax ? String(cap - 4) : "104", "Escape"], ["", "Enter"], ["-1", "Enter"],
@@ -1950,7 +1959,74 @@ try {
     if (values["suppress-sizing-paint"]) await canvas.evaluate(c => {
       c.getContext("2d").drawImage = () => {};
     });
-    if (current) {
+    if (previewHeight) {
+      const previews = JSON.parse(await readFile(join(work, "previews.json"), "utf8"));
+      const input = field(page, "minHeight");
+      const preview = async (value, index) => {
+        const revision = history.length;
+        const boxes = previews[index];
+        await page.evaluate(() => { delete window.workspacePreviewBoxes; });
+        await input.fill(String(value));
+        await page.evaluate(() => window.resumeReply?.());
+        await expect(input).toBeFocused();
+        await expect.poll(() => page.evaluate(() => window.workspacePreviewBoxes),
+          { message: "Min H " + value + " preview boxes" }).toEqual(boxes.map(({ name, ...box }) => box));
+        await expect(() => checkPixels("Preview Min H " + value, revision, boxes)).toPass({ timeout: 5000 });
+        await idle(revision);
+        await expect(board).toHaveAttribute("data-dirty", String(revision > 0));
+        assert.deepEqual(await intents(), history);
+        assert.deepEqual(await worker(id), expected[revision]);
+        for (const key of ["minWidth", "maxWidth", "maxHeight"])
+          await expect(field(page, key)).toHaveValue(String(limits[revision][key]));
+      };
+      const commit = async (value, key) => {
+        await input.press(key);
+        history.push({ kind: "layout", id, field: "minHeight", value });
+        await check(history.length);
+      };
+      await preview(68, 0);
+      await preview(116, 1);
+      if (visual) {
+        await input.evaluate(field => field.scrollIntoView({ block: "center" }));
+        await page.screenshot({ path: visual });
+      }
+      await input.press("Escape");
+      await check(0);
+      await expect(page.getByTestId("undo")).toBeDisabled();
+      for (const invalid of ["0", "1e-50", "1e-500", "", "16"]) {
+        await preview(68, 0);
+        const drafts = await page.evaluate(() => window.heightDrafts);
+        await input.fill(invalid);
+        await checkPixels("Discard Min H " + invalid, 0, expected[0]);
+        await input.press("Enter");
+        await check(0);
+        assert.deepEqual(await page.evaluate(() => window.heightDrafts), drafts);
+      }
+      await page.evaluate(() => { window.holdSpacing = true; });
+      await input.fill("96");
+      await page.waitForFunction(() => !!window.resumeReply);
+      await input.press("Escape");
+      await page.evaluate(async () => {
+        window.resumeReply();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      await check(0);
+      await preview(68, 2);
+      // Type through a pending render. Only the latest sample should reach the canvas.
+      await page.evaluate(() => { window.holdSpacing = true; });
+      await input.fill("96");
+      await page.waitForFunction(() => !!window.resumeReply);
+      await input.fill("105");
+      await preview(116, 3);
+      assert.deepEqual(await page.evaluate(() => window.heightDrafts.slice(-2)), [96, 116]);
+      await commit(116, "Enter");
+      await change("minWidth", 112);
+      await preview(52, 4);
+      await commit(52, "Tab");
+      await change("maxHeight", 28);
+      await preview(12, 5);
+      await commit(12, "Enter");
+    } else if (current) {
       await change("minHeight", "current");
       await change("maxHeight", 28);
       await change("maxHeight", "current");
@@ -1996,7 +2072,11 @@ try {
       // Before adding the minimum, removing either cap restores the frame at edit 4.
       if (maximum && [2, 3].includes(revision - 2 * edits)) await save(revision, 4);
       if (sizeLimit === "minHeight" && revision === 2 * edits + 2) await save(revision, 0);
-      if (current) {
+      if (previewHeight) {
+        const edit = revision - 2 * edits;
+        if (edit === 2 || edit === 4) await save(revision, revision + 1);
+        if (edit === 5) await save(revision);
+      } else if (current) {
         const edit = revision - 2 * edits;
         if ([2, 7].includes(edit)) await save(revision, revision + 1);
         if ([5, 9].includes(edit)) await save(revision);
