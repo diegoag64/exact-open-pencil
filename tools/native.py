@@ -1011,8 +1011,12 @@ def verify_transfer(product, folder, bun, visual_out=None):
     assert "native canvas transfer passed" in result, result
     svg_capture = folder / "svg-placement.png"
     assert "Passed background SVG paste, file drop, history and vector editing" in result and svg_capture.exists(), result
+    field_capture = folder / "transfer-field.png"
+    assert "Passed native X field paste after PNG Redo" in result and field_capture.exists(), result
     if visual_out is not None:
-        shutil.copy(svg_capture, visual_out / svg_capture.name)
+        visual_out.mkdir(parents=True, exist_ok=True)
+        for capture in (svg_capture, field_capture):
+            shutil.copy(capture, visual_out / capture.name)
     print("Passed background SVG paste, file drop, history and vector editing", flush=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -3783,7 +3787,7 @@ if __name__ == "__main__":
             elif args.board_specs:
                 verify_board_specs(product, folder, args.visual_out.resolve() if args.visual_out else None)
             elif args.transfer:
-                verify_transfer(product, folder, bun)
+                verify_transfer(product, folder, bun, args.visual_out)
                 verify_drop(product, folder)
             elif image_crop:
                 verify_image_crop(product, folder, args.visual_out)
