@@ -631,6 +631,10 @@ await Bun.write(process.env.GEOMETRY + ".click-cards.fig", (await figFormat.writ
 const deepBoard = new SceneGraph();
 createNestedBoard(deepBoard, deepBoard.getPages()[0].id);
 await Bun.write(process.env.GEOMETRY + ".nested-board.fig", (await figFormat.writeDocument(deepBoard)).data);
+deepBoard.createNode("FRAME", deepBoard.getPages()[0].id, {
+  name: "Empty", x: 420, y: 100, width: 300, height: 300,
+});
+await Bun.write(process.env.GEOMETRY + ".second-board.fig", (await figFormat.writeDocument(deepBoard)).data);
 
 depthCards.updateNode(roundCard, { cornerRadius: 24 });
 await Bun.write(process.env.GEOMETRY + ".round-card.fig", (await figFormat.writeDocument(depthCards)).data);

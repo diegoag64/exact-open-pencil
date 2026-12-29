@@ -95,8 +95,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private func beginLayerPress(_ id: String, _ event: NSEvent) {
     cancelLayerPress()
-    // Queue the click before an inspector commit can replace the snapshot.
-    if busy || inspectorFocused || hasMarkedText() {
+    if (busy && !editingInspector) || hasMarkedText() {
       pickLayer(id, flags: event.modifierFlags)
       return
     }
@@ -109,7 +108,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard press.moved || hypot(point.x - press.point.x, point.y - press.point.y) >= 4 else { return }
     layerPress?.moved = true
     layerDrop = nil
-    guard !busy, let state, let target = window?.contentView?.hitTest(point) as? LayerButton,
+    guard !busy || editingInspector, let state, let target = window?.contentView?.hitTest(point) as? LayerButton,
           target.board === self, target.layerID != id else { return }
     let y = target.convert(point, from: nil).y
     guard abs(y - target.bounds.midY) <= target.bounds.height / 4,
@@ -131,7 +130,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if !press.moved {
       pickLayer(id, flags: press.flags)
     } else if let target = layerDrop {
-      apply(["kind": "reparent", "id": id, "parentId": target.layerID, "index": 0])
+      afterInspector { [weak self] in
+        guard let self, self.layerButtons[target.layerID] === target, self.layerButtons[id] != nil else { return }
+        self.apply(["kind": "reparent", "id": id, "parentId": target.layerID, "index": 0])
+      }
     }
   }
 
@@ -680,7 +682,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var filename = ""
   private(set) var state: Snapshot? {
     didSet {
-      cancelLayerPress()
+      // Blurring a Properties field can commit between mouse-down and release.
+      if !editingInspector { cancelLayerPress() }
       if oldValue?.selection != state?.selection || oldValue?.textTarget != state?.textTarget ||
          oldValue?.page != state?.page || oldValue?.activePane != state?.activePane ||
          oldValue?.textLink?.value != state?.textLink?.value || oldValue?.textLink?.type != state?.textLink?.type {

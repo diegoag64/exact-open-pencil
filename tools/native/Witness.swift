@@ -1069,6 +1069,21 @@ extension Board {
     open(folder.appendingPathComponent(trial + "-copy.fig"))
     try await settle()
     try check(.reversed, 0, reopened: true)
+    open(folder.appendingPathComponent("geometry.fig.second-board.fig"))
+    try await settle()
+    guard let empty = state?.rows.last, empty.name == "Empty" else { throw Failure("Missing second board") }
+    try await drag(cell, empty)
+    guard state?.revision == 0, state?.selection.isEmpty == true, layerButtons[cell.id] != nil
+    else { throw Failure("Drop into an unprojected frame") }
+    try layerMouse(.leftMouseDown, label.id)
+    try layerMouse(.leftMouseUp, label.id)
+    try await settle()
+    guard window.makeFirstResponder(xField), xField.currentEditor() != nil else { throw Failure("Label X focus") }
+    try await drag(cell, board)
+    guard state?.revision == 1, state?.selection == [label.id], state?.rows.layer(cell.id)?.parentId == board.id
+    else { throw Failure("Properties focus consumed the Layers drag") }
+    history("undo")
+    try await settle()
     print("Passed " + trial)
   }
 
