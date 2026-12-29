@@ -301,7 +301,12 @@ window.exchange = async message => {
             source = board.read_text()
             original = "if let raster = draft?.images.first, let image = NSImage(data: raster.data) {"
             assert source.count(original) == 1, original
-            board.write_text(source.replace(original, original.replace("if let raster", "if false, let raster")))
+            source = source.replace(original, original.replace("if let raster", "if false, let raster"))
+            # Top-level cards move their existing raster instead of requesting a nested draft.
+            position = "let box = displayedBox(row, in: index)\n        let raster ="
+            assert source.count(position) == 1, position
+            frozen = position.replace("displayedBox", "row.ownsGaps == true ? row.box : displayedBox")
+            board.write_text(source.replace(position, frozen))
         elif negative_control:
             target_line = 'case .booleanUnion: board.vectorBoolean("UNION")'
             if provider_text.count(target_line) != 1:
@@ -3341,11 +3346,11 @@ def verify_nested_placement(product, folder, bun, visual_out, *, negative=False)
     geometry = folder / "geometry.fig"
     subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
-    (folder / "geometry.fig.nested-board.fig").rename(folder / "gold-preview.fig")
     failures = []
-    result = launch(product, folder, "placement-frame", "wait:9000", "light")
-    if "Passed placement-frame" not in result:
-        failures.append("placement-frame")
+    for fixture, trial in (("nested-board", "placement-frame"), ("click-cards", "placement-gap")):
+        (folder / f"geometry.fig.{fixture}.fig").rename(folder / "gold-preview.fig")
+        if "Passed " + trial not in launch(product, folder, trial, "wait:9000", "light"):
+            failures.append(trial)
     web.placement_fixtures(bun, folder, locked_control=True)
     for fixture in (("transformed-placement",) if negative else ("nested-placement", "transformed-placement")):
         shutil.copyfile(folder / (fixture + ".fig"), folder / "gold-preview.fig")
