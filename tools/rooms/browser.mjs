@@ -293,6 +293,17 @@ async function checkClusterActivation(host, guest, panes) {
   await host.evaluate(() => workspace.navigate(0, { x: -900, y: 37.5, zoom: 0.5 }));
   await left.locator(".close-pane").press("Tab");
   await expect(left.locator(":scope > canvas")).toBeFocused();
+  // The bounding square overlaps the corner, but the disk misses it.
+  await host.evaluate(() => {
+    const { clientWidth, clientHeight } = workspace.panes[0].canvas;
+    return workspace.navigate(0, {
+      x: 50 + (clientWidth / 2 + 16 + 28) / 0.5,
+      y: 37.5 + (clientHeight / 2 - 16 + 28) / 0.5,
+      zoom: 0.5,
+    });
+  });
+  await left.locator(".close-pane").press("Tab");
+  await expect(left.locator(":scope > canvas")).toBeFocused();
   await reset();
   const box = await cluster.boundingBox();
   await cluster.hover();

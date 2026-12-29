@@ -6609,7 +6609,8 @@ class Workspace {
     // Skip fully clipped buttons in the tab order even on pan-only frames.
     const clip = ({ button, rect }) => {
       const x = rect.x + left, y = rect.y + top;
-      const outside = x <= -32 || x >= width + 32 || y <= -32 || y >= height + 32;
+      const dx = Math.max(0, -x, x - width), dy = Math.max(0, -y, y - height);
+      const outside = dx * dx + dy * dy >= 32 * 32;
       if (button.inert !== outside) button.inert = outside;
     };
     // A pan only translates the group. Rebuild bubbles when their content or spacing changes.
