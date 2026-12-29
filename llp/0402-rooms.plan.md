@@ -123,7 +123,9 @@ covers click and Enter on the count button. The base exposed an image.
 The left pane now fits three tips at 117% while the right stays at 200%.
 Focus follows the first pin or its remaining cluster unless moved.
 Both WebRTC peers retained their drafts. Reducing the zoom margin or
-removing focus transfer failed the probe. The hostless provider and
+removing focus transfer failed the probe. Review probes also cover
+middle drag and pinch over counts, Tab near clipped corners and
+finishing a text edit in another pane. The hostless provider and
 demo loader checks still stop at the Step 12 limits on macOS.
 
 Next, open an individual canvas pin's thread by click and keyboard.
