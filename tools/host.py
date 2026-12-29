@@ -11,7 +11,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
 from run import ROOT, WORK, SOURCE, LEDGER, runtime
 
-PIN = "157af20c08833b8efd1b3dde1fe82d6dff16691c"
+PIN = "d877907df39692c7011633d9f3a63171c44d919d"
 SDK = Path(os.environ.get("EXACT_ROOT", Path.home() / ".exact/sdk" / PIN)).resolve()
 CLI = SDK / "target/release/exact"
 

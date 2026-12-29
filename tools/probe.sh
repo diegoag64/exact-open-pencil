@@ -1,7 +1,7 @@
 #!/bin/sh
 # Compile and package a disposable app against the proposed SDK.
 set -eu
-pin=157af20c08833b8efd1b3dde1fe82d6dff16691c
+pin=d877907df39692c7011633d9f3a63171c44d919d
 sdk=${EXACT_ROOT:-"$HOME/.exact/sdk/$pin"}
 sdk=$(cd "$sdk" && pwd)
 cli=$sdk/target/release/exact
