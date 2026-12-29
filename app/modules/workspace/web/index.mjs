@@ -545,6 +545,21 @@ function layoutFieldValue(row, field) {
   if (row?.[first] === row?.[second]) return row?.[first];
 }
 
+// A canvas press resolves its target before blur submits the layout edit.
+// Use the same trial as the visible raster, keeping the committed rows intact.
+function heightPreviewRow(row, previewBoxes) {
+  const boxes = new Map(previewBoxes.map(box => [box.id, box]));
+  const contents = row.contents?.map(child => {
+    const box = boxes.get(child.id);
+    if (!box) return child;
+    const { width, height } = box;
+    return { ...child, ...box,
+      outline: child.outline && { ...child.outline, width, height },
+      hoverOutline: child.hoverOutline && { ...child.hoverOutline, width, height } };
+  });
+  return { ...row, ...boxes.get(row.id), contents, childrenInside: false };
+}
+
 function layerRows(row) {
   // Selected frames in a closed section have no part of their own.
   const children = [...(row.parts ?? row.contents ?? []), ...(row.picked ?? [])];
@@ -8353,7 +8368,10 @@ class Workspace {
     const preview = this.heightDraft?.preview;
     this.heightDraft = null;
     preview?.raster?.bitmap.close();
-    if (repaint && preview) this.paint();
+    if (repaint && preview) {
+      this.clearHover();
+      this.paint();
+    }
   }
   async previewMinHeight({ id, value }) {
     const { revision, visit } = this.state;
@@ -8373,8 +8391,10 @@ class Workspace {
           raster?.bitmap.close();
           continue;
         }
+        const row = heightPreviewRow(this.selected(), result.previewBoxes);
         draft.preview?.raster?.bitmap.close();
-        draft.preview = { ready: true, id, raster, box: result.box, value: sample };
+        draft.preview = { ready: true, id, raster, box: result.box, value: sample, row };
+        this.clearHover();
         this.paint();
       } catch (error) {
         if (!current()) continue;
@@ -10496,8 +10516,9 @@ class Workspace {
       return current;
     };
     const rows = (this.state.panePages?.[index] ?? this.state).rows;
+    const preview = pane.canvas === this.activeCanvas() && this.heightDraft?.preview;
     for (let i = rows.length - 1; i >= 0; i--) {
-      const row = rows[i];
+      const row = rows[i].id === preview?.id ? preview.row : rows[i];
       if (!guide && !(includeLocked && row.boundTextContents) &&
           row.contents && !row.hidden && (includeLocked || !row.locked) &&
           (row.clip ? hits(row) : !row.childrenInside ||
@@ -11448,7 +11469,7 @@ class Workspace {
       else return this.apply(tick);
     };
     const spacingTarget = e => {
-      if (e.pointerType !== "mouse" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+      if (this.heightDraft?.preview || e.pointerType !== "mouse" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
           this.busy || this.drawTool || this.textSelection || index !== (this.state.activePane ?? 0) ||
           pane.scale < minZoom) return;
       const row = this.selected();
@@ -11804,7 +11825,7 @@ class Workspace {
       if (!e.button && e.pointerType === "mouse" && !e.metaKey && !e.ctrlKey && !e.altKey &&
           !this.busy && !this.textSelection && index === (this.state.activePane ?? 0) && pane.scale >= minZoom) {
         const row = this.state.selection.length === 1 && this.selected();
-        const handle = row?.resizable && hitResizeHandle(row, pane, e.offsetX, e.offsetY);
+        const handle = !this.heightDraft?.preview && row?.resizable && hitResizeHandle(row, pane, e.offsetX, e.offsetY);
         if (handle) {
           e.preventDefault();
           c.focus();

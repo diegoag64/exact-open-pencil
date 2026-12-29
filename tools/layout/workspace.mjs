@@ -2019,7 +2019,16 @@ try {
       await input.fill("105");
       await preview(116, 3);
       assert.deepEqual(await page.evaluate(() => window.heightDrafts.slice(-2)), [96, 116]);
-      await commit(116, "Enter");
+      // Blue now extends below the original frame. Clicking its visible pixels
+      // commits on blur and must select Blue after layout settles.
+      const point = await colorPoint([0, 128, 255]);
+      assert.ok(point, "Missing blue preview child");
+      await canvas.click({ position: { x: point.x + 10, y: point.y + 8 } });
+      history.push({ kind: "layout", id, field: "minHeight", value: 116 });
+      await idle(1);
+      await expect(board).toHaveAttribute("data-selection", expected[1].find(row => row.name === "Blue").id);
+      await column.click();
+      await check(1);
       await change("minWidth", 112);
       await preview(52, 4);
       await commit(52, "Tab");

@@ -103,7 +103,7 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 ## Proof
 
-[Step 40 evidence](../evidence/0207.md#step-40-live-minimum-height) compares the missing Min H preview on `2ff88cde` and `7d84e619` with the focused field and reflowed frame in headless Chromium and WebKit on arm64 macOS 26.6.2. Both passed cancellation, delayed replies, five edits, undo, redo and five decoded FIG downloads each. The full layout property remains unmeasured.
+[Step 40 evidence](../evidence/0207.md#step-40-live-minimum-height) compares the missing Min H preview on `2ff88cde` and `7d84e619` with the focused field and reflowed frame in headless Chromium and WebKit on arm64 macOS 26.6.2. Both passed cancellation, delayed replies, five edits, undo, redo and five decoded FIG downloads each. A press on the moved child now uses the visible preview boxes and selects that child after blur commits the edit. The full layout property remains unmeasured.
 
 Step 4, raw web imports, hostless verify and governs reproduced the Step 39 limits below on both `7d84e619` and the branch. Background AppKit authoring on `2ff88cde` again stopped at Polygon in the shared folder and passed the remaining trials in fresh folders. The isolation checks below remain open.
 

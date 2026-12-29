@@ -1926,9 +1926,11 @@ function renderLayoutDraft(current, node, intent, rasterizer, index) {
       if (field === "minHeight" || field.startsWith("padding")) {
         result.previewBoxes = [
           { id, x: frame.x, y: frame.y, width, height },
-          ...preview.getChildren(id).map(child => ({
-            id: child.id, x: frame.x + child.x, y: frame.y + child.y, width: child.width, height: child.height,
-          })),
+          ...preview.getChildren(id).map(child => {
+            const box = { id: child.id, x: frame.x + child.x, y: frame.y + child.y, width: child.width, height: child.height };
+            if (field === "minHeight" && isTransformed(child)) Object.assign(box, projectedBox(child, preview, box));
+            return box;
+          }),
         ];
       }
       if (field === "minHeight") return result;
