@@ -13,7 +13,7 @@ import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewpor
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { Statuses } from "./statuses.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { styleBindingLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
@@ -1704,6 +1704,7 @@ class Workspace {
               <div class="grid-track-list"></div>
             </div>`).join("")}
           </div>
+          <div class="fields variable-collections" hidden></div>
           <div class="fields variable-modes" hidden></div>
           <div class="fields variable-bindings" hidden></div>
           <div class="fields vector-inspector" hidden>
@@ -3141,6 +3142,23 @@ class Workspace {
     };
     this.autoGap = this.find(".auto-gap");
     this.autoGap.onclick = () => this.setFlexAlignment({ auto: true });
+    this.variableCollectionGroup = this.find(".variable-collections");
+    this.variableCollectionGroup.onkeydown = event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") event.target.value = event.target.defaultValue;
+      this.activeCanvas().focus({ preventScroll: true });
+    };
+    this.variableCollectionGroup.onchange = ({ target }) => {
+      const { collectionId } = target.dataset;
+      const name = target.value.trim();
+      target.value = target.defaultValue;
+      if (target.disabled || !name || name === target.defaultValue) return;
+      const intent = { kind: "variableCollectionRename", collectionId, name };
+      if (this.editing) this.pendingEdits.push({ collectionRename: intent });
+      else if (!this.busy) this.apply(intent);
+    };
     this.variableModeGroup = this.find(".variable-modes");
     this.variableModeGroup.onchange = ({ target }) => {
       const row = this.selected();
@@ -4652,6 +4670,7 @@ class Workspace {
     selection.input.onblur = null;
     selection.input.remove();
     this.inspectLink();
+    this.inspectVariableCollections();
     this.inspectVariableBindings();
     this.inspectSharedStyles();
     if (focused && repaint && !this.closed) selection.canvas.focus({ preventScroll: true });
@@ -4691,6 +4710,7 @@ class Workspace {
       for (const menu of this.sizingMenus) menu.disabled = true;
       for (const menu of this.limitMenus) menu.disabled = true;
       for (const control of this.gridTracks.querySelectorAll("button, input, select")) control.disabled = true;
+      for (const input of this.variableCollectionGroup.querySelectorAll("input")) input.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
       this.autoGap.disabled = true;
@@ -5280,6 +5300,7 @@ class Workspace {
     this.inspectExport();
     this.labelLayout();
     this.inspectGridTracks(this.selected());
+    this.inspectVariableCollections();
     this.inspectVariableModes();
     this.inspectVariableBindings();
     this.inspectVector();
@@ -7378,6 +7399,10 @@ class Workspace {
           await this.applyNudge(edit);
           continue;
         }
+        if (edit.collectionRename) {
+          await this.applyOnce(edit.collectionRename);
+          continue;
+        }
         if (browseVariable) {
           await this.applyOnce(null, { op: "browseVariable", id: browseVariable.id, revision: this.state.revision });
           continue;
@@ -8151,6 +8176,7 @@ class Workspace {
   get inspectorInputs() {
     return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.limitMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
       this.variableSearch, this.slideNotesPicker, this.slideNotesField,
+      ...this.variableCollectionGroup.querySelectorAll("input"),
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
   }
@@ -8627,6 +8653,32 @@ class Workspace {
     const focused = this.host.shadowRoot.activeElement;
     this.alignmentTabStop(group, group.contains(focused) ? focused : undefined);
     return automatic;
+  }
+  inspectVariableCollections() {
+    const group = this.variableCollectionGroup;
+    const collections = this.state?.variableCollections ?? [];
+    const title = variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
+    group.hidden = !collections.length;
+    const key = JSON.stringify([this.active, collections.map(collection => collection.id)]);
+    if (group.dataset.key !== key) {
+      group.dataset.key = key;
+      group.replaceChildren(...collections.map(({ id }) => {
+        const label = document.createElement("label"), input = document.createElement("input");
+        input.dataset.collectionId = id;
+        input.dir = "auto";
+        input.autocomplete = "off";
+        label.append(document.createElement("span"), input);
+        return label;
+      }));
+    }
+    collections.forEach(({ name, readOnly }, index) => {
+      const [label, input] = group.children[index].children;
+      label.textContent = title;
+      input.setAttribute("aria-label", `${title}: ${name}`);
+      if (input.defaultValue !== name || !input.matches(":focus")) input.value = name;
+      input.defaultValue = name;
+      input.disabled = readOnly || !!this.textSelection || (this.busy && !this.editing);
+    });
   }
   inspectVariableModes(row = this.selected()) {
     const group = this.variableModeGroup;
@@ -9170,6 +9222,7 @@ class Workspace {
     this.layoutMode.disabled = this.layoutMode.parentElement.hidden || (this.busy && !this.editing);
     const mode = this.pendingEdits.findLast(edit => edit.layout?.field === "layoutMode" && edit.layout.id === row?.id);
     this.layoutMode.value = mode?.layout.value ?? row?.layoutMode ?? "";
+    this.inspectVariableCollections();
     this.inspectVariableModes(row);
     this.inspectVariableBindings(row);
     this.inspectVector();
@@ -12004,7 +12057,7 @@ class Workspace {
         ? coordinate(hit, position.axis, position.value) : NaN;
       const focused = this.host.shadowRoot.activeElement;
       const commitsOnBlur = focused === this.canvasSpacingEditor?.input ||
-        focused === this.linkInput || this.variableValueGroup.contains(focused) ||
+        focused === this.linkInput || this.variableValueGroup.contains(focused) || this.variableCollectionGroup.contains(focused) ||
         (this.gridTrackDraft && focused === this.gridTrackDraft.input) ||
         this.layoutFields.some(entry => entry.input === focused) || position?.ids.length > 1;
       c.focus();
