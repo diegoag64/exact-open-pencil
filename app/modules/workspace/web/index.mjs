@@ -1480,6 +1480,7 @@ class Workspace {
                 <button class="activate"></button>
                 <button class="close-pane">×</button>
               </div>
+              <div class="comment-layer"><div></div></div>
               <svg class="guides" aria-hidden="true"></svg>
               <canvas tabindex="0"></canvas>
               <svg class="rulers" aria-hidden="true"></svg>
@@ -1834,7 +1835,8 @@ class Workspace {
         this.command("zoomPane", { index, level });
       };
       const canvas = section.querySelector("canvas");
-      const pane = { section, activate, zoom, map: section.querySelector(".minimap"), canvas };
+      const pane = { section, activate, zoom, map: section.querySelector(".minimap"), canvas,
+        pins: section.querySelector(".comment-layer > div") };
       canvas.addEventListener("contextlost", () => {
         pane.lost = true;
         releaseTiles(pane);
@@ -6485,7 +6487,10 @@ class Workspace {
     this.find(".room-share").disabled = !tab?.worker || tab.state.tour;
     this.find(".room-details").hidden = !room;
     this.find(".room-comments").hidden = !room?.hasDocument;
-    if (!room) return;
+    if (!room) {
+      for (const pane of this.panes) this.renderCommentPins(pane);
+      return;
+    }
     this.find(".room-link").value = createRoomLink(location.href, room.id);
     const name = this.find(".room-name");
     if (this.host.shadowRoot.activeElement !== name) name.value = room.name;
@@ -6576,9 +6581,49 @@ class Workspace {
     submit.textContent = thread ? postReply : post;
     submit.disabled = room.posting || !draft.trim();
   }
+  renderCommentPins(pane, index, comments) {
+    const prior = pane.pinState;
+    if (!comments?.length || this.state.tour || this.presentation?.activePane === index || !pane.scale) {
+      if (prior) pane.pins.replaceChildren();
+      delete pane.pinState;
+      return;
+    }
+    const page = (this.state.panePages?.[index] ?? this.state).page;
+    const showResolved = this.find(".room-show-resolved input").checked;
+    const preview = this.drag?.canvas === pane.canvas && this.drag.pan;
+    const scale = preview?.zoom ?? pane.scale;
+    pane.pins.parentElement.style.height = pane.canvas.clientHeight + "px";
+    pane.pins.style.transform = `translate(${preview?.left ?? pane.left}px, ${preview?.top ?? pane.top}px)`;
+    // A pan only translates the group. Rebuild bubbles when their content or spacing changes.
+    if (prior?.comments === comments && prior.page === page &&
+        prior.showResolved === showResolved && prior.scale === scale) return;
+    pane.pinState = { comments, page, showResolved, scale };
+    const pins = [];
+    for (const thread of comments) {
+      if (thread.pageId !== page || (thread.resolved && !showResolved)) continue;
+      const pin = document.createElement("div");
+      pin.dataset.slot = "comment-pin";
+      pin.toggleAttribute("data-resolved", thread.resolved);
+      pin.setAttribute("role", "img");
+      pin.setAttribute("aria-label", thread.author + ": " + thread.text.replace(/\s+/gu, " ").trim());
+      pin.style.left = thread.x * scale + "px";
+      pin.style.top = thread.y * scale + "px";
+      const avatar = document.createElement("bdi");
+      avatar.style.backgroundColor = thread.fill;
+      avatar.textContent = thread.author.split(" ").filter(Boolean).slice(0, 2)
+        .map(word => String.fromCodePoint(word.codePointAt(0))).join("").toUpperCase() || "?";
+      pin.append(avatar);
+      pins.push(pin);
+    }
+    pane.pins.replaceChildren(...pins);
+  }
   renderRoomComments(room) {
     this.find(".room-comments .room-error").hidden = true;
     const showResolved = this.find(".room-show-resolved input");
+    // A room seeded with existing comments can publish before another canvas paint.
+    this.panes.forEach((pane, index) => {
+      if (pane.section.isConnected) this.renderCommentPins(pane, index, room.comments);
+    });
     const threads = room.comments.filter(thread => thread.pageId === this.state.page &&
       (showResolved.checked || !thread.resolved));
     const previous = room.replyTarget;
@@ -9607,6 +9652,8 @@ class Workspace {
         sample = null;
       }
     }
+    const comments = this.tabs.get(this.active)?.room?.comments;
+    if (comments || pane.pinState) this.renderCommentPins(pane, index, comments);
     if (this.presentation && sample?.activePane === index) {
       ctx.resetTransform();
       if (sample.bitmap) ctx.drawImage(sample.bitmap, 0, 0, canvas.width, canvas.height);
