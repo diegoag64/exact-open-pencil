@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/embed/src/protocol.ts`, `src/app/embed`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
 **Related:** LLP 0202
-**Governs:** `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`
+**Governs:** `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/web/index.mjs`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`
 
 ## Properties
 

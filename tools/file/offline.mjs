@@ -131,12 +131,13 @@ async function check(engine) {
 
     await page.goto(origin + "/open/");
     await recovered(page);
-    const demo = origin + "/demo/?tab=missing#closed";
-    await page.goto(demo);
-    await page.getByTestId("tour-next").click();
-    await page.getByText("2 · Slots").first().waitFor();
-    assert.equal(await page.getByTestId(/^tab-/).count(), 1);
-    assert.equal(page.url(), demo);
+    for (const path of ["/demo/?tab=missing#closed", "/demo/index.html"]) {
+      await page.goto(origin + path);
+      await page.getByTestId("tour-next").click();
+      await page.getByText("2 · Slots").first().waitFor();
+      assert.equal(await page.getByTestId(/^tab-/).count(), 1);
+      assert.equal(page.url(), origin + path);
+    }
     console.log("PASS", engine, "offline demo and chapter change");
 
     await context.setOffline(false);

@@ -3433,7 +3433,7 @@ class Workspace {
     window.addEventListener("keyup", this.refreshHover);
     window.addEventListener("blur", this.cancelMove);
     this.panes.forEach(({ canvas }, index) => this.bindInput(canvas, index));
-    const demo = /^\/demo\/?$/.test(location.pathname);
+    const demo = ["/demo", "/demo/", "/demo/index.html"].includes(location.pathname);
     // Exact replays clicks made before mount. Hold them until the language
     // and saved settings below are ready.
     this.early = [];
