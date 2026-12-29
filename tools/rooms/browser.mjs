@@ -241,6 +241,151 @@ async function checkClusterInk(host) {
   await fixture.evaluate(layer => layer.remove());
 }
 
+async function checkClusterActivation(host, guest, panes) {
+  const left = panes.first();
+  const cluster = clusters(left);
+  const state = page => page.evaluate(() => {
+    const { revision, dirty, undo, redo, paneSelections, selection } = workspace.state;
+    return { revision, dirty, undo, redo, selections: paneSelections ?? [selection] };
+  });
+  const camera = pane => pane.evaluate(section => {
+    const { left, top, scale } = workspace.panes.find(pane => pane.section === section);
+    return { left, top, scale };
+  });
+  const right = panes.nth(1);
+  const other = guest.locator("section:visible");
+  const snapshot = () => Promise.all([state(host), state(guest), camera(right), camera(other)]);
+  const before = await snapshot();
+  await expect(cluster).toHaveRole("button");
+  await cluster.click();
+  await expect(pins(left)).toHaveCount(3);
+  await host.waitForFunction(() => !workspace.busy);
+  assert.equal(await host.evaluate(() => workspace.state.activePane), 0);
+  assert.equal(await pins(left).evaluateAll(items => items.some(pin => pin.matches(":focus"))), false);
+  assert.deepEqual(await snapshot(), before);
+  // The closest pair is 30 units apart on X and 22.5 on Y. Fit the tips
+  // with Core's selection insets (60/40 horizontally and 60/50 vertically).
+  const { x, y } = await canvasCenter(host);
+  const tip = await spacingPin(left).boundingBox();
+  assert.equal((await camera(left)).scale, 35 / 30);
+  // Chromium lays out the scaled tips in 1/64 CSS px units.
+  assert.ok(Math.abs(tip.x - x - 45) < 1 / 64);
+  assert.ok(Math.abs(tip.y + tip.height - y - 31.25) < 1 / 64);
+  const reset = () => host.evaluate(() => workspace.navigate(0, { x: 50, y: 37.5, zoom: 0.5 }));
+  await reset();
+  await left.locator(".close-pane").press("Tab");
+  await expect(cluster).toBeFocused();
+  await host.keyboard.press("Enter");
+  await expect(spacingPin(left)).toBeFocused();
+  await host.waitForFunction(() => !workspace.busy);
+  assert.deepEqual(await snapshot(), before);
+  if (process.env.ROOM_ACTIVATION_SCREENSHOT)
+    await host.screenshot({ path: process.env.ROOM_ACTIVATION_SCREENSHOT });
+  await reset();
+  // Move focus after activation but before the worker returns the new camera.
+  const share = host.getByRole("button", { name: "Share", exact: true });
+  await cluster.evaluate(button => button.addEventListener("click", () =>
+    button.getRootNode().querySelector(".room-share").focus(), { once: true }));
+  await cluster.press("Enter");
+  await expect(pins(left)).toHaveCount(3);
+  await expect(share).toBeFocused();
+  // A clipped button must not scroll the overlay away from the canvas.
+  await host.evaluate(() => workspace.navigate(0, { x: -900, y: 37.5, zoom: 0.5 }));
+  await left.locator(".close-pane").press("Tab");
+  await expect(left.locator(":scope > canvas")).toBeFocused();
+  // The bounding square overlaps the corner, but the disk misses it.
+  await host.evaluate(() => {
+    const { clientWidth, clientHeight } = workspace.panes[0].canvas;
+    return workspace.navigate(0, {
+      x: 50 + (clientWidth / 2 + 16 + 28) / 0.5,
+      y: 37.5 + (clientHeight / 2 - 16 + 28) / 0.5,
+      zoom: 0.5,
+    });
+  });
+  await left.locator(".close-pane").press("Tab");
+  await expect(left.locator(":scope > canvas")).toBeFocused();
+  await reset();
+  const box = await cluster.boundingBox();
+  await cluster.hover();
+  await host.mouse.wheel(0, 40);
+  await expect.poll(async () => (await cluster.boundingBox()).y).toBeLessThan(box.y);
+  await host.waitForFunction(() => !workspace.busy);
+  await reset();
+  const center = { x: box.x + 32, y: box.y + 32 };
+  await host.mouse.move(center.x, center.y);
+  await host.mouse.down({ button: "middle" });
+  await host.mouse.move(center.x + 40, center.y);
+  await host.mouse.up({ button: "middle" });
+  await expect.poll(async () => (await cluster.boundingBox()).x).toBe(box.x + 40);
+  await host.waitForFunction(() => !workspace.busy);
+  await reset();
+  // One contact starts on the button, the other on the same pane's canvas.
+  const session = await host.context().newCDPSession(host);
+  const touch = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await touch("touchStart", [center, { ...center, x: center.x - 50 }]);
+  await touch("touchMove", [center, { ...center, x: center.x - 100 }]);
+  await touch("touchEnd", []);
+  await session.detach();
+  await expect.poll(async () => (await camera(left)).scale).toBe(1);
+  await host.waitForFunction(() => !workspace.busy);
+  assert.deepEqual(await snapshot(), before);
+  await reset();
+  console.log("PASS inactive pane click, pin tip fit, Enter focus handoff, later focus and peer isolation");
+}
+
+async function checkCoincidentPins(page) {
+  // Post again at the first tip in the new room. The first member of
+  // the resulting cluster must stay clustered when the others split off.
+  const first = await page.evaluate(() => {
+    const { x, y } = workspace.tabs.get(workspace.active).room.comments[0];
+    return { x, y, zoom: 1 };
+  });
+  await page.evaluate(camera => workspace.navigate(0, camera), first);
+  const draft = page.getByRole("textbox", { name: "Add a comment" });
+  await draft.fill("Same spot");
+  await draft.press("Enter");
+  await expect(comments(page)).toHaveCount(4);
+  await page.waitForFunction(() => !workspace.busy);
+  await page.evaluate(camera => workspace.navigate(0, { ...camera, zoom: 0.25 }), first);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await expectCluster(page, 4);
+  await clusters(page).press("Enter");
+  await expect(clusters(page)).toHaveText("2");
+  await expect(clusters(page)).toBeFocused();
+  await expect(pins(page)).toHaveCount(2);
+  await clusters(page).press("Enter");
+  await page.waitForFunction(() => !workspace.busy);
+  assert.equal(await page.evaluate(() => workspace.panes[0].scale), 256);
+  await expect(clusters(page)).toBeFocused();
+  console.log("PASS first member stays in focused pair and coincident tips cap at 256x");
+}
+
+async function checkClusterDuringEdit(page) {
+  await page.evaluate(async () => {
+    await workspace.navigate(0, { x: 50, y: 37.5, zoom: 0.5 });
+    await workspace.command("splitRight");
+    await workspace.apply({ kind: "create", shape: "TEXT", name: "Label", x: 0, y: 0, width: 120, height: 32 });
+  });
+  const panes = page.locator("section:visible");
+  const left = panes.first();
+  await expectCluster(left, 4);
+  const canvas = panes.nth(1).locator(":scope > canvas");
+  await canvas.press("Enter");
+  await page.waitForFunction(() => workspace.textSelection);
+  await page.keyboard.insertText("Draft");
+  await page.waitForFunction(() => workspace.textSelection?.changed && !workspace.busy);
+  await clusters(left).click();
+  await expect(pins(left)).toHaveCount(2);
+  await page.waitForFunction(() => !workspace.busy);
+  assert.equal(await page.evaluate(() => workspace.state.activePane), 0);
+  await canvas.focus();
+  await page.waitForFunction(() => !workspace.busy && workspace.state.activePane === 1);
+  await canvas.press("Enter");
+  await page.waitForFunction(() => workspace.textSelection?.text === "Draft");
+  await page.keyboard.press("Escape");
+  console.log("PASS cross-pane count click commits text and fits pins");
+}
+
 async function checkClusters(host, guest) {
   const share = host.getByRole("button", { name: "Share", exact: true });
   await share.click();
@@ -261,6 +406,7 @@ async function checkClusters(host, guest) {
     await expect(clusters(scope)).toHaveCount(0);
   }
   await checkClusterInk(host);
+  await checkClusterActivation(host, guest, panes);
   await host.evaluate(() => workspace.command("closePane", { index: 1 }));
   await expectCluster(host, 3);
   await host.locator(".single-zoom select").selectOption("1");
@@ -591,6 +737,18 @@ async function checkReopen(host, guest) {
   }
   await expect(guest.getByRole("textbox", { name: "Reply" })).toHaveValue("Still writing");
   await expect(host.getByRole("textbox", { name: "Add a comment" })).toHaveValue("Separate note");
+  for (const page of [host, guest]) {
+    const share = page.getByRole("button", { name: "Share", exact: true });
+    await page.evaluate(() => workspace.navigate(0, { x: 50, y: 37.5, zoom: 0.5 }));
+    await share.click();
+    await clusters(page).press("Enter");
+    await expect(spacingPin(page)).toBeFocused();
+    await share.click();
+    await expect(comments(page)).toHaveCount(3);
+    assert.equal(await page.evaluate(() => workspace.state.dirty), false);
+  }
+  await expect(guest.getByRole("textbox", { name: "Reply" })).toHaveValue("Still writing");
+  await expect(host.getByRole("textbox", { name: "Add a comment" })).toHaveValue("Separate note");
   console.log("PASS WebRTC reopen both ways, local filters, drafts, reply to reopen, dirty states and both FIGs");
 }
 
@@ -755,6 +913,8 @@ async function checkTrystero(origin) {
       await button(guest, "Share").click();
       await expect(comments(guest)).toHaveCount(3);
       await expect(pins(guest)).toHaveCount(3);
+      await checkCoincidentPins(guest);
+      await checkClusterDuringEdit(guest);
       console.log("PASS cross-context Trystero discovery, bidirectional edits and offline convergence after WebRTC reconnect");
     }
     console.log(JSON.stringify({ mqtt: relay.stats, networkRequests, negativeControl }));

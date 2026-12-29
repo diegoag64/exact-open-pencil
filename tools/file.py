@@ -103,7 +103,8 @@ def bundle_web_helpers(folder):
                           b'export { hasTransformHandles } from "./packages/core/src/geometry/transform-zones.ts";'
                           b'export { SIZE_FONT_SIZE, SIZE_PILL_PADDING_X, SIZE_PILL_PADDING_Y, SIZE_PILL_HEIGHT, '
                           b'SIZE_PILL_RADIUS, SIZE_PILL_TEXT_OFFSET_Y } from "./packages/core/src/constants.ts";'
-                          b'export { fitViewport } from "@open-pencil/core";'))
+                          b'export { computeBounds } from "./packages/scene-graph/src/geometry.ts";'
+                          b'export { fitViewport, SELECTION_INSETS } from "@open-pencil/core";'))
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "src/app/editor/canvas/minimap/geometry.ts",
                     "--outfile=" + str(folder / "minimap.mjs")], cwd=SOURCE, check=True)

@@ -1,7 +1,7 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
-import { groupCommentPins } from "./comment-pins.mjs";
+import { clusterCamera, groupCommentPins } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -6604,28 +6604,70 @@ class Workspace {
     const showResolved = this.find(".room-show-resolved input").checked;
     const preview = this.panPreview(pane);
     const scale = preview?.zoom ?? pane.scale;
-    pane.pins.parentElement.style.height = pane.canvas.clientHeight + "px";
-    pane.pins.style.transform = `translate(${preview?.left ?? pane.left}px, ${preview?.top ?? pane.top}px)`;
+    const left = preview?.left ?? pane.left, top = preview?.top ?? pane.top;
+    const width = pane.canvas.clientWidth, height = pane.canvas.clientHeight;
+    pane.pins.parentElement.style.height = height + "px";
+    pane.pins.style.transform = `translate(${left}px, ${top}px)`;
+    // Skip fully clipped buttons in the tab order even on pan-only frames.
+    const clip = ({ button, rect }) => {
+      const x = rect.x + left, y = rect.y + top;
+      const dx = Math.max(0, -x, x - width), dy = Math.max(0, -y, y - height);
+      const outside = dx * dx + dy * dy >= 32 * 32;
+      if (button.inert !== outside) button.inert = outside;
+    };
     // A pan only translates the group. Rebuild bubbles when their content or spacing changes.
     if (prior?.comments === comments && prior.page === page &&
-        prior.showResolved === showResolved && prior.scale === scale && prior.language === this.language) return;
-    pane.pinState = { comments, page, showResolved, scale, language: this.language };
+        prior.showResolved === showResolved && prior.scale === scale && prior.language === this.language)
+      return prior.clusters.forEach(clip);
     const visible = comments.filter(thread => thread.pageId === page && (showResolved || !thread.resolved));
+    // Check focus at paint time. The user may have moved it while the
+    // camera was in flight, or the first member may still be clustered.
+    const focused = this.host.shadowRoot.activeElement;
+    const focusId = prior?.page === page && pane.pins.contains(focused) ? focused.dataset.focusThread : null;
+    let nextFocus;
     const clusters = [];
     const pins = [];
     for (const { item: members, rect } of groupCommentPins(visible, scale)) {
-      const pin = document.createElement("div");
-      pin.setAttribute("role", "img");
+      const pin = document.createElement(members.length > 1 ? "button" : "div");
+      pin.dataset.focusThread = members[0].thread.id;
+      if (focusId && members.some(({ thread }) => thread.id === focusId)) nextFocus = pin;
       if (members.length > 1) {
+        pin.type = "button";
         pin.dataset.slot = "comment-cluster";
         pin.setAttribute("aria-label", roomClusterLabels[this.language].replace("{count}", members.length));
-        pin.textContent = String(members.length);
+        pin.appendChild(document.createElement("span")).textContent = String(members.length);
         pin.style.left = rect.x + "px";
         pin.style.top = rect.y + "px";
-        clusters.push(pin);
+        pane.bindPinch(pin);
+        pin.onpointerdown = event => {
+          event.stopPropagation();
+          if (event.button === 1 || this.hand) pane.canvas.onpointerdown(event);
+        };
+        pin.onmousedown = event => event.preventDefault();
+        pin.onwheel = event => {
+          event.preventDefault();
+          pane.canvas.dispatchEvent(new WheelEvent("wheel", event));
+        };
+        pin.onclick = async event => {
+          event.stopPropagation();
+          if (this.drag || this.resizing || this.inspectorBlocksNavigation()) return;
+          this.cancelWheel();
+          // A cross-pane navigation ends label editing. Let that commit
+          // finish first so it cannot consume the camera request.
+          if (this.textSelection && index !== (this.state.activePane ?? 0)) {
+            const tab = this.active;
+            await this.finishLabelInput();
+            if (this.closed || this.active !== tab || this.textSelection ||
+                (this.state.panePages?.[index] ?? this.state).page !== page) return;
+          }
+          this.navigate(index, clusterCamera(members, pane.canvas.clientWidth, pane.canvas.clientHeight));
+        };
+        clusters.push({ button: pin, rect });
         continue;
       }
       const { thread } = members[0];
+      pin.setAttribute("role", "img");
+      pin.tabIndex = -1;
       pin.dataset.slot = "comment-pin";
       pin.toggleAttribute("data-resolved", thread.resolved);
       pin.setAttribute("aria-label", thread.author + ": " + thread.text.replace(/\s+/gu, " ").trim());
@@ -6638,7 +6680,10 @@ class Workspace {
       pin.append(avatar);
       pins.push(pin);
     }
-    pane.pins.replaceChildren(...clusters, ...pins);
+    pane.pinState = { comments, page, showResolved, scale, language: this.language, clusters };
+    clusters.forEach(clip);
+    pane.pins.replaceChildren(...clusters.map(cluster => cluster.button), ...pins);
+    nextFocus?.focus({ preventScroll: true });
   }
   renderRoomComments(room) {
     this.find(".room-comments .room-error").hidden = true;
@@ -10312,10 +10357,17 @@ class Workspace {
         distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
       };
     };
-    c.addEventListener("touchstart", event => {
+    // A pinch can straddle the canvas and a count. Touch targets stay
+    // fixed even if the zoom preview replaces the original button.
+    const contacts = event => event.touches
+      ? Array.from(event.touches).filter(({ target }) => target === c ||
+          target.closest?.("[data-cluster-pane]")?.dataset.clusterPane === String(index))
+      : event.targetTouches;
+    const startPinch = event => {
       if (this.fling) this.cancelWheel();
       const continuing = tracking();
-      if (event.targetTouches.length !== 2) {
+      const fingers = contacts(event);
+      if (fingers.length !== 2) {
         if (continuing) this.cancelMove();
         return;
       }
@@ -10324,7 +10376,7 @@ class Workspace {
           (!continuing && this.drag && (!this.drag.touch || this.drag.canvas !== c))) return;
       event.preventDefault();
       if (!continuing) this.cancelMove();
-      const start = measure(event.targetTouches);
+      const start = measure(fingers);
       if (!start.distance || this.busy) return this.cancelMove();
       this.activeCanvas().focus();
       if (this.busy) return;
@@ -10333,35 +10385,37 @@ class Workspace {
         distance: start.distance, scale: pan.zoom,
         x: (start.x - pan.left) / pan.zoom, y: (start.y - pan.top) / pan.zoom,
       } };
-    }, { passive: false });
-    c.addEventListener("touchmove", event => {
+    };
+    const movePinch = event => {
       const start = tracking();
       if (!start) return;
+      const fingers = contacts(event);
       if (start.remaining) {
-        if (event.targetTouches.length !== 1) return;
+        if (fingers.length !== 1) return;
         event.preventDefault();
-        const [finger] = event.targetTouches;
+        const [finger] = fingers;
         momentum.track(finger.clientX, finger.clientY, event.timeStamp);
         this.drag.pan.left = finger.clientX - start.x;
         this.drag.pan.top = finger.clientY - start.y;
         return this.paint();
       }
-      if (event.targetTouches.length !== 2) return;
+      if (fingers.length !== 2) return;
       event.preventDefault();
-      const { x, y, distance } = measure(event.targetTouches);
+      const { x, y, distance } = measure(fingers);
       const zoom = Math.max(minZoom, Math.min(256, start.scale * distance / start.distance));
       this.drag.pan = { zoom, left: x - start.x * zoom, top: y - start.y * zoom };
       this.paint();
-    }, { passive: false });
-    c.addEventListener("touchcancel", () => {
+    };
+    const cancelPinch = () => {
       if (tracking()) this.cancelMove();
-    });
-    c.addEventListener("touchend", event => {
+    };
+    const endPinch = event => {
       if (!tracking()) return;
       event.preventDefault();
       const { left, top, zoom } = this.drag.pan;
-      if (event.targetTouches.length === 1) {
-        const [finger] = event.targetTouches;
+      const fingers = contacts(event);
+      if (fingers.length === 1) {
+        const [finger] = fingers;
         const remaining = { x: finger.clientX, y: finger.clientY, time: event.timeStamp };
         momentum.reset();
         momentum.track(remaining.x, remaining.y, remaining.time);
@@ -10378,7 +10432,15 @@ class Workspace {
       this.navigate(index, {
         zoom, x: (c.clientWidth / 2 - left) / zoom, y: (c.clientHeight / 2 - top) / zoom,
       });
-    }, { passive: false });
+    };
+    pane.bindPinch = target => {
+      if (target !== c) target.dataset.clusterPane = index;
+      target.addEventListener("touchstart", startPinch, { passive: false });
+      target.addEventListener("touchmove", movePinch, { passive: false });
+      target.addEventListener("touchcancel", cancelPinch);
+      target.addEventListener("touchend", endPinch, { passive: false });
+    };
+    pane.bindPinch(c);
   }
   togglePixelSnap() {
     this.pixelSnapOff = !this.pixelSnapOff;
