@@ -307,6 +307,8 @@ function projectVariableValue(graph, variable, live) {
       }
       if (value?.expression === "FORMULA")
         return { id: modeId, name, value: null, formula: formatVariableFormula(graph, value) };
+      if (value === undefined && variable.type === "TIMING")
+        return { id: modeId, name, value: null, unset: true };
       if (references.length || value === undefined || value.expression)
         return { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?") };
       if (!formulaTypeOf(variable.type)) return { id: modeId, name, value };

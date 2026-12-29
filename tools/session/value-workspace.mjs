@@ -492,6 +492,16 @@ try {
   assert.equal(await duration.inputValue(), "150");
   await history("redo");
   assert.equal(await duration.inputValue(), "250");
+  await choose("Delay", "Theme / Delay");
+  const delay = tab.getByRole("spinbutton", { name: "Theme / Delay / Night (ms)" });
+  assert.deepEqual(await stored(), [0.5, null]);
+  assert.ok(await delay.isEnabled(), "empty Night timing accepts its first edit");
+  await commit(delay, "125");
+  assert.deepEqual(await stored(), [0.5, 0.125]);
+  await history("undo");
+  assert.equal(await delay.inputValue(), "");
+  await history("redo");
+  assert.equal(await delay.inputValue(), "125");
   await choose("Locked curve", "Library / Locked curve");
   assert.ok(await tab.getByRole("combobox", { name: "Library / Locked curve / Default" }).isDisabled());
   assert.ok(await tab.locator(".variable-values input:visible").isDisabled());
@@ -578,6 +588,8 @@ try {
   await choose("Duration", "Theme / Duration");
   assert.deepEqual(await stored(), [0.25, 0]);
   assert.equal(await duration.inputValue(), "250");
+  await choose("Delay", "Theme / Delay");
+  assert.deepEqual(await stored(), [0.5, 0.125]);
   await choose("linked", "Theme / Linked transition");
   assert.deepEqual(await stored(), [custom, null], "detached curve survived FIG reopen");
   await choose("Transition", "Theme / Transition");

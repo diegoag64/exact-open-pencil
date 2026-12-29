@@ -8552,7 +8552,7 @@ class Workspace {
       const literal = mode.value !== null;
       const activeFormula = !literal && mode.formula !== undefined;
       input.hidden = activeFormula;
-      input.disabled = disabled || !literal;
+      input.disabled = disabled || (!literal && !mode.unset);
       if (literal && mode.formula !== undefined) {
         const option = new Option(title, String(index));
         option.disabled = variable.readOnly;
@@ -8569,8 +8569,8 @@ class Workspace {
         input.checked = value === true;
         input.indeterminate = !literal;
       } else {
-        input.placeholder = literal ? "" : "= " + mode.references.join(", ");
-        input.value = literal ? variableInputText(variable.type, value) : "";
+        input.placeholder = literal || mode.unset ? "" : "= " + mode.references.join(", ");
+        input.value = value === null ? "" : variableInputText(variable.type, value);
       }
     });
     const menu = this.variableFormulaMenu;
