@@ -128,6 +128,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let labels = module.forProperty("iconLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 5 {
       board.configureIconPicker(labels)
     }
+    if let labels = module.forProperty("photoLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 10 {
+      board.configurePhotoPicker(labels)
+    }
     if let labels = module.forProperty("assetExportLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 7 {
       board.configureSVGExport(label: labels[0], warning: labels[6])
     }
