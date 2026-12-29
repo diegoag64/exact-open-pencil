@@ -29552,10 +29552,10 @@ async function webkitTour() {
     tab.on("pageerror", error => errors.push(error.message));
     await tab.route("**/*", localOnly);
     const [response] = await Promise.all([
-      tab.waitForResponse(r => r.url().endsWith("/exact-modules.mjs")),
+      tab.waitForResponse(r => /\/exact-modules\.[a-f0-9]+\.mjs$/.test(r.url())),
       tab.goto(origin + "/demo/"),
     ]);
-    assert.equal(response.url(), origin + "/exact-modules.mjs");
+    assert.equal(new URL(".", response.url()).href, origin + "/");
     assert.equal(response.status(), 200);
     await checkDemoWelcome(tab, "webkit");
     assert.match(await tab.getByTestId("document").innerText(), /1 · Hello/);

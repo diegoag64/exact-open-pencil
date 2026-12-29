@@ -214,11 +214,12 @@ roster["drawing-view"].view = class extends Workspace {
     index = (dist / "index.html").read_text()
     # WebKit resolves inline dynamic imports relative to the page despite <base>.
     # Check the pinned SDK output before rewriting only the nested entry.
-    loader = 'import("./exact-modules.mjs")'
+    module, = dist.glob("exact-modules.*.mjs")
+    loader = f'import("./{module.name}")'
     if index.count("<head>") != 1 or index.count(loader) != 1:
         raise ValueError("Exact web entry changed. Check the demo module URL.")
     demo = index.replace("<head>", '<head><base href="../">', 1)
-    demo = demo.replace(loader, 'import(new URL("./exact-modules.mjs", document.baseURI))', 1)
+    demo = demo.replace(loader, f'import(new URL("./{module.name}", document.baseURI))', 1)
     (dist / "demo/index.html").write_text(demo)
     publication_digest(dist)
 
