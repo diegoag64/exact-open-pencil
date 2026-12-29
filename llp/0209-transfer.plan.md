@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/core/src/clipboard`, `packages/fig/src/clipboard`, `desktop/src/clipboard`, `src/components/photo-picker`, `src/components/icon-picker`, `tests/e2e/clipboard`, `tests/e2e/native/clipboard.spec.ts`
 **Related:** LLP 0200, LLP 0204, LLP 0205, LLP 0206
-**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/transfer-media.mjs`, `engine/fig-transfer.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/kiwi.mjs`, `tools/transfer/web.mjs`, `tools/transfer/media-web.mjs`, `evidence/0209.md`
+**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/transfer-media.mjs`, `engine/fig-transfer.mjs`, `app/modules/workspace/macos/IconPicker.swift`, `tools/native/IconPickerWitness.swift`, `tools/native/iconify.mjs`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/kiwi.mjs`, `tools/transfer/web.mjs`, `tools/transfer/media-web.mjs`, `evidence/0209.md`
 
 ## Properties
 
@@ -128,11 +128,17 @@ the selected editable image fill with a PNG, JPEG or WebP from the native
 Design inspector. The shared FIG replacement transaction keeps the layer
 and crop intact in one undo step.
 
-Next open implementation step: expose the icon picker in the macOS Design
-inspector. Verify search, placement and reporting in the web photo picker
+[Step 17 macOS icon picker](../evidence/0209.md#step-17): search Iconify
+and preview results in the Design inspector. Insert a selected 24 px frame
+at the active pane center through the shared FIG transaction. The background
+probe checks one-step Undo and Redo and reads the saved vector with pinned
+OpenPencil. It detects the missing control on the base and an offset placement.
+
+Next open implementation step: expose the stock photo picker in the macOS
+Design inspector with controlled fixtures. Verify search, placement and reporting in the web photo picker
 when live service keys are available.
 Selecting and editing vectors inside frames, vector layers in the clipboard
-codec, the native icon picker and verification against live Figma remain open.
+codec and verification against live Figma remain open.
 For the outstanding clipboard
 verification, run
 `python3 tools/parity/scratch.py run python3 tools/native.py --transfer`

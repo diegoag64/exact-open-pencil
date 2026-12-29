@@ -392,6 +392,8 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-browser select {text-overflow:ellipsis}
 .variable-alias,.variable-expression {min-width:0;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
 .variable-expression label {display:block}
+.variable-easing {grid-column:1/-1}
+.variable-easing select {display:block;width:100%;margin:4px 0;color:var(--surface)}
 .variable-alias select,.variable-alias button {display:block;margin-top:4px}
 .variable-alias select {text-overflow:ellipsis}
 .variable-alias button {max-width:100%;font-size:inherit;overflow-wrap:anywhere}
@@ -448,6 +450,8 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 .presentation-notes {white-space:pre-wrap;overflow-wrap:anywhere}
 .slide-notes-editor {display:grid;gap:6px;margin-block:8px}
 .slide-notes-editor label {display:grid;gap:4px}
+.slide-moves:not([hidden]) {display:flex;flex-wrap:wrap;gap:6px}
+.slide-moves button {flex:auto}
 .slide-notes-editor textarea {box-sizing:border-box;width:100%;min-width:0;resize:vertical;font:inherit}
 .drawer,.mobile-history {display:none}
 

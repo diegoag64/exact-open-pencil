@@ -48,6 +48,16 @@ if (process.argv.includes("compare")) {
   skippedDeck.order = ["Skipped", "Green", "Red"];
   assert.deepEqual(await savedDeck("deck-skip"), skippedDeck);
   console.log("PASS saving DECK skip edits changes only the target flags and presented order");
+  const reordered = await savedDeck("deck");
+  const row = reordered.layers.find(layer => layer.type === "SLIDE_ROW");
+  const [blue, skipped, green] = row.childIds;
+  row.childIds = [green, blue, skipped];
+  reordered.order = ["Green", "Blue", "Red"];
+  // Compare by identity because a different sibling order also changes tree traversal.
+  const reopened = await savedDeck("deck-order");
+  for (const deck of [reordered, reopened]) deck.layers.sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual(reopened, reordered);
+  console.log("PASS Core reopens the DECK with only the first row child order and presenter order changed");
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
   const track = (from, to) => ({

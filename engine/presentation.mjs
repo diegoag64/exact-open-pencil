@@ -16,9 +16,9 @@ function children(graph, id) {
     graph.getChildren?.(id) ?? []).filter(Boolean);
 }
 
-function gridSlides(graph, grid) {
+function gridRows(graph, grid) {
   return children(graph, grid.id).filter(row => row.type === "SLIDE_ROW")
-    .flatMap(row => children(graph, row.id).filter(node => node.type === "SLIDE"));
+    .map(row => children(graph, row.id).filter(node => node.type === "SLIDE"));
 }
 
 export function deckSlideTarget(graph, page, id) {
@@ -29,18 +29,26 @@ export function deckSlideTarget(graph, page, id) {
   return grid && row?.type === "SLIDE_ROW" && row.parentId === grid.id ? node : null;
 }
 
-export function deckSlideEditorRows(graph, page) {
+export function deckSlideEditorRows(graph, page, editable = () => true) {
   if (graph.documentKind !== "slides") return [];
   const grid = children(graph, page).find(node => node.type === "SLIDE_GRID");
-  return grid ? gridSlides(graph, grid).map(node => ({
-    id: node.id, name: node.name, skipped: node.slide?.skipped === true, notes: speakerNotes(node),
-  })) : [];
+  if (!grid) return [];
+  return gridRows(graph, grid).flatMap(slides => {
+    // Compute neighbors before filtering so a protected slide cannot be jumped.
+    const entries = slides.map(node => editable(node.id) ? node : null);
+    return entries.flatMap((node, index) => {
+      if (!node) return [];
+      const neighbor = other => other && !node.locked && !other.locked ? other.id : null;
+      return [{ id: node.id, name: node.name, skipped: node.slide?.skipped === true, notes: speakerNotes(node),
+        earlierId: neighbor(entries[index - 1]), laterId: neighbor(entries[index + 1]) }];
+    });
+  });
 }
 
 export function presentationSlides(graph, page, { timeline, deckOnly = false } = {}) {
   const layers = children(graph, page);
   const grid = layers.find(node => node.type === "SLIDE_GRID");
-  const slides = grid ? gridSlides(graph, grid).filter(node => node.slide?.skipped !== true)
+  const slides = grid ? gridRows(graph, grid).flat().filter(node => node.slide?.skipped !== true)
     : deckOnly ? [] : layers.filter(node => (node.type === "FRAME" || node.type === "SLIDE") &&
       !node.skipped && !node.slideSkipped && !node.slide?.skipped && node.visible !== false);
   return slides.map((node, index) => {

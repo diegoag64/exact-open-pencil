@@ -56,7 +56,9 @@ Step 18 adds reversible speaker notes editing in the web inspector for imported 
 
 Step 19 adds reversible skip and unskip to the web inspector. Its slide picker includes skipped slides without changing the presenter's filtering or transition order. The edit changes only the chosen slide's skip setting.
 
-Next open step: add reversible reordering within a DECK row and verify presenter order and saved sibling order after reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 20 adds Move earlier and Move later to the web DECK inspector. Each action moves a slide one place within its row and creates one undo step. The picker counts skipped slides. The presenter omits them before and after save and reopen. Imported slide names survive the move.
+
+Next open step: move a slide between two existing DECK rows while keeping both rows populated. Verify both parent and sibling order through Undo/Redo and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -82,3 +84,4 @@ Next open step: add reversible reordering within a DECK row and verify presenter
 - [Step 17: packaged DECK transitions and WebKit presenter keyboard routes](../evidence/0303.md#step-17-packaged-deck-transitions-and-webkit-presenter-keyboard-routes)
 - [Step 18: reversible DECK speaker notes editing](../evidence/0303.md#step-18-reversible-deck-speaker-notes-editing)
 - [Step 19: reversible DECK slide skip editing](../evidence/0303.md#step-19-reversible-deck-slide-skip-editing)
+- [Step 20: reversible DECK row reordering](../evidence/0303.md#step-20-reversible-deck-row-reordering)

@@ -26,12 +26,22 @@ add("910:12", "Broken", "COLOR", { aliasId: "910:13" });
 add("910:13", "Broken target", "COLOR", { aliasId: "910:12" });
 add("910:14", "Computed width", "FLOAT",
   { expression: "FORMULA", type: "FLOAT", value: { operator: "subtract", operands: [{ aliasId: "910:6" }, 8] } }, 20);
+add("910:15", "Duration", "TIMING", 0.15, 0);
+add("910:16", "Transition", "EASING", { easing: "INOUT_CUBIC" }, {
+  easing: "CUSTOM_SPRING", spring: { stiffness: 120, damping: 12, mass: 1, type: "PHYSICAL", platform: "ANDROID" },
+});
+add("910:17", "Linked transition", "EASING", { aliasId: "910:16" });
+add("910:18", "Delay", "TIMING", 0.5, undefined, theme, { valuesByMode: { [day]: 0.5 } });
+add("910:19", "Light spring", "EASING", {
+  easing: "CUSTOM_SPRING", spring: { stiffness: 0.5, damping: 2, mass: 0.0625, type: "PHYSICAL", platform: "IOS_WEB" },
+});
 graph.addCollection({ id: "920:1", name: "Library", key: "library-collection", defaultModeId: "920:2",
   modes: [{ modeId: "920:2", name: "Default" }], variableIds: [] });
 add("920:3", "Locked", "COLOR", gray, gray, "920:1", { key: "library-variable" });
 add("920:4", "Locked alias", "COLOR", { aliasId: "920:3" }, gray, "920:1", { key: "library-alias" });
 add("920:5", "Locked width", "FLOAT",
   { expression: "FORMULA", type: "FLOAT", value: { operator: "add", operands: [16, 4] } }, 20, "920:1", { key: "library-width" });
+add("920:6", "Locked curve", "EASING", { easing: "LINEAR" }, null, "920:1", { key: "library-curve" });
 
 const solid = color => [{ type: "SOLID", color, opacity: 1, visible: true }];
 const frame = graph.createNode("FRAME", page.id, { name: "Parent", width: 120, height: 120,
