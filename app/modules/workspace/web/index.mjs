@@ -3347,13 +3347,14 @@ class Workspace {
     window.addEventListener("drop", this.dropFiles);
     this.pendingEdits = [];
     for (const entry of this.layoutFields) {
+      const heightLimit = sizeLimits.get(entry.field)?.axis === "height";
       entry.input.onfocus = () => {
         entry.draft = { tab: this.active, id: this.selected()?.id };
       };
       entry.input.oninput = () => {
         const intent = this.layoutEdit(entry);
-        if (entry.field === "minHeight") {
-          if (intent) void this.previewMinHeight(intent);
+        if (heightLimit) {
+          if (intent) void this.previewHeightLimit(intent);
           else this.clearHeightPreview(true);
         }
         this.publishHistory(intent !== undefined);
@@ -3368,7 +3369,7 @@ class Workspace {
       entry.input.onblur = () => {
         const intent = this.layoutEdit(entry);
         entry.draft = null;
-        if (entry.field === "minHeight") this.clearHeightPreview(true);
+        if (heightLimit) this.clearHeightPreview(true);
         if (!intent) return this.inspect();
         if (this.editing) this.pendingEdits.push({ layout: intent });
         else this.apply(intent);
@@ -6277,7 +6278,7 @@ class Workspace {
         else resolve(data.result);
       };
       worker.onerror = () => reject(Error("Document worker failed"));
-      if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding", "draftMinHeight"].includes(message.op) ||
+      if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding", "draftHeightLimit"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
@@ -8391,7 +8392,7 @@ class Workspace {
       this.paint();
     }
   }
-  async previewMinHeight({ id, value }) {
+  async previewHeightLimit({ id, field, value }) {
     const { revision, visit } = this.state;
     const draft = this.heightDraft ??= { id, revision, visit };
     draft.value = value;
@@ -8402,7 +8403,7 @@ class Workspace {
       const sample = draft.value;
       const current = () => this.heightDraft === draft && draft.value === sample;
       try {
-        const result = await this.ask(this.worker, { op: "draftMinHeight", id, revision, visit, value: sample });
+        const result = await this.ask(this.worker, { op: "draftHeightLimit", id, field, revision, visit, value: sample });
         if (!current()) continue;
         const raster = (await this.decode(result)).get(id);
         if (!current()) {
