@@ -21,7 +21,7 @@ const flexWrap = step === "15";
 const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
-const gapEditor = step === "30";
+const gapEditor = step === "30" || step === "31";
 const canvasGap = step === "20" || crossGap || gapEditor;
 const canvasPadding = {
   "22": "top", "23": "right", "24": "bottom", "25": "left",
@@ -105,8 +105,13 @@ if (gapEditor && canvasMode === "column") {
   // Both the top padding tick and the second gap tick fall in the first gap's hit region.
   const compact = graph.createNode("FRAME", page.id, {
     name: "Compact", x: 212, y: 16, width: 80, height: 80, layoutMode: "VERTICAL",
-    paddingTop: 16, itemSpacing: 4, fills: fill(0.4, 0.35, 0.5),
+    paddingTop: 16, itemSpacing: step === "31" ? Math.fround(3.9) : 4, fills: fill(0.4, 0.35, 0.5),
   });
+  if (step === "31") {
+    const collection = graph.createCollection("Spacing");
+    const variable = graph.createVariable("gap", "FLOAT", collection.id, compact.itemSpacing);
+    graph.bindVariable(compact.id, "itemSpacing", variable.id);
+  }
   for (const height of [2, 6, 12])
     graph.createNode("RECTANGLE", compact.id, { width: 40, height, fills: fill(0.7, 0.6, 0.8) });
 }
@@ -282,7 +287,9 @@ if (gridReopen) {
 } else if (gapEditor || ["26", "27", "28", "29"].includes(step)) {
   const { autoLayoutValueAnchor } = await import("./packages/vue/src/shared/input/auto-layout/hover.ts");
   const field = gapEditor ? "itemSpacing" : paddingField;
-  const start = reference.getNode(id)[field], value = gapEditor ? 20 : 24;
+  const start = reference.getNode(id)[field];
+  // The pinned gap test drags the column's number field 40 CSS pixels to the right.
+  const value = step === "31" && canvasMode === "column" ? start + 40 : gapEditor ? 20 : 24;
   const gap = gapEditor && canvasMode === "wrapped-row" ? 2 : 0;
   const tick = () => autoLayoutValueAnchor(editor, id, field, gap);
   const marks = [tick()];
@@ -316,13 +323,14 @@ if (gridReopen) {
   const overlaps = [];
   if (gapEditor && canvasMode === "column") {
     const compact = reference.getChildren(initial.parentId).find(node => node.name === "Compact");
+    if (step === "31" && !compact.boundVariables.itemSpacing) throw Error("Lost fractional gap binding");
     editor.select([compact.id]);
     const second = flowGaps(compact, reference)[1].tick;
     for (const local of [paddingTick(compact, "top"), second]) {
       const mark = { x: compact.x + local.x, y: compact.y + local.y };
       if (!edit.start(mark.x, mark.y) || edit.edit.value.field !== "itemSpacing" || edit.edit.value.gap !== 0)
         throw Error("Expected first gap priority in pinned Vue");
-      overlaps.push({ mark, anchor: autoLayoutValueAnchor(editor, compact.id, "itemSpacing", edit.edit.value.gap) });
+      overlaps.push({ mark, start: compact.itemSpacing, anchor: autoLayoutValueAnchor(editor, compact.id, "itemSpacing", edit.edit.value.gap) });
       edit.cancel();
     }
   }

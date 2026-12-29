@@ -22,6 +22,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "canvas-reorder": { type: "string" }, "suppress-canvas-reorder-paint": { type: "boolean" },
     "canvas-gap": { type: "string" }, "canvas-counter-gap": { type: "string" },
     "suppress-canvas-gap-paint": { type: "boolean" }, "canvas-gap-editor": { type: "boolean" },
+    "scrub-field": { type: "boolean" },
     "canvas-padding": { type: "string" }, "canvas-padding-editor": { type: "boolean" },
     "suppress-canvas-padding-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
@@ -31,6 +32,7 @@ const canvasReorder = values["canvas-reorder"];
 const crossGap = values["canvas-counter-gap"];
 const canvasGap = values["canvas-gap"] || crossGap;
 const gapEditor = values["canvas-gap-editor"];
+const scrubField = values["scrub-field"];
 const canvasPadding = values["canvas-padding"];
 const reorder = values.reorder || canvasReorder;
 const expected = JSON.parse(await readFile(join(work, "expected.json"), "utf8"));
@@ -332,6 +334,31 @@ try {
           assert.deepEqual(await edits(), []);
         }
       };
+      const pressField = async () => {
+        const box = await editor.boundingBox();
+        const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2);
+        await page.mouse.move(x, y);
+        await editor.evaluate(input => input.addEventListener("pointerdown", event => {
+          input.testPointer = event.pointerId;
+        }, { once: true }));
+        await page.mouse.down();
+        return (dx, steps = 1) => page.mouse.move(x + dx, y, { steps });
+      };
+      const scrub = async (from, to) => {
+        const move = await pressField();
+        if (split && from === start) {
+          await move(40 - from);
+          await checkPreview(split.boxes, split.anchor, 0);
+        }
+        await move(to - from, to - from === 40 ? 10 : 4);
+        await expect(editor).toHaveValue(String(Math.max(0, to)));
+      };
+      const release = async (selected = column) => {
+        await page.mouse.up();
+        await expect(editor).toHaveCount(0);
+        await expect(canvas).toBeFocused();
+        await expect(selected).toHaveAttribute("aria-pressed", "true");
+      };
       await expect(editor).toHaveCount(0);
       await open(marks[0], start);
       if (gapEditor) await checkAnchor(marks[0]);
@@ -341,7 +368,7 @@ try {
       await idle(0);
       await expect(editor).toBeFocused();
       const afterPan = await editor.boundingBox();
-      if (gapEditor && canvasGap === "column") {
+      if (!scrubField && gapEditor && canvasGap === "column") {
         const pane = await canvas.boundingBox();
         await editor.fill("1400");
         await expect.poll(async () => {
@@ -350,11 +377,14 @@ try {
         }, { message: "Growing gap should keep the editor inside the canvas" }).toBeCloseTo(4, 0);
         await expect(editor).toBeFocused();
       }
-      if (split) {
-        await editor.fill("40");
-        await checkPreview(split.boxes, split.anchor, 0);
+      if (scrubField) await scrub(start, value);
+      else {
+        if (split) {
+          await editor.fill("40");
+          await checkPreview(split.boxes, split.anchor, 0);
+        }
+        await editor.fill(String(value));
       }
-      await editor.fill(String(value));
       await checkPreview(preview, marks[1], 0);
       const axis = horizontal ? "x" : "y";
       const shift = (marks[1][axis] - marks[0][axis]) * origin.scale;
@@ -369,6 +399,47 @@ try {
         await input.scrollIntoViewIfNeeded();
         await page.screenshot({ path: visual });
       }
+      if (scrubField) {
+        for (const reason of ["Escape", "pointercancel", "lostpointercapture"]) {
+          if (reason === "Escape") {
+            await page.keyboard.down("Escape");
+            await page.keyboard.down("Escape");
+            await page.keyboard.up("Escape");
+          } else {
+            await scrub(start, value);
+            await editor.evaluate((input, reason) => {
+              if (!input.hasPointerCapture(input.testPointer)) throw Error("Field lost the pointer");
+              if (reason === "pointercancel")
+                input.dispatchEvent(new PointerEvent(reason, { pointerId: input.testPointer }));
+              else input.releasePointerCapture(input.testPointer);
+            }, reason);
+          }
+          await page.mouse.up();
+          await expect(editor).toBeFocused();
+          await expect(editor).toHaveValue(String(start));
+          if (gapEditor) await checkAnchor(marks[0]);
+          await check(label + " " + reason, 0, start, false);
+          assert.deepEqual(await edits(), []);
+        }
+        const move = await pressField();
+        await move(2);
+        await expect(editor).toHaveValue(String(start));
+        await move(6);
+        await expect(editor).toHaveValue(String(start + 4));
+        await move(2);
+        await release();
+        await check(label + " returned to start", 0, start, false);
+        assert.deepEqual(await edits(), []);
+        await open(marks[0], start);
+        await editor.click();
+        await expect(editor).toBeFocused();
+        await page.keyboard.type("16");
+        await expect(editor).toHaveValue("16");
+        const select = await pressField();
+        await select(16);
+        await page.mouse.up();
+        await expect(editor).toHaveValue("16");
+      }
       await close("Escape", "editor Escape");
       for (const [draft, stage] of [["", "empty"], ["1/0", "invalid"], [String(start), "unchanged"]]) {
         await open(marks[0], start);
@@ -377,16 +448,23 @@ try {
         await close("Enter", "editor " + stage);
       }
       await open(marks[0], start);
-      await editor.fill(String(value));
-      await close("Enter");
+      if (scrubField) {
+        await scrub(start, value);
+        await release();
+      } else {
+        await editor.fill(String(value));
+        await close("Enter");
+      }
       await check(label + " editor commit", 1, value, true);
       await open(marks[1], value);
-      await editor.fill("-9");
+      if (scrubField) await scrub(value, -9);
+      else await editor.fill("-9");
       await checkPreview(expected[2], marks[2], 1);
       await expect(input).toHaveValue(String(value));
       assert.deepEqual(await edits(), [command(value)]);
       const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
-      if (right || gapEditor) {
+      if (scrubField) await release();
+      else if (right || gapEditor) {
         const at = await point(await page.evaluate(() => {
           const { x, y, width, height } = window.workspaceRows.find(row => row.name === "Sibling");
           return { x: x + width / 2, y: y + height / 2 };
@@ -394,7 +472,7 @@ try {
         await page.mouse.click(at.x, at.y);
       } else await canvas.click({ position: await siblingPoint() });
       await expect(editor).toHaveCount(0);
-      await expect(sibling).toHaveAttribute("aria-pressed", "true");
+      if (!scrubField) await expect(sibling).toHaveAttribute("aria-pressed", "true");
       await column.click();
       await check(label + " editor clamp", 2, 0, true);
       assert.equal(await page.evaluate(({ id, field }) => {
@@ -433,15 +511,29 @@ try {
       assert.deepEqual(await edits(), [command(value), command(0), { kind: "undo" }, { kind: "undo" },
         { kind: "redo" }, { kind: "redo" }]);
       if (gapEditor && canvasGap === "column") {
-        await page.locator(".layers button").filter({ hasText: /^Compact$/ }).click();
+        const layer = page.locator(".layers button").filter({ hasText: /^Compact$/ });
+        await layer.click();
         await idle(6);
         assert.equal(overlaps.length, 2);
-        for (const { mark, anchor } of overlaps) {
+        for (const { mark, anchor, start } of overlaps) {
           await open(mark, start, editor, "first gap priority");
           await checkAnchor(anchor);
           await close("Escape");
         }
-        await open(overlaps[0].mark, start);
+        const first = overlaps[0];
+        if (scrubField) {
+          const before = await edits();
+          await open(first.mark, first.start);
+          const move = await pressField();
+          await move(6);
+          await expect(editor).not.toHaveValue(String(first.start));
+          await move(0);
+          await expect(editor).toHaveValue(String(first.start));
+          await release(layer);
+          await idle(6);
+          assert.deepEqual(await edits(), before, "Returning to a fractional gap must preserve its binding");
+        }
+        await open(first.mark, first.start);
         await editor.fill("10");
         await close("Enter");
         await idle(7);
@@ -481,7 +573,8 @@ try {
         console.log("Passed overlapping canvas padding editors against pinned OpenPencil");
       }
       assert.deepEqual(errors, []);
-      console.log("Passed " + label + " numeric editor, isolated preview and one-step history · Chromium " + browser.version());
+      const gesture = scrubField ? "field scrub" : "numeric editor";
+      console.log("Passed " + label + " " + gesture + ", isolated preview and one-step history · Chromium " + browser.version());
       break spacingChecks;
     }
     const previewDrag = async () => {

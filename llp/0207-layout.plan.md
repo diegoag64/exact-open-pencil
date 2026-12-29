@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/taffy/release.json`, `packages/core/src/layout`, `packages/scene-graph/src/constraints.ts`, `packages/core/tests/layout`, `packages/vue/src/shared/input/flow-reorder.ts`, `packages/vue/src/shared/input/auto-layout/insertion.ts`, `packages/vue/src/shared/input/auto-layout/hover.ts`, `packages/vue/src/canvas/auto-layout/value-edit.ts`, `tests/e2e/editor/auto-layout`
+**Source:** `packages/taffy/release.json`, `packages/core/src/layout`, `packages/scene-graph/src/constraints.ts`, `packages/core/tests/layout`, `packages/vue/src/shared/input/flow-reorder.ts`, `packages/vue/src/shared/input/auto-layout/insertion.ts`, `packages/vue/src/shared/input/auto-layout/hover.ts`, `packages/vue/src/canvas/auto-layout/value-edit.ts`, `packages/vue/src/primitives/NumberField/NumberFieldRoot.vue`, `src/components/inputs/NumberField.vue`, `tests/e2e/editor/auto-layout`
 **Related:** LLP 0204, LLP 0206
 **Governs:** `engine/layout.mjs`, `engine/fig-document.mjs`, `engine/fig-grid.mjs`, `tools/layout.py`, `tools/layout`
 
@@ -75,13 +75,19 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 30. Double-click a primary-axis gap tick to edit `itemSpacing` on the selected frame. Match pinned Vue's gap priority at overlapping ticks and track the chosen pair through reflow, including a split across wrapped lines. Compare preview, cancellation, zero clamp, history and FIG reopen in the Step 20 flows.
 
-**Next:** Support scrubbing the open gap number field as in the pinned `padding-editor.spec.ts` gap test. Check preview, release, cancellation and one-step Undo alongside direct tick dragging. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+31. Drag the open canvas gap or padding number field horizontally. Match the pinned number field's 2 px threshold and whole steps. Preview reflow, restore the open field on cancellation and commit one change on release. Check typing, zero clamp, history and FIG reopen alongside direct tick dragging.
+
+**Next:** Check the open editor's lifetime against `padding-editor.spec.ts` and `value-edit.ts`. Change selection or delete the frame during a preview and verify that a late preview or release cannot edit a different selection. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 31 evidence](../evidence/0207.md#step-31-workspace-canvas-number-field-scrubbing) covers five gap flows, pointer cancellation, reflow, history and saved FIGs. On arm64 macOS 26.6.2, `python3 tools/layout.py --step 31` stops at the same demo URL guard as Step 30. Rerun stock when it recognizes the pinned SDK's root-relative import. Step 4 still fails on base and candidate. Inspect the remaining nodes in the unsupported-page Flatten fixture.
+
+The field is web-only. Background `python3 tools/native.py --authoring` stopped at Polygon with revision 0 and nine nodes. Try Polygon first in a fresh folder. Hostless `exact verify` still needs the drawing view's new-design provider. Exercise that action on the target host.
 
 [Step 30 evidence](../evidence/0207.md#step-30-workspace-canvas-primary-axis-gap-numeric-editor) covers five flows, two priority points, the wrapped preview camera regression and FIG reopen in headless Chromium and WebKit. The web editor targets the existing ticks. On arm64 macOS 26.6.2, `python3 tools/layout.py --step 30` hits the Step 29 URL guard. Rerun stock when the guard matches the pinned SDK. Step 4 still fails on base and candidate at the unsupported-page Flatten assertion. Isolate the remaining nodes in that fixture. Hostless Exact verification still needs the drawing view's new-design provider. Check that path on a host.
 
