@@ -6062,8 +6062,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       inspect()
       return
     }
-    // Tab through a rounded common coordinate must not quantize the selection.
-    if rows.count > 1, commonPosition(field, rows) == number { return }
+    // Blurring an unchanged field must leave the board ready for the next input.
+    // A pending single-layer edit can still move away from this displayed value.
+    if (rows.count > 1 || !busy), commonPosition(field, rows) == number { return }
     let axis = field === xField ? "x" : "y"
     guard let row = state?.selected, row.id == rangeLengthBlurTarget else {
       if !busy || editingInspector {

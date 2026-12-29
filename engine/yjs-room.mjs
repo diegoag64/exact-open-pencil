@@ -1,7 +1,7 @@
 // An account-free room on the pinned OpenPencil Yjs protocol and shared tree.
 import { openCollabRoom, roomDocumentData } from "@open-pencil/collab";
 import {
-  byCreatedAt, commentTimestamp, createCommentReply, createCommentThread, deleteCommentThread,
+  byCreatedAt, commentPosition, commentTimestamp, createCommentReply, createCommentThread, deleteCommentThread,
   findLiveCommentThread, replyToCommentThread, resolveCommentThread,
 } from "@open-pencil/scene-graph/comments";
 import { isEqual } from "es-toolkit/predicate";
@@ -30,7 +30,7 @@ function readPresence(state) {
 }
 
 export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMicrophone,
-  onFollowViewport, onDocumentChange, onPresenceChange, onLeave }) {
+  onFollowViewport, onDocumentChange, onLocalEdit, onPresenceChange, onLeave }) {
   if (!isRoomId(roomId) || typeof joinRoom !== "function") throw new TypeError("invalid room");
   let room, left = false, backgrounded = false, loadGeneration = 0;
   let guestName = "Guest", following = null, followedView = null;
@@ -45,6 +45,7 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
     // Editing before the room's document arrives keeps the draft and gives up the room.
     onEdit(origin) {
       if (origin === LOCAL_ORIGIN && awaiting()) leave();
+      else if (origin === LOCAL_ORIGIN) onLocalEdit?.();
     },
     onClose: leave,
   });
@@ -217,6 +218,7 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
     deleteComment(id) {
       setComment({ ...deleteCommentThread(findComment(id)), updatedAt: commentTimestamp() });
     },
+    commentPosition: thread => commentPosition(document.editor.graph, thread),
     getComments({ pageId, includeResolved = false } = {}) {
       if (!available()) return [];
       return structuredClone(document.getComments().filter(thread => !thread.deleted &&

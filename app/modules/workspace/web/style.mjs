@@ -159,6 +159,10 @@ main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-
 section {position:relative;overflow:hidden;min-width:0;min-height:0;display:flex;flex-direction:column}
 .pair > section {min-width:160px;min-height:86px}
 section > canvas {flex:1;min-height:0}
+.comment-layer {position:absolute;inset:auto 0 0;height:0;overflow:hidden;pointer-events:none;user-select:none;direction:ltr}
+[data-slot=comment-pin] {position:absolute;transform:translateY(-100%);padding:4px;border-radius:16px 16px 16px 0;background:var(--panel);box-shadow:0 0 0 1px #0002,0 2px 6px #0002}
+[data-slot=comment-pin][data-resolved] {filter:grayscale(1)}
+[data-slot=comment-pin] bdi {display:grid;place-items:center;width:24px;height:24px;border-radius:50%;color:white;font:600 10px system-ui}
 .canvas-spacing-editor {position:absolute;z-index:1;transform:translate(-50%,-100%);width:76px;margin:0;padding:5px 8px;border:1px solid var(--primary);border-radius:6px;background:var(--panel);color:var(--surface);font:inherit;font-variant-numeric:tabular-nums;direction:ltr;box-shadow:0 2px 6px #0002}
 .canvas-spacing-editor[data-scrub] {cursor:ew-resize;touch-action:none}
 .minimap {position:absolute;inset-inline-end:12px;bottom:12px;overflow:hidden;border-radius:8px;touch-action:none;cursor:pointer;background:var(--canvas);box-shadow:0 0 0 1px #0002,0 2px 6px #0001}
