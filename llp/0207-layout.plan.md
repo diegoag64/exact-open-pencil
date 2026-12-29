@@ -69,13 +69,17 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 27. Double-click the right-padding tick of the same eligible frame to open its numeric editor. Compare transient and settled reflow and history with pinned Core, and verify that overlapping top- and right-padding ticks open and edit the field chosen by the pinned padding editor.
 
-**Next:** Extend the numeric editor to the bottom-padding tick and compare overlapping-handle priority with pinned OpenPencil. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+28. Double-click the bottom-padding tick to edit its value. Compare the preview, Escape, zero clamp and undo/redo with pinned OpenPencil. At the Step 24 overlap points, verify which editor opens and which field changes on Enter.
+
+**Next:** Extend numeric editing to the left-padding tick and compare the Step 25 overlap cases with the pinned editor. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 28 evidence](../evidence/0207.md#step-28-workspace-canvas-bottom-padding-numeric-editor) covers the bottom-padding editor in headless Chromium and WebKit. On macOS, `python3 tools/layout.py --step 28` stops at the demo URL guard because the pinned SDK emits a root-relative module URL. The probes used the matching guard in disposable copies. Rerun the unmodified command after the SDK update. AppKit interaction and reopening this edit remain untested.
 
 [Step 27 evidence](../evidence/0207.md#step-27-workspace-canvas-right-padding-numeric-editor) covers the right-padding numeric editor, transient reflow, cancellation, click-away commit, clamp, history and overlapping tick priority.
 

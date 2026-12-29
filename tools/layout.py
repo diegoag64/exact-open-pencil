@@ -17,9 +17,9 @@ TAFFY = "taffy-15f262bc037c8d91ec6b6cebdb1a736e65d68389"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–27)")
-    parser.add_argument("--step", choices=tuple(map(str, range(1, 28))), default="1",
-                        help="session suite (1–3), FIG worker (4), or web workspace (5–27)")
+    parser.add_argument("--write-visual", type=Path, metavar="FILE", help="write SVG (steps 1–3) or PNG (steps 4–28)")
+    parser.add_argument("--step", choices=tuple(map(str, range(1, 29))), default="1",
+                        help="session suite (1–3), FIG worker (4), or web workspace (5–28)")
     parser.add_argument("--suppress-gap-paint", action="store_true", help="steps 5 and 12 negative control")
     parser.add_argument("--stale-save-bytes", action="store_true", help="steps 6 and 13 negative control")
     parser.add_argument("--suppress-padding-paint", action="store_true", help="steps 7–9 negative control")
@@ -32,7 +32,7 @@ def main():
     parser.add_argument("--suppress-reorder-paint", action="store_true", help="step 18 negative control")
     parser.add_argument("--suppress-canvas-reorder-paint", action="store_true", help="step 19 negative control")
     parser.add_argument("--suppress-canvas-gap-paint", action="store_true", help="steps 20 and 21 negative control")
-    parser.add_argument("--suppress-canvas-padding-paint", action="store_true", help="steps 22–27 negative control")
+    parser.add_argument("--suppress-canvas-padding-paint", action="store_true", help="steps 22–28 negative control")
     args = parser.parse_args()
     if args.suppress_gap_paint and args.step not in ("5", "12"):
         parser.error("--suppress-gap-paint requires --step 5 or 12")
@@ -58,8 +58,8 @@ def main():
         parser.error("--suppress-canvas-reorder-paint requires --step 19")
     if args.suppress_canvas_gap_paint and args.step not in ("20", "21"):
         parser.error("--suppress-canvas-gap-paint requires --step 20 or 21")
-    if args.suppress_canvas_padding_paint and not 22 <= int(args.step) <= 27:
-        parser.error("--suppress-canvas-padding-paint requires --step 22–27")
+    if args.suppress_canvas_padding_paint and not 22 <= int(args.step) <= 28:
+        parser.error("--suppress-canvas-padding-paint requires --step 22–28")
     bun = runtime()
     taffy = SOURCE / "packages/taffy"
     release = json.loads((taffy / "release.json").read_text())
@@ -157,10 +157,10 @@ def main():
                 command.append("--suppress-grid-track-paint")
             if args.step == "18":
                 command.append("--reorder")
-            if 22 <= int(args.step) <= 27:
+            if 22 <= int(args.step) <= 28:
                 command.extend(["--canvas-padding", {"22": "top", "23": "right", "24": "bottom", "25": "left",
-                                                     "26": "top", "27": "right"}[args.step]])
-                if args.step in ("26", "27"):
+                                                     "26": "top", "27": "right", "28": "bottom"}[args.step]])
+                if args.step in ("26", "27", "28"):
                     command.append("--canvas-padding-editor")
                 if args.suppress_canvas_padding_paint:
                     command.append("--suppress-canvas-padding-paint")
