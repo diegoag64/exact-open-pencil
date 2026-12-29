@@ -12,7 +12,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "suppress-padding-paint": { type: "boolean" }, "padding-sides": { type: "boolean" },
     "padding-pairs": { type: "boolean" }, alignment: { type: "boolean" },
     "suppress-alignment-paint": { type: "boolean" },
-    sizing: { type: "boolean" }, "suppress-sizing-paint": { type: "boolean" },
+    sizing: { type: "boolean" }, "min-width": { type: "boolean" }, "suppress-sizing-paint": { type: "boolean" },
     "grid-gaps": { type: "boolean" }, "grid-reopen": { type: "boolean" },
     "grid-mode": { type: "boolean" }, "suppress-grid-mode-paint": { type: "boolean" },
     wrap: { type: "boolean" }, "suppress-wrap-paint": { type: "boolean" },
@@ -136,7 +136,7 @@ try {
       }
     }, { staleBytes, gridId, shader: canvasGap === "shader-column",
       trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] ||
-        reorder || canvasGap || canvasPadding) });
+        values["min-width"] || reorder || canvasGap || canvasPadding) });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -158,16 +158,16 @@ try {
     values["stale-save-bytes"] ? (await readFile(fixture)).toString("base64") : undefined,
     seedGrid ? expected[0][0].id : undefined);
   const { page, board, idle, column, gap, paddingTop, canvas } = original;
-  async function downloadColumn(field, value) {
-    const pending = page.waitForEvent("download");
-    await page.getByRole("link", { name: "Download FIG" }).click();
+  async function downloadColumn(field, value, revision = 1, sourcePage = page) {
+    const pending = sourcePage.waitForEvent("download");
+    await sourcePage.getByRole("link", { name: "Download FIG" }).click();
     const download = await pending;
     const name = download.suggestedFilename();
-    assert.equal(name, "layout copy.fig");
+    assert.equal(name, sourcePage === page ? "layout copy.fig" : "layout copy copy.fig");
     const copy = join(work, name);
     await download.saveAs(copy);
     const decoder = await readFile(new URL("./fig-reopen.mjs", import.meta.url), "utf8");
-    execFileSync(values.bun, ["-e", decoder, copy, join(work, "expected.json"), field, String(value)],
+    execFileSync(values.bun, ["-e", decoder, copy, join(work, "expected.json"), field, String(value), String(revision)],
       { cwd: source, stdio: "inherit" });
     return copy;
   }
@@ -235,7 +235,7 @@ try {
     assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
     const [frame, blue] = pixels;
     const scale = values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] ||
-      reorder || canvasGap || canvasPadding
+      values["min-width"] || reorder || canvasGap || canvasPadding
       ? await drawing.evaluate(canvas => canvas.getContext("2d").getTransform().a)
       : (blue.bottom - blue.top + 1) / boxes[1].height;
     for (const [index, { left, top, right, bottom }] of pixels.entries()) {
@@ -1470,15 +1470,15 @@ try {
     const height = page.getByRole("combobox", { name: "Height", exact: true });
     const undo = page.getByTestId("undo"), redo = page.getByTestId("redo");
     const [root, child] = expected[0];
-    const options = async choices => {
-      for (const menu of [width, height]) {
+    const options = async (widthChoices, heightChoices = widthChoices) => {
+      for (const [menu, choices] of [[width, widthChoices], [height, heightChoices]]) {
         await expect(menu).toBeVisible();
         assert.deepEqual(await menu.locator("option:not([hidden]):not([disabled])").allTextContents(), choices);
       }
     };
     await expect(width).toBeHidden();
     await column.click();
-    await options(["Fixed", "Hug"]);
+    await options(["Fixed", "Hug", "Add min width"], ["Fixed", "Hug"]);
     const plain = page.locator(".layers button").filter({ hasText: /^Plain$/ });
     await plain.click();
     const freeformPoint = await colorPoint([255, 0, 255]);
@@ -1826,6 +1826,87 @@ try {
     if (visual) await page.screenshot({ path: visual });
     assert.deepEqual(errors, []);
     console.log("Passed workspace grid gaps, canvas repaint and one-step history · Chromium " + browser.version());
+  } else if (values["min-width"]) {
+    const limits = JSON.parse(await readFile(join(work, "limits.json"), "utf8"));
+    const { id, width } = expected[0][0];
+    assert.ok(!Number.isInteger(width), "Fixture must distinguish rounded and exact width");
+    assert.equal(limits[1], Math.round(width));
+    const sizing = page => page.getByRole("combobox", { name: "Width", exact: true });
+    const field = page => page.getByRole("spinbutton", { name: "Min W", exact: true });
+    const menu = sizing(page);
+    const input = field(page);
+    const history = [];
+    const check = async (revision, workspace = original) => {
+      const limit = limits[revision];
+      await workspace.idle(workspace === original ? revision : 0);
+      await expect(workspace.column).toHaveAttribute("aria-pressed", "true");
+      await expect(sizing(workspace.page)).toHaveValue("HUG");
+      const label = limit == null ? "Add min width" : "Remove min width";
+      await expect(sizing(workspace.page).getByRole("option", { name: label })).toBeEnabled();
+      if (limit == null) await expect(field(workspace.page)).toHaveCount(0);
+      else await expect(field(workspace.page)).toHaveValue(String(limit));
+      if (workspace === original) {
+        assert.deepEqual(await intents(), history);
+        assert.deepEqual(await worker(id), expected[revision]);
+      }
+      await checkPixels("Min width " + limit, revision, expected[revision], workspace.canvas);
+    };
+    const save = async revision => {
+      await page.getByTestId("save").click();
+      await expect(board).toHaveAttribute("data-saved", String(revision));
+      const reopened = await openWorkspace(await downloadColumn("minWidth", limits[revision], revision));
+      await reopened.idle(0);
+      await reopened.column.click();
+      await check(revision, reopened);
+      await expect(reopened.board).toHaveAttribute("data-dirty", "false");
+      await expect(reopened.page.getByTestId("undo")).toBeDisabled();
+      await expect(reopened.page.getByTestId("redo")).toBeDisabled();
+      if (limits[revision] != null) {
+        // Clear a limit that came from source metadata, then decode the second copy.
+        await sizing(reopened.page).selectOption({ label: "Remove min width" });
+        await reopened.idle(1);
+        await expect(field(reopened.page)).toHaveCount(0);
+        await reopened.page.getByTestId("save").click();
+        await expect(reopened.board).toHaveAttribute("data-saved", "1");
+        await downloadColumn("minWidth", null, revision + 1, reopened.page);
+      }
+      await reopened.page.close();
+    };
+    await column.click();
+    await check(0);
+    await menu.selectOption({ label: "Add min width" });
+    history.push({ kind: "layout", id, field: "minWidth", value: limits[1] });
+    await check(1);
+    for (const [draft, key] of [["104", "Escape"], ["", "Enter"], ["-1", "Enter"], ["1000001", "Enter"]]) {
+      await input.fill(draft);
+      await input.press(key);
+      await check(1);
+    }
+    if (values["suppress-sizing-paint"]) await canvas.evaluate(c => {
+      c.getContext("2d").drawImage = () => {};
+    });
+    await input.fill("116");
+    await input.press("Enter");
+    history.push({ kind: "layout", id, field: "minWidth", value: 116 });
+    await check(2);
+    if (visual) await page.screenshot({ path: visual });
+    await menu.selectOption({ label: "Remove min width" });
+    history.push({ kind: "layout", id, field: "minWidth", value: null });
+    await check(3);
+    for (let revision = 4; revision <= 9; revision++) {
+      const kind = revision <= 6 ? "undo" : "redo";
+      await page.getByTestId(kind).click();
+      history.push({ kind });
+      await check(revision);
+      if (revision === 6) {
+        await expect(board).toHaveAttribute("data-dirty", "false");
+        await expect(page.getByTestId("undo")).toBeDisabled();
+      }
+      if (revision >= 8) await save(revision);
+    }
+    await expect(page.getByTestId("redo")).toBeDisabled();
+    assert.deepEqual(errors, []);
+    console.log("Passed minimum width, history and FIG reopen · Chromium " + browser.version());
   } else if (values.sizing) {
     const width = page.getByRole("combobox", { name: "Width", exact: true });
     const height = page.getByRole("combobox", { name: "Height", exact: true });

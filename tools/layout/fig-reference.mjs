@@ -23,6 +23,7 @@ const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
 const navigation = step === "33";
 const panSpacing = step === "34";
+const minWidth = step === "35";
 const cancelSpacing = step === "32" || navigation;
 const gapEditor = step === "30" || step === "31" || ((cancelSpacing || panSpacing) && canvasMode === "column");
 const canvasGap = step === "20" || crossGap || gapEditor;
@@ -58,6 +59,7 @@ const frame = graph.createNode("FRAME", page.id, {
   paddingLeft: 12, paddingTop: 8, paddingBottom: 8, itemSpacing: 4,
   ...(["8", "9"].includes(step) || canvasPadding ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
   ...(step === "9" ? { paddingRight: 12 } : {}),
+  ...(minWidth ? { counterAxisSizing: "HUG", counterAxisAlign: "CENTER", paddingRight: 8.75 } : {}),
   ...(canvasPadding === "right" ? { paddingRight: 8 } : {}),
   ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
@@ -118,7 +120,7 @@ if (gapEditor && canvasMode === "column") {
   for (const height of [2, 6, 12])
     graph.createNode("RECTANGLE", compact.id, { width: 40, height, fills: fill(0.7, 0.6, 0.8) });
 }
-if (canvasPadding || canvasGap || ["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"].includes(step)) {
+if (minWidth || canvasPadding || canvasGap || ["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || ["rtl-row", "mixed-row"].includes(canvasMode) ||
       crossGap || (canvasGap && canvasMode === "wrapped-row") ? 256 : 148,
@@ -279,7 +281,32 @@ const boxes = () => {
 computeAllLayouts(reference);
 if (gridGaps || gridTracks) editor.setLayoutMode(id, "GRID");
 const trace = [boxes()];
-if (gridReopen) {
+if (minWidth) {
+  const { createLayoutActions } = await import("./packages/vue/src/controls/layout/helpers.ts");
+  const node = { get value() { return reference.getNode(id); } };
+  const actions = createLayoutActions({ editor, node });
+  const limits = [node.value.minWidth];
+  const record = () => {
+    trace.push(boxes());
+    limits.push(node.value.minWidth);
+  };
+  actions.addSizeLimit("minWidth");
+  record();
+  actions.updateSizeLimit("minWidth", 104);
+  actions.cancelPreview();
+  if (node.value.minWidth !== limits[1] || JSON.stringify(boxes()) !== JSON.stringify(trace[1]))
+    throw Error("Vue did not restore the added limit on cancel");
+  actions.updateSizeLimit("minWidth", 116);
+  actions.commitSizeLimit("minWidth", 116, limits[1]);
+  record();
+  actions.removeSizeLimit("minWidth");
+  record();
+  for (const action of ["undo", "undo", "undo", "redo", "redo", "redo"]) {
+    editor.undo[action]();
+    record();
+  }
+  await Bun.write(join(work, "limits.json"), JSON.stringify(limits));
+} else if (gridReopen) {
   const [orange, blue] = reference.getChildren(id);
   const columns = [{ sizing: "FIXED", value: 72 }, { sizing: "FR", value: 1 }];
   const rows = [{ sizing: "AUTO", value: 0 }, { sizing: "FIXED", value: 38 }];

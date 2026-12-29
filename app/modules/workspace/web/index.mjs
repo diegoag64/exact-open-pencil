@@ -13,7 +13,7 @@ import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewpor
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { Statuses } from "./statuses.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -494,7 +494,8 @@ const gridTrackModes = ["FR", "FIXED", "AUTO"];
 const layoutModes = ["NONE", "VERTICAL", "HORIZONTAL", "GRID"];
 const sizingFields = ["widthSizing", "heightSizing"];
 const canSetLayoutSizing = (row, value) =>
-  value === "FIXED" || (value === "HUG" && row.canHug) || (value === "FILL" && row.canFill);
+  value === "FIXED" || (value === "HUG" && row.canHug) || (value === "FILL" && row.canFill) ||
+  (value === "minWidth" && row.minWidth !== undefined);
 
 const flexPositions = ["MIN", "CENTER", "MAX"];
 
@@ -1591,8 +1592,10 @@ class Workspace {
               <select data-sizing-field="${field}" disabled>
                 <option value="FIXED"></option><option value="HUG"></option>
                 <option value="RELATIVE" disabled hidden></option><option value="FILL"></option>
+                ${field === "widthSizing" ? '<option value="minWidth" disabled hidden></option>' : ""}
               </select>
             </label>`).join("")}
+            <label data-layout-field="minWidth" hidden><span></span><input type="number" step="any" min="0" max="1000000" disabled></label>
           </div>
           <div class="flex-alignment fields" hidden>
             <div class="flex-align-grid" role="group" dir="ltr"></div>
@@ -7085,7 +7088,7 @@ class Workspace {
           const row = findLayer(this.state.rows, layout.id);
           const fields = paddingPairs.get(layout.field) ?? [layout.field];
           if (gridTrackCount != null ? row?.[layout.field]?.length === gridTrackCount
-            : fields.every(field => row?.[field] != null) && fields.some(field => row[field] !== layout.value) &&
+            : fields.every(field => row?.[field] !== undefined) && fields.some(field => row[field] !== layout.value) &&
               (!sizingFields.includes(layout.field) || canSetLayoutSizing(row, layout.value)))
             await this.applyOnce(layout);
           continue;
@@ -8074,7 +8077,7 @@ class Workspace {
     const current = layoutFieldValue(row, entry.field);
     if ((this.busy && !this.editing) || draft?.tab !== this.active || draft?.id !== row?.id ||
         current == null || value === current ||
-        !Number.isFinite(Math.fround(value)) || value < 0) return;
+        !Number.isFinite(Math.fround(value)) || value < 0 || entry.input.validity.rangeOverflow) return;
     return { kind: "layout", id: row.id, field: entry.field, value };
   }
   labelLayout(row = this.selected()) {
@@ -8082,6 +8085,8 @@ class Workspace {
     const padding = paddingLabels[this.language] ?? paddingLabels.en;
     const [alignment, auto, ...positions] = flexAlignmentLabels[this.language] ?? flexAlignmentLabels.en;
     const [width, height, ...modes] = sizingLabels[this.language] ?? sizingLabels.en;
+    const [minimum, add, remove] = minWidthLabels[this.language] ?? minWidthLabels.en;
+    this.sizingMenus[0].querySelector('[value="minWidth"]').textContent = row?.minWidth == null ? add : remove;
     const [flow, ...flows] = layoutModeLabels[this.language] ?? layoutModeLabels.en;
     this.layoutMode.previousElementSibling.textContent = flow;
     for (const [index, label] of flows.entries()) this.layoutMode.options[index].textContent = label;
@@ -8094,7 +8099,7 @@ class Workspace {
       const axis = field === "itemSpacing" ? row?.layoutMode
         : field === "counterAxisSpacing" ? (row?.layoutMode === "HORIZONTAL" ? "VERTICAL" : row?.layoutMode === "VERTICAL" ? "HORIZONTAL" : undefined)
         : gridGapAxes.get(field);
-      input.previousElementSibling.textContent = gap[axis] ?? padding[field] ?? "";
+      input.previousElementSibling.textContent = field === "minWidth" ? minimum : gap[axis] ?? padding[field] ?? "";
     }
     this.paddingToggle.textContent = padding.individualPadding;
     this.flexAlignment.firstElementChild.setAttribute("aria-label", alignment);
@@ -8107,9 +8112,13 @@ class Workspace {
     const row = this.selected();
     const field = menu.dataset.sizingField, value = menu.value;
     if (menu.disabled || row?.[field] == null || !canSetLayoutSizing(row, value)) return;
-    const layout = { kind: "layout", id: row.id, field, value };
+    // A limit is a menu action. Keep the current sizing mode selected.
+    if (value === "minWidth") menu.value = row[field];
+    const layout = value === "minWidth"
+      ? { kind: "layout", id: row.id, field: "minWidth", value: row.minWidth == null ? Math.round(row.width) : null }
+      : { kind: "layout", id: row.id, field, value };
     if (this.editing) this.pendingEdits.push({ layout });
-    else if (row[field] !== value) this.apply(layout);
+    else if (row[layout.field] !== layout.value) this.apply(layout);
   }
   inspectLayoutSizing(row) {
     this.layoutSizing.hidden = row?.widthSizing == null;

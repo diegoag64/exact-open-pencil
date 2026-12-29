@@ -354,7 +354,7 @@ function toolbar(frame, add, page) {
 }
 
 const layoutFields = ["x", "y", "width", "height", "layoutMode", "primaryAxisSizing", "counterAxisSizing",
-  "primaryAxisAlign", "counterAxisAlign", "relativeWidth", "relativeHeight",
+  "primaryAxisAlign", "counterAxisAlign", "relativeWidth", "relativeHeight", "minWidth",
   "itemSpacing", "gridColumnGap", "gridRowGap", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
   "gridTemplateColumns", "gridTemplateRows", "boundVariables"];
 const state = ({ graph, nodes }) => Object.fromEntries(Object.entries(nodes).map(([name, { id }]) => {
@@ -581,12 +581,16 @@ function settledFixture(build, changes) {
   refused("invalid", "layoutMode", "DIAGONAL");
   refused("invalid", "itemSpacing", 4);
   refused("invalid", "paddingTop", 4);
+  refused("invalid", "minWidth", 4);
+  refused("invalid", "minWidth", null);
   refused("invalid", "width", 4);
   assert.equal(edit("layoutMode", "NONE").revision, 0);
   assert.deepEqual(state(target), before);
   assert.equal(view.snapshot().undo, null);
   assert.equal(view.snapshot().dirty, false);
   edit("layoutMode", "VERTICAL");
+  for (const value of [-1, NaN, Infinity, MAX_LAYOUT_LENGTH + 1, "4", false]) refused("invalid", "minWidth", value);
+  assert.equal(edit("minWidth", null).revision, 1);
   for (const value of [-1, NaN, Infinity, 1e39, "4", null]) refused("invalid", "itemSpacing", value);
   refused("invalid", "gridRowGap", 4);
   assert.equal(edit("itemSpacing", 0).revision, 1);
@@ -635,6 +639,8 @@ const step3 = [];
   const changes = [
     ["alignment", { primary: "MAX", counter: "CENTER" }, { primaryAxisAlign: "MAX", counterAxisAlign: "CENTER" }],
     ["alignment", { primary: "SPACE_BETWEEN", counter: "CENTER" }, { primaryAxisAlign: "SPACE_BETWEEN", counterAxisAlign: "CENTER" }],
+    ["minWidth", 180, { minWidth: 180 }],
+    ["minWidth", null, { minWidth: null }],
     ["widthSizing", "HUG", { counterAxisSizing: "HUG" }],
     ["heightSizing", "HUG", { primaryAxisSizing: "HUG" }],
   ];
@@ -706,6 +712,7 @@ for (const mode of ["VERTICAL", "GRID"]) {
   const before = state(target);
   assert.equal(edit("widthSizing", "FIXED", "Child").revision, 0, "unchanged child sizing");
   assert.equal(edit("widthSizing", "HUG", "Child").reason, "invalid");
+  assert.equal(edit("minWidth", 48, "Child").reason, "unknown-layer");
   assert.equal(edit("widthSizing", "FILL").reason, "invalid");
   for (const name of ["Absolute", "Locked", "Hidden", "Freeform child"])
     assert.equal(edit("widthSizing", "FILL", name).reason, "unknown-layer", name);
