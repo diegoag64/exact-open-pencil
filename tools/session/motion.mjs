@@ -5,7 +5,7 @@ import { createSlidePlayer } from "@open-pencil/core/present";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { createSlide, createSlideGrid, createSlideRow, defaultLayerAnimation, defaultSlideSettings,
   defaultSlideTransition, presentedSlides } from "@open-pencil/scene-graph/slides";
-import { bindDocument } from "../../engine/session.mjs";
+import { bindDocument, replay } from "../../engine/session.mjs";
 import { preserveRenderVariableModes } from "../../engine/variables.mjs";
 import { addMotionVariants, checkEasings, checkPresets, checkTrims, clocks, motionLayerReader } from "./motion-variants-fixture.mjs";
 
@@ -107,7 +107,7 @@ function rowDocument(ids) {
 }
 
 export function motionCases(test, equal, ids, send) {
-  test("DECK new final section matches Core's row identity, layout and presentation through history", () => {
+  function checkSection(position) {
     function deck() {
       const graph = new SceneGraph(ids());
       graph.documentKind = "slides";
@@ -125,13 +125,16 @@ export function motionCases(test, equal, ids, send) {
     const core = createEditor({ graph: deck().graph });
     const session = bindDocument("new section", graph);
     const writer = session.attach("writer");
-    const move = { kind: "slideNewRow", id: first.id };
+    const closing = last.parentId;
+    const beforeId = { final: null, middle: closing, first: source.id }[position];
+    const moving = position === "first" ? last : first;
+    const move = { kind: "slideNewRow", id: moving.id, ...(beforeId && { beforeId }) };
     const refuse = (view, intent) => view.apply(view.request(intent)).reason;
     equal(refuse(session.attach("reader", "read"), move), "forbidden");
     equal(refuse(session.attach("mover", "move"), move), "forbidden");
     equal(refuse(writer, { ...move, id: source.id }), "unknown-layer");
-    equal(refuse(writer, { ...move, id: last.id }), "invalid");
-    for (const node of [grid, source, first]) {
+    equal(refuse(writer, { kind: "slideNewRow", id: last.id }), "invalid");
+    for (const node of [grid, graph.getNode(moving.parentId), moving]) {
       graph.updateNode(node.id, { locked: true });
       equal(refuse(writer, move), "locked");
       graph.updateNode(node.id, { locked: false });
@@ -142,7 +145,7 @@ export function motionCases(test, equal, ids, send) {
         node.itemSpacing, node.counterAxisSpacing, node.maxWidth]);
     const before = structuredClone(layout(graph));
     const stale = writer.request(move);
-    core.moveSlides([first.id], { type: "section", before: null });
+    core.moveSlides([moving.id], { type: "section", before: beforeId });
     const { created } = send(writer, move);
     equal(writer.apply(stale).reason, "stale");
     equal(refuse(writer, move), "invalid");
@@ -151,10 +154,13 @@ export function motionCases(test, equal, ids, send) {
       equal([state.revision, state.dirty], [revision, moved]);
       equal(graph.getNode(first.id).name, "Opening");
       equal(graph.getNode(created)?.name, moved ? "Section" : undefined);
-      equal(grid.childIds, moved ? [source.id, last.parentId, created] : [source.id, last.parentId]);
+      const rows = { final: [source.id, closing, created], middle: [source.id, created, closing], first: [created, source.id] };
+      equal(grid.childIds, moved ? rows[position] : [source.id, closing]);
       equal(layout(graph), layout(core.graph));
       if (!moved) equal(layout(graph), before);
-      const order = moved ? [second.id, last.id, first.id] : [first.id, second.id, last.id];
+      const orders = { final: [second.id, last.id, first.id], middle: [second.id, first.id, last.id],
+        first: [last.id, first.id, second.id] };
+      const order = moved ? orders[position] : [first.id, second.id, last.id];
       equal(writer.presentationSlides().slides.map(s => s.id), order);
       equal(presentedSlides(core.graph, page.id), order);
     }
@@ -166,6 +172,39 @@ export function motionCases(test, equal, ids, send) {
     send(writer, { kind: "redo" });
     check(3, true);
     core.dispose();
+  }
+  for (const position of ["final", "middle", "first"]) {
+    test(`DECK new ${position} section matches Core's row identity, layout and presentation through history`,
+      () => checkSection(position));
+  }
+
+  test("DECK insertion protects manual rows and replays a newly created anchor by identity", () => {
+    const { graph, page, slide, first, second, third, start, end, last } = rowDocument(ids);
+    const session = bindDocument("insert", graph);
+    const writer = session.attach("writer");
+    const move = { kind: "slideNewRow", id: slide.id, beforeId: first.id };
+    const refuse = intent => writer.apply(writer.request(intent)).reason;
+    equal(refuse({ ...move, beforeId: "" }), "invalid");
+    equal(refuse({ ...move, beforeId: start.id }), "unknown-layer");
+    equal(refuse({ ...move, id: last.id, beforeId: third.id }), "invalid");
+    const foreign = graph.createNode("SLIDE_ROW", graph.createNode("SLIDE_GRID", page.id).id);
+    equal(refuse({ ...move, beforeId: foreign.id }), "unknown-layer");
+    graph.updateNode(second.id, { locked: true });
+    equal(refuse(move), "locked");
+    equal(refuse({ ...move, beforeId: second.id }), "locked");
+    graph.updateNode(second.id, { locked: false });
+    graph.updateNode(third.id, { librarySource: { readOnly: true, sourceNodeId: "source",
+      identity: { libraryId: "library", assetKey: "row", revisionId: "v1" } } });
+    equal(refuse({ ...move, beforeId: third.id }), "library-definition");
+    graph.updateNode(third.id, { librarySource: null });
+    equal(writer.snapshot().revision, 0);
+    const { created } = send(writer, move);
+    send(writer, { kind: "slideNewRow", id: start.id, beforeId: created });
+    const copy = rowDocument(ids);
+    const restored = replay("replayed", session.log(), undefined, copy.graph);
+    equal(restored.views.get("writer").presentationSlides().slides.map(node => node.id), [start.id, slide.id, end.id, last.id]);
+    restored.session.close();
+    session.close();
   });
 
   test("DECK row moves keep both rows populated and restore parent, siblings and presenter in one step", () => {

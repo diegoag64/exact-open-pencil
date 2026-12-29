@@ -50,7 +50,7 @@ import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@op
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
 import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransition } from "./motion.mjs";
-import { deckSlideEditorRows, deckSlideTarget, presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
+import { deckRowTargets, deckSlideEditorRows, deckSlideTarget, presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
 import { FILE_LOAD_ORIGIN, LOCAL_ORIGIN } from "./room-info.mjs";
@@ -716,24 +716,38 @@ function avoidSlideOverlap(graph, slide, destination) {
   graph.updateNode(slide.id, { x: slide.x + (bounds.x + bounds.width - moving.minX) });
 }
 
-// A manual grid won't position the new section. Account for slides extending
-// beyond their row boxes, and leave existing rows where the author put them.
-function placeManualSection(graph, grid, row, slide) {
-  let bottom = 0;
+// In a manual grid sibling order need not match vertical order. Use the gap
+// above the anchor, making room below it only for the missing height.
+function placeManualSection(graph, grid, row, slide, beforeId) {
+  const anchorY = beforeId ? graph.getNode(beforeId).y : Infinity;
+  const gap = Math.max(0, grid.itemSpacing);
+  let bottom = -Infinity, top = Infinity, end = -Infinity;
+  const following = [];
   for (const sibling of graph.getChildren(grid.id)) {
     if (sibling.id === row.id) continue;
-    bottom = Math.max(bottom, sibling.y + sibling.height);
+    let minY = sibling.y, maxY = sibling.y + sibling.height;
     for (const child of graph.getChildren(sibling.id)) {
       const bounds = getNodeWorldBounds(child);
-      bottom = Math.max(bottom, sibling.y + bounds.y + bounds.height);
+      minY = Math.min(minY, sibling.y + bounds.y);
+      maxY = Math.max(maxY, sibling.y + bounds.y + bounds.height);
+    }
+    if (sibling.y < anchorY) bottom = Math.max(bottom, maxY);
+    else {
+      following.push(sibling);
+      top = Math.min(top, minY);
+      end = Math.max(end, maxY);
     }
   }
-  const y = bottom + Math.max(0, grid.itemSpacing);
+  const y = beforeId ? Math.max(0, bottom + gap, top - slide.height - gap) : Math.max(0, bottom) + gap;
+  const shift = Math.max(0, y + slide.height + gap - top);
+  if (shift) {
+    for (const sibling of following) graph.updateNode(sibling.id, { y: sibling.y + shift });
+  }
   // Stretch across the available width as in Core's vertical grid, so the
   // next slide placed here can sit beside the first one.
   const width = Math.max(grid.width, slide.width);
   graph.updateNode(row.id, { y, width, height: slide.height });
-  graph.updateNode(grid.id, { width, height: Math.max(grid.height, y + slide.height) });
+  graph.updateNode(grid.id, { width, height: Math.max(grid.height, y + slide.height, end + shift) });
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -1199,11 +1213,24 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
         return getNodeEditCapability(graph, id).reason ?? null;
       case "slideNewRow": {
-        if (!key(id)) return "invalid";
-        if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
+        const { beforeId } = intent;
+        if (!key(id) || (beforeId != null && !key(beforeId))) return "invalid";
+        const slide = deckSlideTarget(graph, page, id);
+        if (!slide) return "unknown-layer";
         if (graph.closest(id, node => node.id !== page && node.locked)) return "locked";
         const target = deckSlideEditorRows(graph, page).find(entry => entry.id === id);
-        if (!target?.canMoveToNewRow) return "invalid";
+        if (!target) return "invalid";
+        if (beforeId) {
+          const anchor = graph.getNode(beforeId);
+          const source = graph.getNode(slide.parentId);
+          if (anchor?.type !== "SLIDE_ROW" || anchor.parentId !== source.parentId) return "unknown-layer";
+          const error = getNodeEditCapability(graph, beforeId).reason;
+          if (error) return error;
+          const rows = deckRowTargets(graph, page, rowId => getNodeEditCapability(graph, rowId).editable);
+          const before = rows.find(row => row.id === beforeId);
+          if (!before) return "locked";
+          if (target.onlySlide && [target.rowNumber, target.rowNumber + 1].includes(before.rowNumber)) return "invalid";
+        } else if (!target.canMoveToNewRow) return "invalid";
         return getNodeEditCapability(graph, id).reason ?? null;
       }
       case "slideMoveRow": {
@@ -1998,6 +2025,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           if (kind === "slideNewRow") {
             const row = createSlideRow(graph, grid.id);
             created = row.id;
+            if (intent.beforeId) graph.insertChildAt(row.id, grid.id, grid.childIds.indexOf(intent.beforeId));
             graph.insertChildAt(id, row.id, 0);
           } else {
             const row = graph.getNode(graph.getNode(intent.afterId).parentId);
@@ -2006,7 +2034,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           }
           if (!source.childIds.length) graph.deleteNode(source.id);
           if (kind === "slideNewRow" && grid.layoutMode === "NONE")
-            placeManualSection(graph, grid, graph.getNode(created), slide);
+            placeManualSection(graph, grid, graph.getNode(created), slide, intent.beforeId);
           editor.runLayoutForNode(grid.id);
         });
         break;
@@ -2622,6 +2650,8 @@ function* replaySteps(session, log, graph) {
     ids = new Map(),
     views = new Map();
   function remap(intent, handle) {
+    if (intent.kind === "slideNewRow" && ids.has(intent.beforeId))
+      return { ...intent, beforeId: ids.get(intent.beforeId) };
     if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
     if (boardEdits.has(intent.kind)) return remapBoard(intent, ids);
     if (asyncSpecEdits.has(intent.kind)) return remapSpec(intent, ids);

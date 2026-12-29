@@ -2,9 +2,9 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/scene-graph/src/slides`, `packages/fig/src/node-change/slides`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
+**Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/scene-graph/src/slides`, `packages/fig/src/node-change/slides`, `packages/core/src/editor/slides`, `packages/core/tests/editor/slides.test.ts`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
 **Related:** LLP 0301, LLP 0205
-**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/session/motion.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
+**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/session/suite.mjs`, `tools/session/motion.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
 
 ## Properties
 
@@ -64,7 +64,9 @@ Step 22 lets the web inspector move a row's only slide to an adjacent row. The s
 
 Step 23 adds Move to new row to the web inspector. It appends a Core section in one edit, keeps the picked slide's identity and places the section below existing content in manual grids. The session compares automatic layout and history with Core. Chromium and WebKit verify presenter order, raster refusal and the new row through FIG reopen and a second save.
 
-Next open step: insert a new DECK row before a chosen section with Core's `before` placement. Verify sibling order, layout, presenter order and history through save and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 24 adds a position picker to Move to new row. It defaults to the end and can insert before a named section by ID. Manual grids use the available gap and shift lower rows together to make room. Automatic grids use Core layout. One Undo restores the previous structure and positions, including a removed source section.
+
+Next open step: move one DECK slide beside a chosen slide in another row with Core's `beside` placement. Verify both sides of the target, skipped slides, manual and automatic layout, presenter order and history through save and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -94,3 +96,4 @@ Next open step: insert a new DECK row before a chosen section with Core's `befor
 - [Step 21: moving a slide between DECK rows](../evidence/0303.md#step-21-moving-a-slide-between-deck-rows)
 - [Step 22: removing and restoring an empty DECK row](../evidence/0303.md#step-22-removing-and-restoring-an-empty-deck-row)
 - [Step 23: moving a slide into a new final DECK row](../evidence/0303.md#step-23-moving-a-slide-into-a-new-final-deck-row)
+- [Step 24: inserting a DECK row before a section](../evidence/0303.md#step-24-inserting-a-deck-row-before-a-section)
