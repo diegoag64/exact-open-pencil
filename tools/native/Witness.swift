@@ -243,6 +243,10 @@ extension Board {
           try await checkCardGapMove()
           return
         }
+        if trial == "placement-reversal" {
+          try await checkParentReversal()
+          return
+        }
         if trial.hasPrefix("placement-") {
           try await checkNestedPlacement()
           return
@@ -964,6 +968,155 @@ extension Board {
     print("Passed " + trial)
   }
 
+  // In a background window deliver drag and release to the original press owner.
+  private func layerMouse(_ type: NSEvent.EventType, _ id: String,
+                          _ flags: NSEvent.ModifierFlags = [], over target: String? = nil) throws {
+    guard let window, let source = layerButtons[id], let button = layerButtons[target ?? id]
+    else { throw Failure("Missing Layers row \(id)") }
+    let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+    guard window.contentView?.hitTest(point) === button else { throw Failure("Unreachable Layers row \(id)") }
+    let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    switch type {
+    case .leftMouseDown: source.mouseDown(with: event)
+    case .leftMouseDragged: source.mouseDragged(with: event)
+    case .leftMouseUp: source.mouseUp(with: event)
+    default: throw Failure("Unexpected Layers event")
+    }
+  }
+
+  private func checkParentReversal() async throws {
+    guard let window, window.makeFirstResponder(self), let initial = state,
+          let board = initial.rows.first, let grid = board.parts?.first,
+          let cell = grid.contents?.first, let label = cell.contents?.first
+    else { throw Failure("Missing nested board") }
+    enum Stage { case original, promoted, reversed }
+    func check(_ stage: Stage, _ revision: Int, reopened: Bool = false) throws {
+      let edited = stage != .original && !reopened
+      guard let state, state.revision == revision, state.dirty == edited,
+            state.selection == (reopened ? [] : [cell.id]),
+            state.undo == (edited ? "Reorder" : nil),
+            state.redo == ((3...5).contains(revision) ? "Reorder" : nil)
+      else { throw Failure("Reversal selection or history at \(revision): \(state?.revision ?? -1) \(state?.selection ?? []) \(notice.stringValue)") }
+      let expected: [(Layer, Layer?, Int)]
+      switch stage {
+      case .original: expected = [(board, nil, 0), (grid, board, 1), (cell, grid, 2), (label, cell, 3)]
+      case .promoted: expected = [(board, nil, 0), (cell, board, 1), (label, cell, 2), (grid, board, 1)]
+      case .reversed: expected = [(board, nil, 0), (cell, board, 1), (grid, cell, 2), (label, cell, 2)]
+      }
+      let rows = state.rows.flatMap(\.selectionRows)
+      let buttons = layerButtons.values.sorted { $0.frame.minY < $1.frame.minY }
+      guard rows.map(\.id) == expected.map({ $0.0.id }), buttons.count == rows.count
+      else { throw Failure("Reversal order at \(revision): \(rows.map(\.name))") }
+      for (i, entry) in expected.enumerated() {
+        let (original, parent, depth) = entry
+        let row = rows[i], button = buttons[i]
+        let origin = parent?.worldBox.origin ?? .zero
+        guard button === layerButtons[row.id], button.title == original.name,
+              button.frame.minX == 6 + 12 * CGFloat(depth),
+              button.state == (state.selection.contains(row.id) ? .on : .off),
+              row.parentId == (parent?.id ?? board.parentId),
+              row.worldBox == original.worldBox, let panel = row.panel,
+              abs(panel.x + panel.dx - (row.worldBox.minX - origin.x)) < 0.01,
+              abs(panel.y + panel.dy - (row.worldBox.minY - origin.y)) < 0.01
+        else { throw Failure("Reversal Layers row or bounds for \(row.name) at \(revision)") }
+      }
+      let image = try placementCapture()
+      guard let corner = placementSample(image, placementPoint(168, 168)),
+            stage == .original ? corner.redComponent < 0.3 : corner.redComponent > 0.8,
+            let center = placementSample(image, placementPoint(200, 200)),
+            stage == .promoted ? center.redComponent < 0.98 : center.redComponent > 0.98
+      else { throw Failure("Cell, Grid or Label ink at \(revision)") }
+      if revision == 6, let png = image.representation(using: .png, properties: [:]) {
+        try png.write(to: folder.appendingPathComponent(trial + ".png"))
+      }
+    }
+    func drag(_ source: Layer, _ target: Layer, cancel: Bool = false) async throws {
+      try layerMouse(.leftMouseDown, source.id)
+      try layerMouse(.leftMouseDragged, source.id, over: target.id)
+      if cancel { placementEscape(window) }
+      try layerMouse(.leftMouseUp, source.id, over: target.id)
+      try await settle()
+    }
+    try layerMouse(.leftMouseDown, cell.id)
+    try layerMouse(.leftMouseUp, cell.id)
+    try await settle()
+    try check(.original, 0)
+    try await drag(cell, board, cancel: true)
+    try check(.original, 0)
+    try await drag(grid, cell)
+    try check(.original, 0)
+    try await drag(board, cell)
+    try check(.original, 0)
+    try await drag(cell, grid)
+    try check(.original, 0)
+    try await drag(cell, board)
+    try check(.promoted, 1)
+    try await drag(grid, label)
+    try check(.promoted, 1)
+    try await drag(grid, cell)
+    try check(.reversed, 2)
+    try await drag(cell, grid)
+    try check(.reversed, 2)
+    for (revision, stage) in [(3, Stage.promoted), (4, .original), (5, .promoted), (6, .reversed)] {
+      history(revision < 5 ? "undo" : "redo")
+      try await settle()
+      try check(stage, revision)
+    }
+    saveCopy()
+    try await settle()
+    open(folder.appendingPathComponent(trial + "-copy.fig"))
+    try await settle()
+    try check(.reversed, 0, reopened: true)
+    open(folder.appendingPathComponent("geometry.fig.second-board.fig"))
+    try await settle()
+    guard let empty = state?.rows.last, empty.name == "Empty" else { throw Failure("Missing second board") }
+    try await drag(cell, empty)
+    guard state?.revision == 0, state?.selection.isEmpty == true, layerButtons[cell.id] != nil
+    else { throw Failure("Drop into an unprojected frame") }
+    try layerMouse(.leftMouseDown, label.id)
+    try layerMouse(.leftMouseUp, label.id)
+    try await settle()
+    guard window.makeFirstResponder(xField), xField.currentEditor() != nil else { throw Failure("Label X focus") }
+    try await drag(cell, board)
+    guard state?.revision == 1, state?.selection == [label.id], state?.rows.layer(cell.id)?.parentId == board.id
+    else { throw Failure("Properties focus consumed the Layers drag") }
+    history("undo")
+    try await settle()
+    for clipped in [false, true] {
+      open(folder.appendingPathComponent("geometry.fig.art-\(clipped ? 1 : 0).fig"))
+      try await settle()
+      guard let rows = state?.rows.flatMap(\.selectionRows),
+            rows.map(\.name) == ["Board", "Plain", "Art", "Group", "Line"]
+      else { throw Failure("Missing artwork fixture") }
+      let plain = rows[1], art = rows[2], line = rows[4]
+      func checkArtwork(_ nested: Bool, revision: Int) throws {
+        guard let state, state.revision == revision, state.dirty == nested,
+              state.rows.flatMap(\.selectionRows).map(\.id) == rows.map(\.id),
+              state.rows.layer(art.id)?.parentId == (nested ? plain.id : rows[0].id),
+              state.rows.layer(line.id)?.worldBox == line.worldBox,
+              Set(layerButtons.keys) == Set(rows.map(\.id))
+        else { throw Failure("Artwork drop clipped=\(clipped) expected revision \(revision), got \(state?.revision ?? -1), rows \(state?.rows.flatMap(\.selectionRows).map(\.name) ?? [])") }
+      }
+      try await drag(plain, art)
+      try checkArtwork(false, revision: 0)
+      try await drag(art, plain)
+      try checkArtwork(clipped, revision: clipped ? 1 : 0)
+      try layerMouse(.leftMouseDown, line.id)
+      try layerMouse(.leftMouseUp, line.id)
+      try await settle()
+      guard state?.selection == [line.id] else { throw Failure("Inaccessible artwork") }
+      if clipped {
+        history("undo")
+        try await settle()
+        try checkArtwork(false, revision: 2)
+      }
+      print("Passed artwork drops clipped=\(clipped)")
+    }
+    print("Passed " + trial)
+  }
+
   private func checkNestedPlacement() async throws {
     guard let window, let initial = state else { throw Failure("Placement fixture") }
     let turned = trial.contains("transformed")
@@ -1029,17 +1182,9 @@ extension Board {
         else { window.firstResponder?.keyUp(with: event) }
       }
     }
-    func layerButton(_ view: NSView, _ id: String) -> NSView? {
-      if view.identifier?.rawValue == "layer-" + id { return view }
-      return view.subviews.lazy.compactMap { layerButton($0, id) }.first
-    }
     func layer(_ index: Int, _ flags: NSEvent.ModifierFlags = []) async throws {
-      guard let button = layerButton(self, ids[index]) else { throw Failure("Native Layers selection unavailable") }
-      let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-      guard hitTest(convert(point, from: nil)) === button else { throw Failure("Native Layer row is not hittable") }
-      button.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: flags,
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-        eventNumber: 1, clickCount: 1, pressure: 1)!)
+      try layerMouse(.leftMouseDown, ids[index], flags)
+      try layerMouse(.leftMouseUp, ids[index], flags)
       try await settle()
     }
     func ink(_ image: NSBitmapImageRep, _ y: CGFloat) -> [Bool] {

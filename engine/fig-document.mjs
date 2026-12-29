@@ -655,15 +655,19 @@ function drawFrames(page) {
   return visit(graph.getNode(page));
 }
 
+function insideFrame(child, root, x, y) {
+  return child.visible && !child.internalOnly && !child.isMask && !child.rotation && !child.skew &&
+    !child.strokes.some(paintShows) && x >= 0 && y >= 0 &&
+    x + child.width <= root.width && y + child.height <= root.height;
+}
+
 // An unclipped grid can use the same bounded search as a clipped frame
 // when its painted descendants stay inside the enclosing root frame. Keep overflow trees atomic.
 function containedFrame(scene, frame, levels, root, ox, oy) {
   return levels > 0 && simpleFrame(frame) && frame.layoutMode === "NONE" &&
     frame.fills.some(paintShows) && scene.getChildren(frame.id).every(c => {
       const x = ox + c.x, y = oy + c.y;
-      return c.visible && !c.internalOnly && !c.isMask && !c.rotation && !c.skew &&
-        !c.strokes.some(paintShows) && x >= 0 && y >= 0 &&
-        x + c.width <= root.width && y + c.height <= root.height &&
+      return insideFrame(c, root, x, y) &&
         (frameShape(c) || containedFrame(scene, c, levels - 1, root, x, y));
     });
 }
@@ -847,6 +851,13 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       }
     }
     const artwork = vectorArtworkChildren(graph, n);
+    // Reparent preserves the offset from the leading frame. A clipped parent
+    // can also project vector artwork without counting groups as frame levels.
+    if (root && row.movableFrame) {
+      const fits = containedFrame(graph, n, 1, root, ox, oy);
+      if (fits && insideFrame(n, root, ox, oy)) row.nestInto = "contained";
+      else if (fits || artwork) row.nestInto = "clipped";
+    }
     const world = transformed || (n.type === "SECTION" && transformedSection(graph, n)) ||
       (artwork && isTransformed(n));
     if (world) {
@@ -932,6 +943,12 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
           c.visible && c.layoutMode === "NONE" &&
           ((!row.nested && c.clipsContent) || containedFrame(graph, c, 2 - frameDepth, enclosing, ox + c.x, oy + c.y)))));
       const supported = children.every(supportedChild);
+      // Inserting a frame into vector-only artwork breaks its special row
+      // projection above. Only open plain frames can accept another child.
+      if (frameDepth === 1 && row.movableFrame && supported) {
+        if (n.clipsContent) row.acceptsFrame = "clipped";
+        else if (containedFrame(graph, n, 2, enclosing, ox, oy)) row.acceptsFrame = "contained";
+      }
       const part = c => ({
         id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,
         x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,

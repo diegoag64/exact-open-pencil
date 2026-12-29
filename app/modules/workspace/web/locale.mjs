@@ -2009,6 +2009,21 @@ export const roomCommentLabels = {
   "zh-CN": ["此页面上的评论", "添加评论", "发表评论", "无法发表评论。请重试。"],
 };
 
+export const roomSortLabels = {
+  "en": ["Filter and sort", "Newest first", "Oldest first"],
+  "ar": ["تصفية وفرز", "الأحدث أولًا", "الأقدم أولًا"],
+  "de": ["Filtern und sortieren", "Neueste zuerst", "Älteste zuerst"],
+  "es": ["Filtrar y ordenar", "Más recientes primero", "Más antiguos primero"],
+  "fr": ["Filtrer et trier", "Plus récents d’abord", "Plus anciens d’abord"],
+  "it": ["Filtra e ordina", "Prima i più recenti", "Prima i meno recenti"],
+  "ja": ["絞り込みと並べ替え", "新しい順", "古い順"],
+  "ko": ["필터 및 정렬", "최신순", "오래된순"],
+  "pl": ["Filtruj i sortuj", "Najnowsze najpierw", "Najstarsze najpierw"],
+  "pt-BR": ["Filtrar e ordenar", "Mais recentes primeiro", "Mais antigos primeiro"],
+  "ru": ["Фильтр и сортировка", "Сначала новые", "Сначала старые"],
+  "zh-CN": ["筛选和排序", "最新优先", "最早优先"],
+};
+
 export const roomSearchLabels = {
   "en": ["Search comments", "No comments match.", "Only my threads"],
   "ar": ["البحث في التعليقات", "لا توجد تعليقات مطابقة.", "سلاسلي فقط"],
