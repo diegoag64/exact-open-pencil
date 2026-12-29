@@ -113,10 +113,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           target.board === self, target.layerID != id else { return }
     let y = target.convert(point, from: nil).y
     guard abs(y - target.bounds.midY) <= target.bounds.height / 4,
-          let source = state.rows.layer(id), source.nested == true, source.movableFrame == true,
+          let root = state.rows.first, let source = state.rows.layer(id),
+          source.movableFrame == true, state.rows.ancestors(of: id).contains(root.id),
           let parent = state.rows.layer(target.layerID), parent.frame == true,
           parent.locked != true, parent.ownsGaps != true,
           !state.rows.ancestors(of: parent.id).contains(id) else { return }
+    // hitRows opens nested plain frames only under the leading page frame,
+    // to two levels. A deeper drop would hide the moved subtree in Layers.
+    guard parent.id == root.id || (parent.parentId == root.id &&
+      !source.selectionRows.dropFirst().contains(where: { $0.frame == true })) else { return }
     layerDrop = target
   }
   private func endLayerPress(_ id: String, _ event: NSEvent) {
