@@ -22,7 +22,11 @@ const fillSizing = step === "16";
 const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
 const canvasGap = step === "20" || crossGap;
-const canvasPadding = { "22": "top", "23": "right", "24": "bottom", "25": "left", "26": "top", "27": "right" }[step];
+const canvasPadding = {
+  "22": "top", "23": "right", "24": "bottom", "25": "left",
+  "26": "top", "27": "right", "28": "bottom",
+}[step];
+const paddingField = { top: "paddingTop", right: "paddingRight", bottom: "paddingBottom", left: "paddingLeft" }[canvasPadding];
 const overlapSide = { right: "top", bottom: "bottom" }[canvasPadding];
 const leftOverlapCases = [
   ["Top over left priority", 212, 36, { paddingTop: 52, paddingLeft: 20 }, "left"],
@@ -31,6 +35,13 @@ const leftOverlapCases = [
   ["Left over right priority", 388, 32, { paddingLeft: 24, paddingRight: 24 }, "right"],
   ["Clamped left handle", 448, 36, { paddingLeft: 100, paddingRight: 24 }],
 ];
+function overlapMark(frame) {
+  const side = canvasPadding === "left" ? leftOverlapCases.find(([name]) => name === frame.name)[4]
+    : frame.name === "Top over bottom priority" ? "bottom" : "right";
+  const tick = paddingTick(frame, side);
+  return { x: frame.x + tick.x, y: frame.y + tick.y };
+}
+
 const graph = new SceneGraph();
 const [page] = graph.getPages();
 const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -250,9 +261,8 @@ if (gridReopen) {
   for (const [node, changes] of edits) editor.updateNodeWithUndo(node, changes);
   editor.updateNodeWithUndo(id, { gridColumnGap: 18, gridRowGap: 24 });
   await Bun.write(join(work, "grid-expected.json"), JSON.stringify({ edits, boxes: boxes() }));
-} else if (step === "26" || step === "27") {
-  const field = canvasPadding === "right" ? "paddingRight" : "paddingTop";
-  const start = reference.getNode(id)[field], value = 24;
+} else if (["26", "27", "28"].includes(step)) {
+  const start = reference.getNode(id)[paddingField], value = 24;
   const tick = () => {
     const root = reference.getNode(id);
     const mark = paddingTick(root, canvasPadding);
@@ -263,7 +273,7 @@ if (gridReopen) {
   editor.select([id]);
   const edit = createAutoLayoutValueEdit(editor);
   const open = point => {
-    if (!edit.start(point.x, point.y) || edit.edit.value?.field !== field)
+    if (!edit.start(point.x, point.y) || edit.edit.value?.field !== paddingField)
       throw Error("Pinned " + canvasPadding + "-padding editor did not open");
   };
   open(marks[0]);
@@ -281,12 +291,11 @@ if (gridReopen) {
     trace.push(boxes());
   }
   const overlaps = [];
-  if (canvasPadding === "right") {
+  if (overlapSide) {
     for (const frame of reference.getChildren(reference.getPages()[0].id)) {
-      const { id, name, x, y } = frame;
+      const { id, name } = frame;
       if (!name.endsWith(" priority")) continue;
-      const tick = paddingTick(frame, "right");
-      const mark = { x: x + tick.x, y: y + tick.y };
+      const mark = overlapMark(frame);
       editor.select([id]);
       if (!edit.start(mark.x, mark.y) || edit.edit.value?.nodeId !== id)
         throw Error("Pinned padding editor did not open for " + name);
@@ -296,8 +305,7 @@ if (gridReopen) {
   }
   await Bun.write(join(work, "canvas-padding.json"), JSON.stringify({ start, value, marks, preview, overlaps }));
 } else if (canvasPadding) {
-  const field = { top: "paddingTop", right: "paddingRight", bottom: "paddingBottom", left: "paddingLeft" }[canvasPadding];
-  const start = reference.getNode(id)[field];
+  const start = reference.getNode(id)[paddingField];
   const value = 24;
   const tick = () => {
     const root = reference.getNode(id);
@@ -306,13 +314,13 @@ if (gridReopen) {
   };
   const marks = [tick()];
   const draft = editor.beginNodePreview("Update padding");
-  draft.update(id, { [field]: value });
+  draft.update(id, { [paddingField]: value });
   const preview = boxes();
   marks.push(tick());
   draft.cancel();
   for (const padding of [value, 0]) {
     const edit = editor.beginNodePreview("Update padding");
-    edit.update(id, { [field]: padding });
+    edit.update(id, { [paddingField]: padding });
     edit.commit();
     trace.push(boxes());
   }
@@ -326,10 +334,7 @@ if (gridReopen) {
       await import("./packages/vue/src/shared/input/auto-layout/hover.ts");
     for (const frame of reference.getChildren(reference.getPages()[0].id)) {
       if (!frame.name.endsWith(" priority")) continue;
-      const side = canvasPadding === "left" ? leftOverlapCases.find(([name]) => name === frame.name)[4]
-        : frame.name === "Top over bottom priority" ? "bottom" : "right";
-      const tick = paddingTick(frame, side);
-      const mark = { x: frame.x + tick.x, y: frame.y + tick.y };
+      const mark = overlapMark(frame);
       editor.select([frame.id]);
       const hover = resolveAutoLayoutHover(mark.x, mark.y, editor);
       const field = hover && autoLayoutValueField(hover);

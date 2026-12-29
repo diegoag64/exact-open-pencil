@@ -282,14 +282,13 @@ try {
       c.getContext("2d").drawImage = () => {};
     });
     if (values["canvas-padding-editor"]) {
-      const editorFor = field => page.getByRole("textbox", {
-        name: field === "paddingRight" ? "Right padding" : "Top padding", exact: true,
-      });
+      const editorLabels = { paddingTop: "Top padding", paddingRight: "Right padding", paddingBottom: "Bottom padding" };
+      const editorFor = field => page.getByRole("textbox", { name: editorLabels[field], exact: true });
       const editor = editorFor(field);
-      const open = async (mark, padding, target = editor) => {
+      const open = async (mark, padding, target = editor, context = "canvas " + canvasPadding + "-padding") => {
         const at = await point(mark);
         await page.mouse.dblclick(at.x, at.y);
-        await expect(target, "Missing canvas " + canvasPadding + "-padding numeric editor").toBeFocused();
+        await expect(target, "Missing " + context + " numeric editor").toBeFocused();
         await expect(target).toHaveValue(String(padding));
       };
       const close = async (key, stage) => {
@@ -308,17 +307,24 @@ try {
       await expect.poll(async () => (await editor.boundingBox()).x).toBeGreaterThan(beforePan.x + 20);
       await idle(0);
       await expect(editor).toBeFocused();
+      const afterPan = await editor.boundingBox();
       await editor.fill(String(value));
       await expect.poll(() => page.evaluate(key => window.workspacePreviewBoxes?.[0]?.[key], extent)).toBe(preview[0][extent]);
       compareBoxes(await page.evaluate(() => window.workspacePreviewBoxes), preview, label + " editor preview");
       await expect(() => checkPixels(label + " editor preview", 0, preview)).toPass({ timeout: 5000 });
+      const axis = horizontal ? "x" : "y";
+      const shift = (marks[1][axis] - marks[0][axis]) * origin.scale;
+      await expect.poll(async () => (await editor.boundingBox())[axis] - afterPan[axis]).toBeCloseTo(shift);
       await idle(0);
       await expect(board).toHaveAttribute("data-dirty", "false");
       await expect(input).toHaveValue(String(start));
       await expect(undo).toBeDisabled();
       compareBoxes(await worker(root.id), expected[0], "Live worker during editor preview");
       assert.deepEqual(await edits(), []);
-      if (visual) await page.screenshot({ path: visual });
+      if (visual) {
+        await input.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: visual });
+      }
       await close("Escape", "editor Escape");
       for (const [draft, stage] of [["", "empty"], ["1/0", "invalid"], [String(start), "unchanged"]]) {
         await open(marks[0], start);
@@ -333,6 +339,9 @@ try {
       await open(marks[1], value);
       await editor.fill("-9");
       await expect.poll(() => page.evaluate(key => window.workspacePreviewBoxes?.[0]?.[key], extent)).toBe(expected[2][0][extent]);
+      compareBoxes(await page.evaluate(() => window.workspacePreviewBoxes), expected[2], label + " clamp preview");
+      await expect(input).toHaveValue(String(value));
+      assert.deepEqual(await edits(), [command(value)]);
       const sibling = page.locator(".layers button").filter({ hasText: /^Sibling$/ });
       if (right) {
         const at = await point(await page.evaluate(() => {
@@ -345,11 +354,12 @@ try {
       await expect(sibling).toHaveAttribute("aria-pressed", "true");
       await column.click();
       await check(label + " editor clamp", 2, 0, true);
-      if (right) assert.equal(await page.evaluate(({ id, field }) =>
+      assert.equal(await page.evaluate(({ id, field }) =>
         window.workspaceRows.find(row => row.id === id).canvasPadding.some(mark => mark.field === field),
-      { id: root.id, field }), false, "Zero right padding still projected a canvas handle");
+      { id: root.id, field }), false, label + ": zero padding still projected a canvas handle");
       const [clamped] = expected[2];
-      const oldTick = await point(right ? { x: clamped.x + clamped.width - 1, y: clamped.y + clamped.height / 2 } : marks[0]);
+      const oldTick = await point(right ? { x: clamped.x + clamped.width - 1, y: clamped.y + clamped.height / 2 }
+        : bottom ? { x: clamped.x + clamped.width / 2, y: clamped.y + clamped.height - 1 } : marks[0]);
       await page.mouse.dblclick(oldTick.x, oldTick.y);
       await expect(editor).toHaveCount(0);
       await column.click();
@@ -362,8 +372,9 @@ try {
       }
       assert.deepEqual(await edits(), [command(value), command(0), { kind: "undo" }, { kind: "undo" },
         { kind: "redo" }, { kind: "redo" }]);
-      if (right) {
-        assert.deepEqual(overlaps.map(({ field }) => field), ["paddingTop", "paddingRight"]);
+      if (right || bottom) {
+        assert.deepEqual(overlaps.map(({ field }) => field), bottom
+          ? ["paddingBottom", "paddingRight", "paddingTop"] : ["paddingTop", "paddingRight"]);
         let revision = 6;
         for (const { id, name, mark, start, field } of overlaps) {
           const layer = page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
@@ -374,15 +385,16 @@ try {
           assert.equal(row.canvasPadding?.length, 2, name + ": both padding marks must be projected");
           assert.equal((await point(mark)).scale, 1, name + ": test requires 100% zoom");
           const target = editorFor(field);
-          await open(mark, start, target);
+          await open(mark, start, target, name + " " + field);
           const before = await edits();
           await target.fill(String(start + 6));
           await target.press("Enter");
           await expect(target).toHaveCount(0);
           await idle(++revision);
           assert.deepEqual(await edits(), [...before, { kind: "layout", id, field, value: start + 6 }]);
-          assert.equal(await page.evaluate(({ id, field }) => window.workspaceRows.find(row => row.id === id)[field],
-            { id, field }), start + 6);
+          const updated = await page.evaluate(id => window.workspaceRows.find(row => row.id === id), id);
+          for (const mark of row.canvasPadding)
+            assert.equal(updated[mark.field], mark.field === field ? start + 6 : row[mark.field], name + ": " + mark.field);
         }
         console.log("Passed overlapping canvas padding editors against pinned OpenPencil");
       }
