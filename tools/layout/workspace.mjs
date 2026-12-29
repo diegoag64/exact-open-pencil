@@ -132,6 +132,19 @@ try {
     values["stale-save-bytes"] ? (await readFile(fixture)).toString("base64") : undefined,
     seedGrid ? expected[0][0].id : undefined);
   const { page, board, idle, column, gap, paddingTop, canvas } = original;
+  async function downloadColumn(field, value) {
+    const pending = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Download FIG" }).click();
+    const download = await pending;
+    const name = download.suggestedFilename();
+    assert.equal(name, "layout copy.fig");
+    const copy = join(work, name);
+    await download.saveAs(copy);
+    const decoder = await readFile(new URL("./fig-reopen.mjs", import.meta.url), "utf8");
+    execFileSync(values.bun, ["-e", decoder, copy, join(work, "expected.json"), field, String(value)],
+      { cwd: source, stdio: "inherit" });
+    return copy;
+  }
   await idle(seedGrid ? 1 : 0);
   const measure = canvas => canvas.evaluate(canvas => {
     const { width, height } = canvas;
@@ -282,7 +295,9 @@ try {
       c.getContext("2d").drawImage = () => {};
     });
     if (values["canvas-padding-editor"]) {
-      const editorLabels = { paddingTop: "Top padding", paddingRight: "Right padding", paddingBottom: "Bottom padding" };
+      const editorLabels = {
+        paddingTop: "Top padding", paddingRight: "Right padding", paddingBottom: "Bottom padding", paddingLeft: "Left padding",
+      };
       const editorFor = field => page.getByRole("textbox", { name: editorLabels[field], exact: true });
       const editor = editorFor(field);
       const open = async (mark, padding, target = editor, context = "canvas " + canvasPadding + "-padding") => {
@@ -369,14 +384,35 @@ try {
         await button.click();
         await check(label + " editor history", revision, padding, dirty);
         if (revision === 4) await expect(undo).toBeDisabled();
+        if (left && revision === 5) {
+          // Save the nonzero padding after the first Redo, before replaying the clamp.
+          await page.getByTestId("save").click();
+          await expect(board).toHaveAttribute("data-saved", String(revision));
+          await expect(board).toHaveAttribute("data-dirty", "false");
+          const reopened = await openWorkspace(await downloadColumn(field, value));
+          await reopened.idle(0);
+          await reopened.column.click();
+          await expect(reopened.page.getByRole("spinbutton", { name: editorLabels[field], exact: true }))
+            .toHaveValue(String(value));
+          await expect(reopened.board).toHaveAttribute("data-dirty", "false");
+          await expect(reopened.page.getByTestId("undo")).toBeDisabled();
+          await expect(reopened.page.getByTestId("redo")).toBeDisabled();
+          await checkPixels("Reopened left padding", 0, expected[revision], reopened.canvas);
+          await reopened.page.close();
+        }
       }
       assert.deepEqual(await edits(), [command(value), command(0), { kind: "undo" }, { kind: "undo" },
         { kind: "redo" }, { kind: "redo" }]);
-      if (right || bottom) {
-        assert.deepEqual(overlaps.map(({ field }) => field), bottom
-          ? ["paddingBottom", "paddingRight", "paddingTop"] : ["paddingTop", "paddingRight"]);
+      if (right || bottom || left) {
+        const priorities = {
+          right: ["paddingTop", "paddingRight"],
+          bottom: ["paddingBottom", "paddingRight", "paddingTop"],
+          left: ["paddingTop", "paddingBottom", "paddingLeft", "paddingLeft", "paddingLeft"],
+        };
+        assert.deepEqual(overlaps.map(({ field }) => field), priorities[canvasPadding]);
         let revision = 6;
-        for (const { id, name, mark, start, field } of overlaps) {
+        for (const { id, name, mark, start, field, committed } of overlaps) {
+          assert.equal(committed, start + 6, name + ": pinned padding commit");
           const layer = page.locator(".layers button").filter({ hasText: new RegExp("^" + name + "$") });
           await layer.click();
           await expect(layer).toHaveAttribute("aria-pressed", "true");
@@ -391,10 +427,10 @@ try {
           await target.press("Enter");
           await expect(target).toHaveCount(0);
           await idle(++revision);
-          assert.deepEqual(await edits(), [...before, { kind: "layout", id, field, value: start + 6 }]);
+          assert.deepEqual(await edits(), [...before, { kind: "layout", id, field, value: committed }]);
           const updated = await page.evaluate(id => window.workspaceRows.find(row => row.id === id), id);
           for (const mark of row.canvasPadding)
-            assert.equal(updated[mark.field], mark.field === field ? start + 6 : row[mark.field], name + ": " + mark.field);
+            assert.equal(updated[mark.field], mark.field === field ? committed : row[mark.field], name + ": " + mark.field);
         }
         console.log("Passed overlapping canvas padding editors against pinned OpenPencil");
       }
@@ -1787,17 +1823,8 @@ try {
     await page.getByTestId("save").click();
     await expect(board).toHaveAttribute("data-saved", "1");
     await check("Saved", 1, 18, expected[1], false);
-    const pending = page.waitForEvent("download");
-    await page.getByRole("link", { name: "Download FIG" }).click();
-    const download = await pending;
-    const name = download.suggestedFilename();
-    assert.equal(name, "layout copy.fig");
-    const copy = join(work, name);
-    await download.saveAs(copy);
+    const copy = await downloadColumn(edit.field, edit.value);
     await page.close();
-    const decoder = await readFile(new URL("./fig-reopen.mjs", import.meta.url), "utf8");
-    execFileSync(values.bun, ["-e", decoder, copy, join(work, "expected.json")],
-      { cwd: source, stdio: "inherit" });
 
     const reopened = await openWorkspace(copy);
     await reopened.idle(0);
