@@ -26,7 +26,9 @@ export const style = `
 .room-peers li {display:flex; justify-content:space-between; align-items:center; gap:8px; margin:4px 0}
 .room-peers bdi {overflow-wrap:anywhere; min-width:0}
 .room-comments {margin-top:12px; padding-top:12px; border-top:1px solid var(--border)}
-.room-comments h3 {font-size:inherit; margin:0 0 8px}
+.room-list-heading {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:8px}
+.room-list-heading h3 {margin:0}
+.room-list-heading select {width:auto; padding:5px}
 .room-comments .room-filter {display:flex; align-items:center; gap:6px}
 .room-filter input {width:auto; margin:0; accent-color:var(--primary)}
 .room-comments ol {list-style:none; padding:0; margin:0; max-height:24dvh; overflow:auto}

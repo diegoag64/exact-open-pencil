@@ -6,7 +6,7 @@ import { resolve, sep } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { readComments } from "@open-pencil/scene-graph/comments";
+import { readComments, writeComments } from "@open-pencil/scene-graph/comments";
 import { attachMqttRelay } from "./mqtt-relay.mjs";
 
 const negativeControl = process.argv.includes("--negative-control");
@@ -39,7 +39,10 @@ let networkRequests = 0;
 const comments = page => page.getByRole("list", { name: "Comments on this page" }).getByRole("listitem");
 const searchComments = page => page.getByRole("searchbox", { name: "Search comments" });
 const onlyMine = page => page.getByRole("checkbox", { name: "Only my threads" });
-const openSpacing = page => comments(page).first().getByRole("button", {
+const commentSort = page => page.getByRole("combobox", { name: "Filter and sort" });
+const threadTexts = page => comments(page).locator('[data-action="open"] span');
+const spacingThread = page => comments(page).filter({ hasText: "Check the spacing" });
+const openSpacing = page => spacingThread(page).getByRole("button", {
   name: "Trystero guest: Check the spacing <16 px>", exact: true,
 });
 const pins = page => page.locator('[data-slot="comment-pin"]');
@@ -63,10 +66,52 @@ async function namePeer(page, name) {
   await input.press("Tab");
 }
 
+async function openTiedThreads(page) {
+  const graph = new SceneGraph();
+  const started = "2026-01-02T00:00:00Z";
+  const thread = (id, text, createdAt) => ({
+    id, text, createdAt, updatedAt: createdAt, author: "Ada", pageId: graph.getPages()[0].id,
+    x: 0, y: 0, resolved: false, replies: [],
+  });
+  writeComments(graph, [
+    thread("z", "Check contrast", started),
+    thread("a", "Align labels", started),
+    thread("b", "Review spacing", "2026-01-01T00:00:00Z"),
+  ]);
+  const bytes = new Uint8Array((await figFormat.writeDocument(graph)).data);
+  await page.evaluate(data => workspace.open(new File([data], "Ties.fig")), bytes);
+}
+
+async function checkTiedThreads(host, guest) {
+  const ties = ["Check contrast", "Align labels"];
+  const newest = [...ties, "Review spacing"];
+  for (const page of [host, guest]) {
+    await expect(comments(page)).toHaveCount(3);
+    if (page === host && process.env.ROOM_SORT_BEFORE)
+      await host.screenshot({ path: process.env.ROOM_SORT_BEFORE });
+    assert.equal(await commentSort(page).count(), 1, "Share is missing comment sorting");
+    await expect(commentSort(page)).toHaveValue("newest");
+    await expect(threadTexts(page)).toHaveText(newest);
+    if (page === host && process.env.ROOM_SORT_TIES)
+      await host.screenshot({ path: process.env.ROOM_SORT_TIES });
+    await commentSort(page).selectOption({ label: "Oldest first" });
+    await expect(threadTexts(page)).toHaveText(["Review spacing", ...ties]);
+    await commentSort(page).selectOption({ label: "Newest first" });
+    await expect(threadTexts(page)).toHaveText(newest);
+  }
+  console.log("PASS equal creation times retain input order in both directions on both tabs");
+}
+
+async function expectPeerOrder(host, guest) {
+  const oldest = [/Check the spacing/, "Looks good", /^Long comment/];
+  await expect(threadTexts(host)).toHaveText(oldest.toReversed());
+  await expect(threadTexts(guest)).toHaveText(oldest);
+}
+
 async function checkMyThreads(host, guest) {
   // The guest has just replied to the host while that conversation was filtered out.
   await expect(onlyMine(guest)).toBeChecked();
-  await expect(comments(guest)).toHaveCount(2);
+  await expect(threadTexts(guest)).toHaveText([/Check the spacing/, "Looks good"]);
   await expect(onlyMine(host)).not.toBeChecked();
   await onlyMine(host).check();
   await expect(comments(host)).toHaveCount(1);
@@ -117,7 +162,7 @@ async function checkCommentSearch(host, guest) {
   await expect(comments(guest)).toHaveCount(2);
   await expect(pins(host)).toHaveCount(2);
   await search.fill("Trystero guest");
-  await expect(comments(host)).toHaveCount(2); // One thread author, one reply author.
+  await expect(threadTexts(host)).toHaveText(["Looks good", /Check the spacing/]); // Reply and thread author.
   await search.fill("Page 1");
   await expect(comments(host)).toHaveCount(2);
   await search.fill("Cross-context room witness");
@@ -162,7 +207,7 @@ async function checkReplies(host, guest) {
   await composer.fill("  Updated");
   await composer.press("Shift+Enter");
   await composer.pressSequentially("<16 px>  ");
-  await comments(guest).first().getByRole("button", { name: "Reply" }).click();
+  await spacingThread(guest).getByRole("button", { name: "Reply" }).click();
   await expect(composer).toHaveValue("");
   await guest.getByRole("button", { name: "Cancel reply" }).click();
   await expect(draft).toHaveValue("New thread draft");
@@ -172,6 +217,19 @@ async function checkReplies(host, guest) {
   await thread(host).getByRole("button", { name: "Reply" }).click();
   await answerDraft.fill("Thanks!");
   if (!negativeControl) {
+    const order = ["Looks good", "Check the spacing <16 px>"];
+    for (const page of [host, guest]) await expect(threadTexts(page)).toHaveText(order);
+    if (process.env.ROOM_SORT_NEWEST) await guest.screenshot({ path: process.env.ROOM_SORT_NEWEST });
+    await commentSort(guest).press("o");
+    await expect(commentSort(guest)).toBeFocused();
+    await expect(commentSort(guest)).toHaveValue("oldest");
+    await expect(threadTexts(guest)).toHaveText(order.toReversed());
+    await expect(threadTexts(host)).toHaveText(order);
+    assert.equal(await guest.evaluate(() => workspace.state.revision), guestRevision);
+    await expect(pins(guest)).toHaveCount(2);
+    await expect(composer).toHaveAccessibleDescription("Trystero host · Looks good");
+    await expect(composer).toHaveValue("  Updated\n<16 px>  ");
+    if (process.env.ROOM_SORT_OLDEST) await guest.screenshot({ path: process.env.ROOM_SORT_OLDEST });
     if (process.env.ROOM_MINE_BEFORE) await guest.screenshot({ path: process.env.ROOM_MINE_BEFORE });
     assert.equal(await onlyMine(guest).count(), 1, "Share is missing Only my threads");
     await onlyMine(guest).press("Space");
@@ -194,7 +252,7 @@ async function checkReplies(host, guest) {
     await expect(entry).toHaveCount(1);
     await expect(entry.getByText("Trystero guest", { exact: true })).toBeVisible();
     assert.equal(await entry.locator("p").textContent(), "Updated\n<16 px>");
-    await expect(comments(page).first().getByRole("article")).toHaveCount(0);
+    await expect(spacingThread(page).getByRole("article")).toHaveCount(0);
   };
   await checkReply(guest);
   await dirty(guest, guestRevision);
@@ -797,7 +855,7 @@ async function checkShareThread(host, guest) {
   await reply.fill("");
   await guest.getByRole("button", { name: "Cancel reply" }).click();
   await expect(draft).toHaveValue("Separate draft");
-  await expect(comments(host).first().getByRole("article")).toHaveCount(0);
+  await expect(spacingThread(host).getByRole("article")).toHaveCount(0);
   console.log("PASS Share opens an offscreen pin at 200%, Enter repeat, focus and independent drafts");
 }
 
@@ -844,12 +902,12 @@ async function checkComments(host, guest, moveLayer) {
   await expect(hostComposer).toHaveValue("");
   for (const page of [guest, host]) {
     await expect(comments(page)).toHaveCount(negativeControl && page === host ? 1 : 2);
-    await expect(comments(page).last()).toContainText("Trystero host");
-    await expect(comments(page).last().locator("[dir=auto]")).toHaveText("Looks good");
+    await expect(comments(page).first()).toContainText("Trystero host");
+    await expect(comments(page).first().locator("[dir=auto]")).toHaveText("Looks good");
   }
   if (process.env.ROOM_COMMENTS_SCREENSHOT) await host.screenshot({ path: process.env.ROOM_COMMENTS_SCREENSHOT });
   await checkReplies(host, guest);
-  assert.equal(await comments(guest).last().getByRole("button", { name: "Resolve" }).count(), 1,
+  assert.equal(await comments(guest).filter({ hasText: "Looks good" }).getByRole("button", { name: "Resolve" }).count(), 1,
     "Share is missing Resolve on the host thread");
   if (negativeControl) return;
   for (const page of [host, guest]) await expect(pins(page)).toHaveCount(2);
@@ -867,6 +925,7 @@ async function checkComments(host, guest, moveLayer) {
   await composer.fill("Long comment\n".repeat(20));
   await composer.press("Enter");
   await expect(comments(host)).toHaveCount(3);
+  await expectPeerOrder(host, guest);
   await composer.press("Shift+Tab");
   for (const index of [2, 1, 0]) {
     const resolve = comments(guest).nth(index).getByRole("button", { name: "Resolve" });
@@ -972,12 +1031,13 @@ async function checkResolution(host, guest) {
   await expect(guest.getByRole("textbox", { name: "Reply" })).toHaveValue("Still writing");
   for (const page of [host, guest]) {
     await expect(comments(page)).toHaveCount(2);
-    await expect(comments(page).first()).toContainText("Check the spacing");
+    await expect(threadTexts(page)).toHaveText(page === host
+      ? [/^Long comment/, /Check the spacing/] : [/Check the spacing/, /^Long comment/]);
     await expectCluster(page, 2);
   }
   const [hostSaved, guestSaved] = await Promise.all([saveCopy(host), saveCopy(guest)]);
   await guest.getByRole("textbox", { name: "Reply" }).focus();
-  await comments(host).first().getByRole("button", { name: "Resolve" }).click();
+  await spacingThread(host).getByRole("button", { name: "Resolve" }).click();
   await Promise.all([dirty(host, hostSaved), dirty(guest, guestSaved)]);
   await expect(guest.getByRole("list", { name: "Comments on this page" })).toBeFocused();
   await guest.keyboard.type(" the reply");
@@ -1040,7 +1100,7 @@ async function checkReopen(host, guest) {
     await expect(comments(guest)).toHaveCount(1);
     await expectCluster(guest, 3);
     await searchComments(guest).fill("");
-    await expect(comments(guest)).toHaveCount(3);
+    await expect(threadTexts(guest)).toHaveText([/Check the spacing/, "Looks good", /^Long comment/]);
     await expect(clusters(host)).toHaveCount(0);
     await guest.evaluate(() => workspace.navigate(0, { x: 50, y: 37.5, zoom: 1 }));
     await expect(pins(guest)).toHaveCount(3);
@@ -1058,6 +1118,7 @@ async function checkReopen(host, guest) {
     await nextWorkspace.goto(guest.url());
     await expect(nextWorkspace.locator(".room-show-resolved input")).toBeChecked();
     await expect(nextWorkspace.locator(".room-only-mine input")).toBeChecked();
+    await expect(nextWorkspace.locator(".room-sort")).toHaveValue("oldest");
     await nextWorkspace.close();
     await searchComments(guest).fill("updated");
   }
@@ -1153,6 +1214,8 @@ async function checkReopen(host, guest) {
   }
   await expect(guest.getByRole("textbox", { name: "Reply" })).toHaveValue("Still writing");
   await expect(host.getByRole("textbox", { name: "Add a comment" })).toHaveValue("Separate note");
+  await expectPeerOrder(host, guest);
+  console.log("PASS local creation order through live posts, replies, resolution, filters and drafts");
   for (const page of [host, guest]) {
     const share = page.getByRole("button", { name: "Share", exact: true });
     await page.evaluate(() => workspace.navigate(0, { x: 50, y: 37.5, zoom: 0.5 }));
@@ -1458,7 +1521,8 @@ try {
     page.setDefaultTimeout(7000);
     await page.goto(origin);
     await page.waitForFunction(() => window.workspace?.language);
-    await page.evaluate(() => workspace.open());
+    if (page === host && !negativeControl) await openTiedThreads(host);
+    else await page.evaluate(() => workspace.open());
   }
   const button = (page, name) => page.getByRole("button", { name, exact: true });
   assert.equal(await button(host, "Share").count(), 1, "workspace is missing its Share control");
@@ -1493,6 +1557,7 @@ try {
   await hostPanel.getByText("Guest witness", { exact: true }).waitFor();
   await guestPanel.getByText("Host", { exact: true }).waitFor();
   await Promise.all([hostPanel, guestPanel].map(panel => panel.getByText("1 peer", { exact: true }).waitFor()));
+  if (!negativeControl) await checkTiedThreads(host, guest);
   const roomTab = await guest.evaluate(original => {
     const roomTab = workspace.active;
     workspace.command("activate", { key: original });
