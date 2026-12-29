@@ -36,6 +36,7 @@ export const style = `
 .room-comments li > div {display:flex; align-items:flex-start; flex-wrap:wrap; gap:6px}
 .room-comments li button {color:var(--primary)}
 .room-comments button[data-action=open] {flex:1 0 5em; text-align:start; color:var(--surface); overflow-wrap:anywhere}
+.room-comments button[data-action=open] small {display:block; color:var(--muted); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin-bottom:4px}
 .room-comments button[data-action=open] span {display:block; white-space:pre-wrap; margin-top:4px}
 :is(.room-comments,.thread-card) article {margin:6px 0; margin-inline-start:8px; border-inline-start:2px solid var(--border); padding-inline-start:8px}
 #room-reply-target {overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-bottom:6px; color:var(--muted)}

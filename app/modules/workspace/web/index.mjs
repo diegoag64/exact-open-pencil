@@ -7055,7 +7055,12 @@ class Workspace {
       open.disabled = !!this.presentation;
       open.setAttribute("aria-haspopup", "dialog");
       open.setAttribute("aria-label", threadLabel(thread));
-      open.append(name, body);
+      const place = document.createElement("small");
+      place.id = `room-place-${index}`;
+      place.dir = "ltr";
+      place.textContent = `#${thread.number} · ${this.state.pageName ?? thread.pageName ?? ""}`;
+      open.setAttribute("aria-describedby", place.id);
+      open.append(place, name, body);
       const reply = action("reply", () => this.selectRoomReply(room, thread));
       reply.textContent = roomReplyLabels[this.language][0];
       const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
