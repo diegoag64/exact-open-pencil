@@ -771,6 +771,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         row.minWidth = n.minWidth;
       if (n.maxWidth != null || (roundedWidth >= 0 && roundedWidth <= MAX_LAYOUT_LENGTH))
         row.maxWidth = n.maxWidth;
+      const roundedHeight = Math.round(n.height);
+      if (n.minHeight != null || (roundedHeight > 0 && roundedHeight <= MAX_LAYOUT_LENGTH))
+        row.minHeight = n.minHeight;
       row.paddingTop = n.paddingTop;
       row.paddingRight = n.paddingRight;
       row.paddingBottom = n.paddingBottom;
