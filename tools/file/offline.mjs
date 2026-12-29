@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname, join, resolve } from "node:path";
+
+const [source, work, fixture] = process.argv.slice(2);
+const playwright = await import(source + "/node_modules/@playwright/test/index.mjs");
+const { expect } = playwright;
+const first = join(work, "first");
+const second = join(work, "second");
+let site, unavailable, engineSite;
+let heldEngine;
+const server = createServer(async (req, res) => {
+  if (unavailable) return req.socket.destroy();
+  const path = new URL(req.url, "http://localhost").pathname;
+  if (path === "/observer") return res.writeHead(200, { "Content-Type": "text/html" }).end("<title>Observer</title>");
+  if (path === "/engine/worker.js" && heldEngine) {
+    heldEngine.started = true;
+    await heldEngine.release.promise;
+  }
+  const root = path === "/engine/worker.js" ? engineSite : site;
+  const file = resolve(root, "." + path + (path.endsWith("/") ? "index.html" : ""));
+  if (!file.startsWith(root + "/")) return res.writeHead(404).end();
+  try {
+    const bytes = await readFile(file);
+    const mime = {
+      ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript",
+      ".wasm": "application/wasm", ".ttf": "font/ttf", ".woff2": "font/woff2",
+    }[extname(file)];
+    res.writeHead(200, { "Content-Type": mime ?? "application/octet-stream", "Cache-Control": "no-store" }).end(bytes);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+const origin = "http://127.0.0.1:" + server.address().port;
+
+async function startUpdate(page) {
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    // A fast failed install can disappear from the registration before
+    // update() resolves. Keep the worker observed at updatefound as well.
+    window.candidate = registration.installing;
+    registration.onupdatefound = () => {
+      window.candidate ??= registration.installing;
+    };
+    await registration.update();
+    window.candidate ??= registration.installing;
+  });
+}
+
+async function update(page) {
+  await startUpdate(page);
+  await page.waitForFunction(() => ["installed", "redundant", "activated"].includes(window.candidate?.state));
+  return page.evaluate(() => window.candidate.state);
+}
+
+async function edit(page) {
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByTestId("open").click();
+  await (await chooser).setFiles(fixture);
+  await page.locator('[data-dirty="false"][aria-busy="false"]').waitFor();
+  await page.getByRole("button", { name: /rectangle/i }).first().click();
+  await page.locator('[data-dirty="true"][aria-busy="false"]').waitFor();
+  await expect.poll(() => page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open("pencil-drafts");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const keys = db.transaction("records").objectStore("records").getAllKeys();
+      keys.onsuccess = () => resolve(keys.result.map(key => JSON.parse(key)[0]).sort());
+      keys.onerror = () => reject(keys.error);
+      db.close();
+    };
+  })), { timeout: 15000 }).toEqual(["draft", "name"]);
+}
+
+const names = page => page.evaluate(() => caches.keys());
+async function recovered(page) {
+  await page.locator('[data-dirty="true"]:not([aria-busy="true"])').waitFor();
+  await expect(page.getByTestId(/^tab-/)).toContainText(["gold-preview.fig"]);
+  await page.locator(".layers button").filter({ hasText: "Port witness" }).last().click();
+  await expect(page.getByRole("spinbutton", { name: "X", exact: true })).toHaveValue("16");
+}
+
+const upgraded = page => page.evaluate(async () =>
+  (await (await fetch("/engine/worker.js")).text()).endsWith("// offline upgrade witness\n"));
+
+async function check(engine) {
+  site = engineSite = first;
+  unavailable = false;
+  const profile = await mkdtemp(join(work, engine + "-"));
+  const context = await playwright[engine].launchPersistentContext(profile, {
+    headless: true, viewport: { width: 1440, height: 900 }, locale: "en-US",
+  });
+  try {
+    await context.route("**/*", route => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.abort());
+    // An uncontrolled page can watch activation after the last editor closes.
+    const observer = await context.newPage();
+    await observer.goto(origin + "/observer");
+    const page = await context.newPage();
+    page.setDefaultTimeout(20000);
+    page.on("dialog", dialog => dialog.accept());
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(origin);
+    await page.getByTestId("welcome-skip").click();
+    await page.getByTestId("open").waitFor();
+    await expect.poll(() => page.evaluate(async () =>
+      (await navigator.serviceWorker.getRegistration())?.active?.state), { timeout: 20000 }).toBe("activated");
+    const original = await names(page);
+    assert.equal(original.length, 1);
+    const other = "exact-open-pencil:" + origin + "/sibling/:" + "0".repeat(64);
+    await page.evaluate(async name => {
+      const cache = await caches.open(name);
+      await cache.put("/engine/worker.js", new Response("unrelated"));
+    }, other);
+    unavailable = true;
+    await context.setOffline(true);
+    await page.reload();
+    await page.getByTestId("open").waitFor();
+    assert(await page.evaluate(() => !!navigator.serviceWorker.controller));
+    await edit(page);
+    await page.reload();
+    await recovered(page);
+    await page.screenshot({ path: join(work, engine + ".png") });
+    console.log("PASS", engine, "offline Home, FIG edit and dirty draft recovery");
+
+    await page.goto(origin + "/open/");
+    await recovered(page);
+    for (const path of ["/demo/?tab=missing#closed", "/demo/index.html"]) {
+      await page.goto(origin + path);
+      await page.getByTestId("tour-next").click();
+      await page.getByText("2 · Slots").first().waitFor();
+      assert.equal(await page.getByTestId(/^tab-/).count(), 1);
+      assert.equal(page.url(), origin + path);
+    }
+    console.log("PASS", engine, "offline demo and chapter change");
+
+    await context.setOffline(false);
+    unavailable = false;
+    for (const path of ["/api/account/status", "/oauth/callback", "/.well-known/openpencil", "/community", "/unknown"]) {
+      const response = await page.goto(origin + path);
+      assert.equal(response.status(), 404);
+      assert.equal(response.fromServiceWorker(), false);
+    }
+    await page.goto(origin);
+    await recovered(page);
+    const entries = await page.evaluate(async name => (await (await caches.open(name)).keys()).map(r => r.url), original[0]);
+    assert(entries.includes(origin + "/engine/worker.js"));
+    assert(entries.every(url => url.startsWith(origin + "/") && !url.includes("?") && !url.endsWith(".fig")));
+    console.log("PASS", engine, entries.length, "local assets, server paths bypassed");
+
+    site = second;
+    assert.equal(await update(page), "redundant", "reject stale worker bytes served with HTTP 200");
+    assert.deepEqual(await names(page), [...original, other]);
+    assert.equal(await upgraded(page), false);
+    engineSite = second;
+    assert.equal(await update(page), "installed", "update must wait for open editor");
+    assert.equal(await upgraded(page), false, "old editor must keep its engine");
+    assert(await page.locator('[data-dirty="true"]').isVisible());
+    const waiting = (await names(page)).filter(name => name !== original[0] && name !== other);
+    assert.equal(waiting.length, 1);
+    console.log("PASS", engine, "stale install rejected, retry waits beside active editor");
+
+    site = first;
+    assert.equal(await update(page), "redundant", "reject rollback with mismatched engine");
+    assert.deepEqual(await names(page), [...original, other, ...waiting]);
+    unavailable = true;
+    await context.setOffline(true);
+    assert.equal(await upgraded(page), false, "failed rollback must preserve the active offline engine");
+    console.log("PASS", engine, "failed rollback preserves the active cache and pending update");
+    await page.close();
+    const next = await context.newPage();
+    next.on("pageerror", error => errors.push(error.message));
+    await next.goto(origin);
+    await recovered(next);
+    assert.equal(await upgraded(next), true, "new editor must use upgraded engine");
+    assert.deepEqual(await names(next), [other, ...waiting], "retire only the previous publication");
+    assert.deepEqual(errors, []);
+    console.log("PASS", engine, "offline upgrade, old cache removed, sibling cache and draft retained");
+
+    await context.setOffline(false);
+    unavailable = false;
+    site = engineSite = first;
+    assert.equal(await update(observer), "installed");
+    await observer.evaluate(() => { window.rollback = window.candidate; });
+    site = engineSite = second;
+    heldEngine = { started: false, release: Promise.withResolvers() };
+    await startUpdate(observer);
+    await expect.poll(() => heldEngine.started, { timeout: 20000 }).toBe(true);
+    await next.close();
+    await observer.waitForFunction(() => window.rollback.state === "activated");
+    heldEngine.release.resolve();
+    await observer.waitForFunction(() => window.candidate.state === "activated");
+    assert.deepEqual(await names(observer), [other, ...waiting]);
+    unavailable = true;
+    await context.setOffline(true);
+    const reopened = await context.newPage();
+    await reopened.goto(origin);
+    await recovered(reopened);
+    assert.equal(await upgraded(reopened), true);
+    console.log("PASS", engine, "activation during a concurrent install keeps the next editor available offline");
+  } finally {
+    heldEngine?.release.resolve();
+    heldEngine = undefined;
+    await context.close();
+  }
+}
+
+try {
+  for (const engine of ["chromium", "webkit"]) await check(engine);
+} finally {
+  server.close();
+}
