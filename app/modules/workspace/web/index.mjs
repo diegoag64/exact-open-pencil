@@ -5510,7 +5510,9 @@ class Workspace {
       if (name === "resolveClose" && args.choice !== "save") return this.resolveClose(args.choice);
       if (name === "resolveClose") this.afterEdit ??= [name, args];
     }
-    if (this.busy || this.drag || this.resizing || this.closed) return;
+    if (this.busy || this.resizing || this.closed) return;
+    const pageCommand = name === "previousPage" || name === "nextPage";
+    if (this.drag && !(pageCommand && this.drag.canvasSpacing)) return;
     if (name === "contextSelect") {
       this.activeCanvas().focus();
       if (args.ids !== this.state.selection) return this.apply({ kind: "select", ids: args.ids });
@@ -5607,10 +5609,16 @@ class Workspace {
       this.activeCanvas().focus();
       return;
     }
-    if (name === "previousPage" || name === "nextPage") {
+    if (pageCommand) {
       // A boundary is a no-op. Keep the worker free for the next key.
       const available = name === "nextPage" ? this.state.hasNextPage : this.state.hasPreviousPage;
-      if (!available) return this.activeCanvas().focus();
+      const spacing = this.drag?.canvasSpacing || this.canvasSpacingEditor;
+      if (!available) {
+        if (!spacing) this.activeCanvas().focus();
+        return;
+      }
+      // Navigation queues behind the preview. Cancel before its reply or a late release.
+      if (spacing) this.cancelMove();
       const id = this.active;
       return void this.apply(null, { op: name, revision: this.state.revision }).then(() => {
         if (!this.closed && this.active === id && !this.textSelection) this.activeCanvas().focus();

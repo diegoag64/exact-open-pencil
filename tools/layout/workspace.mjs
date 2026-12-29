@@ -23,6 +23,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "canvas-gap": { type: "string" }, "canvas-counter-gap": { type: "string" },
     "suppress-canvas-gap-paint": { type: "boolean" }, "canvas-gap-editor": { type: "boolean" },
     "scrub-field": { type: "boolean" }, "cancel-spacing": { type: "boolean" },
+    "navigate-spacing": { type: "boolean" },
     "canvas-padding": { type: "string" }, "canvas-padding-editor": { type: "boolean" },
     "suppress-canvas-padding-paint": { type: "boolean" },
     reopen: { type: "boolean" }, padding: { type: "boolean" }, bun: { type: "string" } },
@@ -89,7 +90,10 @@ try {
           const receive = this.onmessage;
           this.onmessage = event => {
             if (!event.data.result?.marks) return receive.call(this, event);
-            window.resumeReply = () => receive.call(this, event);
+            window.resumeReply = () => {
+              delete window.resumeReply;
+              receive.call(this, event);
+            };
           };
         }
         if (trackRows && message?.op === "open") this.addEventListener("message", ({ data }) => {
@@ -382,6 +386,119 @@ try {
         await checkPixels("Reopened " + field, 0, picked(boxes), reopened.canvas);
         await reopened.page.close();
       };
+      const holdBitmap = () => page.evaluate(() => {
+        const decode = window.createImageBitmap;
+        window.createImageBitmap = async (...args) => {
+          window.createImageBitmap = decode;
+          const bitmap = await decode(...args);
+          await new Promise(resolve => { window.resumePreview = resolve; });
+          window.lateBitmap = bitmap;
+          return bitmap;
+        };
+      });
+      if (values["navigate-spacing"]) {
+        const firstPage = await board.getAttribute("data-page");
+        const returnToColumn = async revision => {
+          await expect(page.locator(".layers button").filter({ hasText: /^Destination$/ })).toBeVisible();
+          await idle(revision);
+          await expect(board).not.toHaveAttribute("data-page", firstPage);
+          await canvas.press("PageUp");
+          await expect(board).toHaveAttribute("data-page", firstPage);
+          await idle(revision);
+          await column.evaluate(button => button.click());
+          await expect(column).toHaveAttribute("aria-pressed", "true");
+        };
+
+        // A menu command can arrive before the field loses capture or its worker replies.
+        await open(marks[0], start);
+        await page.evaluate(() => { window.holdSpacing = true; });
+        await scrub(start, value);
+        await page.waitForFunction(() => !!window.resumeReply);
+        await page.getByTestId("previous-page").evaluate(button => button.click());
+        await expect(editor).toBeFocused();
+        await expect(editor).toHaveValue(String(value));
+        await page.getByTestId("next-page").evaluate(button => button.click());
+        await expect(page.locator(".canvas-spacing-editor")).toHaveCount(0);
+        await expect(board).toHaveAttribute("data-page", firstPage);
+        await page.evaluate(() => window.resumeReply());
+        await returnToColumn(0);
+        await page.mouse.up();
+        await check(label + " after page return", 0, start, false);
+        await expect(undo).toBeDisabled();
+
+        await open(marks[0], start);
+        await scrub(start, value);
+        await checkPreview(preview, marks[1], 0);
+        await release();
+        await check(label + " committed", 1, value, true);
+
+        const dragTick = async () => {
+          const at = await point(marks[1]);
+          await page.mouse.move(at.x, at.y);
+          await page.mouse.down();
+          await move(at, start - value);
+        };
+        await dragTick();
+        await expect(() => checkPixels("Tick preview", 1, picked(expected[0]))).toPass({ timeout: 5000 });
+        await page.keyboard.press("PageUp");
+        await checkPixels("Tick at page boundary", 1, picked(expected[0]));
+        await page.keyboard.press("PageDown");
+        await returnToColumn(1);
+        await page.mouse.up();
+        await check(label + " after tick", 1, value, true);
+
+        // Reopen the same IDs in a new worker while the old preview is decoding.
+        const activeTab = page.locator('[data-testid^="tab-"][aria-pressed="true"]');
+        const originalTab = page.getByTestId(await activeTab.getAttribute("data-testid"));
+        await open(marks[1], value);
+        await holdBitmap();
+        await scrub(value, value + 16);
+        await page.waitForFunction(() => !!window.resumePreview);
+        await page.locator("#open-fig-file").setInputFiles(fixture);
+        await expect(originalTab).toHaveAttribute("aria-pressed", "false");
+        await idle(0);
+        const replacementTab = page.getByTestId(await activeTab.getAttribute("data-testid"));
+        await expect(editor).toHaveCount(0);
+        await column.evaluate(button => button.click());
+        await expect(column).toHaveAttribute("aria-pressed", "true");
+        await check(label + " replacement", 0, start, false);
+        await expect(undo).toBeDisabled();
+        await expect(redo).toBeDisabled();
+        await originalTab.evaluate(button => button.click());
+        await idle(1);
+        await page.evaluate(() => window.resumePreview());
+        await page.waitForFunction(() => window.lateBitmap?.width === 0);
+        await page.mouse.up();
+        await expect(input).toHaveValue(String(value));
+        await checkPixels("Restored original", 1, picked(expected[1]));
+
+        // Return to the same worker, revision, selection and visit before delivery.
+        await page.evaluate(() => { window.holdSpacing = true; });
+        await dragTick();
+        await page.waitForFunction(() => !!window.resumeReply);
+        await replacementTab.evaluate(button => button.click());
+        await idle(0);
+        await expect(input).toHaveValue(String(start));
+        await checkPixels("Replacement during tick", 0, picked(expected[0]));
+        await originalTab.evaluate(button => button.click());
+        await idle(1);
+        await page.evaluate(() => window.resumeReply());
+        await page.mouse.up();
+        await expect(input).toHaveValue(String(value));
+        await checkPixels("Tick after tab return", 1, picked(expected[1]));
+        await undo.click();
+        await check(label + " undone", 2, start, false, expected[0]);
+        await expect(undo).toBeDisabled();
+        await redo.click();
+        await check(label + " redone", 3, value, true, expected[1]);
+        await expect(redo).toBeDisabled();
+        assert.deepEqual(await edits(), [command(value), { kind: "undo" }, { kind: "redo" }]);
+        if (visual) await page.screenshot({ path: visual });
+        await saveAndReopen(3, expected[1]);
+        assert.deepEqual(errors, []);
+        console.log("Passed " + label + " navigation · Chromium " + browser.version());
+        break spacingChecks;
+      }
       if (values["cancel-spacing"]) {
         // Delete through a second attachment so the field keeps focus and capture.
         const tab = page.locator('[data-testid^="tab-"][aria-pressed="true"]');
@@ -419,16 +536,7 @@ try {
         await check(label + " committed", 1, value, true);
         await open(marks[1], value);
         // Hold one decoded preview bitmap until the sibling is selected.
-        await page.evaluate(() => {
-          const decode = window.createImageBitmap;
-          window.createImageBitmap = async (...args) => {
-            window.createImageBitmap = decode;
-            const bitmap = await decode(...args);
-            await new Promise(resolve => { window.resumePreview = resolve; });
-            window.lateBitmap = bitmap;
-            return bitmap;
-          };
-        });
+        await holdBitmap();
         await scrub(value, value + 16);
         await page.waitForFunction(() => !!window.resumePreview);
         await selectSibling();
