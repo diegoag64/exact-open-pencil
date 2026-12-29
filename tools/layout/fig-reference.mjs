@@ -331,6 +331,16 @@ if (sizeLimit) {
       record();
     }
   }
+  if (step === "37") {
+    // An imported zero maximum takes effect only when the minimum is removed.
+    reference.updateNode(id, { minHeight: 116, maxHeight: 0, paddingTop: 0, paddingBottom: 0, clipsContent: false });
+    computeAllLayouts(reference);
+    await Bun.write(join(work, "capped.fig"), (await figFormat.writeDocument(reference)).data);
+    record();
+    actions.removeSizeLimit("minHeight");
+    record();
+    if (node.value.height !== 0) throw Error("Expected a collapsed Hug frame");
+  }
   await Bun.write(join(work, "limits.json"), JSON.stringify(limits));
 } else if (gridReopen) {
   const [orange, blue] = reference.getChildren(id);

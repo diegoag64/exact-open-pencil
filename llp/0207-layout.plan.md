@@ -97,7 +97,7 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 ## Proof
 
-[Step 37 evidence](../evidence/0207.md#step-37-minimum-height) covers the missing action on `e79c22a1`, zero and underflow rejection, four edits and five FIG decodes per browser in headless Chromium and WebKit on arm64 macOS 26.6.2. Stock `python3 tools/layout.py --step 37` hits the same demo URL guard as Step 36. Retest with the emitted root-relative import. The hostless provider and LLP 0202 format gaps below persist. Background AppKit again passed Polygon only in a fresh folder. Isolate the shared witness state next.
+[Step 37 evidence](../evidence/0207.md#step-37-minimum-height) covers the missing action on `e79c22a1`, zero and underflow rejection, four edits and a second fixture that collapses on removal. Headless Chromium and WebKit each checked six FIG copies on arm64 macOS 26.6.2. Stock `python3 tools/layout.py --step 37` hits the same demo URL guard as Step 36. Retest with the emitted root-relative import. Step 4 still stops at Flatten on base and head. Inspect the remaining nodes in that fixture. The hostless provider and LLP 0202 format gaps below persist. Background AppKit again passed Polygon only in a fresh folder. Isolate the shared witness state next.
 
 [Step 36 evidence](../evidence/0207.md#step-36-maximum-width) covers rounding, numeric underflow, zero-width frames, minimum precedence, ten edits and FIG round trips in headless Chromium and WebKit on arm64 macOS 26.6.2. Stock `python3 tools/layout.py --step 36` hits the demo URL guard. Rerun when the guard accepts the root-relative module import emitted by Exact `157af20c`.
 

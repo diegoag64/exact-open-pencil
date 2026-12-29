@@ -159,12 +159,12 @@ try {
     values["stale-save-bytes"] ? (await readFile(fixture)).toString("base64") : undefined,
     seedGrid ? expected[0][0].id : undefined);
   const { page, board, idle, column, gap, paddingTop, canvas } = original;
-  async function downloadColumn(field, value, revision = 1, sourcePage = page) {
+  async function downloadColumn(field, value, revision = 1, sourcePage = page, fileName) {
     const pending = sourcePage.waitForEvent("download");
     await sourcePage.getByRole("link", { name: "Download FIG" }).click();
     const download = await pending;
     const name = download.suggestedFilename();
-    assert.equal(name, sourcePage === page ? "layout copy.fig" : "layout copy copy.fig");
+    assert.equal(name, fileName ?? (sourcePage === page ? "layout copy.fig" : "layout copy copy.fig"));
     const copy = join(work, name);
     await download.saveAs(copy);
     const decoder = await readFile(new URL("./fig-reopen.mjs", import.meta.url), "utf8");
@@ -233,9 +233,9 @@ try {
       }
       return boxes;
     });
-    const collapsed = sizeLimit && boxes[0].width === 0;
+    const collapsed = sizeLimit && (boxes[0].width === 0 || boxes[0].height === 0);
     if (collapsed) {
-      assert.equal(pixels[0], null, stage + ": zero-width frame still painted");
+      assert.equal(pixels[0], null, stage + ": collapsed frame still painted");
       assert.ok(pixels[1] && pixels[2], stage + ": missing overflowing children");
     } else assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
     // Use the first child as the origin when there is no painted frame.
@@ -1847,15 +1847,15 @@ try {
     const sizing = (page, key) => page.getByRole("combobox", { name: key === "minHeight" ? "Height" : "Width", exact: true });
     const field = (page, key) => page.getByRole("spinbutton", { name: names[key], exact: true });
     const history = [];
-    const check = async (revision, workspace = original) => {
-      await workspace.idle(workspace === original ? revision : 0);
+    const check = async (revision, workspace = original, localRevision = workspace === original ? revision : 0) => {
+      await workspace.idle(localRevision);
       await expect(workspace.column).toHaveAttribute("aria-pressed", "true");
       await expect(sizing(workspace.page, "minWidth")).toHaveValue("HUG");
       await expect(sizing(workspace.page, "minHeight")).toHaveValue(sizeLimit === "minHeight" ? "HUG" : "FIXED");
       for (const [key, value] of Object.entries(limits[revision])) {
         const name = action(key, value != null);
         const option = sizing(workspace.page, key).getByRole("option", { name });
-        if (key === "minWidth" && value == null && expected[revision][0].width === 0)
+        if (key !== "maxWidth" && value == null && expected[revision][0][dimension(key)] === 0)
           await expect(option).toHaveCount(0);
         else await expect(option).toBeEnabled();
         const input = field(workspace.page, key);
@@ -1866,7 +1866,7 @@ try {
         assert.deepEqual(await intents(), history);
         assert.deepEqual(await worker(id), expected[revision]);
       }
-      await checkPixels(JSON.stringify(limits[revision]), revision, expected[revision], workspace.canvas);
+      await checkPixels(JSON.stringify(limits[revision]), localRevision, expected[revision], workspace.canvas);
     };
     const save = async (revision, removed) => {
       await page.getByTestId("save").click();
@@ -1943,6 +1943,23 @@ try {
       if (revision >= 3 * edits - (maximum ? 2 : 1)) await save(revision, 3 * edits);
     }
     await expect(page.getByTestId("redo")).toBeDisabled();
+    if (sizeLimit === "minHeight") {
+      const capped = await openWorkspace(join(work, "capped.fig"));
+      const collapsed = limits.length - 1;
+      await capped.column.click();
+      await check(collapsed - 1, capped);
+      await sizing(capped.page, sizeLimit).selectOption({ label: action(sizeLimit, true) });
+      await check(collapsed, capped, 1);
+      await capped.page.getByTestId("save").click();
+      await expect(capped.board).toHaveAttribute("data-saved", "1");
+      const copy = await downloadColumn("sizeLimits", JSON.stringify(limits[collapsed]), collapsed, capped.page, "capped copy.fig");
+      const reopened = await openWorkspace(copy);
+      await reopened.column.click();
+      await check(collapsed, reopened);
+      await expect(reopened.board).toHaveAttribute("data-dirty", "false");
+      await reopened.page.close();
+      await capped.page.close();
+    }
     assert.deepEqual(errors, []);
     console.log("Passed " + sizeLimit + ", history and FIG reopen · Chromium " + browser.version());
   } else if (values.sizing) {
