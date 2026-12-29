@@ -1,6 +1,7 @@
 """Build the Exact web workspace or verify the first FIG exchange."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -46,6 +47,17 @@ def bundle_web_helpers(folder):
                     "--bundle", "--format=esm", "--outfile=" + str(folder / "shaders.mjs")],
                    cwd=SOURCE, check=True)
     bundle_palette(folder / "palette.mjs")
+    # The pinned token editor's preset order, translated names and curve math.
+    locales = SOURCE / "packages/vue/src/i18n/locales"
+    translations = {path.parent.parent.name: json.loads(path.read_text())
+                    for path in sorted(locales.glob("*/variables/easing.json"))}
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "--outfile=" + str(folder / "easing-data.mjs")], cwd=SOURCE, check=True, text=True,
+                   input=('export { CURVE_PRESETS, SPRING_PRESETS, listedCurve } from "./src/components/variables/easing/presets.ts";'
+                          'export { easingBezier, easingPreset, easingSpring, springBounce, springWithBounce } from "./packages/scene-graph/src/variables/easing.ts";'
+                          'export { parseCSSEasing } from "./packages/scene-graph/src/css/motion.ts";'
+                          'export { variableEasingMessageDefaults } from "./packages/vue/src/i18n/messages/variables/easing.ts";'
+                          'export const easingTranslations = ' + json.dumps(translations)))
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", ROOT / "engine/drafts.mjs", "--bundle",
                     "--format=esm", "--outfile=" + str(folder / "drafts.mjs")], cwd=SOURCE, check=True)
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",

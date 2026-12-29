@@ -9,6 +9,7 @@ const [source, work, ...args] = process.argv.slice(2);
 const { values } = parseArgs({ args, options: {
   "write-visual": { type: "string" }, "write-formula-visual": { type: "string" },
   "write-document-variable-visual": { type: "string" },
+  "write-easing-visual": { type: "string" },
 } });
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
@@ -464,6 +465,111 @@ try {
     await dayFormula.scrollIntoViewIfNeeded();
     await tab.screenshot({ path: values["write-document-variable-visual"] });
   }
+  await search.fill("Duration");
+  assert.equal(await picker.locator("option", { hasText: "Theme / Duration" }).count(), 1, "timing in document catalog");
+  await choose("Duration", "Theme / Duration");
+  const duration = tab.getByRole("spinbutton", { name: "Theme / Duration / Day (ms)" });
+  const stored = () => tab.evaluate(() => window.workspace.state.browsedVariable.modes.map(mode => mode.value));
+  const commit = async (input, text) => {
+    await input.fill(text);
+    await input.press("Enter");
+    await settled();
+  };
+  assert.equal(await duration.inputValue(), "150");
+  assert.equal(await tab.locator(".variable-formula-menu").isVisible(), false);
+  const beforeTiming = await formulaSnapshot();
+  await duration.fill("500");
+  await duration.press("Escape");
+  assert.equal(await duration.inputValue(), "150");
+  for (const invalid of ["-1", "", "1e50"]) {
+    await commit(duration, invalid);
+    assert.equal(await duration.inputValue(), "150");
+    assert.deepEqual(await formulaSnapshot(), beforeTiming, "invalid timing kept history");
+  }
+  await commit(duration, "250");
+  assert.deepEqual(await stored(), [0.25, 0], "milliseconds stored as seconds in Day only");
+  await history("undo");
+  assert.equal(await duration.inputValue(), "150");
+  await history("redo");
+  assert.equal(await duration.inputValue(), "250");
+  await choose("Locked curve", "Library / Locked curve");
+  assert.ok(await tab.getByRole("combobox", { name: "Library / Locked curve / Default" }).isDisabled());
+  assert.ok(await tab.locator(".variable-values input:visible").isDisabled());
+  await choose("Transition", "Theme / Transition");
+  const preset = tab.getByRole("combobox", { name: "Easing: Theme / Transition / Day" });
+  const bezier = tab.getByRole("textbox", { name: "Bezier: Theme / Transition / Day" });
+  const physics = tab.getByRole("textbox", { name: "Stiffness, Damping, Mass: Theme / Transition / Night" });
+  assert.equal(await tab.locator(".variable-formula-menu").isVisible(), false);
+  assert.equal(await preset.locator("option:checked").textContent(), "Ease in and out");
+  assert.equal(await bezier.inputValue(), "0.42, 0, 0.58, 1");
+  const beforeEasing = await formulaSnapshot();
+  for (const invalid of ["1.2, 0, 0, 1", "0, , 1, 1", "0, 1e50, 1, 1"]) await commit(bezier, invalid);
+  for (const invalid of ["120, 12, 0", "0, 12, 1", "120, -1, 1", "1e50, 12, 1"])
+    await commit(physics, invalid);
+  assert.equal(await physics.inputValue(), "120, 12, 1");
+  assert.equal(await bezier.inputValue(), "0.42, 0, 0.58, 1");
+  assert.deepEqual(await formulaSnapshot(), beforeEasing, "invalid easing kept history");
+  await preset.selectOption({ label: "Hold" });
+  await settled();
+  assert.deepEqual((await stored())[0], { easing: "HOLD" });
+  assert.equal(await bezier.isVisible(), false);
+  await history("undo");
+  await preset.selectOption({ label: "Gentle" });
+  await settled();
+  assert.deepEqual((await stored())[0], { easing: "GENTLE_SPRING", spring: { stiffness: 100, damping: 15, mass: 1 } });
+  const bounce = tab.getByRole("spinbutton", { name: "Bounce: Theme / Transition / Day" });
+  await commit(bounce, "1.1");
+  assert.equal(await bounce.inputValue(), "0.25");
+  await commit(bounce, "0.26");
+  assert.deepEqual((await stored())[0], { easing: "CUSTOM_SPRING", spring: { stiffness: 100, damping: 14.8, mass: 1 } });
+  const springMode = tab.getByRole("combobox", { name: "Spring timing mode: Theme / Transition / Day" });
+  await springMode.selectOption("IOS_WEB");
+  await settled();
+  assert.deepEqual((await stored())[0].spring, { stiffness: 100, damping: 14.8, mass: 1, type: "PHYSICAL", platform: "IOS_WEB" });
+  await springMode.selectOption("TIME");
+  await settled();
+  assert.deepEqual((await stored())[0].spring, { stiffness: 100, damping: 14.8, mass: 1 });
+  await history("undo");
+  await history("undo");
+  await history("undo");
+  assert.equal(await preset.inputValue(), "GENTLE_SPRING");
+  await history("undo");
+  assert.equal(await preset.inputValue(), "INOUT_CUBIC");
+  await commit(bezier, "0.42, 0, 1, 1");
+  assert.equal(await preset.inputValue(), "EASE_IN", "canonical preset for matching coordinates");
+  await commit(bezier, "0.25, -0.5, 0.75, 1");
+  const custom = { easing: "CUSTOM_CUBIC", bezier: { x1: 0.25, y1: -0.5, x2: 0.75, y2: 1 } };
+  await commit(physics, "150, 10, 2");
+  const physical = { easing: "CUSTOM_SPRING",
+    spring: { stiffness: 150, damping: 10, mass: 2, type: "PHYSICAL", platform: "ANDROID" } };
+  assert.deepEqual(await stored(), [custom, physical]);
+  await history("undo");
+  assert.equal(await physics.inputValue(), "120, 12, 1");
+  await history("redo");
+  assert.deepEqual(await stored(), [custom, physical]);
+  await choose("linked", "Theme / Linked transition");
+  await tab.getByRole("button", { name: "Detach alias: Theme / Linked transition / Day" }).click();
+  await settled();
+  assert.deepEqual(await stored(), [custom, null], "detach resolves the edited curve in its mode");
+  await tab.evaluate(async () => {
+    const { workspace } = window;
+    const { data } = await workspace.ask(workspace.worker,
+      { op: "save", visit: workspace.state.visit, revision: workspace.state.revision });
+    await workspace.open(new File([data], "Motion variables.fig"));
+  });
+  await choose("Duration", "Theme / Duration");
+  assert.deepEqual(await stored(), [0.25, 0]);
+  assert.equal(await duration.inputValue(), "250");
+  await choose("linked", "Theme / Linked transition");
+  assert.deepEqual(await stored(), [custom, null], "detached curve survived FIG reopen");
+  await choose("Transition", "Theme / Transition");
+  assert.deepEqual(await stored(), [custom, physical], "curve and spring survived FIG reopen");
+  assert.equal(await bezier.inputValue(), "0.25, -0.5, 0.75, 1");
+  if (values["write-easing-visual"]) {
+    await physics.scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: values["write-easing-visual"] });
+  }
+  console.log("Motion variables: ms to seconds, easing presets, bezier, springs, refusal, alias, history and FIG reopen passed");
   await tab.evaluate(() => window.workspace.open());
   assert.equal(await search.count(), 0, "no document-variable search when the document has no variables");
   console.log("Document variable search, unrelated selection, refused formula, literal and alias edits, undo, redo and FIG reopen passed");
