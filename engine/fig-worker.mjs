@@ -63,11 +63,11 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
         following: room.getFollowingPeerId() };
       // Cursor and viewport updates must not re-send the document's threads.
       if (binding.includeComments) {
-        const threads = room.getComments({ includeResolved: true });
+        const threads = room.getComments({ includeResolved: true, numbered: true });
         binding.hasAnchors = threads.some(thread => thread.nodeId);
         roomState.comments = threads.map(thread => ({
           id: thread.id, pageId: thread.pageId, author: thread.author, text: thread.text, resolved: thread.resolved,
-          createdAt: thread.createdAt, pageName: thread.pageName, nodeName: thread.nodeName,
+          number: thread.number, createdAt: thread.createdAt, pageName: thread.pageName, nodeName: thread.nodeName,
           ...room.commentPosition(thread), fill: pinFill(thread.authorColor),
           replies: liveReplies(thread).map(({ author, text }) => ({ author, text })),
         }));

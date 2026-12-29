@@ -241,9 +241,9 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
     await expect(previous).toBeEnabled({ enabled: row > 1 });
     await expect(next).toBeEnabled({ enabled: row < rowCount });
   }
-  async function checkPresenter() {
+  async function checkPresenter(cues = [greenNotes, "", blueNotes]) {
     await page.getByRole("button", { name: "Present", exact: true }).click();
-    for (const [index, notes] of [greenNotes, "", blueNotes].entries()) {
+    for (const [index, notes] of cues.entries()) {
       if (index) await page.keyboard.press("ArrowRight");
       await expect(bar.getByRole("status")).toHaveText(`Slide ${index + 1} / 3`);
       await expectNotes(notes);
@@ -337,6 +337,38 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await expect(board).toHaveAttribute("data-dirty", "false");
   await save(name + "-resaved", "deck", 0, page);
   console.log("PASS", name, "new final row, picked slide, history, presenter and clean reopen");
+  await open("new-row", "deck");
+  const position = editor.getByRole("combobox", { name: "New row position" });
+  const inserted = ["Skipped", "Green", "Blue", "Red"];
+  const cues = [greenNotes, blueNotes, ""];
+  await checkPosition(1, initial);
+  await expect(position.locator("option")).toHaveText(["At end", "Before row 1 · Opening", "Before row 2 · Closing"]);
+  await position.selectOption({ label: "Before row 2 · Closing" });
+  if (screenshot) await page.screenshot({ path: screenshot + ".insert-before.png" });
+  await newRow.press("Enter");
+  await checkPosition(2, inserted, 3);
+  await expect(position.locator("option")).toHaveText(["At end", "Before row 1 · Opening"]);
+  await save(name + "-insert", "deck", 1, page);
+  await page.getByTestId("undo").click();
+  await checkPosition(1, initial);
+  await save(name + "-insert-undo", "deck", 2, page);
+  await page.getByTestId("redo").click();
+  await checkPosition(2, inserted, 3);
+  await expect(board).toHaveAttribute("data-dirty", "true");
+  if (screenshot) {
+    await editor.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: screenshot + ".insert-after.png" });
+  }
+  await checkPresenter(cues);
+  await save(name + "-insert-redo", "deck", 3, page);
+  await open(name + "-insert-redo", "deck");
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await picker.selectOption({ label: "Blue" });
+  await checkPosition(2, inserted, 3);
+  await checkPresenter(cues);
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  await save(name + "-insert-resaved", "deck", 0, page);
+  console.log("PASS", name, "insert before Closing, picked slide, history, presenter and clean reopen");
   await open("tall-deck", "deck");
   await checkPosition(1, initial);
   await newRow.click();
@@ -345,6 +377,14 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await expect(board).toHaveAttribute("data-revision", "0");
   await expect(board).toHaveAttribute("data-dirty", "false");
   console.log("PASS", name, "refuses a new row beyond the grid raster limit");
+  await position.selectOption({ label: "Before row 1 · Opening" });
+  await newRow.click();
+  await expect(board).toHaveAttribute("aria-busy", "false");
+  await expect(page.locator("output.error")).toHaveText("This page has unsupported layers.");
+  await checkPosition(1, initial);
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  console.log("PASS", name, "refuses an insertion pushing Closing beyond the raster limit");
   await open("low-source", "deck");
   await checkPosition(1, original);
   await newRow.click();
