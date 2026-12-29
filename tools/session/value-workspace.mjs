@@ -552,6 +552,9 @@ try {
   assert.equal(await preset.inputValue(), "INOUT_CUBIC");
   await commit(bezier, "0.42, 0, 1, 1");
   assert.equal(await preset.inputValue(), "EASE_IN", "canonical preset for matching coordinates");
+  await commit(bezier, "0.234375, 0, 1, 1");
+  await commit(bezier, (await bezier.inputValue()).replace(", 0,", ", -0.5,"));
+  assert.equal((await stored())[0].bezier.x1, 0.234375, "editing y1 preserves x1 precision");
   await commit(bezier, "0.25, -0.5, 0.75, 1");
   const custom = { easing: "CUSTOM_CUBIC", bezier: { x1: 0.25, y1: -0.5, x2: 0.75, y2: 1 } };
   await commit(physics, "150, 10, 2");

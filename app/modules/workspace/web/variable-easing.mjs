@@ -48,7 +48,7 @@ export function showEasing(row, title, value, language, disabled, draft) {
   if (curve) {
     input.dataset.component = "bezier";
     caption.textContent = labels.bezier;
-    input.value = [curve.x1, curve.y1, curve.x2, curve.y2].map(n => Number(n.toFixed(3))).join(", ");
+    input.value = [curve.x1, curve.y1, curve.x2, curve.y2].join(", ");
   } else if (spring.type === "PHYSICAL") {
     input.dataset.component = "physics";
     caption.textContent = [labels.stiffness, labels.damping, labels.mass].join(", ");
