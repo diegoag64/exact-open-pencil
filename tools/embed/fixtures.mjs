@@ -11,3 +11,10 @@ const fills = [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, v
 masked.createNode("RECTANGLE", page.id, { width: 30, height: 80, fills, isMask: true, maskType: "ALPHA" });
 masked.createNode("RECTANGLE", page.id, { width: 600, height: 300, fills });
 await Bun.write(process.argv[1] + "/masked.fig", (await figFormat.writeDocument(masked)).data);
+
+const sections = new SceneGraph();
+const [sheet] = sections.getPages();
+sections.createNode("FRAME", sheet.id, { width: 30, height: 80, fills, isMask: true, maskType: "ALPHA" });
+const section = sections.createNode("SECTION", sheet.id, { width: 600, height: 300, fills });
+sections.createNode("FRAME", section.id, { width: 540, height: 240, fills });
+await Bun.write(process.argv[1] + "/sections.fig", (await figFormat.writeDocument(sections)).data);

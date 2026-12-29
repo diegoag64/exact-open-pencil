@@ -82,12 +82,17 @@ async function artwork(page, engine, name) {
   await frame.getByRole("button", { name: "Undo" }).click();
   await expect(add).toBeEnabled();
   assert.deepEqual(await preview(), before);
-  if (name === "masked") {
+  if (name !== "large") {
     await frame.getByRole("button", { name: "Redo" }).click();
     await expect(add).toBeEnabled();
     assert.ok((await preview()).blue > 100);
-    const bytes = await page.evaluate(async () => Array.from(new Uint8Array(await (await viewer.export()).arrayBuffer())));
-    await writeFile(join(site, "..", engine + "-masked.fig"), Buffer.from(bytes));
+    const bytes = await page.evaluate(async () => {
+      const copy = await viewer.export();
+      await viewer.open(copy);
+      return Array.from(new Uint8Array(await copy.arrayBuffer()));
+    });
+    assert.ok((await preview()).blue > 100, name + " retains the edit on reopen");
+    if (name === "masked") await writeFile(join(site, "..", engine + "-masked.fig"), Buffer.from(bytes));
   }
   console.log("PASS visible edit and undo", name);
 }
@@ -396,6 +401,7 @@ async function check(engine) {
 
     await artwork(page, engine, "large");
     await artwork(page, engine, "masked");
+    await artwork(page, engine, "sections");
     await editable(page, engine);
 
     await mount(page, true);
