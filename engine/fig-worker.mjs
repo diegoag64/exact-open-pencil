@@ -55,8 +55,8 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
         following: room.getFollowingPeerId() };
       // Cursor and viewport updates must not re-send the document's threads.
       if (binding.includeComments) {
-        roomState.comments = room.getComments().map(thread => ({
-          id: thread.id, pageId: thread.pageId, author: thread.author, text: thread.text,
+        roomState.comments = room.getComments({ includeResolved: true }).map(thread => ({
+          id: thread.id, pageId: thread.pageId, author: thread.author, text: thread.text, resolved: thread.resolved,
           replies: liveReplies(thread).map(({ author, text }) => ({ author, text })),
         }));
         binding.includeComments = false;
@@ -257,7 +257,7 @@ self.onmessage = ({ data, ports }) => {
   queue = queue.then(
     async (module) => {
       try {
-        if (data.op === "roomAddComment" || data.op === "roomResolveComment") {
+        if (data.op === "roomAddComment" || data.op === "roomResolveComment" || data.op === "roomReopenComment") {
           waiting.delete(data);
           if (!activeRoom || activeRoom.room.roomId !== data.roomId) throw Error("Room changed");
           module.editRoomComment(activeRoom.room, data);

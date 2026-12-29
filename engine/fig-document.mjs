@@ -2611,15 +2611,18 @@ async function inspectLocalLibrary(data) {
 
 export const automationSession = () => chapters ? null : session;
 
-export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId }) {
+export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId, replyToResolved }) {
   if (ticket) throw Error("Save in progress");
   // Concurrent edits can advance the revision without changing the page.
   const current = view.snapshot();
   if (current.page !== pageId || current.visit !== visit) throw Error("Page changed");
   if (op === "roomAddComment" && threadId === undefined) return room.addComment({ pageId, x, y, text });
-  // A peer may have resolved the thread while this action was queued.
-  if (!room.getComments({ pageId }).some(thread => thread.id === threadId)) throw Error("Thread changed");
+  // Only a reply composed against a visibly resolved thread may reopen it.
+  const resolved = op === "roomReopenComment" || (op === "roomAddComment" && replyToResolved === true);
+  const threads = room.getComments({ pageId, includeResolved: resolved });
+  if (!threads.some(thread => thread.id === threadId && thread.resolved === resolved)) throw Error("Thread changed");
   if (op === "roomResolveComment") room.resolveComment(threadId);
+  else if (op === "roomReopenComment") room.reopenComment(threadId);
   else room.replyToComment(threadId, text);
 }
 export const canRunAutomation = () => !ticket;

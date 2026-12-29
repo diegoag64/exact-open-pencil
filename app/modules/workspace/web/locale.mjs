@@ -1898,6 +1898,21 @@ export const roomResolveLabels = {
   "zh-CN": ["解决", "无法解决评论。请重试。"],
 };
 
+export const roomReopenLabels = {
+  "en": ["Reopen", "Could not reopen the comment. Try again.", "Show resolved comments"],
+  "ar": ["إعادة فتح", "تعذّرت إعادة فتح التعليق. حاول مرة أخرى.", "إظهار التعليقات المحلولة"],
+  "de": ["Wieder öffnen", "Kommentar konnte nicht wieder geöffnet werden. Versuche es erneut.", "Erledigte Kommentare anzeigen"],
+  "es": ["Reabrir", "No se pudo reabrir el comentario. Inténtalo de nuevo.", "Mostrar comentarios resueltos"],
+  "fr": ["Rouvrir", "Impossible de rouvrir le commentaire. Réessayez.", "Afficher les commentaires résolus"],
+  "it": ["Riapri", "Impossibile riaprire il commento. Riprova.", "Mostra commenti risolti"],
+  "ja": ["再開", "コメントを再開できませんでした。もう一度お試しください。", "解決済みのコメントを表示"],
+  "ko": ["다시 열기", "댓글을 다시 열지 못했습니다. 다시 시도하세요.", "해결된 댓글 표시"],
+  "pl": ["Otwórz ponownie", "Nie udało się ponownie otworzyć komentarza. Spróbuj ponownie.", "Pokaż rozwiązane komentarze"],
+  "pt-BR": ["Reabrir", "Não foi possível reabrir o comentário. Tente novamente.", "Mostrar comentários resolvidos"],
+  "ru": ["Открыть снова", "Не удалось снова открыть комментарий. Повторите попытку.", "Показывать решённые комментарии"],
+  "zh-CN": ["重新打开", "无法重新打开评论。请重试。", "显示已解决的评论"],
+};
+
 export const boardWorkspaceLabels = {
   "en": ["Canvas tools", "Shape", "Sticky note", "Connector", "Section", "Text", "Spec", "Edit Markdown", "Cancel", "Apply"],
   "ar": ["أدوات اللوحة", "شكل", "ملاحظة لاصقة", "موصّل", "قسم", "نص", "مواصفات", "تحرير Markdown", "إلغاء", "تطبيق"],
