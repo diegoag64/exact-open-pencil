@@ -62,11 +62,13 @@ function start(origin) {
     }
   }
 
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("pagehide", function hide(event) {
+    if (event.persisted) return;
+    window.removeEventListener("pagehide", hide);
     stopped = true;
     connection.close();
     worker?.terminate();
     current = undefined;
     document.querySelector("main").replaceChildren();
-  }, { once: true });
+  });
 }

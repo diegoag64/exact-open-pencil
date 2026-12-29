@@ -127,6 +127,16 @@ async function check(engine) {
     const size = await frame.locator("img").evaluate(img => [img.naturalWidth, img.naturalHeight]);
     assert.deepEqual(size, [1600, 958]);
     await page.screenshot({ path: join(site, "..", engine + ".png") });
+    // A history traversal can freeze and resume both documents without
+    // re-running the host module. Keep the displayed preview and port live.
+    for (const target of [page.frames()[1], page]) {
+      await target.evaluate(() => {
+        dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+        dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      });
+    }
+    assert.equal(await page.locator("#design").count(), 1, "history restore kept the frame");
+    await expect(frame.getByRole("img", { name: "gold-preview.fig" })).toBeVisible();
     await assert.rejects(page.evaluate(() => viewer.open(new File(["broken"], "broken.fig"))), /Cannot preview/);
     assert.deepEqual(await page.evaluate(() => opened), ["gold-preview"]);
     const exported = await page.evaluate(async () => {
@@ -219,6 +229,8 @@ async function check(engine) {
     await assert.rejects(page.evaluate(() => viewer.export()), /A file is opening/);
     await page.frames()[1].evaluate(() => {
       if (liveWorkers.size !== 1) throw Error("Expected an active preview worker");
+      dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
       dispatchEvent(new PageTransitionEvent("pagehide"));
       if (liveWorkers.size || document.querySelector("main").childElementCount) throw Error("Frame still active");
     });

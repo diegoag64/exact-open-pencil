@@ -38,7 +38,9 @@ export async function mountWidget(target, url, { signal } = {}) {
     if (loaded) close();
     loaded = true;
   }, options);
-  window.addEventListener("pagehide", close, options);
+  window.addEventListener("pagehide", event => {
+    if (!event.persisted) close();
+  }, options);
   signal?.addEventListener("abort", close, options);
   try {
     editor = await connectOpenPencil(iframe, options);
