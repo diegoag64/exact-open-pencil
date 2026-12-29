@@ -376,7 +376,7 @@ function supportedBox(n) {
     (container(n) && fitsRaster(n.width, n.height)));
 }
 
-function supported(page, scene = graph) {
+function supported(page, scene = graph, checkBox = supportedBox) {
   const layers = page && scene.getChildren(page.id);
   return !(
     !layers ||
@@ -387,7 +387,7 @@ function supported(page, scene = graph) {
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (i !== 0 && !container(layers[0])))) ||
             (n.rotation && !(i === 0 && transformedSection(scene, n))))) ||
-        !supportedBox(n),
+        !checkBox(n),
     )
   );
 }
@@ -453,7 +453,7 @@ const discoveredLibraries = new Map();
 let lastPublication, documentName;
 let browsedVariableId = null;
 
-async function open({ name, data, recovered, documentKind = "design" }) {
+async function open({ name, data, recovered, documentKind = "design" }, { checkBox } = {}) {
   if (session || !/\.(fig|jam|deck)$/i.test(name)) throw Error("Choose a .fig, .jam or .deck document");
   discoveredLibraries.clear();
   lastPublication = null;
@@ -461,7 +461,7 @@ async function open({ name, data, recovered, documentKind = "design" }) {
   graph = archive ? archive.graph : createDocumentGraph(documentKind, "light");
   documentName = name.replace(/\.(fig|jam|deck)$/i, "");
   const [page] = graph.getPages();
-  if (!supported(page)) {
+  if (!supported(page, graph, checkBox)) {
     throw Error("This version supports top-level rectangles, simple ellipses, lines and triangles, vectors, Boolean layers, text, sticky notes, frames, slides, components, component sets, instances and supported section pages");
   }
   // A nested layer's pixels belong to its top-level raster. Invalidate
@@ -2933,7 +2933,10 @@ async function widgetEdit(intent) {
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
   if (message.op === "widgetPreview") return widgetPreview(message.file);
   if (message.op === "widgetOpen") {
-    await open({ name: message.file.name, data: await message.file.arrayBuffer() });
+    // Only widgetImage allocates a raster here, after scaling the whole page.
+    await open({ name: message.file.name, data: await message.file.arrayBuffer() }, {
+      checkBox: node => [node.width, node.height].every(size => Number.isFinite(size) && size >= 0),
+    });
     return { state: widgetState(), ...await widgetImage(graph) };
   }
   if (message.op === "widgetMode") {

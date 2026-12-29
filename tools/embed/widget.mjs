@@ -32,9 +32,9 @@ async function serve() {
 const pageSite = await serve(), frameSite = await serve();
 const widget = frameSite.origin + "/widget/";
 
-async function mount(page, edit = false) {
+async function mount(page, edit = false, file = fixture) {
   await page.goto(pageSite.origin + "/host");
-  await page.locator("input").setInputFiles(fixture);
+  await page.locator("input").setInputFiles(file);
   await page.evaluate(async ({ url, edit }) => {
     const { mountWidget } = await import("/widget/host.mjs");
     window.input = document.querySelector("input").files[0];
@@ -53,6 +53,36 @@ async function mount(page, edit = false) {
     viewer.on("opened", ({ name }) => opened.push(name));
     viewer.on("edited", ({ edited }) => edits.push(edited));
   }, { url: widget, edit });
+}
+
+async function artwork(page, name) {
+  await mount(page, true, join(site, "..", name + ".fig"));
+  await page.evaluate(() => viewer.open(input));
+  const frame = page.frameLocator("#design");
+  const add = frame.getByRole("button", { name: "Add rectangle" });
+  const preview = () => frame.locator("img").evaluate(img => {
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let blue = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 2] - data[i] > 90) blue++;
+    }
+    return { width: canvas.width, blue };
+  });
+  const before = await preview();
+  if (name === "large") assert.equal(before.width, 1600);
+  assert.equal(before.blue, 0);
+  await add.click();
+  await expect(add).toBeEnabled();
+  assert.ok((await preview()).blue > 100, name + " displays the inserted rectangle");
+  await frame.getByRole("button", { name: "Undo" }).click();
+  await expect(add).toBeEnabled();
+  assert.deepEqual(await preview(), before);
+  console.log("PASS visible edit and undo", name);
 }
 
 async function editable(page, engine) {
@@ -357,6 +387,7 @@ async function check(engine) {
     await assert.rejects(page.evaluate(() => viewer.export()), /closed/);
     console.log("PASS frame replacement and host pagehide");
 
+    await artwork(page, "large");
     await editable(page, engine);
 
     await mount(page, true);

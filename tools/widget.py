@@ -11,6 +11,8 @@ check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
 with tempfile.TemporaryDirectory(dir=WORK) as path:
     site = Path(path) / "site"
     subprocess.run([sys.executable, ROOT / "tools/file.py", "--build", site], check=True)
+    subprocess.run([runtime(), "-e", (ROOT / "tools/embed/fixtures.mjs").read_text(), path],
+                   cwd=SOURCE, check=True)
     subprocess.run(["node", ROOT / "tools/embed/widget.mjs", SOURCE, site, SOURCE / FIXTURE],
                    check=True, timeout=150)
     subprocess.run([runtime(), "-e", (ROOT / "tools/embed/reopen.mjs").read_text(), path],
