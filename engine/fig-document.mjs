@@ -2879,38 +2879,71 @@ async function samplePresentationTransition(state, { fromSlideId, time, options,
 async function widgetPreview(file) {
   const document = await openArchive(await file.arrayBuffer());
   try {
-    const scene = document.graph;
-    const [page] = scene.getPages();
     await fonts();
-    return await withHeadlessExport(async (renderer, ck) => {
-      const ids = page.childIds;
-      await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
-      await renderer.prepareForExport(scene, page.id, ids);
-      const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => exportBounds(scene, ids));
-      const color = toExtendedSRGB(getPageColor(page), scene.documentColorSpace);
-      const w = bounds ? bounds.maxX - bounds.minX : 1;
-      const h = bounds ? bounds.maxY - bounds.minY : 1;
-      const scale = Math.min(2, 1600 / w, 1600 / h);
-      const width = Math.min(1600, Math.ceil(w * scale)), height = Math.min(1600, Math.ceil(h * scale));
-      if (!fitsRaster(width, height)) throw new UnsupportedPage();
-      const png = renderToBytes(ck, renderer, {
-        graph: scene, pageId: page.id, width, height,
-        setup(canvas) {
-          canvas.clear(ck.Color4f(color.r, color.g, color.b, 1));
-          canvas.scale(scale, scale);
-          if (bounds) canvas.translate(-bounds.minX, -bounds.minY);
-        },
-      }, { format: "PNG", quality: 100, trimTransparent: false });
-      if (!png) throw new UnsupportedPage();
-      return png;
-    });
+    return (await widgetImage(document.graph)).png;
   } finally {
     document.close();
   }
 }
 
+async function widgetImage(scene) {
+  const [page] = scene.getPages();
+  return withHeadlessExport(async (renderer, ck) => {
+    const ids = page.childIds;
+    await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
+    await renderer.prepareForExport(scene, page.id, ids);
+    const bounds = withTextInkMeasurer(node => measureInk(renderer, node), () => exportBounds(scene, ids));
+    const color = toExtendedSRGB(getPageColor(page), scene.documentColorSpace);
+    const w = bounds ? bounds.maxX - bounds.minX : 1;
+    const h = bounds ? bounds.maxY - bounds.minY : 1;
+    const scale = Math.min(2, 1600 / w, 1600 / h);
+    const width = Math.min(1600, Math.ceil(w * scale)), height = Math.min(1600, Math.ceil(h * scale));
+    if (!fitsRaster(width, height)) throw new UnsupportedPage();
+    const png = renderToBytes(ck, renderer, {
+      graph: scene, pageId: page.id, width, height,
+      setup(canvas) {
+        canvas.clear(ck.Color4f(color.r, color.g, color.b, 1));
+        canvas.scale(scale, scale);
+        if (bounds) canvas.translate(-bounds.minX, -bounds.minY);
+      },
+    }, { format: "PNG", quality: 100, trimTransparent: false });
+    if (!png) throw new UnsupportedPage();
+    return { png, bounds };
+  });
+}
+
+function widgetState() {
+  const { dirty, revision, undo, redo } = view.snapshot();
+  return { dirty, revision, undo, redo };
+}
+
+async function widgetEdit(intent) {
+  if (!["create", "undo", "redo"].includes(intent.kind)) throw Error("Unsupported widget action");
+  const result = view.apply(view.request(intent));
+  if (result.reason) throw Error(result.reason);
+  // A rendering failure must never hide a committed edit from the host.
+  const state = widgetState();
+  try {
+    return { state, ...await widgetImage(graph) };
+  } catch {
+    return { state };
+  }
+}
+
 export async function dispatch(message, rasterizer, onProgress, nativeTransfer) {
   if (message.op === "widgetPreview") return widgetPreview(message.file);
+  if (message.op === "widgetOpen") {
+    await open({ name: message.file.name, data: await message.file.arrayBuffer() });
+    return { state: widgetState(), ...await widgetImage(graph) };
+  }
+  if (message.op === "widgetMode") {
+    view.detach();
+    view = session.attach("canvas", message.mode === "edit" ? "edit" : "read");
+    return widgetState();
+  }
+  // The widget can keep editing while its host holds the previous save
+  // ticket. beginSave captures the history cursor that ack will commit.
+  if (message.op === "widgetEdit") return widgetEdit(message.intent);
   if (["scrubMotion", "samplePresentation", "samplePresentationTransition"].includes(message.op)) {
     if (!view || chapters) throw Error(message.op === "scrubMotion" ? "No motion view" : "No presentation view");
     const current = view.snapshot();
@@ -2957,6 +2990,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
       throw Error("Invalid save acknowledgement");
     ticket.complete(message.written);
     ticket = null;
+    if (message.widget) return widgetState();
     return projection();
   }
   // A recovery draft writes the same bytes as Save without beginning one.

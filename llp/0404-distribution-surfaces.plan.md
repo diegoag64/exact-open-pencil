@@ -14,6 +14,7 @@
 | `0404/local-widget` | A host mounts a read-only first-page FIG preview, can retrieve its original File, rejects other origins and windows, keeps documents separate and closes pending work on teardown. (Step 1) | `python3 tools/parity/scratch.py run python3 tools/widget.py` | holds |
 | `0404/offline-reload` | After activation the static workspace reloads offline, restores a local edit, rejects stale engine bytes and retires the previous cache only after controlled editors close. (Steps 1 and 3) | `python3 tools/parity/scratch.py run python3 tools/offline.py` | holds |
 | `0404/reference-consent` | In the pinned reference, local logging defaults on, the official anonymous ping is independent of opt-in usage and explicit reports carry only the selected data and consented ID. (Step 2) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs` | holds |
+| `0404/editable-frame` | A local FIG frame switches between edit and view, keeps newer edits dirty across host saves, refuses unsaved replacement and tears down outstanding work. (Step 3) | `python3 tools/parity/scratch.py run python3 tools/widget.py` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -40,7 +41,7 @@ to close. The in-app update prompt and periodic checks remain open.
 [Local widget and host lifecycle](../evidence/0404.md#local-widget-and-host-lifecycle)
 uses the pinned public embed package with the published web worker in
 headless Chromium and WebKit. The viewer covers local FIG preview and
-export. Editable embedding and host saves remain engine-only.
+export.
 
 [Diagnostics and consent inventory](../evidence/0404.md#step-2-diagnostics-and-consent)
 checks pinned source modules with a local request sink in headless Chromium
@@ -50,5 +51,14 @@ still permits an explicit report. The Exact port has no sharing client.
 Contract, web, macOS and test checks passed. Hostless verify remains
 incomplete. The capture covers the reference requests only.
 
-Next open step: verify the editable standalone frame with a real local
-document, including permission changes, host saves and teardown (Step 3).
+[Editable frame](../evidence/0404.md#step-3-editable-frame) extends the
+viewer that refused save-enabled opens. Chromium and WebKit edited the
+local fixture, switched access during a delayed save, retried a rejected
+write and closed with pending work. The reference reader reopened both
+saves and the export from each browser. Removing either the host access
+check or the unsaved replacement guard failed the probe. The capture
+shows the first-page rectangle edit. Contract, web, macOS and test
+passed. Hostless verify still lacks the newDesign provider.
+
+Next open step: exercise the in-app update prompt and periodic checks
+against the offline shell with a dirty local document (Step 3).

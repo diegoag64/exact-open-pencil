@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
 
@@ -32,17 +32,160 @@ async function serve() {
 const pageSite = await serve(), frameSite = await serve();
 const widget = frameSite.origin + "/widget/";
 
-async function mount(page) {
+async function mount(page, edit = false) {
   await page.goto(pageSite.origin + "/host");
   await page.locator("input").setInputFiles(fixture);
-  await page.evaluate(async url => {
+  await page.evaluate(async ({ url, edit }) => {
     const { mountWidget } = await import("/widget/host.mjs");
     window.input = document.querySelector("input").files[0];
     window.opened = [];
     window.controller = new AbortController();
-    window.viewer = await mountWidget("#design", url, { signal: controller.signal });
+    window.edits = [];
+    window.kept = [];
+    window.viewer = await mountWidget("#design", url, {
+      signal: controller.signal,
+      mode: edit ? "edit" : "view",
+      async save({ file }) {
+        kept.push(file);
+        await window.write?.promise;
+      },
+    });
     viewer.on("opened", ({ name }) => opened.push(name));
-  }, widget);
+    viewer.on("edited", ({ edited }) => edits.push(edited));
+  }, { url: widget, edit });
+}
+
+async function editable(page, engine) {
+  await mount(page, true);
+  await page.evaluate(() => viewer.open(input, { save: true }));
+  const frame = page.frameLocator("#design");
+  const child = page.frames()[1];
+  const button = name => frame.getByRole("button", { name, exact: true });
+  const add = button("Add rectangle"), save = button("Save");
+  const state = frame.getByRole("status");
+  await expect(state).toHaveText("Saved");
+  assert.deepEqual(await page.evaluate(() => opened), ["gold-preview"]);
+  await add.click();
+  await expect(state).toHaveText("Unsaved");
+  await button("Undo").click();
+  await expect(state).toHaveText("Saved");
+  await button("Redo").click();
+  await expect(state).toHaveText("Unsaved");
+  await expect(add).toBeEnabled();
+  await expect.poll(() => page.evaluate(() => edits)).toEqual([true, false, true]);
+  await page.screenshot({ path: join(site, "..", engine + "-edit.png") });
+
+  await assert.rejects(page.evaluate(() => viewer.open(input)), /unsaved/i);
+  await assert.rejects(page.evaluate(() => viewer.setMode("owner")), /mode/i);
+  await page.evaluate(() => viewer.setMode("view"));
+  await expect(add).toBeDisabled();
+  await expect(save).toBeDisabled();
+  await child.evaluate(origin => {
+    for (const [source, sender, version] of [[window, origin, 1], [parent, location.origin, 1], [parent, origin, 2]]) {
+      dispatchEvent(new MessageEvent("message", {
+        source, origin: sender, data: { pencilWidget: version, mode: "edit" }, ports: [new MessageChannel().port2],
+      }));
+    }
+    // Bypass the native disabled control to exercise the command guard too.
+    document.querySelector("button").dispatchEvent(new MouseEvent("click"));
+  }, pageSite.origin);
+  await child.evaluate(() => dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true })));
+  // Even a request from the bound frame cannot write after a downgrade.
+  await page.evaluate(() => {
+    const data = { openpencil: 1, id: "denied", method: "save", params: { file: input } };
+    dispatchEvent(new MessageEvent("message", { source: viewer.iframe.contentWindow,
+      origin: new URL(viewer.iframe.src).origin, data }));
+  });
+  await expect(state).toHaveText("View only · Unsaved");
+  await expect(add).toBeDisabled();
+  assert.equal(await page.evaluate(() => kept.length), 0);
+  await page.evaluate(() => viewer.setMode("edit"));
+  await expect(add).toBeEnabled();
+  console.log("PASS edit history, dirty replacement refusal and permission changes");
+
+  await page.evaluate(() => { window.write = Promise.withResolvers(); });
+  await save.click();
+  await expect.poll(() => page.evaluate(() => kept.length)).toBe(1);
+  await expect(state).toHaveText("Saving…");
+  await expect(save).toBeDisabled();
+  await assert.rejects(page.evaluate(() => viewer.export()), /saving/i);
+  await page.evaluate(() => write.reject(Error("Full")));
+  await expect(state).toHaveText("Save failed");
+  assert.deepEqual(await page.evaluate(() => edits), [true, false, true]);
+  await page.evaluate(() => { window.write = Promise.withResolvers(); });
+  await save.focus();
+  await page.keyboard.press("Meta+s");
+  await expect.poll(() => page.evaluate(() => kept.length)).toBe(2);
+  await add.click();
+  await expect(add).toBeEnabled();
+  await page.evaluate(() => viewer.setMode("view"));
+  await expect(state).toHaveText("View only · Saving…");
+  await page.evaluate(() => write.resolve());
+  await expect(state).toHaveText("View only · Unsaved");
+  await page.evaluate(() => viewer.setMode("edit"));
+  await expect(state).toHaveText("Unsaved");
+  await save.click();
+  await expect(state).toHaveText("Saved");
+  await expect.poll(() => page.evaluate(() => edits)).toEqual([true, false, true, false]);
+  assert.equal(await page.evaluate(() => kept.length), 3);
+  console.log("PASS rejected write, keyboard retry and delayed checkpoint");
+
+  await assert.rejects(page.evaluate(() => viewer.open(new File(["broken"], "bad.fig"))), /Cannot preview/);
+  assert.equal(await child.evaluate(() => liveWorkers.size), 1);
+  await button("Undo").click();
+  await expect(state).toHaveText("Unsaved");
+  await expect(add).toBeEnabled();
+  await page.evaluate(async () => { window.copy = await viewer.export(); });
+  await expect(state).toHaveText("Saved");
+  await expect.poll(() => page.evaluate(() => edits)).toEqual([true, false, true, false, true, false]);
+  // Reopen the actual Files independently in the pinned reference reader.
+  for (const key of [1, 2, "export"]) {
+    const [name, type, url] = await page.evaluate(async key => {
+      const file = key === "export" ? copy : kept[key];
+      const reader = new FileReader();
+      const done = new Promise(resolve => reader.onload = () => resolve(reader.result));
+      reader.readAsDataURL(file);
+      return [file.name, file.type, await done];
+    }, key);
+    assert.equal(name, "gold-preview.fig");
+    assert.equal(type, "application/octet-stream");
+    await writeFile(join(site, "..", engine + "-" + key + ".fig"), Buffer.from(url.split(",")[1], "base64"));
+  }
+  await page.evaluate(() => viewer.setMode("view"));
+  await page.evaluate(() => viewer.open(copy));
+  await expect(add).toBeDisabled();
+  await expect(state).toHaveText("View only · Saved");
+  await page.evaluate(() => viewer.setMode("edit"));
+  await add.click();
+  await expect(state).toHaveText("Unsaved");
+  await expect(save).toBeHidden();
+  await expect(add).toBeEnabled();
+  await page.keyboard.press("Meta+s");
+  await page.evaluate(() => viewer.export());
+  assert.equal(await page.evaluate(() => kept.length), 3, "new open dropped the host save grant");
+  assert.deepEqual(await child.evaluate(async () => [
+    localStorage.length, (await indexedDB.databases()).length, (await navigator.serviceWorker.getRegistrations()).length,
+  ]), [1, 0, 0]);
+  console.log("PASS export, failed replacement, per-open save grant and storage isolation");
+
+  await page.evaluate(() => {
+    window.write = Promise.withResolvers();
+    return viewer.open(input, { save: true });
+  });
+  await add.click();
+  await save.click();
+  await expect.poll(() => page.evaluate(() => kept.length)).toBe(4);
+  const before = await page.evaluate(() => edits);
+  await child.evaluate(() => {
+    dispatchEvent(new PageTransitionEvent("pagehide"));
+    if (liveWorkers.size || document.querySelector("main").childElementCount) throw Error("Editor still active");
+  });
+  await page.evaluate(() => write.resolve());
+  await page.evaluate(() => controller.abort());
+  await expect(page.locator("iframe")).toHaveCount(0);
+  await assert.rejects(page.evaluate(() => viewer.export()), /closed/);
+  assert.deepEqual(await page.evaluate(() => edits), before);
+  console.log("PASS teardown during save and late host acknowledgement");
 }
 
 async function boundaries(page) {
@@ -113,6 +256,7 @@ async function check(engine) {
     await boundaries(page);
     await assert.rejects(page.evaluate(() => viewer.export()), /No document is open/);
     await assert.rejects(page.evaluate(() => viewer.open(input, { save: true })), /read-only/);
+    await assert.rejects(page.evaluate(() => viewer.setMode("edit")), /read-only/);
     await assert.rejects(page.evaluate(() => viewer.open("bytes")), /bad arguments/);
     await assert.rejects(page.evaluate(() => viewer.open(new File([], "test.txt"))), /Choose a FIG/);
     await assert.rejects(page.evaluate(() => {
@@ -213,7 +357,9 @@ async function check(engine) {
     await assert.rejects(page.evaluate(() => viewer.export()), /closed/);
     console.log("PASS frame replacement and host pagehide");
 
-    await mount(page);
+    await editable(page, engine);
+
+    await mount(page, true);
     const hold = Promise.withResolvers();
     const started = Promise.withResolvers();
     await page.route("**/engine/worker.js", async route => {
@@ -225,6 +371,7 @@ async function check(engine) {
       window.pending = viewer.open(input).then(() => "unexpected open", error => error.message);
     });
     await started.promise;
+    await assert.rejects(page.evaluate(() => viewer.setMode("view")), /Cannot change/);
     await assert.rejects(page.evaluate(() => viewer.open(input)), /A file is opening/);
     await assert.rejects(page.evaluate(() => viewer.export()), /A file is opening/);
     await page.frames()[1].evaluate(() => {
@@ -235,11 +382,13 @@ async function check(engine) {
       if (liveWorkers.size || document.querySelector("main").childElementCount) throw Error("Frame still active");
     });
     const closed = await page.evaluate(() => {
+      window.changing = viewer.setMode("view").then(() => "unexpected change", error => error.message);
       controller.abort();
       return pending;
     });
     hold.resolve();
     assert.match(closed, /closed/);
+    assert.match(await page.evaluate(() => changing), /closed/);
     await expect(page.locator("iframe")).toHaveCount(0);
     assert.deepEqual(await page.evaluate(() => opened), []);
     await assert.rejects(page.evaluate(async () => {
