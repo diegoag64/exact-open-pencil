@@ -38,6 +38,9 @@ async function checkComments(host, guest) {
   const post = guest.getByRole("button", { name: "Post comment" });
   const comments = page => page.getByRole("list", { name: "Comments on this page" }).getByRole("listitem");
   assert.equal(await composer.count(), 1, "joined room is missing the comment composer");
+  await host.waitForFunction(() => !workspace.busy);
+  await host.evaluate(() => workspace.command("saveCopy"));
+  await host.waitForFunction(() => !workspace.busy && !workspace.state.dirty);
   await composer.fill("   ");
   await expect(post).toBeDisabled();
   await composer.press("Enter");
@@ -66,7 +69,7 @@ async function checkComments(host, guest) {
     assert.equal(await comments(page).locator("p").textContent(), "Check the spacing\n<16 px>");
   }
   await expect(hostComposer).toHaveValue("Looks good");
-  await host.waitForFunction(() => !workspace.busy);
+  await host.waitForFunction(() => !workspace.busy && workspace.state.dirty);
   await host.getByRole("button", { name: "Post comment" }).click();
   await expect(hostComposer).toHaveValue("");
   for (const page of [guest, host]) {
