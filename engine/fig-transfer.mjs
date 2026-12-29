@@ -15,6 +15,7 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
 import { convertColor } from "@open-pencil/scene-graph/color";
 import { BLACK } from "@open-pencil/scene-graph/constants";
+import { getAxisAlignedBoundsInParent } from "@open-pencil/scene-graph/coordinate";
 import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
@@ -247,7 +248,18 @@ async function checkClipboardExpansion(binary, maxBytes, signal) {
   }
 }
 
-async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetColorSpace) {
+function centerOffscreenRoots(graph, rootIds, viewport) {
+  const { x, y, width, height } = viewport;
+  if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0 || !rootIds.length) return;
+  const roots = rootIds.map(id => graph.getNode(id));
+  const box = getAxisAlignedBoundsInParent(roots, graph.rootId, graph);
+  if (box.x < x + width && x < box.x + box.width && box.y < y + height && y < box.y + box.height) return;
+  const dx = x + (width - box.width) / 2 - box.x;
+  const dy = y + (height - box.height) / 2 - box.y;
+  for (const node of roots) graph.updateNode(node.id, { x: node.x + dx, y: node.y + dy });
+}
+
+async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetColorSpace, state, viewport) {
   const kiwi = figFileKind(binary) === "design";
   if (!kiwi && meta.dataType !== "scene") throw unsupported();
   if (typeof meta.fileKey !== "string" || !meta.fileKey || !Number.isSafeInteger(meta.pasteID) ||
@@ -290,6 +302,9 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
   const source = meta.fileKey === clipboardFileKey ? meta.portSource : null;
   const sourceDocId = typeof source?.doc === "string" ? source.doc : undefined;
   const sourcePageId = typeof source?.page === "string" ? source.page : undefined;
+  // Translate the detached fragment once, before allocating IDs and recording Paste.
+  if (viewport && sourceDocId === state.doc && sourcePageId && sourcePageId !== state.page)
+    centerOffscreenRoots(graph, rootIds, viewport);
   const nodes = [], seen = new Set();
   const pending = rootIds.map(id => [id, sourcePageId]).reverse();
   for (const id of [...dependencyPageIds].reverse()) {
@@ -340,7 +355,7 @@ export function imageCropWindow(graph, node, index) {
   return { x, y, width, height };
 }
 
-export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage,
+export function figTransferDocument({ graph, view, state, handleStore, signal, decodeImage, validateRaster, validatePage, pasteViewport,
   isWholeLayer }) {
   const { doc: id, page } = state;
   const issued = new Set();
@@ -460,7 +475,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       return previous !== null && current !== null && previous.assetType === current.assetType &&
         isEqual(previous.nodes, current.nodes) && isEqual(previous.blobs, current.blobs);
     },
-    decodeClipboard: (envelope, options) => decodeClipboard(envelope, options, graph.documentColorSpace),
+    decodeClipboard: (envelope, options) => decodeClipboard(envelope, options, graph.documentColorSpace, state, pasteViewport),
     get nodes() { return transferNodes(); },
     nextId: () => graph.nextNodeId(issued),
     deriveId(id, allocated) {
