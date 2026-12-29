@@ -8075,6 +8075,7 @@ class Workspace {
     const draft = entry.draft;
     const value = entry.input.valueAsNumber;
     const current = layoutFieldValue(row, entry.field);
+    if (entry.field === "minWidth" && Math.fround(value) === 0) return;
     if ((this.busy && !this.editing) || draft?.tab !== this.active || draft?.id !== row?.id ||
         current == null || value === current ||
         !Number.isFinite(Math.fround(value)) || value < 0 || entry.input.validity.rangeOverflow) return;

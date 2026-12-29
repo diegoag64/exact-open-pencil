@@ -1877,7 +1877,8 @@ try {
     await menu.selectOption({ label: "Add min width" });
     history.push({ kind: "layout", id, field: "minWidth", value: limits[1] });
     await check(1);
-    for (const [draft, key] of [["104", "Escape"], ["", "Enter"], ["-1", "Enter"], ["1000001", "Enter"]]) {
+    for (const [draft, key] of [["104", "Escape"], ["", "Enter"], ["-1", "Enter"], ["0", "Enter"],
+      ["1e-50", "Enter"], ["1000001", "Enter"]]) {
       await input.fill(draft);
       await input.press(key);
       await check(1);

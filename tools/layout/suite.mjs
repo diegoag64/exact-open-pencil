@@ -589,7 +589,8 @@ function settledFixture(build, changes) {
   assert.equal(view.snapshot().undo, null);
   assert.equal(view.snapshot().dirty, false);
   edit("layoutMode", "VERTICAL");
-  for (const value of [-1, NaN, Infinity, MAX_LAYOUT_LENGTH + 1, "4", false]) refused("invalid", "minWidth", value);
+  for (const value of [-1, 0, 1e-50, NaN, Infinity, MAX_LAYOUT_LENGTH + 1, "4", false])
+    refused("invalid", "minWidth", value);
   assert.equal(edit("minWidth", null).revision, 1);
   for (const value of [-1, NaN, Infinity, 1e39, "4", null]) refused("invalid", "itemSpacing", value);
   refused("invalid", "gridRowGap", 4);

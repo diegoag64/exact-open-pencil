@@ -83,7 +83,7 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 34. Keep the open padding or gap editor focused and anchored to the displayed tick while panning. Follow the preview through pointer release and delayed camera updates. Check further typing, lost capture, Escape, one-step commit, history and FIG reopen.
 
-35. Add and remove a minimum width from the Width menu on an editable top-level auto-layout frame. Start at the rounded width, keep the current sizing mode and allow numeric edits in Min W. Compare cancellation, reflow, history and FIG reopen with pinned Vue and Core.
+35. Add and remove a minimum width from the Width menu on an editable top-level auto-layout frame. Start at the rounded width, keep the current sizing mode and allow positive numeric edits in Min W. FIG reserves zero for an absent minimum. Compare cancellation, reflow, history and FIG reopen with pinned Vue and Core.
 
 **Next:** Add maximum width to the same inspector. Compare the pinned actions and Core boxes when a Hug frame reaches the cap, including a frame with an existing minimum. Check cancellation, history and both limits on FIG reopen. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
