@@ -1,8 +1,8 @@
 // An account-free room on the pinned OpenPencil Yjs protocol and shared tree.
 import { openCollabRoom, roomDocumentData } from "@open-pencil/collab";
 import {
-  byCreatedAt, commentAnchor, commentPosition, commentTimestamp, createCommentReply, createCommentThread, deleteCommentThread,
-  findLiveCommentThread, replyToCommentThread, resolveCommentThread,
+  byCreatedAt, commentAnchor, commentPosition, commentThreadNumbers, commentTimestamp, createCommentReply,
+  createCommentThread, deleteCommentThread, findLiveCommentThread, replyToCommentThread, resolveCommentThread,
 } from "@open-pencil/scene-graph/comments";
 import { isEqual } from "es-toolkit/predicate";
 import { isRoomId, LOCAL_ORIGIN, nameForGuest } from "./room-info.mjs";
@@ -223,11 +223,18 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
       setComment({ ...deleteCommentThread(findComment(id)), updatedAt: commentTimestamp() });
     },
     commentPosition: thread => commentPosition(document.editor.graph, thread),
-    getComments({ pageId, includeResolved = false } = {}) {
+    getComments({ pageId, includeResolved = false, numbered = false } = {}) {
       if (!available()) return [];
-      return structuredClone(document.getComments().filter(thread => !thread.deleted &&
+      const all = document.getComments();
+      const threads = structuredClone(all.filter(thread => !thread.deleted &&
         (pageId === undefined || thread.pageId === pageId) && (includeResolved || !thread.resolved))
         .sort(byCreatedAt));
+      if (numbered) {
+        // Deleted threads reserve their numbers. Only annotate the live copies sent to Share.
+        const numbers = commentThreadNumbers(all);
+        for (const thread of threads) thread.number = numbers.get(thread.id);
+      }
+      return threads;
     },
     setGuestName(name) {
       if (left) return false;

@@ -12,10 +12,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let inspectorContent = InspectorContent()
   private let inspectorScroll = NSScrollView()
   private final class LayerButton: NSButton {
-    var selectWithModifiers: ((NSEvent.ModifierFlags) -> Void)?
+    weak var board: Board?
+    var layerID = ""
     override func mouseDown(with event: NSEvent) {
-      if isEnabled { selectWithModifiers?(event.modifierFlags) }
+      if isEnabled { board?.beginLayerPress(layerID, event) }
     }
+    override func mouseDragged(with event: NSEvent) { board?.trackLayerPress(layerID, event) }
+    override func mouseUp(with event: NSEvent) { board?.endLayerPress(layerID, event) }
   }
   private let layersScroll = NSScrollView()
   private let layersContent = InspectorContent()
@@ -61,7 +64,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         button.alignment = .natural
         button.target = self
         button.action = #selector(activateLayer(_:))
-        button.selectWithModifiers = { [weak self] flags in self?.pickLayer(id, flags: flags) }
+        button.board = self
+        button.layerID = id
         layersContent.addSubview(button)
         layerButtons[id] = button
       }
@@ -73,8 +77,65 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  @objc private func activateLayer(_ sender: NSButton) {
-    (sender as? LayerButton)?.selectWithModifiers?([])
+  @objc private func activateLayer(_ sender: LayerButton) {
+    pickLayer(sender.layerID, flags: [])
+  }
+
+  // Defer picking until release. Dragging an unselected row keeps the current selection.
+  private var layerPress: (id: String, point: CGPoint, flags: NSEvent.ModifierFlags, moved: Bool)?
+  private weak var layerDrop: LayerButton? {
+    didSet {
+      oldValue?.highlight(false)
+      layerDrop?.highlight(true)
+    }
+  }
+  private func cancelLayerPress() {
+    layerPress = nil
+    layerDrop = nil
+  }
+  private func beginLayerPress(_ id: String, _ event: NSEvent) {
+    cancelLayerPress()
+    if (busy && !editingInspector) || hasMarkedText() {
+      pickLayer(id, flags: event.modifierFlags)
+      return
+    }
+    guard !closed, start == nil, state?.tour == false, window?.makeFirstResponder(self) == true else { return }
+    layerPress = (id, event.locationInWindow, event.modifierFlags, false)
+  }
+  private func trackLayerPress(_ id: String, _ event: NSEvent) {
+    guard let press = layerPress, press.id == id else { return }
+    let point = event.locationInWindow
+    guard press.moved || hypot(point.x - press.point.x, point.y - press.point.y) >= 4 else { return }
+    layerPress?.moved = true
+    layerDrop = nil
+    guard !busy || editingInspector, let state, let target = window?.contentView?.hitTest(point) as? LayerButton,
+          target.board === self, target.layerID != id else { return }
+    let y = target.convert(point, from: nil).y
+    guard abs(y - target.bounds.midY) <= target.bounds.height / 4,
+          let root = state.rows.first, let source = state.rows.layer(id),
+          source.movableFrame == true, state.rows.ancestors(of: id).contains(root.id),
+          let parent = state.rows.layer(target.layerID), parent.frame == true,
+          parent.locked != true, parent.ownsGaps != true,
+          !state.rows.ancestors(of: parent.id).contains(id) else { return }
+    // Only nest where the engine can still project both subtrees in Layers.
+    if parent.id != root.id {
+      guard let destination = parent.acceptsFrame, let requirement = source.nestInto,
+            destination == .clipped || requirement == .contained else { return }
+    }
+    layerDrop = target
+  }
+  private func endLayerPress(_ id: String, _ event: NSEvent) {
+    defer { cancelLayerPress() }
+    trackLayerPress(id, event)
+    guard let press = layerPress, press.id == id, !closed, !panelsHidden else { return }
+    if !press.moved {
+      pickLayer(id, flags: press.flags)
+    } else if let target = layerDrop {
+      afterInspector { [weak self] in
+        guard let self, self.layerButtons[target.layerID] === target, self.layerButtons[id] != nil else { return }
+        self.apply(["kind": "reparent", "id": id, "parentId": target.layerID, "index": 0])
+      }
+    }
   }
 
   private func pickLayer(_ id: String, flags: NSEvent.ModifierFlags) {
@@ -143,6 +204,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     themedContent?.appearance = scheme
   }
   @objc private func lostMoveWindow(_ notification: Notification) {
+    cancelLayerPress()
     cancelPaintSample()
     resetCaretBlink()
     clearHover()
@@ -621,6 +683,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var filename = ""
   private(set) var state: Snapshot? {
     didSet {
+      if let resize = resizeDraft, state?.selection != [resize.layer.id] ||
+         state?.revision != resize.revision || state?.visit != resize.visit ||
+         state?.page != resize.page || (state?.activePane ?? 0) != resize.index {
+        cancelOperation(nil)
+      }
+      // Blurring a Properties field can commit between mouse-down and release.
+      if !editingInspector { cancelLayerPress() }
       if oldValue?.selection != state?.selection || oldValue?.textTarget != state?.textTarget ||
          oldValue?.page != state?.page || oldValue?.activePane != state?.activePane ||
          oldValue?.textLink?.value != state?.textLink?.value || oldValue?.textLink?.type != state?.textLink?.type {
@@ -1034,6 +1103,71 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private var shapeDraft: ShapeDraft?
+  private struct ResizeHandle {
+    // Direction from the center. Zero leaves that axis centered.
+    let x, y: CGFloat
+    static let all = [
+      ResizeHandle(x: -1, y: -1), ResizeHandle(x: 0, y: -1), ResizeHandle(x: 1, y: -1),
+      ResizeHandle(x: 1, y: 0), ResizeHandle(x: 1, y: 1), ResizeHandle(x: 0, y: 1),
+      ResizeHandle(x: -1, y: 1), ResizeHandle(x: -1, y: 0)
+    ]
+
+    func center(in box: CGRect) -> CGPoint {
+      CGPoint(x: box.midX + x * box.width / 2, y: box.midY + y * box.height / 2)
+    }
+
+    static func hit(_ point: CGPoint, in box: CGRect) -> ResizeHandle? {
+      guard max(box.width, box.height) >= 10 else { return nil }
+      var closest: ResizeHandle?
+      var reach: CGFloat = 7.5
+      for handle in all {
+        let center = handle.center(in: box)
+        let distance = hypot(point.x - center.x, point.y - center.y)
+        if distance <= reach {
+          closest = handle
+          reach = distance
+        }
+      }
+      return closest
+    }
+
+    func resize(_ box: CGRect, dx: CGFloat, dy: CGFloat, aspect: CGFloat?) -> CGRect {
+      var width = box.width + x * dx
+      var height = box.height + y * dy
+      // Keep sizes signed until the opposite anchor is fixed, even when crossing it.
+      if let aspect {
+        let signX: CGFloat = width < 0 ? -1 : 1
+        let signY: CGFloat = height < 0 ? -1 : 1
+        if y == 0 || (x != 0 && abs(width) >= abs(height) * aspect) {
+          width = signX * max(abs(width), 1, aspect)
+          height = signY * abs(width) / aspect
+        } else {
+          height = signY * max(abs(height), 1, 1 / aspect)
+          width = signX * abs(height) * aspect
+        }
+      }
+      let left = box.minX + (1 - x) * (box.width - width) / 2
+      let top = box.minY + (1 - y) * (box.height - height) / 2
+      return CGRect(x: left + min(0, width), y: top + min(0, height),
+                    width: max(1, abs(width)), height: max(1, abs(height)))
+    }
+  }
+  private struct ResizeDraft {
+    let tab, page: String
+    let index, visit, revision: Int
+    let pane: Pane
+    let layer: Layer
+    let handle: ResizeHandle
+    var point: CGPoint?
+    var box: CGRect
+
+    func bounds(from start: CGPoint, to point: CGPoint, shift: Bool) -> CGRect {
+      let aspect = layer.resizeAspect ?? (shift ? layer.width / layer.height : nil)
+      return handle.resize(layer.box, dx: (point.x - start.x) / pane.scale,
+                           dy: (point.y - start.y) / pane.scale, aspect: aspect)
+    }
+  }
+  private var resizeDraft: ResizeDraft?
   private var moveTarget: Layer?
   private var moveScale: CGFloat = 1
   private var movePane = 0
@@ -4439,13 +4573,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         context.restoreGState()
       }
       var sizeLayer: Layer?
+      let resize = resizeDraft.flatMap { $0.index == index ? $0 : nil }
       var selectedBounds = CGRect.null
       for row in state.visibleLayers(in: index) {
         let targets = row.selectionRows
         for row in targets where row.hidden != true {
           let highlighted = hover?.index == index && hover?.id == row.id
           guard highlighted || selection.contains(row.id) else { continue }
-          let box = displayedBox(row, in: index)
+          let box = resize.flatMap { $0.layer.id == row.id ? $0.box : nil } ?? displayedBox(row, in: index)
           let axes = previewBox(row.id)?.axes
           let placement = row.transform(at: box.origin, using: axes)
           if selection.contains(row.id) {
@@ -4484,7 +4619,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       if !state.tour && boxDrag == nil {
         if let sizeLayer {
-          drawSizeLabel(displayedBox(sizeLayer, in: index), layer: sizeLayer, in: pane, delta: delta)
+          let box = resize?.box ?? displayedBox(sizeLayer, in: index)
+          drawSizeLabel(box, layer: resize == nil ? sizeLayer : nil, in: pane, delta: delta)
+          let projected = pane.project(box)
+          if sizeLayer.resizable == true, index == (state.activePane ?? 0),
+             start == nil || resize != nil, max(projected.width, projected.height) >= 10 {
+            for handle in ResizeHandle.all {
+              let center = handle.center(in: projected)
+              let marker = CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)
+              Self.selectionColor.setFill()
+              marker.fill()
+              NSColor.white.setFill()
+              marker.insetBy(dx: 1, dy: 1).fill()
+            }
+          }
         } else if selection.count > 1 {
           // The label includes hidden members, but outlines and rulers do not.
           var group = CGRect.null
@@ -5248,6 +5396,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       var urls = files
       if action == "paste", let board {
         guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
+        let pane = panes.isEmpty ? singlePane : panes[state.activePane ?? 0]
+        let corner = pane.unproject(pane.bounds.origin)
+        message["viewport"] = ["x": corner.x, "y": corner.y,
+          "width": pane.bounds.width / pane.scale, "height": pane.bounds.height / pane.scale]
         let entries = try CanvasPasteboard.entries(on: board)
         message["entries"] = entries
         if entries.keys.allSatisfy({ $0 == NSPasteboard.PasteboardType.string.rawValue }) {
@@ -6397,6 +6549,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func resignFirstResponder() -> Bool {
+    cancelLayerPress()
     finishMarkedInput()
     clearSelectedText()
     hand = false
@@ -6406,6 +6559,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func flagsChanged(with event: NSEvent) {
+    if let start, let resize = resizeDraft, let point = resize.point {
+      resizeDraft?.box = resize.bounds(from: start, to: point, shift: event.modifierFlags.contains(.shift))
+      needsDisplay = true
+    }
     if pencilDraft != nil {
       pencilDraft?.straight = event.modifierFlags.contains(.shift)
       needsDisplay = true
@@ -6615,6 +6772,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53 {
+      if layerPress != nil { cancelLayerPress(); return }
       if holdingDragEscape && event.isARepeat { return }
       holdingDragEscape = false
     }
@@ -7839,6 +7997,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return
     }
     selectedGuide = nil
+    if !secondary, !busy, start == nil, pane.scale >= minZoom, index == (state.activePane ?? 0),
+       event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+       state.selection.count == 1, let layer = state.selected, layer.resizable == true,
+       let handle = ResizeHandle.hit(p, in: pane.project(layer.box)) {
+      guard window?.makeFirstResponder(self) == true, !busy else { return }
+      start = p
+      resizeDraft = ResizeDraft(tab: active, page: state.page, index: index, visit: state.visit,
+                                revision: state.revision, pane: pane, layer: layer, handle: handle, box: layer.box)
+      return
+    }
     let delta = displayedPan(in: index)
     let world = CGPoint(x: (p.x - pane.origin.x - delta.x) / pane.scale,
                         y: (p.y - pane.origin.y - delta.y) / pane.scale)
@@ -8107,6 +8275,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       needsDisplay = true
       return
     }
+    if let resize = resizeDraft {
+      resizeDraft?.point = p
+      resizeDraft?.box = resize.bounds(from: start, to: p, shift: event.modifierFlags.contains(.shift))
+      needsDisplay = true
+      return
+    }
     if let draw = shapeDraft {
       shapeDraft?.point = p
       shapeDraft?.geometry = draw.geometry(from: start, to: p, constrain: event.modifierFlags.contains(.shift))
@@ -8313,6 +8487,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       return
     }
+    if let resize = resizeDraft, let start {
+      let end = convert(event.locationInWindow, from: nil)
+      let surfaces = panes.isEmpty ? [singlePane] : panes
+      cancelOperation(nil)
+      guard end != start, !closed, !busy, let state, active == resize.tab, state.page == resize.page,
+            state.visit == resize.visit, state.revision == resize.revision,
+            state.selection == [resize.layer.id], (state.activePane ?? 0) == resize.index,
+            surfaces.indices.contains(resize.index), surfaces[resize.index] == resize.pane else { return }
+      let box = resize.bounds(from: start, to: end, shift: event.modifierFlags.contains(.shift))
+      guard box != resize.layer.box else { return }
+      apply(["kind": "resize", "id": resize.layer.id, "x": box.minX, "y": box.minY,
+             "width": box.width, "height": box.height])
+      return
+    }
     if let draw = shapeDraft, let start {
       let end = convert(event.locationInWindow, from: nil)
       let geometry = draw.geometry(from: start, to: end,
@@ -8487,6 +8675,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     else { commit() }
   }
   override func cancelOperation(_ sender: Any?) {
+    if layerPress != nil { cancelLayerPress(); return }
     if imageCropDraft != nil, let responder = window?.firstResponder,
        responder === imageCropButton || responder === imageCropApply || responder === imageCropCancel {
       cancelImageCrop()
@@ -8495,6 +8684,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     cancelPaintSample()
     drawTool = nil
     shapeDraft = nil
+    resizeDraft = nil
     penDraft = nil
     pathEdit = nil
     penClose = nil

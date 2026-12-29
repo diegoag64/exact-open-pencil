@@ -503,6 +503,12 @@ export const gapLabels = {
   "zh-CN": { HORIZONTAL: "水平间距", VERTICAL: "垂直间距" },
 };
 
+export const variableCollectionLabels = {
+  "en": "Collection", "ar": "المجموعة", "de": "Sammlung", "es": "Colección",
+  "fr": "Collection", "it": "Raccolta", "ja": "コレクション", "ko": "컬렉션",
+  "pl": "Kolekcja", "pt-BR": "Coleção", "ru": "Коллекция", "zh-CN": "集合",
+};
+
 export const variableModeLabels = {
   "en": ["Variable mode", "Inherit", "Unavailable mode"],
   "ar": ["وضع المتغير", "وراثة", "وضع غير متاح"],
@@ -630,18 +636,18 @@ export const styleBindingLabels = {
 };
 
 export const sharedStyleLabels = {
-  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Remove style from file", "Fill", "Stroke", "Text", "Effect", "Grid"],
-  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "إزالة النمط من الملف", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
-  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Stil aus Datei entfernen", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
-  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Eliminar estilo del archivo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
-  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Supprimer le style du fichier", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
-  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Rimuovi stile dal file", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
-  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "ファイルからスタイルを削除", "塗り", "線", "テキスト", "効果", "グリッド"],
-  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "파일에서 스타일 삭제", "채우기", "선", "텍스트", "효과", "그리드"],
-  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Usuń styl z pliku", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
-  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Remover estilo do arquivo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
-  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Удалить стиль из файла", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
-  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "从文件中移除样式", "填充", "描边", "文本", "效果", "网格"],
+  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Rename style", "Remove style from file", "Fill", "Stroke", "Text", "Effect", "Grid"],
+  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "إعادة تسمية النمط", "إزالة النمط من الملف", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
+  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Stil umbenennen", "Stil aus Datei entfernen", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
+  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Renombrar estilo", "Eliminar estilo del archivo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
+  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Renommer le style", "Supprimer le style du fichier", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
+  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Rinomina stile", "Rimuovi stile dal file", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
+  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "スタイル名を変更", "ファイルからスタイルを削除", "塗り", "線", "テキスト", "効果", "グリッド"],
+  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "스타일 이름 바꾸기", "파일에서 스타일 삭제", "채우기", "선", "텍스트", "효과", "그리드"],
+  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Zmień nazwę stylu", "Usuń styl z pliku", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
+  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Renomear estilo", "Remover estilo do arquivo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
+  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Переименовать стиль", "Удалить стиль из файла", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
+  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "重命名样式", "从文件中移除样式", "填充", "描边", "文本", "效果", "网格"],
 };
 
 export const flexAlignmentLabels = {
@@ -1838,18 +1844,18 @@ export const slideMoveLabels = {
 };
 
 export const slideRowLabels = {
-  en: ["Row", "Move to previous row", "Move to next row"],
-  ar: ["الصف", "نقل إلى الصف السابق", "نقل إلى الصف التالي"],
-  de: ["Zeile", "In die vorherige Zeile verschieben", "In die nächste Zeile verschieben"],
-  es: ["Fila", "Mover a la fila anterior", "Mover a la fila siguiente"],
-  fr: ["Ligne", "Déplacer vers la ligne précédente", "Déplacer vers la ligne suivante"],
-  it: ["Riga", "Sposta nella riga precedente", "Sposta nella riga successiva"],
-  ja: ["行", "前の行に移動", "次の行に移動"],
-  ko: ["행", "이전 행으로 이동", "다음 행으로 이동"],
-  pl: ["Wiersz", "Przenieś do poprzedniego wiersza", "Przenieś do następnego wiersza"],
-  "pt-BR": ["Linha", "Mover para a linha anterior", "Mover para a próxima linha"],
-  ru: ["Ряд", "Переместить в предыдущий ряд", "Переместить в следующий ряд"],
-  "zh-CN": ["行", "移至上一行", "移至下一行"],
+  en: ["Row", "Move to previous row", "Move to next row", "Move to new row", "New row position", "At end", "Before row"],
+  ar: ["الصف", "نقل إلى الصف السابق", "نقل إلى الصف التالي", "نقل إلى صف جديد", "موضع الصف الجديد", "في النهاية", "قبل الصف"],
+  de: ["Zeile", "In die vorherige Zeile verschieben", "In die nächste Zeile verschieben", "In eine neue Zeile verschieben", "Position der neuen Zeile", "Am Ende", "Vor Zeile"],
+  es: ["Fila", "Mover a la fila anterior", "Mover a la fila siguiente", "Mover a una fila nueva", "Posición de la fila nueva", "Al final", "Antes de la fila"],
+  fr: ["Ligne", "Déplacer vers la ligne précédente", "Déplacer vers la ligne suivante", "Déplacer vers une nouvelle ligne", "Position de la nouvelle ligne", "À la fin", "Avant la ligne"],
+  it: ["Riga", "Sposta nella riga precedente", "Sposta nella riga successiva", "Sposta in una nuova riga", "Posizione della nuova riga", "Alla fine", "Prima della riga"],
+  ja: ["行", "前の行に移動", "次の行に移動", "新しい行に移動", "新しい行の位置", "末尾", "次の行の前："],
+  ko: ["행", "이전 행으로 이동", "다음 행으로 이동", "새 행으로 이동", "새 행 위치", "맨 끝", "다음 행 앞:"],
+  pl: ["Wiersz", "Przenieś do poprzedniego wiersza", "Przenieś do następnego wiersza", "Przenieś do nowego wiersza", "Pozycja nowego wiersza", "Na końcu", "Przed wierszem"],
+  "pt-BR": ["Linha", "Mover para a linha anterior", "Mover para a próxima linha", "Mover para uma nova linha", "Posição da nova linha", "No final", "Antes da linha"],
+  ru: ["Ряд", "Переместить в предыдущий ряд", "Переместить в следующий ряд", "Переместить в новый ряд", "Положение нового ряда", "В конце", "Перед рядом"],
+  "zh-CN": ["行", "移至上一行", "移至下一行", "移至新行", "新行位置", "末尾", "在此行之前："],
 };
 
 export const slideSkipLabels = {
@@ -2001,6 +2007,21 @@ export const roomCommentLabels = {
   "pt-BR": ["Comentários nesta página", "Adicionar um comentário", "Publicar comentário", "Não foi possível publicar o comentário. Tente novamente."],
   "ru": ["Комментарии на этой странице", "Добавить комментарий", "Отправить комментарий", "Не удалось отправить комментарий. Повторите попытку."],
   "zh-CN": ["此页面上的评论", "添加评论", "发表评论", "无法发表评论。请重试。"],
+};
+
+export const roomSortLabels = {
+  "en": ["Filter and sort", "Newest first", "Oldest first"],
+  "ar": ["تصفية وفرز", "الأحدث أولًا", "الأقدم أولًا"],
+  "de": ["Filtern und sortieren", "Neueste zuerst", "Älteste zuerst"],
+  "es": ["Filtrar y ordenar", "Más recientes primero", "Más antiguos primero"],
+  "fr": ["Filtrer et trier", "Plus récents d’abord", "Plus anciens d’abord"],
+  "it": ["Filtra e ordina", "Prima i più recenti", "Prima i meno recenti"],
+  "ja": ["絞り込みと並べ替え", "新しい順", "古い順"],
+  "ko": ["필터 및 정렬", "최신순", "오래된순"],
+  "pl": ["Filtruj i sortuj", "Najnowsze najpierw", "Najstarsze najpierw"],
+  "pt-BR": ["Filtrar e ordenar", "Mais recentes primeiro", "Mais antigos primeiro"],
+  "ru": ["Фильтр и сортировка", "Сначала новые", "Сначала старые"],
+  "zh-CN": ["筛选和排序", "最新优先", "最早优先"],
 };
 
 export const roomSearchLabels = {

@@ -167,7 +167,56 @@ try {
   else if (mode === "--crop-image") await verifyCrop();
   else if (mode === "--insert-icon") await verifyIcon();
   else if (mode === "--insert-photo") await verifyPhoto();
+  else if (mode === "--pages") await verifyPages();
   else await verifyTransfer();
+
+  async function verifyPages() {
+    const input = resolve(".parity/pages.fig");
+    const reference = await readFile("tools/transfer/pages.mjs", "utf8");
+    const runCore = (...args) => execFileSync(process.env.BUN || "bun", ["-e", reference, input, ...args],
+      { cwd: source, stdio: "inherit" });
+    runCore();
+    await drop([{ name: "Pages.fig", bytes: await readFile(input, "base64") }]);
+    await page.locator("#workspace-tabs").getByRole("button", { name: /^Pages\.fig/ }).waitFor();
+    const original = await snapshot(0);
+    assert.equal(original.children.split(",").length, 2);
+    await canvas.press(mod + "+a");
+    await expect(board).toHaveAttribute("data-selection", original.children);
+    await canvas.press(mod + "+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Blue");
+    for (const [name, revision] of [["Near", 0], ["Far", 3]]) {
+      await canvas.press("PageDown");
+      await expect(page.locator("#page")).toHaveText(name);
+      const before = await snapshot(revision);
+      assert.equal(before.selection, "");
+      assert.equal(before.dirty, String(revision > 0));
+      await canvas.press(mod + "+v");
+      const pasted = await snapshot(revision + 1);
+      assert.equal(pasted.page, before.page);
+      assert.equal(pasted.undo, "Paste");
+      assert.equal(pasted.dirty, "true");
+      assert.equal(pasted.selection.split(",").length, 2);
+      assert.equal(pasted.children, before.children + "," + pasted.selection);
+      await canvas.press(mod + "+z");
+      const undone = await snapshot(revision + 2);
+      for (const field of ["page", "children", "selection", "dirty", "undo"])
+        assert.equal(undone[field], before[field], name + " Undo " + field);
+      assert.equal(undone.redo, "Paste");
+      await canvas.press(mod + "+Shift+z");
+      const restored = await snapshot(revision + 3);
+      for (const field of ["page", "children", "selection", "dirty", "undo", "redo"])
+        assert.equal(restored[field], pasted[field], name + " Redo " + field);
+    }
+    await page.screenshot({ path: proof, animations: "disabled" });
+    await page.getByTestId("save").click();
+    await expect(board).toHaveAttribute("data-saved", "6");
+    await expect(board).toHaveAttribute("data-dirty", "false");
+    const pending = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Download FIG" }).click();
+    runCore(await (await pending).path());
+    assert.deepEqual(errors, []);
+    console.log("PASS cross-page clipboard, placement, Undo, Redo and saved FIG");
+  }
 
   async function verifyPhoto() {
     stockBytes = Buffer.from(await png("#7b53db", "#18be65"), "base64");

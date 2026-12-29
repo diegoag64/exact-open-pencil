@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 const [source, work, ...args] = process.argv.slice(2);
 const { values } = parseArgs({ args, options: { "write-visual": { type: "string" }, "write-range-visual": { type: "string" },
   "write-binding-visual": { type: "string" }, "write-removal-visual": { type: "string" },
-  "write-style-binding-visual": { type: "string" } } });
+  "write-style-binding-visual": { type: "string" }, "write-rename-visual": { type: "string" } } });
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
   ".ttf": "font/ttf", ".woff2": "font/woff2", ".fig": "application/octet-stream" };
@@ -47,6 +47,8 @@ try {
   const menu = kind => group.locator(`select[data-style-kind="${kind}"]`);
   const section = kind => group.locator(`div[data-style-kind="${kind}"]`);
   const remove = kind => section(kind).getByRole("button", { name: "Remove style from file" });
+  const rename = kind => section(kind).getByRole("button", { name: "Rename style" });
+  const renameField = kind => section(kind).getByRole("textbox", { name: "Rename style" });
   const settled = () => tab.waitForFunction(() => !workspace.busy);
   const apply = intent => tab.evaluate(intent => workspace.apply(intent), intent);
   const select = (...names) => tab.evaluate(names => {
@@ -94,6 +96,7 @@ try {
   const selected = menu("fill").locator("option:checked");
   assert.deepEqual([await selected.textContent(), await selected.isDisabled()], ["Unavailable style", true]);
   assert.equal(await remove("fill").count(), 0, "a missing style can only be detached");
+  assert.equal(await rename("fill").count(), 0);
   await pick("fill", "");
   assert.equal(await menu("fill").inputValue(), "");
   console.log("Unavailable style stayed visible and could be detached");
@@ -143,6 +146,21 @@ try {
   await pick("stroke", created);
   assert.equal(await menu("stroke").inputValue(), created);
   console.log("Blank create blocked; named creation and its undo/redo restored the same style ID");
+  assert.equal(await rename("stroke").count(), 1, "a linked stroke offers rename");
+  await renameField("stroke").fill("Discard");
+  await pick("stroke", ocean);
+  assert.equal(await renameField("stroke").inputValue(), "Ocean", "changing the link resets the rename field");
+  await apply({ kind: "undo" });
+  assert.equal(await renameField("stroke").inputValue(), "Indigo");
+  await renameField("stroke").fill("Deep indigo");
+  await rename("stroke").click();
+  await settled();
+  assert.equal(await menu("stroke").inputValue(), created);
+  await select("Target");
+  assert.equal(await menu("fill").inputValue(), created);
+  assert.equal(await menu("fill").locator("option:checked").textContent(), "Deep indigo");
+  await apply({ kind: "undo" });
+  assert.equal(await renameField("fill").inputValue(), "Indigo");
 
   await select("Swatches");
   assert.deepEqual(await menu("grid").locator("option").allTextContents(), ["None"]);
@@ -548,6 +566,7 @@ try {
   const titleSize = "920:4";
   await select("Label");
   assert.equal(await styleBindings.isVisible(), false, "no style binding on an unlinked layer");
+  assert.equal(await rename("text").count(), 0);
   await select("Compact");
   assert.equal(await styleBindings.isVisible(), true, "a linked text style offers variable bindings");
   const summary = styleBindings.locator("summary");
@@ -560,9 +579,10 @@ try {
     assert.deepEqual(await menu.locator("option").allTextContents(),
       strings ? ["None", "Type scale / Family"] : ["None", "Palette / Display size", "Type scale / Title"], field);
   }
-  const checkHeading = async (name, expected, variableId) => {
+  const checkHeading = async (name, expected, variableId, styleName = "Heading") => {
     await select(name);
-    assert.equal(await menu("text").inputValue(), await id("text", "Heading"), name + " style link");
+    assert.equal(await menu("text").locator("option:checked").textContent(), styleName, name + " style name");
+    assert.equal(await menu("text").inputValue(), await id("text", styleName), name + " style link");
     assert.equal(await tab.evaluate(() => workspace.state.fontSize), expected, name + " size");
     assert.equal(await size.inputValue(), "", name + " layer stays unbound");
     if (!await styleBindings.evaluate(details => details.open)) await styleBindings.locator("summary").click();
@@ -593,15 +613,61 @@ try {
   await checkModes(5, 18, 30, titleSize);
   await saveAndReopen();
   await checkModes(0, 18, 30, titleSize);
+  const headingId = await menu("text").inputValue();
+  const renamed = "Type / Display";
+  const field = renameField("text");
+  assert.equal(await field.inputValue(), "Heading");
+  for (const invalid of ["  ", " Heading "]) {
+    await field.fill(invalid);
+    assert.equal(await rename("text").isDisabled(), true);
+    await field.press("Enter");
+  }
+  await field.fill("Discard");
+  await field.press("Escape");
+  assert.equal(await field.inputValue(), "Heading");
+  assert.equal(await revision(), 0);
+  await field.fill("  " + renamed + "  ");
+  await field.press("Enter");
+  await settled();
+  assert.ok(await field.evaluate(input => input.getRootNode().activeElement === input), "rename keeps keyboard focus");
+  assert.equal(await tab.evaluate(() => workspace.selected().name), "Roomy");
+  const checkRename = async (step, styleName, styleId) => {
+    assert.equal(await revision(), step);
+    for (const [consumer, expected] of [["Compact", 18], ["Roomy", 30]]) {
+      await checkHeading(consumer, expected, titleSize, styleName);
+      assert.equal(await menu("text").inputValue(), styleId, consumer + " keeps its style ID");
+      assert.equal(await summary.textContent(), "Style variables · " + styleName);
+      assert.equal(await field.inputValue(), styleName);
+    }
+  };
+  await checkRename(1, renamed, headingId);
+  await apply({ kind: "undo" });
+  await checkRename(2, "Heading", headingId);
+  await apply({ kind: "redo" });
+  await checkRename(3, renamed, headingId);
+  await saveAndReopen();
+  await select("Roomy");
+  const savedId = await menu("text").inputValue();
+  await checkRename(0, renamed, savedId);
+  if (values["write-rename-visual"]) {
+    await field.evaluate(input => input.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-rename-visual"] });
+  }
   await tab.evaluate(() => workspace.activeCanvas().focus());
   await tab.keyboard.press("Enter");
   await editor.waitFor({ state: "attached" });
   assert.equal(await styleBindings.isVisible(), false, "no shared binding edits in a text draft");
+  assert.equal(await rename("text").count(), 0);
+  const collection = tab.getByRole("textbox", { name: "Collection: Type scale", exact: true });
+  assert.ok(await collection.isDisabled(), "no collection rename in a text draft");
   await editor.press("Escape");
   await settled();
+  assert.ok(await collection.isEnabled(), "collection rename returns after Escape");
   await tab.evaluate(() => workspace.command("nextPage"));
   await settled();
-  await checkHeading("Later title", 30, titleSize);
+  await checkHeading("Later title", 30, titleSize, renamed);
+  assert.equal(await menu("text").inputValue(), savedId, "unvisited consumer keeps its link");
+  console.log("Renamed Heading to Type / Display, kept bindings and links through undo, redo and FIG reopen");
   await apply({ kind: "variableCollectionRemove", collectionId: "920:1" });
   const stale = styleSize.locator("option:checked");
   assert.deepEqual([await stale.textContent(), await stale.isDisabled()], ["Unavailable variable", true]);

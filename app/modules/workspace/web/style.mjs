@@ -26,7 +26,9 @@ export const style = `
 .room-peers li {display:flex; justify-content:space-between; align-items:center; gap:8px; margin:4px 0}
 .room-peers bdi {overflow-wrap:anywhere; min-width:0}
 .room-comments {margin-top:12px; padding-top:12px; border-top:1px solid var(--border)}
-.room-comments h3 {font-size:inherit; margin:0 0 8px}
+.room-list-heading {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:8px}
+.room-list-heading h3 {margin:0}
+.room-list-heading select {width:auto; padding:5px}
 .room-comments .room-filter {display:flex; align-items:center; gap:6px}
 .room-filter input {width:auto; margin:0; accent-color:var(--primary)}
 .room-comments ol {list-style:none; padding:0; margin:0; max-height:24dvh; overflow:auto}
@@ -34,6 +36,7 @@ export const style = `
 .room-comments li > div {display:flex; align-items:flex-start; flex-wrap:wrap; gap:6px}
 .room-comments li button {color:var(--primary)}
 .room-comments button[data-action=open] {flex:1 0 5em; text-align:start; color:var(--surface); overflow-wrap:anywhere}
+.room-comments button[data-action=open] small {display:block; color:var(--muted); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin-bottom:4px}
 .room-comments button[data-action=open] span {display:block; white-space:pre-wrap; margin-top:4px}
 :is(.room-comments,.thread-card) article {margin:6px 0; margin-inline-start:8px; border-inline-start:2px solid var(--border); padding-inline-start:8px}
 #room-reply-target {overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-bottom:6px; color:var(--muted)}
@@ -443,7 +446,6 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .shared-styles form {display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .shared-styles form input {margin-top:0}
 .shared-styles button {font-size:12px;overflow-wrap:anywhere;max-width:100%}
-.shared-styles > div > button {margin-top:4px}
 .shared-styles details {margin-block:8px;overflow-wrap:anywhere}
 .shared-styles summary {cursor:pointer;font-weight:500}
 .shared-styles details label {display:block;margin-top:8px}
@@ -459,6 +461,7 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 .slide-notes-editor label {display:grid;gap:4px}
 .slide-moves:not([hidden]) {display:flex;flex-wrap:wrap;gap:6px}
 .slide-moves button {flex:auto}
+.slide-row-position {width:100%;min-width:0}
 .slide-notes-editor textarea {box-sizing:border-box;width:100%;min-width:0;resize:vertical;font:inherit}
 .drawer,.mobile-history {display:none}
 

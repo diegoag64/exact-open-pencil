@@ -47,7 +47,7 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
             image_crop_negative_control=False, image_replace=False, image_replace_negative_control=False,
             icon_picker=False, icon_picker_negative_control=False,
             photo_picker=False, photo_picker_negative_control=False,
-            nested_placement=False, app_id=None, launch_control=False, file_associations=False):
+            nested_placement=False, shift_resize=False, app_id=None, launch_control=False, file_associations=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     if app_id or file_associations:
@@ -104,6 +104,41 @@ window.exchange = async message => {
             script.write("""
 const gridExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testHoldPasteDecode") {
+    // Only this disposable tab is armed. Keep the real bitmap pending at
+    // the decoder boundary while the workspace sends Close to WebKit.
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const exchange = window.exchange;
+    const decode = window.createImageBitmap;
+    let paste, size;
+    window.exchange = async request => {
+      if (request.op === "testAwaitDecode") {
+        const timeout = setTimeout(() => started.reject(Error("PNG decode did not start")), 3000);
+        return started.promise.finally(() => clearTimeout(timeout));
+      }
+      if (request.op === "testReleaseDecode") {
+        release.resolve();
+        const outcome = await paste.then(() => "committed", error => error.code ?? String(error));
+        const graph = self.viewportTestGraph();
+        return JSON.stringify({ outcome, size, nodes: graph.nodes.size, images: graph.images.size });
+      }
+      if (request.op !== "transfer" || request.action !== "paste") return exchange(request);
+      window.createImageBitmap = async (...args) => {
+        const pending = decode.apply(window, args);
+        if (args[0].type !== "image/png") return pending;
+        window.createImageBitmap = decode;
+        started.resolve("true");
+        const bitmap = await pending;
+        size = [bitmap.width, bitmap.height];
+        await release.promise;
+        return bitmap;
+      };
+      paste = exchange(request);
+      return paste;
+    };
+    return "true";
+  }
   if (message.op === "testTransferFixture") {
     const graph = self.viewportTestGraph();
     const photo = graph.getNode(message.photo);
@@ -312,6 +347,11 @@ window.exchange = async message => {
             source = board.read_text()
             assert source.count(original) == 1, original
             board.write_text(source.replace(original, original.replace("!event.isARepeat", "shape != .spec && !event.isARepeat")))
+        elif negative_control and shift_resize:
+            source = board.read_text()
+            constraint = "layer.resizeAspect ?? (shift ? layer.width / layer.height : nil)"
+            assert source.count(constraint) == 1, constraint
+            board.write_text(source.replace(constraint, "layer.resizeAspect"))
         elif negative_control and nested_placement:
             source = board.read_text()
             original = "if let raster = draft?.images.first, let image = NSImage(data: raster.data) {"
@@ -321,6 +361,10 @@ window.exchange = async message => {
             position = "let box = displayedBox(row, in: index)\n        let raster ="
             assert source.count(position) == 1, position
             frozen = position.replace("displayedBox", "row.ownsGaps == true ? row.box : displayedBox")
+            # Keep world coordinates but insert after the first sibling.
+            drop = '"parentId": target.layerID, "index": 0'
+            assert source.count(drop) == 1, drop
+            source = source.replace(drop, '"parentId": target.layerID, "index": 1')
             board.write_text(source.replace(position, frozen))
         elif negative_control:
             target_line = 'case .booleanUnion: board.vectorBoolean("UNION")'
@@ -1006,18 +1050,29 @@ def verify_drop(product, folder):
 
 
 def verify_transfer(product, folder, bun, visual_out=None):
+    pages = folder / "pages"
+    pages.mkdir()
+    (pages / "welcome.done").touch()
+    reference = [bun, "-e", (ROOT / "tools/transfer/pages.mjs").read_text(), pages / "gold-preview.fig"]
+    subprocess.run(reference, cwd=SOURCE, check=True)
+    result = launch(product, pages, "page-transfer", "wait:8000", "light")
+    assert "Passed cross-page Paste" in result, result
+    subprocess.run([*reference, pages / "saved.fig", pages / "views.json"], cwd=SOURCE, check=True)
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     shutil.copy(SOURCE / FIXTURE, folder / "opened.fig")
     (folder / "opened.pen").write_text("{}")
     (folder / "welcome.done").touch()
     result = launch(product, folder, "canvas-transfer", "wait:22000", "light")
     assert "native canvas transfer passed" in result, result
+    assert "Passed Close during PNG decode" in result, result
     svg_capture = folder / "svg-placement.png"
     assert "Passed background SVG paste, file drop, history and vector editing" in result and svg_capture.exists(), result
     field_capture = folder / "transfer-field.png"
     assert "Passed native X field paste after PNG Redo" in result and field_capture.exists(), result
     if visual_out is not None:
         visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(folder / "canvas-transfer-host.png", visual_out / "transfer-close.png")
+        shutil.copy(pages / "page-transfer-host.png", visual_out / "page-transfer.png")
         for capture in (svg_capture, field_capture):
             shutil.copy(capture, visual_out / capture.name)
     print("Passed background SVG paste, file drop, history and vector editing", flush=True)
@@ -3429,7 +3484,7 @@ def verify_nested_placement(product, folder, bun, visual_out, *, negative=False)
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
     failures = []
     for fixture, trial in (("nested-board", "placement-frame"), ("click-cards", "placement-gap")):
-        (folder / f"geometry.fig.{fixture}.fig").rename(folder / "gold-preview.fig")
+        shutil.copyfile(folder / f"geometry.fig.{fixture}.fig", folder / "gold-preview.fig")
         if "Passed " + trial not in launch(product, folder, trial, "wait:9000", "light"):
             failures.append(trial)
     web.placement_fixtures(bun, folder, locked_control=True)
@@ -3446,11 +3501,26 @@ def verify_nested_placement(product, folder, bun, visual_out, *, negative=False)
             shutil.copyfile(folder / (control + "-placement.fig"), folder / "gold-preview.fig")
             if "Passed " + trial not in launch(product, folder, trial, "wait:9000", "light"):
                 failures.append(trial)
+    # Run last because the wrong-index control exits with an unsaved draft.
+    shutil.copyfile(folder / "geometry.fig.nested-board.fig", folder / "gold-preview.fig")
+    trial = "placement-reversal"
+    if "Passed " + trial not in launch(product, folder, trial, "wait:9000", "light"):
+        failures.append(trial)
     assert not failures, "Native placement failed: " + ", ".join(failures)
     if visual_out and not negative:
         visual_out.mkdir(parents=True, exist_ok=True)
         for capture in folder.glob("placement-*.png"):
             shutil.copy(capture, visual_out)
+
+
+def verify_shift_resize(product, folder, visual_out):
+    (folder / "welcome.done").touch()
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    result = launch(product, folder, "shift-resize", "wait:12000", "light")
+    assert "Passed shift-resize" in result, result
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(folder / "shift-resize.png", visual_out)
 
 
 def verify_authoring(product, folder):
@@ -3706,6 +3776,7 @@ if __name__ == "__main__":
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
     mode.add_argument("--nested-placement", action="store_true", help="replay background nested placement")
+    mode.add_argument("--shift-resize", action="store_true", help="replay background canvas handle resizing")
     mode.add_argument("--vectors", action="store_true", help="run only the background vector drawing and command tests")
     mode.add_argument("--workspace-keys", action="store_true", help="run the background workspace menu and file keys")
     mode.add_argument("--workspace-scenario", action="store_true", help="run the background two-document workspace scenario")
@@ -3754,7 +3825,7 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if (args.viewport or args.paint or args.authoring or args.nested_placement or args.vectors
+        if (args.viewport or args.paint or args.authoring or args.nested_placement or args.shift_resize or args.vectors
                 or args.workspace_keys or args.workspace_scenario
                 or args.board_specs or args.scoped_files or args.transfer or automation or image_crop or image_replace
                 or icon_picker or photo_picker):
@@ -3767,7 +3838,7 @@ if __name__ == "__main__":
                           image_replace_negative_control=args.image_replace_negative_control,
                           icon_picker=icon_picker, icon_picker_negative_control=args.icon_picker_negative_control,
                           photo_picker=photo_picker, photo_picker_negative_control=args.photo_picker_negative_control,
-                          nested_placement=args.nested_placement)
+                          nested_placement=args.nested_placement, shift_resize=args.shift_resize)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
@@ -3780,6 +3851,8 @@ if __name__ == "__main__":
                 verify_paint(product, folder)
             elif args.authoring:
                 verify_authoring(product, folder)
+            elif args.shift_resize:
+                verify_shift_resize(product, folder, args.visual_out)
             elif args.nested_placement:
                 verify_nested_placement(product, folder, bun, args.visual_out.resolve() if args.visual_out else None,
                                         negative=args.negative_control)

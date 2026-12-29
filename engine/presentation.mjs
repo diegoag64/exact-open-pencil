@@ -29,6 +29,22 @@ export function deckSlideTarget(graph, page, id) {
   return grid && row?.type === "SLIDE_ROW" && row.parentId === grid.id ? node : null;
 }
 
+// Project section anchors once per deck, including empty sections. A manual
+// insertion may have to move every sibling at or below the chosen height.
+export function deckRowTargets(graph, page, editable = () => true) {
+  if (graph.documentKind !== "slides") return [];
+  const grid = children(graph, page).find(node => node.type === "SLIDE_GRID");
+  if (!grid || grid.locked) return [];
+  const siblings = children(graph, grid.id);
+  const protectedRow = row => row.locked || !editable(row.id);
+  let lockedY = -Infinity;
+  if (grid.layoutMode === "NONE") {
+    for (const row of siblings) if (protectedRow(row)) lockedY = Math.max(lockedY, row.y);
+  }
+  return siblings.filter(row => row.type === "SLIDE_ROW").flatMap((row, index) =>
+    protectedRow(row) || row.y <= lockedY ? [] : [{ id: row.id, name: row.name, rowNumber: index + 1 }]);
+}
+
 export function deckSlideEditorRows(graph, page, editable = () => true) {
   if (graph.documentKind !== "slides") return [];
   const grid = children(graph, page).find(node => node.type === "SLIDE_GRID");
@@ -47,6 +63,8 @@ export function deckSlideEditorRows(graph, page, editable = () => true) {
       return [{ id: node.id, name: node.name, skipped: node.slide?.skipped === true, notes: speakerNotes(node),
         rowNumber: rowIndex + 1, previousRowEndId: locked ? null : neighbor(rowEnd(-1)),
         nextRowEndId: locked ? null : neighbor(rowEnd(1)),
+        onlySlide: entries.length === 1, canInsertRow: !locked && !node.locked,
+        canMoveToNewRow: !locked && !node.locked && (entries.length > 1 || rowIndex < rows.length - 1),
         earlierId: neighbor(entries[index - 1]), laterId: neighbor(entries[index + 1]) }];
     });
   });

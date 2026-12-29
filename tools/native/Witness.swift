@@ -157,7 +157,7 @@ extension Board {
   }
 
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
-    if trial.hasPrefix("placement-") {
+    if trial.hasPrefix("placement-") || trial == "shift-resize" {
       completion(folder.appendingPathComponent(trial + "-copy.fig"))
       return
     }
@@ -243,8 +243,17 @@ extension Board {
           try await checkCardGapMove()
           return
         }
+        if trial == "placement-reversal" {
+          try await checkParentReversal()
+          return
+        }
         if trial.hasPrefix("placement-") {
           try await checkNestedPlacement()
+          return
+        }
+        if trial == "shift-resize" {
+          guard let window else { throw Failure("Missing document window") }
+          try await checkShiftResize(window)
           return
         }
         if ["authoring-rectangle", "authoring-polygon", "authoring-star", "authoring-nested-rectangle"].contains(trial) {
@@ -636,6 +645,7 @@ extension Board {
           return
         }
         if trial == "page-visits" { try await testPages(); return }
+        if trial == "page-transfer" { try await verifyPageTransfer(); return }
         if trial == "split" || trial == "down" { try await testSplit(down: trial == "down"); return }
         if trial == "tour" {
           try await checkTrialTour()
@@ -964,6 +974,155 @@ extension Board {
     print("Passed " + trial)
   }
 
+  // In a background window deliver drag and release to the original press owner.
+  private func layerMouse(_ type: NSEvent.EventType, _ id: String,
+                          _ flags: NSEvent.ModifierFlags = [], over target: String? = nil) throws {
+    guard let window, let source = layerButtons[id], let button = layerButtons[target ?? id]
+    else { throw Failure("Missing Layers row \(id)") }
+    let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+    guard window.contentView?.hitTest(point) === button else { throw Failure("Unreachable Layers row \(id)") }
+    let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    switch type {
+    case .leftMouseDown: source.mouseDown(with: event)
+    case .leftMouseDragged: source.mouseDragged(with: event)
+    case .leftMouseUp: source.mouseUp(with: event)
+    default: throw Failure("Unexpected Layers event")
+    }
+  }
+
+  private func checkParentReversal() async throws {
+    guard let window, window.makeFirstResponder(self), let initial = state,
+          let board = initial.rows.first, let grid = board.parts?.first,
+          let cell = grid.contents?.first, let label = cell.contents?.first
+    else { throw Failure("Missing nested board") }
+    enum Stage { case original, promoted, reversed }
+    func check(_ stage: Stage, _ revision: Int, reopened: Bool = false) throws {
+      let edited = stage != .original && !reopened
+      guard let state, state.revision == revision, state.dirty == edited,
+            state.selection == (reopened ? [] : [cell.id]),
+            state.undo == (edited ? "Reorder" : nil),
+            state.redo == ((3...5).contains(revision) ? "Reorder" : nil)
+      else { throw Failure("Reversal selection or history at \(revision): \(state?.revision ?? -1) \(state?.selection ?? []) \(notice.stringValue)") }
+      let expected: [(Layer, Layer?, Int)]
+      switch stage {
+      case .original: expected = [(board, nil, 0), (grid, board, 1), (cell, grid, 2), (label, cell, 3)]
+      case .promoted: expected = [(board, nil, 0), (cell, board, 1), (label, cell, 2), (grid, board, 1)]
+      case .reversed: expected = [(board, nil, 0), (cell, board, 1), (grid, cell, 2), (label, cell, 2)]
+      }
+      let rows = state.rows.flatMap(\.selectionRows)
+      let buttons = layerButtons.values.sorted { $0.frame.minY < $1.frame.minY }
+      guard rows.map(\.id) == expected.map({ $0.0.id }), buttons.count == rows.count
+      else { throw Failure("Reversal order at \(revision): \(rows.map(\.name))") }
+      for (i, entry) in expected.enumerated() {
+        let (original, parent, depth) = entry
+        let row = rows[i], button = buttons[i]
+        let origin = parent?.worldBox.origin ?? .zero
+        guard button === layerButtons[row.id], button.title == original.name,
+              button.frame.minX == 6 + 12 * CGFloat(depth),
+              button.state == (state.selection.contains(row.id) ? .on : .off),
+              row.parentId == (parent?.id ?? board.parentId),
+              row.worldBox == original.worldBox, let panel = row.panel,
+              abs(panel.x + panel.dx - (row.worldBox.minX - origin.x)) < 0.01,
+              abs(panel.y + panel.dy - (row.worldBox.minY - origin.y)) < 0.01
+        else { throw Failure("Reversal Layers row or bounds for \(row.name) at \(revision)") }
+      }
+      let image = try placementCapture()
+      guard let corner = placementSample(image, placementPoint(168, 168)),
+            stage == .original ? corner.redComponent < 0.3 : corner.redComponent > 0.8,
+            let center = placementSample(image, placementPoint(200, 200)),
+            stage == .promoted ? center.redComponent < 0.98 : center.redComponent > 0.98
+      else { throw Failure("Cell, Grid or Label ink at \(revision)") }
+      if revision == 6, let png = image.representation(using: .png, properties: [:]) {
+        try png.write(to: folder.appendingPathComponent(trial + ".png"))
+      }
+    }
+    func drag(_ source: Layer, _ target: Layer, cancel: Bool = false) async throws {
+      try layerMouse(.leftMouseDown, source.id)
+      try layerMouse(.leftMouseDragged, source.id, over: target.id)
+      if cancel { placementEscape(window) }
+      try layerMouse(.leftMouseUp, source.id, over: target.id)
+      try await settle()
+    }
+    try layerMouse(.leftMouseDown, cell.id)
+    try layerMouse(.leftMouseUp, cell.id)
+    try await settle()
+    try check(.original, 0)
+    try await drag(cell, board, cancel: true)
+    try check(.original, 0)
+    try await drag(grid, cell)
+    try check(.original, 0)
+    try await drag(board, cell)
+    try check(.original, 0)
+    try await drag(cell, grid)
+    try check(.original, 0)
+    try await drag(cell, board)
+    try check(.promoted, 1)
+    try await drag(grid, label)
+    try check(.promoted, 1)
+    try await drag(grid, cell)
+    try check(.reversed, 2)
+    try await drag(cell, grid)
+    try check(.reversed, 2)
+    for (revision, stage) in [(3, Stage.promoted), (4, .original), (5, .promoted), (6, .reversed)] {
+      history(revision < 5 ? "undo" : "redo")
+      try await settle()
+      try check(stage, revision)
+    }
+    saveCopy()
+    try await settle()
+    open(folder.appendingPathComponent(trial + "-copy.fig"))
+    try await settle()
+    try check(.reversed, 0, reopened: true)
+    open(folder.appendingPathComponent("geometry.fig.second-board.fig"))
+    try await settle()
+    guard let empty = state?.rows.last, empty.name == "Empty" else { throw Failure("Missing second board") }
+    try await drag(cell, empty)
+    guard state?.revision == 0, state?.selection.isEmpty == true, layerButtons[cell.id] != nil
+    else { throw Failure("Drop into an unprojected frame") }
+    try layerMouse(.leftMouseDown, label.id)
+    try layerMouse(.leftMouseUp, label.id)
+    try await settle()
+    guard window.makeFirstResponder(xField), xField.currentEditor() != nil else { throw Failure("Label X focus") }
+    try await drag(cell, board)
+    guard state?.revision == 1, state?.selection == [label.id], state?.rows.layer(cell.id)?.parentId == board.id
+    else { throw Failure("Properties focus consumed the Layers drag") }
+    history("undo")
+    try await settle()
+    for clipped in [false, true] {
+      open(folder.appendingPathComponent("geometry.fig.art-\(clipped ? 1 : 0).fig"))
+      try await settle()
+      guard let rows = state?.rows.flatMap(\.selectionRows),
+            rows.map(\.name) == ["Board", "Plain", "Art", "Group", "Line"]
+      else { throw Failure("Missing artwork fixture") }
+      let plain = rows[1], art = rows[2], line = rows[4]
+      func checkArtwork(_ nested: Bool, revision: Int) throws {
+        guard let state, state.revision == revision, state.dirty == nested,
+              state.rows.flatMap(\.selectionRows).map(\.id) == rows.map(\.id),
+              state.rows.layer(art.id)?.parentId == (nested ? plain.id : rows[0].id),
+              state.rows.layer(line.id)?.worldBox == line.worldBox,
+              Set(layerButtons.keys) == Set(rows.map(\.id))
+        else { throw Failure("Artwork drop clipped=\(clipped) expected revision \(revision), got \(state?.revision ?? -1), rows \(state?.rows.flatMap(\.selectionRows).map(\.name) ?? [])") }
+      }
+      try await drag(plain, art)
+      try checkArtwork(false, revision: 0)
+      try await drag(art, plain)
+      try checkArtwork(clipped, revision: clipped ? 1 : 0)
+      try layerMouse(.leftMouseDown, line.id)
+      try layerMouse(.leftMouseUp, line.id)
+      try await settle()
+      guard state?.selection == [line.id] else { throw Failure("Inaccessible artwork") }
+      if clipped {
+        history("undo")
+        try await settle()
+        try checkArtwork(false, revision: 2)
+      }
+      print("Passed artwork drops clipped=\(clipped)")
+    }
+    print("Passed " + trial)
+  }
+
   private func checkNestedPlacement() async throws {
     guard let window, let initial = state else { throw Failure("Placement fixture") }
     let turned = trial.contains("transformed")
@@ -1029,17 +1188,9 @@ extension Board {
         else { window.firstResponder?.keyUp(with: event) }
       }
     }
-    func layerButton(_ view: NSView, _ id: String) -> NSView? {
-      if view.identifier?.rawValue == "layer-" + id { return view }
-      return view.subviews.lazy.compactMap { layerButton($0, id) }.first
-    }
     func layer(_ index: Int, _ flags: NSEvent.ModifierFlags = []) async throws {
-      guard let button = layerButton(self, ids[index]) else { throw Failure("Native Layers selection unavailable") }
-      let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-      guard hitTest(convert(point, from: nil)) === button else { throw Failure("Native Layer row is not hittable") }
-      button.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: flags,
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-        eventNumber: 1, clickCount: 1, pressure: 1)!)
+      try layerMouse(.leftMouseDown, ids[index], flags)
+      try layerMouse(.leftMouseUp, ids[index], flags)
       try await settle()
     }
     func ink(_ image: NSBitmapImageRep, _ y: CGFloat) -> [Bool] {
@@ -1180,6 +1331,116 @@ extension Board {
     open(folder.appendingPathComponent(trial + "-copy.fig"))
     try await settle()
     try check(0, [], 20, false, false, reopened: true)
+    print("Passed " + trial)
+  }
+
+  private func shift(_ held: Bool) throws {
+    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: held)
+      else { throw Failure("Could not construct Shift event") }
+    event.type = .flagsChanged
+    event.flags = held ? .maskShift : []
+    guard let flags = NSEvent(cgEvent: event) else { throw Failure("Could not bridge Shift event") }
+    flagsChanged(with: flags)
+  }
+
+  private func checkShiftResize(_ window: NSWindow) async throws {
+    newDesign()
+    try await settle()
+    guard window.makeFirstResponder(self) else { throw Failure("Resize focus") }
+    let original = CGRect(x: 200, y: 150, width: 200, height: 100)
+    let free = CGRect(x: 200, y: 150, width: 260, height: 140)
+    let corner = CGRect(x: 200, y: 150, width: 280, height: 140)
+    let edge = CGRect(x: 200, y: 125, width: 300, height: 150)
+    func drag(_ x: CGFloat, _ y: CGFloat, to endX: CGFloat, _ endY: CGFloat,
+              _ flags: NSEvent.ModifierFlags = []) {
+      mouseDown(with: placementMouse(window, .leftMouseDown, x, y, flags))
+      mouseDragged(with: placementMouse(window, .leftMouseDragged, endX, endY, flags))
+    }
+    func finish(_ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = []) async throws {
+      mouseUp(with: placementMouse(window, .leftMouseUp, x, y, flags))
+      try await settle()
+    }
+    keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "r",
+      charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15)!)
+    drag(200, 150, to: 400, 250)
+    try await finish(400, 250)
+    guard let id = state?.selected?.id else { throw Failure("Missing resize rectangle") }
+    func check(_ revision: Int, _ box: CGRect, redo: Bool = false) throws {
+      guard let state, state.revision == revision, state.rows.map(\.id) == [id], state.selection == [id],
+            state.selected?.box == box, state.selected?.resizeAspect == nil, state.dirty,
+            state.undo == (box == original ? "Create rectangle" : "Resize"),
+            state.redo == (redo ? "Resize" : nil)
+      else { throw Failure("Resize at \(revision): \(String(describing: state?.selected?.box)), \(notice.stringValue)") }
+    }
+    @discardableResult
+    func handles(_ box: CGRect) throws -> NSBitmapImageRep {
+      let image = try placementCapture()
+      for x in [box.minX, box.midX, box.maxX] {
+        for y in [box.minY, box.midY, box.maxY] where x != box.midX || y != box.midY {
+          let center = placementPoint(x, y)
+          let rim = CGPoint(x: center.x + 3.5, y: center.y + 3.5)
+          guard let white = placementSample(image, center), white.redComponent > 0.97,
+                let blue = placementSample(image, rim), blue.blueComponent - blue.redComponent > 0.45
+          else { throw Failure("Missing handle at \(x), \(y)") }
+        }
+      }
+      return image
+    }
+    try check(1, original)
+    try handles(original)
+    drag(400, 250, to: 460, 290)
+    try await finish(460, 290)
+    try check(2, free)
+    history("undo")
+    try await settle()
+    try check(3, original, redo: true)
+    drag(400, 250, to: 460, 290)
+    try handles(free)
+    try shift(true)
+    try handles(corner)
+    try shift(false)
+    try handles(free)
+    try shift(true)
+    try check(3, original, redo: true)
+    try await finish(460, 290, .shift)
+    try shift(false)
+    try check(4, corner)
+    history("undo")
+    try await settle()
+    try check(5, original, redo: true)
+    drag(400, 200, to: 500, 200, .shift)
+    try handles(edge)
+    try check(5, original, redo: true)
+    placementEscape(window)
+    try await finish(500, 200, .shift)
+    try check(5, original, redo: true)
+    try handles(original)
+    drag(400, 200, to: 500, 200, .shift)
+    try await finish(500, 200, .shift)
+    try check(6, edge)
+    history("undo")
+    try await settle()
+    try check(7, original, redo: true)
+    history("redo")
+    try await settle()
+    try check(8, edge)
+    guard let png = try handles(edge).representation(using: .png, properties: [:])
+    else { throw Failure("Resize capture") }
+    try png.write(to: folder.appendingPathComponent(trial + ".png"))
+    saveCopy()
+    try await settle()
+    open(folder.appendingPathComponent(trial + "-copy.fig"))
+    try await settle()
+    guard let reopened = state, reopened.revision == 0, !reopened.dirty, reopened.undo == nil,
+          reopened.redo == nil, reopened.rows.count == 1, let row = reopened.rows.first,
+          row.box == edge, row.resizeAspect == nil else { throw Failure("Resize FIG reopen") }
+    let press = placementMouse(window, .leftMouseDown, 350, 200)
+    mouseDown(with: press)
+    release(press)
+    try await settle()
+    guard state?.selection == [row.id], state?.revision == 0 else { throw Failure("Resize FIG selection") }
+    try handles(edge)
     print("Passed " + trial)
   }
 
@@ -1357,14 +1618,6 @@ extension Board {
       }
       let actual = [selected.x, selected.y, selected.width, selected.height]
       guard actual == expected else { throw Failure("Rectangle bounds: expected \(expected), got \(actual)") }
-    }
-    @MainActor func shift(_ held: Bool) throws {
-      guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: held)
-        else { throw Failure("Could not construct Shift event") }
-      event.type = .flagsChanged
-      event.flags = held ? .maskShift : []
-      guard let flags = NSEvent(cgEvent: event) else { throw Failure("Could not bridge Shift event") }
-      flagsChanged(with: flags)
     }
     key(15, "r")
     pointer(.leftMouseDown, 245, 166)
@@ -9041,20 +9294,71 @@ extension Board {
     print("workspace scenario passed")
   }
 
+  private func page(_ down: Bool) async throws {
+    guard let window, window.firstResponder === self else { throw Failure("Canvas lost focus") }
+    let character = down ? "\u{F72D}" : "\u{F72C}"
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: character, charactersIgnoringModifiers: character,
+      isARepeat: false, keyCode: down ? 121 : 116)!
+    let atStart = !down && state?.hasPreviousPage == false
+    window.sendEvent(event)
+    if atStart && busy { throw Failure("Page boundary started a request") }
+    try await settle()
+  }
+
+  private func verifyPageTransfer() async throws {
+    let board = NSPasteboard(name: .init("page-transfer-" + UUID().uuidString))
+    canvasClipboard = { board }
+    defer { board.releaseGlobally(); canvasClipboard = { .general } }
+    guard window?.makeFirstResponder(self) == true else { throw Failure("Source focus") }
+    selectAll(nil)
+    try await settle()
+    guard state?.selection.count == 2, shortcut("c", code: 8) else { throw Failure("Copy two layers") }
+    try await settle()
+    guard board.data(forType: .html) != nil else { throw Failure("Missing Kiwi clipboard") }
+    var views = [String: [String: CGFloat]]()
+    for name in ["Near", "Far"] {
+      try await page(true)
+      let pane = singlePane
+      let center = pane.unproject(CGPoint(x: pane.bounds.midX, y: pane.bounds.midY))
+      views[name] = ["width": pane.bounds.width, "height": pane.bounds.height,
+                     "zoom": pane.scale, "panX": pane.origin.x, "panY": pane.origin.y]
+      guard let before = state, before.pageName == name, before.rows.count == 1,
+            before.selection.isEmpty, shortcut("v", code: 9) else { throw Failure("Paste on " + name) }
+      try await settle()
+      guard let pasted = state, pasted.page == before.page, pasted.revision == before.revision + 1,
+            pasted.undo == "Paste", pasted.rows.map(\.name) == ["Board", "Blue", "Orange"],
+            pasted.selection == pasted.rows.dropFirst().map(\.id) else {
+        throw Failure("Pasted layers on " + name + " " + notice.stringValue)
+      }
+      let positions = pasted.rows.dropFirst().map { $0.box.origin }
+      let expected = name == "Near" ? [CGPoint(x: 12, y: 30), CGPoint(x: 152, y: 50)]
+                                    : [CGPoint(x: center.x - 100, y: center.y - 50),
+                                       CGPoint(x: center.x + 40, y: center.y - 30)]
+      guard positions == expected else { throw Failure("Paste on \(name) at \(positions)") }
+      guard shortcut() else { throw Failure("Paste Undo shortcut") }
+      try await settle()
+      guard state?.page == before.page, state?.rows.map(\.id) == before.rows.map(\.id),
+            state?.selection.isEmpty == true, state?.dirty == before.dirty, state?.redo == "Paste",
+            state?.revision == before.revision + 2, shortcut(flags: [.command, .shift]) else {
+        throw Failure("Paste Undo on " + name)
+      }
+      try await settle()
+      guard state?.page == pasted.page, state?.selection == pasted.selection, state?.undo == "Paste",
+            state?.rows.map(\.id) == pasted.rows.map(\.id), state?.rows.map(\.box) == pasted.rows.map(\.box),
+            state?.revision == before.revision + 3 else { throw Failure("Paste Redo on " + name) }
+      print("Paste Undo Redo", name, positions)
+    }
+    try JSONEncoder().encode(views).write(to: folder.appendingPathComponent("views.json"))
+    save(to: folder.appendingPathComponent("saved.fig"))
+    try await settle()
+    guard state?.dirty == false else { throw Failure("Save cross-page Paste") }
+    print("Passed cross-page Paste")
+  }
+
   private func testPages() async throws {
     guard let window, let first = state?.page else { throw Failure("No document") }
-    func page(_ down: Bool) async throws {
-      let character = down ? "\u{F72D}" : "\u{F72C}"
-      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function],
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, characters: character, charactersIgnoringModifiers: character,
-        isARepeat: false, keyCode: down ? 121 : 116)!
-      guard window.firstResponder === self else { throw Failure("Canvas lost focus") }
-      let atStart = !down && state?.hasPreviousPage == false
-      window.sendEvent(event)
-      if atStart && busy { throw Failure("Page boundary started a request") }
-      try await settle()
-    }
     window.makeFirstResponder(self)
     try await page(false)
     guard state?.page == first else { throw Failure("First page boundary") }
@@ -9497,19 +9801,26 @@ extension Board {
     return window.performKeyEquivalent(with: key)
   }
 
+  @discardableResult
+  private func dispatchShortcut(_ window: NSWindow, _ key: String, _ code: UInt16,
+                                _ flags: NSEvent.ModifierFlags = .command) -> Bool {
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+    // A hidden test window never becomes key by itself. AppKit asks the key
+    // window, then the menu bar, then types the key.
+    window.becomeKey()
+    let handled = window.performKeyEquivalent(with: event)
+    if !handled, NSApp.mainMenu?.performKeyEquivalent(with: event) != true {
+      window.sendEvent(event)
+    }
+    return handled
+  }
+
   private func verifyShortcuts(_ window: NSWindow) async throws {
     @discardableResult
     func press(_ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) async throws -> Bool {
-      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
-      // A hidden test window never becomes key by itself. AppKit asks the key
-      // window, then the menu bar, then types the key.
-      window.becomeKey()
-      let handled = window.performKeyEquivalent(with: event)
-      if !handled, NSApp.mainMenu?.performKeyEquivalent(with: event) != true {
-        window.sendEvent(event)
-      }
+      let handled = dispatchShortcut(window, key, code, flags)
       try await Task.sleep(nanoseconds: 350_000_000)
       try await settle()
       return handled
@@ -10270,8 +10581,55 @@ extension Board {
     print("Passed native X field paste after PNG Redo at revision", before.revision)
   }
 
+  private func closeDuringPasteDecode(width: Int, height: Int) async throws {
+    struct DecodeResult: Decodable {
+      let size: [Int]
+      let nodes, images: Int
+      let outcome: String
+    }
+    let survivors = order
+    newDesign()
+    try await settle()
+    let closing = active
+    let parked = tabs
+    guard let engine, let clean = state, order == survivors + [closing], !clean.dirty,
+          let window, window.makeFirstResponder(self) else { throw Failure("Missing clean Paste tab") }
+    let armed: Bool = try await engine.request(["op": "testHoldPasteDecode"])
+    guard armed, shortcut("v", code: 9), busy else { throw Failure("PNG Paste did not start") }
+    let started: Bool = try await engine.request(["op": "testAwaitDecode"])
+    guard started, canvasTransfer != nil, active == closing else { throw Failure("PNG Paste left decode") }
+    dispatchShortcut(window, "w", 13)
+    // Contract may dispatch Close on the next turn. Releasing before the
+    // workspace asks for cancellation would race the ordinary Paste commit.
+    let deadline = ContinuousClock.now + .seconds(3)
+    while afterTransfer == nil && .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    guard afterTransfer != nil, busy, active == closing else { throw Failure("Close bypassed pending Paste") }
+    let result: DecodeResult = try await engine.request(["op": "testReleaseDecode"])
+    guard result.size == [width, height], result.outcome == "CANCELLED",
+          result.nodes == clean.nodes, result.images == 0 else {
+      throw Failure("Late PNG Paste \(result.outcome) \(result.size), \(result.nodes) nodes, \(result.images) images")
+    }
+    try await settle()
+    guard order == survivors, active == survivors.last, tabs[closing] == nil, pendingClose == nil else {
+      throw Failure("Close did not remove only the decoding tab")
+    }
+    for (id, document) in parked {
+      let before = document.state
+      guard let after = id == active ? state : tabs[id]?.state,
+            document.engine === (id == active ? self.engine : tabs[id]?.engine),
+            before.doc == after.doc, before.incarnation == after.incarnation,
+            before.revision == after.revision, before.dirty == after.dirty, before.nodes == after.nodes,
+            before.rows.map(\.id) == after.rows.map(\.id), before.selection == after.selection,
+            before.undo == after.undo, before.redo == after.redo else {
+        throw Failure("Close during decode changed another document")
+      }
+    }
+    print("Passed Close during PNG decode", result.size, result.outcome, result.nodes, "nodes",
+          result.images, "images", parked.count, "surviving documents")
+  }
+
   private func verifyCanvasTransfer() async throws {
-    struct Tree: Decodable {
+    struct Tree: Decodable, Equatable {
       let name: String
       let x, y: Int
       let children: [Tree]
@@ -10433,6 +10791,27 @@ extension Board {
     try expect(!order.contains(closing) && tabs[closing] == nil, "close cancelled the outstanding Paste")
     activate(target)
     try expect(state?.rows.count == 1, "closed tab did not mutate destination")
+    try put(png, .png)
+    try await closeDuringPasteDecode(width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+
+    // Check the live histories too. Parked snapshots alone can hide a late edit.
+    activate(source)
+    try expect(state?.redo == "Cut", "lost source Redo")
+    history("redo")
+    try await settle()
+    try expect(state?.rows.map(\.id) == [photoLayer.id] && state?.undo == "Cut", "source Redo after close")
+    history("undo")
+    try await settle()
+    try expect(state?.rows.contains(where: { $0.id == root }) == true && state?.redo == "Cut", "source Undo after close")
+    activate(target)
+    history("undo")
+    try await settle()
+    try expect(state?.rows.isEmpty == true && state?.redo == "Paste", "destination Undo after close")
+    history("redo")
+    try await settle()
+    let restored: Tree = try await destinationEngine.request(["op": "testTransferTree", "id": pasted.id])
+    try expect(restored == tree && state?.rows.map(\.id) == [pasted.id] &&
+               state?.selection == [pasted.id] && state?.undo == "Paste", "destination Redo after close")
     print("native canvas transfer passed: nested PNG and coordinates; cut confirmation; undo/redo; field bypass; FIG/PEN; close")
   }
 

@@ -93,13 +93,25 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 39. Give each existing Min W, Max W, Min H and Max H field a localized menu with Set to current and Remove. Round the settled axis as in `packages/vue/src/controls/layout/helpers.ts` and use one layout edit for a changed value. Preserve explicit zero maxima and disable a rounded zero minimum because FIG would drop it. Compare minimum precedence, independent width and height changes, cancellation, reflow, history and FIG reopen.
 
-**Next:** Compare transient Min H numeric preview with Vue's `updateSizeLimit`, `cancelPreview` and `commitSizeLimit`. Check that Escape restores the original boxes and a commit adds one history entry. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+40. Preview Min H as the user types in the web inspector. Render the selected frame in an isolated layout trial, discard superseded replies and restore the original boxes on Escape or invalid input. Commit one layout intent on Enter or blur. Compare Min H precedence over Max H, independent width edits, zero and underflow rejection, reflow, history and FIG reopen with pinned Vue and Core.
+
+41. Preview Max H through the same worker trial as Min H. Preserve an explicit zero maximum, apply the existing minimum and use the reflowed child boxes for a canvas click before blur. Compare cancellation, delayed replies, history and FIG reopen against pinned Vue and Core with `python3 tools/layout.py --step 41`.
+
+**Next:** Compare live Min W edits with the pinned Vue actions. Check horizontal reflow, a conflicting maximum, cancellation, clicks on moved children, history and FIG reopen. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 41 evidence](../evidence/0207.md#step-41-live-maximum-height) covers the missing preview on `f89a3d3f` and the focused Max H field in headless Chromium and WebKit on arm64 macOS 26.6.2. Max H 0 gave height 16 with Min H 16 and height 0 after removal. Both browsers restored the original pixels on Escape, selected Blue above the original frame on click and passed five edits, undo, redo and five FIG decodes each. The full layout property remains unmeasured.
+
+Step 4 and the Exact checks reproduced the Step 39 limits on `f89a3d3f` and `ddda4238`. Background AppKit authoring on `ddda4238` stopped at Polygon after Section and passed the remaining trials with fresh folders. The isolation checks below remain open.
+
+[Step 40 evidence](../evidence/0207.md#step-40-live-minimum-height) compares the missing Min H preview on `2ff88cde` and `7d84e619` with the focused field and reflowed frame in headless Chromium and WebKit on arm64 macOS 26.6.2. Both passed cancellation, delayed replies, five edits, undo, redo and five decoded FIG downloads each. A press on the moved child now uses the visible preview boxes and selects that child after blur commits the edit. The full layout property remains unmeasured.
+
+Step 4, raw web imports, hostless verify and governs reproduced the Step 39 limits below on both `7d84e619` and the branch. Background AppKit authoring on `2ff88cde` again stopped at Polygon in the shared folder and passed the remaining trials in fresh folders. The isolation checks below remain open.
 
 [Step 39 evidence](../evidence/0207.md#step-39-set-to-current) covers the missing field menu on `e00a3483`, nine edits and six decoded FIG copies per browser on arm64 macOS 26.6.2. Stock `python3 tools/layout.py --step 39` passed in Chromium after integrating `29305479`. Headless WebKit passed with separate persistent profiles. The full layout property remains unmeasured.
 

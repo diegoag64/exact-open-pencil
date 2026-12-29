@@ -100,6 +100,10 @@ struct Layer: Decodable {
   }
 
   let nested, clip, frame, section, emptyFrame, movableFrame, hasPaint, ownsGaps, firstOnTop, childrenInside: Bool?
+  let resizable: Bool?
+  let resizeAspect: CGFloat?
+  enum FrameNesting: String, Decodable { case contained, clipped }
+  let nestInto, acceptsFrame: FrameNesting?
 
   struct Outline: Decodable {
     let type: String?

@@ -2,9 +2,9 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
+**Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
 **Related:** LLP 0202
-**Governs:** `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/web/index.mjs`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`
+**Governs:** `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/web/index.mjs`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
 
 ## Properties
 
@@ -13,6 +13,8 @@
 | `0404/embed-protocol` | The standalone host and frame exchange local files and enforce protocol, peer, edit mode and teardown boundaries without Cloud. (Step 1) | `python3 tools/parity/scratch.py run python3 tools/embed.py` | holds |
 | `0404/local-widget` | A host mounts a read-only first-page FIG preview, can retrieve its original File, rejects other origins and windows, keeps documents separate and closes pending work on teardown. (Step 1) | `python3 tools/parity/scratch.py run python3 tools/widget.py` | holds |
 | `0404/offline-reload` | After activation the static workspace reloads offline, restores a local edit, rejects stale engine bytes and retires the previous cache only after controlled editors close. (Steps 1 and 3) | `python3 tools/parity/scratch.py run python3 tools/offline.py` | holds |
+| `0404/reference-consent` | In the pinned reference, local logging defaults on, the official anonymous ping is independent of opt-in usage and explicit reports carry only the selected data and consented ID. (Step 2) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs` | holds |
+| `0404/editable-frame` | A local FIG frame switches between edit and view, keeps newer edits dirty across host saves, refuses unsaved replacement and tears down outstanding work. (Step 3) | `python3 tools/parity/scratch.py run python3 tools/widget.py` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -39,6 +41,26 @@ to close. The in-app update prompt and periodic checks remain open.
 [Local widget and host lifecycle](../evidence/0404.md#local-widget-and-host-lifecycle)
 uses the pinned public embed package with the published web worker in
 headless Chromium and WebKit. The viewer covers local FIG preview and
-export. Editable embedding and host saves remain engine-only.
+export.
 
-Next open step: inventory diagnostics and consent surfaces (Step 2).
+[Diagnostics and consent inventory](../evidence/0404.md#step-2-diagnostics-and-consent)
+checks pinned source modules with a local request sink in headless Chromium
+and WebKit. Removing consent or queue guards exposed pre-consent and revoked
+events respectively. An environment veto suppresses automatic traffic but
+still permits an explicit report. The Exact port has no sharing client.
+Contract, web, macOS and test checks passed. Hostless verify remains
+incomplete. The capture covers the reference requests only.
+
+[Editable frame](../evidence/0404.md#step-3-editable-frame) extends the
+viewer that refused save-enabled opens. Chromium and WebKit edited the
+local fixture, switched access during a delayed save, retried a rejected
+write and closed with pending work. The reference reader reopened both
+saves and the export from each browser. Removing either the host access
+check or the unsaved replacement guard failed the probe. Generated
+fixtures also check scaled 8K artwork and hit testing after a masked
+page round trip. The capture shows the first-page rectangle edit.
+Contract, web, macOS and test
+passed. Hostless verify still lacks the newDesign provider.
+
+Next open step: exercise the in-app update prompt and periodic checks
+against the offline shell with a dirty local document (Step 3).
