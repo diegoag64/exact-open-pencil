@@ -1,5 +1,6 @@
 """Build the Exact web workspace or verify the first FIG exchange."""
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -226,18 +227,47 @@ roster["drawing-view"].view = class extends Workspace {
     motion = (SOURCE / "packages/vue/node_modules/motion-dom").resolve()
     for package in ("motion-dom", "motion-utils"):
         shutil.copyfile(motion.parent / package / "LICENSE.md", engine / (package + "-LICENSE.txt"))
-    # Static servers resolve /demo to /demo/. Keep the same root assets.
-    (dist / "demo").mkdir()
-    index = (dist / "index.html").read_text()
-    # WebKit resolves inline dynamic imports relative to the page despite <base>.
-    # Check the pinned SDK output before rewriting only the nested entry.
-    loader = 'import("./exact-modules.mjs")'
-    if index.count("<head>") != 1 or index.count(loader) != 1:
-        raise ValueError("Exact web entry changed. Check the demo module URL.")
-    demo = index.replace("<head>", '<head><base href="../">', 1)
-    demo = demo.replace(loader, 'import(new URL("./exact-modules.mjs", document.baseURI))', 1)
-    (dist / "demo/index.html").write_text(demo)
+    publish_entries(dist, offline=not fixed)
     publication_digest(dist)
+
+
+def publish_entries(dist, offline):
+    # Static servers redirect /demo to /demo/. Exact accepts only the
+    # declared path. The workspace owns the query (e.g. room links).
+    # Give the router only the canonical path so it keeps the original URL.
+    address = "routeAddress=()=>location.pathname+location.search"
+    canonical = r'routeAddress=()=>location.pathname.replace(/\/(index\.html)?$/, "") || "/"'
+    registration = """<script>
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" })
+    .catch(() => console.warn("Offline workspace unavailable"));
+}
+</script>"""
+    for entry in dist.rglob("index.html"):
+        html = entry.read_text()
+        if html.count("<head>") != 1 or html.count(address) != 1 or html.count('import("/exact-modules.mjs")') != 1:
+            raise ValueError("Exact web entry changed. Check static routes and module URLs.")
+        head = '<head><base href="/">' + (registration if offline else "")
+        entry.write_text(html.replace("<head>", head, 1).replace(address, canonical, 1))
+    # Instrumented builds need network interception for failure injection.
+    if offline:
+        publish_worker(dist)
+
+
+def publish_worker(dist):
+    assets = {}
+    for path in sorted(dist.rglob("*")):
+        if path.name != "index.html" and path.suffix not in {".mjs", ".js", ".wasm", ".ttf", ".woff2", ".css"}:
+            continue
+        name = path.relative_to(dist).as_posix()
+        if name == "sw.js":
+            continue
+        digest = hashlib.sha256(path.read_bytes()).digest()
+        assets["/" + name] = "sha256-" + base64.b64encode(digest).decode()
+    worker = (ROOT / "tools/file/service-worker.js").read_text()
+    script = "const assets = " + json.dumps(assets, indent=2) + ";\n" + worker
+    version = hashlib.sha256(script.encode()).hexdigest()
+    (dist / "sw.js").write_text(f'const version = "{version}";\n' + script)
 
 
 def font_decoder(work):
