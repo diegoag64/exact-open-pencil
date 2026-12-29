@@ -93,6 +93,53 @@ export function slideBuildDocument(ids) {
 }
 
 export function motionCases(test, equal, ids, send) {
+  test("DECK reorder moves one sibling per step and respects row, access and revision boundaries", () => {
+    const { graph, page, slide, other } = notesDocument(ids, true);
+    const row = graph.getNode(slide.parentId);
+    const last = graph.createNode("SLIDE", row.id);
+    const nextRow = graph.createNode("SLIDE_ROW", row.parentId);
+    const end = graph.createNode("SLIDE", nextRow.id);
+    const loose = graph.createNode("SLIDE", page.id);
+    const session = bindDocument("slide order", graph);
+    const writer = session.attach("writer");
+    const move = { kind: "slideReorder", id: slide.id, besideId: other.id };
+    const refuse = (view, intent) => view.apply(view.request(intent)).reason;
+    equal(refuse(session.attach("reader", "read"), move), "forbidden");
+    equal(refuse(session.attach("mover", "move"), move), "forbidden");
+    equal(refuse(writer, { ...move, besideId: null }), "invalid");
+    equal(refuse(writer, { ...move, besideId: slide.id }), "invalid");
+    equal(refuse(writer, { ...move, besideId: last.id }), "invalid");
+    equal(refuse(writer, { ...move, id: last.id, besideId: end.id }), "unknown-layer");
+    equal(refuse(writer, { ...move, id: loose.id }), "unknown-layer");
+    graph.updateNode(other.id, { locked: true });
+    equal(refuse(writer, move), "locked");
+    graph.updateNode(other.id, { locked: false });
+    const initial = [slide.id, other.id, last.id];
+    const check = (revision, dirty, siblings, order) => {
+      const state = writer.snapshot();
+      equal([state.revision, state.dirty], [revision, dirty]);
+      equal(row.childIds, siblings);
+      equal(nextRow.childIds, [end.id]);
+      equal(writer.presentationSlides().slides.map(s => s.id), [...order, end.id]);
+      equal(presentedSlides(graph, page.id), [...order, end.id]);
+    };
+    check(0, false, initial, [slide.id, last.id]);
+    const stale = writer.request(move);
+    send(writer, move);
+    equal(writer.apply(stale).reason, "stale");
+    check(1, true, [other.id, slide.id, last.id], [slide.id, last.id]);
+    send(writer, { ...move, besideId: last.id });
+    check(2, true, [other.id, last.id, slide.id], [last.id, slide.id]);
+    send(writer, { kind: "undo" });
+    check(3, true, [other.id, slide.id, last.id], [slide.id, last.id]);
+    send(writer, { kind: "undo" });
+    check(4, false, initial, [slide.id, last.id]);
+    send(writer, { kind: "redo" });
+    check(5, true, [other.id, slide.id, last.id], [slide.id, last.id]);
+    send(writer, move);
+    check(6, true, initial, [slide.id, last.id]);
+  });
+
   test("DECK skip edits validate targets and access, preserve settings and reverse presenter order", () => {
     const { graph, page, slide, other } = notesDocument(ids, true);
     const loose = graph.createNode("SLIDE", page.id);
@@ -112,6 +159,7 @@ export function motionCases(test, equal, ids, send) {
     equal(reason(writer, { ...edit, id: "missing" }), "unknown-layer");
     equal(reason(writer, { ...edit, id: loose.id }), "unknown-layer");
     equal(reason(writer, { ...edit, id: protectedSlide.id, skipped: false }), "library-definition");
+    equal(reason(writer, { kind: "slideReorder", id: other.id, besideId: protectedSlide.id }), "library-definition");
     equal(reason(reader, edit), "forbidden");
     equal(reason(mover, edit), "forbidden");
     const design = notesDocument(ids, false);

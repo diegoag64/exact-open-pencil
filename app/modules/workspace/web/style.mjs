@@ -439,6 +439,8 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 .presentation-notes {white-space:pre-wrap;overflow-wrap:anywhere}
 .slide-notes-editor {display:grid;gap:6px;margin-block:8px}
 .slide-notes-editor label {display:grid;gap:4px}
+.slide-moves:not([hidden]) {display:flex;flex-wrap:wrap;gap:6px}
+.slide-moves button {flex:auto}
 .slide-notes-editor textarea {box-sizing:border-box;width:100%;min-width:0;resize:vertical;font:inherit}
 .drawer,.mobile-history {display:none}
 

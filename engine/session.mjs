@@ -297,7 +297,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideReorder", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -1166,6 +1166,17 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!key(id) || typeof intent.skipped !== "boolean") return "invalid";
         if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
         return getNodeEditCapability(graph, id).reason ?? null;
+      case "slideReorder": {
+        if (!key(id) || !key(intent.besideId)) return "invalid";
+        const slide = deckSlideTarget(graph, page, id);
+        const beside = graph.getNode(intent.besideId);
+        if (!slide || beside?.type !== "SLIDE" || beside.parentId !== slide.parentId) return "unknown-layer";
+        const siblings = graph.getChildren(slide.parentId).filter(node => node.type === "SLIDE");
+        const index = siblings.indexOf(slide);
+        if (Math.abs(index - siblings.indexOf(beside)) !== 1) return "invalid";
+        if (slide.locked || beside.locked) return "locked";
+        return getNodeEditCapability(graph, id).reason ?? getNodeEditCapability(graph, beside.id).reason ?? null;
+      }
       case "setShaderPaint": {
         const targets = shaderPaintTargets(intent);
         const { list, index, preset } = intent;
@@ -1918,6 +1929,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if ((slide.skipped === true) !== intent.skipped)
           editor.updateNodeWithUndo(id, { slide: { ...slide, skipped: intent.skipped } },
             intent.skipped ? "Skip slide" : "Unskip slide");
+        break;
+      }
+      case "slideReorder": {
+        const row = graph.getNode(graph.getNode(id).parentId);
+        // Core inserts after removing the moving slide, so the neighbor's
+        // original child index works in either direction.
+        editor.reorderChildWithUndo(id, row.id, row.childIds.indexOf(intent.besideId));
         break;
       }
       case "variableMode":

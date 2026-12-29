@@ -1732,6 +1732,21 @@ export function speakerNotesLabels(language) {
   return { slideLabel: labels[4], notesLabel: labels[8] };
 }
 
+export const slideMoveLabels = {
+  en: ["Move earlier", "Move later"],
+  ar: ["نقل إلى موضع سابق", "نقل إلى موضع لاحق"],
+  de: ["Nach vorne", "Nach hinten"],
+  es: ["Mover antes", "Mover después"],
+  fr: ["Avancer", "Reculer"],
+  it: ["Sposta prima", "Sposta dopo"],
+  ja: ["前に移動", "後ろに移動"],
+  ko: ["앞으로 이동", "뒤로 이동"],
+  pl: ["Przenieś wcześniej", "Przenieś później"],
+  "pt-BR": ["Mover antes", "Mover depois"],
+  ru: ["Переместить раньше", "Переместить позже"],
+  "zh-CN": ["前移", "后移"],
+};
+
 export const slideSkipLabels = {
   en: ["Skip slide", "Unskip slide"],
   ar: ["تخطي الشريحة", "إظهار الشريحة في العرض"],
