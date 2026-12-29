@@ -487,7 +487,10 @@ try {
         await expect(editor).toBeFocused();
         await moved();
         await checkAnchor(marks[1]);
+        const canLeave = () => page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+        assert.equal(await canLeave(), true, "A camera change alone blocked reload");
         await close("Enter");
+        assert.equal(await canLeave(), false, "Reload would discard the submitted spacing edit");
         await page.evaluate(() => window.resumePan());
         await check(label + " committed after pan", 1, value, true);
         await moved();

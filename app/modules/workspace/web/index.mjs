@@ -3453,7 +3453,9 @@ class Workspace {
     for (const { canvas } of this.panes) this.observer.observe(canvas);
   }
   beforeUnload(event) {
-    const working = this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit);
+    // A submitted spacing edit can still be waiting for the camera reply.
+    const working = this.pendingEdits.some(edit => edit.spacing) ||
+      (this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit));
     const label = this.textSelection;
     const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
     if (working || notesDraft || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
