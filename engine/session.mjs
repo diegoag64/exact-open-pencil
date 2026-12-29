@@ -1301,10 +1301,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
         if (sizingAxes.has(field))
           return autoModes.includes(layoutMode) && (value === "FIXED" || value === "HUG") ? null : "invalid";
-        if (field === "minWidth" || field === "maxWidth" || field === "minHeight") {
+        if (field === "minWidth" || field === "maxWidth" || field === "minHeight" || field === "maxHeight") {
           if (!autoModes.includes(layoutMode) || !node.visible || node.locked) return "invalid";
           // FIG preserves an explicit zero maximum. A zero minimum is absent.
-          if (value === null || (field === "maxWidth" && value === 0)) return null;
+          if (value === null || (field.startsWith("max") && value === 0)) return null;
           return Number.isFinite(value) && Math.fround(value) > 0 && value <= MAX_LAYOUT_LENGTH ? null : "invalid";
         }
         return layoutLengths.get(field)?.includes(layoutMode) &&

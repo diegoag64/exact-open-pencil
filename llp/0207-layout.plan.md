@@ -89,13 +89,17 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 37. Add and remove Min H from the Height menu on editable top-level auto-layout frames. Round the current height on Add, keep both sizing modes and reject minima that FIG reads as absent. Compare vertical reflow, cancellation, independent width edits, history and FIG reopen with pinned Vue and Core.
 
-**Next:** Add Max H to the Height menu. Compare zero-height overflow, minimum precedence, independent width limits, cancellation, history and FIG reopen against the pinned actions. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+38. Add, edit and remove Max H from the Height menu on editable top-level auto-layout frames. Round the current height on Add and preserve explicit zero across FIG saves. Compare unclipped overflow, Min H precedence, independent Max W edits, cancellation and history with pinned Vue and Core.
+
+**Next:** Compare the size-limit field's Set to current action with pinned Vue's `setSizeLimitToCurrent`, including rounded zero, history and FIG reopen. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 38 evidence](../evidence/0207.md#step-38-maximum-height) compares the missing action and invalid intent on `03347737` with 11 edits, undo, redo and nine decoded FIG copies per browser on arm64 macOS 26.6.2. Headless Chromium and WebKit passed with the root-relative import in scratch. Rerun stock `python3 tools/layout.py --step 38` when the demo URL guard accepts that import. Step 4 still fails at Flatten on base and head. Inspect the remaining nodes there. Exact verify and governs still hit the hostless provider and LLP 0202 format gaps below. Background AppKit again passed Polygon only in a fresh folder. Isolate shared witness state next.
 
 [Step 37 evidence](../evidence/0207.md#step-37-minimum-height) covers the missing action on `e79c22a1`, zero and underflow rejection, four edits and a second fixture that collapses on removal. Headless Chromium and WebKit each checked six FIG copies on arm64 macOS 26.6.2. Stock `python3 tools/layout.py --step 37` hits the same demo URL guard as Step 36. Retest with the emitted root-relative import. Step 4 still stops at Flatten on base and head. Inspect the remaining nodes in that fixture. The hostless provider and LLP 0202 format gaps below persist. Background AppKit again passed Polygon only in a fresh folder. Isolate the shared witness state next.
 

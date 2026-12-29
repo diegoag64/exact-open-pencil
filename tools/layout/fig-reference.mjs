@@ -23,7 +23,7 @@ const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
 const navigation = step === "33";
 const panSpacing = step === "34";
-const sizeLimit = { 35: "minWidth", 36: "maxWidth", 37: "minHeight" }[step];
+const sizeLimit = { 35: "minWidth", 36: "maxWidth", 37: "minHeight", 38: "maxHeight" }[step];
 const cancelSpacing = step === "32" || navigation;
 const gapEditor = step === "30" || step === "31" || ((cancelSpacing || panSpacing) && canvasMode === "column");
 const canvasGap = step === "20" || crossGap || gapEditor;
@@ -61,9 +61,10 @@ const frame = graph.createNode("FRAME", page.id, {
   ...(step === "9" ? { paddingRight: 12 } : {}),
   ...(sizeLimit ? { counterAxisSizing: "HUG", counterAxisAlign: "CENTER", paddingRight: 8.75 } : {}),
   ...(step === "36" ? { paddingLeft: 0, paddingRight: 0 } : {}),
-  ...(step === "37" ? {
+  ...(["37", "38"].includes(step) ? {
     primaryAxisSizing: "HUG", primaryAxisAlign: "CENTER", paddingBottom: 8.75, minWidth: 100, maxWidth: 126,
   } : {}),
+  ...(step === "38" ? { paddingTop: 0, paddingBottom: 0, itemSpacing: 4.75, clipsContent: false } : {}),
   ...(canvasPadding === "right" ? { paddingRight: 8 } : {}),
   ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
@@ -290,7 +291,13 @@ if (sizeLimit) {
   const { createLayoutActions } = await import("./packages/vue/src/controls/layout/helpers.ts");
   const node = { get value() { return reference.getNode(id); } };
   const actions = createLayoutActions({ editor, node });
-  const readLimits = () => ({ minWidth: node.value.minWidth, maxWidth: node.value.maxWidth, minHeight: node.value.minHeight });
+  const readLimits = () => {
+    const { minWidth, maxWidth, minHeight, maxHeight } = node.value;
+    return { minWidth, maxWidth, minHeight, maxHeight };
+  };
+  const maximum = sizeLimit.startsWith("max");
+  const minimum = step === "38" ? "minHeight" : "minWidth";
+  const cap = step === "38" ? 28 : 76;
   const limits = [readLimits()];
   const record = () => {
     trace.push(boxes());
@@ -304,24 +311,25 @@ if (sizeLimit) {
   };
   actions.addSizeLimit(sizeLimit);
   record();
-  actions.updateSizeLimit(sizeLimit, step === "36" ? 72 : 104);
+  actions.updateSizeLimit(sizeLimit, maximum ? cap - 4 : 104);
   actions.cancelPreview();
   if (node.value[sizeLimit] !== limits[1][sizeLimit] || JSON.stringify(boxes()) !== JSON.stringify(trace[1]))
     throw Error("Vue did not restore the added limit on cancel");
-  edit(sizeLimit, step === "36" ? 76 : 116);
-  if (step === "36") edit(sizeLimit, 0);
+  edit(sizeLimit, maximum ? cap : 116);
+  if (maximum) edit(sizeLimit, 0);
   if (step === "37") edit("minWidth", 112);
   actions.removeSizeLimit(sizeLimit);
   record();
-  if (step === "36") {
-    actions.addSizeLimit("minWidth");
+  if (maximum) {
+    actions.addSizeLimit(minimum);
     record();
-    edit("minWidth", 80);
-    actions.addSizeLimit("maxWidth");
+    edit(minimum, step === "38" ? 48 : 80);
+    actions.addSizeLimit(sizeLimit);
     record();
-    edit("maxWidth", 76);
-    edit("maxWidth", 0);
-    actions.removeSizeLimit("maxWidth");
+    edit(sizeLimit, cap);
+    if (step === "38") edit("maxWidth", 120);
+    edit(sizeLimit, 0);
+    actions.removeSizeLimit(sizeLimit);
     record();
   }
   const edits = trace.length - 1;
