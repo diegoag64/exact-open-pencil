@@ -2956,11 +2956,12 @@ def verify_mirror_home(product, folder):
 
 
 def check_settings_panel(work, trial, dark):
-    # The fixed-size background capture has clear left padding even when Reset shifts the fields.
+    # Exact captures the 440-point settings dialog. Sample its clear left padding.
     image = work / (trial + "-host.png")
-    scale = int.from_bytes(image.read_bytes()[16:20], "big") // 1540
+    scale = int.from_bytes(image.read_bytes()[16:20], "big") // 440
+    assert scale > 0
     patch = work / (trial + "-padding.bmp")
-    subprocess.run(["sips", "-c", "1", "1", "--cropOffset", str(480 * scale), str(560 * scale),
+    subprocess.run(["sips", "-c", "1", "1", "--cropOffset", str(80 * scale), str(9 * scale),
                     "-s", "format", "bmp", image, "--out", patch],
                    stdout=subprocess.DEVNULL, check=True)
     data = patch.read_bytes()
