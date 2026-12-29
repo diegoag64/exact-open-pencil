@@ -77,13 +77,17 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 31. Drag the open canvas gap or padding number field horizontally. Match the pinned number field's 2 px threshold and whole steps. Preview reflow, restore the open field on cancellation and commit one change on release. Check typing, zero clamp, history and FIG reopen alongside direct tick dragging.
 
-**Next:** Check the open editor's lifetime against `padding-editor.spec.ts` and `value-edit.ts`. Change selection or delete the frame during a preview and verify that a late preview or release cannot edit a different selection. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+32. Cancel a canvas spacing edit when selection changes or the frame disappears. Check the open field and direct tick while a preview is pending. Release late, undo deletion and reopen the saved FIG to verify that only the committed spacing survives.
+
+**Next:** Check page changes and graph replacement against `value-edit.ts` while a spacing preview is pending. Return to the original page or reopen the file and check that the old gesture cannot commit. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 32 evidence](../evidence/0207.md#step-32-cancelling-canvas-spacing-edits) covers gap and top padding in headless Chromium and WebKit on arm64 macOS 26.6.2. The base kept the field open behind a delayed worker reply. A direct tick drag also delayed showing the deletion until release. Cancel the active spacing gesture when the document changes, before waiting for its snapshot. Rerun stock `python3 tools/layout.py --step 32` when the demo URL guard accepts the pinned SDK output. The browser probes used the Step 31 scratch adjustment.
 
 [Step 31 evidence](../evidence/0207.md#step-31-workspace-canvas-number-field-scrubbing) covers five gap flows, pointer cancellation, reflow, history and saved FIGs. On arm64 macOS 26.6.2, `python3 tools/layout.py --step 31` stops at the same demo URL guard as Step 30. Rerun stock when it recognizes the pinned SDK's root-relative import. Step 4 still fails on base and candidate. Inspect the remaining nodes in the unsupported-page Flatten fixture.
 

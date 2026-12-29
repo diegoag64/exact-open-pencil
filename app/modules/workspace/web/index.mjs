@@ -6440,7 +6440,7 @@ class Workspace {
         if (data.roomChanged) this.refreshAutomationTab(id, tab);
         if (data.roomViewport) {
           room.followViewport = data.roomViewport;
-          this.refreshAutomationTab(id, tab);
+          this.refreshAutomationTab(id, tab, true);
         }
         const state = data.roomState;
         if (state?.roomId !== roomId) return;
@@ -6736,7 +6736,11 @@ class Workspace {
     const decision = choice === "read" ? { approved: true, access: "read" } : { approved: choice === "edit" };
     pending.tab.worker.postMessage({ automationConsentReply: { id: pending.id, decision } });
   }
-  refreshAutomationTab(id, tab) {
+  refreshAutomationTab(id, tab, viewportOnly = false) {
+    // A spacing drag blocks refresh, and a pending preview can delay the
+    // snapshot. Retire the old revision before a pointer release can use it.
+    if (!viewportOnly && this.active === id && (this.drag?.canvasSpacing || this.canvasSpacingEditor))
+      this.cancelMove();
     if (tab.automationRefresh) return;
     const refresh = async () => {
       tab.automationRefresh = null;
