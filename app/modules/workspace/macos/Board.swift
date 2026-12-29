@@ -12,10 +12,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let inspectorContent = InspectorContent()
   private let inspectorScroll = NSScrollView()
   private final class LayerButton: NSButton {
-    var selectWithModifiers: ((NSEvent.ModifierFlags) -> Void)?
+    weak var board: Board?
+    var layerID = ""
     override func mouseDown(with event: NSEvent) {
-      if isEnabled { selectWithModifiers?(event.modifierFlags) }
+      if isEnabled { board?.beginLayerPress(layerID, event) }
     }
+    override func mouseDragged(with event: NSEvent) { board?.trackLayerPress(layerID, event) }
+    override func mouseUp(with event: NSEvent) { board?.endLayerPress(layerID, event) }
   }
   private let layersScroll = NSScrollView()
   private let layersContent = InspectorContent()
@@ -61,7 +64,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         button.alignment = .natural
         button.target = self
         button.action = #selector(activateLayer(_:))
-        button.selectWithModifiers = { [weak self] flags in self?.pickLayer(id, flags: flags) }
+        button.board = self
+        button.layerID = id
         layersContent.addSubview(button)
         layerButtons[id] = button
       }
@@ -73,8 +77,65 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  @objc private func activateLayer(_ sender: NSButton) {
-    (sender as? LayerButton)?.selectWithModifiers?([])
+  @objc private func activateLayer(_ sender: LayerButton) {
+    pickLayer(sender.layerID, flags: [])
+  }
+
+  // Defer picking until release. Dragging an unselected row keeps the current selection.
+  private var layerPress: (id: String, point: CGPoint, flags: NSEvent.ModifierFlags, moved: Bool)?
+  private weak var layerDrop: LayerButton? {
+    didSet {
+      oldValue?.highlight(false)
+      layerDrop?.highlight(true)
+    }
+  }
+  private func cancelLayerPress() {
+    layerPress = nil
+    layerDrop = nil
+  }
+  private func beginLayerPress(_ id: String, _ event: NSEvent) {
+    cancelLayerPress()
+    if (busy && !editingInspector) || hasMarkedText() {
+      pickLayer(id, flags: event.modifierFlags)
+      return
+    }
+    guard !closed, start == nil, state?.tour == false, window?.makeFirstResponder(self) == true else { return }
+    layerPress = (id, event.locationInWindow, event.modifierFlags, false)
+  }
+  private func trackLayerPress(_ id: String, _ event: NSEvent) {
+    guard let press = layerPress, press.id == id else { return }
+    let point = event.locationInWindow
+    guard press.moved || hypot(point.x - press.point.x, point.y - press.point.y) >= 4 else { return }
+    layerPress?.moved = true
+    layerDrop = nil
+    guard !busy || editingInspector, let state, let target = window?.contentView?.hitTest(point) as? LayerButton,
+          target.board === self, target.layerID != id else { return }
+    let y = target.convert(point, from: nil).y
+    guard abs(y - target.bounds.midY) <= target.bounds.height / 4,
+          let root = state.rows.first, let source = state.rows.layer(id),
+          source.movableFrame == true, state.rows.ancestors(of: id).contains(root.id),
+          let parent = state.rows.layer(target.layerID), parent.frame == true,
+          parent.locked != true, parent.ownsGaps != true,
+          !state.rows.ancestors(of: parent.id).contains(id) else { return }
+    // Only nest where the engine can still project both subtrees in Layers.
+    if parent.id != root.id {
+      guard let destination = parent.acceptsFrame, let requirement = source.nestInto,
+            destination == .clipped || requirement == .contained else { return }
+    }
+    layerDrop = target
+  }
+  private func endLayerPress(_ id: String, _ event: NSEvent) {
+    defer { cancelLayerPress() }
+    trackLayerPress(id, event)
+    guard let press = layerPress, press.id == id, !closed, !panelsHidden else { return }
+    if !press.moved {
+      pickLayer(id, flags: press.flags)
+    } else if let target = layerDrop {
+      afterInspector { [weak self] in
+        guard let self, self.layerButtons[target.layerID] === target, self.layerButtons[id] != nil else { return }
+        self.apply(["kind": "reparent", "id": id, "parentId": target.layerID, "index": 0])
+      }
+    }
   }
 
   private func pickLayer(_ id: String, flags: NSEvent.ModifierFlags) {
@@ -143,6 +204,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     themedContent?.appearance = scheme
   }
   @objc private func lostMoveWindow(_ notification: Notification) {
+    cancelLayerPress()
     cancelPaintSample()
     resetCaretBlink()
     clearHover()
@@ -621,6 +683,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var filename = ""
   private(set) var state: Snapshot? {
     didSet {
+      // Blurring a Properties field can commit between mouse-down and release.
+      if !editingInspector { cancelLayerPress() }
       if oldValue?.selection != state?.selection || oldValue?.textTarget != state?.textTarget ||
          oldValue?.page != state?.page || oldValue?.activePane != state?.activePane ||
          oldValue?.textLink?.value != state?.textLink?.value || oldValue?.textLink?.type != state?.textLink?.type {
@@ -6401,6 +6465,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func resignFirstResponder() -> Bool {
+    cancelLayerPress()
     finishMarkedInput()
     clearSelectedText()
     hand = false
@@ -6619,6 +6684,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53 {
+      if layerPress != nil { cancelLayerPress(); return }
       if holdingDragEscape && event.isARepeat { return }
       holdingDragEscape = false
     }
@@ -8483,6 +8549,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     else { commit() }
   }
   override func cancelOperation(_ sender: Any?) {
+    if layerPress != nil { cancelLayerPress(); return }
     if imageCropDraft != nil, let responder = window?.firstResponder,
        responder === imageCropButton || responder === imageCropApply || responder === imageCropCancel {
       cancelImageCrop()

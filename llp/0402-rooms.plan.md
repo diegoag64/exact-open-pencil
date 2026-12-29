@@ -25,6 +25,7 @@
 | `0402/browser-share-thread` | Click, Enter or Space on a Share thread centers its tip at the active pane's zoom and focuses Reply. Other cameras and drafts survive. Escape returns focus to the pin or cluster. (Step 16) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-comment-search` | Each WebRTC peer filters Share by thread, reply, author or anchor name on the current page. Search respects resolved visibility and preserves pins, focus and drafts across incoming replies. (Step 17) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-my-threads` | Only my threads in Share lists current-page conversations the guest started or replied to under their current name. The local filter follows renames, search and resolved visibility while preserving drafts and canvas pins on two WebRTC peers. (Step 18) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-thread-sort` | Share lists current-page threads newest first by default and restores oldest first locally. Equal start times keep input order. Two WebRTC peers retain independent orders and drafts through replies, filters and live edits. (Step 19) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -174,8 +175,14 @@ guest name and live replies. Both peers kept drafts and pins while the
 list changed. Ignoring replies and skipping the refresh on rename each
 failed the probe. The hostless provider limit persists.
 
-Next, port newest and oldest sorting from `CommentsPanel.vue`. Check the
-pinned default, preference restoration and ordering by thread creation
-through incoming replies, search, participation and resolution.
+[Step 19 evidence](../evidence/0402.md#step-19-web-room-thread-sorting)
+covers newest and oldest first in Share. The base always listed the
+oldest first. A tied FIG kept its input order in both directions.
+The WebRTC guest restored oldest first while the host kept newest
+first. Reversing ties or dropping the preference write failed the probe.
+
+Next, port document-wide thread numbers from `CommentsPanel.vue` and
+`CommentListItem.vue`. Check numbering through sorting, filtering,
+page changes and deleted threads that still count towards later numbers.
 Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.

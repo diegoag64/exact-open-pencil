@@ -654,15 +654,19 @@ function drawFrames(page) {
   return visit(graph.getNode(page));
 }
 
+function insideFrame(child, root, x, y) {
+  return child.visible && !child.internalOnly && !child.isMask && !child.rotation && !child.skew &&
+    !child.strokes.some(paintShows) && x >= 0 && y >= 0 &&
+    x + child.width <= root.width && y + child.height <= root.height;
+}
+
 // An unclipped grid can use the same bounded search as a clipped frame
 // when its painted descendants stay inside the enclosing root frame. Keep overflow trees atomic.
 function containedFrame(scene, frame, levels, root, ox, oy) {
   return levels > 0 && simpleFrame(frame) && frame.layoutMode === "NONE" &&
     frame.fills.some(paintShows) && scene.getChildren(frame.id).every(c => {
       const x = ox + c.x, y = oy + c.y;
-      return c.visible && !c.internalOnly && !c.isMask && !c.rotation && !c.skew &&
-        !c.strokes.some(paintShows) && x >= 0 && y >= 0 &&
-        x + c.width <= root.width && y + c.height <= root.height &&
+      return insideFrame(c, root, x, y) &&
         (frameShape(c) || containedFrame(scene, c, levels - 1, root, x, y));
     });
 }
@@ -846,6 +850,13 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       }
     }
     const artwork = vectorArtworkChildren(graph, n);
+    // Reparent preserves the offset from the leading frame. A clipped parent
+    // can also project vector artwork without counting groups as frame levels.
+    if (root && row.movableFrame) {
+      const fits = containedFrame(graph, n, 1, root, ox, oy);
+      if (fits && insideFrame(n, root, ox, oy)) row.nestInto = "contained";
+      else if (fits || artwork) row.nestInto = "clipped";
+    }
     const world = transformed || (n.type === "SECTION" && transformedSection(graph, n)) ||
       (artwork && isTransformed(n));
     if (world) {
@@ -931,6 +942,12 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
           c.visible && c.layoutMode === "NONE" &&
           ((!row.nested && c.clipsContent) || containedFrame(graph, c, 2 - frameDepth, enclosing, ox + c.x, oy + c.y)))));
       const supported = children.every(supportedChild);
+      // Inserting a frame into vector-only artwork breaks its special row
+      // projection above. Only open plain frames can accept another child.
+      if (frameDepth === 1 && row.movableFrame && supported) {
+        if (n.clipsContent) row.acceptsFrame = "clipped";
+        else if (containedFrame(graph, n, 2, enclosing, ox, oy)) row.acceptsFrame = "contained";
+      }
       const part = c => ({
         id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: row.hidden,
         x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
@@ -1890,6 +1907,14 @@ function draftNestedMove(current, intent) {
   return withEditTrial(root, current.page, move, (preview, frame) => render([frame], preview), current.selection);
 }
 
+function draftMinHeight(current, { id, value }, rasterizer) {
+  const node = graph.getNode(id);
+  if (chapters || current.selection.length !== 1 || current.selection[0] !== id ||
+      node?.parentId !== current.page || node.minHeight == null || !Number.isFinite(value) ||
+      !getNodeEditCapability(graph, id).editable) throw Error("Invalid minimum height draft");
+  return renderLayoutDraft(current, node, { kind: "layout", id, field: "minHeight", value }, rasterizer);
+}
+
 function draftCanvasPadding(current, { id, field, value }, rasterizer) {
   if (!Number.isFinite(value)) throw Error("Invalid canvas padding draft");
   return draftCanvasSpacing(current, { id, field, index: 0, value: Math.max(0, value) }, rasterizer, true);
@@ -1903,13 +1928,29 @@ function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, pa
         .some(mark => mark.field === field && mark.index === index) ||
       !Number.isFinite(Math.fround(value)) ||
       !Number.isFinite(value) || value < 0) throw Error(padding ? "Invalid canvas padding draft" : "Invalid canvas gap draft");
-  const intent = { kind: "layout", id, field, value };
+  return renderLayoutDraft(current, node, { kind: "layout", id, field, value }, rasterizer, index);
+}
+
+function renderLayoutDraft(current, node, intent, rasterizer, index) {
+  const { id, field } = intent;
   return withEditTrial(node, current.page, intent, async (preview, frame, trial) => {
     const posters = new Map(preview.images);
     try {
       await drawEffectFrames(preview, trial, current.page, rasterizer);
       const { images } = await render([{ id, x: frame.x, y: frame.y }], preview);
       const { width, height } = frame;
+      const result = { images, box: { width, height } };
+      if (field === "minHeight" || field.startsWith("padding")) {
+        result.previewBoxes = [
+          { id, x: frame.x, y: frame.y, width, height },
+          ...preview.getChildren(id).map(child => {
+            const box = { id: child.id, x: frame.x + child.x, y: frame.y + child.y, width: child.width, height: child.height };
+            if (field === "minHeight" && isTransformed(child)) Object.assign(box, projectedBox(child, preview, box));
+            return box;
+          }),
+        ];
+      }
+      if (field === "minHeight") return result;
       const marks = [...canvasGapMarks(frame, preview), ...canvasPaddingMarks(frame)];
       const tick = marks.find(mark => mark.field === field && mark.index === index)?.tick ??
         (field === "paddingTop" ? { x: width / 2, y: 0 }
@@ -1918,13 +1959,7 @@ function draftCanvasSpacing(current, { id, field, index, value }, rasterizer, pa
           : field === "paddingRight" ? { x: width, y: height / 2 }
           : field === "itemSpacing" ? gapTick(frame, preview, index) ?? { x: width / 2, y: height / 2 }
           : counterGapMarks(frame, preview).find(gap => gap.index === index)?.tick);
-      const previewBoxes = padding ? [
-        { id, x: frame.x, y: frame.y, width, height },
-        ...preview.getChildren(id).map(child => ({
-          id: child.id, x: frame.x + child.x, y: frame.y + child.y, width: child.width, height: child.height,
-        })),
-      ] : undefined;
-      return { images, box: { width, height }, marks, tick, ...(padding && { previewBoxes }) };
+      return { ...result, marks, tick };
     } finally {
       // The headless renderer is shared with the live graph, but the trial's posters are not.
       const changed = [...preview.images].filter(([key, bytes]) => posters.get(key) !== bytes);
@@ -2951,6 +2986,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     if (result.reason) throw Error(result.reason);
     return result.matches.map(match => ({ ...match, pageName: graph.getNode(match.pageId).name }));
   }
+  if (message.op === "draftMinHeight") return draftMinHeight(current, message, rasterizer);
   if (message.op === "draftCanvasGap") return draftCanvasSpacing(current, message, rasterizer);
   if (message.op === "draftCanvasPadding") return draftCanvasPadding(current, message, rasterizer);
   if (message.op === "draftNestedMove") return draftNestedMove(current, message.intent);
