@@ -39,3 +39,20 @@ graph.addVariable({ id: "910:3", collectionId: "910:1", name: "Coral", type: "CO
 graph.addVariable({ id: "910:4", collectionId: "910:1", name: "Display size", type: "FLOAT", description: "",
   hiddenFromPublishing: false, valuesByMode: { "910:2": 32 } });
 await Bun.write(join(work, "styles.fig"), (await figFormat.writeDocument(graph)).data);
+
+const heading = style("TEXT", "Heading", { text: "Ag", fontFamily: "Inter", fontSize: 14 });
+graph.addCollection({ id: "920:1", name: "Type scale", defaultModeId: "920:2",
+  modes: [{ modeId: "920:2", name: "Compact" }, { modeId: "920:3", name: "Roomy" }], variableIds: [] });
+graph.addVariable({ id: "920:4", collectionId: "920:1", name: "Title", type: "FLOAT", description: "",
+  hiddenFromPublishing: false, valuesByMode: { "920:2": 18, "920:3": 30 } });
+graph.addVariable({ id: "920:5", collectionId: "920:1", name: "Family", type: "STRING", description: "",
+  hiddenFromPublishing: false, valuesByMode: { "920:2": "Inter", "920:3": "Inter" } });
+function title(parent, name, y, variableModes = {}) {
+  graph.createNode("TEXT", parent.id, { name, autoRename: false, text: name, x: 12, y, width: 220, height: 42,
+    fontFamily: "Inter", fontSize: 14, textAutoResize: "NONE", textStyleId: heading, variableModes,
+    fills: solid(color(0, 0, 0)) });
+}
+title(page, "Compact", 320);
+title(page, "Roomy", 370, { "920:1": "920:3" });
+title(graph.addPage("Later"), "Later title", 20, { "920:1": "920:3" });
+await Bun.write(join(work, "headings.fig"), (await figFormat.writeDocument(graph)).data);

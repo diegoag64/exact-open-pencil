@@ -11,7 +11,7 @@ import {
 } from "@open-pencil/scene-graph/shared-styles";
 import { shaderOfEffect, shaderOfPaint } from "@open-pencil/scene-graph/shaders";
 import { isEqual } from "es-toolkit/predicate";
-import { bindingVariableError, onPage, textBindingType, writeProperties } from "./variables.mjs";
+import { bindingVariableError, onPage, textBindingType, textStyleBindings, writeProperties } from "./variables.mjs";
 
 export const styleEdits = new Set(["styleCreate", "styleUpdate", "styleApply", "styleApplyRange", "styleBinding", "styleRemove"]);
 
@@ -95,13 +95,15 @@ export function layerSharedStyles(graph, node) {
     const styleId = node[sharedStyleRefKey(kind)] ?? null;
     const compatible = styles.filter(([, style]) => style.sharedStyleType === styleType);
     const current = compatible.find(([id]) => id === styleId)?.[1];
+    const updateRefusal = current && updateError(graph, styleId, current);
     const canCreate = sources[styleType] === kind &&
       !sourceError(graph, node.id, styleType, id => id === node.id);
     return { kind, styleType, styleId, missing: styleId !== null && !current,
       styles: compatible.filter(([, style]) => canApplyStyle(node, kind, style))
         .map(([id, { name }]) => ({ id, name })),
       currentName: current?.name ?? null,
-      canCreate, canUpdate: !!current && canCreate && !updateError(graph, styleId, current) };
+      ...(kind === "text" && current && updateRefusal !== "invalid" && { bindings: textStyleBindings(graph, current) }),
+      canCreate, canUpdate: !!current && canCreate && !updateRefusal };
   });
 }
 
