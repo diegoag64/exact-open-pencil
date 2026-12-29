@@ -9,11 +9,11 @@ const playwright = await import(source + "/node_modules/@playwright/test/index.m
 const { expect } = playwright;
 const first = join(work, "first");
 const second = join(work, "second");
-let site, unavailable, stale;
+let site, unavailable, engineSite;
 const server = createServer(async (req, res) => {
   if (unavailable) return req.socket.destroy();
   const path = new URL(req.url, "http://localhost").pathname;
-  const root = stale && path === "/engine/worker.js" ? first : site;
+  const root = path === "/engine/worker.js" ? engineSite : site;
   const file = resolve(root, "." + path + (path.endsWith("/") ? "index.html" : ""));
   if (!file.startsWith(root + "/")) return res.writeHead(404).end();
   try {
@@ -41,7 +41,7 @@ async function update(page) {
       window.candidate ??= registration.installing;
     };
     await registration.update();
-    window.candidate ??= registration.installing ?? registration.waiting;
+    window.candidate ??= registration.installing;
   });
   await page.waitForFunction(() => ["installed", "redundant", "activated"].includes(window.candidate?.state));
   return page.evaluate(() => window.candidate.state);
@@ -79,8 +79,8 @@ const upgraded = page => page.evaluate(async () =>
   (await (await fetch("/engine/worker.js")).text()).endsWith("// offline upgrade witness\n"));
 
 async function check(engine) {
-  site = first;
-  unavailable = stale = false;
+  site = engineSite = first;
+  unavailable = false;
   const profile = await mkdtemp(join(work, engine + "-"));
   const context = await playwright[engine].launchPersistentContext(profile, {
     headless: true, viewport: { width: 1440, height: 900 }, locale: "en-US",
@@ -141,11 +141,10 @@ async function check(engine) {
     console.log("PASS", engine, entries.length, "local assets, server paths bypassed");
 
     site = second;
-    stale = true;
     assert.equal(await update(page), "redundant", "reject stale worker bytes served with HTTP 200");
     assert.deepEqual(await names(page), [...original, other]);
     assert.equal(await upgraded(page), false);
-    stale = false;
+    engineSite = second;
     assert.equal(await update(page), "installed", "update must wait for open editor");
     assert.equal(await upgraded(page), false, "old editor must keep its engine");
     assert(await page.locator('[data-dirty="true"]').isVisible());
@@ -153,8 +152,13 @@ async function check(engine) {
     assert.equal(waiting.length, 1);
     console.log("PASS", engine, "stale install rejected, retry waits beside active editor");
 
+    site = first;
+    assert.equal(await update(page), "redundant", "reject rollback with mismatched engine");
+    assert.deepEqual(await names(page), [...original, other, ...waiting]);
     unavailable = true;
     await context.setOffline(true);
+    assert.equal(await upgraded(page), false, "failed rollback must preserve the active offline engine");
+    console.log("PASS", engine, "failed rollback preserves the active cache and pending update");
     await page.close();
     const next = await context.newPage();
     next.on("pageerror", error => errors.push(error.message));

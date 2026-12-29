@@ -10,11 +10,14 @@ function resource(path) {
 }
 
 async function install() {
+  // A rollback while another version waits can target the active cache.
+  // addAll is atomic. On failure remove only a cache we created.
+  const existing = await caches.has(current);
   const cache = await caches.open(current);
   try {
     await cache.addAll(Object.keys(assets).map(resource));
   } catch (error) {
-    await caches.delete(current);
+    if (!existing) await caches.delete(current);
     throw error;
   }
 }
