@@ -66,7 +66,9 @@
 
 **Step 22:** [Native nested placement](../evidence/0204.md#replay-nested-placement-in-appkit) passed in background AppKit for plain and quarter-turned parents. Canvas snapping, Layers selection plus repeated nudges and Properties Y reached the same sibling bounds, order and one-step history. The witness also checked held ink, Escape, invalid input, locked-only selection and FIG reopen.
 
-Next, replay moving a nested frame as a unit in AppKit, checking that child-local coordinates survive preview, undo/redo and FIG reopen. Page-level rotated frames and rotated rectangle leaves remain read-only. The full authoring property remains unmeasured.
+**Step 23:** [Moving a nested frame in AppKit](../evidence/0204.md#move-a-nested-frame-in-appkit) replayed a drag from the frame fill and a drag starting over its child. The held raster moved both together while the document stayed at revision zero. Escape restored the original ink. Release, undo, redo and FIG reopen preserved the child's local (20, 20). The existing editor passed the replay.
+
+Next, replay the Step 10 auto-layout gap drag in background AppKit, including undo, redo and FIG reopen. Page-level rotated frames and rotated rectangle leaves remain read-only. The full authoring property remains unmeasured.
 
 On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
 
