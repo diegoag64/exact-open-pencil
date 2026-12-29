@@ -125,6 +125,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     }
     board.arabic = code == "ar"
     board.savePanel = .init(prompt: prompt, suffix: suffix, message: message)
+    if let labels = module.forProperty("iconLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 5 {
+      board.configureIconPicker(labels)
+    }
     if let labels = module.forProperty("assetExportLabels")?.forProperty(code)?.toArray() as? [String], labels.count == 7 {
       board.configureSVGExport(label: labels[0], warning: labels[6])
     }

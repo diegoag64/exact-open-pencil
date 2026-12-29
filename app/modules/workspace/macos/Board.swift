@@ -588,6 +588,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return
     }
     guard !busy, !closed, start == nil, resizing == nil, state?.tour == false else { return }
+    iconPicker.close()
     layoutSubtreeIfNeeded()
     beforeToggle = panes.isEmpty ? [singlePane] : panes
     anchors.removeAll()
@@ -1182,6 +1183,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let vectorSwap = NSButton()
   private let vectorRadius = InspectorField()
   private let svgExportButton = NSButton(title: "Export SVG", target: nil, action: nil)
+  private let iconButton = NSButton(title: "Insert icon", target: nil, action: nil)
+  private let iconPicker = IconPicker(frame: .zero)
+  private var iconFailure = "The icon could not be inserted."
   private let imageReplaceButton = NSButton(title: "Replace image", target: nil, action: nil)
   private var imageReplaceFailure = "The image could not be replaced. Choose a valid PNG, JPEG, or WebP image."
   private let imageCropButton = NSButton(title: "Crop image", target: nil, action: nil)
@@ -2627,7 +2631,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let unlink = DecorationButton()
   private var validLink: ((String) -> Bool)?
   private var inspectorFocused: Bool {
-    xField.currentEditor() != nil || yField.currentEditor() != nil || linkField.currentEditor() != nil ||
+    iconPicker.search.currentEditor() != nil || xField.currentEditor() != nil ||
+      yField.currentEditor() != nil || linkField.currentEditor() != nil ||
       colorHex.currentEditor() != nil || vectorRadius.currentEditor() != nil ||
       (channels + lengthFields + imageCropFields).contains { $0.currentEditor() != nil }
   }
@@ -3085,6 +3090,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     svgExportButton.action = #selector(exportSVG(_:))
     svgExportButton.isHidden = true
     inspectorContent.addSubview(svgExportButton)
+    iconButton.setAccessibilityIdentifier("insert-icon")
+    iconButton.target = self
+    iconButton.action = #selector(toggleIconPicker)
+    iconButton.isHidden = true
+    inspectorContent.addSubview(iconButton)
+    inspectorContent.addSubview(iconPicker)
+    iconPicker.onResize = { [weak self] in
+      self?.needsLayout = true
+      self?.layoutSubtreeIfNeeded()
+    }
+    iconPicker.onFinish = { [weak self] name in
+      guard let self else { return }
+      self.iconPicker.close()
+      self.window?.makeFirstResponder(self)
+      if let name { self.transferCanvas("insertIcon", icon: name) }
+    }
     for (button, id, action) in [
       (imageReplaceButton, "replace-image", #selector(replaceImage)),
       (imageCropButton, "crop-image", #selector(toggleImageCrop)),
@@ -3112,6 +3133,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     imageReplaceButton.nextKeyView = imageCropButton
     imageCropButton.nextKeyView = imageCropFields[0]
     imageCropApply.nextKeyView = imageCropCancel
+    imageCropCancel.nextKeyView = iconButton
+    iconButton.nextKeyView = iconPicker.search
     let symbols = ["text.alignleft", "text.aligncenter", "text.alignright", "text.justify",
                    "arrow.up.to.line", "arrow.up.and.down", "arrow.down.to.line"]
     for (i, button) in alignButtons.enumerated() {
@@ -3957,6 +3980,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           inspectorBottom = button.frame.maxY + 4
         }
       }
+      if !iconButton.isHidden {
+        iconButton.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 30)
+        inspectorBottom = iconButton.frame.maxY + 4
+        if !iconPicker.isHidden {
+          iconPicker.arrange(at: CGPoint(x: left, y: inspectorBottom))
+          inspectorBottom = iconPicker.frame.maxY
+        }
+      }
       notice.frame = CGRect(x: left, y: inspectorBottom, width: 172, height: 160)
       let bottom = notice.stringValue.isEmpty ? notice.frame.minY : notice.frame.maxY
       inspectorContent.setFrameSize(NSSize(width: 180, height: max(bottom, inspectorScroll.contentSize.height)))
@@ -4583,6 +4614,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     imageReplaceButton.isHidden = imageChoice == nil
     imageReplaceButton.isEnabled = !imageReplaceButton.isHidden && canTransferCanvas
     inspectImageCrop()
+    iconButton.isHidden = state?.documentKind != "design" || state?.tour != false
+    iconButton.isEnabled = !iconButton.isHidden && canTransferCanvas
+    if busy || iconButton.isHidden { iconPicker.close() }
     linkField.isEnabled = rangeLink != nil || (!busy && state?.textTarget != nil && inspectedLink?.type != "NODE")
     unlink.isEnabled = !busy && inspectedLink != nil
     if linkField.currentEditor() == nil {
@@ -4854,6 +4888,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private func switchTab(_ id: String, focusTab: Bool = false) {
     guard !closed, active != id, id.isEmpty || pickers.contains(id) || tabs[id] != nil else { return }
+    iconPicker.close()
     // A delayed mouse-up belongs to the outgoing document. Cancel
     // before parking it, even when the board keeps first responder.
     wheelSteps.removeAll()
@@ -5146,6 +5181,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                               drop: (pane: Int, page: String, point: CGPoint)? = nil,
                               imageCrop: (nodeId: String, crop: [String: Double])? = nil,
                               imageReplacement: (nodeId: String, file: ScopedFile)? = nil,
+                              icon: String? = nil,
                               opening: [URL] = []) {
     guard canTransferCanvas, let state, let engine else { return }
     let id = UUID().uuidString
@@ -5169,6 +5205,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if let imageCrop {
         message["nodeId"] = imageCrop.nodeId
         message["crop"] = imageCrop.crop
+      }
+      if let icon {
+        let pane = panes.isEmpty ? singlePane : panes[state.activePane ?? 0]
+        let center = pane.unproject(CGPoint(x: pane.bounds.midX, y: pane.bounds.midY))
+        message["name"] = icon
+        message["point"] = ["x": center.x, "y": center.y]
       }
       if let imageReplacement {
         message["nodeId"] = imageReplacement.nodeId
@@ -5202,6 +5244,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         throw Failure(imageCropFailure)
       } catch where imageReplacement != nil {
         throw Failure(imageReplaceFailure)
+      } catch where icon != nil {
+        throw Failure(iconFailure)
       }
       guard !closed, active == owner, self.engine === engine else { return }
       if let next = reply.state { try show(next) }
@@ -5316,6 +5360,23 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         guard current?.revision == snapshot.revision else { return }
         board.save(to: url, closeAfter: closeAfter, target: id)
       }
+    }
+  }
+
+  func configureIconPicker(_ labels: [String]) {
+    iconButton.title = labels[0]
+    iconPicker.configure(labels)
+    iconFailure = labels[4]
+  }
+
+  @objc private func toggleIconPicker() {
+    guard canTransferCanvas, let engine else { return }
+    if iconPicker.isHidden {
+      if notice.stringValue == iconFailure, let state { showRevision(state) }
+      iconPicker.open(engine)
+    } else {
+      iconPicker.close()
+      window?.makeFirstResponder(self)
     }
   }
 
@@ -8411,6 +8472,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if endingZoom { flushWheel() }
   }
   func dispose() {
+    iconPicker.close()
     clearDecorationPreview()
     resumeWheelLabel = nil
     clearSelectedText()
