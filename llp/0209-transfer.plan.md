@@ -2,9 +2,9 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/core/src/clipboard`, `packages/fig/src/clipboard`, `desktop/src/clipboard`, `src/components/photo-picker`, `src/components/icon-picker`, `tests/e2e/clipboard`, `tests/e2e/native/clipboard.spec.ts`
+**Source:** `packages/core/src/clipboard`, `packages/core/src/editor/clipboard`, `packages/fig/src/clipboard`, `desktop/src/clipboard`, `src/components/photo-picker`, `src/components/icon-picker`, `tests/e2e/clipboard`, `tests/e2e/native/clipboard.spec.ts`
 **Related:** LLP 0200, LLP 0204, LLP 0205, LLP 0206
-**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/transfer-media.mjs`, `engine/fig-transfer.mjs`, `app/modules/workspace/macos/IconPicker.swift`, `tools/native/IconPickerWitness.swift`, `tools/native/iconify.mjs`, `app/modules/workspace/macos/PhotoPicker.swift`, `tools/native/PhotoPickerWitness.swift`, `tools/native/photos.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/kiwi.mjs`, `tools/transfer/web.mjs`, `tools/transfer/media-web.mjs`, `evidence/0209.md`
+**Governs:** `engine/transfer.mjs`, `engine/transfer-format.mjs`, `engine/transfer-providers.mjs`, `engine/transfer-pasteboard.mjs`, `engine/transfer-workspace.mjs`, `engine/transfer-media.mjs`, `engine/fig-transfer.mjs`, `app/modules/workspace/macos/IconPicker.swift`, `tools/native/IconPickerWitness.swift`, `tools/native/iconify.mjs`, `app/modules/workspace/macos/PhotoPicker.swift`, `tools/native/PhotoPickerWitness.swift`, `tools/native/photos.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `tools/transfer.py`, `tools/transfer/suite.mjs`, `tools/transfer/kiwi.mjs`, `tools/transfer/web.mjs`, `tools/transfer/pages.mjs`, `tools/transfer/media-web.mjs`, `evidence/0209.md`
 
 ## Properties
 
@@ -153,8 +153,14 @@ documents, including the source Cut and destination Paste histories.
 Disabling WebKit cancellation let the old canvas trial pass and made the
 new one detect a late insertion.
 
-Next, compare cross-page Paste placement and Undo/Redo in the packaged
-workspace with pinned OpenPencil.
+[Step 21 cross-page Paste](../evidence/0209.md#step-21) centers a copied
+group when its bounds miss the destination pane. The packaged workspace
+keeps overlapping coordinates even at an occupied position. One Undo
+removes both roots and Redo restores their IDs and selection. Pinned
+OpenPencil reads the saved FIG on all three pages.
+
+Next, compare Paste into a selected destination frame across pages
+with pinned OpenPencil, including offsets and parentage after Redo.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
 Selecting and editing vectors inside frames, vector layers in the clipboard
