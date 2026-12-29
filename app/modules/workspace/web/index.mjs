@@ -6552,11 +6552,13 @@ class Workspace {
     if (composer.value !== draft) composer.value = draft;
     composer.readOnly = !!room.posting;
     let submit = this.find(".room-comments button[type=submit]");
-    // Releasing a press begun on Post reply must never submit a different draft.
-    if (submit.dataset.draft !== key) {
+    // Keep the draft across resolution changes, but cancel a held press
+    // when posting would now reopen the thread or send a different draft.
+    const submission = JSON.stringify([key, thread?.resolved]);
+    if (submit.dataset.submission !== submission) {
       const next = document.createElement("button");
       next.type = "submit";
-      next.dataset.draft = key;
+      next.dataset.submission = submission;
       submit.replaceWith(next);
       submit = next;
     }

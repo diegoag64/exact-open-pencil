@@ -363,9 +363,15 @@ async function checkReopen(host, guest) {
   }
   await action(guest, spacing, "Reply").click();
   await expect(guest.getByRole("textbox", { name: "Reply" })).toHaveValue("Still writing");
-  // With resolved threads visible, the selected thread keeps its composer.
+  // The selected thread keeps its composer, but a held press cannot reopen it.
+  await host.getByRole("button", { name: "Post reply" }).hover();
+  await host.mouse.down();
   await action(guest, text, "Resolve").click();
   await expect(action(host, text, "Reopen")).toBeVisible();
+  await host.mouse.up();
+  await host.waitForFunction(() => !workspace.busy);
+  await expect(action(host, text, "Reopen")).toBeVisible();
+  await expect(thread(host, text).getByRole("article")).toHaveCount(2);
   await expect(host.getByRole("textbox", { name: "Reply" })).toHaveValue("Still reviewing");
   await show(host).uncheck();
   await expect(host.getByRole("textbox", { name: "Add a comment" })).toHaveValue("Separate note");

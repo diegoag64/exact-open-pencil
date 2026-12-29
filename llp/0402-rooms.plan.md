@@ -96,6 +96,8 @@ left the host clean with its thread open.
 Show resolved comments and Reopen in Share. The filter was missing on
 the Step 9 base. Each browser now remembers its own filter. Both peers
 reopened threads, recovered their reply drafts and saved the conversations.
+Held clicks and repeated Enter cannot reverse a resolution change, and
+Enter on the filter leaves the separate draft unsent.
 Dropping the guest update left the host clean with its thread resolved.
 
 Next, show current-page comment pins on the web canvas and check their
