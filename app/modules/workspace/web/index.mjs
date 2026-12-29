@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -1396,6 +1396,13 @@ class Workspace {
               <p class="room-count" role="status"></p>
               <ul class="room-peers" aria-label="Peers"></ul>
               <button type="button" class="room-leave">Leave</button>
+              <form class="room-comments" hidden>
+                <h3 id="room-comments-title"></h3>
+                <ol aria-labelledby="room-comments-title" aria-live="polite"></ol>
+                <textarea rows="2" dir="auto" required></textarea>
+                <button type="submit" disabled></button>
+                <p class="room-error" role="alert" hidden></p>
+              </form>
             </div>
           </div>
           <div id="room-join" class="room-panel" popover="auto" role="dialog" aria-labelledby="room-join-title">
@@ -4993,6 +5000,11 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    const [comments, add, post] = roomCommentLabels[code];
+    this.find("#room-comments-title").textContent = comments;
+    this.find(".room-comments textarea").setAttribute("aria-label", add);
+    this.find(".room-comments textarea").placeholder = add;
+    this.find(".room-comments button").textContent = post;
     this.labelFind();
     if (this.state) this.statuses.inspect();
     this.syncModeTools();
@@ -6256,6 +6268,45 @@ class Workspace {
         this.sendRoom(tab, "roomSetGuestName", { name: tab.room.name });
       }
     };
+    const comments = this.find(".room-comments");
+    const composer = comments.querySelector("textarea");
+    composer.oninput = () => {
+      const room = this.tabs.get(this.active)?.room;
+      if (!room) return;
+      room.drafts.set(this.state.page, composer.value);
+      comments.querySelector("button").disabled = !composer.value.trim();
+      comments.querySelector(".room-error").hidden = true;
+    };
+    composer.onkeydown = event => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      if (!event.repeat && composer.value.trim()) comments.requestSubmit();
+    };
+    comments.onsubmit = async event => {
+      event.preventDefault();
+      const tab = this.tabs.get(this.active), room = tab?.room;
+      const text = composer.value.trim();
+      if (!room?.hasDocument || room.posting || !text) return;
+      const { page: pageId, visit } = this.state;
+      const failure = () => this.roomError(comments, roomCommentLabels[this.language][3]);
+      if (this.busy) return failure();
+      await this.run(async () => {
+        room.posting = true;
+        composer.readOnly = true;
+        comments.querySelector("button").disabled = true;
+        comments.querySelector(".room-error").hidden = true;
+        try {
+          const { x, y } = this.roomViewport();
+          await this.ask(tab.worker, { op: "roomAddComment", roomId: room.id, pageId, visit, x, y, text });
+          room.drafts.delete(pageId);
+        } catch {
+          if (!this.closed && this.tabs.get(this.active)?.room === room) failure();
+        } finally {
+          room.posting = false;
+          if (!this.closed && this.tabs.get(this.active)?.room === room) this.renderRoomDraft(room);
+        }
+      }, false, true, true);
+    };
     this.find(".room-leave").onclick = async () => {
       const tab = this.tabs.get(this.active);
       if (!tab?.room) return;
@@ -6324,7 +6375,7 @@ class Workspace {
   async attachRoom(id, roomId, seed) {
     const tab = this.tabs.get(id);
     if (!tab?.worker || tab.room) return;
-    const room = tab.room = { id: roomId, name: "Guest", peers: [], hasDocument: seed };
+    const room = tab.room = { id: roomId, name: "Guest", peers: [], hasDocument: false, comments: [], drafts: new Map() };
     try {
       const { attachWindowRoomTransport, createBroadcastRoomTransport, createTrysteroRoomTransport } = await import("./rooms.mjs");
       if (this.closed || this.tabs.get(id) !== tab || tab.room !== room) return;
@@ -6349,6 +6400,10 @@ class Workspace {
           room.peers = state.peers;
           room.following = state.following;
           room.hasDocument = state.hasDocument;
+          if (state.comments) {
+            room.comments = state.comments;
+            if (this.active === id) this.renderRoomComments(room);
+          }
         }
         if (this.active === id) this.renderRoom();
       };
@@ -6378,6 +6433,7 @@ class Workspace {
     const room = tab?.room;
     this.find(".room-share").disabled = !tab?.worker || tab.state.tour;
     this.find(".room-details").hidden = !room;
+    this.find(".room-comments").hidden = !room?.hasDocument;
     if (!room) return;
     this.find(".room-link").value = createRoomLink(location.href, room.id);
     const name = this.find(".room-name");
@@ -6408,13 +6464,41 @@ class Workspace {
     }
     for (const item of prior.values()) item.remove();
   }
-  publishRoomViewport(force = false) {
-    const tab = this.tabs.get(this.active);
-    if (!tab?.room?.listener || !this.state) return;
+  renderRoomDraft(room) {
+    const composer = this.find(".room-comments textarea");
+    const draft = room.drafts.get(this.state.page) ?? "";
+    if (composer.value !== draft) composer.value = draft;
+    composer.readOnly = !!room.posting;
+    this.find(".room-comments button").disabled = room.posting || !draft.trim();
+  }
+  renderRoomComments(room) {
+    this.find(".room-comments .room-error").hidden = true;
+    this.renderRoomDraft(room);
+    const list = this.find(".room-comments ol");
+    const items = [];
+    for (const { pageId, author, text } of room.comments) {
+      if (pageId !== this.state.page) continue;
+      const item = document.createElement("li");
+      const name = document.createElement("bdi"), body = document.createElement("p");
+      name.textContent = author;
+      body.dir = "auto";
+      body.textContent = text;
+      item.append(name, body);
+      items.push(item);
+    }
+    list.replaceChildren(...items);
+  }
+  roomViewport() {
     const pane = this.panes[this.state.activePane ?? 0];
     const { canvas, left, top, scale: zoom } = pane;
     if (!(zoom > 0)) return;
-    const viewport = { x: (canvas.clientWidth / 2 - left) / zoom, y: (canvas.clientHeight / 2 - top) / zoom, zoom };
+    return { x: (canvas.clientWidth / 2 - left) / zoom, y: (canvas.clientHeight / 2 - top) / zoom, zoom };
+  }
+  publishRoomViewport(force = false) {
+    const tab = this.tabs.get(this.active);
+    if (!tab?.room?.listener || !this.state) return;
+    const viewport = this.roomViewport();
+    if (!viewport) return;
     const pageId = this.state.page;
     const key = JSON.stringify([pageId, viewport]);
     if (force || tab.room.viewportKey !== key) {
@@ -7076,6 +7160,7 @@ class Workspace {
       this.hoverPoint = null;
     this.panes.forEach(releaseTiles);
     this.state = state;
+    if (changedPage && tab.room) this.renderRoomComments(tab.room);
     const search = this.documentFind;
     if (search && search.context !== this.findContext(search.options.scope)) this.searchDocument();
     if (this.draft && !this.currentPosition(this.draft)) this.draft = null;

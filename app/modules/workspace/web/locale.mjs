@@ -1853,6 +1853,21 @@ export const newBoardLabels = {
   pl: "Nowa tablica", "pt-BR": "Novo quadro", ru: "Новая доска", "zh-CN": "新建白板",
 };
 
+export const roomCommentLabels = {
+  "en": ["Comments on this page", "Add a comment", "Post comment", "Could not post the comment. Try again."],
+  "ar": ["التعليقات على هذه الصفحة", "أضف تعليقًا", "نشر التعليق", "تعذّر نشر التعليق. حاول مرة أخرى."],
+  "de": ["Kommentare auf dieser Seite", "Kommentar hinzufügen", "Kommentar senden", "Kommentar konnte nicht gesendet werden. Versuche es erneut."],
+  "es": ["Comentarios en esta página", "Añadir un comentario", "Publicar comentario", "No se pudo publicar el comentario. Vuelve a intentarlo."],
+  "fr": ["Commentaires sur cette page", "Ajouter un commentaire", "Publier le commentaire", "Impossible de publier le commentaire. Réessayez."],
+  "it": ["Commenti su questa pagina", "Aggiungi un commento", "Pubblica commento", "Impossibile pubblicare il commento. Riprova."],
+  "ja": ["このページのコメント", "コメントを追加", "コメントを投稿", "コメントを投稿できませんでした。もう一度お試しください。"],
+  "ko": ["이 페이지의 댓글", "댓글 추가", "댓글 게시", "댓글을 게시할 수 없습니다. 다시 시도하세요."],
+  "pl": ["Komentarze na tej stronie", "Dodaj komentarz", "Opublikuj komentarz", "Nie udało się opublikować komentarza. Spróbuj ponownie."],
+  "pt-BR": ["Comentários nesta página", "Adicionar um comentário", "Publicar comentário", "Não foi possível publicar o comentário. Tente novamente."],
+  "ru": ["Комментарии на этой странице", "Добавить комментарий", "Отправить комментарий", "Не удалось отправить комментарий. Повторите попытку."],
+  "zh-CN": ["此页面上的评论", "添加评论", "发表评论", "无法发表评论。请重试。"],
+};
+
 export const boardWorkspaceLabels = {
   "en": ["Canvas tools", "Shape", "Sticky note", "Connector", "Section", "Text", "Spec", "Edit Markdown", "Cancel", "Apply"],
   "ar": ["أدوات اللوحة", "شكل", "ملاحظة لاصقة", "موصّل", "قسم", "نص", "مواصفات", "تحرير Markdown", "إلغاء", "تطبيق"],
