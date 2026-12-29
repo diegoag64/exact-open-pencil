@@ -1042,6 +1042,14 @@ def verify_drop(product, folder):
 
 
 def verify_transfer(product, folder, bun, visual_out=None):
+    pages = folder / "pages"
+    pages.mkdir()
+    (pages / "welcome.done").touch()
+    reference = [bun, "-e", (ROOT / "tools/transfer/pages.mjs").read_text(), pages / "gold-preview.fig"]
+    subprocess.run(reference, cwd=SOURCE, check=True)
+    result = launch(product, pages, "page-transfer", "wait:8000", "light")
+    assert "Passed cross-page Paste" in result, result
+    subprocess.run([*reference, pages / "saved.fig", pages / "views.json"], cwd=SOURCE, check=True)
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
     shutil.copy(SOURCE / FIXTURE, folder / "opened.fig")
     (folder / "opened.pen").write_text("{}")
@@ -1056,6 +1064,7 @@ def verify_transfer(product, folder, bun, visual_out=None):
     if visual_out is not None:
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(folder / "canvas-transfer-host.png", visual_out / "transfer-close.png")
+        shutil.copy(pages / "page-transfer-host.png", visual_out / "page-transfer.png")
         for capture in (svg_capture, field_capture):
             shutil.copy(capture, visual_out / capture.name)
     print("Passed background SVG paste, file drop, history and vector editing", flush=True)

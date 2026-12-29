@@ -5096,8 +5096,13 @@ class Workspace {
       this.transferring = tab;
       if (action !== "copy") this.clearNudge();
       try {
+        const { canvas, left, top, scale } = this.panes[this.state.activePane ?? 0];
+        const viewport = action === "paste" ? {
+          x: -left / scale, y: -top / scale,
+          width: canvas.clientWidth / scale, height: canvas.clientHeight / scale,
+        } : undefined;
         await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
-          nodeId, crop, bytes, mimeType, resetCrop, name,
+          nodeId, crop, bytes, mimeType, resetCrop, name, viewport,
           revision: this.state.revision, pane: this.state.activePane });
         onCommit?.();
       } catch (error) {

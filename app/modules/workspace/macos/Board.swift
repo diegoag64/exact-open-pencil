@@ -5312,6 +5312,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       var urls = files
       if action == "paste", let board {
         guard board.changeCount == pasteboardVersion else { throw Failure("Clipboard changed") }
+        let pane = panes.isEmpty ? singlePane : panes[state.activePane ?? 0]
+        let corner = pane.unproject(pane.bounds.origin)
+        message["viewport"] = ["x": corner.x, "y": corner.y,
+          "width": pane.bounds.width / pane.scale, "height": pane.bounds.height / pane.scale]
         let entries = try CanvasPasteboard.entries(on: board)
         message["entries"] = entries
         if entries.keys.allSatisfy({ $0 == NSPasteboard.PasteboardType.string.rawValue }) {
