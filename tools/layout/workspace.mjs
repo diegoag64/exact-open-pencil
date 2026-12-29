@@ -87,7 +87,7 @@ try {
       window.heightDrafts = [];
       Worker.prototype.postMessage = function (message, ...args) {
         if (message?.op === "apply") window.workspaceIntents.push(structuredClone(message.intent));
-        if (message?.op === "draftMinHeight") window.heightDrafts.push(message.value);
+        if (message?.op === "draftHeightLimit") window.heightDrafts.push(message.value);
         if (window.holdPan && message?.op === "zoomPane") {
           window.holdPan = false;
           const receive = this.onmessage;
@@ -99,7 +99,7 @@ try {
             };
           };
         }
-        if (window.holdSpacing && ["draftCanvasGap", "draftCanvasPadding", "draftMinHeight"].includes(message?.op)) {
+        if (window.holdSpacing && ["draftCanvasGap", "draftCanvasPadding", "draftHeightLimit"].includes(message?.op)) {
           window.holdSpacing = false;
           const receive = this.onmessage;
           this.onmessage = event => {
@@ -1845,11 +1845,16 @@ try {
     const { id } = expected[0][0];
     const dimension = key => key.endsWith("Height") ? "height" : "width";
     const current = sizeLimit === "current";
-    const previewHeight = sizeLimit === "previewHeight";
-    const firstLimit = current || previewHeight ? "minHeight" : sizeLimit;
+    const previewHeight = sizeLimit.startsWith("preview");
+    const previewMax = sizeLimit === "previewMaxHeight";
+    const firstLimit = previewMax ? "maxHeight" : current || previewHeight ? "minHeight" : sizeLimit;
     const initial = expected[0][0][dimension(firstLimit)];
     assert.ok(!Number.isInteger(initial), "Fixture must distinguish rounded and exact size");
-    if (previewHeight) assert.equal(limits[1].minHeight, 116);
+    if (previewMax) {
+      assert.equal(limits[1].maxHeight, 0);
+      assert.equal(expected[1][0].height, 16);
+      assert.equal(expected[5][0].height, 0);
+    } else if (previewHeight) assert.equal(limits[1].minHeight, 116);
     else assert.equal(limits[1][firstLimit], Math.round(initial));
     const maximum = sizeLimit.startsWith("max");
     const vertical = dimension(firstLimit) === "height";
@@ -1913,8 +1918,8 @@ try {
       if (second != null && (current || previewHeight || limits[revision][sizeLimit] != null)) {
         // Change a limit that came from source metadata, then decode the second copy.
         if (previewHeight) {
-          const input = field(reopened.page, "minHeight");
-          await input.fill(String(limits[second].minHeight));
+          const input = field(reopened.page, firstLimit);
+          await input.fill(String(limits[second][firstLimit]));
           await input.press("Enter");
         } else if (current) await menu(reopened.page, "maxHeight").selectOption({ label: setLabel("maxHeight") });
         else await sizing(reopened.page, sizeLimit).selectOption({ label: action(sizeLimit, true) });
@@ -1961,7 +1966,9 @@ try {
     });
     if (previewHeight) {
       const previews = JSON.parse(await readFile(join(work, "previews.json"), "utf8"));
-      const input = field(page, "minHeight");
+      const input = field(page, firstLimit);
+      const label = names[firstLimit];
+      const [first, last, pending, skipped] = previewMax ? [28, 0, 24, 20] : [68, 116, 96, 105];
       const preview = async (value, index) => {
         const revision = history.length;
         const boxes = previews[index];
@@ -1970,22 +1977,25 @@ try {
         await page.evaluate(() => window.resumeReply?.());
         await expect(input).toBeFocused();
         await expect.poll(() => page.evaluate(() => window.workspacePreviewBoxes),
-          { message: "Min H " + value + " preview boxes" }).toEqual(boxes.map(({ name, ...box }) => box));
-        await expect(() => checkPixels("Preview Min H " + value, revision, boxes)).toPass({ timeout: 5000 });
+          { message: label + " " + value + " preview boxes" }).toEqual(boxes.map(({ name, ...box }) => box));
+        await expect(() => checkPixels("Preview " + label + " " + value, revision, boxes)).toPass({ timeout: 5000 });
         await idle(revision);
         await expect(board).toHaveAttribute("data-dirty", String(revision > 0));
         assert.deepEqual(await intents(), history);
         assert.deepEqual(await worker(id), expected[revision]);
-        for (const key of ["minWidth", "maxWidth", "maxHeight"])
-          await expect(field(page, key)).toHaveValue(String(limits[revision][key]));
+        for (const [key, limit] of Object.entries(limits[revision])) {
+          if (key === firstLimit) continue;
+          if (limit == null) await expect(field(page, key)).toHaveCount(0);
+          else await expect(field(page, key)).toHaveValue(String(limit));
+        }
       };
       const commit = async (value, key) => {
         await input.press(key);
-        history.push({ kind: "layout", id, field: "minHeight", value });
+        history.push({ kind: "layout", id, field: firstLimit, value });
         await check(history.length);
       };
-      await preview(68, 0);
-      await preview(116, 1);
+      await preview(first, 0);
+      await preview(last, 1);
       if (visual) {
         await input.evaluate(field => field.scrollIntoView({ block: "center" }));
         await page.screenshot({ path: visual });
@@ -1993,17 +2003,19 @@ try {
       await input.press("Escape");
       await check(0);
       await expect(page.getByTestId("undo")).toBeDisabled();
-      for (const invalid of ["0", "1e-50", "1e-500", "", "16"]) {
-        await preview(68, 0);
+      const discarded = ["1e-50", "1e-500", "", String(limits[0][firstLimit])];
+      if (!previewMax) discarded.push("0");
+      for (const invalid of discarded) {
+        await preview(first, 0);
         const drafts = await page.evaluate(() => window.heightDrafts);
         await input.fill(invalid);
-        await checkPixels("Discard Min H " + invalid, 0, expected[0]);
+        await checkPixels("Discard " + label + " " + invalid, 0, expected[0]);
         await input.press("Enter");
         await check(0);
         assert.deepEqual(await page.evaluate(() => window.heightDrafts), drafts);
       }
       await page.evaluate(() => { window.holdSpacing = true; });
-      await input.fill("96");
+      await input.fill(String(pending));
       await page.waitForFunction(() => !!window.resumeReply);
       await input.press("Escape");
       await page.evaluate(async () => {
@@ -2011,30 +2023,39 @@ try {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       });
       await check(0);
-      await preview(68, 2);
+      await preview(first, 2);
       // Type through a pending render. Only the latest sample should reach the canvas.
       await page.evaluate(() => { window.holdSpacing = true; });
-      await input.fill("96");
+      await input.fill(String(pending));
       await page.waitForFunction(() => !!window.resumeReply);
-      await input.fill("105");
-      await preview(116, 3);
-      assert.deepEqual(await page.evaluate(() => window.heightDrafts.slice(-2)), [96, 116]);
-      // Blue now extends below the original frame. Clicking its visible pixels
+      await input.fill(String(skipped));
+      await preview(last, 3);
+      assert.deepEqual(await page.evaluate(() => window.heightDrafts.slice(-2)), [pending, last]);
+      // Blue now extends outside the original frame. Clicking its visible pixels
       // commits on blur and must select Blue after layout settles.
       const point = await colorPoint([0, 128, 255]);
       assert.ok(point, "Missing blue preview child");
-      await canvas.click({ position: { x: point.x + 10, y: point.y + 8 } });
-      history.push({ kind: "layout", id, field: "minHeight", value: 116 });
+      await canvas.click({ position: { x: point.x + 10, y: point.y + 4 } });
+      history.push({ kind: "layout", id, field: firstLimit, value: last });
       await idle(1);
       await expect(board).toHaveAttribute("data-selection", expected[1].find(row => row.name === "Blue").id);
       await column.click();
       await check(1);
-      await change("minWidth", 112);
-      await preview(52, 4);
-      await commit(52, "Tab");
-      await change("maxHeight", 28);
-      await preview(12, 5);
-      await commit(12, "Enter");
+      if (previewMax) {
+        await change("maxWidth", 76);
+        await preview(32, 4);
+        await commit(32, "Tab");
+        await change("minHeight", null);
+        await preview(0, 5);
+        await commit(0, "Enter");
+      } else {
+        await change("minWidth", 112);
+        await preview(52, 4);
+        await commit(52, "Tab");
+        await change("maxHeight", 28);
+        await preview(12, 5);
+        await commit(12, "Enter");
+      }
     } else if (current) {
       await change("minHeight", "current");
       await change("maxHeight", 28);
