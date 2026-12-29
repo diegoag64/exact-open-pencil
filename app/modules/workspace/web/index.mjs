@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
@@ -1291,6 +1291,7 @@ const pixelSnapKey = "pencil.snapToPixelGrid";
 const minimapKey = "pencil.showMinimap";
 const showResolvedKey = "pencil.showResolvedComments";
 const onlyMineKey = "pencil.onlyMyThreads";
+const commentSortKey = "pencil.commentSort";
 const mirrorKey = "pencil.mirrorInterface";
 const onlineFontsKey = "pencil.onlineFonts";
 const languageKey = "open-pencil-locale";
@@ -1457,7 +1458,10 @@ class Workspace {
               <ul class="room-peers" aria-label="Peers"></ul>
               <button type="button" class="room-leave">Leave</button>
               <div class="room-comments" hidden>
-                <h3 id="room-comments-title"></h3>
+                <div class="room-list-heading">
+                  <h3 id="room-comments-title"></h3>
+                  <select class="room-sort"><option value="newest"></option><option value="oldest"></option></select>
+                </div>
                 <input type="search" class="room-search" dir="auto" autocomplete="off">
                 <label class="room-filter room-show-resolved"><input type="checkbox"><span></span></label>
                 <label class="room-filter room-only-mine"><input type="checkbox"><span></span></label>
@@ -5119,6 +5123,11 @@ class Workspace {
   publishLanguage(code) {
     this.language = code;
     this.find("#room-comments-title").textContent = roomCommentLabels[code][0];
+    const sort = this.find(".room-sort");
+    const [sortLabel, newest, oldest] = roomSortLabels[code];
+    sort.setAttribute("aria-label", sortLabel);
+    sort.options[0].text = newest;
+    sort.options[1].text = oldest;
     const search = this.find(".room-search");
     search.placeholder = roomSearchLabels[code][0];
     search.setAttribute("aria-label", search.placeholder);
@@ -6422,6 +6431,14 @@ class Workspace {
     };
     bindFilter(this.find(".room-show-resolved input"), showResolvedKey, room => this.renderRoomComments(room));
     bindFilter(onlyMine, onlyMineKey, room => this.renderRoomList(room));
+    const sort = this.find(".room-sort");
+    try { if (localStorage.getItem(commentSortKey) === "oldest") sort.value = "oldest"; } catch {}
+    sort.onchange = () => {
+      try { localStorage.setItem(commentSortKey, sort.value); } catch {}
+      const room = this.tabs.get(this.active)?.room;
+      if (room) this.renderRoomList(room);
+      this.find(".room-comments ol").scrollTop = 0;
+    };
     comments.querySelector(".room-reply-cancel").onclick = () => {
       const room = this.tabs.get(this.active)?.room;
       if (room) this.selectRoomReply(room, null);
@@ -6961,7 +6978,7 @@ class Workspace {
     if (search.value !== query) search.value = query;
     const threads = listCommentThreads(room.comments, {
       query, showResolved: this.find(".room-show-resolved input").checked,
-      onlyPage: true, pageId: this.state.page, onlyMine, author: room.name, sort: "oldest",
+      onlyPage: true, pageId: this.state.page, onlyMine, author: room.name, sort: this.find(".room-sort").value,
     });
     this.find(".room-no-matches").textContent = (onlyMine || query.trim()) && !threads.length ? roomSearchLabels[this.language][1] : "";
     const list = this.find(".room-comments ol");
