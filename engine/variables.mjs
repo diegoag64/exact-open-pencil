@@ -12,7 +12,7 @@ import { isLibraryCollection, TEXT_BINDABLE_FIELDS } from "@open-pencil/scene-gr
 import { TEXT_SHAPING_FIELDS } from "@open-pencil/scene-graph/fields";
 import { TEXT_PARAGRAPH_SPACING_FIELDS } from "@open-pencil/scene-graph/text";
 import {
-  easingSchema, effectBindableProperties, effectBindingTarget,
+  easingSchema, effectBindableProperties, effectBindingTarget, formulaTypeOf,
   effectBindingVariableType, formatVariableFormula, getNodeExplicitVariableModeId, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
   parseVariableFormula,
   resolveVariableInModes, TEXT_CONTENT_VARIABLE_TYPES, variableColorExpressionSchema,
@@ -249,9 +249,7 @@ export function layerVariableBindings(graph, node) {
   return bindings;
 }
 
-const editableTypes = ["COLOR", "FLOAT", "STRING", "BOOLEAN"];
-
-const hasEditableValues = (graph, variable) => editableTypes.includes(variable.type) &&
+const hasEditableValues = (graph, variable) => Object.hasOwn(literals, variable.type) &&
   graph.variableCollections.get(variable.collectionId)?.modes.length;
 
 export function documentVariableCatalog(graph) {
@@ -309,9 +307,12 @@ function projectVariableValue(graph, variable, live) {
       }
       if (value?.expression === "FORMULA")
         return { id: modeId, name, value: null, formula: formatVariableFormula(graph, value) };
-      return references.length || value === undefined || value.expression
-        ? { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?") }
-        : { id: modeId, name, value, formula: formatVariableFormula(graph, value) };
+      if (value === undefined && variable.type === "TIMING")
+        return { id: modeId, name, value: null, unset: true };
+      if (references.length || value === undefined || value.expression)
+        return { id: modeId, name, value: null, references: references.map(target => live.get(target)?.name ?? "?") };
+      if (!formulaTypeOf(variable.type)) return { id: modeId, name, value };
+      return { id: modeId, name, value, formula: formatVariableFormula(graph, value) };
     }),
   };
 }

@@ -19,6 +19,7 @@ import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, sliderHex, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
+import { easingControls, easingEdit, showEasing } from "./variable-easing.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
 import { createRoomId, createRoomLink, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
@@ -1302,6 +1303,7 @@ class DocumentFailure extends Error {
 }
 
 function variableInputText(type, value) {
+  if (type === "TIMING") return String(Number((value * 1000).toFixed(2)));
   if (type === "FLOAT") return String(Number(value.toPrecision(7)));
   if (type !== "COLOR") return value;
   const hex = "#" + colorToHexRaw(value).toUpperCase();
@@ -1311,6 +1313,11 @@ function variableInputText(type, value) {
 
 // The value an input holds, or nothing when it does not spell one.
 function variableInputValue(type, input) {
+  if (type === "TIMING") {
+    const seconds = input.valueAsNumber / 1000;
+    if (seconds >= 0 && Number.isFinite(Math.fround(seconds))) return seconds;
+    return;
+  }
   if (type === "BOOLEAN") return input.checked;
   if (type === "STRING") return input.value;
   if (type === "FLOAT") return input.value.trim() === "" ? undefined : Number(input.value);
@@ -3153,13 +3160,20 @@ class Workspace {
       if (target.matches(".variable-formula") && !this.busy) this.inspectVariableValues();
     };
     this.variableValueGroup.onkeydown = event => {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.target.matches(".variable-formula")) {
+      if (event.isComposing) return;
+      const motion = event.target.matches(".variable-timing, .variable-easing input");
+      if (event.key === "Escape" && motion) {
+        event.preventDefault();
+        this.valueDraft = null;
+        this.inspectVariableValues();
+      } else if (event.key === "Enter" && !event.shiftKey && (motion || event.target.matches(".variable-formula"))) {
         event.preventDefault();
         this.activeCanvas().focus({ preventScroll: true });
       }
     };
     this.variableValueGroup.onchange = ({ target }) => {
       this.valueDraft = null;
+      if (target.closest(".variable-easing")) return this.editVariableValue(target, easingEdit(target));
       this.editVariableValue(target, (variable, mode) => {
         if (target.matches(".variable-formula"))
           return mode.formula === undefined ? undefined : { formulaSource: target.value };
@@ -7202,7 +7216,9 @@ class Workspace {
           continue;
         }
         if (variableValue) {
-          const intent = detachAlias ? this.variableValueIntent(variableValue.id, variableValue.modeId) : variableValue;
+          const intent = detachAlias || edit.easingEdit
+            ? this.variableValueIntent(variableValue.id, variableValue.modeId, edit.easingEdit)
+            : variableValue;
           if (intent) await this.applyOnce(intent);
           continue;
         }
@@ -8523,8 +8539,9 @@ class Workspace {
     const { variableId, modeId } = target.dataset;
     const intent = !target.disabled && this.variableValueIntent(variableId, modeId, readValue);
     if (!intent) return this.inspectVariableValues();
-    if (this.editing) this.pendingEdits.push({ variableValue: intent, detachAlias: !readValue });
-    else this.apply(intent);
+    if (!this.editing) return this.apply(intent);
+    this.pendingEdits.push({ variableValue: intent, detachAlias: !readValue,
+      easingEdit: target.closest(".variable-easing") ? readValue : undefined });
   }
   inspectVariableBrowser() {
     const [search, picker, layer, empty] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
@@ -8588,14 +8605,22 @@ class Workspace {
           label.append(name, select, button);
           return label;
         }
+        if (variable.type === "EASING") {
+          easingControls(label, variable.id, mode.id);
+          return label;
+        }
         label.className = "variable-expression";
         const literal = document.createElement("label");
         // A one-line input would drop a string's line breaks.
         const input = document.createElement(variable.type === "STRING" ? "textarea" : "input");
         if (variable.type === "BOOLEAN") input.type = "checkbox";
-        else if (variable.type === "FLOAT") {
+        else if (variable.type === "FLOAT" || variable.type === "TIMING") {
           input.type = "number";
           input.step = "any";
+          if (variable.type === "TIMING") {
+            input.className = "variable-timing";
+            input.min = "0";
+          }
         }
         input.dir = variable.type === "STRING" ? "auto" : "ltr";
         input.dataset.variableId = variable.id;
@@ -8640,13 +8665,21 @@ class Workspace {
         button.disabled = disabled || detachValue === undefined;
         return;
       }
+      const pending = this.pendingEdits.findLast(edit =>
+        edit.variableValue?.id === variable.id && edit.variableValue.modeId === mode.id &&
+        !edit.detachAlias && typeof edit.variableValue.value?.aliasId !== "string");
+      const pendingValue = pending?.variableValue.value;
+      if (variable.type === "EASING") {
+        showEasing(group.children[index], title, pendingValue ?? mode.value, this.language, disabled, this.valueDraft);
+        return;
+      }
       const [label, formula] = controls;
       const [name, input] = label.children;
-      name.textContent = title;
+      name.textContent = variable.type === "TIMING" ? title + " (ms)" : title;
       const literal = mode.value !== null;
       const activeFormula = !literal && mode.formula !== undefined;
       input.hidden = activeFormula;
-      input.disabled = disabled || !literal;
+      input.disabled = disabled || (!literal && !mode.unset);
       if (literal && mode.formula !== undefined) {
         const option = new Option(title, String(index));
         option.disabled = variable.readOnly;
@@ -8655,10 +8688,6 @@ class Workspace {
       formula.hidden = !activeFormula && (mode.formula === undefined || this.host.shadowRoot.activeElement !== formula);
       formula.disabled = disabled || mode.formula === undefined;
       formula.setAttribute("aria-label", `${formulaLabel}: ${title}`);
-      const pending = this.pendingEdits.findLast(edit =>
-        edit.variableValue?.id === variable.id && edit.variableValue.modeId === mode.id &&
-        !edit.detachAlias && typeof edit.variableValue.value?.aliasId !== "string");
-      const pendingValue = pending?.variableValue.value;
       if (this.valueDraft !== formula)
         formula.value = pendingValue?.formulaSource ?? mode.formula ?? "";
       if (activeFormula || (!input.disabled && this.valueDraft === input)) return;
@@ -8667,8 +8696,8 @@ class Workspace {
         input.checked = value === true;
         input.indeterminate = !literal;
       } else {
-        input.placeholder = literal ? "" : "= " + mode.references.join(", ");
-        input.value = literal ? variableInputText(variable.type, value) : "";
+        input.placeholder = literal || mode.unset ? "" : "= " + mode.references.join(", ");
+        input.value = value === null ? "" : variableInputText(variable.type, value);
       }
     });
     const menu = this.variableFormulaMenu;
