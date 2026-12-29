@@ -1,7 +1,7 @@
 // An account-free room on the pinned OpenPencil Yjs protocol and shared tree.
 import { openCollabRoom, roomDocumentData } from "@open-pencil/collab";
 import {
-  byCreatedAt, commentPosition, commentTimestamp, createCommentReply, createCommentThread, deleteCommentThread,
+  byCreatedAt, commentAnchor, commentPosition, commentTimestamp, createCommentReply, createCommentThread, deleteCommentThread,
   findLiveCommentThread, replyToCommentThread, resolveCommentThread,
 } from "@open-pencil/scene-graph/comments";
 import { isEqual } from "es-toolkit/predicate";
@@ -203,6 +203,12 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
         author: { name: guestName }, text: commentText(text), now: commentTimestamp() });
       setComment(thread);
       return thread.id;
+    },
+    moveComment(id, at) {
+      if (!point(at)) throw new TypeError("invalid room comment position");
+      const thread = findComment(id);
+      const anchor = commentAnchor(document.editor.graph, thread.pageId, at);
+      setComment({ ...thread, ...anchor, updatedAt: commentTimestamp() });
     },
     replyToComment(id, text) {
       const thread = findComment(id), now = commentTimestamp();
