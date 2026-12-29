@@ -5,7 +5,7 @@ import {
   findLiveCommentThread, replyToCommentThread, resolveCommentThread,
 } from "@open-pencil/scene-graph/comments";
 import { isEqual } from "es-toolkit/predicate";
-import { isRoomId, LOCAL_ORIGIN } from "./room-info.mjs";
+import { isRoomId, LOCAL_ORIGIN, nameForGuest } from "./room-info.mjs";
 import { bindRoomTransport } from "./room-transport.mjs";
 import { createRoomVoice } from "./room-voice.mjs";
 
@@ -15,8 +15,6 @@ const camera = value => {
   const at = point(value);
   return at && Number.isFinite(value.zoom) && value.zoom > 0 ? { ...at, zoom: value.zoom } : null;
 };
-const nameForGuest = value => (typeof value === "string" &&
-  Array.from(value.replace(/\p{Cc}/gu, "").trim()).slice(0, 40).join("").trimEnd()) || "Guest";
 const commentText = text => {
   if (typeof text !== "string" || !text.trim()) throw new TypeError("invalid comment text");
   return text.trim();
