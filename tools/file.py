@@ -250,6 +250,14 @@ if ("serviceWorker" in navigator) {
             raise ValueError("Exact web entry changed. Check static routes and module URLs.")
         head = '<head><base href="/">' + (registration if offline else "")
         entry.write_text(html.replace("<head>", head, 1).replace(address, canonical, 1))
+    # A frame has a separate entry. Never boot the workspace, restore drafts
+    # or register a service worker on behalf of an embedding page.
+    widget = shutil.copytree(ROOT / "engine/widget", dist / "widget")
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "--outfile=" + str(widget.resolve() / "embed.mjs")], cwd=SOURCE, check=True,
+                   input=b'export { connectOpenPencil, readEmbedderOrigin, serveEmbedder } from "./packages/embed/src/index.ts";')
+    shutil.copyfile(SOURCE / "node_modules/ufo/LICENSE", widget / "ufo-LICENSE.txt")
+    shutil.copyfile(SOURCE / "node_modules/valibot/LICENSE.md", widget / "valibot-LICENSE.md")
     # Instrumented builds need network interception for failure injection.
     if offline:
         publish_worker(dist)
