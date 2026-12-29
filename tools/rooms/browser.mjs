@@ -216,6 +216,31 @@ async function checkClusterThresholds(page) {
   console.log("PASS 28 px threshold on each axis, coincident pins, repeated center merges and pinned zoom sample");
 }
 
+async function checkClusterInk(host) {
+  // Three pairs of coincident pins. At exactly 28 px the outer bubbles
+  // overlap the middle one, which draws first and must still show its count.
+  await host.evaluate(() => {
+    const pane = workspace.panes[0];
+    const pageId = (workspace.state.panePages?.[0] ?? workspace.state).page;
+    const comments = [50, 50, -6, -6, 106, 106].map(x => ({ pageId, x, y: 37.5 }));
+    // Keep the fixture independent of room repaints.
+    const layer = pane.pins.parentElement.cloneNode(false);
+    layer.id = "overlapping-clusters";
+    pane.section.append(layer);
+    const pins = layer.appendChild(document.createElement("div"));
+    workspace.renderCommentPins({ ...pane, pins }, 0, comments);
+  });
+  const fixture = host.locator("#overlapping-clusters");
+  await expect(clusters(fixture)).toHaveText(["2", "2", "2"]);
+  const middle = clusters(fixture).first();
+  const drawn = await middle.screenshot();
+  const blank = await middle.screenshot({
+    style: "#overlapping-clusters [data-slot=comment-cluster]:first-child { color: transparent !important }",
+  });
+  assert.ok(!drawn.equals(blank), "outer bubbles obscured the middle count");
+  await fixture.evaluate(layer => layer.remove());
+}
+
 async function checkClusters(host, guest) {
   const share = host.getByRole("button", { name: "Share", exact: true });
   await share.click();
@@ -235,6 +260,7 @@ async function checkClusters(host, guest) {
     await expect(pins(scope)).toHaveCount(3);
     await expect(clusters(scope)).toHaveCount(0);
   }
+  await checkClusterInk(host);
   await host.evaluate(() => workspace.command("closePane", { index: 1 }));
   await expectCluster(host, 3);
   await host.locator(".single-zoom select").selectOption("1");

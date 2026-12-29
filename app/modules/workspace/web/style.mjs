@@ -160,8 +160,11 @@ section {position:relative;overflow:hidden;min-width:0;min-height:0;display:flex
 .pair > section {min-width:160px;min-height:86px}
 section > canvas {flex:1;min-height:0}
 .comment-layer {position:absolute;inset:auto 0 0;height:0;overflow:hidden;pointer-events:none;user-select:none;direction:ltr}
-[data-slot=comment-pin],[data-slot=comment-cluster] {position:absolute;background:var(--panel);box-shadow:0 0 0 1px #0002,0 2px 6px #0002}
-[data-slot=comment-cluster] {display:grid;place-items:center;transform:translate(-50%,-50%);width:64px;height:64px;border-radius:50%;color:var(--surface);font:500 14px system-ui}
+/* Keep all bubble backgrounds behind the counts in the translated pins
+   layer. A transform on each cluster would isolate its stacking order. */
+[data-slot=comment-cluster] {position:absolute;display:grid;place-items:center;margin:-32px 0 0 -32px;width:64px;height:64px;color:var(--surface);font:500 14px system-ui}
+[data-slot=comment-cluster]::before {content:"";inset:0;z-index:-1;border-radius:50%}
+[data-slot=comment-pin],[data-slot=comment-cluster]::before {position:absolute;background:var(--panel);box-shadow:0 0 0 1px #0002,0 2px 6px #0002}
 [data-slot=comment-pin] {transform:translateY(-100%);padding:4px;border-radius:16px 16px 16px 0}
 [data-slot=comment-pin][data-resolved] {filter:grayscale(1)}
 [data-slot=comment-pin] bdi {display:grid;place-items:center;width:24px;height:24px;border-radius:50%;color:white;font:600 10px system-ui}
