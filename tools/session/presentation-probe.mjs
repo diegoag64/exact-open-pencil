@@ -69,6 +69,12 @@ assert.deepEqual(deckSlideEditorRows(deck, "page").map(({ id, skipped }) => [id,
 assert.deepEqual(deckSlideEditorRows(deck, "page").map(({ earlierId, laterId }) => [earlierId, laterId]),
   [[null, "skipped"], ["right", "left"], ["skipped", null], [null, null]],
   "moves include skipped slides and stop at row boundaries");
+assert.deepEqual(deckSlideEditorRows(deck, "page").map(({ rowNumber, previousRowEndId, nextRowEndId }) =>
+  [rowNumber, previousRowEndId, nextRowEndId]),
+  [[1, null, "earlier"], [1, null, "earlier"], [1, null, "earlier"], [2, null, null]],
+  "move to the adjacent row's last slide without emptying the source");
+assert.equal(deckSlideEditorRows(deck, "page", id => id !== "earlier")[0].nextRowEndId, null);
+console.log("PASS adjacent row targets include skipped slides and respect protected and single-slide rows");
 assert.deepEqual(deckSlideEditorRows(deck, "missing"), []);
 assert.deepEqual(deckSlideEditorRows({ ...deck, documentKind: "design" }, "page"), []);
 const targetNodes = {

@@ -201,7 +201,7 @@ async function checkSlideOrder(browser, save) {
   await earlier.press("Space");
   await expect(options).toHaveText(final);
   await expect(earlier).toBeDisabled();
-  await expect(editor.getByText("Slide 1 / 4", { exact: true })).toBeVisible();
+  await expect(editor.getByText("Row 1 · Slide 1 / 4", { exact: true })).toBeVisible();
   await page.getByTestId("undo").click();
   await expect(options).toHaveText(["Blue", "Green", "Skipped", "Red"]);
   await page.getByTestId("redo").click();
@@ -218,6 +218,83 @@ async function checkSlideOrder(browser, save) {
   await expect(board).toHaveAttribute("data-dirty", "false");
   assert.deepEqual(errors, []);
   console.log("PASS DECK row boundaries, pointer and keyboard moves, Undo/Redo, presenter and reopened order");
+}
+
+async function checkSlideRowMove(browser, save, name, screenshot) {
+  const { page, open, errors } = await openWorkspace(browser);
+  await open("deck", "deck");
+  const board = page.locator("[data-page][data-revision]");
+  const editor = page.locator(".slide-notes-editor");
+  const picker = editor.getByRole("combobox", { name: "Slide" });
+  const previous = editor.getByRole("button", { name: "Move to previous row" });
+  const next = editor.getByRole("button", { name: "Move to next row" });
+  const bar = page.locator("#presentation-bar");
+  const { expectNotes, greenNotes, blueNotes } = presentationNotes(bar);
+  const initial = ["Blue", "Skipped", "Green", "Red"];
+  const moved = ["Skipped", "Green", "Red", "Blue"];
+  async function checkPosition(row, order) {
+    await expect(picker.locator("option")).toHaveText(order);
+    await expect(picker.locator("option:checked")).toHaveText("Blue");
+    await expect(editor.getByText(`Row ${row} · Slide ${order.indexOf("Blue") + 1} / 4`, { exact: true })).toBeVisible();
+    await expect(editor.getByRole("textbox")).toHaveValue(blueNotes);
+    await expect(board).toHaveAttribute("aria-busy", "false");
+    await expect(previous).toBeEnabled({ enabled: row === 2 });
+    await expect(next).toBeEnabled({ enabled: row === 1 });
+  }
+  async function checkPresenter() {
+    await page.getByRole("button", { name: "Present", exact: true }).click();
+    for (const [index, notes] of [greenNotes, "", blueNotes].entries()) {
+      if (index) await page.keyboard.press("ArrowRight");
+      await expect(bar.getByRole("status")).toHaveText(`Slide ${index + 1} / 3`);
+      await expectNotes(notes);
+    }
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeVisible();
+  }
+  await picker.selectOption({ label: "Red" });
+  await expect(previous).toBeDisabled();
+  await expect(next).toBeDisabled();
+  await picker.selectOption({ label: "Blue" });
+  await checkPosition(1, initial);
+  await next.click();
+  await checkPosition(2, moved);
+  await page.getByTestId("undo").click();
+  await checkPosition(1, initial);
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  await page.getByTestId("redo").click();
+  await checkPosition(2, moved);
+  await previous.press("Enter");
+  await checkPosition(1, ["Skipped", "Green", "Blue", "Red"]);
+  await page.getByTestId("undo").click();
+  await checkPosition(2, moved);
+  await expect(board).toHaveAttribute("data-revision", "5");
+  if (screenshot) await page.screenshot({ path: screenshot });
+  await checkPresenter();
+  await save(name, "deck", 5, page);
+  await open(name, "deck");
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await picker.selectOption({ label: "Blue" });
+  await checkPosition(2, moved);
+  await checkPresenter();
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  // Green's original position overlaps Red in this manually positioned row.
+  await picker.selectOption({ label: "Green" });
+  await next.click();
+  await expect(picker.locator("option")).toHaveText(["Skipped", "Red", "Blue", "Green"]);
+  await save(name + "-collision", "deck", 1, page);
+  await open("wide-deck", "deck");
+  await checkPosition(1, initial);
+  await next.click();
+  await expect(page.locator("output.error")).toHaveText("This page has unsupported layers.");
+  await checkPosition(1, initial);
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  await picker.selectOption({ label: "Green" });
+  await next.click();
+  await expect(picker.locator("option")).toHaveText(["Blue", "Skipped", "Red", "Green"]);
+  console.log("PASS", name, "refuses grid overflow before history and accepts a fitting move");
+  assert.deepEqual(errors, []);
+  console.log("PASS", name, "cross-row moves, history, presenter order and clean reopen");
 }
 
 let browser;
@@ -693,6 +770,7 @@ try {
   assert.deepEqual(skipErrors, []);
   console.log("PASS DECK inspector skip/unskip, Undo/Redo, presenter order and saved flags after reopening");
   await checkSlideOrder(browser, save);
+  await checkSlideRowMove(browser, save, "deck-rows", process.env.PRESENTATION_ROWS_SCREENSHOT);
 
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
@@ -711,6 +789,12 @@ try {
   await checkPresenterKeys(webkitPage, webkitState, webkitBefore, webkitResting,
     `WebKit ${browser.version()}`, process.env.PRESENTATION_WEBKIT_SCREENSHOT);
   assert.deepEqual(webkitErrors, []);
+  const profile = await webkit.launchPersistentContext("", { viewport: { width: 1440, height: 900 }, locale: "en-US" });
+  try {
+    await checkSlideRowMove(profile, save, "deck-rows-webkit");
+  } finally {
+    await profile.close();
+  }
 } catch (error) {
   if (browser?.contexts()[0]?.pages()[0]) {
     const page = browser.contexts()[0].pages()[0];
