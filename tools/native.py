@@ -47,7 +47,7 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
             image_crop_negative_control=False, image_replace=False, image_replace_negative_control=False,
             icon_picker=False, icon_picker_negative_control=False,
             photo_picker=False, photo_picker_negative_control=False,
-            nested_placement=False, app_id=None, launch_control=False, file_associations=False):
+            nested_placement=False, shift_resize=False, app_id=None, launch_control=False, file_associations=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     if app_id or file_associations:
@@ -346,6 +346,11 @@ window.exchange = async message => {
             source = board.read_text()
             assert source.count(original) == 1, original
             board.write_text(source.replace(original, original.replace("!event.isARepeat", "shape != .spec && !event.isARepeat")))
+        elif negative_control and shift_resize:
+            source = board.read_text()
+            constraint = "layer.resizeAspect ?? (shift ? layer.width / layer.height : nil)"
+            assert source.count(constraint) == 1, constraint
+            board.write_text(source.replace(constraint, "layer.resizeAspect"))
         elif negative_control and nested_placement:
             source = board.read_text()
             original = "if let raster = draft?.images.first, let image = NSImage(data: raster.data) {"
@@ -3503,6 +3508,16 @@ def verify_nested_placement(product, folder, bun, visual_out, *, negative=False)
             shutil.copy(capture, visual_out)
 
 
+def verify_shift_resize(product, folder, visual_out):
+    (folder / "welcome.done").touch()
+    shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
+    result = launch(product, folder, "shift-resize", "wait:12000", "light")
+    assert "Passed shift-resize" in result, result
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(folder / "shift-resize.png", visual_out)
+
+
 def verify_authoring(product, folder):
     (folder / "welcome.done").touch()
     shutil.copy(SOURCE / FIXTURE, folder / "gold-preview.fig")
@@ -3756,6 +3771,7 @@ if __name__ == "__main__":
     mode.add_argument("--viewport", action="store_true", help="run only background page and viewport tests")
     mode.add_argument("--authoring", action="store_true", help="run only the background shape drawing tests")
     mode.add_argument("--nested-placement", action="store_true", help="replay background nested placement")
+    mode.add_argument("--shift-resize", action="store_true", help="replay background canvas handle resizing")
     mode.add_argument("--vectors", action="store_true", help="run only the background vector drawing and command tests")
     mode.add_argument("--workspace-keys", action="store_true", help="run the background workspace menu and file keys")
     mode.add_argument("--workspace-scenario", action="store_true", help="run the background two-document workspace scenario")
@@ -3804,7 +3820,7 @@ if __name__ == "__main__":
         if out and out.exists():
             raise SystemExit("Choose a new output folder")
         target = out.resolve() if out else WORK / "native-test"
-        if (args.viewport or args.paint or args.authoring or args.nested_placement or args.vectors
+        if (args.viewport or args.paint or args.authoring or args.nested_placement or args.shift_resize or args.vectors
                 or args.workspace_keys or args.workspace_scenario
                 or args.board_specs or args.scoped_files or args.transfer or automation or image_crop or image_replace
                 or icon_picker or photo_picker):
@@ -3817,7 +3833,7 @@ if __name__ == "__main__":
                           image_replace_negative_control=args.image_replace_negative_control,
                           icon_picker=icon_picker, icon_picker_negative_control=args.icon_picker_negative_control,
                           photo_picker=photo_picker, photo_picker_negative_control=args.photo_picker_negative_control,
-                          nested_placement=args.nested_placement)
+                          nested_placement=args.nested_placement, shift_resize=args.shift_resize)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
@@ -3830,6 +3846,8 @@ if __name__ == "__main__":
                 verify_paint(product, folder)
             elif args.authoring:
                 verify_authoring(product, folder)
+            elif args.shift_resize:
+                verify_shift_resize(product, folder, args.visual_out)
             elif args.nested_placement:
                 verify_nested_placement(product, folder, bun, args.visual_out.resolve() if args.visual_out else None,
                                         negative=args.negative_control)
