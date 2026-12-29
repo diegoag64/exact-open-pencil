@@ -630,18 +630,18 @@ export const styleBindingLabels = {
 };
 
 export const sharedStyleLabels = {
-  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Remove style from file", "Fill", "Stroke", "Text", "Effect", "Grid"],
-  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "إزالة النمط من الملف", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
-  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Stil aus Datei entfernen", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
-  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Eliminar estilo del archivo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
-  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Supprimer le style du fichier", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
-  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Rimuovi stile dal file", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
-  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "ファイルからスタイルを削除", "塗り", "線", "テキスト", "効果", "グリッド"],
-  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "파일에서 스타일 삭제", "채우기", "선", "텍스트", "효과", "그리드"],
-  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Usuń styl z pliku", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
-  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Remover estilo do arquivo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
-  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Удалить стиль из файла", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
-  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "从文件中移除样式", "填充", "描边", "文本", "效果", "网格"],
+  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Rename style", "Remove style from file", "Fill", "Stroke", "Text", "Effect", "Grid"],
+  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "إعادة تسمية النمط", "إزالة النمط من الملف", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
+  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Stil umbenennen", "Stil aus Datei entfernen", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
+  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Renombrar estilo", "Eliminar estilo del archivo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
+  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Renommer le style", "Supprimer le style du fichier", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
+  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Rinomina stile", "Rimuovi stile dal file", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
+  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "スタイル名を変更", "ファイルからスタイルを削除", "塗り", "線", "テキスト", "効果", "グリッド"],
+  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "스타일 이름 바꾸기", "파일에서 스타일 삭제", "채우기", "선", "텍스트", "효과", "그리드"],
+  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Zmień nazwę stylu", "Usuń styl z pliku", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
+  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Renomear estilo", "Remover estilo do arquivo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
+  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Переименовать стиль", "Удалить стиль из файла", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
+  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "重命名样式", "从文件中移除样式", "填充", "描边", "文本", "效果", "网格"],
 };
 
 export const flexAlignmentLabels = {
@@ -2004,18 +2004,18 @@ export const roomCommentLabels = {
 };
 
 export const roomSearchLabels = {
-  "en": ["Search comments", "No comments match."],
-  "ar": ["البحث في التعليقات", "لا توجد تعليقات مطابقة."],
-  "de": ["Kommentare durchsuchen", "Keine passenden Kommentare."],
-  "es": ["Buscar comentarios", "Ningún comentario coincide."],
-  "fr": ["Rechercher dans les commentaires", "Aucun commentaire ne correspond."],
-  "it": ["Cerca nei commenti", "Nessun commento corrisponde."],
-  "ja": ["コメントを検索", "一致するコメントはありません。"],
-  "ko": ["댓글 검색", "일치하는 댓글이 없습니다."],
-  "pl": ["Szukaj w komentarzach", "Brak pasujących komentarzy."],
-  "pt-BR": ["Buscar comentários", "Nenhum comentário corresponde."],
-  "ru": ["Поиск по комментариям", "Нет подходящих комментариев."],
-  "zh-CN": ["搜索评论", "没有匹配的评论。"],
+  "en": ["Search comments", "No comments match.", "Only my threads"],
+  "ar": ["البحث في التعليقات", "لا توجد تعليقات مطابقة.", "سلاسلي فقط"],
+  "de": ["Kommentare durchsuchen", "Keine passenden Kommentare.", "Nur meine Unterhaltungen"],
+  "es": ["Buscar comentarios", "Ningún comentario coincide.", "Solo mis conversaciones"],
+  "fr": ["Rechercher dans les commentaires", "Aucun commentaire ne correspond.", "Mes fils uniquement"],
+  "it": ["Cerca nei commenti", "Nessun commento corrisponde.", "Solo le mie discussioni"],
+  "ja": ["コメントを検索", "一致するコメントはありません。", "自分のスレッドのみ"],
+  "ko": ["댓글 검색", "일치하는 댓글이 없습니다.", "내 스레드만"],
+  "pl": ["Szukaj w komentarzach", "Brak pasujących komentarzy.", "Tylko moje wątki"],
+  "pt-BR": ["Buscar comentários", "Nenhum comentário corresponde.", "Somente minhas conversas"],
+  "ru": ["Поиск по комментариям", "Нет подходящих комментариев.", "Только мои обсуждения"],
+  "zh-CN": ["搜索评论", "没有匹配的评论。", "仅我的讨论"],
 };
 
 export const roomReplyLabels = {

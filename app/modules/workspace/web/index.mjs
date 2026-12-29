@@ -23,7 +23,7 @@ import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs"
 import { easingControls, easingEdit, showEasing } from "./variable-easing.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { createRoomId, createRoomLink, listCommentThreads, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
+import { createRoomId, createRoomLink, generateGuestName, listCommentThreads, nameForGuest, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
 import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, reportStockPhotoUse, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
@@ -1290,6 +1290,7 @@ const sizes = ["100", "110", "125", "150"];
 const pixelSnapKey = "pencil.snapToPixelGrid";
 const minimapKey = "pencil.showMinimap";
 const showResolvedKey = "pencil.showResolvedComments";
+const onlyMineKey = "pencil.onlyMyThreads";
 const mirrorKey = "pencil.mirrorInterface";
 const onlineFontsKey = "pencil.onlineFonts";
 const languageKey = "open-pencil-locale";
@@ -1458,7 +1459,8 @@ class Workspace {
               <div class="room-comments" hidden>
                 <h3 id="room-comments-title"></h3>
                 <input type="search" class="room-search" dir="auto" autocomplete="off">
-                <label class="room-show-resolved"><input type="checkbox"><span></span></label>
+                <label class="room-filter room-show-resolved"><input type="checkbox"><span></span></label>
+                <label class="room-filter room-only-mine"><input type="checkbox"><span></span></label>
                 <p class="room-no-matches" role="status"></p>
                 <ol aria-labelledby="room-comments-title" aria-live="polite"></ol>
                 <form>
@@ -5128,6 +5130,7 @@ class Workspace {
     search.placeholder = roomSearchLabels[code][0];
     search.setAttribute("aria-label", search.placeholder);
     this.find(".room-show-resolved span").textContent = roomReopenLabels[code][2];
+    this.find(".room-only-mine span").textContent = roomSearchLabels[code][2];
     const room = this.tabs.get(this.active)?.room;
     if (room) this.renderRoomComments(room);
     this.labelFind();
@@ -6395,11 +6398,14 @@ class Workspace {
         this.roomError(sharePanel, "Could not copy the link. Copy it from the Room link field.");
       }
     };
+    const onlyMine = this.find(".room-only-mine input");
     name.onchange = () => {
       const tab = this.tabs.get(this.active);
       if (tab?.room) {
-        tab.room.name = name.value.trim() || "Guest";
+        tab.room.name = nameForGuest(name.value, this.defaultGuestName);
+        name.value = tab.room.name;
         this.sendRoom(tab, "roomSetGuestName", { name: tab.room.name });
+        if (onlyMine.checked) this.renderRoomList(tab.room);
       }
     };
     const comments = this.find(".room-comments form");
@@ -6414,13 +6420,16 @@ class Workspace {
     this.find(".room-comments ol").onkeydown = event => {
       if (event.key === "Enter" && event.repeat) event.preventDefault();
     };
-    const showResolved = this.find(".room-show-resolved input");
-    try { showResolved.checked = localStorage.getItem(showResolvedKey) === "on"; } catch {}
-    showResolved.onchange = () => {
-      try { localStorage.setItem(showResolvedKey, showResolved.checked ? "on" : "off"); } catch {}
-      const room = this.tabs.get(this.active)?.room;
-      if (room) this.renderRoomComments(room);
+    const bindFilter = (input, key, render) => {
+      try { input.checked = localStorage.getItem(key) === "on"; } catch {}
+      input.onchange = () => {
+        try { localStorage.setItem(key, input.checked ? "on" : "off"); } catch {}
+        const room = this.tabs.get(this.active)?.room;
+        if (room) render(room);
+      };
     };
+    bindFilter(this.find(".room-show-resolved input"), showResolvedKey, room => this.renderRoomComments(room));
+    bindFilter(onlyMine, onlyMineKey, room => this.renderRoomList(room));
     comments.querySelector(".room-reply-cancel").onclick = () => {
       const room = this.tabs.get(this.active)?.room;
       if (room) this.selectRoomReply(room, null);
@@ -6571,7 +6580,8 @@ class Workspace {
   async attachRoom(id, roomId, seed) {
     const tab = this.tabs.get(id);
     if (!tab?.worker || tab.room) return;
-    const room = tab.room = { id: roomId, name: "Guest", peers: [], hasDocument: false, comments: [], drafts: new Map() };
+    this.defaultGuestName ??= generateGuestName();
+    const room = tab.room = { id: roomId, name: this.defaultGuestName, peers: [], hasDocument: false, comments: [], drafts: new Map() };
     try {
       const { attachWindowRoomTransport, createBroadcastRoomTransport, createTrysteroRoomTransport } = await import("./rooms.mjs");
       if (this.closed || this.tabs.get(id) !== tab || tab.room !== room) return;
@@ -6952,15 +6962,16 @@ class Workspace {
     this.renderRoomList(room);
   }
   renderRoomList(room) {
-    // Search only narrows the list. A hidden result can still be the reply target or open pin.
+    // Search and participation only narrow the list. A hidden result can still be the reply target or open pin.
     const search = this.find(".room-search");
+    const onlyMine = this.find(".room-only-mine input").checked;
     const query = room.commentQuery ?? "";
     if (search.value !== query) search.value = query;
     const threads = listCommentThreads(room.comments, {
       query, showResolved: this.find(".room-show-resolved input").checked,
-      onlyPage: true, pageId: this.state.page, onlyMine: false, author: "", sort: "oldest",
+      onlyPage: true, pageId: this.state.page, onlyMine, author: room.name, sort: "oldest",
     });
-    this.find(".room-no-matches").textContent = query.trim() && !threads.length ? roomSearchLabels[this.language][1] : "";
+    this.find(".room-no-matches").textContent = (onlyMine || query.trim()) && !threads.length ? roomSearchLabels[this.language][1] : "";
     const list = this.find(".room-comments ol");
     const focused = this.host.shadowRoot.activeElement;
     const items = threads.map((thread, index) => {
@@ -8948,7 +8959,8 @@ class Workspace {
   inspectSharedStyles(row = this.selected()) {
     const group = this.sharedStyleGroup;
     const choices = row ? this.state.sharedStyles ?? [] : [];
-    const [title, unavailable, nameLabel, createLabel, updateLabel, removeLabel, ...kinds] = sharedStyleLabels[this.language] ?? sharedStyleLabels.en;
+    const [title, unavailable, nameLabel, createLabel, updateLabel, renameLabel, removeLabel, ...kinds] =
+      sharedStyleLabels[this.language] ?? sharedStyleLabels.en;
     const [, none] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
     const kindLabels = { fill: kinds[0], stroke: kinds[1], text: kinds[2], effect: kinds[3], grid: kinds[4] };
     group.hidden = !choices.length;
@@ -8979,8 +8991,17 @@ class Workspace {
           this.applyLabelMenu(select, draft, intent, range);
         };
         label.append(document.createElement("span"), select);
-        const remove = document.createElement("button");
-        remove.type = "button";
+        const management = this.makeManagementForm("style-management");
+        const [input, rename, remove] = management.children;
+        management.onsubmit = async event => {
+          event.preventDefault();
+          if (!management.isConnected || group.hidden || this.busy || this.textSelection || rename.disabled) return;
+          const styleId = management.dataset.styleId;
+          if (!styleId || styleId !== select.value) return;
+          // A layer ID would also replace the style's values from that layer.
+          await this.apply({ kind: "styleUpdate", styleId, name: input.value });
+          if (!this.host.shadowRoot.activeElement) input.focus({ preventScroll: true });
+        };
         remove.onclick = async () => {
           if (!remove.isConnected || this.busy || this.textSelection) return;
           const choice = this.state.sharedStyles.find(style => style.kind === kind);
@@ -8988,7 +9009,7 @@ class Workspace {
           await this.apply({ kind: "styleRemove", styleId: choice.styleId });
           if (!this.host.shadowRoot.activeElement) select.focus({ preventScroll: true });
         };
-        entry.append(label, remove);
+        entry.append(label, management);
         if (kind === "stroke") return entry;
 
         const form = document.createElement("form"), name = document.createElement("input");
@@ -9024,7 +9045,7 @@ class Workspace {
     }
     group.firstElementChild.textContent = title;
     choices.forEach(({ kind, styleId, styles, missing, currentName, canCreate, canUpdate }, index) => {
-      const [label, remove, form, details] = group.children[index + 1].children;
+      const [label, management, form, details] = group.children[index + 1].children;
       const [text, select] = label.children;
       text.textContent = kindLabels[kind];
       const options = [{ id: "", name: none }, ...styles];
@@ -9044,8 +9065,15 @@ class Workspace {
       if (range) select.selectedIndex = 0;
       else select.value = styleId ?? "";
       select.disabled = this.busy && !(this.retainingLabel && select === this.formatDestination);
-      remove.hidden = !styleId || missing || !!draft;
-      remove.disabled = this.busy || remove.hidden;
+      management.hidden = !styleId || missing || !!draft;
+      const [input, , remove] = management.children;
+      const target = management.hidden ? "" : styleId;
+      if (management.dataset.styleId !== target) {
+        management.dataset.styleId = target;
+        delete input.dataset.committed;
+      }
+      this.inspectRenameField(management, currentName ?? "", renameLabel, !management.hidden, kindLabels[kind]);
+      remove.disabled = this.busy || management.hidden;
       remove.textContent = removeLabel;
       remove.setAttribute("aria-label", `${removeLabel}: ${currentName ?? ""} (${kindLabels[kind]})`);
       if (details) this.inspectStyleBindings(details, choices[index], draft);
@@ -12823,7 +12851,7 @@ class Workspace {
         const row = document.createElement(text ? "form" : "label");
         (wrapper || row).dataset.propertyId = id;
         if (wrapper && type === "INSTANCE_SWAP") {
-          wrapper.append(this.makePropertyManagement());
+          wrapper.append(this.makeManagementForm("property-management"));
           return wrapper;
         }
         const label = text ? document.createElement("label") : row;
@@ -12842,7 +12870,7 @@ class Workspace {
           row.append(label, button);
         }
         if (!wrapper) return row;
-        wrapper.append(row, this.makePropertyManagement());
+        wrapper.append(row, this.makeManagementForm("property-management"));
         return wrapper;
       }));
     }
@@ -12900,9 +12928,9 @@ class Workspace {
       update();
     });
   }
-  makePropertyManagement() {
+  makeManagementForm(className) {
     const form = document.createElement("form");
-    form.className = "property-management";
+    form.className = className;
     const input = document.createElement("input");
     input.type = "text";
     input.dir = "auto";
@@ -12914,20 +12942,17 @@ class Workspace {
     form.append(input, rename, remove);
     return form;
   }
-  inspectPropertyManagement(form, target, { id, name, management: { canRename, canDelete } }) {
-    const [, renameLabel, deleteLabel] = propertyManagementLabels[this.language];
-    const [input, rename, remove] = form.children;
+  inspectRenameField(form, name, renameLabel, canRename, kind) {
+    const [input, rename] = form.children;
     if (input.dataset.committed !== name) {
       input.dataset.committed = name;
       input.value = name;
     }
-    input.setAttribute("aria-label", renameLabel + ": " + name);
+    const label = renameLabel + ": " + name + (kind ? ` (${kind})` : "");
+    input.setAttribute("aria-label", label);
     rename.textContent = renameLabel;
-    rename.setAttribute("aria-label", renameLabel + ": " + name);
-    remove.textContent = deleteLabel;
-    remove.setAttribute("aria-label", deleteLabel + ": " + name);
+    rename.setAttribute("aria-label", label);
     input.readOnly = !canRename || this.busy;
-    remove.disabled = !canDelete || this.busy;
     const update = () => { rename.disabled = input.readOnly || !input.value.trim() || input.value.trim() === name; };
     input.oninput = update;
     input.onkeydown = event => {
@@ -12939,6 +12964,15 @@ class Workspace {
         update();
       }
     };
+    update();
+  }
+  inspectPropertyManagement(form, target, { id, name, management: { canRename, canDelete } }) {
+    const [, renameLabel, deleteLabel] = propertyManagementLabels[this.language];
+    const [input, rename, remove] = form.children;
+    this.inspectRenameField(form, name, renameLabel, canRename);
+    remove.textContent = deleteLabel;
+    remove.setAttribute("aria-label", deleteLabel + ": " + name);
+    remove.disabled = !canDelete || this.busy;
     form.onsubmit = event => {
       event.preventDefault();
       if (!rename.disabled && !this.busy)
@@ -12948,7 +12982,6 @@ class Workspace {
       if (!remove.disabled && !this.busy)
         this.apply({ kind: "componentPropertyDelete", id: target, propertyId: id });
     };
-    update();
   }
   inspectNestedInstances() {
     const panel = this.nestedPanel;

@@ -27,8 +27,8 @@ export const style = `
 .room-peers bdi {overflow-wrap:anywhere; min-width:0}
 .room-comments {margin-top:12px; padding-top:12px; border-top:1px solid var(--border)}
 .room-comments h3 {font-size:inherit; margin:0 0 8px}
-.room-comments .room-show-resolved {display:flex; align-items:center; gap:6px}
-.room-show-resolved input {width:auto; margin:0; accent-color:var(--primary)}
+.room-comments .room-filter {display:flex; align-items:center; gap:6px}
+.room-filter input {width:auto; margin:0; accent-color:var(--primary)}
 .room-comments ol {list-style:none; padding:0; margin:0; max-height:24dvh; overflow:auto}
 .room-comments li {display:flow-root; overflow-wrap:anywhere; margin-bottom:10px}
 .room-comments li > div {display:flex; align-items:flex-start; flex-wrap:wrap; gap:6px}
@@ -443,7 +443,6 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .shared-styles form {display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .shared-styles form input {margin-top:0}
 .shared-styles button {font-size:12px;overflow-wrap:anywhere;max-width:100%}
-.shared-styles > div > button {margin-top:4px}
 .shared-styles details {margin-block:8px;overflow-wrap:anywhere}
 .shared-styles summary {cursor:pointer;font-weight:500}
 .shared-styles details label {display:block;margin-top:8px}

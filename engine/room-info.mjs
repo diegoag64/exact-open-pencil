@@ -2,6 +2,10 @@ export const LOCAL_ORIGIN = Symbol("room local edit");
 export const FILE_LOAD_ORIGIN = Symbol("room file load");
 export const ROOM_LINK_DISCLOSURE = "Anyone holding this link can edit this document.";
 
+// The Share filter and the worker must agree on the name stored on a comment.
+export const nameForGuest = (value, fallback = "Guest") => (typeof value === "string" &&
+  Array.from(value.replace(/\p{Cc}/gu, "").trim()).slice(0, 40).join("").trimEnd()) || fallback;
+
 const webUrl = value => {
   const url = new URL(value);
   if (!["https:", "http:"].includes(url.protocol) || url.username || url.password)

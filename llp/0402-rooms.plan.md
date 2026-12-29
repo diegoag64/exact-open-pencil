@@ -24,6 +24,7 @@
 | `0402/browser-pin-drag` | Dragging an individual pin 3 px or more previews locally. Release re-anchors the tip at the pane zoom on both WebRTC peers and in both FIGs. Escape and pointer cancellation discard the preview. (Step 15) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-share-thread` | Click, Enter or Space on a Share thread centers its tip at the active pane's zoom and focuses Reply. Other cameras and drafts survive. Escape returns focus to the pin or cluster. (Step 16) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-comment-search` | Each WebRTC peer filters Share by thread, reply, author or anchor name on the current page. Search respects resolved visibility and preserves pins, focus and drafts across incoming replies. (Step 17) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-my-threads` | Only my threads in Share lists current-page conversations the guest started or replied to under their current name. The local filter follows renames, search and resolved visibility while preserving drafts and canvas pins on two WebRTC peers. (Step 18) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -167,8 +168,14 @@ also works with Show resolved and keyboard activation.
 Static publication passed after the LLP 0404 merge. The hostless
 provider limit persists.
 
-Next, port the Only my threads filter from `CommentsPanel.vue`.
-Check participation through replies and interaction with search,
-guest name changes and resolved threads on both peers.
+[Step 18 evidence](../evidence/0402.md#step-18-web-room-only-my-threads)
+covers the missing Only my threads preference. Share uses the current
+guest name and live replies. Both peers kept drafts and pins while the
+list changed. Ignoring replies and skipping the refresh on rename each
+failed the probe. The hostless provider limit persists.
+
+Next, port newest and oldest sorting from `CommentsPanel.vue`. Check the
+pinned default, preference restoration and ordering by thread creation
+through incoming replies, search, participation and resolution.
 Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
