@@ -158,6 +158,68 @@ async function checkPresenterKeys(page, state, deckBefore, deckResting, label, s
   await page.clock.resume();
 }
 
+async function checkSlideOrder(browser, save) {
+  const { page, open, errors } = await openWorkspace(browser);
+  await open("deck", "deck");
+  const board = page.locator("[data-page][data-revision]");
+  const editor = page.locator(".slide-notes-editor");
+  const picker = editor.getByRole("combobox", { name: "Slide" });
+  const options = picker.locator("option");
+  const earlier = editor.getByRole("button", { name: "Move earlier" });
+  const later = editor.getByRole("button", { name: "Move later" });
+  const bar = page.locator("#presentation-bar");
+  const { expectNotes, greenNotes, blueNotes } = presentationNotes(bar);
+  const initial = ["Blue", "Skipped", "Green", "Red"];
+  const final = ["Green", "Blue", "Skipped", "Red"];
+  async function checkPresenter() {
+    await page.getByRole("button", { name: "Present", exact: true }).click();
+    await expect(editor).toBeHidden();
+    await expect(bar.getByRole("status")).toHaveText("Slide 1 / 3");
+    await expectNotes(greenNotes);
+    await page.keyboard.press("ArrowRight");
+    await expect(bar.getByRole("status")).toHaveText("Slide 2 / 3");
+    await expectNotes(blueNotes);
+    await page.keyboard.press("End");
+    await expect(bar.getByRole("status")).toHaveText("Slide 3 / 3");
+    await expectNotes("");
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeVisible();
+  }
+  await expect(options).toHaveText(initial);
+  await picker.selectOption({ label: "Red" });
+  await expect(earlier).toBeDisabled();
+  await expect(later).toBeDisabled();
+  await picker.selectOption({ label: "Green" });
+  await expect(later).toBeDisabled();
+  await earlier.click();
+  await expect(options).toHaveText(["Blue", "Green", "Skipped", "Red"]);
+  await expect(picker.locator("option:checked")).toHaveText("Green");
+  await later.press("Enter");
+  await expect(options).toHaveText(initial);
+  await page.getByTestId("undo").click();
+  await expect(options).toHaveText(["Blue", "Green", "Skipped", "Red"]);
+  await earlier.press("Space");
+  await expect(options).toHaveText(final);
+  await expect(earlier).toBeDisabled();
+  await expect(editor.getByText("Slide 1 / 4", { exact: true })).toBeVisible();
+  await page.getByTestId("undo").click();
+  await expect(options).toHaveText(["Blue", "Green", "Skipped", "Red"]);
+  await page.getByTestId("redo").click();
+  await expect(options).toHaveText(final);
+  await expect(editor.getByRole("textbox")).toHaveValue(greenNotes);
+  await expect(board).toHaveAttribute("data-revision", "6");
+  await page.screenshot({ path: process.env.PRESENTATION_ORDER_SCREENSHOT ?? capture + "/presentation-order.png" });
+  await checkPresenter();
+  await save("deck-order", "deck", 6, page);
+  await open("deck-order", "deck");
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await expect(options).toHaveText(final);
+  await checkPresenter();
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  assert.deepEqual(errors, []);
+  console.log("PASS DECK row boundaries, pointer and keyboard moves, Undo/Redo, presenter and reopened order");
+}
+
 let browser;
 try {
   browser = await chromium.launch();
@@ -630,6 +692,7 @@ try {
   await expectOrderStart(3, "");
   assert.deepEqual(skipErrors, []);
   console.log("PASS DECK inspector skip/unskip, Undo/Redo, presenter order and saved flags after reopening");
+  await checkSlideOrder(browser, save);
 
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
