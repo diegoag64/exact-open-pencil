@@ -76,9 +76,20 @@ export function appendReplies(container, thread) {
 // A pin rises 32 px above its tip. Keep an 8 px gap on whichever side fits.
 export function placeThreadCard(card, canvas, x, y) {
   const bounds = canvas.getBoundingClientRect();
-  const right = bounds.left + x + 40;
+  const tipX = bounds.left + x, tipY = bounds.top + y;
   const width = card.offsetWidth;
-  const left = right + width <= innerWidth - 8 ? right : bounds.left + x - width - 8;
+  const right = tipX + 32 + 8;
+  let left = right + width <= innerWidth - 8 ? right : tipX - width - 8;
+  let top = tipY - 32;
+  // On narrow screens leave the pin reachable for a second click.
+  if (left < 8) {
+    left = tipX + 16 - width / 2;
+    const above = top - 16, below = innerHeight - tipY - 16;
+    card.style.setProperty("--thread-space", Math.max(above, below) + "px");
+    top = below >= above ? tipY + 8 : top - 8 - card.offsetHeight;
+  } else {
+    card.style.removeProperty("--thread-space");
+  }
   card.style.left = Math.max(8, Math.min(left, innerWidth - width - 8)) + "px";
-  card.style.top = Math.max(8, Math.min(bounds.top + y - 32, innerHeight - card.offsetHeight - 8)) + "px";
+  card.style.top = Math.max(8, Math.min(top, innerHeight - card.offsetHeight - 8)) + "px";
 }

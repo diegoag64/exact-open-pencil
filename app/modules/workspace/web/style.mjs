@@ -43,7 +43,7 @@ export const style = `
   font:inherit; color:inherit; background:var(--field)
 }
 :is(.room-comments,.thread-card) button[type=submit]:not(:disabled) {background:var(--primary); color:var(--panel)}
-.thread-card:popover-open {display:flex; flex-direction:column; inset:auto; max-height:min(28rem,70dvh); overflow-wrap:anywhere}
+.thread-card:popover-open {display:flex; flex-direction:column; inset:auto; max-height:min(28rem,70dvh,var(--thread-space,100dvh)); overflow-wrap:anywhere}
 .thread-card header {display:flex; align-items:center; gap:6px}
 .thread-card header bdi {flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--surface)}
 .thread-card header button {color:var(--primary)}

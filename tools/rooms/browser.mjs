@@ -882,7 +882,20 @@ async function checkPinThreads(host, guest) {
     assert.equal(thread.replies.length, 4);
     assert.equal(thread.replies.at(-1).text, "Pending reply\nfrom the pin");
   }
-  console.log("PASS WebRTC pin cards, preserved drafts through remote resolve, multiline reply and both FIGs");
+  const viewport = host.viewportSize();
+  await share(host).click();
+  await host.setViewportSize({ width: 480, height: 600 });
+  await host.waitForFunction(() => !workspace.busy && workspace.panes[0].canvas.clientWidth <= 480);
+  await pin(host).click();
+  await expect(cardReply(host)).toBeFocused();
+  const narrowPin = await pin(host).boundingBox();
+  const narrowCard = await card(host).boundingBox();
+  assert.ok(narrowCard.y >= narrowPin.y + narrowPin.height || narrowCard.y + narrowCard.height <= narrowPin.y);
+  await pin(host).click();
+  await expect(card(host)).toHaveCount(0);
+  await host.setViewportSize(viewport);
+  await share(host).click();
+  console.log("PASS WebRTC pin cards, narrow toggle, preserved drafts through remote resolve, multiline reply and both FIGs");
 }
 
 async function checkTrystero(origin) {
