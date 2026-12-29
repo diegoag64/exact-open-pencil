@@ -2426,8 +2426,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         assertReadable();
         return readComments(graph);
       },
-      adopt() {
+      adopt({ commentsChanged } = {}) {
         active();
+        if (commentsChanged) commentEdits++;
         adoptRoomChanges();
       },
       setComment(thread) {

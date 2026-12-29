@@ -625,12 +625,12 @@ await Bun.write(process.env.PLACEMENT_CAPTURE + "/transformed-edge.fig",
                                   "PLACEMENT_LOCKED": str(int(locked_control))})
 
 
-def verify(dist, bun, native=None, *, viewport=False, paint=False, prepare_page=False,
+def verify(dist, bun, native=None, *, viewport=False, paint=False, aurora_photo=False, prepare_page=False,
            cancellation=False, effect_undo=False, fill_undo=False, preset_redraw=False, multi_fill=False, stroke_weight=False,
            previous_paint=False, split_effects=False, hidden_effects=False,
            settle_frame=False, content_redraw=False, copy_image=False, copy_stale=False, authoring=False, help_menu=False,
            drafts=False, drafts_negative=False):
-    focused = (prepare_page or cancellation or effect_undo or fill_undo or preset_redraw or multi_fill or
+    focused = (aurora_photo or prepare_page or cancellation or effect_undo or fill_undo or preset_redraw or multi_fill or
                stroke_weight or previous_paint or split_effects or hidden_effects or
                settle_frame or content_redraw or copy_image or copy_stale or authoring or help_menu or drafts or drafts_negative)
     if (viewport or paint or focused) and native is not None:
@@ -747,6 +747,7 @@ await Bun.write(process.env.POSITION_FIXTURE, (await figFormat.writeDocument(gra
             else "--paint-fill-undo" if fill_undo
             else "--paint-effect-undo" if effect_undo
             else "--paint-cancellation" if cancellation
+            else "--paint-aurora-photo" if aurora_photo
             else "--paint-prepare-page" if prepare_page else "--paint" if paint
             else "--viewport" if viewport else "--authoring" if authoring
             else "--help-menu" if help_menu else native)
@@ -756,10 +757,11 @@ await Bun.write(process.env.POSITION_FIXTURE, (await figFormat.writeDocument(gra
         subprocess.run(["node", ROOT / "tools/file/drafts.mjs", SOURCE, dist, SOURCE / FIXTURE, capture],
                        check=True)
     check_asset(SOURCE / FIXTURE, LEDGER["sha256"][FIXTURE])
+    if aurora_photo or (not focused and not viewport and native is None):
+        verify_aurora_photo(capture)
     if focused:
         return capture
     if not viewport and native is None:
-        verify_aurora_photo(capture)
         verify_photo_archive(capture)
         subprocess.run([bun, "-e", (ROOT / "tools/file/read-shared.mjs").read_text()], cwd=SOURCE,
                        check=True, env={**os.environ, "CAPTURE": str(capture)})
@@ -782,6 +784,7 @@ if __name__ == "__main__":
     mode.add_argument("--find", action="store_true", help="check workspace Find on Chromium and WebKit")
     mode.add_argument("--statuses", action="store_true", help="check layer statuses on Chromium and WebKit")
     mode.add_argument("--paint", action="store_true", help="compare web artwork and selection with Core")
+    mode.add_argument("--paint-aurora-photo", action="store_true", help="check Aurora photo pixels and saved image bytes on Chromium and WebKit")
     mode.add_argument("--paint-prepare-page", action="store_true", help="check page shader preparation on Chromium and WebKit")
     mode.add_argument("--paint-cancellation", action="store_true", help="check queued shader draw cancellation on Chromium and WebKit")
     mode.add_argument("--paint-effect-undo", action="store_true", help="check shader effect edits and undo on Chromium and WebKit")
@@ -913,6 +916,7 @@ await Bun.write(process.argv[1] + "/nested.id", root.childIds[0]);
             sys.exit(result.returncode)
         else:
             verify(dist, bun, viewport=options.viewport, paint=options.paint,
+                   aurora_photo=options.paint_aurora_photo,
                    prepare_page=options.paint_prepare_page, cancellation=options.paint_cancellation,
                    effect_undo=options.paint_effect_undo, fill_undo=options.paint_fill_undo,
                    preset_redraw=options.paint_preset_redraw, multi_fill=options.paint_multi_fill,

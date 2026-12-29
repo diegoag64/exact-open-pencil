@@ -33,6 +33,64 @@ const relay = attachMqttRelay(server);
 const browser = await chromium.launch();
 let networkRequests = 0;
 
+async function checkComments(host, guest) {
+  const composer = guest.getByRole("textbox", { name: "Add a comment" });
+  const post = guest.getByRole("button", { name: "Post comment" });
+  const comments = page => page.getByRole("list", { name: "Comments on this page" }).getByRole("listitem");
+  assert.equal(await composer.count(), 1, "joined room is missing the comment composer");
+  await host.waitForFunction(() => !workspace.busy);
+  await host.evaluate(() => workspace.command("saveCopy"));
+  await host.waitForFunction(() => !workspace.busy && !workspace.state.dirty);
+  await composer.fill("   ");
+  await expect(post).toBeDisabled();
+  await composer.press("Enter");
+  await expect(comments(guest)).toHaveCount(0);
+  const before = await guest.evaluate(() => workspace.state.revision);
+  const hostComposer = host.getByRole("textbox", { name: "Add a comment" });
+  await hostComposer.fill("Looks good");
+  await composer.fill("  Check the spacing");
+  await composer.press("Shift+Enter");
+  await composer.pressSequentially("<16 px>  ");
+  await expect(post).toBeEnabled();
+  await composer.press("Enter");
+  await expect(composer).toHaveValue("");
+  await expect(comments(guest)).toHaveCount(1);
+  await guest.waitForFunction(revision => workspace.state.dirty && workspace.state.revision > revision, before);
+  if (negativeControl) {
+    await guest.waitForFunction(() => window.droppedTrysteroUpdates > 0);
+    await assert.rejects(comments(host).first().waitFor({ timeout: 1000 }), { name: "TimeoutError" });
+    console.error("FAIL room comment divergence: guest posted, host missed dropped WebRTC Yjs update");
+    process.exitCode = 1;
+    return;
+  }
+  for (const page of [guest, host]) {
+    await expect(comments(page)).toHaveCount(1);
+    await expect(comments(page).getByText("Trystero guest", { exact: true })).toBeVisible();
+    assert.equal(await comments(page).locator("p").textContent(), "Check the spacing\n<16 px>");
+  }
+  await expect(hostComposer).toHaveValue("Looks good");
+  await host.waitForFunction(() => !workspace.busy && workspace.state.dirty);
+  await host.getByRole("button", { name: "Post comment" }).click();
+  await expect(hostComposer).toHaveValue("");
+  for (const page of [guest, host]) {
+    await expect(comments(page)).toHaveCount(2);
+    await expect(comments(page).last()).toContainText("Trystero host");
+    await expect(comments(page).last().locator("p")).toHaveText("Looks good");
+  }
+  if (process.env.ROOM_COMMENTS_SCREENSHOT) await host.screenshot({ path: process.env.ROOM_COMMENTS_SCREENSHOT });
+  const list = guest.getByRole("list", { name: "Comments on this page" });
+  await expect(list).toHaveAttribute("tabindex", "0");
+  await guest.waitForFunction(() => !workspace.busy);
+  await composer.fill("Long comment\n".repeat(20));
+  await composer.press("Enter");
+  await expect(comments(host)).toHaveCount(3);
+  await composer.press("Shift+Tab");
+  await expect(list).toBeFocused();
+  await list.press("End");
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  console.log("PASS page comments by keyboard and button on both WebRTC peers");
+}
+
 async function checkTrystero(origin) {
   const timeout = 20000;
   const relayUrl = origin.replace(/^http:/, "ws:") + "/mqtt";
@@ -123,8 +181,8 @@ async function checkTrystero(origin) {
     await namePeer(guest, "Trystero guest");
     const waitPeers = async () => {
       await Promise.all([
-        panel(host).getByText("Trystero guest", { exact: true }).waitFor(),
-        panel(guest).getByText("Trystero host", { exact: true }).waitFor(),
+        panel(host).getByRole("list", { name: "Peers" }).getByText("Trystero guest", { exact: true }).waitFor(),
+        panel(guest).getByRole("list", { name: "Peers" }).getByText("Trystero host", { exact: true }).waitFor(),
         ...pages.map(page => page.waitForFunction(() => !!window.connectedRoomLink(), null, { timeout })),
       ]);
     };
@@ -133,6 +191,7 @@ async function checkTrystero(origin) {
     assert.ok(relay.stats.deliveries > 0, "the MQTT relay did not deliver cross-context signaling");
     await move(host, 40);
     await waitX(guest, 40);
+    await checkComments(host, guest);
     await move(guest, 60);
     await waitX(guest, 60);
     if (negativeControl) {

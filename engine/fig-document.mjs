@@ -2610,6 +2610,14 @@ async function inspectLocalLibrary(data) {
 }
 
 export const automationSession = () => chapters ? null : session;
+
+export function addRoomComment(room, { pageId, visit, x, y, text }) {
+  if (ticket) throw Error("Save in progress");
+  // Concurrent edits can advance the revision without changing the page.
+  const current = view.snapshot();
+  if (current.page !== pageId || current.visit !== visit) throw Error("Page changed");
+  room.addComment({ pageId, x, y, text });
+}
 export const canRunAutomation = () => !ticket;
 export function agentViews() {
   if (chapters) return null;

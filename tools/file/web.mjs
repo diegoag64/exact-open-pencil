@@ -14200,7 +14200,14 @@ async function withPaintFixture(browser, engine, fixture, check, { disableGPU = 
     if (install) await tab.addInitScript(install, installArg);
     if (disableGPU) await tab.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
     await tab.goto(origin);
-    await tab.getByTestId("welcome-skip").click();
+    if (engine === "webkit" && !hasTouch) {
+      // Skip can take keyboard input before its bounds settle for a pointer click.
+      await tab.locator('[data-testid="welcome"]:modal [data-testid="welcome-skip"]:enabled:focus').waitFor();
+      await tab.keyboard.press("Enter");
+      await tab.getByTestId("welcome").waitFor({ state: "hidden" });
+    } else {
+      await tab.getByTestId("welcome-skip").click();
+    }
     const pending = tab.waitForEvent("filechooser");
     await tab.getByTestId("home-open").click();
     await (await pending).setFiles(capture + "/overlap-" + fixture + ".fig");
@@ -32351,6 +32358,7 @@ async function captureVectorOutputs(client, engine) {
 
 const vectorHostReplay = process.argv[6] === "--vector-host-replay";
 const paintOnly = process.argv[6] === "--paint";
+const auroraPhotoOnly = process.argv[6] === "--paint-aurora-photo";
 const authoringOnly = process.argv[6] === "--authoring";
 const preparePageOnly = process.argv[6] === "--paint-prepare-page";
 const cancellationOnly = process.argv[6] === "--paint-cancellation";
@@ -32370,7 +32378,7 @@ const viewportOnly = process.argv[6] === "--viewport";
 const helpOnly = process.argv[6] === "--help-menu";
 const findOnly = process.argv[6] === "--find";
 const statusesOnly = process.argv[6] === "--statuses";
-if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly ||
+if (paintOnly || auroraPhotoOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUndoOnly || presetRedrawOnly ||
     multiFillOnly || strokeWeightOnly || previousPaintOnly || splitEffectsOnly ||
     hiddenEffectsOnly || settleFrameOnly || contentRedrawOnly || copyImageOnly || copyStaleOnly ||
     authoringOnly || viewportOnly || helpOnly || findOnly || statusesOnly || vectorHostReplay) {
@@ -32399,6 +32407,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
         else if (copyImageOnly) await paintCopyImage(client, engine);
         else if (copyStaleOnly) await paintCopyStale(client, engine);
         else if (preparePageOnly) await paintPendingWave(client, engine);
+        else if (auroraPhotoOnly) await paintAuroraPhoto(client, engine);
         else if (paintOnly) await paintOverlap(client, engine, { paintHooks: true });
         else if (authoringOnly && (process.env.PENCIL_NESTED_PLACEMENT === "1" ||
             process.env.PENCIL_NESTED_PLACEMENT_NEGATIVE === "1")) await equivalentPlacement(client, engine, true);
@@ -32454,6 +32463,7 @@ if (paintOnly || preparePageOnly || cancellationOnly || effectUndoOnly || fillUn
           copyImageOnly ? "Passed paint copy-image" :
           copyStaleOnly ? "Passed paint copy-stale" :
           cancellationOnly ? "Passed paint cancellation" : preparePageOnly ? "Passed paint prepare-page" :
+          auroraPhotoOnly ? "Passed paint aurora-photo" :
           paintOnly ? "Passed paint" : helpOnly ? "Passed Help menu" : "Passed viewport", engine, client.version());
       }
       if (viewportOnly && process.env.PENCIL_LARGE_FIG !== "1") console.log("Skipped Material 3 and Nuxt UI (PENCIL_LARGE_FIG=1)");
