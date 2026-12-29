@@ -349,6 +349,32 @@ async function checkCoincidentPins(page) {
   console.log("PASS first member stays in focused pair and coincident tips cap at 256x");
 }
 
+async function checkClusterDuringEdit(page) {
+  await page.evaluate(async () => {
+    await workspace.navigate(0, { x: 50, y: 37.5, zoom: 0.5 });
+    await workspace.command("splitRight");
+    await workspace.apply({ kind: "create", shape: "TEXT", name: "Label", x: 0, y: 0, width: 120, height: 32 });
+  });
+  const panes = page.locator("section:visible");
+  const left = panes.first();
+  await expectCluster(left, 4);
+  const canvas = panes.nth(1).locator(":scope > canvas");
+  await canvas.press("Enter");
+  await page.waitForFunction(() => workspace.textSelection);
+  await page.keyboard.insertText("Draft");
+  await page.waitForFunction(() => workspace.textSelection?.changed && !workspace.busy);
+  await clusters(left).click();
+  await expect(pins(left)).toHaveCount(2);
+  await page.waitForFunction(() => !workspace.busy);
+  assert.equal(await page.evaluate(() => workspace.state.activePane), 0);
+  await canvas.focus();
+  await page.waitForFunction(() => !workspace.busy && workspace.state.activePane === 1);
+  await canvas.press("Enter");
+  await page.waitForFunction(() => workspace.textSelection?.text === "Draft");
+  await page.keyboard.press("Escape");
+  console.log("PASS cross-pane count click commits text and fits pins");
+}
+
 async function checkClusters(host, guest) {
   const share = host.getByRole("button", { name: "Share", exact: true });
   await share.click();
@@ -877,6 +903,7 @@ async function checkTrystero(origin) {
       await expect(comments(guest)).toHaveCount(3);
       await expect(pins(guest)).toHaveCount(3);
       await checkCoincidentPins(guest);
+      await checkClusterDuringEdit(guest);
       console.log("PASS cross-context Trystero discovery, bidirectional edits and offline convergence after WebRTC reconnect");
     }
     console.log(JSON.stringify({ mqtt: relay.stats, networkRequests, negativeControl }));

@@ -6645,10 +6645,18 @@ class Workspace {
           event.preventDefault();
           pane.canvas.dispatchEvent(new WheelEvent("wheel", event));
         };
-        pin.onclick = event => {
+        pin.onclick = async event => {
           event.stopPropagation();
           if (this.drag || this.resizing || this.inspectorBlocksNavigation()) return;
           this.cancelWheel();
+          // A cross-pane navigation ends label editing. Let that commit
+          // finish first so it cannot consume the camera request.
+          if (this.textSelection && index !== (this.state.activePane ?? 0)) {
+            const tab = this.active;
+            await this.finishLabelInput();
+            if (this.closed || this.active !== tab || this.textSelection ||
+                (this.state.panePages?.[index] ?? this.state).page !== page) return;
+          }
           this.navigate(index, clusterCamera(members, pane.canvas.clientWidth, pane.canvas.clientHeight));
         };
         clusters.push({ button: pin, rect });
