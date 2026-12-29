@@ -23,7 +23,7 @@ const reorder = step === "18" || step === "19";
 const crossGap = step === "21";
 const navigation = step === "33";
 const panSpacing = step === "34";
-const widthLimit = step === "35" || step === "36";
+const sizeLimit = { 35: "minWidth", 36: "maxWidth", 37: "minHeight" }[step];
 const cancelSpacing = step === "32" || navigation;
 const gapEditor = step === "30" || step === "31" || ((cancelSpacing || panSpacing) && canvasMode === "column");
 const canvasGap = step === "20" || crossGap || gapEditor;
@@ -59,8 +59,11 @@ const frame = graph.createNode("FRAME", page.id, {
   paddingLeft: 12, paddingTop: 8, paddingBottom: 8, itemSpacing: 4,
   ...(["8", "9"].includes(step) || canvasPadding ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
   ...(step === "9" ? { paddingRight: 12 } : {}),
-  ...(widthLimit ? { counterAxisSizing: "HUG", counterAxisAlign: "CENTER", paddingRight: 8.75 } : {}),
+  ...(sizeLimit ? { counterAxisSizing: "HUG", counterAxisAlign: "CENTER", paddingRight: 8.75 } : {}),
   ...(step === "36" ? { paddingLeft: 0, paddingRight: 0 } : {}),
+  ...(step === "37" ? {
+    primaryAxisSizing: "HUG", primaryAxisAlign: "CENTER", paddingBottom: 8.75, minWidth: 100, maxWidth: 126,
+  } : {}),
   ...(canvasPadding === "right" ? { paddingRight: 8 } : {}),
   ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
@@ -122,7 +125,7 @@ if (gapEditor && canvasMode === "column") {
   for (const height of [2, 6, 12])
     graph.createNode("RECTANGLE", compact.id, { width: 40, height, fills: fill(0.7, 0.6, 0.8) });
 }
-if (widthLimit || canvasPadding || canvasGap || ["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"].includes(step)) {
+if (sizeLimit || canvasPadding || canvasGap || ["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
     name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || ["rtl-row", "mixed-row"].includes(canvasMode) ||
       crossGap || (canvasGap && canvasMode === "wrapped-row") ? 256 : 148,
@@ -283,12 +286,11 @@ const boxes = () => {
 computeAllLayouts(reference);
 if (gridGaps || gridTracks) editor.setLayoutMode(id, "GRID");
 const trace = [boxes()];
-if (widthLimit) {
+if (sizeLimit) {
   const { createLayoutActions } = await import("./packages/vue/src/controls/layout/helpers.ts");
   const node = { get value() { return reference.getNode(id); } };
   const actions = createLayoutActions({ editor, node });
-  const field = step === "35" ? "minWidth" : "maxWidth";
-  const readLimits = () => ({ minWidth: node.value.minWidth, maxWidth: node.value.maxWidth });
+  const readLimits = () => ({ minWidth: node.value.minWidth, maxWidth: node.value.maxWidth, minHeight: node.value.minHeight });
   const limits = [readLimits()];
   const record = () => {
     trace.push(boxes());
@@ -300,15 +302,16 @@ if (widthLimit) {
     actions.commitSizeLimit(key, value, previous);
     record();
   };
-  actions.addSizeLimit(field);
+  actions.addSizeLimit(sizeLimit);
   record();
-  actions.updateSizeLimit(field, step === "35" ? 104 : 72);
+  actions.updateSizeLimit(sizeLimit, step === "36" ? 72 : 104);
   actions.cancelPreview();
-  if (node.value[field] !== limits[1][field] || JSON.stringify(boxes()) !== JSON.stringify(trace[1]))
+  if (node.value[sizeLimit] !== limits[1][sizeLimit] || JSON.stringify(boxes()) !== JSON.stringify(trace[1]))
     throw Error("Vue did not restore the added limit on cancel");
-  edit(field, step === "35" ? 116 : 76);
-  if (step === "36") edit(field, 0);
-  actions.removeSizeLimit(field);
+  edit(sizeLimit, step === "36" ? 76 : 116);
+  if (step === "36") edit(sizeLimit, 0);
+  if (step === "37") edit("minWidth", 112);
+  actions.removeSizeLimit(sizeLimit);
   record();
   if (step === "36") {
     actions.addSizeLimit("minWidth");
@@ -327,6 +330,16 @@ if (widthLimit) {
       editor.undo[action]();
       record();
     }
+  }
+  if (step === "37") {
+    // An imported zero maximum takes effect only when the minimum is removed.
+    reference.updateNode(id, { minHeight: 116, maxHeight: 0, paddingTop: 0, paddingBottom: 0, clipsContent: false });
+    computeAllLayouts(reference);
+    await Bun.write(join(work, "capped.fig"), (await figFormat.writeDocument(reference)).data);
+    record();
+    actions.removeSizeLimit("minHeight");
+    record();
+    if (node.value.height !== 0) throw Error("Expected a collapsed Hug frame");
   }
   await Bun.write(join(work, "limits.json"), JSON.stringify(limits));
 } else if (gridReopen) {

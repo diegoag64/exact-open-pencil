@@ -12,7 +12,7 @@ const { values, positionals: [source, work, visual] } = parseArgs({
     "suppress-padding-paint": { type: "boolean" }, "padding-sides": { type: "boolean" },
     "padding-pairs": { type: "boolean" }, alignment: { type: "boolean" },
     "suppress-alignment-paint": { type: "boolean" },
-    sizing: { type: "boolean" }, "width-limit": { type: "string" }, "suppress-sizing-paint": { type: "boolean" },
+    sizing: { type: "boolean" }, "size-limit": { type: "string" }, "suppress-sizing-paint": { type: "boolean" },
     "grid-gaps": { type: "boolean" }, "grid-reopen": { type: "boolean" },
     "grid-mode": { type: "boolean" }, "suppress-grid-mode-paint": { type: "boolean" },
     wrap: { type: "boolean" }, "suppress-wrap-paint": { type: "boolean" },
@@ -35,7 +35,7 @@ const canvasGap = values["canvas-gap"] || crossGap;
 const gapEditor = values["canvas-gap-editor"];
 const scrubField = values["scrub-field"];
 const canvasPadding = values["canvas-padding"];
-const widthLimit = values["width-limit"];
+const sizeLimit = values["size-limit"];
 const reorder = values.reorder || canvasReorder;
 const expected = JSON.parse(await readFile(join(work, "expected.json"), "utf8"));
 const gridOracle = join(work, "grid-expected.json");
@@ -137,7 +137,7 @@ try {
       }
     }, { staleBytes, gridId, shader: canvasGap === "shader-column",
       trackRows: !!(values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] ||
-        widthLimit || reorder || canvasGap || canvasPadding) });
+        sizeLimit || reorder || canvasGap || canvasPadding) });
     await page.goto(origin);
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
@@ -159,12 +159,12 @@ try {
     values["stale-save-bytes"] ? (await readFile(fixture)).toString("base64") : undefined,
     seedGrid ? expected[0][0].id : undefined);
   const { page, board, idle, column, gap, paddingTop, canvas } = original;
-  async function downloadColumn(field, value, revision = 1, sourcePage = page) {
+  async function downloadColumn(field, value, revision = 1, sourcePage = page, fileName) {
     const pending = sourcePage.waitForEvent("download");
     await sourcePage.getByRole("link", { name: "Download FIG" }).click();
     const download = await pending;
     const name = download.suggestedFilename();
-    assert.equal(name, sourcePage === page ? "layout copy.fig" : "layout copy copy.fig");
+    assert.equal(name, fileName ?? (sourcePage === page ? "layout copy.fig" : "layout copy copy.fig"));
     const copy = join(work, name);
     await download.saveAs(copy);
     const decoder = await readFile(new URL("./fig-reopen.mjs", import.meta.url), "utf8");
@@ -233,16 +233,16 @@ try {
       }
       return boxes;
     });
-    const collapsed = widthLimit && boxes[0].width === 0;
+    const collapsed = sizeLimit && (boxes[0].width === 0 || boxes[0].height === 0);
     if (collapsed) {
-      assert.equal(pixels[0], null, stage + ": zero-width frame still painted");
+      assert.equal(pixels[0], null, stage + ": collapsed frame still painted");
       assert.ok(pixels[1] && pixels[2], stage + ": missing overflowing children");
     } else assert.ok(pixels.every(Boolean), stage + ": missing frame or child pixels");
     // Use the first child as the origin when there is no painted frame.
     const origin = collapsed ? 1 : 0;
     const frame = pixels[origin], blue = pixels[1];
     const scale = values["grid-mode"] || values.wrap || values["fill-sizing"] || values["grid-tracks"] ||
-      widthLimit || reorder || canvasGap || canvasPadding
+      sizeLimit || reorder || canvasGap || canvasPadding
       ? await drawing.evaluate(canvas => canvas.getContext("2d").getTransform().a)
       : (blue.bottom - blue.top + 1) / boxes[1].height;
     for (let index = origin; index < pixels.length; index++) {
@@ -258,7 +258,7 @@ try {
     }
     console.log(stage + ": revision " + revision + ", frame " + boxes[0].width + " × " + boxes[0].height +
       ", blue left offset " + (boxes[1].x - boxes[0].x) +
-      (values["padding-pairs"] || values.alignment || values.sizing || values["grid-mode"] || values.wrap || seedGrid
+      (values["padding-pairs"] || values.alignment || values.sizing || sizeLimit || values["grid-mode"] || values.wrap || seedGrid
         ? ", top offset " + (boxes[1].y - boxes[0].y) : ""));
   }
   const point = ({ x, y }) => canvas.evaluate((c, { x, y }) => {
@@ -1486,7 +1486,7 @@ try {
     };
     await expect(width).toBeHidden();
     await column.click();
-    await options(["Fixed", "Hug", "Add min width", "Add max width"], ["Fixed", "Hug"]);
+    await options(["Fixed", "Hug", "Add min width", "Add max width"], ["Fixed", "Hug", "Add min height"]);
     const plain = page.locator(".layers button").filter({ hasText: /^Plain$/ });
     await plain.click();
     const freeformPoint = await colorPoint([255, 0, 255]);
@@ -1834,25 +1834,28 @@ try {
     if (visual) await page.screenshot({ path: visual });
     assert.deepEqual(errors, []);
     console.log("Passed workspace grid gaps, canvas repaint and one-step history · Chromium " + browser.version());
-  } else if (widthLimit) {
+  } else if (sizeLimit) {
     const limits = JSON.parse(await readFile(join(work, "limits.json"), "utf8"));
-    const { id, width } = expected[0][0];
-    assert.ok(!Number.isInteger(width), "Fixture must distinguish rounded and exact width");
-    assert.equal(limits[1][widthLimit], Math.round(width));
-    const maximum = widthLimit === "maxWidth";
-    const names = { minWidth: "Min W", maxWidth: "Max W" };
-    const action = (key, remove) => (remove ? "Remove " : "Add ") + (key === "maxWidth" ? "max width" : "min width");
-    const sizing = page => page.getByRole("combobox", { name: "Width", exact: true });
+    const { id } = expected[0][0];
+    const dimension = key => key === "minHeight" ? "height" : "width";
+    const initial = expected[0][0][dimension(sizeLimit)];
+    assert.ok(!Number.isInteger(initial), "Fixture must distinguish rounded and exact size");
+    assert.equal(limits[1][sizeLimit], Math.round(initial));
+    const maximum = sizeLimit === "maxWidth";
+    const names = { minWidth: "Min W", maxWidth: "Max W", minHeight: "Min H" };
+    const action = (key, remove) => (remove ? "Remove " : "Add ") + (key === "maxWidth" ? "max " : "min ") + dimension(key);
+    const sizing = (page, key) => page.getByRole("combobox", { name: key === "minHeight" ? "Height" : "Width", exact: true });
     const field = (page, key) => page.getByRole("spinbutton", { name: names[key], exact: true });
     const history = [];
-    const check = async (revision, workspace = original) => {
-      await workspace.idle(workspace === original ? revision : 0);
+    const check = async (revision, workspace = original, localRevision = workspace === original ? revision : 0) => {
+      await workspace.idle(localRevision);
       await expect(workspace.column).toHaveAttribute("aria-pressed", "true");
-      await expect(sizing(workspace.page)).toHaveValue("HUG");
+      await expect(sizing(workspace.page, "minWidth")).toHaveValue("HUG");
+      await expect(sizing(workspace.page, "minHeight")).toHaveValue(sizeLimit === "minHeight" ? "HUG" : "FIXED");
       for (const [key, value] of Object.entries(limits[revision])) {
         const name = action(key, value != null);
-        const option = sizing(workspace.page).getByRole("option", { name });
-        if (key === "minWidth" && value == null && expected[revision][0].width === 0)
+        const option = sizing(workspace.page, key).getByRole("option", { name });
+        if (key !== "maxWidth" && value == null && expected[revision][0][dimension(key)] === 0)
           await expect(option).toHaveCount(0);
         else await expect(option).toBeEnabled();
         const input = field(workspace.page, key);
@@ -1863,33 +1866,33 @@ try {
         assert.deepEqual(await intents(), history);
         assert.deepEqual(await worker(id), expected[revision]);
       }
-      await checkPixels(JSON.stringify(limits[revision]), revision, expected[revision], workspace.canvas);
+      await checkPixels(JSON.stringify(limits[revision]), localRevision, expected[revision], workspace.canvas);
     };
     const save = async (revision, removed) => {
       await page.getByTestId("save").click();
       await expect(board).toHaveAttribute("data-saved", String(revision));
-      const reopened = await openWorkspace(await downloadColumn("widthLimits", JSON.stringify(limits[revision]), revision));
+      const reopened = await openWorkspace(await downloadColumn("sizeLimits", JSON.stringify(limits[revision]), revision));
       await reopened.idle(0);
       await reopened.column.click();
       await check(revision, reopened);
       await expect(reopened.board).toHaveAttribute("data-dirty", "false");
       await expect(reopened.page.getByTestId("undo")).toBeDisabled();
       await expect(reopened.page.getByTestId("redo")).toBeDisabled();
-      if (limits[revision][widthLimit] != null) {
+      if (limits[revision][sizeLimit] != null) {
         // Clear a limit that came from source metadata, then decode the second copy.
-        await sizing(reopened.page).selectOption({ label: action(widthLimit, true) });
+        await sizing(reopened.page, sizeLimit).selectOption({ label: action(sizeLimit, true) });
         await reopened.idle(1);
-        await expect(field(reopened.page, widthLimit)).toHaveCount(0);
+        await expect(field(reopened.page, sizeLimit)).toHaveCount(0);
         await reopened.page.getByTestId("save").click();
         await expect(reopened.board).toHaveAttribute("data-saved", "1");
-        await downloadColumn("widthLimits", JSON.stringify(limits[removed]), removed, reopened.page);
+        await downloadColumn("sizeLimits", JSON.stringify(limits[removed]), removed, reopened.page);
       }
       await reopened.page.close();
     };
     const change = async (key, value) => {
       if (value === "add" || value === null) {
-        await sizing(page).selectOption({ label: action(key, value === null) });
-        if (value === "add") value = Math.round(expected[history.length][0].width);
+        await sizing(page, key).selectOption({ label: action(key, value === null) });
+        if (value === "add") value = Math.round(expected[history.length][0][dimension(key)]);
       } else {
         await field(page, key).fill(String(value));
         await field(page, key).press("Enter");
@@ -1899,8 +1902,8 @@ try {
     };
     await column.click();
     await check(0);
-    await change(widthLimit, "add");
-    const input = field(page, widthLimit);
+    await change(sizeLimit, "add");
+    const input = field(page, sizeLimit);
     const cancelled = [[maximum ? "72" : "104", "Escape"], ["", "Enter"], ["-1", "Enter"],
       ["1e-50", "Enter"], ["1e-500", "Enter"], ["1000001", "Enter"]];
     if (!maximum) cancelled.push(["0", "Enter"]);
@@ -1912,7 +1915,8 @@ try {
     if (values["suppress-sizing-paint"]) await canvas.evaluate(c => {
       c.getContext("2d").drawImage = () => {};
     });
-    await change(widthLimit, maximum ? 76 : 116);
+    await change(sizeLimit, maximum ? 76 : 116);
+    if (sizeLimit === "minHeight") await change("minWidth", 112);
     if (maximum) {
       await change("maxWidth", 0);
       await change("maxWidth", null);
@@ -1923,7 +1927,7 @@ try {
     }
     if (visual) await page.screenshot({ path: visual });
     if (maximum) await change("maxWidth", 0);
-    await change(widthLimit, null);
+    await change(sizeLimit, null);
     const edits = history.length;
     for (let revision = edits + 1; revision <= 3 * edits; revision++) {
       const kind = revision <= 2 * edits ? "undo" : "redo";
@@ -1935,11 +1939,29 @@ try {
         await expect(page.getByTestId("undo")).toBeDisabled();
       }
       if (maximum && revision === 2 * edits + 3) await save(revision, revision + 1);
+      if (sizeLimit === "minHeight" && revision === 2 * edits + 2) await save(revision, 0);
       if (revision >= 3 * edits - (maximum ? 2 : 1)) await save(revision, 3 * edits);
     }
     await expect(page.getByTestId("redo")).toBeDisabled();
+    if (sizeLimit === "minHeight") {
+      const capped = await openWorkspace(join(work, "capped.fig"));
+      const collapsed = limits.length - 1;
+      await capped.column.click();
+      await check(collapsed - 1, capped);
+      await sizing(capped.page, sizeLimit).selectOption({ label: action(sizeLimit, true) });
+      await check(collapsed, capped, 1);
+      await capped.page.getByTestId("save").click();
+      await expect(capped.board).toHaveAttribute("data-saved", "1");
+      const copy = await downloadColumn("sizeLimits", JSON.stringify(limits[collapsed]), collapsed, capped.page, "capped copy.fig");
+      const reopened = await openWorkspace(copy);
+      await reopened.column.click();
+      await check(collapsed, reopened);
+      await expect(reopened.board).toHaveAttribute("data-dirty", "false");
+      await reopened.page.close();
+      await capped.page.close();
+    }
     assert.deepEqual(errors, []);
-    console.log("Passed " + widthLimit + ", history and FIG reopen · Chromium " + browser.version());
+    console.log("Passed " + sizeLimit + ", history and FIG reopen · Chromium " + browser.version());
   } else if (values.sizing) {
     const width = page.getByRole("combobox", { name: "Width", exact: true });
     const height = page.getByRole("combobox", { name: "Height", exact: true });
