@@ -10233,6 +10233,35 @@ extension Board {
     print("Passed background image crop: pixels and dimensions; invalid, empty, cancelled and stale draft; Undo/Redo")
   }
 
+  private func verifyTransferField(_ board: NSPasteboard) async throws {
+    guard let window, let before = state, let image = before.selected,
+          image.positionable == true, xField.isEnabled, !xField.isHiddenOrHasHiddenAncestor,
+          window.makeFirstResponder(xField), let editor = xField.currentEditor() as? NSTextView,
+          window.firstResponder === editor else { throw Failure("PNG Paste redo did not focus X") }
+    // Exercise the canvas action and AppKit's field editor on the same private pasteboard.
+    board.clearContents()
+    guard board.setString("91", forType: .string) else { throw Failure("Field pasteboard") }
+    paste(nil)
+    guard !busy, window.firstResponder === editor, state?.revision == before.revision,
+          state?.selection == before.selection, state?.undo == "Paste" else {
+      throw Failure("Canvas Paste intercepted field input")
+    }
+    editor.selectAll(nil)
+    guard editor.string != "91", editor.readSelection(from: board, type: .string), editor.string == "91" else {
+      throw Failure("X field editor did not accept paste")
+    }
+    guard let capture = try placementCapture().representation(using: .png, properties: [:]) else {
+      throw Failure("X field capture")
+    }
+    try capture.write(to: folder.appendingPathComponent("transfer-field.png"))
+    guard xField.abortEditing() else { throw Failure("Could not discard X draft") }
+    try await settle()
+    guard window.makeFirstResponder(self), state?.revision == before.revision else {
+      throw Failure("Field draft changed the document")
+    }
+    print("Passed native X field paste after PNG Redo at revision", before.revision)
+  }
+
   private func verifyCanvasTransfer() async throws {
     struct Tree: Decodable {
       let name: String
@@ -10329,8 +10358,18 @@ extension Board {
     paste(nil)
     try await settle()
     try expect(state?.rows.count == 1 && state?.undo == "Paste", "PNG paste")
+    let imageID = state?.rows.first?.id
     history("undo")
     try await settle()
+    try expect(state?.rows.isEmpty == true, "one-step PNG Paste undo")
+    history("redo")
+    try await settle()
+    try expect(state?.rows.count == 1 && state?.selected?.id == imageID, "PNG Paste redo selection")
+    // This rectangle supports position edits. The populated Clipboard Frame below does not.
+    try await verifyTransferField(board)
+    history("undo")
+    try await settle()
+    try expect(state?.rows.isEmpty == true, "field paste left PNG Paste at the history boundary")
     try put(Data(names.utf8), .string)
     paste(nil)
     try await settle()
@@ -10375,13 +10414,8 @@ extension Board {
     try expect(state?.rows.isEmpty == true, "one-step Paste undo")
     history("redo")
     try await settle()
-    try expect(state?.rows.count == 1, "Paste redo")
-    window.makeFirstResponder(xField)
-    try expect(xField.currentEditor() != nil, "native field responder")
-    let beforeField = state?.revision
-    paste(nil)
-    try expect(!busy && state?.revision == beforeField, "native field bypass")
-    window.makeFirstResponder(self)
+    try expect(state?.rows.map(\.id) == [pasted.id] && state?.selection == [pasted.id] &&
+               state?.undo == "Paste", "nested Paste redo selection")
     newDesign()
     try await settle()
     let closing = active
