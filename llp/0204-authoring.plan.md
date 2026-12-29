@@ -2,8 +2,8 @@
 
 **Type:** Plan
 **Status:** Planned
-**Governs:** `tools/native.py`, `tools/native/Witness.swift`, `tools/parity/ledger.json`, `evidence/0204.md`
-**Source:** `tests/e2e/canvas/top-level-frame-click.spec.ts`, `packages/core/src/editor/tool-registry.ts`, `packages/core/src/editor/structure`, `packages/core/src/editor/handles`, `src/components/LayerTree`, `src/components/properties`, `tests/e2e/layers`, `tests/e2e/editor`, `tests/e2e/design`
+**Governs:** `app/modules/workspace/macos/Board.swift`, `tools/native.py`, `tools/native/Witness.swift`, `tools/file/geometry.mjs`, `tools/parity/ledger.json`, `evidence/0204.md`
+**Source:** `tests/e2e/canvas/top-level-frame-click.spec.ts`, `tests/helpers/canvas/click-depth/scene.ts`, `packages/core/src/editor/tool-registry.ts`, `packages/core/src/editor/structure`, `packages/core/src/editor/handles`, `packages/vue/src/primitives/LayerTree/useLayerDrag.ts`, `src/components/LayerTree`, `src/components/properties`, `tests/e2e/layers`, `tests/e2e/editor`, `tests/e2e/design`
 **Related:** LLP 0201, LLP 0203
 
 ## Properties
@@ -12,6 +12,7 @@
 |---|---|---|---|
 | `0204/authoring` | Equivalent edits from canvas, tree and properties produce identical geometry, order and history. (Step 3) | — | unmeasured |
 | `0204/card-gap` | Drag Auto card by its padding in AppKit. Both children move with it, the card stays selected through undo and redo, and the move survives FIG reopen. The plain gap stays background. (Step 24) | `python3 tools/native.py --nested-placement` | holds |
+| `0204/parent-reversal` | Reverse Grid and Cell through AppKit Layers. Preserve world bounds and Cell selection through two undos and redos. Reject cycles without a delta and retain the reversed tree on FIG reopen. (Step 25) | `python3 tools/native.py --nested-placement` | holds |
 
 ## Implementation
 
@@ -72,7 +73,11 @@
 
 **Step 24:** [Moving a top-level auto-layout frame in AppKit](../evidence/0204.md#move-a-top-level-auto-layout-frame-in-appkit) replayed Step 10 on the pinned card scene. The preview moved both children while revision stayed zero. Escape cancelled the move. Release committed one Move to (160, 140), and undo, redo and FIG reopen kept both local offsets. The plain gap stayed background. The existing editor passed the replay.
 
-Next, replay Step 12's parent reversal in background AppKit. Check tree order, cycle rejection, undo, redo and FIG reopen. Page-level rotated frames and rotated rectangle leaves remain read-only. The full authoring property remains unmeasured.
+**Step 25:** [Reversing parent frames in AppKit](../evidence/0204.md#reverse-parent-frames-in-appkit) adds center drops for nested plain frames to the selection-only Layers rows. The background replay promoted Cell into Board and placed Grid before Label inside Cell. Two undos and redos preserved world bounds, raster order and Cell selection. Escape and cycle attempts left no delta. FIG reopen restored the reversed tree with fresh history. Inserting at index one failed the order check at the first drop.
+
+The recheck rejected a drop into a second page frame and moved Cell while Label's X field had focus. Drops cover the leading plain frame tree up to two nested frame levels. Dropping a plain frame into grouped vector artwork hid rows with either clipping setting. AppKit now rejects both drops. In the other direction, only the clipped plain target accepted the artwork frame. All five rows stayed accessible and undo restored the original hierarchy. The background witness delivers mouse events directly to the hit-tested rows. Foreground routing remains unmeasured.
+
+Next, replay Step 13's Shift resize in background AppKit, including modifier changes during a drag, Escape, undo, redo and FIG reopen. Page-level rotated frames and rotated rectangle leaves remain read-only. The full authoring property remains unmeasured.
 
 On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
 
