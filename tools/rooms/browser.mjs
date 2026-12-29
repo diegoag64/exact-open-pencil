@@ -41,6 +41,7 @@ const searchComments = page => page.getByRole("searchbox", { name: "Search comme
 const onlyMine = page => page.getByRole("checkbox", { name: "Only my threads" });
 const commentSort = page => page.getByRole("combobox", { name: "Filter and sort" });
 const threadTexts = page => comments(page).locator('[data-action="open"] span');
+const threadPlaces = page => comments(page).locator('[data-action="open"] small');
 const spacingThread = page => comments(page).filter({ hasText: "Check the spacing" });
 const openSpacing = page => spacingThread(page).getByRole("button", {
   name: "Trystero guest: Check the spacing <16 px>", exact: true,
@@ -68,7 +69,8 @@ async function namePeer(page, name) {
 
 async function openTiedThreads(page) {
   const graph = new SceneGraph();
-  const started = "2026-01-02T00:00:00Z";
+  const second = graph.addPage("Second");
+  const started = "2026-01-04T00:00:00Z";
   const thread = (id, text, createdAt) => ({
     id, text, createdAt, updatedAt: createdAt, author: "Ada", pageId: graph.getPages()[0].id,
     x: 0, y: 0, resolved: false, replies: [],
@@ -77,6 +79,8 @@ async function openTiedThreads(page) {
     thread("z", "Check contrast", started),
     thread("a", "Align labels", started),
     thread("b", "Review spacing", "2026-01-01T00:00:00Z"),
+    { ...thread("gone", "Deleted note", "2026-01-02T00:00:00Z"), deleted: true },
+    { ...thread("other", "Check margins", "2026-01-03T00:00:00Z"), pageId: second.id },
   ]);
   const bytes = new Uint8Array((await figFormat.writeDocument(graph)).data);
   await page.evaluate(data => workspace.open(new File([data], "Ties.fig")), bytes);
@@ -94,18 +98,31 @@ async function checkTiedThreads(host, guest) {
     await expect(threadTexts(page)).toHaveText(newest);
     if (page === host && process.env.ROOM_SORT_TIES)
       await host.screenshot({ path: process.env.ROOM_SORT_TIES });
+    await expect(threadPlaces(page)).toHaveText(["#4 · Page 1", "#5 · Page 1", "#1 · Page 1"]);
+    await expect(comments(page).first().getByRole("button", { name: "Ada: Check contrast" }))
+      .toHaveAccessibleDescription("#4 · Page 1");
     await commentSort(page).selectOption({ label: "Oldest first" });
     await expect(threadTexts(page)).toHaveText(["Review spacing", ...ties]);
+    await expect(threadPlaces(page)).toHaveText(["#1 · Page 1", "#4 · Page 1", "#5 · Page 1"]);
     await commentSort(page).selectOption({ label: "Newest first" });
+    await page.evaluate(() => workspace.command("nextPage"));
+    await expect(threadTexts(page)).toHaveText(["Check margins"]);
+    await expect(threadPlaces(page)).toHaveText(["#3 · Second"]);
+    if (page === guest && process.env.ROOM_NUMBER_SECOND)
+      await guest.screenshot({ path: process.env.ROOM_NUMBER_SECOND });
+    await page.evaluate(() => workspace.command("previousPage"));
     await expect(threadTexts(page)).toHaveText(newest);
+    await expect(threadPlaces(page)).toHaveText(["#4 · Page 1", "#5 · Page 1", "#1 · Page 1"]);
   }
-  console.log("PASS equal creation times retain input order in both directions on both tabs");
+  console.log("PASS document numbers across pages, deleted threads and tied dates in both directions on both tabs");
 }
 
 async function expectPeerOrder(host, guest) {
   const oldest = [/Check the spacing/, "Looks good", /^Long comment/];
   await expect(threadTexts(host)).toHaveText(oldest.toReversed());
   await expect(threadTexts(guest)).toHaveText(oldest);
+  await expect(threadPlaces(host)).toHaveText(["#3 · Page 1", "#2 · Page 1", "#1 · Page 1"]);
+  await expect(threadPlaces(guest)).toHaveText(["#1 · Page 1", "#2 · Page 1", "#3 · Page 1"]);
 }
 
 async function checkMyThreads(host, guest) {
@@ -123,6 +140,7 @@ async function checkMyThreads(host, guest) {
   await expect(host.getByText("No comments match.")).toBeVisible();
   await searchComments(host).fill("updated");
   await expect(comments(host)).toHaveCount(1);
+  await expect(threadPlaces(host)).toHaveText(["#2 · Page 1"]);
   await expect(host.getByRole("textbox", { name: "Reply" })).toHaveValue("Thanks!");
   await onlyMine(host).uncheck();
   await searchComments(host).fill("");
@@ -973,14 +991,35 @@ async function checkFollowDuringReply(host, guest) {
   console.log("PASS following a page switch preserves the draft and cannot post a reply fragment");
 }
 
-async function savedComments(page) {
+async function savedBytes(page) {
   await saveCopy(page);
   const encoded = await page.evaluate(async () => {
     const copy = await fetch(workspace.url);
     return (await copy.bytes()).toBase64();
   });
-  const { graph } = await figFormat.readDocument({ name: "Comments.fig", data: Buffer.from(encoded, "base64") });
+  return Buffer.from(encoded, "base64");
+}
+
+async function savedComments(page) {
+  const { graph } = await figFormat.readDocument({ name: "Comments.fig", data: await savedBytes(page) });
   return readComments(graph);
+}
+
+async function checkSavedNumbers(page) {
+  const data = await savedBytes(page);
+  const { graph } = await figFormat.readDocument({ name: "Ties.fig", data });
+  const threads = readComments(graph);
+  assert.equal(threads.length, 5);
+  assert.ok(threads.find(thread => thread.id === "gone")?.deleted);
+  assert.ok(threads.every(thread => !("number" in thread)));
+  const reopened = await page.context().newPage();
+  await reopened.goto(page.url());
+  await reopened.waitForFunction(() => window.workspace?.language);
+  await reopened.evaluate(bytes => workspace.open(new File([bytes], "Saved.fig")), new Uint8Array(data));
+  await reopened.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(threadTexts(reopened)).toHaveText(["Check contrast", "Align labels", "Review spacing"]);
+  await expect(threadPlaces(reopened)).toHaveText(["#4 · Page 1", "#5 · Page 1", "#1 · Page 1"]);
+  await reopened.close();
 }
 
 async function checkResolution(host, guest) {
@@ -1033,6 +1072,8 @@ async function checkResolution(host, guest) {
     await expect(comments(page)).toHaveCount(2);
     await expect(threadTexts(page)).toHaveText(page === host
       ? [/^Long comment/, /Check the spacing/] : [/Check the spacing/, /^Long comment/]);
+    await expect(threadPlaces(page)).toHaveText(page === host
+      ? ["#3 · Page 1", "#1 · Page 1"] : ["#1 · Page 1", "#3 · Page 1"]);
     await expectCluster(page, 2);
   }
   const [hostSaved, guestSaved] = await Promise.all([saveCopy(host), saveCopy(guest)]);
@@ -1098,6 +1139,7 @@ async function checkReopen(host, guest) {
   await expect(reopen).toHaveAccessibleDescription(text);
   if (!negativeControl) {
     await expect(comments(guest)).toHaveCount(1);
+    await expect(threadPlaces(guest)).toHaveText(["#2 · Page 1"]);
     await expectCluster(guest, 3);
     await searchComments(guest).fill("");
     await expect(threadTexts(guest)).toHaveText([/Check the spacing/, "Looks good", /^Long comment/]);
@@ -1632,6 +1674,7 @@ try {
     await waitX(host, 100);
     await guest.evaluate(() => workspace.ask(workspace.worker, { op: "automationSnapshot" })).then(state =>
       assert.equal(state.rows.find(row => row.id === id)?.x, 60));
+    await checkSavedNumbers(guest);
     console.log("PASS browser Share/Join, peer presence, bidirectional edits and detached local copy");
   }
   assert.deepEqual(errors, []);

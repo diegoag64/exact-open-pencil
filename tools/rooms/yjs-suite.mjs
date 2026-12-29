@@ -494,6 +494,13 @@ test("guest comment actions sync, survive replay, and persist in a copy", () => 
   assert.throws(() => remote.moveComment(id, { x: 1, y: 2 }), /unknown comment/);
   assert.deepEqual(remote.getComments({ includeResolved: true }), []);
   assert.equal(readComments(guest.graph)[0].deleted, true);
+  const next = remote.addComment({ pageId, text: "After deletion" });
+  await f.relay.settle();
+  for (const peer of [room, remote]) {
+    const numbered = peer.getComments({ numbered: true });
+    assert.deepEqual(numbered.map(({ id, number }) => [id, number]), [[next, 2]]);
+    assert.equal("number" in peer.getComments()[0], false);
+  }
   remote.leave();
   assert.throws(() => remote.reopenComment(id), /room document unavailable/);
   console.log("Comment proof:", JSON.stringify({ replies, deleted: true }));

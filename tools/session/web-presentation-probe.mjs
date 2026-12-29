@@ -26,6 +26,7 @@ const mutations = {
   "slide-order": ["besideId: target[field]", "besideId: target.id"],
   "slide-row": ["afterId: target[field]", "afterId: target.id"],
   "new-row": ['kind: "slideNewRow"', 'kind: "slideMoveRow"'],
+  "before-row": ["beforeId: target.beforeId", "beforeId: target.id"],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
@@ -101,7 +102,7 @@ const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".r
   ".slide-notes-editor", ".slide-notes-editor select", ".slide-notes-editor textarea",
   ".slide-notes-editor label:first-child", ".slide-notes-editor label:first-child span",
   ".slide-notes-editor label:nth-child(2) span", ".slide-skip", ".slide-moves", ".slide-earlier", ".slide-later",
-  ".slide-previous-row", ".slide-next-row", ".slide-new-row",
+  ".slide-previous-row", ".slide-next-row", ".slide-new-row", ".slide-row-position",
   ".room-share", ".room-details"]
   .map(key => [key, element()]));
 const find = key => els.get(key);
@@ -939,6 +940,14 @@ assert.equal(newRow.disabled, false);
 await newRow.onclick();
 assert.deepEqual(edits.at(-1), { kind: "slideNewRow", id: "green" });
 console.log("PASS skipped slide moves to a new row without an anchor");
+const position = find(".slide-row-position");
+ws.update({ ...deckProjection([deckRows[0], { ...deckRows[1], canMoveToNewRow: true, canInsertRow: true }]),
+  deckRowTargets: [{ id: "opening", rowNumber: 1, name: "Opening" }] });
+position.value = "opening";
+position.onchange();
+await newRow.onclick();
+assert.deepEqual(edits.at(-1), { kind: "slideNewRow", id: "green", beforeId: "opening" });
+console.log("PASS skipped slide moves to a new row before the chosen section");
 ws.update({ ...projection([]), page: "empty", deckSlideEditorRows: [] });
 assert.equal(editor.hidden, true);
 console.log("PASS DECK inspector can unskip, refreshes on history and page change, and is read-only during playback");

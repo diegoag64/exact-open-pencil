@@ -1,4 +1,6 @@
+import assert from "node:assert/strict";
 import { join } from "node:path";
+import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
@@ -65,6 +67,26 @@ const text = graph.createNode("TEXT", page.id, { name: "Label", x: 0, y: 140, te
 graph.bindVariable(text.id, "text", "910:8");
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "values.fig"), data);
+
+// Pinned Core renames only the collection, including through history.
+const editor = createEditor({ graph });
+const original = structuredClone(graph.variableCollections.get(theme));
+const variables = structuredClone(graph.variables);
+const bindings = structuredClone(child.boundVariables);
+function checkRename(name) {
+  assert.deepEqual(graph.variableCollections.get(theme), { ...original, name });
+  assert.deepEqual(graph.variables, variables);
+  assert.deepEqual(graph.getNode(child.id).boundVariables, bindings);
+  assert.equal(graph.getNode(frame.id).variableModes[theme], night);
+  assert.equal(graph.getNodeVariableModeId(child.id, theme), night);
+}
+editor.renameCollection(theme, "Product colors");
+checkRename("Product colors");
+editor.undo.undo();
+checkRename("Theme");
+editor.undo.redo();
+checkRename("Product colors");
+console.log("Core collection rename, undo and redo preserved variables, bindings and inherited Night");
 
 // A shader effect over a layer whose corner radius and visibility are bound.
 const effects = new SceneGraph();
