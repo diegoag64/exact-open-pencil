@@ -1868,6 +1868,21 @@ export const roomCommentLabels = {
   "zh-CN": ["此页面上的评论", "添加评论", "发表评论", "无法发表评论。请重试。"],
 };
 
+export const roomReplyLabels = {
+  "en": ["Reply", "Post reply", "Cancel reply"],
+  "ar": ["رد", "نشر الرد", "إلغاء الرد"],
+  "de": ["Antworten", "Antwort senden", "Antwort abbrechen"],
+  "es": ["Responder", "Publicar respuesta", "Cancelar respuesta"],
+  "fr": ["Répondre", "Publier la réponse", "Annuler la réponse"],
+  "it": ["Rispondi", "Pubblica risposta", "Annulla risposta"],
+  "ja": ["返信", "返信を投稿", "返信をキャンセル"],
+  "ko": ["답글", "답글 게시", "답글 취소"],
+  "pl": ["Odpowiedz", "Opublikuj odpowiedź", "Anuluj odpowiedź"],
+  "pt-BR": ["Responder", "Publicar resposta", "Cancelar resposta"],
+  "ru": ["Ответить", "Отправить ответ", "Отменить ответ"],
+  "zh-CN": ["回复", "发布回复", "取消回复"],
+};
+
 export const boardWorkspaceLabels = {
   "en": ["Canvas tools", "Shape", "Sticky note", "Connector", "Section", "Text", "Spec", "Edit Markdown", "Cancel", "Apply"],
   "ar": ["أدوات اللوحة", "شكل", "ملاحظة لاصقة", "موصّل", "قسم", "نص", "مواصفات", "تحرير Markdown", "إلغاء", "تطبيق"],

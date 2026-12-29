@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReplyLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -1399,8 +1399,10 @@ class Workspace {
               <form class="room-comments" hidden>
                 <h3 id="room-comments-title"></h3>
                 <ol aria-labelledby="room-comments-title" aria-live="polite"></ol>
+                <div id="room-reply-target" dir="auto" hidden></div>
                 <textarea rows="2" dir="auto" required></textarea>
                 <button type="submit" disabled></button>
+                <button type="button" class="room-reply-cancel" hidden></button>
                 <p class="room-error" role="alert" hidden></p>
               </form>
             </div>
@@ -5000,11 +5002,9 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
-    const [comments, add, post] = roomCommentLabels[code];
-    this.find("#room-comments-title").textContent = comments;
-    this.find(".room-comments textarea").setAttribute("aria-label", add);
-    this.find(".room-comments textarea").placeholder = add;
-    this.find(".room-comments button").textContent = post;
+    this.find("#room-comments-title").textContent = roomCommentLabels[code][0];
+    const room = this.tabs.get(this.active)?.room;
+    if (room) this.renderRoomComments(room);
     this.labelFind();
     if (this.state) this.statuses.inspect();
     this.syncModeTools();
@@ -6270,11 +6270,18 @@ class Workspace {
     };
     const comments = this.find(".room-comments");
     const composer = comments.querySelector("textarea");
+    const submitComment = comments.querySelector("button[type=submit]");
+    comments.querySelector(".room-reply-cancel").onclick = () => {
+      const room = this.tabs.get(this.active)?.room;
+      if (room) this.selectRoomReply(room, null);
+    };
     composer.oninput = () => {
       const room = this.tabs.get(this.active)?.room;
       if (!room) return;
-      room.drafts.set(this.state.page, composer.value);
-      comments.querySelector("button").disabled = !composer.value.trim();
+      const key = this.roomDraftKey(room);
+      if (composer.value) room.drafts.set(key, composer.value);
+      else room.drafts.delete(key);
+      submitComment.disabled = !composer.value.trim();
       comments.querySelector(".room-error").hidden = true;
     };
     composer.onkeydown = event => {
@@ -6288,17 +6295,21 @@ class Workspace {
       const text = composer.value.trim();
       if (!room?.hasDocument || room.posting || !text) return;
       const { page: pageId, visit } = this.state;
+      const threadId = room.replyTarget?.id;
+      const key = this.roomDraftKey(room);
       const failure = () => this.roomError(comments, roomCommentLabels[this.language][3]);
       if (this.busy) return failure();
       await this.run(async () => {
         room.posting = true;
         composer.readOnly = true;
-        comments.querySelector("button").disabled = true;
+        submitComment.disabled = true;
         comments.querySelector(".room-error").hidden = true;
         try {
-          const { x, y } = this.roomViewport();
-          await this.ask(tab.worker, { op: "roomAddComment", roomId: room.id, pageId, visit, x, y, text });
-          room.drafts.delete(pageId);
+          const target = threadId === undefined ? this.roomViewport() : { threadId };
+          if (!target) throw Error("Missing viewport");
+          await this.ask(tab.worker, { op: "roomAddComment", roomId: room.id, pageId, visit, ...target, text });
+          room.drafts.delete(key);
+          room.replyTarget = null;
         } catch {
           if (!this.closed && this.tabs.get(this.active)?.room === room) failure();
         } finally {
@@ -6464,30 +6475,77 @@ class Workspace {
     }
     for (const item of prior.values()) item.remove();
   }
+  roomDraftKey(room) {
+    return JSON.stringify([this.state.page, room.replyTarget?.id]);
+  }
+  selectRoomReply(room, thread) {
+    if (room.posting) return;
+    room.replyTarget = thread;
+    this.find(".room-comments .room-error").hidden = true;
+    this.renderRoomDraft(room);
+    this.find(".room-comments textarea").focus();
+  }
   renderRoomDraft(room) {
     const composer = this.find(".room-comments textarea");
-    const draft = room.drafts.get(this.state.page) ?? "";
+    const thread = room.replyTarget;
+    const [, add, post] = roomCommentLabels[this.language];
+    const [reply, postReply, cancelReply] = roomReplyLabels[this.language];
+    const target = this.find("#room-reply-target");
+    target.hidden = !thread;
+    target.textContent = thread ? `${thread.author} · ${thread.text}` : "";
+    if (thread) composer.setAttribute("aria-describedby", target.id);
+    else composer.removeAttribute("aria-describedby");
+    composer.placeholder = thread ? reply : add;
+    composer.setAttribute("aria-label", composer.placeholder);
+    const cancel = this.find(".room-reply-cancel");
+    cancel.hidden = !thread;
+    cancel.textContent = cancelReply;
+    const draft = room.drafts.get(this.roomDraftKey(room)) ?? "";
     if (composer.value !== draft) composer.value = draft;
     composer.readOnly = !!room.posting;
-    this.find(".room-comments button").disabled = room.posting || !draft.trim();
+    const submit = this.find(".room-comments button[type=submit]");
+    submit.textContent = thread ? postReply : post;
+    submit.disabled = room.posting || !draft.trim();
   }
   renderRoomComments(room) {
     this.find(".room-comments .room-error").hidden = true;
+    const threads = room.comments.filter(thread => thread.pageId === this.state.page);
+    room.replyTarget = threads.find(thread => thread.id === room.replyTarget?.id);
     this.renderRoomDraft(room);
     const list = this.find(".room-comments ol");
-    const items = [];
-    for (const { pageId, author, text } of room.comments) {
-      if (pageId !== this.state.page) continue;
-      const item = document.createElement("li");
+    const entry = ({ author, text }) => {
       const name = document.createElement("bdi"), body = document.createElement("p");
       name.textContent = author;
       body.dir = "auto";
       body.textContent = text;
-      item.append(name, body);
-      items.push(item);
-    }
+      return [name, body];
+    };
+    const focused = this.host.shadowRoot.activeElement;
+    const items = threads.map((thread, index) => {
+      const item = document.createElement("li");
+      const reply = document.createElement("button");
+      reply.type = "button";
+      reply.textContent = roomReplyLabels[this.language][0];
+      reply.dataset.thread = thread.id;
+      reply.onclick = () => this.selectRoomReply(room, thread);
+      const [name, body] = entry(thread);
+      body.id = `room-comment-${index}`;
+      reply.setAttribute("aria-describedby", body.id);
+      item.append(reply, name, body);
+      for (const response of thread.replies) {
+        const article = document.createElement("article");
+        article.append(...entry(response));
+        item.append(article);
+      }
+      return item;
+    });
+    const focusedThread = list.contains(focused) ? focused.dataset.thread : undefined;
     list.tabIndex = items.length ? 0 : -1;
     list.replaceChildren(...items);
+    if (focusedThread !== undefined) {
+      const index = threads.findIndex(thread => thread.id === focusedThread);
+      (items[index]?.querySelector("button") ?? list).focus({ preventScroll: true });
+    }
   }
   roomViewport() {
     const pane = this.panes[this.state.activePane ?? 0];

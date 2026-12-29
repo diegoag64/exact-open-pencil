@@ -4,6 +4,7 @@ import { createAutomationHost } from "./automation.mjs";
 import { attachBrowserAutomationTransport } from "./automation-browser.mjs";
 import { createPortRoomTransport } from "./room-port.mjs";
 import { openYjsRoom } from "./yjs-room.mjs";
+import { liveReplies } from "@open-pencil/scene-graph/comments";
 import { createAgentHost } from "./agent-host.mjs";
 
 // One worker owns the loaded graph, the editor and its original archive.
@@ -54,7 +55,10 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
         following: room.getFollowingPeerId() };
       // Cursor and viewport updates must not re-send the document's threads.
       if (binding.includeComments) {
-        roomState.comments = room.getComments().map(({ pageId, author, text }) => ({ pageId, author, text }));
+        roomState.comments = room.getComments().map(thread => ({
+          id: thread.id, pageId: thread.pageId, author: thread.author, text: thread.text,
+          replies: liveReplies(thread).map(({ author, text }) => ({ author, text })),
+        }));
         binding.includeComments = false;
       }
       self.postMessage({ roomState });

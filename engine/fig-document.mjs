@@ -2611,12 +2611,17 @@ async function inspectLocalLibrary(data) {
 
 export const automationSession = () => chapters ? null : session;
 
-export function addRoomComment(room, { pageId, visit, x, y, text }) {
+export function addRoomComment(room, { pageId, visit, x, y, text, threadId }) {
   if (ticket) throw Error("Save in progress");
   // Concurrent edits can advance the revision without changing the page.
   const current = view.snapshot();
   if (current.page !== pageId || current.visit !== visit) throw Error("Page changed");
-  room.addComment({ pageId, x, y, text });
+  if (threadId === undefined) room.addComment({ pageId, x, y, text });
+  else {
+    // A reply from Share must still target an open thread on this page.
+    if (!room.getComments({ pageId }).some(thread => thread.id === threadId)) throw Error("Thread changed");
+    room.replyToComment(threadId, text);
+  }
 }
 export const canRunAutomation = () => !ticket;
 export function agentViews() {
