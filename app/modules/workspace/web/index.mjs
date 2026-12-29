@@ -14,6 +14,7 @@ import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterP
 import { tabPreviews } from "./previews.mjs";
 import { Statuses } from "./statuses.mjs";
 import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { styleBindingLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -6214,7 +6215,7 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -8512,9 +8513,13 @@ class Workspace {
     });
   }
   inspectVariableBindings(row = this.selected()) {
-    const group = this.variableBindingGroup;
     const choices = row ? this.state?.variableBindings ?? [] : [];
-    const [prefix, none, unavailable, fields] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
+    const [prefix, , , fields] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
+    const draft = row && this.textSelection?.id === row.id ? this.textSelection : null;
+    this.bindingMenus(this.variableBindingGroup, choices, field => `${prefix}: ${fields[field] ?? field}`, draft);
+  }
+  bindingMenus(group, choices, fieldLabel, draft) {
+    const [, none, unavailable] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
     group.hidden = !choices.length;
     if (group.children.length !== choices.length ||
         choices.some(({ field }, index) => group.children[index].dataset.field !== field)) {
@@ -8525,18 +8530,17 @@ class Workspace {
         label.dataset.field = field;
         const select = document.createElement("select");
         select.dataset.field = field;
-        if (rangeBindingFields.includes(field)) this.bindLabelMenu(select);
+        if (group === this.variableBindingGroup && rangeBindingFields.includes(field)) this.bindLabelMenu(select);
         label.append(document.createElement("span"), select);
         return label;
       }));
     }
     choices.forEach(({ field, boundVariableId, variables }, index) => {
       const [labelText, select] = group.children[index].children;
-      labelText.textContent = `${prefix}: ${fields[field] ?? field}`;
+      labelText.textContent = fieldLabel(field);
       const options = [{ id: "", name: none }, ...variables.map(({ id, name, collectionName }) => ({
         id, name: collectionName ? `${collectionName} / ${name}` : name,
       }))];
-      const draft = this.textSelection?.id === row.id ? this.textSelection : null;
       const range = rangeBindingFields.includes(field) && this.hasBindingRange(draft);
       if (range) options.unshift({ id: "__range__", name: "—", disabled: true });
       else if (boundVariableId !== null && !variables.some(({ id }) => id === boundVariableId))
@@ -8825,6 +8829,31 @@ class Workspace {
     this.formatDestination = select;
     return this.formatLabel(draft, "inspectorIntent", undefined, { intent, range });
   }
+  inspectStyleBindings(details, choice, draft) {
+    details.hidden = !!draft || !choice.bindings?.length;
+    if (details.hidden) return;
+    const language = this.language ?? "en";
+    const [title, fontStyle] = styleBindingLabels[language];
+    const [lineHeight, letterSpacing] = textLengthLabels[language];
+    const [, paragraphSpacing, paragraphIndent] = spacingLabels[language];
+    const fields = { fontStyle, lineHeight, letterSpacing, paragraphSpacing, paragraphIndent,
+      fontFamily: fontFamilyLabels[language], fontWeight: fontWeightLabels[language],
+      fontSize: variableBindingLabels[language][3].fontSize };
+    const [summary, group] = details.children;
+    summary.textContent = `${title} · ${choice.currentName}`;
+    this.bindingMenus(group, choice.bindings, field => fields[field]);
+    group.onchange = async ({ target }) => {
+      const { field } = target.dataset;
+      const binding = choice.bindings.find(binding => binding.field === field);
+      const variableId = target.value || null;
+      if (!group.isConnected || details.hidden || this.busy || this.textSelection || !binding ||
+          (variableId && !binding.variables.some(variable => variable.id === variableId)))
+        return this.inspectSharedStyles();
+      if (variableId === binding.boundVariableId) return;
+      await this.apply({ kind: "styleBinding", styleId: choice.styleId, field, variableId });
+      if (!this.host.shadowRoot.activeElement) (target.isConnected ? target : summary).focus({ preventScroll: true });
+    };
+  }
   inspectSharedStyles(row = this.selected()) {
     const group = this.sharedStyleGroup;
     const choices = row ? this.state.sharedStyles ?? [] : [];
@@ -8894,12 +8923,17 @@ class Workspace {
         };
         form.append(name, create, update);
         entry.append(form);
+        if (kind === "text") {
+          const details = document.createElement("details");
+          details.append(document.createElement("summary"), document.createElement("div"));
+          entry.append(details);
+        }
         return entry;
       }));
     }
     group.firstElementChild.textContent = title;
     choices.forEach(({ kind, styleId, styles, missing, currentName, canCreate, canUpdate }, index) => {
-      const [label, remove, form] = group.children[index + 1].children;
+      const [label, remove, form, details] = group.children[index + 1].children;
       const [text, select] = label.children;
       text.textContent = kindLabels[kind];
       const options = [{ id: "", name: none }, ...styles];
@@ -8923,6 +8957,7 @@ class Workspace {
       remove.disabled = this.busy || remove.hidden;
       remove.textContent = removeLabel;
       remove.setAttribute("aria-label", `${removeLabel}: ${currentName ?? ""} (${kindLabels[kind]})`);
+      if (details) this.inspectStyleBindings(details, choices[index], draft);
       if (!form) return;
       const [name, create, update] = form.children;
       name.setAttribute("aria-label", nameLabel);

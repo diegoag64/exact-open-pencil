@@ -614,6 +614,21 @@ export const variableFormulaLabels = {
   "zh-CN": ["公式", "编辑公式", "无法应用公式。"],
 };
 
+export const styleBindingLabels = {
+  "en": ["Style variables", "Font style"],
+  "ar": ["متغيرات النمط", "نمط الخط"],
+  "de": ["Stilvariablen", "Schriftschnitt"],
+  "es": ["Variables del estilo", "Estilo de fuente"],
+  "fr": ["Variables du style", "Style de police"],
+  "it": ["Variabili dello stile", "Stile del carattere"],
+  "ja": ["スタイルの変数", "フォントスタイル"],
+  "ko": ["스타일 변수", "글꼴 스타일"],
+  "pl": ["Zmienne stylu", "Styl czcionki"],
+  "pt-BR": ["Variáveis do estilo", "Estilo da fonte"],
+  "ru": ["Переменные стиля", "Начертание шрифта"],
+  "zh-CN": ["样式变量", "字体样式"],
+};
+
 export const sharedStyleLabels = {
   "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Remove style from file", "Fill", "Stroke", "Text", "Effect", "Grid"],
   "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "إزالة النمط من الملف", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
