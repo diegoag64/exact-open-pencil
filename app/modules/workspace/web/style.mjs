@@ -47,7 +47,7 @@ export const style = `
 .thread-card header {display:flex; align-items:center; gap:6px}
 .thread-card header bdi {flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--surface)}
 .thread-card header button {color:var(--primary)}
-.thread-card .thread-messages {overflow:auto; margin:8px 0}
+.thread-card .thread-messages {overflow:auto; min-height:4lh; margin:8px 0}
 .thread-card form {border-top:1px solid var(--border); padding-top:10px}
 .thread-card textarea {resize:none}
 .mode-tools {

@@ -136,9 +136,9 @@ drafts with Share. Escape returns focus to the pin or its new cluster.
 Both peers saved the multiline reply after remote resolution and
 reopening. Dropping the draft on close or regrouping the active pin
 failed the probe. Wheel, middle drag and touch pinch passed on both
-pins and counts. Review checks also cover Z-click, Z-drag and closing
-via the pin at 480 × 600. The hostless provider and demo loader limits
-persist.
+pins and counts. Review checks also cover Z-click, Z-drag, scrolling
+through the conversation and closing via the pin down to 480 × 260.
+The hostless provider and demo loader limits persist.
 
 Next, move an individual pin by dragging it as in `usePinDrag.ts`.
 Check click suppression, anchor positions and saved FIGs on both peers.
