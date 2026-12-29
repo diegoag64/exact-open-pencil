@@ -71,13 +71,19 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 28. Double-click the bottom-padding tick to edit its value. Compare the preview, Escape, zero clamp and undo/redo with pinned OpenPencil. At the Step 24 overlap points, verify which editor opens and which field changes on Enter.
 
-**Next:** Extend numeric editing to the left-padding tick and compare the Step 25 overlap cases with the pinned editor. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+29. Double-click the left-padding tick to edit its value. Compare preview, cancellation, clamping, reflow and history with pinned OpenPencil. Check which field opens and changes at the five Step 25 points and reopen the saved edit in Core and the workspace.
+
+**Next:** Extend numeric editing to the primary-axis gap on the canvas. Compare the chosen gap and reflow with the pinned editor in the Step 20 flows. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 29 evidence](../evidence/0207.md#step-29-workspace-canvas-left-padding-numeric-editor) covers the five overlap cases and FIG reopen in headless Chromium and WebKit. On macOS 26.6.2, `python3 tools/layout.py --step 29` hit the Step 28 demo URL guard. Rerun the stock command when the SDK and guard agree. The Step 4 unsupported-page assertion also fails on the Step 28 base. Isolate its Flatten fixture before rerunning the worker suite. The numeric editor is web-only.
+
+On the same host, `python3 tools/native.py --authoring` stopped at the background Polygon trial at revision 0. Run Polygon first in a fresh probe folder to check for state carried over from Rectangle. Hostless `exact verify` still lacks the newDesign provider.
 
 [Step 28 evidence](../evidence/0207.md#step-28-workspace-canvas-bottom-padding-numeric-editor) covers the bottom-padding editor in headless Chromium and WebKit. On macOS, `python3 tools/layout.py --step 28` stops at the demo URL guard because the pinned SDK emits a root-relative module URL. The probes used the matching guard in disposable copies. Rerun the unmodified command after the SDK update. AppKit interaction and reopening this edit remain untested.
 
