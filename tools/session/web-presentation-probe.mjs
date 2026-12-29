@@ -25,6 +25,7 @@ const mutations = {
   "skip-edit": ["skipped: !target.skipped", "skipped: target.skipped"],
   "slide-order": ["besideId: target[field]", "besideId: target.id"],
   "slide-row": ["afterId: target[field]", "afterId: target.id"],
+  "new-row": ['kind: "slideNewRow"', 'kind: "slideMoveRow"'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
@@ -100,7 +101,7 @@ const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".r
   ".slide-notes-editor", ".slide-notes-editor select", ".slide-notes-editor textarea",
   ".slide-notes-editor label:first-child", ".slide-notes-editor label:first-child span",
   ".slide-notes-editor label:nth-child(2) span", ".slide-skip", ".slide-moves", ".slide-earlier", ".slide-later",
-  ".slide-previous-row", ".slide-next-row",
+  ".slide-previous-row", ".slide-next-row", ".slide-new-row",
   ".room-share", ".room-details"]
   .map(key => [key, element()]));
 const find = key => els.get(key);
@@ -931,6 +932,13 @@ assert.equal(nextRow.disabled, false);
 await nextRow.onclick();
 assert.deepEqual(edits.at(-1), { kind: "slideMoveRow", id: "green", afterId: "red" });
 console.log("PASS moving a skipped slide to the next row uses the destination anchor");
+const newRow = find(".slide-new-row");
+assert.equal(newRow.disabled, true);
+ws.update(deckProjection([deckRows[0], { ...deckRows[1], canMoveToNewRow: true }]));
+assert.equal(newRow.disabled, false);
+await newRow.onclick();
+assert.deepEqual(edits.at(-1), { kind: "slideNewRow", id: "green" });
+console.log("PASS skipped slide moves to a new row without an anchor");
 ws.update({ ...projection([]), page: "empty", deckSlideEditorRows: [] });
 assert.equal(editor.hidden, true);
 console.log("PASS DECK inspector can unskip, refreshes on history and page change, and is read-only during playback");
