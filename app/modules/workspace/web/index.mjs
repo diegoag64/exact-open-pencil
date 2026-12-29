@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, slideMoveLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
@@ -1549,6 +1549,8 @@ class Workspace {
             <div class="slide-moves" hidden>
               <button type="button" class="slide-earlier"></button>
               <button type="button" class="slide-later"></button>
+              <button type="button" class="slide-previous-row"></button>
+              <button type="button" class="slide-next-row"></button>
             </div>
           </div>
           <h3 id="position-heading"></h3>
@@ -4620,6 +4622,7 @@ class Workspace {
     if (!editing) {
       this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       this.slideEarlier.disabled = this.slideLater.disabled = true;
+      this.slidePreviousRow.disabled = this.slideNextRow.disabled = true;
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
@@ -9448,6 +9451,8 @@ class Workspace {
     this.slideMoves = this.find(".slide-moves");
     this.slideEarlier = this.find(".slide-earlier");
     this.slideLater = this.find(".slide-later");
+    this.slidePreviousRow = this.find(".slide-previous-row");
+    this.slideNextRow = this.find(".slide-next-row");
     this.slideNotesPicker.onchange = () => this.syncSlideNotesEditor(this.slideNotesPicker.value);
     this.slideNotesField.onchange = async () => {
       const target = this.slideNotesTarget;
@@ -9467,12 +9472,16 @@ class Workspace {
       if (!target || target.tab !== current?.tab || target.page !== current.page || target.visit !== current.visit ||
           target.id !== current.id || target[field] !== current[field]) return;
       if (typeof target.skipped !== "boolean" || this.presentation || this.busy || button.disabled) return;
+      if (field === "previousRowEndId" || field === "nextRowEndId")
+        return this.apply({ kind: "slideMoveRow", id: target.id, afterId: target[field] });
       if (field !== "skipped") return this.apply({ kind: "slideReorder", id: target.id, besideId: target[field] });
       return this.apply({ kind: "slideSkip", id: target.id, skipped: !target.skipped });
     };
     this.slideSkipButton.onclick = () => editSlide(this.slideSkipButton, "skipped");
     this.slideEarlier.onclick = () => editSlide(this.slideEarlier, "earlierId");
     this.slideLater.onclick = () => editSlide(this.slideLater, "laterId");
+    this.slidePreviousRow.onclick = () => editSlide(this.slidePreviousRow, "previousRowEndId");
+    this.slideNextRow.onclick = () => editSlide(this.slideNextRow, "nextRowEndId");
     this.presentationButton.onclick = async () => {
       const tab = this.active;
       if (this.slideNotesCommit) await this.slideNotesCommit;
@@ -9558,8 +9567,10 @@ class Workspace {
     const preferred = picked ?? (samePage && previous.selected === selected ? previous.id : selected);
     const slide = slides.find(slide => slide.id === preferred) ?? slides[0];
     const label = this.find(".slide-notes-editor label:first-child span");
+    const [rowLabel, previousRow, nextRow] = slideRowLabels[this.language] ?? slideRowLabels.en;
     const position = deck?.length
-      ? `${slideLabel} ${(slides.indexOf(slide) + 1).toLocaleString(this.language)} / ${slides.length.toLocaleString(this.language)}`
+      ? `${rowLabel} ${slide.rowNumber.toLocaleString(this.language)} · ` +
+        `${slideLabel} ${(slides.indexOf(slide) + 1).toLocaleString(this.language)} / ${slides.length.toLocaleString(this.language)}`
       : slideLabel;
     if (label.textContent !== position) label.textContent = position;
     const options = JSON.stringify(slides.map(({ id, name }) => [id, name]));
@@ -9570,19 +9581,23 @@ class Workspace {
     picker.value = slide.id;
     const notes = typeof slide.notes === "string" ? slide.notes : "";
     if (!samePage || previous.id !== slide.id || previous.notes !== notes) field.value = notes;
-    const { skipped, earlierId, laterId } = slide;
+    const { skipped, earlierId, laterId, previousRowEndId, nextRowEndId } = slide;
     const skip = this.slideSkipButton;
     this.slideMoves.hidden = skip.hidden = typeof skipped !== "boolean";
     skip.disabled = skip.hidden || !!this.busy;
     this.slideEarlier.disabled = !earlierId || !!this.busy;
     this.slideLater.disabled = !laterId || !!this.busy;
+    this.slidePreviousRow.disabled = !previousRowEndId || !!this.busy;
+    this.slideNextRow.disabled = !nextRowEndId || !!this.busy;
     if (!skip.hidden) {
       const labels = slideSkipLabels[this.language] ?? slideSkipLabels.en;
       skip.textContent = labels[Number(skipped)];
       [this.slideEarlier.textContent, this.slideLater.textContent] = slideMoveLabels[this.language] ?? slideMoveLabels.en;
+      this.slidePreviousRow.textContent = previousRow;
+      this.slideNextRow.textContent = nextRow;
     }
     this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected,
-      id: slide.id, notes, skipped, earlierId, laterId };
+      id: slide.id, notes, skipped, earlierId, laterId, previousRowEndId, nextRowEndId };
   }
   syncPresentationControl() {
     const language = this.language ?? "en";
