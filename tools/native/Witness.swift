@@ -640,6 +640,7 @@ extension Board {
           return
         }
         if trial == "page-visits" { try await testPages(); return }
+        if trial == "page-transfer" { try await verifyPageTransfer(); return }
         if trial == "split" || trial == "down" { try await testSplit(down: trial == "down"); return }
         if trial == "tour" {
           try await checkTrialTour()
@@ -9178,20 +9179,71 @@ extension Board {
     print("workspace scenario passed")
   }
 
+  private func page(_ down: Bool) async throws {
+    guard let window, window.firstResponder === self else { throw Failure("Canvas lost focus") }
+    let character = down ? "\u{F72D}" : "\u{F72C}"
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: character, charactersIgnoringModifiers: character,
+      isARepeat: false, keyCode: down ? 121 : 116)!
+    let atStart = !down && state?.hasPreviousPage == false
+    window.sendEvent(event)
+    if atStart && busy { throw Failure("Page boundary started a request") }
+    try await settle()
+  }
+
+  private func verifyPageTransfer() async throws {
+    let board = NSPasteboard(name: .init("page-transfer-" + UUID().uuidString))
+    canvasClipboard = { board }
+    defer { board.releaseGlobally(); canvasClipboard = { .general } }
+    guard window?.makeFirstResponder(self) == true else { throw Failure("Source focus") }
+    selectAll(nil)
+    try await settle()
+    guard state?.selection.count == 2, shortcut("c", code: 8) else { throw Failure("Copy two layers") }
+    try await settle()
+    guard board.data(forType: .html) != nil else { throw Failure("Missing Kiwi clipboard") }
+    var views = [String: [String: CGFloat]]()
+    for name in ["Near", "Far"] {
+      try await page(true)
+      let pane = singlePane
+      let center = pane.unproject(CGPoint(x: pane.bounds.midX, y: pane.bounds.midY))
+      views[name] = ["width": pane.bounds.width, "height": pane.bounds.height,
+                     "zoom": pane.scale, "panX": pane.origin.x, "panY": pane.origin.y]
+      guard let before = state, before.pageName == name, before.rows.count == 1,
+            before.selection.isEmpty, shortcut("v", code: 9) else { throw Failure("Paste on " + name) }
+      try await settle()
+      guard let pasted = state, pasted.page == before.page, pasted.revision == before.revision + 1,
+            pasted.undo == "Paste", pasted.rows.map(\.name) == ["Board", "Blue", "Orange"],
+            pasted.selection == pasted.rows.dropFirst().map(\.id) else {
+        throw Failure("Pasted layers on " + name + " " + notice.stringValue)
+      }
+      let positions = pasted.rows.dropFirst().map { $0.box.origin }
+      let expected = name == "Near" ? [CGPoint(x: 12, y: 30), CGPoint(x: 152, y: 50)]
+                                    : [CGPoint(x: center.x - 100, y: center.y - 50),
+                                       CGPoint(x: center.x + 40, y: center.y - 30)]
+      guard positions == expected else { throw Failure("Paste on \(name) at \(positions)") }
+      guard shortcut() else { throw Failure("Paste Undo shortcut") }
+      try await settle()
+      guard state?.page == before.page, state?.rows.map(\.id) == before.rows.map(\.id),
+            state?.selection.isEmpty == true, state?.dirty == before.dirty, state?.redo == "Paste",
+            state?.revision == before.revision + 2, shortcut(flags: [.command, .shift]) else {
+        throw Failure("Paste Undo on " + name)
+      }
+      try await settle()
+      guard state?.page == pasted.page, state?.selection == pasted.selection, state?.undo == "Paste",
+            state?.rows.map(\.id) == pasted.rows.map(\.id), state?.rows.map(\.box) == pasted.rows.map(\.box),
+            state?.revision == before.revision + 3 else { throw Failure("Paste Redo on " + name) }
+      print("Paste Undo Redo", name, positions)
+    }
+    try JSONEncoder().encode(views).write(to: folder.appendingPathComponent("views.json"))
+    save(to: folder.appendingPathComponent("saved.fig"))
+    try await settle()
+    guard state?.dirty == false else { throw Failure("Save cross-page Paste") }
+    print("Passed cross-page Paste")
+  }
+
   private func testPages() async throws {
     guard let window, let first = state?.page else { throw Failure("No document") }
-    func page(_ down: Bool) async throws {
-      let character = down ? "\u{F72D}" : "\u{F72C}"
-      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function],
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, characters: character, charactersIgnoringModifiers: character,
-        isARepeat: false, keyCode: down ? 121 : 116)!
-      guard window.firstResponder === self else { throw Failure("Canvas lost focus") }
-      let atStart = !down && state?.hasPreviousPage == false
-      window.sendEvent(event)
-      if atStart && busy { throw Failure("Page boundary started a request") }
-      try await settle()
-    }
     window.makeFirstResponder(self)
     try await page(false)
     guard state?.page == first else { throw Failure("First page boundary") }
