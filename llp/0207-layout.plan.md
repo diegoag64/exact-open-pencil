@@ -85,13 +85,19 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 35. Add and remove a minimum width from the Width menu on an editable top-level auto-layout frame. Start at the rounded width, keep the current sizing mode and allow positive numeric edits in Min W. FIG reserves zero for an absent minimum. Compare cancellation, reflow, history and FIG reopen with pinned Vue and Core.
 
-**Next:** Add maximum width to the same inspector. Compare the pinned actions and Core boxes when a Hug frame reaches the cap, including a frame with an existing minimum. Check cancellation, history and both limits on FIG reopen. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+36. Add, edit and remove Max W on the same frames. Preserve Hug, explicit zero and the existing minimum. Compare the pinned actions, settled boxes, overflow and history with and without Min W. Reopen both limits and save again after removal.
+
+**Next:** Add minimum height to the Height menu. Compare the pinned actions, vertical reflow of a Hug frame, cancellation, history and FIG reopen with an existing width limit. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 36 evidence](../evidence/0207.md#step-36-maximum-width) covers rounding, numeric underflow, zero-width frames, minimum precedence, ten edits and FIG round trips in headless Chromium and WebKit on arm64 macOS 26.6.2. Stock `python3 tools/layout.py --step 36` hits the demo URL guard. Rerun when the guard accepts the root-relative module import emitted by Exact `157af20c`.
+
+On that host, background `python3 tools/native.py --authoring` stopped at Polygon after Section. The same signed build passed each remaining launch in a fresh folder. Compare the shared folder state before Polygon. Hostless `exact verify` still needs a provider for `drawing-view.newDesign`, exercised in the target build. Recheck `exact governs tools/layout.py` when the existing LLP 0202 check format is corrected.
 
 [Step 35 evidence](../evidence/0207.md#step-35-minimum-width) covers the Width menu, numeric drafts, frame and child boxes, three undo steps and FIG copies with and without the limit in headless Chromium and WebKit on arm64 macOS 26.6.2. The base lacked Add min width. Stock `python3 tools/layout.py --step 35` stops at the demo URL guard. Rerun once it matches the root-relative import from Exact `157af20c`.
 
