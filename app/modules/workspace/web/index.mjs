@@ -1,7 +1,7 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
-import { clusterCamera, groupCommentPins } from "./comment-pins.mjs";
+import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -1448,6 +1448,19 @@ class Workspace {
                 </form>
               </div>
             </div>
+          </div>
+          <div class="room-panel thread-card" data-slot="comment-thread" popover="auto" role="dialog">
+            <header>
+              <bdi></bdi>
+              <button type="button" data-action="resolve"></button>
+              <button type="button" data-action="close">×</button>
+            </header>
+            <div class="thread-messages"></div>
+            <form>
+              <textarea rows="2" dir="auto" required></textarea>
+              <button type="submit" disabled></button>
+              <p class="room-error" role="alert" hidden></p>
+            </form>
           </div>
           <div id="room-join" class="room-panel" popover="auto" role="dialog" aria-labelledby="room-join-title">
             <form>
@@ -6340,16 +6353,40 @@ class Workspace {
       const room = this.tabs.get(this.active)?.room;
       if (room) this.renderRoomComments(room);
     };
-    const composer = comments.querySelector("textarea");
-    const submitComment = () => comments.querySelector("button[type=submit]");
     comments.querySelector(".room-reply-cancel").onclick = () => {
       const room = this.tabs.get(this.active)?.room;
       if (room) this.selectRoomReply(room, null);
     };
+    const card = this.threadCard = this.find(".thread-card");
+    this.bindCommentForm(comments);
+    this.bindCommentForm(card.querySelector("form"));
+    card.onbeforetoggle = event => {
+      if (event.newState === "closed") this.clearOpenPin();
+    };
+    card.querySelector('[data-action="close"]').onclick = () => this.closePinThread();
+    card.onkeydown = event => {
+      if (event.key === "Escape" && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closePinThread();
+      }
+      if (event.key === "Enter" && event.repeat) event.preventDefault();
+    };
+    sharePanel.addEventListener("beforetoggle", event => {
+      const room = this.tabs.get(this.active)?.room;
+      if (event.newState === "open" && room) this.renderRoomDraft(room);
+    });
+    this.bindRoomJoin(sharePanel, joinPanel);
+  }
+  bindCommentForm(comments) {
+    const composer = comments.querySelector("textarea");
+    const submitComment = () => comments.querySelector("button[type=submit]");
+    const fromPin = this.threadCard.contains(comments);
+    const targetThread = room => fromPin ? this.openPin?.thread : room.replyTarget;
     composer.oninput = () => {
       const room = this.tabs.get(this.active)?.room;
-      if (!room) return;
-      const key = this.roomDraftKey(room);
+      if (!room || (fromPin && !this.openPin)) return;
+      const key = this.roomDraftKey(targetThread(room));
       if (composer.value) room.drafts.set(key, composer.value);
       else room.drafts.delete(key);
       submitComment().disabled = !composer.value.trim();
@@ -6366,8 +6403,9 @@ class Workspace {
       const text = composer.value.trim();
       if (!room?.hasDocument || room.posting || !text) return;
       const { page: pageId, visit } = this.state;
-      const thread = room.replyTarget;
-      const key = this.roomDraftKey(room);
+      const thread = targetThread(room);
+      if (fromPin && !thread) return;
+      const key = this.roomDraftKey(thread);
       const failure = () => this.roomError(comments, roomCommentLabels[this.language][3]);
       if (this.busy) return failure();
       await this.run(async () => {
@@ -6380,15 +6418,20 @@ class Workspace {
           if (!target) throw Error("Missing viewport");
           await this.ask(tab.worker, { op: "roomAddComment", roomId: room.id, pageId, visit, ...target, text });
           room.drafts.delete(key);
-          room.replyTarget = null;
+          if (!fromPin) room.replyTarget = null;
         } catch {
           if (!this.closed && this.tabs.get(this.active)?.room === room) failure();
         } finally {
           room.posting = false;
-          if (!this.closed && this.tabs.get(this.active)?.room === room) this.renderRoomDraft(room);
+          if (!this.closed && this.tabs.get(this.active)?.room === room) {
+            this.renderRoomDraft(room);
+            if (this.openPin) this.renderRoomDraft(room, this.openPin.thread);
+          }
         }
       }, false, true, true);
     };
+  }
+  bindRoomJoin(sharePanel, joinPanel) {
     this.find(".room-leave").onclick = async () => {
       const tab = this.tabs.get(this.active);
       if (!tab?.room) return;
@@ -6549,13 +6592,12 @@ class Workspace {
     }
     for (const item of prior.values()) item.remove();
   }
-  roomDraftKey(room) {
-    return JSON.stringify([this.state.page, room.replyTarget?.id]);
+  roomDraftKey(thread) {
+    return JSON.stringify([this.state.page, thread?.id]);
   }
-  toggleRoomResolution(room, thread) {
+  toggleRoomResolution(room, thread, comments = this.find(".room-comments")) {
     const tab = this.tabs.get(this.active);
     if (tab?.room !== room || !room.hasDocument) return;
-    const comments = this.find(".room-comments");
     const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
     const failure = () => this.roomError(comments, labels[this.language][1]);
     if (this.busy) return failure();
@@ -6577,26 +6619,29 @@ class Workspace {
     this.renderRoomDraft(room);
     this.find(".room-comments textarea").focus();
   }
-  renderRoomDraft(room) {
-    const composer = this.find(".room-comments textarea");
-    const thread = room.replyTarget;
+  renderRoomDraft(room, pinThread) {
+    const panel = pinThread ? this.threadCard : this.find(".room-comments");
+    const composer = panel.querySelector("textarea");
+    const thread = pinThread ?? room.replyTarget;
     const [, add, post] = roomCommentLabels[this.language];
     const [reply, postReply, cancelReply] = roomReplyLabels[this.language];
-    const target = this.find("#room-reply-target");
-    target.hidden = !thread;
-    target.textContent = thread ? `${thread.author} · ${thread.text}` : "";
-    if (thread) composer.setAttribute("aria-describedby", target.id);
-    else composer.removeAttribute("aria-describedby");
+    if (!pinThread) {
+      const target = this.find("#room-reply-target");
+      target.hidden = !thread;
+      target.textContent = thread ? `${thread.author} · ${thread.text}` : "";
+      if (thread) composer.setAttribute("aria-describedby", target.id);
+      else composer.removeAttribute("aria-describedby");
+      const cancel = this.find(".room-reply-cancel");
+      cancel.hidden = !thread;
+      cancel.textContent = cancelReply;
+    }
     composer.placeholder = thread ? reply : add;
     composer.setAttribute("aria-label", composer.placeholder);
-    const cancel = this.find(".room-reply-cancel");
-    cancel.hidden = !thread;
-    cancel.textContent = cancelReply;
-    const key = this.roomDraftKey(room);
+    const key = this.roomDraftKey(thread);
     const draft = room.drafts.get(key) ?? "";
     if (composer.value !== draft) composer.value = draft;
     composer.readOnly = !!room.posting;
-    let submit = this.find(".room-comments button[type=submit]");
+    let submit = panel.querySelector("button[type=submit]");
     // Keep the draft across resolution changes, but cancel a held press
     // when posting would now reopen the thread or send a different draft.
     const submission = JSON.stringify([key, thread?.resolved]);
@@ -6610,15 +6655,89 @@ class Workspace {
     submit.textContent = thread ? postReply : post;
     submit.disabled = room.posting || !draft.trim();
   }
+  clearOpenPin() {
+    const open = this.openPin;
+    if (!open) return;
+    this.openPin = null;
+    const room = this.tabs.get(this.active)?.room;
+    if (room && open.pane.section.isConnected)
+      this.renderCommentPins(open.pane, open.index, room.comments);
+  }
+  closePinThread() {
+    const { pane, thread } = this.openPin;
+    this.threadCard.hidePopover();
+    // Zoom may have regrouped the former standalone pin.
+    const mark = pane.pinState?.marks.find(mark => mark.members.some(pin => pin.thread.id === thread.id));
+    mark?.button.focus({ preventScroll: true });
+  }
+  renderPinThread(thread) {
+    const card = this.threadCard;
+    const room = this.tabs.get(this.active).room;
+    const { thread: previous } = this.openPin;
+    this.openPin.thread = thread;
+    card.setAttribute("aria-label", thread.author + ": " + thread.text);
+    card.toggleAttribute("data-resolved", thread.resolved);
+    card.querySelector("header bdi").textContent = thread.author;
+    card.querySelector('[data-action="close"]').setAttribute("aria-label", homeActions[this.language].close);
+    let resolve = card.querySelector('[data-action="resolve"]');
+    if (previous.resolved !== thread.resolved) {
+      // Cancel a held press if a peer just reversed its meaning.
+      const next = resolve.cloneNode(false);
+      const focused = this.host.shadowRoot.activeElement === resolve;
+      resolve.replaceWith(next);
+      resolve = next;
+      if (focused) resolve.focus({ preventScroll: true });
+    }
+    const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
+    resolve.textContent = labels[this.language][0];
+    resolve.onclick = () => this.toggleRoomResolution(room, thread, card);
+    const messages = card.querySelector(".thread-messages");
+    const [, body] = commentEntry(thread);
+    messages.replaceChildren(body);
+    appendReplies(messages, thread);
+    this.renderRoomDraft(room, thread);
+  }
+  async activateCommentMark(pane, index, page, members) {
+    if (this.drag || this.resizing || this.inspectorBlocksNavigation()) return;
+    this.cancelWheel();
+    const room = this.tabs.get(this.active)?.room;
+    const single = members.length === 1;
+    // Finish label editing before a focus change consumes the navigation.
+    if (this.textSelection && (single || index !== (this.state.activePane ?? 0))) {
+      await this.finishLabelInput();
+      if (this.closed || this.textSelection || this.tabs.get(this.active)?.room !== room ||
+          (this.state.panePages?.[index] ?? this.state).page !== page) return;
+    }
+    if (!single) return this.navigate(index, clusterCamera(members, pane.canvas.clientWidth, pane.canvas.clientHeight));
+    const id = members[0].thread.id;
+    if (this.openPin?.pane === pane && this.openPin.thread.id === id) return this.closePinThread();
+    if (this.busy || !room?.hasDocument) return;
+    if (index !== (this.state.activePane ?? 0)) await this.command("focusPane", { index });
+    if (this.closed || this.tabs.get(this.active)?.room !== room || (this.state.activePane ?? 0) !== index ||
+        this.state.page !== page || !pane.section.isConnected) return;
+    const thread = room.comments.find(item => item.id === id && item.pageId === page);
+    if (!thread || (thread.resolved && !this.find(".room-show-resolved input").checked)) return;
+    const card = this.threadCard;
+    if (this.openPin) card.hidePopover();
+    this.openPin = { pane, index, thread };
+    card.querySelector(".room-error").hidden = true;
+    this.renderPinThread(thread);
+    card.showPopover();
+    this.renderCommentPins(pane, index, room.comments);
+    card.querySelector("textarea").focus({ preventScroll: true });
+  }
   renderCommentPins(pane, index, comments) {
     const prior = pane.pinState;
+    const open = this.openPin?.pane === pane ? this.openPin : null;
     if (!comments?.length || this.state.tour || this.presentation?.activePane === index || !pane.scale) {
+      if (open) this.threadCard.hidePopover();
       if (prior) pane.pins.replaceChildren();
       delete pane.pinState;
       return;
     }
     const page = (this.state.panePages?.[index] ?? this.state).page;
     const showResolved = this.find(".room-show-resolved input").checked;
+    const active = open?.thread;
     const preview = this.panPreview(pane);
     const scale = preview?.zoom ?? pane.scale;
     const left = preview?.left ?? pane.left, top = preview?.top ?? pane.top;
@@ -6626,65 +6745,73 @@ class Workspace {
     pane.pins.parentElement.style.height = height + "px";
     pane.pins.style.transform = `translate(${left}px, ${top}px)`;
     // Skip fully clipped buttons in the tab order even on pan-only frames.
-    const clip = ({ button, rect }) => {
+    const clip = ({ button, rect, members }) => {
       const x = rect.x + left, y = rect.y + top;
       const dx = Math.max(0, -x, x - width), dy = Math.max(0, -y, y - height);
-      const outside = dx * dx + dy * dy >= 32 * 32;
+      // The lower left corner of an individual pin ends in a square tip.
+      const tip = members.length === 1 && x >= width && y <= 0;
+      const radius = members.length === 1 ? 16 : 32;
+      const outside = tip ? dx >= radius || dy >= radius : dx * dx + dy * dy >= radius * radius;
       if (button.inert !== outside) button.inert = outside;
     };
+    if (active) placeThreadCard(this.threadCard, pane.canvas, left + active.x * scale, top + active.y * scale);
     // A pan only translates the group. Rebuild bubbles when their content or spacing changes.
-    if (prior?.comments === comments && prior.page === page &&
+    if (prior?.comments === comments && prior.page === page && prior.active === active &&
         prior.showResolved === showResolved && prior.scale === scale && prior.language === this.language)
-      return prior.clusters.forEach(clip);
+      return prior.marks.forEach(clip);
     const visible = comments.filter(thread => thread.pageId === page && (showResolved || !thread.resolved));
     // Check focus at paint time. The user may have moved it while the
     // camera was in flight, or the first member may still be clustered.
     const focused = this.host.shadowRoot.activeElement;
     const focusId = prior?.page === page && pane.pins.contains(focused) ? focused.dataset.focusThread : null;
     let nextFocus;
-    const clusters = [];
-    const pins = [];
-    for (const { item: members, rect } of groupCommentPins(visible, scale)) {
-      const pin = document.createElement(members.length > 1 ? "button" : "div");
+    const marks = [];
+    for (const { item: members, rect } of groupCommentPins(visible, scale, active)) {
+      const pin = document.createElement("button");
+      pin.type = "button";
+      marks.push({ button: pin, rect, members });
       pin.dataset.focusThread = members[0].thread.id;
       if (focusId && members.some(({ thread }) => thread.id === focusId)) nextFocus = pin;
+      pane.bindPinch(pin);
+      let press, dragged;
+      pin.onpointerdown = event => {
+        event.stopPropagation();
+        const canvasGesture = event.button === 1 || this.hand || (event.button === 0 && this.zoomKey);
+        dragged = !event.isPrimary || event.button !== 0 || !!canvasGesture;
+        if (canvasGesture) return pane.canvas.onpointerdown(event);
+        if (!dragged && members.length === 1) {
+          press = event;
+          pin.setPointerCapture(event.pointerId);
+        }
+      };
+      pin.onpointermove = event => {
+        if (press?.pointerId === event.pointerId && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) >= 3)
+          dragged = true;
+      };
+      pin.onlostpointercapture = () => { press = null; };
+      pin.onmousedown = event => event.preventDefault();
+      pin.onwheel = event => {
+        event.preventDefault();
+        pane.canvas.dispatchEvent(new WheelEvent("wheel", event));
+      };
+      pin.onclick = event => {
+        event.stopPropagation();
+        event.preventDefault();
+        if (event.detail && dragged) return;
+        void this.activateCommentMark(pane, index, page, members);
+      };
       if (members.length > 1) {
-        pin.type = "button";
         pin.dataset.slot = "comment-cluster";
         pin.setAttribute("aria-label", roomClusterLabels[this.language].replace("{count}", members.length));
         pin.appendChild(document.createElement("span")).textContent = String(members.length);
         pin.style.left = rect.x + "px";
         pin.style.top = rect.y + "px";
-        pane.bindPinch(pin);
-        pin.onpointerdown = event => {
-          event.stopPropagation();
-          if (event.button === 1 || this.hand) pane.canvas.onpointerdown(event);
-        };
-        pin.onmousedown = event => event.preventDefault();
-        pin.onwheel = event => {
-          event.preventDefault();
-          pane.canvas.dispatchEvent(new WheelEvent("wheel", event));
-        };
-        pin.onclick = async event => {
-          event.stopPropagation();
-          if (this.drag || this.resizing || this.inspectorBlocksNavigation()) return;
-          this.cancelWheel();
-          // A cross-pane navigation ends label editing. Let that commit
-          // finish first so it cannot consume the camera request.
-          if (this.textSelection && index !== (this.state.activePane ?? 0)) {
-            const tab = this.active;
-            await this.finishLabelInput();
-            if (this.closed || this.active !== tab || this.textSelection ||
-                (this.state.panePages?.[index] ?? this.state).page !== page) return;
-          }
-          this.navigate(index, clusterCamera(members, pane.canvas.clientWidth, pane.canvas.clientHeight));
-        };
-        clusters.push({ button: pin, rect });
         continue;
       }
       const { thread } = members[0];
-      pin.setAttribute("role", "img");
-      pin.tabIndex = -1;
+      pin.setAttribute("aria-haspopup", "dialog");
+      pin.setAttribute("aria-expanded", String(thread === active));
+      pin.popoverTargetElement = this.threadCard;
       pin.dataset.slot = "comment-pin";
       pin.toggleAttribute("data-resolved", thread.resolved);
       pin.setAttribute("aria-label", thread.author + ": " + thread.text.replace(/\s+/gu, " ").trim());
@@ -6695,22 +6822,28 @@ class Workspace {
       avatar.textContent = thread.author.split(" ").filter(Boolean).slice(0, 2)
         .map(word => String.fromCodePoint(word.codePointAt(0))).join("").toUpperCase() || "?";
       pin.append(avatar);
-      pins.push(pin);
     }
-    pane.pinState = { comments, page, showResolved, scale, language: this.language, clusters };
-    clusters.forEach(clip);
-    pane.pins.replaceChildren(...clusters.map(cluster => cluster.button), ...pins);
+    pane.pinState = { comments, page, showResolved, scale, active, language: this.language, marks };
+    marks.forEach(clip);
+    marks.sort((a, b) => Number(b.members.length > 1) - Number(a.members.length > 1));
+    pane.pins.replaceChildren(...marks.map(mark => mark.button));
     nextFocus?.focus({ preventScroll: true });
   }
   renderRoomComments(room) {
     this.find(".room-comments .room-error").hidden = true;
     const showResolved = this.find(".room-show-resolved input");
+    const threads = room.comments.filter(thread => thread.pageId === this.state.page &&
+      (showResolved.checked || !thread.resolved));
+    if (this.openPin) {
+      const { index, thread } = this.openPin;
+      const current = threads.find(item => item.id === thread.id);
+      if (current && index === (this.state.activePane ?? 0)) this.renderPinThread(current);
+      else this.threadCard.hidePopover();
+    }
     // A room seeded with existing comments can publish before another canvas paint.
     this.panes.forEach((pane, index) => {
       if (pane.section.isConnected) this.renderCommentPins(pane, index, room.comments);
     });
-    const threads = room.comments.filter(thread => thread.pageId === this.state.page &&
-      (showResolved.checked || !thread.resolved));
     const previous = room.replyTarget;
     room.replyTarget = threads.find(thread => thread.id === previous?.id);
     const list = this.find(".room-comments ol");
@@ -6721,16 +6854,9 @@ class Workspace {
         focused?.closest(".room-comments") && !list.contains(focused))
       list.focus({ preventScroll: true });
     this.renderRoomDraft(room);
-    const entry = ({ author, text }) => {
-      const name = document.createElement("bdi"), body = document.createElement("p");
-      name.textContent = author;
-      body.dir = "auto";
-      body.textContent = text;
-      return [name, body];
-    };
     const items = threads.map((thread, index) => {
       const item = document.createElement("li");
-      const [name, body] = entry(thread);
+      const [name, body] = commentEntry(thread);
       body.id = `room-comment-${index}`;
       const header = document.createElement("div");
       header.append(name);
@@ -6748,11 +6874,7 @@ class Workspace {
       const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
       action("resolve", labels[this.language][0], () => this.toggleRoomResolution(room, thread));
       item.append(header, body);
-      for (const response of thread.replies) {
-        const article = document.createElement("article");
-        article.append(...entry(response));
-        item.append(article);
-      }
+      appendReplies(item, thread);
       return item;
     });
     const focusedThread = list.contains(focused) ? focused.dataset.thread : undefined;

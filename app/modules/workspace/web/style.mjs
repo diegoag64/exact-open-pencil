@@ -34,15 +34,22 @@ export const style = `
 .room-comments li > div {display:flex; align-items:center; flex-wrap:wrap; gap:6px}
 .room-comments li > div bdi {flex:1; min-width:5em}
 .room-comments li button {color:var(--primary)}
-.room-comments article {margin:6px 0; margin-inline-start:8px; border-inline-start:2px solid var(--border); padding-inline-start:8px}
+:is(.room-comments,.thread-card) article {margin:6px 0; margin-inline-start:8px; border-inline-start:2px solid var(--border); padding-inline-start:8px}
 #room-reply-target {overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-bottom:6px; color:var(--muted)}
-.room-comments bdi {color:var(--muted); font-weight:600}
-.room-comments p {white-space:pre-wrap; margin:2px 0 0}
-.room-comments textarea {
+:is(.room-comments,.thread-card) bdi {color:var(--muted); font-weight:600}
+:is(.room-comments,.thread-card) p {white-space:pre-wrap; margin:2px 0 0}
+:is(.room-comments,.thread-card) textarea {
   display:block; width:100%; resize:vertical; margin-bottom:6px; padding:8px; border:0; border-radius:6px;
   font:inherit; color:inherit; background:var(--field)
 }
-.room-comments button[type=submit]:not(:disabled) {background:var(--primary); color:var(--panel)}
+:is(.room-comments,.thread-card) button[type=submit]:not(:disabled) {background:var(--primary); color:var(--panel)}
+.thread-card:popover-open {display:flex; flex-direction:column; inset:auto; max-height:min(28rem,70dvh,var(--thread-space,100dvh)); overflow-wrap:anywhere}
+.thread-card header {display:flex; align-items:center; gap:6px}
+.thread-card header bdi {flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--surface)}
+.thread-card header button {color:var(--primary)}
+.thread-card .thread-messages {overflow:auto; min-height:4lh; margin:8px 0}
+.thread-card form {border-top:1px solid var(--border); padding-top:10px}
+.thread-card textarea {resize:none}
 .mode-tools {
   position:absolute; inset:auto 50% 16px auto; transform:translateX(50%); z-index:1;
   display:flex; flex-wrap:wrap; justify-content:center; gap:4px; width:max-content; max-width:calc(100% - 16px);
@@ -167,7 +174,8 @@ button[data-slot=comment-cluster] {position:absolute;display:grid;place-items:ce
 [data-slot=comment-cluster]:focus-visible,[data-slot=comment-pin]:focus-visible {outline:2px solid var(--primary);outline-offset:2px}
 [data-slot=comment-cluster]::before {content:"";inset:0;z-index:-1;border-radius:50%}
 [data-slot=comment-pin],[data-slot=comment-cluster]::before {position:absolute;background:var(--panel);box-shadow:0 0 0 1px #0002,0 2px 6px #0002}
-[data-slot=comment-pin] {transform:translateY(-100%);padding:4px;border-radius:16px 16px 16px 0}
+button[data-slot=comment-pin] {transform:translateY(-100%);padding:4px;border-radius:16px 16px 16px 0;pointer-events:auto;touch-action:none}
+[data-slot=comment-pin][aria-expanded=true] {outline:2px solid var(--primary);z-index:2}
 [data-slot=comment-pin][data-resolved] {filter:grayscale(1)}
 [data-slot=comment-pin] bdi {display:grid;place-items:center;width:24px;height:24px;border-radius:50%;color:white;font:600 10px system-ui}
 .canvas-spacing-editor {position:absolute;z-index:1;transform:translate(-50%,-100%);width:76px;margin:0;padding:5px 8px;border:1px solid var(--primary);border-radius:6px;background:var(--panel);color:var(--surface);font:inherit;font-variant-numeric:tabular-nums;direction:ltr;box-shadow:0 2px 6px #0002}
