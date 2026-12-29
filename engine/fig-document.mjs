@@ -67,7 +67,7 @@ import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { resolvePresentationTransition } from "./motion.mjs";
-import { deckSlideEditorRows, presentationSlides, slideNotesTarget } from "./presentation.mjs";
+import { deckRowTargets, deckSlideEditorRows, presentationSlides, slideNotesTarget } from "./presentation.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
@@ -1132,8 +1132,11 @@ async function projection(index = chapter, prepared) {
   if (!chapters) {
     state.toolProfile = boardProfile(state.documentKind);
     state.motionTarget = motionTarget(state);
-    if (state.access === "edit")
-      state.deckSlideEditorRows = deckSlideEditorRows(graph, state.page, id => getNodeEditCapability(graph, id).editable);
+    if (state.access === "edit") {
+      const editable = id => getNodeEditCapability(graph, id).editable;
+      state.deckSlideEditorRows = deckSlideEditorRows(graph, state.page, editable);
+      state.deckRowTargets = deckRowTargets(graph, state.page, editable);
+    }
     const presentation = view.presentationSlides();
     if (!presentation.reason) state.presentationSlides = { ...presentation, slides: presentation.slides.map(slide => {
       const node = graph.getNode(slide.id);

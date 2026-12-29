@@ -1844,18 +1844,18 @@ export const slideMoveLabels = {
 };
 
 export const slideRowLabels = {
-  en: ["Row", "Move to previous row", "Move to next row", "Move to new row"],
-  ar: ["الصف", "نقل إلى الصف السابق", "نقل إلى الصف التالي", "نقل إلى صف جديد"],
-  de: ["Zeile", "In die vorherige Zeile verschieben", "In die nächste Zeile verschieben", "In eine neue Zeile verschieben"],
-  es: ["Fila", "Mover a la fila anterior", "Mover a la fila siguiente", "Mover a una fila nueva"],
-  fr: ["Ligne", "Déplacer vers la ligne précédente", "Déplacer vers la ligne suivante", "Déplacer vers une nouvelle ligne"],
-  it: ["Riga", "Sposta nella riga precedente", "Sposta nella riga successiva", "Sposta in una nuova riga"],
-  ja: ["行", "前の行に移動", "次の行に移動", "新しい行に移動"],
-  ko: ["행", "이전 행으로 이동", "다음 행으로 이동", "새 행으로 이동"],
-  pl: ["Wiersz", "Przenieś do poprzedniego wiersza", "Przenieś do następnego wiersza", "Przenieś do nowego wiersza"],
-  "pt-BR": ["Linha", "Mover para a linha anterior", "Mover para a próxima linha", "Mover para uma nova linha"],
-  ru: ["Ряд", "Переместить в предыдущий ряд", "Переместить в следующий ряд", "Переместить в новый ряд"],
-  "zh-CN": ["行", "移至上一行", "移至下一行", "移至新行"],
+  en: ["Row", "Move to previous row", "Move to next row", "Move to new row", "New row position", "At end", "Before row"],
+  ar: ["الصف", "نقل إلى الصف السابق", "نقل إلى الصف التالي", "نقل إلى صف جديد", "موضع الصف الجديد", "في النهاية", "قبل الصف"],
+  de: ["Zeile", "In die vorherige Zeile verschieben", "In die nächste Zeile verschieben", "In eine neue Zeile verschieben", "Position der neuen Zeile", "Am Ende", "Vor Zeile"],
+  es: ["Fila", "Mover a la fila anterior", "Mover a la fila siguiente", "Mover a una fila nueva", "Posición de la fila nueva", "Al final", "Antes de la fila"],
+  fr: ["Ligne", "Déplacer vers la ligne précédente", "Déplacer vers la ligne suivante", "Déplacer vers une nouvelle ligne", "Position de la nouvelle ligne", "À la fin", "Avant la ligne"],
+  it: ["Riga", "Sposta nella riga precedente", "Sposta nella riga successiva", "Sposta in una nuova riga", "Posizione della nuova riga", "Alla fine", "Prima della riga"],
+  ja: ["行", "前の行に移動", "次の行に移動", "新しい行に移動", "新しい行の位置", "末尾", "次の行の前："],
+  ko: ["행", "이전 행으로 이동", "다음 행으로 이동", "새 행으로 이동", "새 행 위치", "맨 끝", "다음 행 앞:"],
+  pl: ["Wiersz", "Przenieś do poprzedniego wiersza", "Przenieś do następnego wiersza", "Przenieś do nowego wiersza", "Pozycja nowego wiersza", "Na końcu", "Przed wierszem"],
+  "pt-BR": ["Linha", "Mover para a linha anterior", "Mover para a próxima linha", "Mover para uma nova linha", "Posição da nova linha", "No final", "Antes da linha"],
+  ru: ["Ряд", "Переместить в предыдущий ряд", "Переместить в следующий ряд", "Переместить в новый ряд", "Положение нового ряда", "В конце", "Перед рядом"],
+  "zh-CN": ["行", "移至上一行", "移至下一行", "移至新行", "新行位置", "末尾", "在此行之前："],
 };
 
 export const slideSkipLabels = {

@@ -1588,6 +1588,7 @@ class Workspace {
               <button type="button" class="slide-later"></button>
               <button type="button" class="slide-previous-row"></button>
               <button type="button" class="slide-next-row"></button>
+              <select class="slide-row-position"></select>
               <button type="button" class="slide-new-row"></button>
             </div>
           </div>
@@ -4702,6 +4703,7 @@ class Workspace {
       this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       this.slideEarlier.disabled = this.slideLater.disabled = true;
       this.slidePreviousRow.disabled = this.slideNextRow.disabled = this.slideNewRow.disabled = true;
+      this.slideRowPosition.disabled = true;
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
@@ -7055,7 +7057,12 @@ class Workspace {
       open.disabled = !!this.presentation;
       open.setAttribute("aria-haspopup", "dialog");
       open.setAttribute("aria-label", threadLabel(thread));
-      open.append(name, body);
+      const place = document.createElement("small");
+      place.id = `room-place-${index}`;
+      place.dir = "ltr";
+      place.textContent = `#${thread.number} · ${this.state.pageName ?? thread.pageName ?? ""}`;
+      open.setAttribute("aria-describedby", place.id);
+      open.append(place, name, body);
       const reply = action("reply", () => this.selectRoomReply(room, thread));
       reply.textContent = roomReplyLabels[this.language][0];
       const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
@@ -9695,6 +9702,8 @@ class Workspace {
     this.slidePreviousRow = this.find(".slide-previous-row");
     this.slideNextRow = this.find(".slide-next-row");
     this.slideNewRow = this.find(".slide-new-row");
+    this.slideRowPosition = this.find(".slide-row-position");
+    this.slideRowPosition.onchange = () => this.syncSlideNotesEditor();
     this.slideNotesPicker.onchange = () => this.syncSlideNotesEditor(this.slideNotesPicker.value);
     this.slideNotesField.onchange = async () => {
       const target = this.slideNotesTarget;
@@ -9714,7 +9723,8 @@ class Workspace {
       if (!target || target.tab !== current?.tab || target.page !== current.page || target.visit !== current.visit ||
           target.id !== current.id || target[field] !== current[field]) return;
       if (typeof target.skipped !== "boolean" || this.presentation || this.busy || button.disabled) return;
-      if (field === "canMoveToNewRow") return this.apply({ kind: "slideNewRow", id: target.id });
+      if (field === "beforeId") return this.apply({ kind: "slideNewRow", id: target.id,
+        ...(target.beforeId && { beforeId: target.beforeId }) });
       if (field === "previousRowEndId" || field === "nextRowEndId")
         return this.apply({ kind: "slideMoveRow", id: target.id, afterId: target[field] });
       if (field !== "skipped") return this.apply({ kind: "slideReorder", id: target.id, besideId: target[field] });
@@ -9725,7 +9735,7 @@ class Workspace {
     this.slideLater.onclick = () => editSlide(this.slideLater, "laterId");
     this.slidePreviousRow.onclick = () => editSlide(this.slidePreviousRow, "previousRowEndId");
     this.slideNextRow.onclick = () => editSlide(this.slideNextRow, "nextRowEndId");
-    this.slideNewRow.onclick = () => editSlide(this.slideNewRow, "canMoveToNewRow");
+    this.slideNewRow.onclick = () => editSlide(this.slideNewRow, "beforeId");
     this.presentationButton.onclick = async () => {
       const tab = this.active;
       if (this.slideNotesCommit) await this.slideNotesCommit;
@@ -9811,7 +9821,8 @@ class Workspace {
     const preferred = picked ?? (samePage && previous.selected === selected ? previous.id : selected);
     const slide = slides.find(slide => slide.id === preferred) ?? slides[0];
     const label = this.find(".slide-notes-editor label:first-child span");
-    const [rowLabel, previousRow, nextRow, newRow] = slideRowLabels[this.language] ?? slideRowLabels.en;
+    const [rowLabel, previousRow, nextRow, newRow, placement, atEnd, beforeRow] =
+      slideRowLabels[this.language] ?? slideRowLabels.en;
     const position = deck?.length
       ? `${rowLabel} ${slide.rowNumber.toLocaleString(this.language)} · ` +
         `${slideLabel} ${(slides.indexOf(slide) + 1).toLocaleString(this.language)} / ${slides.length.toLocaleString(this.language)}`
@@ -9833,7 +9844,21 @@ class Workspace {
     this.slideLater.disabled = !laterId || !!this.busy;
     this.slidePreviousRow.disabled = !previousRowEndId || !!this.busy;
     this.slideNextRow.disabled = !nextRowEndId || !!this.busy;
-    this.slideNewRow.disabled = !canMoveToNewRow || !!this.busy;
+    const destination = this.slideRowPosition;
+    const anchors = (state.deckRowTargets ?? []).filter(row =>
+      !slide.onlySlide || (row.rowNumber !== slide.rowNumber && row.rowNumber !== slide.rowNumber + 1));
+    const positions = JSON.stringify([this.language, anchors]);
+    if (positions !== this.slideRowOptions) {
+      destination.setAttribute("aria-label", placement);
+      destination.replaceChildren(new Option(atEnd, ""), ...anchors.map(row =>
+        new Option(`${beforeRow} ${row.rowNumber.toLocaleString(this.language)} · ${row.name}`, row.id)));
+      this.slideRowOptions = positions;
+      destination.value = "";
+    }
+    if (!samePage || previous.id !== slide.id) destination.value = "";
+    destination.disabled = !slide.canInsertRow || !anchors.length || !!this.busy;
+    const beforeId = destination.value;
+    this.slideNewRow.disabled = beforeId ? destination.disabled : !canMoveToNewRow || !!this.busy;
     if (!skip.hidden) {
       const labels = slideSkipLabels[this.language] ?? slideSkipLabels.en;
       skip.textContent = labels[Number(skipped)];
@@ -9843,7 +9868,7 @@ class Workspace {
       this.slideNewRow.textContent = newRow;
     }
     this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected,
-      id: slide.id, notes, skipped, earlierId, laterId, previousRowEndId, nextRowEndId, canMoveToNewRow };
+      id: slide.id, notes, skipped, earlierId, laterId, previousRowEndId, nextRowEndId, beforeId };
   }
   syncPresentationControl() {
     const language = this.language ?? "en";
