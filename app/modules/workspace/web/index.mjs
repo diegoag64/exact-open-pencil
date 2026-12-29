@@ -9717,7 +9717,7 @@ class Workspace {
         const { input } = spacingEditor;
         const half = input.offsetWidth / 2;
         const x = Math.max(half + 4, Math.min(width - half - 4, left + (row.x + tick.x) * scale + 18));
-        const y = Math.max(input.offsetHeight + 4, top + (row.y + tick.y) * scale - 18);
+        const y = Math.max(input.offsetHeight + 4, Math.min(height - 4, top + (row.y + tick.y) * scale - 18));
         input.style.left = canvas.offsetLeft + x + "px";
         input.style.top = canvas.offsetTop + y + "px";
       }

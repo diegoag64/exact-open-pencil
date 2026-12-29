@@ -341,6 +341,15 @@ try {
       await idle(0);
       await expect(editor).toBeFocused();
       const afterPan = await editor.boundingBox();
+      if (gapEditor && canvasGap === "column") {
+        const pane = await canvas.boundingBox();
+        await editor.fill("1400");
+        await expect.poll(async () => {
+          const box = await editor.boundingBox();
+          return pane.y + pane.height - (box.y + box.height);
+        }, { message: "Growing gap should keep the editor inside the canvas" }).toBeCloseTo(4, 0);
+        await expect(editor).toBeFocused();
+      }
       if (split) {
         await editor.fill("40");
         await checkPreview(split.boxes, split.anchor, 0);
