@@ -1988,6 +1988,21 @@ export const roomCommentLabels = {
   "zh-CN": ["此页面上的评论", "添加评论", "发表评论", "无法发表评论。请重试。"],
 };
 
+export const roomSearchLabels = {
+  "en": ["Search comments", "No comments match."],
+  "ar": ["البحث في التعليقات", "لا توجد تعليقات مطابقة."],
+  "de": ["Kommentare durchsuchen", "Keine passenden Kommentare."],
+  "es": ["Buscar comentarios", "Ningún comentario coincide."],
+  "fr": ["Rechercher dans les commentaires", "Aucun commentaire ne correspond."],
+  "it": ["Cerca nei commenti", "Nessun commento corrisponde."],
+  "ja": ["コメントを検索", "一致するコメントはありません。"],
+  "ko": ["댓글 검색", "일치하는 댓글이 없습니다."],
+  "pl": ["Szukaj w komentarzach", "Brak pasujących komentarzy."],
+  "pt-BR": ["Buscar comentários", "Nenhum comentário corresponde."],
+  "ru": ["Поиск по комментариям", "Нет подходящих комментариев."],
+  "zh-CN": ["搜索评论", "没有匹配的评论。"],
+};
+
 export const roomReplyLabels = {
   "en": ["Reply", "Post reply", "Cancel reply"],
   "ar": ["رد", "نشر الرد", "إلغاء الرد"],

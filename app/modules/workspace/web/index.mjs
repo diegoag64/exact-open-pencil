@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
@@ -23,7 +23,7 @@ import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs"
 import { easingControls, easingEdit, showEasing } from "./variable-easing.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
-import { createRoomId, createRoomLink, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
+import { createRoomId, createRoomLink, listCommentThreads, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
 import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, reportStockPhotoUse, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
@@ -1444,7 +1444,9 @@ class Workspace {
               <button type="button" class="room-leave">Leave</button>
               <div class="room-comments" hidden>
                 <h3 id="room-comments-title"></h3>
+                <input type="search" class="room-search" dir="auto" autocomplete="off">
                 <label class="room-show-resolved"><input type="checkbox"><span></span></label>
+                <p class="room-no-matches" role="status"></p>
                 <ol aria-labelledby="room-comments-title" aria-live="polite"></ol>
                 <form>
                   <div id="room-reply-target" dir="auto" hidden></div>
@@ -5086,6 +5088,9 @@ class Workspace {
   publishLanguage(code) {
     this.language = code;
     this.find("#room-comments-title").textContent = roomCommentLabels[code][0];
+    const search = this.find(".room-search");
+    search.placeholder = roomSearchLabels[code][0];
+    search.setAttribute("aria-label", search.placeholder);
     this.find(".room-show-resolved span").textContent = roomReopenLabels[code][2];
     const room = this.tabs.get(this.active)?.room;
     if (room) this.renderRoomComments(room);
@@ -6361,6 +6366,13 @@ class Workspace {
       }
     };
     const comments = this.find(".room-comments form");
+    const search = this.find(".room-search");
+    search.oninput = () => {
+      const room = this.tabs.get(this.active)?.room;
+      if (!room) return;
+      room.commentQuery = search.value;
+      this.renderRoomList(room);
+    };
     // Focus follows Reopen to Resolve. A held Enter must not undo that edit.
     this.find(".room-comments ol").onkeydown = event => {
       if (event.key === "Enter" && event.repeat) event.preventDefault();
@@ -6897,10 +6909,23 @@ class Workspace {
     const focused = this.host.shadowRoot.activeElement;
     // A page change or peer resolution can remove the target mid-keystroke.
     // Don't redirect typing or Enter into the new-comment composer.
-    if (previous && !room.replyTarget && focused !== showResolved &&
-        focused?.closest(".room-comments") && !list.contains(focused))
+    if (previous && !room.replyTarget && focused?.closest(".room-comments form"))
       list.focus({ preventScroll: true });
     this.renderRoomDraft(room);
+    this.renderRoomList(room);
+  }
+  renderRoomList(room) {
+    // Search only narrows the list. A hidden result can still be the reply target or open pin.
+    const search = this.find(".room-search");
+    const query = room.commentQuery ?? "";
+    if (search.value !== query) search.value = query;
+    const threads = listCommentThreads(room.comments, {
+      query, showResolved: this.find(".room-show-resolved input").checked,
+      onlyPage: true, pageId: this.state.page, onlyMine: false, author: "", sort: "oldest",
+    });
+    this.find(".room-no-matches").textContent = query.trim() && !threads.length ? roomSearchLabels[this.language][1] : "";
+    const list = this.find(".room-comments ol");
+    const focused = this.host.shadowRoot.activeElement;
     const items = threads.map((thread, index) => {
       const item = document.createElement("li");
       const [name, body] = commentEntry(thread, "span");
