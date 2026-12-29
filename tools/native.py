@@ -355,6 +355,10 @@ window.exchange = async message => {
             position = "let box = displayedBox(row, in: index)\n        let raster ="
             assert source.count(position) == 1, position
             frozen = position.replace("displayedBox", "row.ownsGaps == true ? row.box : displayedBox")
+            # Keep world coordinates but insert after the first sibling.
+            drop = '"parentId": target.layerID, "index": 0'
+            assert source.count(drop) == 1, drop
+            source = source.replace(drop, '"parentId": target.layerID, "index": 1')
             board.write_text(source.replace(position, frozen))
         elif negative_control:
             target_line = 'case .booleanUnion: board.vectorBoolean("UNION")'
@@ -3461,7 +3465,7 @@ def verify_nested_placement(product, folder, bun, visual_out, *, negative=False)
                    check=True, env={**os.environ, "GEOMETRY": str(geometry)})
     failures = []
     for fixture, trial in (("nested-board", "placement-frame"), ("click-cards", "placement-gap")):
-        (folder / f"geometry.fig.{fixture}.fig").rename(folder / "gold-preview.fig")
+        shutil.copyfile(folder / f"geometry.fig.{fixture}.fig", folder / "gold-preview.fig")
         if "Passed " + trial not in launch(product, folder, trial, "wait:9000", "light"):
             failures.append(trial)
     web.placement_fixtures(bun, folder, locked_control=True)
@@ -3478,6 +3482,11 @@ def verify_nested_placement(product, folder, bun, visual_out, *, negative=False)
             shutil.copyfile(folder / (control + "-placement.fig"), folder / "gold-preview.fig")
             if "Passed " + trial not in launch(product, folder, trial, "wait:9000", "light"):
                 failures.append(trial)
+    # Run last because the wrong-index control exits with an unsaved draft.
+    shutil.copyfile(folder / "geometry.fig.nested-board.fig", folder / "gold-preview.fig")
+    trial = "placement-reversal"
+    if "Passed " + trial not in launch(product, folder, trial, "wait:9000", "light"):
+        failures.append(trial)
     assert not failures, "Native placement failed: " + ", ".join(failures)
     if visual_out and not negative:
         visual_out.mkdir(parents=True, exist_ok=True)
