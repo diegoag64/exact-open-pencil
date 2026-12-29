@@ -354,7 +354,7 @@ function toolbar(frame, add, page) {
 }
 
 const layoutFields = ["x", "y", "width", "height", "layoutMode", "primaryAxisSizing", "counterAxisSizing",
-  "primaryAxisAlign", "counterAxisAlign", "relativeWidth", "relativeHeight", "minWidth", "maxWidth", "minHeight",
+  "primaryAxisAlign", "counterAxisAlign", "relativeWidth", "relativeHeight", "minWidth", "maxWidth", "minHeight", "maxHeight",
   "itemSpacing", "gridColumnGap", "gridRowGap", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
   "gridTemplateColumns", "gridTemplateRows", "boundVariables"];
 const state = ({ graph, nodes }) => Object.fromEntries(Object.entries(nodes).map(([name, { id }]) => {
@@ -581,7 +581,7 @@ function settledFixture(build, changes) {
   refused("invalid", "layoutMode", "DIAGONAL");
   refused("invalid", "itemSpacing", 4);
   refused("invalid", "paddingTop", 4);
-  for (const field of ["minWidth", "maxWidth", "minHeight"]) {
+  for (const field of ["minWidth", "maxWidth", "minHeight", "maxHeight"]) {
     refused("invalid", field, 4);
     refused("invalid", field, null);
   }
@@ -591,7 +591,7 @@ function settledFixture(build, changes) {
   assert.equal(view.snapshot().undo, null);
   assert.equal(view.snapshot().dirty, false);
   edit("layoutMode", "VERTICAL");
-  for (const field of ["minWidth", "maxWidth", "minHeight"]) {
+  for (const field of ["minWidth", "maxWidth", "minHeight", "maxHeight"]) {
     for (const value of [-1, 1e-50, NaN, Infinity, MAX_LAYOUT_LENGTH + 1, "4", false])
       refused("invalid", field, value);
     assert.equal(edit(field, null).revision, 1);
@@ -654,7 +654,10 @@ const step3 = [];
     ["maxWidth", null, { maxWidth: null }],
     ["heightSizing", "HUG", { primaryAxisSizing: "HUG" }],
     ["minHeight", 92, { minHeight: 92 }],
+    ["maxHeight", 40, { maxHeight: 40 }],
+    ["maxHeight", 0, { maxHeight: 0 }],
     ["minHeight", null, { minHeight: null }],
+    ["maxHeight", null, { maxHeight: null }],
   ];
   for (const [field, value, patch] of changes) {
     core.updateNodeWithUndo(reference.root.id, patch);
@@ -727,6 +730,7 @@ for (const mode of ["VERTICAL", "GRID"]) {
   assert.equal(edit("minWidth", 48, "Child").reason, "unknown-layer");
   assert.equal(edit("maxWidth", 48, "Child").reason, "unknown-layer");
   assert.equal(edit("minHeight", 48, "Child").reason, "unknown-layer");
+  assert.equal(edit("maxHeight", 48, "Child").reason, "unknown-layer");
   assert.equal(edit("widthSizing", "FILL").reason, "invalid");
   for (const name of ["Absolute", "Locked", "Hidden", "Freeform child"])
     assert.equal(edit("widthSizing", "FILL", name).reason, "unknown-layer", name);

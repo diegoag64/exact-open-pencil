@@ -13,7 +13,7 @@ import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewpor
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { Statuses } from "./statuses.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -498,6 +498,7 @@ const sizeLimits = new Map([
   ["minWidth", { axis: "width", labels: minWidthLabels }],
   ["maxWidth", { axis: "width", labels: maxWidthLabels }],
   ["minHeight", { axis: "height", labels: minHeightLabels }],
+  ["maxHeight", { axis: "height", labels: maxHeightLabels }],
 ]);
 const canSetLayoutSizing = (row, value) =>
   value === "FIXED" || (value === "HUG" && row.canHug) || (value === "FILL" && row.canFill) ||
@@ -8245,9 +8246,9 @@ class Workspace {
     const value = entry.input.valueAsNumber;
     const current = layoutFieldValue(row, entry.field);
     if (sizeLimits.has(entry.field) && Math.fround(value) === 0) {
-      // Only explicit Max W zero survives FIG. Even valueAsNumber can underflow.
+      // FIG preserves explicit zero maxima. Even valueAsNumber can underflow.
       const [significand] = entry.input.value.split(/[eE]/);
-      if (entry.field !== "maxWidth" || /[1-9]/.test(significand)) return;
+      if (!entry.field.startsWith("max") || /[1-9]/.test(significand)) return;
     }
     if ((this.busy && !this.editing) || draft?.tab !== this.active || draft?.id !== row?.id ||
         current == null || value === current ||
