@@ -1075,6 +1075,7 @@ async function projection(index = chapter, prepared) {
       }));
     }
     state.paneSelections = snapshots.map(snapshot => snapshot.selection);
+    state.paneVisits = snapshots.map(snapshot => snapshot.visit);
     state.paneCameras = panes.map((pane, i) => fixed(pane, snapshots[i].page) ? snapshots[i].camera : null);
   } else if (fixed(view, state.page)) {
     state.paneCameras = [state.camera];
@@ -2614,8 +2615,18 @@ async function inspectLocalLibrary(data) {
 
 export const automationSession = () => chapters ? null : session;
 
-export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId, replyToResolved }) {
+export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId, replyToResolved, pane, revision }) {
   if (ticket) throw Error("Save in progress");
+  // The pressed pane can be inactive. Hit testing a drop requires the same
+  // page visit and graph the user saw when they grabbed the pin.
+  if (op === "roomMoveComment") {
+    const current = (tree ? leaves(tree) : [view])[pane]?.snapshot();
+    if (!current || current.page !== pageId || current.visit !== visit) throw Error("Page changed");
+    if (current.revision !== revision) throw Error("Revision changed");
+    if (!room.getComments({ pageId, includeResolved: true }).some(thread => thread.id === threadId))
+      throw Error("Thread changed");
+    return room.moveComment(threadId, { x, y });
+  }
   // Concurrent edits can advance the revision without changing the page.
   const current = view.snapshot();
   if (current.page !== pageId || current.visit !== visit) throw Error("Page changed");

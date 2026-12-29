@@ -176,6 +176,7 @@ button[data-slot=comment-cluster] {position:absolute;display:grid;place-items:ce
 [data-slot=comment-pin],[data-slot=comment-cluster]::before {position:absolute;background:var(--panel);box-shadow:0 0 0 1px #0002,0 2px 6px #0002}
 button[data-slot=comment-pin] {transform:translateY(-100%);padding:4px;border-radius:16px 16px 16px 0;pointer-events:auto;touch-action:none}
 [data-slot=comment-pin][aria-expanded=true] {outline:2px solid var(--primary);z-index:2}
+[data-slot=comment-pin][data-dragging] {cursor:grabbing;z-index:3;box-shadow:0 4px 12px #0004}
 [data-slot=comment-pin][data-resolved] {filter:grayscale(1)}
 [data-slot=comment-pin] bdi {display:grid;place-items:center;width:24px;height:24px;border-radius:50%;color:white;font:600 10px system-ui}
 .canvas-spacing-editor {position:absolute;z-index:1;transform:translate(-50%,-100%);width:76px;margin:0;padding:5px 8px;border:1px solid var(--primary);border-radius:6px;background:var(--panel);color:var(--surface);font:inherit;font-variant-numeric:tabular-nums;direction:ltr;box-shadow:0 2px 6px #0002}

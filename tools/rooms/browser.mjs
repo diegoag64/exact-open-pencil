@@ -130,6 +130,82 @@ function canvasCenter(scope) {
   });
 }
 
+async function checkPinDrag(host, guest, tip, moveLayer) {
+  const peers = [host, guest];
+  const [[original]] = await Promise.all(peers.map(savedComments));
+  assert.equal(original.nodeName, "Cross-context room witness");
+  const state = page => page.evaluate(() => {
+    const { revision, dirty, selection, undo, redo } = workspace.state;
+    return { revision, dirty, selection, undo, redo };
+  });
+  const press = async (page, dx, dy) => {
+    const pin = spacingPin(page);
+    const box = await pin.boundingBox();
+    const x = box.x + 8, y = box.y + box.height - 8;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+  };
+  const checkDrop = async (page, dx, dy, x, y, nodeId, offsetX, offsetY) => {
+    const before = await Promise.all(peers.map(state));
+    const start = await spacingPin(page).boundingBox();
+    const other = page === host ? guest : host;
+    const stationary = await spacingPin(other).boundingBox();
+    await press(page, dx, dy);
+    if (process.env.ROOM_DRAG_SCREENSHOT && page === host)
+      await host.screenshot({ path: process.env.ROOM_DRAG_SCREENSHOT });
+    assert.deepEqual(await spacingPin(page).boundingBox(), { ...start, x: start.x + dx, y: start.y + dy });
+    assert.deepEqual(await spacingPin(other).boundingBox(), stationary);
+    await expect(spacingPin(page)).toHaveAttribute("data-dragging", "");
+    assert.deepEqual(await Promise.all(peers.map(state)), before);
+    await page.mouse.up();
+    await Promise.all(peers.map((peer, i) => dirty(peer, before[i].revision)));
+    await tip(host, 120 + (x - 80) * 2, 90 + (y - 60) * 2);
+    await tip(guest, x - 80, y - 60);
+    await expect(card(page)).toHaveCount(0);
+    for (const [i, peer] of peers.entries()) {
+      await expect(spacingPin(peer)).not.toHaveAttribute("data-dragging", "");
+      const current = await state(peer);
+      assert.deepEqual(current, { ...before[i], dirty: true, revision: before[i].revision + 1 });
+      const [thread] = await savedComments(peer);
+      assert.deepEqual(thread, { ...original, x, y, nodeId, nodeName: nodeId ? original.nodeName : null,
+        offsetX, offsetY, updatedAt: thread.updatedAt });
+      assert.notEqual(thread.updatedAt, original.updatedAt);
+    }
+  };
+  await checkDrop(host, 40, 40, 100, 80, original.nodeId, 60, 50);
+  const clean = await Promise.all(peers.map(state));
+  await press(host, 2, 0);
+  await host.mouse.up();
+  await expect(cardReply(host)).toBeFocused();
+  await cardReply(host).fill("Draft while moving");
+  const anchor = await card(host).boundingBox();
+  await press(host, -3, 0);
+  await expect(spacingPin(host)).toHaveAttribute("data-dragging", "");
+  assert.equal((await card(host).boundingBox()).x, anchor.x - 3);
+  await host.keyboard.press("Escape");
+  await host.mouse.up();
+  await expect(cardReply(host)).toHaveValue("Draft while moving");
+  await host.keyboard.press("Escape");
+  for (const event of ["pointercancel", "lostpointercapture"]) {
+    await press(host, -40, -40);
+    await spacingPin(host).dispatchEvent(event, { pointerId: 1 });
+    await host.mouse.up();
+    await tip(host, 160, 130);
+    await expect(card(host)).toHaveCount(0);
+  }
+  assert.deepEqual(await Promise.all(peers.map(state)), clean);
+  const share = guest.getByRole("button", { name: "Share", exact: true });
+  await share.click();
+  await checkDrop(guest, 60, 40, 160, 120, null, 0, 0);
+  await moveLayer(60);
+  await tip(guest, 80, 60);
+  await moveLayer(40);
+  await checkDrop(guest, -80, -60, 80, 60, original.nodeId, 40, 30);
+  await share.click();
+  console.log("PASS WebRTC pin drag, 200% scale, canvas and layer anchors, both saved FIGs");
+}
+
 async function checkPinPlacement(host, guest, moveLayer) {
   const share = host.getByRole("button", { name: "Share", exact: true });
   await share.click();
@@ -161,6 +237,7 @@ async function checkPinPlacement(host, guest, moveLayer) {
   await host.locator(".single-zoom select").selectOption("2");
   await tip(host, 120, 90);
   await tip(guest, 0, 0);
+  await checkPinDrag(host, guest, tip, moveLayer);
   await host.evaluate(() => workspace.command("splitRight"));
   const panes = host.locator("section:visible");
   await expect(pins(panes.first())).toHaveCount(1);
