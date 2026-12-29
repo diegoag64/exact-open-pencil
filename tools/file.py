@@ -32,8 +32,11 @@ def bundle_web_helpers(folder):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", ROOT / "engine/room-browser-transport.mjs",
                     "--bundle", "--format=esm", "--outfile=" + str(folder / "rooms.mjs")],
                    env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")), check=True)
-    subprocess.run([SOURCE / "node_modules/.bin/esbuild", ROOT / "engine/room-info.mjs",
-                    "--bundle", "--format=esm", "--outfile=" + str(folder / "room-info.mjs")], check=True)
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "--outfile=" + str(folder / "room-info.mjs")], cwd=ROOT / "engine", check=True,
+                   env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
+                   input=(b'export * from "./room-info.mjs";'
+                          b'export { listCommentThreads } from "@open-pencil/scene-graph/comments";'))
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "transfer.mjs")],
                    cwd=ROOT / "engine", check=True,
