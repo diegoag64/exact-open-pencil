@@ -62,7 +62,9 @@ Step 21 adds Move to previous row and Move to next row. The web inspector append
 
 Step 22 lets the web inspector move a row's only slide to an adjacent row. The session removes the source row only when no children remain. One Undo restores its ID, name, grid position and geometry. Redo removes it again. The session checks auto layout against Core. Chromium and WebKit verify the manual grid, presenter and saved copies through FIG reopen.
 
-Next open step: move a slide into a new DECK row using Core's section placement. Verify the new row's layout, identity, presenter order and history through save and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 23 adds Move to new row to the web inspector. It appends a Core section in one edit, keeps the picked slide's identity and places the section below existing content in manual grids. The session compares automatic layout and history with Core. Chromium and WebKit verify presenter order, raster refusal and the new row through FIG reopen and a second save.
+
+Next open step: insert a new DECK row before a chosen section with Core's `before` placement. Verify sibling order, layout, presenter order and history through save and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -91,3 +93,4 @@ Next open step: move a slide into a new DECK row using Core's section placement.
 - [Step 20: reversible DECK row reordering](../evidence/0303.md#step-20-reversible-deck-row-reordering)
 - [Step 21: moving a slide between DECK rows](../evidence/0303.md#step-21-moving-a-slide-between-deck-rows)
 - [Step 22: removing and restoring an empty DECK row](../evidence/0303.md#step-22-removing-and-restoring-an-empty-deck-row)
+- [Step 23: moving a slide into a new final DECK row](../evidence/0303.md#step-23-moving-a-slide-into-a-new-final-deck-row)

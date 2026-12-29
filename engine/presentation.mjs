@@ -47,6 +47,7 @@ export function deckSlideEditorRows(graph, page, editable = () => true) {
       return [{ id: node.id, name: node.name, skipped: node.slide?.skipped === true, notes: speakerNotes(node),
         rowNumber: rowIndex + 1, previousRowEndId: locked ? null : neighbor(rowEnd(-1)),
         nextRowEndId: locked ? null : neighbor(rowEnd(1)),
+        canMoveToNewRow: !locked && !node.locked && (entries.length > 1 || rowIndex < rows.length - 1),
         earlierId: neighbor(entries[index - 1]), laterId: neighbor(entries[index + 1]) }];
     });
   });

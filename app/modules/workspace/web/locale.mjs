@@ -630,18 +630,18 @@ export const styleBindingLabels = {
 };
 
 export const sharedStyleLabels = {
-  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Remove style from file", "Fill", "Stroke", "Text", "Effect", "Grid"],
-  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "إزالة النمط من الملف", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
-  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Stil aus Datei entfernen", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
-  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Eliminar estilo del archivo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
-  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Supprimer le style du fichier", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
-  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Rimuovi stile dal file", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
-  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "ファイルからスタイルを削除", "塗り", "線", "テキスト", "効果", "グリッド"],
-  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "파일에서 스타일 삭제", "채우기", "선", "텍스트", "효과", "그리드"],
-  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Usuń styl z pliku", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
-  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Remover estilo do arquivo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
-  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Удалить стиль из файла", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
-  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "从文件中移除样式", "填充", "描边", "文本", "效果", "网格"],
+  "en": ["Shared styles", "Unavailable style", "Style name", "Create style", "Update style", "Rename style", "Remove style from file", "Fill", "Stroke", "Text", "Effect", "Grid"],
+  "ar": ["الأنماط المشتركة", "نمط غير متاح", "اسم النمط", "إنشاء نمط", "تحديث النمط", "إعادة تسمية النمط", "إزالة النمط من الملف", "تعبئة", "حد", "نص", "تأثير", "شبكة"],
+  "de": ["Gemeinsame Stile", "Stil nicht verfügbar", "Stilname", "Stil erstellen", "Stil aktualisieren", "Stil umbenennen", "Stil aus Datei entfernen", "Füllung", "Kontur", "Text", "Effekt", "Raster"],
+  "es": ["Estilos compartidos", "Estilo no disponible", "Nombre del estilo", "Crear estilo", "Actualizar estilo", "Renombrar estilo", "Eliminar estilo del archivo", "Relleno", "Trazo", "Texto", "Efecto", "Cuadrícula"],
+  "fr": ["Styles partagés", "Style indisponible", "Nom du style", "Créer un style", "Mettre à jour le style", "Renommer le style", "Supprimer le style du fichier", "Remplissage", "Contour", "Texte", "Effet", "Grille"],
+  "it": ["Stili condivisi", "Stile non disponibile", "Nome dello stile", "Crea stile", "Aggiorna stile", "Rinomina stile", "Rimuovi stile dal file", "Riempimento", "Traccia", "Testo", "Effetto", "Griglia"],
+  "ja": ["共有スタイル", "利用できないスタイル", "スタイル名", "スタイルを作成", "スタイルを更新", "スタイル名を変更", "ファイルからスタイルを削除", "塗り", "線", "テキスト", "効果", "グリッド"],
+  "ko": ["공유 스타일", "사용할 수 없는 스타일", "스타일 이름", "스타일 만들기", "스타일 업데이트", "스타일 이름 바꾸기", "파일에서 스타일 삭제", "채우기", "선", "텍스트", "효과", "그리드"],
+  "pl": ["Style współdzielone", "Niedostępny styl", "Nazwa stylu", "Utwórz styl", "Zaktualizuj styl", "Zmień nazwę stylu", "Usuń styl z pliku", "Wypełnienie", "Obrys", "Tekst", "Efekt", "Siatka"],
+  "pt-BR": ["Estilos compartilhados", "Estilo indisponível", "Nome do estilo", "Criar estilo", "Atualizar estilo", "Renomear estilo", "Remover estilo do arquivo", "Preenchimento", "Traçado", "Texto", "Efeito", "Grade"],
+  "ru": ["Общие стили", "Недоступный стиль", "Название стиля", "Создать стиль", "Обновить стиль", "Переименовать стиль", "Удалить стиль из файла", "Заливка", "Обводка", "Текст", "Эффект", "Сетка"],
+  "zh-CN": ["共享样式", "样式不可用", "样式名称", "创建样式", "更新样式", "重命名样式", "从文件中移除样式", "填充", "描边", "文本", "效果", "网格"],
 };
 
 export const flexAlignmentLabels = {
@@ -1838,18 +1838,18 @@ export const slideMoveLabels = {
 };
 
 export const slideRowLabels = {
-  en: ["Row", "Move to previous row", "Move to next row"],
-  ar: ["الصف", "نقل إلى الصف السابق", "نقل إلى الصف التالي"],
-  de: ["Zeile", "In die vorherige Zeile verschieben", "In die nächste Zeile verschieben"],
-  es: ["Fila", "Mover a la fila anterior", "Mover a la fila siguiente"],
-  fr: ["Ligne", "Déplacer vers la ligne précédente", "Déplacer vers la ligne suivante"],
-  it: ["Riga", "Sposta nella riga precedente", "Sposta nella riga successiva"],
-  ja: ["行", "前の行に移動", "次の行に移動"],
-  ko: ["행", "이전 행으로 이동", "다음 행으로 이동"],
-  pl: ["Wiersz", "Przenieś do poprzedniego wiersza", "Przenieś do następnego wiersza"],
-  "pt-BR": ["Linha", "Mover para a linha anterior", "Mover para a próxima linha"],
-  ru: ["Ряд", "Переместить в предыдущий ряд", "Переместить в следующий ряд"],
-  "zh-CN": ["行", "移至上一行", "移至下一行"],
+  en: ["Row", "Move to previous row", "Move to next row", "Move to new row"],
+  ar: ["الصف", "نقل إلى الصف السابق", "نقل إلى الصف التالي", "نقل إلى صف جديد"],
+  de: ["Zeile", "In die vorherige Zeile verschieben", "In die nächste Zeile verschieben", "In eine neue Zeile verschieben"],
+  es: ["Fila", "Mover a la fila anterior", "Mover a la fila siguiente", "Mover a una fila nueva"],
+  fr: ["Ligne", "Déplacer vers la ligne précédente", "Déplacer vers la ligne suivante", "Déplacer vers une nouvelle ligne"],
+  it: ["Riga", "Sposta nella riga precedente", "Sposta nella riga successiva", "Sposta in una nuova riga"],
+  ja: ["行", "前の行に移動", "次の行に移動", "新しい行に移動"],
+  ko: ["행", "이전 행으로 이동", "다음 행으로 이동", "새 행으로 이동"],
+  pl: ["Wiersz", "Przenieś do poprzedniego wiersza", "Przenieś do następnego wiersza", "Przenieś do nowego wiersza"],
+  "pt-BR": ["Linha", "Mover para a linha anterior", "Mover para a próxima linha", "Mover para uma nova linha"],
+  ru: ["Ряд", "Переместить в предыдущий ряд", "Переместить в следующий ряд", "Переместить в новый ряд"],
+  "zh-CN": ["行", "移至上一行", "移至下一行", "移至新行"],
 };
 
 export const slideSkipLabels = {
