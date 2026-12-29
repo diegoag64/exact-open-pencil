@@ -192,6 +192,7 @@ async function checkPinDrag(host, guest, tip, moveLayer) {
     if (event === "blur") await host.evaluate(() => window.dispatchEvent(new Event("blur")));
     else await spacingPin(host).dispatchEvent(event, { pointerId: 1 });
     await host.mouse.up();
+    await host.waitForFunction(() => !workspace.busy);
     await tip(host, 160, 130);
     await expect(card(host)).toHaveCount(0);
   }
@@ -269,17 +270,22 @@ async function checkPinPlacement(host, guest, moveLayer) {
   await expect(pins(panes.nth(1))).toHaveCount(0);
   await expect(pins(panes.first())).toHaveCount(1);
   // Move the pin in the inactive pane while the active one visits page 2.
+  // Deliver a release beyond the last move sample, then one with no move.
   const box = await spacingPin(panes.first()).boundingBox();
-  await host.mouse.move(box.x + 8, box.y + 24);
-  await host.mouse.down();
-  await host.mouse.move(box.x - 32, box.y + 24);
-  await host.mouse.up();
+  const mouse = await host.context().newCDPSession(host);
+  const sample = (type, dx) => mouse.send("Input.dispatchMouseEvent", {
+    type, x: box.x + 8 + dx, y: box.y + 24, button: "left", clickCount: 1,
+    buttons: type === "mouseReleased" ? 0 : 1,
+  });
+  await sample("mousePressed", 0);
+  await sample("mouseMoved", -10);
+  await sample("mouseReleased", -40);
   await tip(guest, -20, 0);
   await expect(pins(panes.nth(1))).toHaveCount(0);
   await host.waitForFunction(() => !workspace.busy && workspace.state.activePane === 1);
-  await host.mouse.down();
-  await host.mouse.move(box.x + 8, box.y + 24);
-  await host.mouse.up();
+  await sample("mousePressed", -40);
+  await sample("mouseReleased", 0);
+  await mouse.detach();
   await tip(guest, 0, 0);
   await host.waitForFunction(() => !workspace.busy);
   await host.evaluate(() => workspace.command("closePane", { index: 1 }));

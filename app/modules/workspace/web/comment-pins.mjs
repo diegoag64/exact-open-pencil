@@ -95,18 +95,25 @@ export function trackPinDrag(press, pane, thread, scale, card, finish) {
     finish(cancelled, drag.at);
   };
   const drag = { pinPane: pane, cancel: () => end(true) };
+  const position = event => {
+    const dx = event.clientX - press.clientX, dy = event.clientY - press.clientY;
+    if (!drag.at && Math.hypot(dx, dy) < 3) return;
+    return { x: thread.x + dx / scale, y: thread.y + dy / scale };
+  };
   pin.setPointerCapture(pointer);
   pin.addEventListener("pointermove", event => {
     if (event.pointerId !== pointer) return;
-    const dx = event.clientX - press.clientX, dy = event.clientY - press.clientY;
-    if (!drag.at && Math.hypot(dx, dy) < 3) return;
-    drag.at = { x: thread.x + dx / scale, y: thread.y + dy / scale };
+    drag.at = position(event);
+    if (!drag.at) return;
     pin.toggleAttribute("data-dragging", true);
     place(drag.at);
   }, { signal });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     pin.addEventListener(type, event => {
-      if (event.pointerId === pointer) end(type !== "pointerup");
+      if (event.pointerId !== pointer) return;
+      // The release can cross the threshold without a final pointermove.
+      if (type === "pointerup") drag.at = position(event);
+      end(type !== "pointerup");
     }, { signal });
   }
   // Escape cancels the gesture before an open thread can dismiss itself.
