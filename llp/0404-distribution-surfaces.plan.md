@@ -56,8 +56,10 @@ viewer that refused save-enabled opens. Chromium and WebKit edited the
 local fixture, switched access during a delayed save, retried a rejected
 write and closed with pending work. The reference reader reopened both
 saves and the export from each browser. Removing either the host access
-check or the unsaved replacement guard failed the probe. The capture
-shows the first-page rectangle edit. Contract, web, macOS and test
+check or the unsaved replacement guard failed the probe. Generated
+fixtures also check scaled 8K artwork and hit testing after a masked
+page round trip. The capture shows the first-page rectangle edit.
+Contract, web, macOS and test
 passed. Hostless verify still lacks the newDesign provider.
 
 Next open step: exercise the in-app update prompt and periodic checks

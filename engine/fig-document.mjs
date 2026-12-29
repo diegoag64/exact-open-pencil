@@ -12,6 +12,7 @@ import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/cha
 import { isLibraryCollection } from "@open-pencil/scene-graph";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
+import { isVisibleMask } from "@open-pencil/scene-graph/masks";
 import { axisSizing, counterAxisSpacingOf, flowChildren, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
@@ -229,7 +230,7 @@ const rasterFields = new Set([
 // Headless rendering can allocate its own graph. Give only user insertions
 // deterministic IDs in the test bundle, independent of renderer startup.
 let nextId = 1;
-function insertShape(editor, page, intent) {
+function insertShape(editor, page, intent, index = -1) {
   const { shape = "RECTANGLE", parentId = page, name, x, y, width, height } = intent;
   if (shape === "TEXT") return editor.createShape(shape, x, y, width, height, parentId, name);
   let id;
@@ -241,8 +242,8 @@ function insertShape(editor, page, intent) {
   if (shape === "LINE") return insertLine(editor, page, intent, id);
   return editor.recordEdit(
     { label: "Create " + shape.toLowerCase(), selection: "keep" },
-    () =>
-      graph.createNode(
+    () => {
+      const created = graph.createNode(
         shape,
         parentId,
         {
@@ -263,7 +264,10 @@ function insertShape(editor, page, intent) {
             : [{ type: "SOLID", color: { r: 0.25, g: 0.5, b: 0.75, a: 1 }, opacity: 1, visible: true }],
         },
         id,
-      ).id,
+      );
+      if (index >= 0) graph.insertChildAt(created.id, parentId, index);
+      return created.id;
+    },
   );
 }
 
@@ -454,7 +458,7 @@ const discoveredLibraries = new Map();
 let lastPublication, documentName;
 let browsedVariableId = null;
 
-async function open({ name, data, recovered, documentKind = "design" }, { checkBox } = {}) {
+async function open({ name, data, recovered, documentKind = "design" }, { checkBox, createShape = insertShape } = {}) {
   if (session || !/\.(fig|jam|deck)$/i.test(name)) throw Error("Choose a .fig, .jam or .deck document");
   discoveredLibraries.clear();
   lastPublication = null;
@@ -515,7 +519,7 @@ async function open({ name, data, recovered, documentKind = "design" }, { checkB
   graph.emitter.on("node:reparented", changeParent);
   graph.emitter.on("node:reordered", (id, parent, index, previous) => changeParent(id, previous, parent));
   await fonts();
-  session = bindDocument(crypto.randomUUID(), graph, insertShape, recovered || archive?.repaired,
+  session = bindDocument(crypto.randomUUID(), graph, createShape, recovered || archive?.repaired,
     ({ shape = "RECTANGLE", width, height }) => shape !== "RECTANGLE" || fitsRaster(width, height), positionableLayer);
   view = session.attach("canvas");
 }
@@ -2918,6 +2922,16 @@ async function widgetImage(scene) {
   });
 }
 
+function insertWidgetRectangle(editor, page, intent) {
+  const layers = graph.getChildren(page);
+  const index = layers.findIndex(isVisibleMask);
+  if (index < 0) return insertShape(editor, page, intent);
+  // Everything after the first visible mask belongs to a mask run. Place
+  // the new sibling below those runs and beside the artwork it could hide behind.
+  const bounds = computeBounds(layers.filter(node => node.visible).map(node => getAxisAlignedWorldBounds(node, graph)));
+  return insertShape(editor, page, { ...intent, x: bounds.x + bounds.width + 16 }, index);
+}
+
 function widgetState() {
   const { dirty, revision, undo, redo } = view.snapshot();
   return { dirty, revision, undo, redo };
@@ -2942,6 +2956,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     // Only widgetImage allocates a raster here, after scaling the whole page.
     await open({ name: message.file.name, data: await message.file.arrayBuffer() }, {
       checkBox: node => [node.width, node.height].every(size => Number.isFinite(size) && size >= 0),
+      createShape: insertWidgetRectangle,
     });
     return { state: widgetState(), ...await widgetImage(graph) };
   }

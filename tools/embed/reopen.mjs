@@ -10,6 +10,14 @@ async function read(path) {
 const original = await read("tests/fixtures/gold-preview.fig");
 const [page] = original.getPages();
 for (const engine of ["chromium", "webkit"]) {
+  const masked = await read(process.argv[1] + "/" + engine + "-masked.fig");
+  const [canvas] = masked.getPages();
+  const layers = masked.getChildren(canvas.id);
+  const rectangle = layers.find(node => node.width === 160);
+  assert.equal(masked.hitTest(rectangle.x + 80, rectangle.y + 60, canvas.id)?.id, rectangle.id);
+  assert.deepEqual(layers.map(node => node.width), [160, 30, 600]);
+  assert.equal(layers[1].isMask, true);
+  console.log("PASS", engine, "unmasked rectangle hit after export");
   let first;
   for (const [key, count] of [[1, 1], [2, 2], ["export", 1]]) {
     const graph = await read(process.argv[1] + "/" + engine + "-" + key + ".fig");

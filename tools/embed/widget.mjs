@@ -55,7 +55,7 @@ async function mount(page, edit = false, file = fixture) {
   }, { url: widget, edit });
 }
 
-async function artwork(page, name) {
+async function artwork(page, engine, name) {
   await mount(page, true, join(site, "..", name + ".fig"));
   await page.evaluate(() => viewer.open(input));
   const frame = page.frameLocator("#design");
@@ -82,6 +82,13 @@ async function artwork(page, name) {
   await frame.getByRole("button", { name: "Undo" }).click();
   await expect(add).toBeEnabled();
   assert.deepEqual(await preview(), before);
+  if (name === "masked") {
+    await frame.getByRole("button", { name: "Redo" }).click();
+    await expect(add).toBeEnabled();
+    assert.ok((await preview()).blue > 100);
+    const bytes = await page.evaluate(async () => Array.from(new Uint8Array(await (await viewer.export()).arrayBuffer())));
+    await writeFile(join(site, "..", engine + "-masked.fig"), Buffer.from(bytes));
+  }
   console.log("PASS visible edit and undo", name);
 }
 
@@ -387,7 +394,8 @@ async function check(engine) {
     await assert.rejects(page.evaluate(() => viewer.export()), /closed/);
     console.log("PASS frame replacement and host pagehide");
 
-    await artwork(page, "large");
+    await artwork(page, engine, "large");
+    await artwork(page, engine, "masked");
     await editable(page, engine);
 
     await mount(page, true);
