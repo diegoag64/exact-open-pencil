@@ -79,13 +79,19 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 32. Cancel a canvas spacing edit when selection changes or the frame disappears. Check the open field and direct tick while a preview is pending. Release late, undo deletion and reopen the saved FIG to verify that only the committed spacing survives.
 
-**Next:** Check page changes and graph replacement against `value-edit.ts` while a spacing preview is pending. Return to the original page or reopen the file and check that the old gesture cannot commit. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+33. Cancel an open spacing field or direct tick drag before navigating to another page. Preserve the preview at a page boundary. Compare page changes and graph replacement with pinned Vue, then return to the original page or file and check delayed replies, bitmap disposal, late release, history and FIG reopen.
+
+**Next:** Follow the open padding editor through a canvas pan as in `padding-editor.spec.ts`. Check the gap anchor too and verify that a camera change keeps the preview editable through commit or Escape. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 33 evidence](../evidence/0207.md#step-33-page-changes-and-graph-replacement) covers gap and top padding in headless Chromium and WebKit on arm64 macOS 26.6.2. The base dropped Page Down during a tick drag and blurred the field at the first page boundary. The existing tab switch already cancelled previews when replacing the active graph. Stock `python3 tools/layout.py --step 33` still stops at the demo URL guard. Rerun when it accepts the pinned SDK's root-relative import. The browser runs used the Step 31 scratch adjustment.
+
+On the same host, `python3 tools/file.py --viewport` stops in `pageWorker` reading `panePages.slice`. The focused background AppKit page probe also opened the Unsupported page where it expected refusal. Inspect the third page's nodes and worker response alongside the Step 4 Flatten fixture and the missing error in `pageCanvas`. The full layout property remains unmeasured.
 
 [Step 32 evidence](../evidence/0207.md#step-32-cancelling-canvas-spacing-edits) covers gap and top padding in headless Chromium and WebKit on arm64 macOS 26.6.2. The base kept the field open behind a delayed worker reply. A direct tick drag also delayed showing the deletion until release. Cancel the active spacing gesture when the document changes, before waiting for its snapshot. Rerun stock `python3 tools/layout.py --step 32` when the demo URL guard accepts the pinned SDK output. The browser probes used the Step 31 scratch adjustment.
 
