@@ -26,6 +26,7 @@
 | `0402/browser-comment-search` | Each WebRTC peer filters Share by thread, reply, author or anchor name on the current page. Search respects resolved visibility and preserves pins, focus and drafts across incoming replies. (Step 17) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-my-threads` | Only my threads in Share lists current-page conversations the guest started or replied to under their current name. The local filter follows renames, search and resolved visibility while preserving drafts and canvas pins on two WebRTC peers. (Step 18) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-thread-sort` | Share lists current-page threads newest first by default and restores oldest first locally. Equal start times keep input order. Two WebRTC peers retain independent orders and drafts through replies, filters and live edits. (Step 19) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-thread-numbers` | Share labels threads by document-wide creation order and page name. Deleted threads keep their slots. The numbers survive page changes, independent sorts and filters on two peers, and a FIG round trip. (Step 20) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -181,8 +182,14 @@ oldest first. A tied FIG kept its input order in both directions.
 The WebRTC guest restored oldest first while the host kept newest
 first. Reversing ties or dropping the preference write failed the probe.
 
-Next, port document-wide thread numbers from `CommentsPanel.vue` and
-`CommentListItem.vue`. Check numbering through sorting, filtering,
-page changes and deleted threads that still count towards later numbers.
+[Step 20 evidence](../evidence/0402.md#step-20-web-room-thread-numbers)
+covers document-wide numbers in Share. The base showed only author and
+text. Both tabs now see #4, #5 and #1 on Page 1 and #3 on Second with
+#2 deleted. Counting live threads or displaying list positions failed
+the probe. The hostless provider limit persists.
+
+Next, port the Only current page preference from `CommentsPanel.vue` and
+the cross-page branch of `focusThread`. Check page names, selection,
+camera and drafts when opening a result from a different page.
 Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
