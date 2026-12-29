@@ -1,0 +1,99 @@
+// Bundled against the pinned app. The browser runner owns the only HTTP sink.
+import { nextTick } from "vue";
+import { until } from "@vueuse/core";
+import { appPreferences, updateSharingPreferences } from "@/app/settings/preferences/store";
+import { diagnostics, recordDocumentFailure, recordModelStepCompleted, useDiagnosticsSettings } from "@/app/diagnostics";
+import { diagnosticsEnvironment } from "@/app/diagnostics/environment";
+import { scrubDiagnosticText } from "@/app/diagnostics/scrub";
+import { openReportDialog, REPORTS_ENABLED } from "@/app/reports/state";
+import { useReportDialog } from "@/app/reports/dialog";
+import { offerUsageStatsPrompt, setUsageStatsConsent, trackDocumentFormat, usageStatsPrompt } from "@/app/telemetry";
+import { resolveUsageStatsQuestion } from "@/app/telemetry/consent";
+import { sharingClient } from "@/app/telemetry/instance";
+import { sharingState } from "@/app/telemetry/state";
+import { campaigns } from "@/app/campaigns";
+import { donate } from "@/app/donation";
+
+const { diagnosticsEnabled, usageEnabled, diagnosticsRetention } = useDiagnosticsSettings();
+
+export async function defaults() {
+  await resolveUsageStatsQuestion();
+  offerUsageStatsPrompt("welcome");
+  return {
+    diagnostics: diagnosticsEnabled.value, usage: usageEnabled.value, retention: diagnosticsRetention.value,
+    sharing: appPreferences.value.sharing, state: sharingState.value,
+    prompt: usageStatsPrompt.value, reports: REPORTS_ENABLED,
+  };
+}
+
+export async function localLog() {
+  const failure = {
+    operation: "open", format: "fig", errorName: "TypeError", errorCode: null, retryable: false,
+    path: "/home/PRIVATE_PERSON/PRIVATE_DOC.fig",
+  };
+  const step = {
+    provider: "openai", model: "fixture", inputTokens: 8, outputTokens: 2,
+    cacheReadTokens: null, cacheWriteTokens: null, prompt: "PRIVATE_CHAT",
+  };
+  recordDocumentFailure(failure);
+  recordModelStepCompleted(step);
+  usageEnabled.value = false;
+  recordModelStepCompleted({ ...step, model: "PRIVATE_DISABLED" });
+  recordDocumentFailure({ ...failure, operation: "save" });
+  diagnosticsEnabled.value = false;
+  recordDocumentFailure({ ...failure, operation: "export" });
+  const log = JSON.parse(await diagnostics.export(diagnosticsEnvironment()));
+  const scrubbed = scrubDiagnosticText("PRIVATE_MAIL@example.test https://example.test/?q=PRIVATE_QUERY Bearer PRIVATE_KEY");
+  return { log, scrubbed };
+}
+
+export async function share({ consent, dailyPing, revoke, regrant }) {
+  trackDocumentFormat("document_exported", "fig");
+  if (dailyPing !== undefined) updateSharingPreferences({ dailyPing });
+  if (consent !== undefined) setUsageStatsConsent(consent, "settings");
+  trackDocumentFormat("document_opened", "fig");
+  trackDocumentFormat("document_exported", "PRIVATE_DOC.fig");
+  donate("settings");
+  const initialId = sharingState.value.installId;
+  if (revoke) setUsageStatsConsent(false, "settings");
+  if (regrant) setUsageStatsConsent(true, "prompt");
+  offerUsageStatsPrompt("prompt");
+  await sharingClient.sendDailyPing();
+  await sharingClient.sendDailyPing();
+  await sharingClient.flushUsage();
+  return {
+    initialId, state: sharingState.value, prompt: usageStatsPrompt.value,
+    campaigns: campaigns.value.map(campaign => campaign.id),
+  };
+}
+
+export function disablePing() {
+  updateSharingPreferences({ dailyPing: false });
+  return campaigns.value.map(campaign => campaign.id);
+}
+
+const dialog = useReportDialog();
+export async function preview() {
+  openReportDialog();
+  await nextTick();
+  const empty = dialog.preview.value;
+  dialog.note.value = "  Example problem  ";
+  return {
+    empty,
+    activity: dialog.includeActivity.value, attach: dialog.attachDocument.value,
+    preview: JSON.parse(dialog.preview.value),
+  };
+}
+
+export async function prepare({ activity, attach }) {
+  dialog.includeActivity.value = activity;
+  dialog.attachDocument.value = attach;
+  await nextTick();
+  await until(dialog.preparingDocument).toBe(false, { timeout: 2000, throwOnTimeout: true });
+  return JSON.parse(dialog.preview.value);
+}
+
+export async function send() {
+  await dialog.send();
+  return dialog.failure.value;
+}
