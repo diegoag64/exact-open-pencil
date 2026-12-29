@@ -83,13 +83,17 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 34. Keep the open padding or gap editor focused and anchored to the displayed tick while panning. Follow the preview through pointer release and delayed camera updates. Check further typing, lost capture, Escape, one-step commit, history and FIG reopen.
 
-**Next:** Add and remove a frame's minimum width from the inspector as in `tests/e2e/editor/auto-layout/basic.spec.ts`. Check the rounded initial width, reflow, undo and FIG reopen. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+35. Add and remove a minimum width from the Width menu on an editable top-level auto-layout frame. Start at the rounded width, keep the current sizing mode and allow positive numeric edits in Min W. FIG reserves zero for an absent minimum. Compare cancellation, reflow, history and FIG reopen with pinned Vue and Core.
+
+**Next:** Add maximum width to the same inspector. Compare the pinned actions and Core boxes when a Hug frame reaches the cap, including a frame with an existing minimum. Check cancellation, history and both limits on FIG reopen. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 35 evidence](../evidence/0207.md#step-35-minimum-width) covers the Width menu, numeric drafts, frame and child boxes, three undo steps and FIG copies with and without the limit in headless Chromium and WebKit on arm64 macOS 26.6.2. The base lacked Add min width. Stock `python3 tools/layout.py --step 35` stops at the demo URL guard. Rerun once it matches the root-relative import from Exact `157af20c`.
 
 [Step 34 evidence](../evidence/0207.md#step-34-spacing-editors-during-canvas-pan) covers the column gap and top padding in headless Chromium and WebKit on arm64 macOS 26.6.2. Middle press blurred the editor on the base. The field now follows the same transform as the canvas, including a reflow between release and the camera reply. Stock `python3 tools/layout.py --step 34` stops at the demo URL guard. Rerun when the guard accepts the pinned SDK's root-relative import. Background AppKit authoring stopped at Polygon with revision 0 and nine nodes. Retry the shape in a fresh folder.
 

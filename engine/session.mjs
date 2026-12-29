@@ -1278,6 +1278,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         }
         if (sizingAxes.has(field))
           return autoModes.includes(layoutMode) && (value === "FIXED" || value === "HUG") ? null : "invalid";
+        // FIG reads a zero minSize component as an absent limit.
+        if (field === "minWidth")
+          return autoModes.includes(layoutMode) && node.visible && !node.locked &&
+            (value === null || (Number.isFinite(value) && Math.fround(value) > 0 && value <= MAX_LAYOUT_LENGTH)) ? null : "invalid";
         return layoutLengths.get(field)?.includes(layoutMode) &&
           (field !== "counterAxisSpacing" || layoutWrap === "WRAP") &&
           Number.isFinite(value) && value >= 0 && Number.isFinite(Math.fround(value)) ? null : "invalid";
