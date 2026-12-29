@@ -9,6 +9,7 @@ import { variantPropertyValues } from "../node_modules/@open-pencil/core/dist/ed
 import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/layout/text/auto-resize.js";
 import { withTextBaselineMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
+import { isLibraryCollection } from "@open-pencil/scene-graph";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
 import { axisSizing, counterAxisSpacingOf, flowChildren, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
@@ -1148,7 +1149,11 @@ async function projection(index = chapter, prepared) {
         .map(({ id, name }) => ({ id, name }));
     }
     state.libraries = projectLibraries(graph);
-    state.variableModes = single ? graph.getLiveCollections()
+    const collections = graph.getLiveCollections();
+    state.variableCollections = collections.map(collection => ({
+      id: collection.id, name: collection.name, readOnly: isLibraryCollection(collection),
+    }));
+    state.variableModes = single ? collections
       .filter(collection => collection.modes.length)
       .map(({ id, name, modes }) => ({
         collectionId: id,
