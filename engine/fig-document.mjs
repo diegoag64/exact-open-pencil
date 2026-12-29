@@ -3147,6 +3147,12 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     intent = selectionTranslation(graph, current, intent, canNudge, movableLayer);
   }
   await checkNestedPlacement(current, intent);
+  if (intent.kind === "slideMoveRow") {
+    // Preserve an existing grid image. Oversized imports can already be
+    // presenter-only, so keep their slide editing available.
+    const grid = graph.closest(intent.id, node => node.type === "SLIDE_GRID");
+    if (grid && published.has(grid.id)) await withEditTrial(grid, current.page, intent, checkTrialRaster);
+  }
   const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
   const layoutRoot = !layoutTarget ? null : intent.kind === "layout" && intent.field === "childOrder"
     ? childOrderParent(graph, layoutTarget, current.page)

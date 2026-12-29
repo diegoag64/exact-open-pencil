@@ -176,6 +176,14 @@ if (process.argv.includes("compare")) {
     fills: [solid(1, 1, 1)], animation: { ...defaultLayerAnimation(1), trigger: "ON_CLICK",
       style: "FADE", duration: 1, easing: { easing: "LINEAR" } } });
   await Bun.write(fig("timed-deck", "deck"), (await figFormat.writeDocument(deck)).data);
+  // Moving Blue past Red would expand the visible grid beyond 8192 pixels.
+  deck.updateNode(grid.id, { width: 8180 });
+  deck.updateNode(row.id, { width: 8180 });
+  deck.updateNode(otherRow.id, { width: 8180 });
+  deck.updateNode(first.id, { x: 7980 });
+  deck.updateNode(red.id, { x: 7980 });
+  deck.updateNode(green.id, { x: 0 });
+  await Bun.write(fig("wide-deck", "deck"), (await figFormat.writeDocument(deck)).data);
   const { addMotionVariants } = await import(process.env.MOTION_VARIANTS_FIXTURE);
   const variants = new SceneGraph();
   const { frame: variantsFrame } = addMotionVariants(variants);

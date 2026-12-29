@@ -282,6 +282,17 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await next.click();
   await expect(picker.locator("option")).toHaveText(["Skipped", "Red", "Blue", "Green"]);
   await save(name + "-collision", "deck", 1, page);
+  await open("wide-deck", "deck");
+  await checkPosition(1, initial);
+  await next.click();
+  await expect(page.locator("output.error")).toHaveText("This page has unsupported layers.");
+  await checkPosition(1, initial);
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  await picker.selectOption({ label: "Green" });
+  await next.click();
+  await expect(picker.locator("option")).toHaveText(["Blue", "Skipped", "Red", "Green"]);
+  console.log("PASS", name, "refuses grid overflow before history and accepts a fitting move");
   assert.deepEqual(errors, []);
   console.log("PASS", name, "cross-row moves, history, presenter order and clean reopen");
 }
