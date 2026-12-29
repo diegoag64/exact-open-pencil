@@ -6759,8 +6759,9 @@ class Workspace {
       let press, dragged;
       pin.onpointerdown = event => {
         event.stopPropagation();
-        dragged = event.button !== 0 || !!this.hand || !event.isPrimary;
-        if (event.button === 1 || this.hand) pane.canvas.onpointerdown(event);
+        const canvasGesture = event.button === 1 || this.hand || (event.button === 0 && this.zoomKey);
+        dragged = !event.isPrimary || event.button !== 0 || !!canvasGesture;
+        if (canvasGesture) return pane.canvas.onpointerdown(event);
         if (!dragged && members.length === 1) {
           press = event;
           pin.setPointerCapture(event.pointerId);

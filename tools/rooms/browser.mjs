@@ -347,7 +347,24 @@ async function checkMarkGestures(host, mark, reset) {
   await host.waitForFunction(() => !workspace.busy);
   await reset();
   const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await host.locator("section:visible > canvas").first().focus();
+  await host.keyboard.down("z");
+  await host.mouse.click(center.x, center.y);
+  await host.keyboard.up("z");
+  await expect(card(host)).toHaveCount(0);
+  await expect.poll(() => host.evaluate(() => workspace.panes[0].scale)).toBeCloseTo(zoom * 2);
+  await host.waitForFunction(() => !workspace.busy);
+  await reset();
   if (await mark.getAttribute("data-slot") === "comment-pin") {
+    await host.keyboard.down("z");
+    await host.mouse.move(center.x, center.y);
+    await host.mouse.down();
+    await host.mouse.move(center.x + 80, center.y + 60);
+    await host.mouse.up();
+    await host.keyboard.up("z");
+    await expect.poll(() => host.evaluate(() => workspace.panes[0].scale)).toBeGreaterThan(zoom);
+    await host.waitForFunction(() => !workspace.busy);
+    await reset();
     await host.mouse.move(center.x, center.y);
     await host.mouse.down();
     await host.mouse.move(center.x + 40, center.y);
