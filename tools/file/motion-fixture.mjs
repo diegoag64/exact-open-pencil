@@ -81,6 +81,23 @@ if (process.argv.includes("compare")) {
     saved.layers.sort((a, b) => a.id.localeCompare(b.id));
     assert.deepEqual(saved, collision);
     console.log("PASS Core reopens", name, "with Green clear of Red and Blue");
+
+    const compact = await savedDeck("single-slide-row");
+    assert.deepEqual(await savedDeck(name + "-restored"), compact);
+    const grid = compact.layers.find(node => node.type === "SLIDE_GRID");
+    const [single, remaining] = compact.layers.filter(node => node.type === "SLIDE_ROW");
+    const [moving] = single.childIds;
+    const slide = compact.layers.find(node => node.id === moving);
+    grid.childIds = [remaining.id];
+    remaining.childIds.push(moving);
+    slide.parentId = remaining.id;
+    slide.x = 720;
+    compact.layers = compact.layers.filter(node => node.id !== single.id);
+    compact.order = ["Green", "Red", "Blue"];
+    const collapsed = await savedDeck(name + "-collapsed");
+    for (const deck of [compact, collapsed]) deck.layers.sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(collapsed, compact);
+    console.log("PASS Core reopens", name, "with the original row after Undo and only the surviving row after Redo");
   }
 } else {
   const solid = (r, g, b) => ({ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true });
@@ -167,6 +184,17 @@ if (process.argv.includes("compare")) {
   assert.deepEqual(reopenedSlides[0].slide.transition, transition);
   assert.deepEqual(reopenedSlides.map(slide => slide.slide.notes), ["Blue cue\nSecond line", "Green cue", ""]);
   await Bun.write(fig("deck", "deck"), deckFile.data);
+  // A visible manual grid. Blue will collide with Green when its row disappears.
+  const [single, remaining] = orderGraph.getChildren(orderGraph.getNode(reopenedSlides[0].parentId).parentId);
+  const [blueId, skippedId, greenId] = single.childIds;
+  orderGraph.updateNode(single.parentId, { width: 940, height: 270 });
+  orderGraph.updateNode(single.id, { name: "Opening", y: 20, width: 940 });
+  orderGraph.updateNode(remaining.id, { name: "Closing", y: 150, width: 940 });
+  orderGraph.updateNode(blueId, { x: 20 });
+  orderGraph.updateNode(remaining.childIds[0], { x: 520 });
+  orderGraph.insertChildAt(greenId, remaining.id, 0);
+  orderGraph.insertChildAt(skippedId, remaining.id, 1);
+  await Bun.write(fig("single-slide-row", "deck"), (await figFormat.writeDocument(orderGraph)).data);
   const afterDelay = (settings, delay) => ({ ...settings, timing: { type: "AFTER_DELAY", delay } });
   deck.updateNode(first.id, { slide: { ...first.slide, transition: afterDelay(transition, 2) } });
   for (const slide of [green, red])

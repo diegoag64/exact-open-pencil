@@ -38,7 +38,7 @@ export function deckSlideEditorRows(graph, page, editable = () => true) {
   return rows.flatMap((entries, rowIndex) => {
     const rowEnd = offset => {
       const last = rows[rowIndex + offset]?.at(-1);
-      return entries.length > 1 && last && !graph.getNode(last.parentId)?.locked ? last : null;
+      return last && !graph.getNode(last.parentId)?.locked ? last : null;
     };
     return entries.flatMap((node, index) => {
       if (!node) return [];
