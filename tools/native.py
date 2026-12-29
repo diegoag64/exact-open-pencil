@@ -3375,8 +3375,15 @@ def verify_board_specs(product, folder, visual_out):
 
 def verify_nested_placement(product, folder, bun, visual_out, *, negative=False):
     (folder / "welcome.done").touch()
-    web.placement_fixtures(bun, folder, locked_control=True)
+    geometry = folder / "geometry.fig"
+    subprocess.run([bun, "-e", (ROOT / "tools/file/geometry.mjs").read_text()], cwd=SOURCE,
+                   check=True, env={**os.environ, "GEOMETRY": str(geometry)})
+    (folder / "geometry.fig.nested-board.fig").rename(folder / "gold-preview.fig")
     failures = []
+    result = launch(product, folder, "placement-frame", "wait:9000", "light")
+    if "Passed placement-frame" not in result:
+        failures.append("placement-frame")
+    web.placement_fixtures(bun, folder, locked_control=True)
     for fixture in (("transformed-placement",) if negative else ("nested-placement", "transformed-placement")):
         shutil.copyfile(folder / (fixture + ".fig"), folder / "gold-preview.fig")
         for route in (("canvas",) if negative else ("canvas", "single", "layers", "properties")):

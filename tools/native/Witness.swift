@@ -235,6 +235,10 @@ extension Board {
         guard superview?.bounds.height == 902 else { throw Failure("Editor did not replace Home") }
         layoutSubtreeIfNeeded()
         record("open")
+        if trial == "placement-frame" {
+          try await checkNestedFrameMove()
+          return
+        }
         if trial.hasPrefix("placement-") {
           try await checkNestedPlacement()
           return
@@ -742,6 +746,115 @@ extension Board {
     }
   }
 
+  private func placementSample(_ image: NSBitmapImageRep, _ point: CGPoint) -> NSColor? {
+    let px = Int(point.x * CGFloat(image.pixelsWide) / bounds.width)
+    let py = Int(point.y * CGFloat(image.pixelsHigh) / bounds.height)
+    guard (0..<image.pixelsWide).contains(px), (0..<image.pixelsHigh).contains(py) else { return nil }
+    return image.colorAt(x: px, y: py)?.usingColorSpace(.sRGB)
+  }
+
+  private func placementCapture() throws -> NSBitmapImageRep {
+    guard let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Placement capture") }
+    cacheDisplay(in: bounds, to: image)
+    return image
+  }
+
+  private func checkNestedFrameMove() async throws {
+    guard let window, window.makeFirstResponder(self), let initial = state,
+          let cell = initial.rows.first?.parts?.first?.contents?.first
+    else { throw Failure("Missing nested Cell") }
+    let ids = initial.rows.flatMap(\.selectionRows).map(\.id)
+    func check(_ revision: Int, moved: Bool, reopened: Bool = false) throws {
+      guard let state, state.revision == revision, state.selection == (reopened ? [] : [cell.id]),
+            state.dirty == (moved && !reopened), (state.undo != nil) == (moved && !reopened),
+            (state.redo != nil) == (revision == 2)
+      else { throw Failure("Cell selection or history at \(revision): \(state?.selection ?? []), \(notice.stringValue)") }
+      let rows = state.rows.flatMap(\.selectionRows)
+      guard rows.map(\.name) == ["Board", "Grid", "Cell", "Label"], rows.map(\.id) == ids,
+            rows[1].parentId == rows[0].id, rows[2].parentId == rows[1].id, rows[3].parentId == rows[2].id
+      else { throw Failure("Nested board hierarchy at \(revision)") }
+      let x: CGFloat = moved ? 220 : 160, y: CGFloat = moved ? 190 : 160
+      let boxes = [CGRect(x: 100, y: 100, width: 300, height: 300),
+                   CGRect(x: 120, y: 120, width: 260, height: 260),
+                   CGRect(x: x, y: y, width: 80, height: 80),
+                   CGRect(x: x + 20, y: y + 20, width: 40, height: 40)]
+      for (index, row) in rows.enumerated() {
+        let parent = index == 0 ? CGPoint.zero : boxes[index - 1].origin
+        let box = boxes[index]
+        guard abs(row.worldBox.minX - box.minX) < 0.01, abs(row.worldBox.minY - box.minY) < 0.01,
+              row.worldBox.size == box.size, let panel = row.panel,
+              abs(panel.x + panel.dx - (box.minX - parent.x)) < 0.01,
+              abs(panel.y + panel.dy - (box.minY - parent.y)) < 0.01
+        else { throw Failure("\(row.name) bounds or local position at \(revision): \(row.worldBox), \(String(describing: row.panel))") }
+      }
+    }
+    func canvas(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+      project(CGRect(x: x, y: y, width: 0, height: 0)).origin
+    }
+    func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+      NSEvent.mouseEvent(with: type, location: convert(canvas(x, y), to: nil), modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+    func matches(_ image: NSBitmapImageRep, moved: Bool) -> Bool {
+      func red(_ x: CGFloat, _ y: CGFloat) -> CGFloat {
+        placementSample(image, canvas(x, y))?.redComponent ?? 0.5
+      }
+      // Straddle each Label edge at pixel centers so a one-unit shift fails in either axis.
+      let x: CGFloat = moved ? 220 : 160, y: CGFloat = moved ? 190 : 160
+      return (moved ? red(168, 168) : red(253, 198)) > 0.8 &&
+        red(x + 8, y + 8) < 0.3 &&
+        [19.5, 60.5].allSatisfy { red(x + $0, y + 40) < 0.3 && red(x + 40, y + $0) < 0.3 } &&
+        [20.5, 59.5].allSatisfy { red(x + $0, y + 40) > 0.98 && red(x + 40, y + $0) > 0.98 }
+    }
+    let select = event(.leftMouseDown, 168, 168, .command)
+    mouseDown(with: select)
+    release(select)
+    try await settle()
+    try check(0, moved: false)
+    guard matches(try placementCapture(), moved: false) else { throw Failure("Initial Cell and Label ink") }
+    for cancel in [true, false] {
+      // Cancel a press on the frame fill, then commit through its child.
+      let start: CGFloat = cancel ? 168 : 200
+      mouseDown(with: event(.leftMouseDown, start, start))
+      let drag = event(.leftMouseDragged, start + 60, start + 30)
+      mouseDragged(with: drag)
+      var held = try placementCapture()
+      for _ in 0..<80 {
+        if matches(held, moved: true) { break }
+        try await Task.sleep(nanoseconds: 25_000_000)
+        held = try placementCapture()
+      }
+      guard matches(held, moved: true) else { throw Failure("Held Cell or Label ink") }
+      try check(0, moved: false)
+      if cancel {
+        window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
+      } else {
+        guard let png = held.representation(using: .png, properties: [:]) else { throw Failure("Held Cell capture") }
+        try png.write(to: folder.appendingPathComponent(trial + ".png"))
+      }
+      release(drag)
+      try await settle()
+      try check(cancel ? 0 : 1, moved: !cancel)
+      guard matches(try placementCapture(), moved: !cancel) else { throw Failure("Cell ink after release") }
+    }
+    history("undo")
+    try await settle()
+    try check(2, moved: false)
+    history("redo")
+    try await settle()
+    try check(3, moved: true)
+    saveCopy()
+    try await settle()
+    open(folder.appendingPathComponent(trial + "-copy.fig"))
+    try await settle()
+    try check(0, moved: true, reopened: true)
+    guard matches(try placementCapture(), moved: true) else { throw Failure("Reopened Cell and Label ink") }
+    print("Passed " + trial)
+  }
+
   private func checkNestedPlacement() async throws {
     guard let window, let initial = state else { throw Failure("Placement fixture") }
     let turned = trial.contains("transformed")
@@ -820,22 +933,11 @@ extension Board {
         eventNumber: 1, clickCount: 1, pressure: 1)!)
       try await settle()
     }
-    func sample(_ image: NSBitmapImageRep, _ point: CGPoint) -> NSColor? {
-      let px = Int(point.x * CGFloat(image.pixelsWide) / bounds.width)
-      let py = Int(point.y * CGFloat(image.pixelsHigh) / bounds.height)
-      guard (0..<image.pixelsWide).contains(px), (0..<image.pixelsHigh).contains(py) else { return nil }
-      return image.colorAt(x: px, y: py)?.usingColorSpace(.sRGB)
-    }
-    func capture() throws -> NSBitmapImageRep {
-      guard let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Placement capture") }
-      cacheDisplay(in: bounds, to: image)
-      return image
-    }
     func ink(_ image: NSBitmapImageRep, _ y: CGFloat) -> [Bool] {
       x.enumerated().map { i, x in
         // Sample below the old fill but above the single selection's size label.
         let sampleY = single && !turned && i == 0 && y > initialY + 67 ? initialY + 71 : y
-        guard let color = sample(image, canvas(x, sampleY)) else { return false }
+        guard let color = placementSample(image, canvas(x, sampleY)) else { return false }
         return i == 0 ? color.blueComponent - color.redComponent > 0.3
           : color.greenComponent - color.redComponent > 0.3
       }
@@ -906,7 +1008,7 @@ extension Board {
         func guide(_ bitmap: NSBitmapImageRep) -> Bool {
           let anchor = canvas(turned ? 293 : 205, initialY + 20)
           return (-2...2).contains { dy in (0...12).contains { dx in
-            guard let color = sample(bitmap, CGPoint(x: anchor.x + CGFloat(dx), y: anchor.y + CGFloat(dy))) else {
+            guard let color = placementSample(bitmap, CGPoint(x: anchor.x + CGFloat(dx), y: anchor.y + CGFloat(dy))) else {
               return false
             }
             // A one-point pink stroke can straddle two backing pixels.
@@ -914,7 +1016,7 @@ extension Board {
               color.blueComponent - color.greenComponent > 0.16
           } }
         }
-        let baseline = try capture()
+        let baseline = try placementCapture()
         guard !guide(baseline), ink(baseline, old) == [true, true], ink(baseline, new) == [false, false]
         else { throw Failure("Placement fixture ink") }
         let heldOld = [false, single], heldNew = [true, !single]
@@ -923,11 +1025,11 @@ extension Board {
           pointer(.leftMouseDragged, end)
           guard snapLines.contains(where: { $0.axis == "y" && abs($0.position - initialY - 20) < 0.01 })
           else { throw Failure("Nested drag did not paint the snapped guide") }
-          var held = try capture()
+          var held = try placementCapture()
           for _ in 0..<80 {
             if ink(held, old) == heldOld && ink(held, new) == heldNew { break }
             try await Task.sleep(nanoseconds: 25_000_000)
-            held = try capture()
+            held = try placementCapture()
           }
           guard ink(held, old) == heldOld, ink(held, new) == heldNew
           else { throw Failure("Held nested ink old \(ink(held, old)), new \(ink(held, new))") }
@@ -942,7 +1044,7 @@ extension Board {
           guard snapLines.isEmpty else { throw Failure("Nested snap line survived release") }
           if cancel {
             try check(0, selected, 0, false, false)
-            guard ink(try capture(), old) == [true, true] else { throw Failure("Escape did not restore ink") }
+            guard ink(try placementCapture(), old) == [true, true] else { throw Failure("Escape did not restore ink") }
           }
         }
       } else {
