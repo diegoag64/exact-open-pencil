@@ -17748,12 +17748,17 @@ async function styledLabelKeys(browser, engine) {
     await tab.locator('[data-revision="5"][data-dirty="false"][aria-busy="false"]').waitFor();
     const saved = ["AX test", [[0, 2, true, false], [3, 4, false, true]]];
     assert.deepEqual(await content(), saved);
+    const workspace = tab.locator("[data-revision][data-selection]");
+    const label = await workspace.getAttribute("data-selection");
+    assert.ok(label, "saved label selected");
+    // Undo at the saved checkpoint already exits text editing. Escape on the idle canvas deselects the label.
     await tab.keyboard.press("ControlOrMeta+z");
-    await tab.keyboard.press("Escape");
-    await tab.locator('[data-revision="6"][aria-busy="false"]').waitFor();
+    await tab.locator('[data-revision="6"][aria-busy="false"] canvas:focus').waitFor();
+    assert.equal(await workspace.getAttribute("data-selection"), label, "Undo keeps the saved label selected");
     assert.deepEqual(await content(), original);
     await tab.getByTestId("redo").click();
     await tab.locator('[data-revision="7"][aria-busy="false"]').waitFor();
+    assert.equal(await workspace.getAttribute("data-selection"), label, "Redo keeps the saved label selected");
     assert.deepEqual(await content(), saved);
     const holdSave = async () => {
       await tab.evaluate(() => {
