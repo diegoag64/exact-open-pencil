@@ -738,13 +738,13 @@ function startNumberScrub(field, event) {
 }
 
 // NumberField counts horizontal CSS pixels, excluding samples inside the initial dead zone.
-function scrubNumber(drag, x, current, min, step, max) {
+function scrubSteps(drag, x) {
   const dx = x - drag.last;
   drag.last = x;
   if (!drag.moved && Math.abs(x - drag.start) <= 2) return;
   drag.moved = true;
   drag.distance += dx;
-  return normalizeNumberValue(Math.min(max ?? Infinity, Math.max(min, current + Math.round(drag.distance) * step)));
+  return Math.round(drag.distance);
 }
 
 const canvasSpacingTickHalf = 12;
@@ -2650,9 +2650,10 @@ class Workspace {
       field.onpointermove = event => {
         const draft = this.styleDraft, drag = draft?.drag;
         if (draft?.field !== field || drag?.pointer !== event.pointerId) return;
-        const value = scrubNumber(drag, event.clientX, draft.current, min, step, draft.max);
-        if (value === undefined) return;
+        const steps = scrubSteps(drag, event.clientX);
+        if (steps === undefined) return;
         field.style.cursor = "ew-resize";
+        const value = normalizeNumberValue(Math.min(draft.max ?? Infinity, Math.max(min, draft.current + steps * step)));
         field.value = String(value);
         const underline = this.lengthInputs.includes(field);
         draft.changed = draft.mixed || (underline
@@ -10924,8 +10925,10 @@ class Workspace {
       };
       input.onpointermove = event => {
         if (drag?.pointer !== event.pointerId) return;
-        const value = scrubNumber(drag, event.clientX, current, 0, 1);
-        if (value === undefined) return;
+        const steps = scrubSteps(drag, event.clientX);
+        if (steps === undefined) return;
+        // Rounding an unchanged FIG float would commit an edit and detach its variable.
+        const value = steps === 0 ? current : normalizeNumberValue(Math.max(0, current + steps));
         input.value = String(value);
         void scrubSpacing(draft, value);
       };

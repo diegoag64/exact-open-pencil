@@ -353,11 +353,11 @@ try {
         await move(to - from, to - from === 40 ? 10 : 4);
         await expect(editor).toHaveValue(String(Math.max(0, to)));
       };
-      const release = async () => {
+      const release = async (selected = column) => {
         await page.mouse.up();
         await expect(editor).toHaveCount(0);
         await expect(canvas).toBeFocused();
-        await expect(column).toHaveAttribute("aria-pressed", "true");
+        await expect(selected).toHaveAttribute("aria-pressed", "true");
       };
       await expect(editor).toHaveCount(0);
       await open(marks[0], start);
@@ -511,15 +511,29 @@ try {
       assert.deepEqual(await edits(), [command(value), command(0), { kind: "undo" }, { kind: "undo" },
         { kind: "redo" }, { kind: "redo" }]);
       if (gapEditor && canvasGap === "column") {
-        await page.locator(".layers button").filter({ hasText: /^Compact$/ }).click();
+        const layer = page.locator(".layers button").filter({ hasText: /^Compact$/ });
+        await layer.click();
         await idle(6);
         assert.equal(overlaps.length, 2);
-        for (const { mark, anchor } of overlaps) {
+        for (const { mark, anchor, start } of overlaps) {
           await open(mark, start, editor, "first gap priority");
           await checkAnchor(anchor);
           await close("Escape");
         }
-        await open(overlaps[0].mark, start);
+        const first = overlaps[0];
+        if (scrubField) {
+          const before = await edits();
+          await open(first.mark, first.start);
+          const move = await pressField();
+          await move(6);
+          await expect(editor).not.toHaveValue(String(first.start));
+          await move(0);
+          await expect(editor).toHaveValue(String(first.start));
+          await release(layer);
+          await idle(6);
+          assert.deepEqual(await edits(), before, "Returning to a fractional gap must preserve its binding");
+        }
+        await open(first.mark, first.start);
         await editor.fill("10");
         await close("Enter");
         await idle(7);
