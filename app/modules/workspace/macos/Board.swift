@@ -5357,7 +5357,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       state?.tour == false && engine != nil
   }
 
-  private func transferCanvas(_ action: String, board: NSPasteboard? = nil, files: [URL] = [],
+  private func transferCanvas(_ action: String, board: NSPasteboard? = nil, pasteInPlace: Bool = false, files: [URL] = [],
                               drop: (pane: Int, page: String, point: CGPoint)? = nil,
                               imageCrop: (nodeId: String, crop: [String: Double])? = nil,
                               imageReplacement: (nodeId: String, file: ScopedFile)? = nil,
@@ -5425,7 +5425,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           guard !closed, afterTransfer == nil else { return }
           message["files"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
         }
-        reply = try await engine.transfer(message, id: id, writingTo: action == "paste" ? nil : board)
+        reply = try await engine.transfer(message, id: id, writingTo: action == "paste" ? nil : board, pasteInPlace: pasteInPlace)
       } catch where afterTransfer != nil || closed {
         return
       } catch where imageCrop != nil {
@@ -7372,6 +7372,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
     if hasMarkedText(), modifiers.isDisjoint(with: [.command, .control]) { return false }
     if !modifiers.isEmpty, moveLabel(event) { return true }
+    if modifiers == [.command, .shift], !canReplaceText, canvasTransferFocused,
+       textShortcut(event, "v", code: 9) {
+      if !event.isARepeat { transferCanvas("paste", board: canvasClipboard(), pasteInPlace: true) }
+      return true
+    }
     if modifiers == .command, canReplaceText || canvasTransferFocused {
       if textShortcut(event, "x", code: 7) {
         if !event.isARepeat { cut(nil) }

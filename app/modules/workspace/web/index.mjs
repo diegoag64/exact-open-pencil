@@ -25,7 +25,7 @@ import { easingControls, easingEdit, showEasing } from "./variable-easing.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
 import { createRoomId, createRoomLink, generateGuestName, listCommentThreads, nameForGuest, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
-import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, reportStockPhotoUse, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
+import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, readWebTransfer, reportStockPhotoUse, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageCropFields = ["x", "y", "width", "height"];
@@ -5205,7 +5205,7 @@ class Workspace {
     this.imageCropForm.hidden = true;
     this.cropImageButton.setAttribute("aria-expanded", "false");
   }
-  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name, onCommit }) {
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name, onCommit, pasteInPlace = false }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
     const contents = channel && Promise.withResolvers();
@@ -5237,7 +5237,9 @@ class Workspace {
           x: -left / scale, y: -top / scale,
           width: canvas.clientWidth / scale, height: canvas.clientHeight / scale,
         } : undefined;
-        await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
+        const contents = pasteInPlace ? await readWebTransfer() : input;
+        if (this.closed || tab.worker.transferAbort.signal.aborted || this.tabs.get(this.active) !== tab) return;
+        await this.applyOnce(null, { op: "transfer", action, input: contents, pasteInPlace, point, transferPort: channel?.port2,
           nodeId, crop, bytes, mimeType, resetCrop, name, viewport,
           revision: this.state.revision, pane: this.state.activePane });
         onCommit?.();
