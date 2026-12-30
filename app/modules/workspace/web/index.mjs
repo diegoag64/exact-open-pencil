@@ -3572,6 +3572,7 @@ class Workspace {
       if (!demo) {
         const recovery = this.recoverDrafts().catch(error => {
           if (!this.closed) this.notice(new DocumentFailure("read", error), true);
+          return false;
         });
         this.updates?.defer(recovery);
       }

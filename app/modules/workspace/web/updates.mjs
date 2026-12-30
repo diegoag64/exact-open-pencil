@@ -48,7 +48,10 @@ export function watchUpdates(root, prepareReload) {
   function defer(promise) {
     if (!promise) return;
     pendingDrafts++;
-    promise.finally(() => {
+    promise.then(ok => {
+      // Failed cleanup leaves a stale draft. Require an explicit reload
+      // for the rest of this session rather than restoring it on hide.
+      if (ok === false) return;
       pendingDrafts--;
       background();
     });

@@ -64,6 +64,10 @@ async function edit(page) {
   await page.locator('[data-dirty="false"][aria-busy="false"]').waitFor();
   await page.getByRole("button", { name: /rectangle/i }).first().click();
   await page.locator('[data-dirty="true"][aria-busy="false"]').waitFor();
+  await waitForDraft(page);
+}
+
+async function waitForDraft(page) {
   await expect.poll(() => page.evaluate(() => new Promise((resolve, reject) => {
     const request = indexedDB.open("pencil-drafts");
     request.onerror = () => reject(request.error);
@@ -433,6 +437,32 @@ async function check(engine) {
     await reopened.screenshot({ path: join(work, engine + "-background.png") });
     assert.deepEqual(errors, []);
     console.log("PASS", engine, "late edit blocks reload until Save Copy, X = 24 reopens offline");
+
+    // An Undo can make the graph clean while its recovery copy is stale.
+    await context.setOffline(false);
+    unavailable = false;
+    site = engineSite = first;
+    assert.equal(await update(reopened), "installed");
+    await reload(reopened).waitFor();
+    await reopened.getByTestId("home").click();
+    await reopened.getByTestId("home-new-design").click();
+    await reopened.getByRole("button", { name: /rectangle/i }).first().click();
+    await waitForDraft(reopened);
+    await reopened.evaluate(() => {
+      const remove = IDBObjectStore.prototype.delete;
+      IDBObjectStore.prototype.delete = function (id) {
+        if (this.transaction.db.name === "pencil-drafts")
+          throw new DOMException("Draft deletion failed", "UnknownError");
+        return remove.call(this, id);
+      };
+    });
+    await reopened.getByTestId("undo").click();
+    await reopened.locator('[data-dirty="false"][aria-busy="false"]').waitFor();
+    await expect(reopened.locator("output.error")).toContainText("Draft deletion failed");
+    await protectedInBackground(reopened, "failed Undo cleanup");
+    assert.equal(navigations.length, 3);
+    assert.deepEqual(errors, []);
+    console.log("PASS", engine, "failed draft cleanup after Undo prevents automatic reload");
   } finally {
     heldEngine?.release.resolve();
     heldEngine = undefined;
