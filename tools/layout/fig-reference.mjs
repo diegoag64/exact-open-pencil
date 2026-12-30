@@ -24,7 +24,8 @@ const crossGap = step === "21";
 const navigation = step === "33";
 const panSpacing = step === "34";
 const sizeLimit = { 35: "minWidth", 36: "maxWidth", 37: "minHeight", 38: "maxHeight", 39: "current",
-  40: "previewMinHeight", 41: "previewMaxHeight", 42: "previewMinWidth" }[step];
+  40: "previewMinHeight", 41: "previewMaxHeight", 42: "previewMinWidth", 43: "previewMaxWidth" }[step];
+const unpaddedWidth = sizeLimit === "maxWidth" || sizeLimit === "previewMaxWidth";
 const cancelSpacing = step === "32" || navigation;
 const gapEditor = step === "30" || step === "31" || ((cancelSpacing || panSpacing) && canvasMode === "column");
 const canvasGap = step === "20" || crossGap || gapEditor;
@@ -61,12 +62,13 @@ const frame = graph.createNode("FRAME", page.id, {
   ...(["8", "9"].includes(step) || canvasPadding ? { primaryAxisSizing: "HUG", counterAxisSizing: "HUG" } : {}),
   ...(step === "9" ? { paddingRight: 12 } : {}),
   ...(sizeLimit ? { counterAxisSizing: "HUG", counterAxisAlign: "CENTER", paddingRight: 8.75 } : {}),
-  ...(step === "36" ? { paddingLeft: 0, paddingRight: 0 } : {}),
-  ...(["37", "38", "39", "40", "41", "42"].includes(step) ? {
+  ...(unpaddedWidth ? { paddingLeft: 0, paddingRight: 0 } : {}),
+  ...(sizeLimit && Number(step) >= 37 ? {
     primaryAxisSizing: "HUG", primaryAxisAlign: "CENTER", paddingBottom: 8.75, minWidth: 100, maxWidth: 126,
   } : {}),
-  ...(["38", "39", "40", "41", "42"].includes(step) ? { paddingTop: 0, paddingBottom: 0, itemSpacing: 4.75, clipsContent: false } : {}),
-  ...(["39", "40", "41", "42"].includes(step) ? { minWidth: 64, minHeight: 16, maxHeight: 80 } : {}),
+  ...(sizeLimit && Number(step) >= 38 ? { itemSpacing: 4.75, clipsContent: false } : {}),
+  ...(["38", "39", "40", "41", "42"].includes(step) ? { paddingTop: 0, paddingBottom: 0 } : {}),
+  ...(sizeLimit && Number(step) >= 39 ? { minWidth: unpaddedWidth ? 16 : 64, minHeight: 16, maxHeight: 80 } : {}),
   ...(canvasPadding === "right" ? { paddingRight: 8 } : {}),
   ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
@@ -96,7 +98,7 @@ if (reorder || canvasGap) graph.createNode(canvasMode === "mixed-row" ? "ELLIPSE
 });
 graph.createNode("RECTANGLE", frame.id, {
   name: "Orange", width: flexWrap ? 56 : crossGap && canvasMode === "wrapped-row" ? 116 : 68,
-  ...(step === "36" ? { width: 88.75 } : {}),
+  ...(unpaddedWidth ? { width: 88.75 } : {}),
   height: flexWrap ? 22 : crossGap ? 20 : 16, fills: fill(1, 0.5, 0),
   ...(gridMode ? { x: 38, y: 76 } : {}),
 });
@@ -316,6 +318,7 @@ if (sizeLimit) {
       previewMinHeight: ["minHeight", 68, 116],
       previewMaxHeight: ["maxHeight", 28, 0],
       previewMinWidth: ["minWidth", 112, 236],
+      previewMaxWidth: ["maxWidth", 76, 0],
     }[sizeLimit];
     const previews = [];
     const preview = value => {
@@ -335,10 +338,12 @@ if (sizeLimit) {
       throw Error("Vue did not restore " + key + " on cancel");
     preview(first);
     commit(last);
-    if (key === "maxHeight") {
-      edit("maxWidth", 76);
-      commit(32);
-      actions.removeSizeLimit("minHeight");
+    if (key.startsWith("max")) {
+      const width = key === "maxWidth";
+      if (width) edit("minHeight", 68);
+      else edit("maxWidth", 76);
+      commit(width ? 72 : 32);
+      actions.removeSizeLimit(width ? "minWidth" : "minHeight");
       record();
       commit(0);
     } else if (key === "minWidth") {
