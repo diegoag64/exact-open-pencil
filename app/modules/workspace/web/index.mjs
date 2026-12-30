@@ -10550,7 +10550,7 @@ class Workspace {
     if (event.pointerType === "touch") return;
     const state = this.state, id = item.dataset.slideId;
     const source = state?.deckSlideEditorRows?.find(slide => slide.id === id);
-    if (!source?.canInsertRow || (this.busy && !this.slideNotesCommit) ||
+    if (!source?.canInsertRow || item.hidden || (this.busy && !this.slideNotesCommit) ||
         !this.slideFilmstripItems?.includes(item)) return;
     const { page, visit, revision, activePane = 0 } = state;
     const drag = { tab: this.active, worker: this.worker, page, visit, revision, activePane };
@@ -10565,7 +10565,7 @@ class Workspace {
     const targetAt = (x, y) => {
       const option = this.host.shadowRoot.elementFromPoint(x, y)
         ?.closest(".slide-filmstrip [data-slide-id]");
-      if (!option || option === item || !this.slideFilmstripItems?.includes(option)) return;
+      if (!option || option.hidden || option === item || !this.slideFilmstripItems?.includes(option)) return;
       const target = this.state.deckSlideEditorRows.find(slide => slide.id === option.dataset.slideId);
       if (!target?.canInsertRow) return;
       const { top, height } = option.getBoundingClientRect();
@@ -10636,7 +10636,23 @@ class Workspace {
     window.addEventListener("keydown", key, true);
     window.addEventListener("blur", cancel);
   }
-  syncSlideFilmstrip(slides, picked) {
+  setSlideFilmstripFold(rowId, folded) {
+    const current = this.slideFilmstripFold;
+    if (this.slideFilmstrip.hidden || this.presentation || current.folded.has(rowId) === folded) return;
+    this.cancelSlideFilmstripDrag();
+    if (folded) current.folded.add(rowId);
+    else current.folded.delete(rowId);
+    this.syncSlideFilmstrip(this.state.deckSlideEditorRows, this.slideNotesTarget?.id);
+  }
+  slideFilmstripFoldKey(event, rowId) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    this.setSlideFilmstripFold(rowId, event.key === "ArrowLeft");
+    return true;
+  }
+  syncSlideFilmstrip(slides, picked, revealPicked = false) {
     const strip = this.slideFilmstrip;
     strip.hidden = !slides.length;
     if (this.slideFilmstripDrag && !this.currentSlideFilmstripDrag(this.slideFilmstripDrag))
@@ -10644,29 +10660,59 @@ class Workspace {
     if (strip.hidden) {
       if (this.slideFilmstripItems) strip.replaceChildren();
       this.slideFilmstripOptions = this.slideFilmstripItems = null;
+      this.slideFilmstripGroups = this.slideFilmstripVisibleItems = null;
       this.slideFilmstripPreviews = null;
       return;
     }
+    const { page, visit, revision, activePane = 0 } = this.state;
+    const foldScope = this.slideFilmstripFold;
+    if (foldScope?.tab !== this.active || foldScope?.worker !== this.worker || foldScope?.page !== page)
+      this.slideFilmstripFold = { tab: this.active, worker: this.worker, page, folded: new Set() };
+    const current = this.slideFilmstripFold;
+    const { folded } = current;
+    const selection = JSON.stringify(this.state.selection);
+    const reveal = new Set(selection !== current.selection ? this.state.selection : []);
+    current.selection = selection;
+    if (revealPicked) reveal.add(picked);
+    const counts = new Map();
+    for (const { id, rowId } of slides) {
+      const column = counts.get(rowId) ?? 0;
+      counts.set(rowId, column + 1);
+      if (column && reveal.has(id) && folded.delete(rowId)) this.cancelSlideFilmstripDrag();
+    }
     const language = this.language ?? "en";
-    const options = JSON.stringify([language, slides.map(({ id, name, rowNumber, skipped }) => [id, name, rowNumber, skipped])]);
+    const options = JSON.stringify([language, slides.map(({ id, name, rowId, rowNumber, skipped }) => [id, name, rowId, rowNumber, skipped])]);
     if (this.slideFilmstripOptions !== options) {
       this.cancelSlideFilmstripDrag();
       const [title, skippedLabel] = slideFilmstripLabels[language] ?? slideFilmstripLabels.en;
       const [rowLabel] = slideRowLabels[language] ?? slideRowLabels.en;
       const { slideLabel } = speakerNotesLabels(language);
       const groups = new Map();
-      const items = slides.map(({ id, name, rowNumber, skipped }, index) => {
-        if (!groups.has(rowNumber)) {
+      const items = slides.map(({ id, name, rowId, rowNumber, skipped }, index) => {
+        if (!groups.has(rowId)) {
           const group = document.createElement("div");
-          const header = document.createElement("span");
+          const canFold = counts.get(rowId) > 1;
+          const header = document.createElement(canFold ? "button" : "span");
           const label = `${rowLabel} ${rowNumber.toLocaleString(language)}`;
           group.setAttribute("role", "group");
           group.setAttribute("aria-label", label);
-          header.setAttribute("aria-hidden", "true");
+          if (canFold) {
+            header.type = "button";
+            header.className = "slide-filmstrip-disclosure";
+            header.onclick = () => {
+              if (this.slideFilmstripGroups?.get(rowId)?.header === header)
+                this.setSlideFilmstripFold(rowId, !this.slideFilmstripFold.folded.has(rowId));
+            };
+            header.onkeydown = event => {
+              if (this.slideFilmstripGroups?.get(rowId)?.header === header) this.slideFilmstripFoldKey(event, rowId);
+            };
+          } else header.setAttribute("aria-hidden", "true");
           header.textContent = label;
           group.append(header);
-          groups.set(rowNumber, group);
+          groups.set(rowId, { group, header, items: [], canFold });
         }
+        const section = groups.get(rowId);
+        const lead = !section.items.length;
         const item = document.createElement("button");
         item.type = "button";
         item.dataset.slideId = id;
@@ -10687,37 +10733,57 @@ class Workspace {
         item.onpointerdown = event => this.startSlideFilmstripDrag(event, item);
         item.onclick = async event => {
           if ((event?.detail && this.suppressSlideFilmstripClick) ||
-              strip.hidden || this.slideFilmstripItems?.[index] !== item ||
+              strip.hidden || item.hidden || this.slideFilmstripItems?.[index] !== item ||
               (this.busy && !this.slideNotesCommit)) return;
           const tab = this.active, { page, visit } = this.state;
           item.focus();
           if (this.slideNotesCommit) await this.slideNotesCommit;
-          if (this.closed || this.busy || strip.hidden || this.slideFilmstripItems?.[index] !== item ||
+          if (this.closed || this.busy || strip.hidden || item.hidden || this.slideFilmstripItems?.[index] !== item ||
               tab !== this.active || page !== this.state?.page || visit !== this.state.visit) return;
           this.syncSlideNotesEditor(id);
         };
         item.onkeydown = event => {
           if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-          const target = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: slides.length - 1 }[event.key];
+          const visible = this.slideFilmstripVisibleItems;
+          const position = visible?.indexOf(item) ?? -1;
+          if (strip.hidden || position < 0) return;
+          if (lead && section.canFold && this.slideFilmstripFoldKey(event, rowId)) return;
+          const target = { ArrowUp: position - 1, ArrowDown: position + 1, Home: 0, End: visible.length - 1 }[event.key];
           if (!Number.isInteger(target)) return;
           event.preventDefault();
           event.stopPropagation();
-          if (this.slideFilmstripItems?.[index] === item) this.slideFilmstripItems[target]?.onclick();
+          visible[target]?.onclick();
         };
-        groups.get(rowNumber).append(item);
+        section.group.append(item);
+        section.items.push(item);
         return item;
       });
       strip.setAttribute("aria-label", title);
-      strip.replaceChildren(...groups.values());
+      strip.replaceChildren(...Array.from(groups.values(), ({ group }) => group));
       this.slideFilmstripOptions = options;
       this.slideFilmstripItems = items;
+      this.slideFilmstripGroups = groups;
     }
+    const [, , collapseLabel, expandLabel] = slideFilmstripLabels[language] ?? slideFilmstripLabels.en;
+    let tabStop;
+    for (const [id, { header, items, canFold }] of this.slideFilmstripGroups) {
+      const isFolded = canFold && folded.has(id);
+      if (canFold) {
+        header.setAttribute("aria-expanded", String(!isFolded));
+        header.setAttribute("aria-label", `${isFolded ? expandLabel : collapseLabel}: ${header.textContent}`);
+      }
+      for (const [index, item] of items.entries()) {
+        if (isFolded && index > 0 && this.host.shadowRoot.activeElement === item) items[0].focus();
+        item.hidden = isFolded && index > 0;
+        if (item.dataset.slideId === picked) tabStop = item.hidden ? items[0] : item;
+      }
+    }
+    this.slideFilmstripVisibleItems = this.slideFilmstripItems.filter(item => !item.hidden);
     for (const item of this.slideFilmstripItems) {
       const selected = item.dataset.slideId === picked;
       item.setAttribute("aria-selected", String(selected));
-      item.tabIndex = selected ? 0 : -1;
+      item.tabIndex = item === (tabStop ?? this.slideFilmstripVisibleItems[0]) ? 0 : -1;
     }
-    const { page, visit, revision, activePane = 0 } = this.state;
     const scope = { tab: this.active, worker: this.worker, page, visit, revision, activePane, items: this.slideFilmstripItems };
     const previous = this.slideFilmstripPreviews;
     if (previous && Object.keys(scope).every(key => scope[key] === previous[key])) return;
@@ -10789,7 +10855,7 @@ class Workspace {
     const samePage = previous?.tab === this.active && previous?.page === state.page && previous?.visit === state.visit;
     const preferred = picked ?? (samePage && previous.selected === selected ? previous.id : selected);
     const slide = slides.find(slide => slide.id === preferred) ?? slides[0];
-    this.syncSlideFilmstrip(deck ?? [], slide.id);
+    this.syncSlideFilmstrip(deck ?? [], slide.id, picked !== undefined);
     const label = this.find(".slide-notes-editor label:first-child span");
     const [rowLabel, previousRow, nextRow, newRow, placement, atEnd, beforeRow] =
       slideRowLabels[this.language] ?? slideRowLabels.en;

@@ -70,7 +70,7 @@ export function deckSlideEditorRows(graph, page, editable = () => true) {
       const locked = grid.locked || graph.getNode(node.parentId)?.locked;
       return [{ id: node.id, name: node.name, width: node.width, height: node.height,
         skipped: node.slide?.skipped === true, notes: speakerNotes(node), canResize: !locked && !node.locked,
-        rowNumber: rowIndex + 1, previousRowEndId: locked ? null : neighbor(rowEnd(-1)),
+        rowId: node.parentId, rowNumber: rowIndex + 1, previousRowEndId: locked ? null : neighbor(rowEnd(-1)),
         nextRowEndId: locked ? null : neighbor(rowEnd(1)),
         onlySlide: entries.length === 1, canInsertRow: !locked && !node.locked,
         canMoveToNewRow: !locked && !node.locked && (entries.length > 1 || rowIndex < rows.length - 1),

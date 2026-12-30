@@ -34,12 +34,13 @@ const mutations = {
   "delete-slide": ['kind: "slideDelete", id: target.id', 'kind: "slideDelete", id: target.earlierId'],
   "resize-slide": ['kind: "slideResize", id: target.id', 'kind: "slideResize", id: "blue"'],
   "resize-preset": ['width: preset.width, height: preset.height, fit', 'width: preset.width + 1, height: preset.height, fit'],
-  "filmstrip-presenter-order": ['this.syncSlideFilmstrip(deck ?? [], slide.id);',
+  "filmstrip-presenter-order": ['this.syncSlideFilmstrip(deck ?? [], slide.id, picked !== undefined);',
     'this.syncSlideFilmstrip(deck?.length ? state.presentationSlides.slides.map(({ id }) => deck.find(slide => slide.id === id)) : [], slide.id);'],
   "filmstrip-stale-thumbnail": ["Object.keys(scope).every(key => scope[key] === previous[key])",
     'Object.keys(scope).every(key => key === "page" || scope[key] === previous[key])'],
   "filmstrip-drop-side": ['y < top + height / 2 ? "before" : "after"',
     'y < top + height / 2 ? "after" : "before"'],
+  "filmstrip-fold": ["item.hidden = isFolded && index > 0", "item.hidden = false"],
   "beside-side": ['this.slideBefore, "besideId", "before"', 'this.slideBefore, "besideId", "after"'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
@@ -936,14 +937,14 @@ assert.equal(addSlide.hidden, true, "non-DECK notes editor has no Add slide acti
 assert.equal(find(".slide-moves").hidden, true, "non-DECK notes editor has no reorder buttons");
 assert.equal(skip.hidden, true, "non-DECK notes editor has no skip button");
 assert.equal(find(".slide-resize-editor").hidden, true, "non-DECK notes editor has no resize action");
-const deckRows = [{ ...editableSlides[0], rowNumber: 1, skipped: false, laterId: "green" },
-  { ...editableSlides[1], rowNumber: 1, skipped: true, earlierId: "blue" }];
+const deckRows = [{ ...editableSlides[0], rowId: "section-a", rowNumber: 1, skipped: false, laterId: "green" },
+  { ...editableSlides[1], rowId: "section-a", rowNumber: 1, skipped: true, earlierId: "blue" }];
 const deckProjection = (rows, revision = 9) => ({
   ...projection(rows.filter(slide => !slide.skipped)), revision, deckSlideEditorRows: rows,
 });
 const filmstrip = find(".slide-filmstrip");
 assert.equal(filmstrip.hidden, true, "not a DECK");
-const filmstripDeck = deckProjection([...deckRows, { ...deckRows[0], id: "red", name: "Red", rowNumber: 2 }]);
+const filmstripDeck = deckProjection([...deckRows, { ...deckRows[0], id: "red", name: "Red", rowId: "section-b", rowNumber: 2 }]);
 const requestsBeforeFilmstrip = requests.length;
 holdThumbnails = true;
 ws.update(filmstripDeck);
@@ -1033,6 +1034,56 @@ assert.equal(thumbnailRequests.length, 0, "empty decks request no thumbnails");
 holdThumbnails = false;
 console.log("PASS DECK filmstrip thumbnails include skipped slides, update by revision, and ignore stale replies");
 console.log("PASS DECK filmstrip uses editor row order, marks skipped slides, picks locally and clears on empty, page and tab changes");
+const foldRows = [...deckRows, { ...deckRows[1], id: "yellow", name: "Yellow", skipped: false },
+  filmstripDeck.deckSlideEditorRows[2]];
+const foldDeck = deckProjection(foldRows);
+const visibleFilmstrip = () => ws.slideFilmstripItems.filter(item => !item.hidden);
+ws.update(foldDeck);
+assert.equal(visibleFilmstrip().length, 4, "all slides are visible initially");
+const disclosure = () => filmstrip.children[0].children[0];
+assert.equal(disclosure().type, "button", "multi-slide section offers a disclosure");
+assert.notEqual(filmstrip.children[1].children[0].type, "button", "single-slide section needs no disclosure");
+assert.equal(disclosure().attrs["aria-expanded"], "true");
+const foldRequestStart = requests.length;
+const pressFoldKey = (item, key) => item.onkeydown({ key, preventDefault: noOp, stopPropagation: noOp });
+disclosure().onclick();
+assert.equal(disclosure().attrs["aria-expanded"], "false");
+assert.deepEqual(visibleFilmstrip().map(item => item.dataset.slideId), ["blue", "red"], "fold keeps only the section lead");
+pressFoldKey(disclosure(), "ArrowRight");
+assert.equal(visibleFilmstrip().length, 4);
+pressFoldKey(disclosure(), "ArrowLeft");
+assert.equal(visibleFilmstrip().length, 2);
+disclosure().onclick();
+assert.equal(visibleFilmstrip().length, 4);
+const [foldBlue, foldGreen, , foldRed] = ws.slideFilmstripItems;
+pressFoldKey(foldBlue, "ArrowLeft");
+assert.equal(visibleFilmstrip().length, 2);
+const reorderedFoldRows = [
+  { ...foldRows[3], rowNumber: 1 },
+  ...foldRows.slice(0, 3).map(slide => ({ ...slide, rowNumber: 2 })),
+];
+ws.update(deckProjection(reorderedFoldRows));
+assert.deepEqual(visibleFilmstrip().map(item => item.dataset.slideId), ["red", "blue"], "fold follows the section ID after renumbering");
+ws.update(foldDeck);
+const currentBlue = ws.slideFilmstripItems[0];
+pressFoldKey(currentBlue, "ArrowRight");
+assert.equal(visibleFilmstrip().length, 4);
+pressFoldKey(currentBlue, "ArrowLeft");
+pressFoldKey(currentBlue, "ArrowDown");
+assert.equal(ws.slideNotesTarget.id, foldRed.dataset.slideId, "arrow navigation passes hidden slides");
+ws.update({ ...foldDeck, selection: [foldGreen.dataset.slideId] });
+assert.equal(disclosure().attrs["aria-expanded"], "true", "canvas selection opens the hidden slide's section");
+assert.equal(ws.slideNotesTarget.id, "green");
+assert.equal(visibleFilmstrip().length, 4);
+disclosure().onclick();
+assert.equal(ws.slideNotesTarget.id, "green", "folding never replaces an inspector pick");
+assert.equal(visibleFilmstrip().length, 2);
+ws.update({ ...foldDeck, selection: ["blue", "yellow"] });
+assert.equal(visibleFilmstrip().length, 4, "reveal also considers a hidden slide in a multi-selection");
+assert.equal(ws.state.revision, foldDeck.revision);
+assert.equal(ws.state.dirty, foldDeck.dirty);
+assert.deepEqual(requests.slice(foldRequestStart).filter(({ message }) => ["apply", "saveCopy", "history"].includes(message.op)), []);
+console.log("PASS DECK filmstrip folding is view-only, survives section renumbering and reveals external picks");
 const dragDeck = { ...filmstripDeck,
   deckSlideEditorRows: filmstripDeck.deckSlideEditorRows.map(slide => ({ ...slide, canInsertRow: true })) };
 ws.update(dragDeck);
