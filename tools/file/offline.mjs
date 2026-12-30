@@ -402,6 +402,15 @@ async function check(engine) {
     assert.equal(await reopened.evaluate(() => window.activations), 1);
     await expect(x).toHaveValue("16");
     assert.equal(navigations.length, 1, "returning during activation cancels automatic navigation");
+    assert.equal(await upgraded(reopened), false, "the active worker already serves the next engine");
+    await reopened.getByRole("button", { name: "Dismiss update" }).click();
+    const chooser = reopened.waitForEvent("filechooser");
+    await reopened.getByTestId("open").click();
+    await (await chooser).setFiles(fixture);
+    await expect(reopened.locator("output.error")).toContainText("A new version of OpenPencil is ready");
+    await expect(reopened.getByTestId(/^tab-/)).toHaveCount(1);
+    await expect(reload(reopened)).toBeEnabled();
+    await expect(x).toHaveValue("16");
     await reopened.evaluate(() => window.show(false));
     await expect.poll(() => navigations.length).toBe(2);
     await openSaved(reopened, "16");

@@ -44,6 +44,14 @@ export function watchUpdates(root, prepareReload) {
   function background() {
     if (document.hidden && !pendingDrafts) take(false);
   }
+  // Activation can switch the unversioned engine URL before the editor
+  // reloads. Existing tabs can keep editing with their original workers.
+  function requireCurrentEngine() {
+    if (!taking && !activated) return;
+    showMessage(0);
+    offer();
+    throw new Error(labels[0]);
+  }
   // A clean tab can still be clearing its recovery copy after Save or Undo.
   function defer(promise) {
     if (!promise) return;
@@ -87,7 +95,7 @@ export function watchUpdates(root, prepareReload) {
         }
         if (waiting !== worker) return background();
         waiting = null;
-        activated = worker.state === "activated";
+        if (worker.state === "activated") activated = true;
         prompt.hidden = !activated;
         // A return to the foreground cancels automatic reload. Recheck
         // edits and overlays even after an explicit request.
@@ -118,5 +126,8 @@ export function watchUpdates(root, prepareReload) {
       if (document.hidden && (waiting || activated)) setTimeout(background, 0);
     }, { signal });
   });
-  return { translate, take, background, defer, unsentComments: () => showMessage(4), destroy: () => lifetime.abort() };
+  return {
+    translate, take, background, defer, requireCurrentEngine,
+    unsentComments: () => showMessage(4), destroy: () => lifetime.abort(),
+  };
 }

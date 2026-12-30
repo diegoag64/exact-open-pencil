@@ -6362,6 +6362,7 @@ class Workspace {
       // A fast worker failure would be lost if we awaited the file before attaching onerror.
       const data = file ? await file.arrayBuffer() : undefined;
       if (this.closed) return;
+      this.updates?.requireCurrentEngine();
       next = this.loading = new Worker(new URL("engine/worker.js", document.baseURI), {
         type: "module",
       });
@@ -7293,6 +7294,7 @@ class Workspace {
   async recoverDrafts() {
     for (const { id, name, bytes } of await this.drafts.recover()) {
       if (this.closed) return;
+      this.updates?.requireCurrentEngine();
       const worker = new Worker(new URL("engine/worker.js", document.baseURI), { type: "module" });
       worker.transferAbort = new AbortController();
       try {
