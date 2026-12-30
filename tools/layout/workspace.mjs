@@ -1849,17 +1849,23 @@ try {
       previewMinHeight: { field: "minHeight", first: 68, last: 116, pending: 96, skipped: 105 },
       previewMaxHeight: { field: "maxHeight", first: 28, last: 0, pending: 24, skipped: 20 },
       previewMinWidth: { field: "minWidth", first: 112, last: 236, pending: 136, skipped: 164 },
+      previewMaxWidth: { field: "maxWidth", first: 76, last: 0, pending: 64, skipped: 48 },
     }[sizeLimit];
-    const previewMax = liveLimit?.field === "maxHeight";
-    const previewWidth = liveLimit?.field === "minWidth";
     const firstLimit = liveLimit?.field ?? (current ? "minHeight" : sizeLimit);
-    const initial = expected[0][0][dimension(firstLimit)];
+    const previewMax = liveLimit && firstLimit.startsWith("max");
+    const axis = dimension(firstLimit);
+    const vertical = axis === "height";
+    const minimum = vertical ? "minHeight" : "minWidth";
+    const initial = expected[0][0][axis];
     assert.ok(!Number.isInteger(initial), "Fixture must distinguish rounded and exact size");
     if (previewMax) {
-      assert.equal(limits[1].maxHeight, 0);
-      assert.equal(expected[1][0].height, 16);
-      assert.equal(expected[5][0].height, 0);
-    } else if (previewWidth) {
+      assert.equal(limits[1][firstLimit], 0);
+      assert.equal(limits[1][minimum], 16);
+      assert.equal(expected[1][0][axis], 16);
+      assert.equal(limits[5][firstLimit], 0);
+      assert.equal(limits[5][minimum], null);
+      assert.equal(expected[5][0][axis], 0);
+    } else if (liveLimit && !vertical) {
       assert.equal(limits[1].minWidth, 236);
       assert.equal(limits[1].maxWidth, 126);
       assert.equal(expected[1][0].width, 236);
@@ -1868,8 +1874,6 @@ try {
     } else if (liveLimit) assert.equal(limits[1].minHeight, 116);
     else assert.equal(limits[1][firstLimit], Math.round(initial));
     const maximum = sizeLimit.startsWith("max");
-    const vertical = dimension(firstLimit) === "height";
-    const minimum = vertical ? "minHeight" : "minWidth";
     const cap = vertical ? 28 : 76;
     if (sizeLimit === "maxHeight") {
       assert.equal(expected[2][0].height, cap);
@@ -2053,13 +2057,15 @@ try {
       await column.click();
       await check(1);
       if (previewMax) {
-        await change("maxWidth", 76);
-        await preview(32, 4);
-        await commit(32, "Tab");
-        await change("minHeight", null);
+        if (vertical) await change("maxWidth", 76);
+        else await change("minHeight", 68);
+        const next = vertical ? 32 : 72;
+        await preview(next, 4);
+        await commit(next, "Tab");
+        await change(minimum, null);
         await preview(0, 5);
         await commit(0, "Enter");
-      } else if (previewWidth) {
+      } else if (!vertical) {
         await change("minHeight", 68);
         await preview(104, 4);
         await commit(104, "Tab");
