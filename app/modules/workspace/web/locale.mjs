@@ -1868,6 +1868,21 @@ export const slideMoveLabels = {
   "zh-CN": ["前移", "后移"],
 };
 
+export const slideDestinationLabels = {
+  en: ["Choose destination", "Move before", "Move after"],
+  ar: ["اختر الوجهة", "نقل إلى ما قبلها", "نقل إلى ما بعدها"],
+  de: ["Ziel auswählen", "Davor verschieben", "Dahinter verschieben"],
+  es: ["Elegir destino", "Mover antes del destino", "Mover después del destino"],
+  fr: ["Choisir la destination", "Déplacer avant", "Déplacer après"],
+  it: ["Scegli destinazione", "Sposta prima della destinazione", "Sposta dopo la destinazione"],
+  ja: ["移動先を選択", "移動先の前に移動", "移動先の後に移動"],
+  ko: ["대상 선택", "대상 앞으로 이동", "대상 뒤로 이동"],
+  pl: ["Wybierz cel", "Przenieś przed", "Przenieś za"],
+  "pt-BR": ["Escolher destino", "Mover antes do destino", "Mover depois do destino"],
+  ru: ["Выберите цель", "Переместить перед", "Переместить после"],
+  "zh-CN": ["选择目标", "移至目标之前", "移至目标之后"],
+};
+
 export const slideRowLabels = {
   en: ["Row", "Move to previous row", "Move to next row", "Move to new row", "New row position", "At end", "Before row"],
   ar: ["الصف", "نقل إلى الصف السابق", "نقل إلى الصف التالي", "نقل إلى صف جديد", "موضع الصف الجديد", "في النهاية", "قبل الصف"],
