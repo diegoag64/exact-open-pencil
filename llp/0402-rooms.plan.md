@@ -27,6 +27,7 @@
 | `0402/browser-my-threads` | Only my threads in Share lists current-page conversations the guest started or replied to under their current name. The local filter follows renames, search and resolved visibility while preserving drafts and canvas pins on two WebRTC peers. (Step 18) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-thread-sort` | Share lists current-page threads newest first by default and restores oldest first locally. Equal start times keep input order. Two WebRTC peers retain independent orders and drafts through replies, filters and live edits. (Step 19) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-thread-numbers` | Share labels threads by document-wide creation order and page name. Deleted threads keep their slots. The numbers survive page changes, independent sorts and filters on two peers, and a FIG round trip. (Step 20) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-thread-pages` | Share lists threads across pages by default and restores Only current page locally. Opening a result on another page clears selection and centers its pin at the destination zoom in the active pane. Page and reply drafts survive the round trip. (Step 21) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -188,8 +189,15 @@ text. Both tabs now see #4, #5 and #1 on Page 1 and #3 on Second with
 #2 deleted. Counting live threads or displaying list positions failed
 the probe. The hostless provider limit persists.
 
-Next, port the Only current page preference from `CommentsPanel.vue` and
-the cross-page branch of `focusThread`. Check page names, selection,
-camera and drafts when opening a result from a different page.
+[Step 21 evidence](../evidence/0402.md#step-21-web-room-threads-across-pages)
+covers the move from a page-only list to all pages and a local Only
+current page filter. Opening #3 on Second cleared selection and centered
+the pin at 200%. Both drafts and the other pane survived. Forcing the
+old filter or skipping centering failed the probe. Hostless verification
+reports the same control and reachability failures on base and head.
+
+Next, port the local Hide comments action from `CommentActionsMenu.vue`
+and `CommentsLayer.vue`. Check pin and cluster visibility, opening a
+thread from Share, drafts and independent preferences on two peers.
 Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
