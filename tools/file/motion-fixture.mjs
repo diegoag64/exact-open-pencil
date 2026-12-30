@@ -137,6 +137,28 @@ if (process.argv.includes("compare")) {
     expected.order = ["Blue", "2", "Green", "Red"];
     assert.deepEqual(added, expected);
     console.log("PASS Core reopens", blank, "with one new white slide, blank settings and stable identity");
+    const duplicated = name + "-duplicate";
+    assert.deepEqual(await savedDeck(duplicated + "-undo"), original);
+    const copied = await savedDeck(duplicated);
+    assert.deepEqual(await savedDeck(duplicated + "-redo"), copied);
+    const expectedCopy = structuredClone(original);
+    const originalIds = new Set(original.layers.map(node => node.id));
+    const copies = copied.layers.filter(node => !originalIds.has(node.id));
+    assert.equal(copies.length, 3);
+    assert.equal(new Set(copies.map(node => node.id)).size, copies.length);
+    const sourceSlide = expectedCopy.layers.find(node => node.name === "Blue");
+    const sourceIndex = expectedCopy.layers.indexOf(sourceSlide);
+    const row = expectedCopy.layers.find(node => node.id === sourceSlide.parentId);
+    row.childIds.splice(1, 0, copies[0].id);
+    expectedCopy.layers.splice(sourceIndex + 3, 0, {
+      ...sourceSlide, id: copies[0].id, x: 720, childIds: copies.slice(1).map(node => node.id),
+    }, ...expectedCopy.layers.slice(sourceIndex + 1, sourceIndex + 3).map((node, index) =>
+      ({ ...node, id: copies[index + 1].id, parentId: copies[0].id })));
+    expectedCopy.order = ["Blue", "Blue", "Green", "Red"];
+    assert.deepEqual(copied, expectedCopy);
+    expectedCopy.layers[sourceIndex + 3].slide = { ...sourceSlide.slide, notes: "Copy-only cue" };
+    assert.deepEqual(await savedDeck(duplicated + "-resaved"), expectedCopy);
+    console.log("PASS Core reopens", duplicated, "with independent IDs, builds, motion and edited notes");
     assert.deepEqual(await savedDeck(name + "-undo"), original);
     const sectioned = await savedDeck(name + "-new");
     assert.deepEqual(await savedDeck(name + "-redo"), sectioned);

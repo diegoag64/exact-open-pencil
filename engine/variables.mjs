@@ -12,7 +12,7 @@ import { isLibraryCollection, TEXT_BINDABLE_FIELDS } from "@open-pencil/scene-gr
 import { TEXT_SHAPING_FIELDS } from "@open-pencil/scene-graph/fields";
 import { TEXT_PARAGRAPH_SPACING_FIELDS } from "@open-pencil/scene-graph/text";
 import {
-  easingSchema, effectBindableProperties, effectBindingTarget, formulaTypeOf,
+  easingSchema, effectBindableProperties, effectBindingTarget, everyVariableIdOf, formulaTypeOf,
   effectBindingVariableType, formatVariableFormula, getNodeExplicitVariableModeId, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
   parseVariableFormula,
   resolveVariableInModes, TEXT_CONTENT_VARIABLE_TYPES, variableColorExpressionSchema,
@@ -476,7 +476,15 @@ export function collectionError(graph, { kind, collectionId, modeId, name }) {
     return name === undefined || validName(name) ? null : "invalid";
   if (!collection.modes.some(mode => mode.modeId === modeId)) return "unknown-mode";
   if (kind === "variableCollectionModeRename" && !validName(name)) return "invalid";
-  if (kind === "variableCollectionModeRemove" && collection.modes.length <= 1) return "last-mode";
+  if (kind === "variableCollectionModeRemove") {
+    if (collection.modes.length <= 1) return "last-mode";
+    const survivors = collection.modes.filter(mode => mode.modeId !== modeId);
+    for (const id of everyVariableIdOf(graph, collectionId)) {
+      const values = graph.variables.get(id)?.valuesByMode;
+      if (values && Object.hasOwn(values, modeId) &&
+          !survivors.some(mode => Object.hasOwn(values, mode.modeId))) return "last-mode-value";
+    }
+  }
   return null;
 }
 

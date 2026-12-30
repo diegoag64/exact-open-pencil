@@ -491,9 +491,9 @@ async function withClipboard(source, target, run, validatePage, isWholeLayer) {
   const targetSession = source === target ? sourceSession : bindDocument("target", target);
   const sourceView = sourceSession.attach("clipboard");
   const targetView = source === target ? sourceView : targetSession.attach("clipboard");
-  const doc = (graph, view) => figTransferDocument({
+  const doc = (graph, view, pasteViewport) => figTransferDocument({
     graph, view, state: view.snapshot(), handleStore: owner.getHandleStore(view.snapshot().doc),
-    validatePage, isWholeLayer,
+    validatePage, isWholeLayer, pasteViewport,
   });
   try {
     await run({
@@ -505,8 +505,8 @@ async function withClipboard(source, target, run, validatePage, isWholeLayer) {
         });
         return written.figmaHtml;
       },
-      paste: html => owner.paste({
-        doc: doc(target, targetView), pageId: targetView.snapshot().page, clipboardData: event(html),
+      paste: (html, viewport) => owner.paste({
+        doc: doc(target, targetView, viewport), pageId: targetView.snapshot().page, clipboardData: event(html),
       }),
     });
   } finally {
@@ -553,6 +553,80 @@ async function repeatPair() {
   });
   editor.dispose();
   console.log("PASS repeated pair Paste targets the page after the first Paste selects two children");
+}
+
+async function pasteAfterClearing() {
+  function scene(mixed) {
+    const graph = new SceneGraph();
+    const [page] = graph.getPages();
+    const source = graph.createNode("FRAME", page.id, { x: 20, y: 30, width: 400, height: 300 });
+    const target = graph.createNode("FRAME", page.id, { x: 480, y: 10, width: 400, height: 300 });
+    const pair = [source, mixed ? target : source].map((parent, i) =>
+      graph.createNode("RECTANGLE", parent.id, { x: 40 + 140 * i, y: 60, width: 60, height: 30 }));
+    return { graph, page, source, target, pair };
+  }
+  for (const [scenario, parent, x, y] of [
+    ["deleted", "page", 60, 90],
+    ["live", "source", 40, 60],
+    ["moved", "source", 40, -80],
+    ["offscreen", "page", 1300, 2285],
+    ["selected", "target", 40, 60],
+    ["mixed", "page", 60, 90],
+  ]) {
+    const viewport = scenario === "offscreen"
+      ? { x: 1000, y: 2000, width: 800, height: 600 }
+      : { x: 0, y: 0, width: 1000, height: 600 };
+    const mixed = scenario === "mixed";
+    const reference = scene(mixed);
+    const local = scene(mixed);
+    const { graph, pair } = local;
+    const editor = createEditor({ graph: reference.graph, getViewportSize: () => viewport });
+    Object.assign(editor.state, { zoom: 1, panX: -viewport.x, panY: -viewport.y });
+    editor.select(reference.pair.map(node => node.id));
+    const { snapshot } = await editor.prepareCopy();
+    assert.ok(snapshot);
+    const projectSelection = (scene, ids) => [...ids].map(id => {
+      const { parentId, x, y } = scene.graph.getNode(id);
+      return [["page", "source", "target"].find(key => scene[key].id === parentId), x, y];
+    });
+    const expected = [[parent, x, y], [parent, mixed ? 660 : x + 140, mixed ? 70 : y]];
+    try {
+      await withClipboard(graph, graph, async ({ copy, paste, view }) => {
+        const apply = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+        const html = await copy(pair);
+        if (scenario === "deleted") {
+          reference.graph.deleteNode(reference.source.id);
+          apply({ kind: "delete", id: local.source.id });
+        }
+        if (scenario === "moved") {
+          reference.graph.updateNode(reference.source.id, { y: 170 });
+          apply({ kind: "move", id: local.source.id, x: 20, y: 170 });
+        }
+        editor.select(scenario === "selected" ? [reference.target.id] : []);
+        const selection = scenario === "selected" ? [local.target.id] : [];
+        apply({ kind: "select", ids: selection });
+        const original = [...local[parent].childIds];
+        await editor.pasteSnapshot(snapshot);
+        assert.deepEqual(projectSelection(reference, editor.state.selectedIds), expected, `Core: ${scenario}`);
+        await paste(html, viewport);
+        const inserted = view.snapshot().selection;
+        const actual = projectSelection(local, inserted);
+        console.log(`Paste after clearing (${scenario}): ${JSON.stringify(actual)}`);
+        assert.deepEqual(actual, expected, `Kiwi: ${scenario}`);
+        assert.deepEqual(local[parent].childIds, [...original, ...inserted]);
+        apply({ kind: "undo" });
+        assert.deepEqual(view.snapshot().selection, selection);
+        assert.deepEqual(local[parent].childIds, original);
+        assert.ok(inserted.every(id => !graph.getNode(id)));
+        apply({ kind: "redo" });
+        assert.deepEqual(view.snapshot().selection, inserted);
+        assert.deepEqual(local[parent].childIds, [...original, ...inserted]);
+      });
+    } finally {
+      editor.dispose();
+    }
+  }
+  console.log("PASS cleared-selection Paste matches Core for live, deleted, moved, offscreen and mixed sources and selection precedence");
 }
 
 async function pastePageContainers() {
@@ -818,6 +892,7 @@ async function unresolvedClipboardVariables() {
 await existingPageOrder();
 await flippedSourceFrame();
 await repeatPair();
+await pasteAfterClearing();
 await pastePageContainers();
 
 const errors = [];

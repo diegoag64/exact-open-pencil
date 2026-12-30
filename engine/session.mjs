@@ -299,7 +299,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAdd", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAdd", "slideDuplicate", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -1255,6 +1255,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
         return getNodeEditCapability(graph, id).reason ?? null;
       case "slideAdd":
+      case "slideDuplicate":
         if (!key(id)) return "invalid";
         if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
         if (graph.closest(id, node => node.id !== page && node.locked)) return "locked";
@@ -2070,17 +2071,19 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             intent.skipped ? "Skip slide" : "Unskip slide");
         break;
       }
-      case "slideAdd": {
+      case "slideAdd":
+      case "slideDuplicate": {
+        const duplicate = kind === "slideDuplicate";
         const anchor = graph.getNode(id);
         const row = graph.getNode(anchor.parentId);
         const grid = graph.getNode(row.parentId);
         const previousHeight = row.height;
-        function insertBlank() {
-          const slide = createSlide(graph, row.id);
+        function insertSlide() {
+          const slide = duplicate ? graph.cloneTree(id, row.id) : createSlide(graph, row.id);
           created = slide.id;
           graph.insertChildAt(created, row.id, row.childIds.indexOf(id) + 1);
           // Number only the new slide. The other names belong to the imported file.
-          graph.updateNode(created, { name: String(slideNumbers(graph, page).get(created)),
+          if (!duplicate) graph.updateNode(created, { name: String(slideNumbers(graph, page).get(created)),
             width: anchor.width, height: anchor.height });
           if (row.layoutMode === "NONE") {
             graph.updateNode(created, { x: anchor.x + anchor.width, y: anchor.y });
@@ -2090,7 +2093,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           if (grid.layoutMode === "NONE" && row.height > previousHeight) fitWrappedSection(graph, grid, row);
         }
         try {
-          editor.recordEdit({ label: "New slide", selection: "keep" }, insertBlank);
+          editor.recordEdit({ label: duplicate ? "Duplicate slide" : "New slide", selection: "keep" }, insertSlide);
         } catch (error) {
           // Core rolls back the insertion if the measured layout cannot fit.
           if (error instanceof LockedSection) return refuse("locked");
@@ -2194,7 +2197,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
     if (cursor() !== before) {
       const step = history.peekUndo();
-      if (kind === "slideAdd") slidePicks.set(step, { undo: id, redo: created });
+      if (kind === "slideAdd" || kind === "slideDuplicate") slidePicks.set(step, { undo: id, redo: created });
       if ((kind === "move" || kind === "batch") && step &&
           (!gesturedMove || step.coalesceKey === moveGesture.key)) {
         moveOwners.set(step, view.token);
@@ -2206,12 +2209,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     }
     const createdChildren = (kind === "stickyCreate" || kind === "shapeWithTextCreate")
       ? [...graph.getNode(created).childIds] : undefined;
+    const createdDescendants = kind === "slideDuplicate"
+      ? graph.flattenTree(created).map(({ node }) => node.id) : undefined;
     const creation = kind === "slotCreate" ? created : kind === "variableCollectionAdd"
       ? { created, defaultModeId: graph.variableCollections.get(created).defaultModeId }
       : kind === "componentPropertyExpose" || kind === "variantPropertyAdd" ? { propertyId: created } : { created };
     if (kind !== "replaceFindMatches" || cursor() !== before) {
       journal.push({ view: view.token, intent, ...creation,
         ...(createdChildren && { createdChildren }),
+        ...(createdDescendants && { createdDescendants }),
         ...(imported && { imported: importedTokenIds(graph, imported) }) });
     }
     return { ...metadata(view), ...creation, ...imported,
@@ -2747,7 +2753,7 @@ function* replaySteps(session, log, graph) {
     ids = new Map(),
     views = new Map();
   function remap(intent, handle) {
-    if (["slideAdd", "slideNotes", "slideSkip", "slideReorder", "slideNewRow", "slideMoveRow"].includes(intent.kind)) {
+    if (["slideAdd", "slideDuplicate", "slideNotes", "slideSkip", "slideReorder", "slideNewRow", "slideMoveRow"].includes(intent.kind)) {
       const next = { ...intent };
       for (const field of ["id", "beforeId", "besideId", "afterId"]) {
         if (ids.has(next[field])) next[field] = ids.get(next[field]);
@@ -2825,6 +2831,10 @@ function* replaySteps(session, log, graph) {
         if (entry.createdChildren) {
           const { childIds } = graph.getNode(result.created);
           entry.createdChildren.forEach((id, index) => ids.set(id, childIds[index]));
+        }
+        if (entry.createdDescendants) {
+          const descendants = graph.flattenTree(result.created);
+          entry.createdDescendants.forEach((id, index) => ids.set(id, descendants[index].node.id));
         }
         if (entry.propertyId) ids.set(entry.propertyId, result.propertyId);
         if (entry.defaultModeId) ids.set(entry.defaultModeId, result.defaultModeId);

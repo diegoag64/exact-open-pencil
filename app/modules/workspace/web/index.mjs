@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDestinationLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
@@ -1372,15 +1372,24 @@ class DocumentFailure extends Error {
   }
 }
 
-// A default switch reorders both mode names and values. Move siblings around
-// the active row so the browser neither drops nor commits a draft on removal.
-function reorderAroundFocus(rows, keys, keyFor) {
-  if (rows.length !== keys.length || rows.every((row, i) => keyFor(row) === keys[i])) return;
-  const focused = rows.find(row => row.matches(":focus-within"));
-  if (!focused) return;
+function reconcileVariableRows(parent, rows, keys, keyFor, create, cancelFocus) {
+  if (rows.length === keys.length && rows.every((row, i) => keyFor(row) === keys[i])) return;
   const byKey = new Map(rows.map(row => [keyFor(row), row]));
-  const ordered = keys.map(key => byKey.get(key));
-  if (ordered.some(row => !row)) return;
+  const ordered = keys.map((key, i) => byKey.get(key) ?? create(i));
+  const kept = new Set(ordered);
+  let focused;
+  for (const row of rows) {
+    if (kept.has(row)) {
+      if (row.matches(":focus-within")) focused = row;
+    } else {
+      if (row.matches(":focus-within")) cancelFocus();
+      row.remove();
+    }
+  }
+  if (!focused) {
+    parent.append(...ordered);
+    return;
+  }
   const index = ordered.indexOf(focused);
   focused.before(...ordered.slice(0, index));
   focused.after(...ordered.slice(index + 1));
@@ -1637,6 +1646,7 @@ class Workspace {
             <label><span aria-live="polite"></span><select></select></label>
             <label><span></span><textarea rows="3" dir="auto"></textarea></label>
             <button type="button" class="slide-add" hidden></button>
+            <button type="button" class="slide-duplicate" hidden></button>
             <button type="button" class="slide-skip" hidden></button>
             <div class="slide-moves" hidden>
               <button type="button" class="slide-earlier"></button>
@@ -3298,7 +3308,7 @@ class Workspace {
     };
     this.variableValueGroup.onfocusout = ({ target }) => {
       if (this.valueDraft === target) this.valueDraft = null;
-      if (target.matches(".variable-formula") && !this.busy) this.inspectVariableValues();
+      if (target.matches(".variable-formula") && !target.disabled && !this.busy) this.inspectVariableValues();
     };
     this.variableValueGroup.onkeydown = event => {
       if (event.isComposing) return;
@@ -3314,6 +3324,7 @@ class Workspace {
     };
     this.variableValueGroup.onchange = ({ target }) => {
       this.valueDraft = null;
+      if (target.disabled) return;
       if (target.closest(".variable-easing")) return this.editVariableValue(target, easingEdit(target));
       this.editVariableValue(target, (variable, mode) => {
         if (target.matches(".variable-formula"))
@@ -4793,7 +4804,7 @@ class Workspace {
     this.inspectPropertyControls();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
-      this.slideAdd.disabled = this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
+      this.slideDuplicate.disabled = this.slideAdd.disabled = this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       this.slideEarlier.disabled = this.slideLater.disabled = true;
       this.slidePreviousRow.disabled = this.slideNextRow.disabled = this.slideNewRow.disabled = true;
       this.slideRowPosition.disabled = true;
@@ -6417,7 +6428,7 @@ class Workspace {
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding", "draftSizeLimit"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding",
-            "variableCollectionModeDefault", "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
+            "variableCollectionModeDefault", "variableCollectionModeRemove", "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -7788,6 +7799,10 @@ class Workspace {
     try {
       reply = await this.ask(this.worker, message);
     } catch (error) {
+      if (intent?.kind === "variableCollectionModeRemove" && error.message === "last-mode-value") {
+        this.notice((variableCollectionLabels[this.language] ?? variableCollectionLabels.en)[7], true);
+        return;
+      }
       if (intent?.kind !== "variableValue" || typeof intent.value?.formulaSource !== "string" ||
           !["invalid", "type", "cycle", "depth", "missing-value", "missing-variable", "non-finite", "formula", "read-only"]
             .includes(error.message)) throw error;
@@ -7861,6 +7876,13 @@ class Workspace {
     }
     if (intent?.kind === "reparent" && state.revision !== this.state.revision)
       tab.collapsedLayers?.delete(intent.parentId);
+    if (intent?.kind === "variableCollectionModeRemove") {
+      const { collectionId, modeId } = intent;
+      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue }) =>
+        !(collectionEdit?.kind === "variableCollectionModeRename" &&
+          collectionEdit.collectionId === collectionId && collectionEdit.modeId === modeId) &&
+        variableValue?.modeId !== modeId);
+    }
     const mark = state.findMark;
     delete state.findMark;
     this.update(state);
@@ -8942,10 +8964,16 @@ class Workspace {
     if (this.editing) this.pendingEdits.push({ collectionEdit: intent });
     else if (!this.busy) this.apply(intent);
   }
+  cancelVariableRowFocus() {
+    const focused = this.host.shadowRoot.activeElement;
+    focused.disabled = true;
+    if (this.valueDraft === focused) this.valueDraft = null;
+    this.activeCanvas().focus({ preventScroll: true });
+  }
   inspectVariableCollections() {
     const group = this.variableCollectionGroup;
     const collections = this.state?.variableCollections ?? [];
-    const [title, renameMode, addMode, duplicateMode, setDefault, defaultMode] =
+    const [title, renameMode, addMode, duplicateMode, setDefault, defaultMode, removeMode] =
       variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
     group.hidden = !collections.length;
     const key = JSON.stringify([this.active, collections.map(collection => collection.id)]);
@@ -8962,29 +8990,24 @@ class Workspace {
       const section = group.children[index];
       const disabled = readOnly || !!this.textSelection || (this.busy && !this.editing);
       this.updateCollectionField(section.firstElementChild, title, addMode, name, name, disabled);
-      if (section.matches(":focus-within"))
-        reorderAroundFocus([...section.children].slice(1), modes.map(mode => mode.id),
-          row => row.querySelector("input").dataset.modeId);
-      // Keep existing drafts focused when a mode is appended or undone.
-      while (section.children.length > modes.length + 1) section.lastElementChild.remove();
+      reconcileVariableRows(section, [...section.children].slice(1), modes.map(mode => mode.id),
+        row => row.querySelector("input").dataset.modeId, i => this.collectionField(id, modes[i].id),
+        () => this.cancelVariableRowFocus());
       modes.forEach((mode, i) => {
-        let field = section.children[i + 1];
-        if (field?.querySelector("input").dataset.modeId !== mode.id) {
-          const next = this.collectionField(id, mode.id);
-          if (field) field.replaceWith(next);
-          else section.append(next);
-          field = next;
-        }
+        const field = section.children[i + 1];
         const description = `${name} / ${mode.name}`;
         this.updateCollectionField(field, renameMode, duplicateMode, mode.name, description, disabled);
         const current = mode.id === defaultModeId;
-        const [, , button, badge] = field.children;
+        const [, , button, badge, remove] = field.children;
         button.hidden = current;
         button.disabled = disabled || current;
         button.textContent = setDefault;
         button.setAttribute("aria-label", `${setDefault}: ${description}`);
         badge.hidden = !current;
         badge.textContent = defaultMode;
+        remove.disabled = disabled || modes.length <= 1;
+        remove.textContent = removeMode;
+        remove.setAttribute("aria-label", `${removeMode}: ${description}`);
         field.querySelector("input").ariaDescription = current ? defaultMode : null;
       });
     });
@@ -9012,7 +9035,8 @@ class Workspace {
     } else {
       field.classList.add("collection-mode");
       field.append(label, action({ kind: "variableCollectionModeDuplicate", collectionId, modeId }),
-        action({ kind: "variableCollectionModeDefault", collectionId, modeId }), document.createElement("span"));
+        action({ kind: "variableCollectionModeDefault", collectionId, modeId }), document.createElement("span"),
+        action({ kind: "variableCollectionModeRemove", collectionId, modeId }));
     }
     return field;
   }
@@ -9223,11 +9247,9 @@ class Workspace {
     const choices = (browsed ? [browsed] : this.state?.variableValues ?? []).flatMap(variable =>
       variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type, !!mode.alias]) })));
     group.hidden = !choices.length;
-    if (group.matches(":focus-within"))
-      reorderAroundFocus([...group.children], choices.map(choice => choice.key), row => row.dataset.key);
-    if (group.children.length !== choices.length ||
-        choices.some(({ key }, index) => group.children[index].dataset.key !== key)) {
-      group.replaceChildren(...choices.map(({ variable, mode, key }) => {
+    reconcileVariableRows(group, [...group.children], choices.map(choice => choice.key), row => row.dataset.key,
+      index => {
+        const { variable, mode, key } = choices[index];
         const label = document.createElement("div");
         label.dataset.key = key;
         const name = document.createElement("span");
@@ -9274,8 +9296,7 @@ class Workspace {
         source.dataset.modeId = mode.id;
         label.append(literal, source);
         return label;
-      }));
-    }
+      }, () => this.cancelVariableRowFocus());
     const formulaOptions = [new Option(editFormula, "")];
     choices.forEach(({ variable, mode }, index) => {
       const controls = group.children[index].children;
@@ -10045,6 +10066,7 @@ class Workspace {
     this.slideNotesPicker = this.find(".slide-notes-editor select");
     this.slideNotesField = this.find(".slide-notes-editor textarea");
     this.slideAdd = this.find(".slide-add");
+    this.slideDuplicate = this.find(".slide-duplicate");
     this.slideSkipButton = this.find(".slide-skip");
     this.slideMoves = this.find(".slide-moves");
     this.slideEarlier = this.find(".slide-earlier");
@@ -10078,6 +10100,7 @@ class Workspace {
           target.id !== current.id || target[field] !== current[field]) return;
       if (typeof target.skipped !== "boolean" || this.presentation || this.busy || button.disabled) return;
       if (field === "add") return this.apply({ kind: "slideAdd", id: target.id });
+      if (field === "duplicate") return this.apply({ kind: "slideDuplicate", id: target.id });
       if (field === "besideId")
         return this.apply({ kind: "slideMoveRow", id: target.id, besideId: target.besideId, side });
       if (field === "beforeId") return this.apply({ kind: "slideNewRow", id: target.id,
@@ -10088,6 +10111,7 @@ class Workspace {
       return this.apply({ kind: "slideSkip", id: target.id, skipped: !target.skipped });
     };
     this.slideAdd.onclick = () => editSlide(this.slideAdd, "add");
+    this.slideDuplicate.onclick = () => editSlide(this.slideDuplicate, "duplicate");
     this.slideSkipButton.onclick = () => editSlide(this.slideSkipButton, "skipped");
     this.slideEarlier.onclick = () => editSlide(this.slideEarlier, "earlierId");
     this.slideLater.onclick = () => editSlide(this.slideLater, "laterId");
@@ -10198,8 +10222,8 @@ class Workspace {
     if (!samePage || previous.id !== slide.id || previous.notes !== notes) field.value = notes;
     const { skipped, earlierId, laterId, previousRowEndId, nextRowEndId, canMoveToNewRow } = slide;
     const skip = this.slideSkipButton;
-    this.slideAdd.hidden = this.slideMoves.hidden = skip.hidden = typeof skipped !== "boolean";
-    this.slideAdd.disabled = !slide.canInsertRow || !!this.busy;
+    this.slideDuplicate.hidden = this.slideAdd.hidden = this.slideMoves.hidden = skip.hidden = typeof skipped !== "boolean";
+    this.slideDuplicate.disabled = this.slideAdd.disabled = !slide.canInsertRow || !!this.busy;
     skip.disabled = skip.hidden || !!this.busy;
     this.slideEarlier.disabled = !earlierId || !!this.busy;
     this.slideLater.disabled = !laterId || !!this.busy;
@@ -10223,6 +10247,7 @@ class Workspace {
     this.slideNewRow.disabled = beforeId ? destination.disabled : !canMoveToNewRow || !!this.busy;
     if (!skip.hidden) {
       this.slideAdd.textContent = slideAddLabels[this.language] ?? slideAddLabels.en;
+      this.slideDuplicate.textContent = slideDuplicateLabels[this.language] ?? slideDuplicateLabels.en;
       const labels = slideSkipLabels[this.language] ?? slideSkipLabels.en;
       skip.textContent = labels[Number(skipped)];
       [this.slideEarlier.textContent, this.slideLater.textContent] = slideMoveLabels[this.language] ?? slideMoveLabels.en;
