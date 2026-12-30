@@ -1,6 +1,8 @@
 import { isEqual } from "es-toolkit/predicate";
 import { filename } from "pathe/utils";
+import { getNodeEditCapability } from "@open-pencil/core";
 import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
+import { clipboardPlacement, createClipboardPlacementActions } from "../node_modules/@open-pencil/core/dist/editor/clipboard/placement.js";
 import { createSVGNodes, loadSVGStyles } from "@open-pencil/core/io/formats/svg";
 // The icons barrel also loads symbol fonts, which this worker does not use.
 import { createIconifyProvider } from "../node_modules/@open-pencil/core/dist/icons/provider.js";
@@ -15,7 +17,6 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
 import { convertColor } from "@open-pencil/scene-graph/color";
 import { BLACK } from "@open-pencil/scene-graph/constants";
-import { getAxisAlignedBoundsInParent } from "@open-pencil/scene-graph/coordinate";
 import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
@@ -27,6 +28,7 @@ import { mapVariableValueReferences, variableValueReferences } from "@open-penci
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { inflateSync } from "fflate";
 import { preflight } from "./archive.mjs";
+import { plainFrame } from "./session.mjs";
 import { checkSize, decodeFigmaHtmlPayload, DEFAULT_MAX_PAYLOAD_BYTES, wrapFigmaClipboardHtml } from "./transfer-format.mjs";
 import { fetchIconSet, visibleImageFillIndex } from "./transfer-media.mjs";
 import { TransferError } from "./transfer.mjs";
@@ -248,18 +250,42 @@ async function checkClipboardExpansion(binary, maxBytes, signal) {
   }
 }
 
-function centerOffscreenRoots(graph, rootIds, viewport) {
-  const { x, y, width, height } = viewport;
-  if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0 || !rootIds.length) return;
-  const roots = rootIds.map(id => graph.getNode(id));
-  const box = getAxisAlignedBoundsInParent(roots, graph.rootId, graph);
-  if (box.x < x + width && x < box.x + box.width && box.y < y + height && y < box.y + box.height) return;
-  const dx = x + (width - box.width) / 2 - box.x;
-  const dy = y + (height - box.height) / 2 - box.y;
-  for (const node of roots) graph.updateNode(node.id, { x: node.x + dx, y: node.y + dy });
+// Only the current selection can supply a destination. Serialized clipboard
+// data (including the legacy JSON format) cannot name a live parent.
+const destinationFrame = Symbol("destinationFrame");
+
+function placeAcrossPages({ graph, rootIds }, viewport, frame, sources = []) {
+  if (!rootIds.length) return;
+  const { x, y, width, height } = viewport ?? { x: 0, y: 0 };
+  const visible = [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0;
+  const placement = createClipboardPlacementActions({
+    graph, state: { zoom: 1, panX: -x, panY: -y },
+    getViewportSize: () => visible ? viewport : { width: 0, height: 0 },
+  });
+  const page = graph.getNode(rootIds[0]).parentId;
+  if (!frame) {
+    placement.placePasted(rootIds, { sources: [] }, page);
+    return;
+  }
+  if (!Array.isArray(sources) || (sources.length && sources.length !== rootIds.length)) throw bad();
+  for (const source of sources) {
+    if (source !== null && (typeof source?.id !== "string" ||
+        ![source.box?.x, source.box?.y].every(Number.isFinite)))
+      throw bad();
+  }
+  // Copy writes canvas coordinates. Fit each source group against the
+  // destination in that space before converting just the roots to local XY.
+  const target = graph.createNode("FRAME", page, {
+    x: frame.x, y: frame.y, width: frame.width, height: frame.height,
+  });
+  placement.placePasted(rootIds, { sources }, target.id);
+  for (const id of rootIds) {
+    const node = graph.getNode(id);
+    graph.updateNode(id, { x: node.x - frame.x, y: node.y - frame.y });
+  }
 }
 
-async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetColorSpace, state, viewport) {
+async function decodeClipboard({ meta, binary }, { maxBytes, signal }, destination, state, viewport) {
   const kiwi = figFileKind(binary) === "design";
   if (!kiwi && meta.dataType !== "scene") throw unsupported();
   if (typeof meta.fileKey !== "string" || !meta.fileKey || !Number.isSafeInteger(meta.pasteID) ||
@@ -303,8 +329,13 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
   const sourceDocId = typeof source?.doc === "string" ? source.doc : undefined;
   const sourcePageId = typeof source?.page === "string" ? source.page : undefined;
   // Translate the detached fragment once, before allocating IDs and recording Paste.
-  if (viewport && sourceDocId === state.doc && sourcePageId && sourcePageId !== state.page)
-    centerOffscreenRoots(graph, rootIds, viewport);
+  let frame;
+  if (sourceDocId === state.doc && sourcePageId && sourcePageId !== state.page) {
+    const selected = state.selection?.length === 1 && destination.getNode(state.selection[0]);
+    if (selected?.parentId === state.page && plainFrame(selected) && getNodeEditCapability(destination, selected.id).editable)
+      frame = selected;
+    placeAcrossPages(fragment, viewport, frame, source.sources);
+  }
   const nodes = [], seen = new Set();
   const pending = rootIds.map(id => [id, sourcePageId]).reverse();
   for (const id of [...dependencyPageIds].reverse()) {
@@ -324,7 +355,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
     const captured = capture(node, graph);
     for (const fill of captured.props.fills) {
       if (fill.type === "SOLID")
-        fill.color = convertColor(fill.color, graph.documentColorSpace, targetColorSpace, "map");
+        fill.color = convertColor(fill.color, graph.documentColorSpace, destination.documentColorSpace, "map");
     }
     const dependencyIds = node.componentId ? [node.componentId] : undefined;
     nodes.push({ id, parentId, x, y, childIds, name, text, dependencyIds, ...captured });
@@ -333,7 +364,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, targetCol
   const variableResources = graph.variables.size || graph.variableCollections.size ? {
     collections: [...graph.variableCollections.values()], variables: [...graph.variables.values()],
   } : undefined;
-  return { sourcePageId, sourceDocId, nodes, variableResources };
+  return { sourcePageId, sourceDocId, nodes, variableResources, [destinationFrame]: frame?.id };
 }
 
 export function editableImageFillIndex(graph, node, page) {
@@ -458,12 +489,13 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         }
       }
       copyTransferVariables(graph, scene, scene.getAllNodes());
+      const { sources } = clipboardPlacement(graph, roots.map(root => graph.getNode(root.id)));
       await initCodec();
       const html = await buildFigmaClipboardHTML(roots, scene);
       ensureActive();
       const { meta, binary } = decodeFigmaHtmlPayload(html, { maxBytes });
       const clipboard = wrapFigmaClipboardHtml({ meta: {
-        ...meta, fileKey: clipboardFileKey, portSource: { doc: id, page },
+        ...meta, fileKey: clipboardFileKey, portSource: { doc: id, page, sources },
       }, binary });
       checkSize(clipboard.length, maxBytes);
       await checkClipboardExpansion(binary, maxBytes, signal);
@@ -475,7 +507,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       return previous !== null && current !== null && previous.assetType === current.assetType &&
         isEqual(previous.nodes, current.nodes) && isEqual(previous.blobs, current.blobs);
     },
-    decodeClipboard: (envelope, options) => decodeClipboard(envelope, options, graph.documentColorSpace, state, pasteViewport),
+    decodeClipboard: (envelope, options) => decodeClipboard(envelope, options, graph, state, pasteViewport),
     get nodes() { return transferNodes(); },
     nextId: () => graph.nextNodeId(issued),
     deriveId(id, allocated) {
@@ -669,12 +701,14 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
             graph.images.set(hash, bytes);
             addedImages.push(hash);
           }
-          for (const [id, { type, parent, props }] of created) graph.createNode(type, parent, props, id);
+          const frame = payload?.[destinationFrame];
+          for (const [id, { type, parent, props }] of created)
+            graph.createNode(type, parent === page && frame ? frame : parent, props, id);
           for (const [id, fields] of claims) {
             const node = graph.getNode(id);
             for (const field of fields) setLayerOverride(graph, node, field);
           }
-          preservePageOrder(roots);
+          if (!frame) preservePageOrder(roots);
           validatePage?.();
           return roots;
         });

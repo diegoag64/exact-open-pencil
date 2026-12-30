@@ -184,11 +184,18 @@ try {
     await expect(board).toHaveAttribute("data-selection", original.children);
     await canvas.press(mod + "+c");
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Blue");
-    for (const [name, revision] of [["Near", 0], ["Far", 3]]) {
+    const pages = ["Near", "Far", "Center", "Offset", "Inset"];
+    for (const [index, name] of pages.entries()) {
+      const revision = index * 3;
       await canvas.press("PageDown");
       await expect(page.locator("#page")).toHaveText(name);
+      const inFrame = index >= 2;
+      if (inFrame) {
+        await canvas.press(mod + "+a");
+        await expect(board).toHaveAttribute("data-selection", await board.getAttribute("data-children"));
+      }
       const before = await snapshot(revision);
-      assert.equal(before.selection, "");
+      assert.equal(before.selection, inFrame ? before.children : "");
       assert.equal(before.dirty, String(revision > 0));
       await canvas.press(mod + "+v");
       const pasted = await snapshot(revision + 1);
@@ -196,7 +203,7 @@ try {
       assert.equal(pasted.undo, "Paste");
       assert.equal(pasted.dirty, "true");
       assert.equal(pasted.selection.split(",").length, 2);
-      assert.equal(pasted.children, before.children + "," + pasted.selection);
+      assert.equal(pasted.children, inFrame ? before.children : before.children + "," + pasted.selection, name);
       await canvas.press(mod + "+z");
       const undone = await snapshot(revision + 2);
       for (const field of ["page", "children", "selection", "dirty", "undo"])
@@ -206,10 +213,15 @@ try {
       const restored = await snapshot(revision + 3);
       for (const field of ["page", "children", "selection", "dirty", "undo", "redo"])
         assert.equal(restored[field], pasted[field], name + " Redo " + field);
+      if (name === "Offset") {
+        await page.evaluate(() => navigator.clipboard.writeText("Awaiting frame copy"));
+        await canvas.press(mod + "+c");
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Blue");
+      }
     }
     await page.screenshot({ path: proof, animations: "disabled" });
     await page.getByTestId("save").click();
-    await expect(board).toHaveAttribute("data-saved", "6");
+    await expect(board).toHaveAttribute("data-saved", String(pages.length * 3));
     await expect(board).toHaveAttribute("data-dirty", "false");
     const pending = page.waitForEvent("download");
     await page.getByRole("link", { name: "Download FIG" }).click();
