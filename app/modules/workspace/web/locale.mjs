@@ -1868,6 +1868,21 @@ export const slideMoveLabels = {
   "zh-CN": ["前移", "后移"],
 };
 
+export const slideAddFirstLabels = {
+  en: "Add first slide",
+  ar: "إضافة الشريحة الأولى",
+  de: "Erste Folie hinzufügen",
+  es: "Añadir primera diapositiva",
+  fr: "Ajouter la première diapositive",
+  it: "Aggiungi la prima diapositiva",
+  ja: "最初のスライドを追加",
+  ko: "첫 슬라이드 추가",
+  pl: "Dodaj pierwszy slajd",
+  "pt-BR": "Adicionar primeiro slide",
+  ru: "Добавить первый слайд",
+  "zh-CN": "添加第一张幻灯片",
+};
+
 export const slideAddLabels = {
   en: "Add slide after",
   ar: "إضافة شريحة بعدها",

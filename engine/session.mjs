@@ -34,7 +34,7 @@ import { motionTimeline } from "@open-pencil/scene-graph/motion";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
-import { createSlide, createSlideRow, defaultSlideSettings, slideNumbers } from "@open-pencil/scene-graph/slides";
+import { createSlide, createSlideGrid, createSlideRow, defaultSlideSettings, slideNumbers } from "@open-pencil/scene-graph/slides";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
@@ -50,7 +50,7 @@ import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@op
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
 import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransition } from "./motion.mjs";
-import { deckRowTargets, deckSlideEditorRows, deckSlideTarget, presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
+import { deckRowTargets, deckSlideEditorRows, deckSlideTarget, emptyDeckTarget, presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
 import { FILE_LOAD_ORIGIN, LOCAL_ORIGIN } from "./room-info.mjs";
@@ -299,7 +299,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAdd", "slideDuplicate", "slideDelete", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -887,6 +887,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
+    if (node.type === "SLIDE" && deckSlideTarget(graph, page, id)) return true;
     if (slotOwner(graph, node)?.parentId === page &&
       !graph.closest(id, layer => layer.internalOnly)) return true;
     if (editableLabel(node, page, graph)) return true;
@@ -1254,6 +1255,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!key(id) || typeof intent.skipped !== "boolean") return "invalid";
         if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
         return getNodeEditCapability(graph, id).reason ?? null;
+      case "slideAddFirst": {
+        if (id !== undefined) return "invalid";
+        const target = emptyDeckTarget(graph, page);
+        if (!target) return "invalid";
+        if (target.locked) return "locked";
+        return getNodeEditCapability(graph, target.id).reason ?? null;
+      }
       case "slideAdd":
       case "slideDuplicate":
       case "slideDelete":
@@ -2072,6 +2080,21 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             intent.skipped ? "Skip slide" : "Unskip slide");
         break;
       }
+      case "slideAddFirst": {
+        const target = emptyDeckTarget(graph, page);
+        editor.recordEdit({ label: "New slide", selection: "restore" }, () => {
+          const grid = target.type === "SLIDE_GRID" ? target : createSlideGrid(graph, page);
+          const row = createSlideRow(graph, grid.id);
+          const slide = createSlide(graph, row.id);
+          created = slide.id;
+          graph.updateNode(created, { name: String(slideNumbers(graph, page).get(created)) });
+          if (grid.layoutMode === "NONE") placeManualSection(graph, grid, row, slide);
+          editor.runLayoutForNode(grid.id);
+          editor.select([created]);
+        });
+        pickedSlide = created;
+        break;
+      }
       case "slideAdd":
       case "slideDuplicate": {
         const duplicate = kind === "slideDuplicate";
@@ -2212,6 +2235,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (cursor() !== before) {
       const step = history.peekUndo();
       if (kind === "slideAdd" || kind === "slideDuplicate") slidePicks.set(step, { undo: id, redo: created });
+      if (kind === "slideAddFirst") slidePicks.set(step, { redo: created });
       if (kind === "slideDelete") slidePicks.set(step, { undo: id, redo: pickedSlide });
       if ((kind === "move" || kind === "batch") && step &&
           (!gesturedMove || step.coalesceKey === moveGesture.key)) {

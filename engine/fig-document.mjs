@@ -68,7 +68,7 @@ import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { resolvePresentationTransition } from "./motion.mjs";
-import { deckRowTargets, deckSlideEditorRows, presentationSlides, slideNotesTarget } from "./presentation.mjs";
+import { deckRowTargets, deckSlideEditorRows, emptyDeckTarget, presentationSlides, slideNotesTarget } from "./presentation.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
@@ -1141,6 +1141,8 @@ async function projection(index = chapter, prepared) {
     state.motionTarget = motionTarget(state);
     if (state.access === "edit") {
       const editable = id => getNodeEditCapability(graph, id).editable;
+      const emptyDeck = emptyDeckTarget(graph, state.page);
+      state.canAddFirstSlide = !!emptyDeck && !emptyDeck.locked && editable(emptyDeck.id);
       state.deckSlideEditorRows = deckSlideEditorRows(graph, state.page, editable);
       state.deckRowTargets = deckRowTargets(graph, state.page, editable);
     }
@@ -3291,7 +3293,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
       !boardEdits.has(intent.kind) && !statusEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
       !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
-      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "slideNotes", "slideSkip", "slideAdd", "slideDuplicate", "slideDelete", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
@@ -3306,11 +3308,13 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     intent = selectionTranslation(graph, current, intent, canNudge, movableLayer);
   }
   await checkNestedPlacement(current, intent);
-  if (["slideAdd", "slideDuplicate", "slideMoveRow", "slideNewRow"].includes(intent.kind)) {
+  if (["slideAddFirst", "slideAdd", "slideDuplicate", "slideMoveRow", "slideNewRow"].includes(intent.kind)) {
     // Preserve an existing grid image. Oversized imports can already be
     // presenter-only, so keep their slide editing available.
-    const grid = graph.closest(intent.id, node => node.type === "SLIDE_GRID");
-    if (grid && published.has(grid.id)) await withEditTrial(grid, current.page, intent, checkTrialRaster);
+    const grid = intent.kind === "slideAddFirst" ? emptyDeckTarget(graph, current.page)
+      : graph.closest(intent.id, node => node.type === "SLIDE_GRID");
+    if (grid?.type === "SLIDE_GRID" && published.has(grid.id))
+      await withEditTrial(grid, current.page, intent, checkTrialRaster);
   }
   const layoutTarget = ["layout", "resize"].includes(intent.kind) ? graph.getNode(intent.id) : null;
   const layoutRoot = !layoutTarget ? null : intent.kind === "layout" && intent.field === "childOrder"
