@@ -10556,40 +10556,51 @@ class Workspace {
     const drag = { tab: this.active, worker: this.worker, page, visit, revision, activePane };
     if (!this.currentSlideFilmstripDrag(drag)) return;
     const { pointerId, clientX, clientY } = event;
+    let lastX = clientX, lastY = clientY;
     let moved = false, released = false, hit;
     const clearDrop = () => {
       if (hit) delete hit.dataset.drop;
       hit = null;
     };
-    const targetAt = event => {
-      const option = this.host.shadowRoot.elementFromPoint(event.clientX, event.clientY)
+    const targetAt = (x, y) => {
+      const option = this.host.shadowRoot.elementFromPoint(x, y)
         ?.closest(".slide-filmstrip [data-slide-id]");
       if (!option || option === item || !this.slideFilmstripItems?.includes(option)) return;
       const target = this.state.deckSlideEditorRows.find(slide => slide.id === option.dataset.slideId);
       if (!target?.canInsertRow) return;
       const { top, height } = option.getBoundingClientRect();
-      const side = event.clientY < top + height / 2 ? "before" : "after";
+      const side = y < top + height / 2 ? "before" : "after";
       if (target.id === (side === "before" ? source.laterId : source.earlierId)) return;
       return { option, besideId: target.id, side };
     };
-    const move = event => {
-      if (released || event.pointerId !== pointerId) return;
-      if (event.buttons === 0 || !this.currentSlideFilmstripDrag(drag) ||
-          (this.busy && !this.slideNotesCommit)) return cancel();
-      if (!moved && Math.hypot(event.clientX - clientX, event.clientY - clientY) < 4) return;
-      moved = this.suppressSlideFilmstripClick = true;
+    const canUpdateDrop = () => this.currentSlideFilmstripDrag(drag) && (!this.busy || this.slideNotesCommit);
+    const updateDrop = () => {
       clearDrop();
-      const target = targetAt(event);
+      const target = targetAt(lastX, lastY);
       if (!target) return;
       hit = target.option;
       hit.dataset.drop = target.side;
+    };
+    const move = event => {
+      if (released || event.pointerId !== pointerId) return;
+      if (event.buttons === 0 || !canUpdateDrop()) return cancel();
+      lastX = event.clientX;
+      lastY = event.clientY;
+      if (!moved && Math.hypot(lastX - clientX, lastY - clientY) < 4) return;
+      moved = this.suppressSlideFilmstripClick = true;
+      updateDrop();
+    };
+    const scroll = () => {
+      if (!moved || released) return;
+      if (!canUpdateDrop()) return cancel();
+      updateDrop();
     };
     const cancel = () => this.cancelSlideFilmstripDrag();
     const finish = async event => {
       if (released || event.pointerId !== pointerId) return;
       released = true;
       const target = event.type === "pointerup" && moved &&
-        this.currentSlideFilmstripDrag(drag) && targetAt(event);
+        this.currentSlideFilmstripDrag(drag) && targetAt(event.clientX, event.clientY);
       clearDrop();
       if (!target) return cancel();
       if (this.slideNotesCommit) await this.slideNotesCommit;
@@ -10610,6 +10621,7 @@ class Workspace {
     };
     drag.cleanup = () => {
       clearDrop();
+      this.slideFilmstrip.removeEventListener("scroll", scroll);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
@@ -10617,6 +10629,7 @@ class Workspace {
       window.removeEventListener("blur", cancel);
     };
     this.slideFilmstripDrag = drag;
+    this.slideFilmstrip.addEventListener("scroll", scroll);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);

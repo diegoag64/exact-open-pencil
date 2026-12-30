@@ -38,8 +38,8 @@ const mutations = {
     'this.syncSlideFilmstrip(deck?.length ? state.presentationSlides.slides.map(({ id }) => deck.find(slide => slide.id === id)) : [], slide.id);'],
   "filmstrip-stale-thumbnail": ["Object.keys(scope).every(key => scope[key] === previous[key])",
     'Object.keys(scope).every(key => key === "page" || scope[key] === previous[key])'],
-  "filmstrip-drop-side": ['event.clientY < top + height / 2 ? "before" : "after"',
-    'event.clientY < top + height / 2 ? "after" : "before"'],
+  "filmstrip-drop-side": ['y < top + height / 2 ? "before" : "after"',
+    'y < top + height / 2 ? "after" : "before"'],
   "beside-side": ['this.slideBefore, "besideId", "before"', 'this.slideBefore, "besideId", "after"'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
@@ -1039,6 +1039,11 @@ ws.update(dragDeck);
 let [, dragSkipped, dragRed] = ws.slideFilmstripItems;
 assert.equal(typeof dragRed.onpointerdown, "function", "filmstrip option starts a pointer drag");
 const pointerWindow = new Map();
+const stripListeners = new Map();
+filmstrip.addEventListener = (type, listener) => stripListeners.set(type, listener);
+filmstrip.removeEventListener = (type, listener) => {
+  if (stripListeners.get(type) === listener) stripListeners.delete(type);
+};
 globalThis.window = {
   addEventListener(type, listener) { pointerWindow.set(type, listener); },
   removeEventListener(type, listener) { if (pointerWindow.get(type) === listener) pointerWindow.delete(type); },
@@ -1069,6 +1074,22 @@ await sendPointer("pointerup");
 assert.deepEqual(dragEdits.splice(0), [{ kind: "slideMoveRow", id: "red", besideId: "green", side: "after" }]);
 assert.equal(dragSkipped.dataset.drop, undefined);
 assert.equal(pointerWindow.size, 0);
+const [dragBlue] = ws.slideFilmstripItems;
+dragBlue.getBoundingClientRect = () => ({ top: 125, height: 40 });
+const hitTest = ws.host.shadowRoot.elementFromPoint;
+filmstrip.scrollTop = 40;
+ws.host.shadowRoot.elementFromPoint = (x, y) => x === 10 && y === 135
+  ? { closest: () => filmstrip.scrollTop ? dragSkipped : dragBlue } : null;
+dragToSkipped();
+filmstrip.scrollTop = 0;
+stripListeners.get("scroll")?.();
+assert.equal(dragBlue.dataset.drop, "before", "scroll moves the marker to the slide under the stationary pointer");
+assert.equal(dragSkipped.dataset.drop, undefined);
+await sendPointer("pointerup", { clientX: 10 });
+assert.deepEqual(dragEdits.splice(0), [{ kind: "slideMoveRow", id: "red", besideId: "blue", side: "before" }]);
+assert.equal(dragBlue.dataset.drop, undefined);
+assert.equal(stripListeners.size, 0);
+ws.host.shadowRoot.elementFromPoint = hitTest;
 for (const cancel of ["self", "outside", "protected", "pointercancel", "released", "Escape", "blur",
   "revision", "page", "visit", "tab", "busy", "presentation", "hidden"]) {
   ws.update(dragDeck);
@@ -1095,6 +1116,7 @@ for (const cancel of ["self", "outside", "protected", "pointercancel", "released
   assert.equal(dragSkipped.dataset.drop, undefined, cancel);
   assert.deepEqual(dragEdits, [], cancel);
   assert.equal(pointerWindow.size, 0, cancel);
+  assert.equal(stripListeners.size, 0, cancel);
   if (cancel === "tab") ws.activate("one", true);
   ws.busy = false;
   ws.presentation = null;
