@@ -402,6 +402,9 @@ button:disabled {cursor:default;color:var(--muted)}
 .padding-toggle[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 input:enabled {color:var(--surface)}
 input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums}
+.variable-collections {margin-block:12px;align-items:end}
+.variable-collections label {min-width:0;overflow-wrap:anywhere}
+.collection-name {grid-column:1/-1}
 .variable-browser {margin-block:12px}
 .variable-browser label,.variable-browser select {display:block}
 .variable-browser label + label,.variable-browser select {margin-top:4px}
