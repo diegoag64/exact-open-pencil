@@ -2064,6 +2064,21 @@ export const roomCommentLabels = {
   "zh-CN": ["评论列表", "添加评论", "发表评论", "无法发表评论。请重试。"],
 };
 
+export const roomCopyTextLabels = {
+  "en": "Copy text",
+  "ar": "نسخ النص",
+  "de": "Text kopieren",
+  "es": "Copiar texto",
+  "fr": "Copier le texte",
+  "it": "Copia testo",
+  "ja": "テキストをコピー",
+  "ko": "텍스트 복사",
+  "pl": "Kopiuj tekst",
+  "pt-BR": "Copiar texto",
+  "ru": "Копировать текст",
+  "zh-CN": "复制文本",
+};
+
 export const roomHideLabels = {
   "en": "Hide comments",
   "ar": "إخفاء التعليقات",
