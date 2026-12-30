@@ -225,10 +225,18 @@ component. A same-document paste can place a group in a selected plain
 page frame. Unsupported contents and malformed group records are
 refused before the source or destination changes.
 
+[Step 31 ordinary vector placement](../evidence/0209.md#step-31)
+extends same-document Kiwi Paste to ordinary `VECTOR` layers in a
+selected unlocked, untransformed, non-auto-layout page frame. A vector
+stays selectable in Layers and on the canvas, including beside rectangles
+and nested frames. Cut checks the vector's ancestors before writing
+the clipboard. Vector point editing and broader frame targets are not
+part of this step.
+
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
-Selecting and editing ordinary vectors inside frames and verification
-against live Figma remain open.
+Vector point editing inside mixed frames and verification against live
+Figma remain open.
 Broader instance features and packaged media workflows remain open;
 `0209/transfer` remains unmeasured.

@@ -412,8 +412,12 @@ function clipboardPageGroup(node) {
   return node.type === "GROUP" && !node.internalOnly && !node.isMask && !node.skew && node.layoutMode === "NONE";
 }
 
+function clipboardFrameVector(node) {
+  return node.type === "VECTOR" && vectorLayer(node);
+}
+
 function clipboardFrameChild(node) {
-  return clipboardPageShape(node) || clipboardPageGroup(node);
+  return clipboardPageShape(node) || clipboardPageGroup(node) || clipboardFrameVector(node);
 }
 
 function projectComponentProperties(node) {
@@ -949,16 +953,17 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!sectionDepth && !row.nested && simpleFrame(n) && (n.layoutMode !== "NONE" || row !== rows[0])) {
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
+      const hasVector = !auto && plainFrame(n) && children.some(clipboardFrameVector);
       const contents = auto ? (supportedCardChildren(children, true, true) ? children : []) : children.filter(c =>
         frameShape(c) || (plainFrame(n) && clipboardFrameChild(c)) ||
         (plainFrame(n) && c.type === "TEXT" && !c.skew && !c.isMask && !c.internalOnly) ||
         (c.type === "FRAME" && vectorArtworkChildren(graph, c)));
-      if (contents.length && (contents.length === children.length || (!auto && contents.some(clipboardPageGroup)))) {
+      if (contents.length && (contents.length === children.length || hasVector || (!auto && contents.some(clipboardPageGroup)))) {
         row.clip = clipsChildren(n);
         row.ownsGaps = auto || contents.length !== children.length;
         if (!auto) row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
         // Skip whole cards on misses only when no paint can escape the box.
-        row.childrenInside = contents.every(c => !c.visible || (c.type !== "GROUP" && !c.rotation && !c.skew &&
+        row.childrenInside = contents.every(c => !c.visible || (c.type !== "GROUP" && c.type !== "VECTOR" && !c.rotation && !c.skew &&
           !c.strokes.some(paintShows) && c.x >= 0 && c.y >= 0 &&
           c.x + c.width <= n.width && c.y + c.height <= n.height));
         row.firstOnTop = auto && n.itemReverseZIndex;
@@ -978,6 +983,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       // pointer search follows first-on-top stacking.
       if (sectionDepth && n.layoutMode !== "NONE" && n.itemReverseZIndex) row.firstOnTop = true;
       const children = graph.getChildren(n.id);
+      const hasVector = !row.nested && plainFrame(n) && children.some(clipboardFrameVector);
       // Up to three frame levels in a section (rows, row, card).
       // Keep deeper or unsupported subtrees atomic.
       const enclosing = root ?? n;
@@ -1009,8 +1015,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         hitRows(row.coverage, 0, true);
       }
       row.hasPaint = (!supported && !row.coverage) || n.fills.some(paintShows) || n.strokes.some(paintShows);
-      if (children.length && supported) {
-        const parts = children.map(part);
+      const projectedChildren = supported ? children : hasVector ? children.filter(supportedChild) : [];
+      if (projectedChildren.length) {
+        const parts = projectedChildren.map(part);
         if (row.nested) {
           row.contents = parts;
           if (sectionDepth) row.clip = clipsChildren(n);
@@ -1021,7 +1028,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         }
         for (let i = 0; i < parts.length; i++) {
           hitRows([parts[i]], sectionDepth ? sectionDepth + 1 : 0, false, world, frameDepth + 1,
-            enclosing, ox + children[i].x, oy + children[i].y);
+            enclosing, ox + projectedChildren[i].x, oy + projectedChildren[i].y);
         }
       }
     }
@@ -1030,7 +1037,11 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     const line = simpleLine(n) && graph.getNode(n.parentId)?.type === "CANVAS";
     if (vectorLayer(n)) {
       if (!n.visible) row.hidden = true;
-      else if (n.type === "VECTOR" && world) row.boxHit = true;
+      else if (n.type === "VECTOR" && (world || (isTransformed(n) && row.nested &&
+          plainFrame(graph.getNode(n.parentId)) && !vectorArtworkChildren(graph, graph.getNode(n.parentId))))) {
+        if (!world && isTransformed(n)) Object.assign(row, projectedBox(n, graph, row));
+        row.boxHit = true;
+      }
       else if (n.type === "VECTOR" && (n.width === 0 || n.height === 0) && n.strokes.some(paintShows)) {
         if (!world && (n.rotation || n.skew)) Object.assign(row, projectedBox(n, graph, row));
         row.boxHit = true;
