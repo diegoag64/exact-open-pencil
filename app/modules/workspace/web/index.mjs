@@ -8162,7 +8162,11 @@ class Workspace {
     if (request?.op === "fonts") this.slideFilmstripPreviews = null;
     this.update(state);
     if (createdVariable) this.variableValueGroup.scrollIntoView({ block: "nearest" });
-    if (state.pickedSlide) this.syncSlideNotesEditor(state.pickedSlide);
+    if (state.pickedSlide) this.syncSlideNotesEditor(state.pickedSlide, intent?.kind !== "slideResize");
+    else if (request?.op === "revealFind") {
+      const { nodeId } = request.match;
+      if (state.deckSlideEditorRows?.some(slide => slide.id === nodeId)) this.syncSlideNotesEditor(nodeId);
+    }
     if (decodeError) throw decodeError;
     return mark;
   }
@@ -10694,9 +10698,8 @@ class Workspace {
       this.slideFilmstripFold = { tab: this.active, worker: this.worker, page, folded: new Set() };
     const current = this.slideFilmstripFold;
     const { folded } = current;
-    const selection = JSON.stringify(this.state.selection);
-    const reveal = new Set(selection !== current.selection ? this.state.selection : []);
-    current.selection = selection;
+    const reveal = new Set(this.state.selection.filter(id => !current.selection?.has(id)));
+    current.selection = new Set(this.state.selection);
     if (revealPicked) reveal.add(picked);
     const counts = new Map();
     for (const { id, rowId } of slides) {
@@ -10850,7 +10853,7 @@ class Workspace {
       this.slideFilmstripDrawing = false;
     }
   }
-  syncSlideNotesEditor(picked) {
+  syncSlideNotesEditor(picked, revealPicked = picked !== undefined) {
     const state = this.state;
     const addFirst = this.slideAddFirst;
     addFirst.hidden = this.presentation || !state?.canAddFirstSlide;
@@ -10879,7 +10882,7 @@ class Workspace {
     const samePage = previous?.tab === this.active && previous?.page === state.page && previous?.visit === state.visit;
     const preferred = picked ?? (samePage && previous.selected === selected ? previous.id : selected);
     const slide = slides.find(slide => slide.id === preferred) ?? slides[0];
-    this.syncSlideFilmstrip(deck ?? [], slide.id, picked !== undefined);
+    this.syncSlideFilmstrip(deck ?? [], slide.id, revealPicked);
     const label = this.find(".slide-notes-editor label:first-child span");
     const [rowLabel, previousRow, nextRow, newRow, placement, atEnd, beforeRow] =
       slideRowLabels[this.language] ?? slideRowLabels.en;
