@@ -6428,7 +6428,7 @@ class Workspace {
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding", "draftSizeLimit"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding",
-            "variableCollectionModeDefault", "variableCollectionModeRemove", "variableCollectionRemove",
+            "variableMode", "variableCollectionModeDefault", "variableCollectionModeRemove", "variableCollectionRemove",
             "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);

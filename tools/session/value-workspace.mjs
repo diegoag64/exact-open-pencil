@@ -62,6 +62,10 @@ try {
         window.removeEffectInput = message.effectInput === true;
       if (message?.intent?.kind === "variableCollectionRemove")
         window.removeCollectionEffectInput = message.effectInput === true;
+      if (message?.intent?.kind === "variableMode") {
+        if (message.intent.modeId === null) window.clearModeEffectInput = message.effectInput === true;
+        else window.setModeEffectInput = message.effectInput === true;
+      }
       if (["variableCollectionModeRename", "variableValue"].includes(message?.intent?.kind))
         window.modeValueRequests.push(message.intent.modeId);
       if (["variableCollectionRename", "variableCollectionModeRename", "variableValue"].includes(message?.intent?.kind))
@@ -758,9 +762,12 @@ try {
     return workspace.ask(workspace.worker, { op: "apply", visit, revision, requestId: crypto.randomUUID(),
       intent: { kind: "variableMode", id, collectionId: "910:1", modeId: "910:20" } });
   }), /unknown-collection/);
+  await tab.evaluate(() => { delete window.clearModeEffectInput; });
   await themePicker.selectOption("");
   await settled();
   assert.equal(await themePicker.inputValue(), "", "clear a retained override");
+  assert.equal(await tab.evaluate(() => window.clearModeEffectInput), true,
+    "clearing a removed collection's override requests shader inputs");
   assert.equal(await tab.evaluate(() => workspace.state.variableModes
     .find(mode => mode.collectionId === "910:1").effectiveModeId), "910:20");
   await binding("fills/0/color").selectOption("");
@@ -1344,6 +1351,7 @@ try {
     });
     try {
       state = await ask("open", { name: "Effects.fig", data: await (await fetch("/effects.fig")).arrayBuffer() });
+      const { id: corner } = state.rows.find(row => row.name === "Shaded").parts.find(row => row.name === "Corner");
       const counts = [];
       for (const intent of [
         { kind: "variableValue", id: "910:9", modeId: "910:2", value: 12 },
@@ -1353,12 +1361,17 @@ try {
         { kind: "undo" },
         { kind: "variableCollectionModeRemove", collectionId: "910:1", modeId: "910:2" },
         { kind: "variableCollectionRemove", collectionId: "910:1" },
+        { kind: "undo" }, { kind: "undo" },
+        { kind: "variableMode", id: corner, collectionId: "910:1", modeId: "910:3" },
+        { kind: "variableCollectionRemove", collectionId: "910:1" },
+        { kind: "variableMode", id: corner, collectionId: "910:1", modeId: null },
       ]) {
         const before = draws;
-        // Replay the inspector's flags when changing or removing the default reveals Corner.
+        // Replay the inspector's flags for collection and layer mode edits.
         const effectInput = intent.kind === "variableCollectionModeDefault" ? window.defaultEffectInput :
           intent.kind === "variableCollectionModeRemove" ? window.removeEffectInput :
-            intent.kind === "variableCollectionRemove" ? window.removeCollectionEffectInput : true;
+            intent.kind === "variableCollectionRemove" ? window.removeCollectionEffectInput :
+              intent.kind === "variableMode" ? (intent.modeId === null ? window.clearModeEffectInput : window.setModeEffectInput) : true;
         state = await ask("apply", { intent, effectInput });
         counts.push(draws - before);
       }
@@ -1369,7 +1382,10 @@ try {
   });
   assert.deepEqual(redraws.slice(0, 7), [1, 1, 1, 1, 1, 1, 1], "radius, visibility, default and removal edits redraw the enclosing shader effect");
   assert.equal(redraws[7], 0, "soft deletion keeps the bound values, so the shader does not need to redraw");
+  assert.deepEqual(redraws.slice(-3), [1, 0, 1],
+    "setting Night reveals Corner; deleting Theme keeps it visible; clearing the override hides it and redraws");
   console.log("Radius, undo, redo, visibility, default and mode removal redrew the enclosing shader effect; collection removal kept its input");
+  console.log("Setting a layer mode and clearing a removed collection's override each redrew the enclosing shader effect");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log(useWebKit ? "WebKit" : "Chromium", (useWebKit ? browser.browser() : browser).version(),
