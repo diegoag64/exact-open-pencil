@@ -504,6 +504,23 @@ export function variableDuplicateError(graph, { variableId, name }) {
   return validName(name) ? null : "invalid";
 }
 
+export function variableReorderError(graph, { collectionId, variableId, index }) {
+  const collection = graph.variableCollections.get(collectionId);
+  if (!collection || collection.deleted) return "unknown-collection";
+  const variable = graph.variables.get(variableId);
+  if (!variable || variable.deleted || variable.collectionId !== collectionId ||
+      !collection.variableIds.includes(variableId)) return "unknown-variable";
+  if (isLibraryCollection(collection)) return "read-only";
+  return Number.isSafeInteger(index) && index >= 0 ? null : "invalid";
+}
+
+export function reorderVariable(editor, { collectionId, variableId, index }) {
+  const order = [...editor.graph.variableCollections.get(collectionId).variableIds];
+  order.splice(order.indexOf(variableId), 1);
+  order.splice(index, 0, variableId);
+  editor.setVariableOrder(collectionId, order);
+}
+
 const variableNames = {
   COLOR: "New color", FLOAT: "New number", STRING: "New text",
   BOOLEAN: "New boolean", EASING: "New easing", TIMING: "New timing",
@@ -574,6 +591,10 @@ export function editCollection(editor, { kind, collectionId, modeId, name, type 
 export function unchangedVariable(graph, intent) {
   if (intent.kind === "variableRename")
     return graph.variables.get(intent.variableId).name === intent.name.trim();
+  if (intent.kind === "variableReorder") {
+    const order = graph.variableCollections.get(intent.collectionId).variableIds;
+    return order.indexOf(intent.variableId) === Math.min(intent.index, order.length - 1);
+  }
   if (intent.kind === "variableMode")
     return (graph.getNode(intent.id).variableModes[intent.collectionId] ?? null) === intent.modeId;
   if (intent.kind === "variableBinding") {

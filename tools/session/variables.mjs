@@ -9,6 +9,7 @@ import { fontManager } from "@open-pencil/core/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { defaultVariableValue, resolveVariableInModes } from "@open-pencil/scene-graph/variables";
 import { characterStyles } from "../../node_modules/@open-pencil/core/dist/text/character/style.js";
+import { releaseFigArchive } from "../../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/access.js";
 import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { openArchive } from "../../engine/archive.mjs";
 import { bindDocument } from "../../engine/session.mjs";
@@ -678,9 +679,9 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
     const { undo, redo } = view.snapshot();
     equal([undo, redo], [source.undo.undoLabel, source.undo.redoLabel], label + " history");
   };
-  const reopenTwice = async (label, coreId) => {
-    let exact = (await port.save()).data, reference = (await figFormat.writeDocument(core)).data;
-    const expected = project(core, coreId);
+  const reopenTwice = async (label, coreId, archive = port, sourceGraph = core, writeCore = graph => figFormat.writeDocument(graph)) => {
+    let exact = (await archive.save()).data, reference = (await writeCore(sourceGraph)).data;
+    const expected = project(sourceGraph, coreId);
     for (let i = 1; i <= 2; i++) {
       const portCopy = await openArchive(exact);
       const coreCopy = await parseFigFile(reference, { populate: "first-page" });
@@ -689,7 +690,7 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
         equal(project(coreCopy, coreId), expected, label + " Core reopen " + i);
         if (i === 1) {
           exact = (await portCopy.save()).data;
-          reference = (await figFormat.writeDocument(coreCopy)).data;
+          reference = (await writeCore(coreCopy)).data;
         }
       } finally {
         portCopy.close();
@@ -784,6 +785,54 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
     compare("redo duplication", coreId);
     await reopenTwice("duplication redone", coreId);
     console.log("Variable duplication FIG: independent IDs, live order, mode values and original binding match Core through undo, redo and two reopens per state");
+    send(view, { kind: "undo" });
+    source.undo.undo();
+    const { created: primitive } = send(view, { kind: "variableAdd", collectionId: collection.id, type: "FLOAT", value: 48 });
+    const alias = { aliasId: primitive };
+    send(view, setValue(width, second, alias));
+    const beforeOrder = [...created, primitive], afterOrder = [width, ...beforeOrder.filter(id => id !== width)];
+    const saved = (await port.save()).data;
+    const orderPort = await openArchive(saved), orderCore = await parseFigFile(saved, { populate: "first-page" });
+    const reorderSession = bindDocument("reorder existing FIG variables", orderPort.graph);
+    const writer = reorderSession.attach("writer"), editor = createEditor({ graph: orderCore });
+    try {
+      const original = project(orderPort.graph);
+      equal(original.variableIds, beforeOrder, "initial live order for reorder");
+      equal(original.layer, [48, { [collection.id]: second }, { width }], "bound mode for reorder");
+      equal(original.variables.find(({ id }) => id === width).valuesByMode[second], alias, "bound alias for reorder");
+      send(writer, { kind: "variableReorder", collectionId: collection.id, variableId: width, index: 0 });
+      editor.setVariableOrder(collection.id, afterOrder);
+      const retained = await parseFigFile((await figFormat.writeDocument(orderCore)).data, { populate: "first-page" });
+      try {
+        equal(project(retained), original, "pinned Core retained patch keeps the old order");
+        console.log("Pinned Core retained FIG patch keeps the old variable order");
+      } finally {
+        stopFigReaderWorker(retained);
+      }
+      const writeFull = graph => {
+        populateAllFigPages(graph);
+        releaseFigArchive(graph);
+        return figFormat.writeDocument(graph);
+      };
+      const checkOrder = async (label, variableIds) => {
+        const actual = project(orderPort.graph);
+        equal(actual, { ...original, variableIds }, label + " changes only order");
+        equal(actual, project(orderCore), label + " matches Core");
+        await reopenTwice(label, undefined, orderPort, orderCore, writeFull);
+      };
+      await checkOrder("reordered", afterOrder);
+      send(writer, { kind: "undo" });
+      editor.undo.undo();
+      await checkOrder("reorder undone", beforeOrder);
+      send(writer, { kind: "redo" });
+      editor.undo.redo();
+      await checkOrder("reorder redone", afterOrder);
+      console.log("Variable reorder FIG: order, alias, values and bound width match Core through undo, redo and two reopens per state");
+    } finally {
+      reorderSession.close();
+      orderPort.close();
+      stopFigReaderWorker(orderCore);
+    }
   } finally {
     session.close();
     port.close();
