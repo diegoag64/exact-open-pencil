@@ -1511,7 +1511,10 @@ class Workspace {
               </div>
             </div>
           </div>
-          <div class="comment-menu" role="menu" popover="auto"><button type="button" role="menuitem"></button></div>
+          <div class="comment-menu" role="menu" popover="hint">
+            <button type="button" role="menuitem" data-action="resolve"></button>
+            <button type="button" role="menuitem" data-action="hide"></button>
+          </div>
           <div class="room-panel thread-card" data-slot="comment-thread" popover="auto" role="dialog">
             <header>
               <bdi></bdi>
@@ -4837,6 +4840,15 @@ class Workspace {
       } else if (retained.next || retained.point?.history) this.previewLabel(retained);
     }
     if (followUp && !this.closed) this.command(...followUp);
+    if (!this.busy && this.pendingCommentFocus && !this.tabs.get(this.active)?.automationRefresh) {
+      const { canvas, tab } = this.pendingCommentFocus;
+      this.pendingCommentFocus = null;
+      if (!this.closed && this.active === tab && canvas === this.host.shadowRoot.activeElement) {
+        const index = this.panes.findIndex(pane => pane.canvas === canvas);
+        if (index >= 0 && this.state.paneSelections?.[index] && index !== this.state.activePane)
+          this.focusPane(index);
+      }
+    }
     this.openDrops(failure);
     if (!failure) this.redrawFonts();
     this.updates?.background();
@@ -5247,7 +5259,7 @@ class Workspace {
     this.find(".room-only-mine span").textContent = roomSearchLabels[code][2];
     this.find(".room-only-page span").textContent = roomSearchLabels[code][3];
     this.find(".room-hide-comments span").textContent = roomHideLabels[code];
-    this.find(".comment-menu button").textContent = roomHideLabels[code];
+    this.find('.comment-menu [data-action="hide"]').textContent = roomHideLabels[code];
     const room = this.tabs.get(this.active)?.room;
     if (room) this.renderRoomComments(room);
     this.labelFind();
@@ -6578,6 +6590,13 @@ class Workspace {
       if (room) this.selectRoomReply(room, null);
     };
     const card = this.threadCard = this.find(".thread-card");
+    const menu = this.find(".comment-menu");
+    menu.onbeforetoggle = event => {
+      if (event.newState !== "closed") return;
+      this.commentMenu = null;
+      menu.onkeydown = null;
+      for (const item of menu.querySelectorAll("button")) item.onclick = null;
+    };
     this.bindCommentForm(comments);
     this.bindCommentForm(card.querySelector("form"));
     card.onbeforetoggle = event => {
@@ -6821,18 +6840,22 @@ class Workspace {
   roomDraftKey(thread) {
     return JSON.stringify([this.state.page, thread?.id]);
   }
-  toggleRoomResolution(room, thread, comments = this.find(".room-comments")) {
+  toggleRoomResolution(room, thread, comments = this.find(".room-comments"), pane) {
     const tab = this.tabs.get(this.active);
     if (tab?.room !== room || !room.hasDocument) return;
     const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
-    const failure = () => this.roomError(comments, labels[this.language][1]);
+    const failure = () => {
+      if (pane === undefined) this.roomError(comments, labels[this.language][1]);
+      else this.notice(labels[this.language][1], true);
+    };
     if (this.busy) return failure();
-    const { page: pageId, visit } = this.state;
+    const pageId = pane === undefined ? this.state.page : thread.pageId;
+    const visit = this.state.paneVisits?.[pane] ?? this.state.visit;
     return this.run(async () => {
       comments.querySelector(".room-error").hidden = true;
       try {
         const op = thread.resolved ? "roomReopenComment" : "roomResolveComment";
-        await this.ask(tab.worker, { op, roomId: room.id, pageId, visit, threadId: thread.id });
+        await this.ask(tab.worker, { op, roomId: room.id, pageId, visit, pane, threadId: thread.id });
       } catch {
         if (!this.closed && this.tabs.get(this.active)?.room === room) failure();
       }
@@ -6976,23 +6999,67 @@ class Workspace {
     this.renderCommentPins(pane, index, room.comments);
     card.querySelector("textarea").focus({ preventScroll: true });
   }
-  openCommentMenu(event, pane, pin) {
+  focusCommentCanvas(canvas) {
+    if (this.busy || this.tabs.get(this.active)?.automationRefresh)
+      this.pendingCommentFocus = { canvas, tab: this.active };
+    canvas.focus({ preventScroll: true });
+  }
+  focusCommentMark(pane, id) {
+    const mark = pane.pinState?.marks.find(({ button, members }) =>
+      !button.inert && members.some(({ thread }) => thread.id === id));
+    if (mark) mark.button.focus({ preventScroll: true });
+    else this.focusCommentCanvas(pane.canvas);
+  }
+  dismissCommentMenu() {
+    const open = this.commentMenu;
+    if (!open) return;
+    const menu = this.find(".comment-menu");
+    const focused = menu.contains(this.host.shadowRoot.activeElement);
+    menu.hidePopover();
+    if (focused) this.focusCommentCanvas(open.pane.section.isConnected ? open.pane.canvas : this.activeCanvas());
+  }
+  renderCommentMenu(thread) {
+    const open = this.commentMenu;
+    const menu = this.find(".comment-menu");
+    let resolve = menu.querySelector('[data-action="resolve"]');
+    if (open.thread.resolved !== thread.resolved) {
+      const next = resolve.cloneNode(false);
+      const focused = this.host.shadowRoot.activeElement === resolve;
+      resolve.replaceWith(next);
+      resolve = next;
+      if (focused) resolve.focus({ preventScroll: true });
+    }
+    open.thread = thread;
+    const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
+    resolve.textContent = labels[this.language][0];
+    resolve.onclick = () => {
+      menu.hidePopover();
+      this.focusCommentMark(open.pane, thread.id);
+      this.toggleRoomResolution(open.room, thread, undefined, open.index);
+    };
+  }
+  openCommentMenu(event, pane, index, pin, thread) {
     event.preventDefault();
     event.stopPropagation();
-    if (this.drag || this.resizing) return;
+    const room = this.tabs.get(this.active)?.room;
+    if (this.drag || this.resizing || !room?.hasDocument) return;
     const menu = this.find(".comment-menu");
-    const hide = menu.querySelector("button");
-    menu.onbeforetoggle = e => {
-      if (e.newState === "closed") {
-        menu.onkeydown = null;
-        hide.onclick = null;
-      }
-    };
+    const hide = menu.querySelector('[data-action="hide"]');
+    const visit = this.state.paneVisits?.[index] ?? this.state.visit;
+    this.commentMenu = { room, pane, index, thread, visit };
+    this.renderCommentMenu(thread);
     menu.onkeydown = e => {
       if (e.key === "Escape" || e.key === "Tab") {
-        if (e.key === "Escape") e.preventDefault();
+        e.preventDefault();
+        e.stopPropagation();
         menu.hidePopover();
-        (pin.isConnected ? pin : pane.canvas).focus({ preventScroll: true });
+        this.focusCommentMark(pane, thread.id);
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+        e.preventDefault();
+        const [first, last] = menu.querySelectorAll("button");
+        (e.key === "Home" || (e.key !== "End" && e.target === last) ? first : last).focus({ preventScroll: true });
+      } else if (e.key === "Enter" && e.repeat) {
+        e.preventDefault();
       }
     };
     hide.onclick = () => {
@@ -7000,7 +7067,7 @@ class Workspace {
       pane.canvas.focus({ preventScroll: true });
       if (!this.hideComments.checked) this.hideComments.click();
     };
-    menu.showPopover();
+    menu.showPopover({ source: pin });
     menu.style.left = Math.max(4, Math.min(event.clientX, innerWidth - menu.offsetWidth - 4)) + "px";
     menu.style.top = Math.max(4, Math.min(event.clientY, innerHeight - menu.offsetHeight - 4)) + "px";
     hide.focus({ preventScroll: true });
@@ -7028,14 +7095,22 @@ class Workspace {
     const prior = pane.pinState;
     const drag = this.drag?.pinPane === pane ? this.drag : null;
     const open = this.openPin?.pane === pane ? this.openPin : null;
+    const menu = this.commentMenu?.pane === pane ? this.commentMenu : null;
     if (!comments?.length || this.hideComments.checked || this.state.tour || this.presentation?.activePane === index || !pane.scale) {
+      if (menu) this.dismissCommentMenu();
       drag?.cancel();
       if (open) this.threadCard.hidePopover();
-      if (prior) pane.pins.replaceChildren();
+      if (prior) {
+        if (pane.pins.contains(this.host.shadowRoot.activeElement)) this.focusCommentCanvas(pane.canvas);
+        pane.pins.replaceChildren();
+      }
       delete pane.pinState;
       return;
     }
     const page = (this.state.panePages?.[index] ?? this.state).page;
+    const visit = this.state.paneVisits?.[index] ?? this.state.visit;
+    if (menu && (menu.room !== this.tabs.get(this.active)?.room || menu.visit !== visit || menu.thread.pageId !== page))
+      this.dismissCommentMenu();
     const showResolved = this.find(".room-show-resolved input").checked;
     const active = open?.thread;
     const preview = this.panPreview(pane);
@@ -7060,7 +7135,12 @@ class Workspace {
         prior.showResolved === showResolved && prior.scale === scale && prior.language === this.language)
       return prior.marks.forEach(clip);
     drag?.cancel();
-    const visible = comments.filter(thread => thread.pageId === page && (showResolved || !thread.resolved));
+    const visible = comments.filter(thread => !thread.deleted && thread.pageId === page && (showResolved || !thread.resolved));
+    if (menu && this.commentMenu === menu) {
+      const current = visible.find(thread => thread.id === menu.thread.id);
+      if (current) this.renderCommentMenu(current);
+      else this.dismissCommentMenu();
+    }
     // Check focus at paint time. The user may have moved it while the
     // camera was in flight, or the first member may still be clustered.
     const focused = this.host.shadowRoot.activeElement;
@@ -7113,7 +7193,7 @@ class Workspace {
       pin.setAttribute("aria-expanded", String(thread === active));
       pin.popoverTargetElement = this.threadCard;
       pin.dataset.slot = "comment-pin";
-      pin.oncontextmenu = event => this.openCommentMenu(event, pane, pin);
+      pin.oncontextmenu = event => this.openCommentMenu(event, pane, index, pin, thread);
       pin.toggleAttribute("data-resolved", thread.resolved);
       pin.setAttribute("aria-label", threadLabel(thread));
       pin.style.left = thread.x * scale + "px";
@@ -7128,7 +7208,8 @@ class Workspace {
     marks.forEach(clip);
     marks.sort((a, b) => Number(b.members.length > 1) - Number(a.members.length > 1));
     pane.pins.replaceChildren(...marks.map(mark => mark.button));
-    nextFocus?.focus({ preventScroll: true });
+    if (nextFocus && !nextFocus.inert) nextFocus.focus({ preventScroll: true });
+    else if (focusId) this.focusCommentCanvas(pane.canvas);
   }
   renderRoomComments(room) {
     this.find(".room-comments .room-error").hidden = true;
@@ -9670,6 +9751,7 @@ class Workspace {
       this.find("main").replaceChildren(this.find(".notices"), build(this.state.layout, []).element,
         this.find(".mode-tools"), this.find(".spec-source"),
         this.find(".statuses-dialog"), this.find(".status-menu"));
+      this.dismissCommentMenu();
       this.labelPanes();
     }
     this.panes.slice(0, count).forEach(({ section, activate }, index) => {
@@ -11557,7 +11639,7 @@ class Workspace {
       this.hoverPoint = { index, offsetX: event.offsetX, offsetY: event.offsetY };
     };
     c.onfocus = () => {
-      if (this.state?.paneSelections && index !== this.state.activePane)
+      if (this.pendingCommentFocus?.canvas !== c && this.state?.paneSelections && index !== this.state.activePane)
         this.focusPane(index);
     };
     const guideTarget = pane.guideTarget = e => {
