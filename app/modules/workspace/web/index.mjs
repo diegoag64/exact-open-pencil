@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideDestinationLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideDestinationLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
@@ -1306,6 +1306,7 @@ const sizes = ["100", "110", "125", "150"];
 const pixelSnapKey = "pencil.snapToPixelGrid";
 const minimapKey = "pencil.showMinimap";
 const showResolvedKey = "pencil.showResolvedComments";
+const hideCommentsKey = "pencil.hideComments";
 const onlyMineKey = "pencil.onlyMyThreads";
 const onlyPageKey = "pencil.onlyCurrentPage";
 const commentSortKey = "pencil.commentSort";
@@ -1483,6 +1484,7 @@ class Workspace {
                 <label class="room-filter room-show-resolved"><input type="checkbox"><span></span></label>
                 <label class="room-filter room-only-mine"><input type="checkbox"><span></span></label>
                 <label class="room-filter room-only-page"><input type="checkbox"><span></span></label>
+                <label class="room-filter room-hide-comments"><input type="checkbox"><span></span></label>
                 <p class="room-no-matches" role="status"></p>
                 <ol aria-labelledby="room-comments-title" aria-live="polite"></ol>
                 <form>
@@ -1495,6 +1497,7 @@ class Workspace {
               </div>
             </div>
           </div>
+          <div class="comment-menu" role="menu" popover="auto"><button type="button" role="menuitem"></button></div>
           <div class="room-panel thread-card" data-slot="comment-thread" popover="auto" role="dialog">
             <header>
               <bdi></bdi>
@@ -1941,7 +1944,7 @@ class Workspace {
     this.bindFileMenu();
     // Chromium does not always light-dismiss a popover on secondary press.
     this.dismissMapMenu = e => {
-      const menu = this.find(".map-menu:popover-open, .vectorize-menu:popover-open");
+      const menu = this.find(".map-menu:popover-open, .vectorize-menu:popover-open, .comment-menu:popover-open");
       if (menu && !e.composedPath().includes(menu)) menu.hidePopover();
     };
     document.addEventListener("pointerdown", this.dismissMapMenu, true);
@@ -5228,6 +5231,8 @@ class Workspace {
     this.find(".room-show-resolved span").textContent = roomReopenLabels[code][2];
     this.find(".room-only-mine span").textContent = roomSearchLabels[code][2];
     this.find(".room-only-page span").textContent = roomSearchLabels[code][3];
+    this.find(".room-hide-comments span").textContent = roomHideLabels[code];
+    this.find(".comment-menu button").textContent = roomHideLabels[code];
     const room = this.tabs.get(this.active)?.room;
     if (room) this.renderRoomComments(room);
     this.labelFind();
@@ -6530,6 +6535,18 @@ class Workspace {
     bindFilter(this.find(".room-show-resolved input"), showResolvedKey, room => this.renderRoomComments(room));
     bindFilter(onlyMine, onlyMineKey, room => this.renderRoomList(room));
     bindFilter(this.find(".room-only-page input"), onlyPageKey, room => this.renderRoomList(room));
+    this.hideComments = this.find(".room-hide-comments input");
+    bindFilter(this.hideComments, hideCommentsKey, room => {
+      this.renderRoomComments(room);
+      const target = this.hiddenPin;
+      this.hiddenPin = null;
+      if (!this.hideComments.checked && target?.room === room && target.visit === this.state.visit &&
+          target.index === (this.state.activePane ?? 0) && !this.presentation) {
+        const thread = room.comments.find(item => item.id === target.id && item.pageId === this.state.page);
+        if (thread && (!thread.resolved || this.find(".room-show-resolved input").checked))
+          this.showPinThread(this.panes[target.index], target.index, room, thread);
+      }
+    });
     const sort = this.find(".room-sort");
     try { if (localStorage.getItem(commentSortKey) === "oldest") sort.value = "oldest"; } catch {}
     sort.onchange = () => {
@@ -6737,6 +6754,7 @@ class Workspace {
   disposeRoom(tab) {
     const room = tab.room;
     if (!room) return;
+    if (this.hiddenPin?.room === room) this.hiddenPin = null;
     if (this.drag?.pinPane && tab === this.tabs.get(this.active)) this.drag.cancel();
     if (room.listener) tab.worker.removeEventListener("message", room.listener);
     if (room.cursorFrame) cancelAnimationFrame(room.cursorFrame);
@@ -6923,6 +6941,14 @@ class Workspace {
       if (!Number.isFinite(x * zoom) || !Number.isFinite(y * zoom)) return;
       void this.navigate(index, { x, y, zoom });
     }
+    // Like focusThread, center even while hidden. The card needs a visible pin.
+    if (this.hideComments.checked) {
+      this.hiddenPin = { room, index, id, visit: this.state.visit };
+      return;
+    }
+    this.showPinThread(pane, index, room, thread);
+  }
+  showPinThread(pane, index, room, thread) {
     const card = this.threadCard;
     if (this.openPin) card.hidePopover();
     this.openPin = { pane, index, thread };
@@ -6931,6 +6957,35 @@ class Workspace {
     card.showPopover();
     this.renderCommentPins(pane, index, room.comments);
     card.querySelector("textarea").focus({ preventScroll: true });
+  }
+  openCommentMenu(event, pane, pin) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.drag || this.resizing) return;
+    const menu = this.find(".comment-menu");
+    const hide = menu.querySelector("button");
+    menu.onbeforetoggle = e => {
+      if (e.newState === "closed") {
+        menu.onkeydown = null;
+        hide.onclick = null;
+      }
+    };
+    menu.onkeydown = e => {
+      if (e.key === "Escape" || e.key === "Tab") {
+        if (e.key === "Escape") e.preventDefault();
+        menu.hidePopover();
+        (pin.isConnected ? pin : pane.canvas).focus({ preventScroll: true });
+      }
+    };
+    hide.onclick = () => {
+      menu.hidePopover();
+      pane.canvas.focus({ preventScroll: true });
+      if (!this.hideComments.checked) this.hideComments.click();
+    };
+    menu.showPopover();
+    menu.style.left = Math.max(4, Math.min(event.clientX, innerWidth - menu.offsetWidth - 4)) + "px";
+    menu.style.top = Math.max(4, Math.min(event.clientY, innerHeight - menu.offsetHeight - 4)) + "px";
+    hide.focus({ preventScroll: true });
   }
   startPinDrag(press, pane, index, thread, scale, suppressClick) {
     const tab = this.tabs.get(this.active);
@@ -6955,7 +7010,7 @@ class Workspace {
     const prior = pane.pinState;
     const drag = this.drag?.pinPane === pane ? this.drag : null;
     const open = this.openPin?.pane === pane ? this.openPin : null;
-    if (!comments?.length || this.state.tour || this.presentation?.activePane === index || !pane.scale) {
+    if (!comments?.length || this.hideComments.checked || this.state.tour || this.presentation?.activePane === index || !pane.scale) {
       drag?.cancel();
       if (open) this.threadCard.hidePopover();
       if (prior) pane.pins.replaceChildren();
@@ -7035,6 +7090,7 @@ class Workspace {
       pin.setAttribute("aria-expanded", String(thread === active));
       pin.popoverTargetElement = this.threadCard;
       pin.dataset.slot = "comment-pin";
+      pin.oncontextmenu = event => this.openCommentMenu(event, pane, pin);
       pin.toggleAttribute("data-resolved", thread.resolved);
       pin.setAttribute("aria-label", threadLabel(thread));
       pin.style.left = thread.x * scale + "px";
@@ -7111,7 +7167,7 @@ class Workspace {
         void this.activateCommentMark(this.panes[active], active, this.state.page, { listedThread: thread });
       });
       open.disabled = !!this.presentation;
-      open.setAttribute("aria-haspopup", "dialog");
+      if (!this.hideComments.checked) open.setAttribute("aria-haspopup", "dialog");
       open.setAttribute("aria-label", threadLabel(thread));
       const place = document.createElement("small");
       place.id = `room-place-${index}`;
@@ -12873,6 +12929,11 @@ class Workspace {
       }
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
       const shortcut = (e.shiftKey ? "Shift+" : "") + letter.toUpperCase();
+      if (!mod && shortcut === "Shift+C" && !this.textSelection && this.tabs.get(this.active)?.room?.hasDocument) {
+        e.preventDefault();
+        if (!e.repeat) this.hideComments.click();
+        return;
+      }
       const tool = this.state.toolProfile?.toolKeys[shortcut];
       if (!mod && drawingTools.has(tool) && !this.textSelection &&
           index === (this.state.activePane ?? 0)) {
