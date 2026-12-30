@@ -528,7 +528,16 @@ async function flippedSourceFrame() {
     assert.equal(view.apply(view.request({ kind: "select", ids: [target.id] })).reason, undefined);
     await paste(html);
     const [pasted] = graph.getChildren(target.id);
-    assert.deepEqual([pasted.x, pasted.y], [300, 20]);
+    const placement = () => {
+      const { parentId, x, y, flipX } = graph.getNode(pasted.id);
+      return [parentId, x, y, flipX];
+    };
+    assert.deepEqual(placement(), [target.id, 300, 20, true]);
+    const move = { kind: "move", id: pasted.id, x: 310, y: 30 };
+    assert.equal(view.apply(view.request(move)).reason, undefined);
+    assert.deepEqual(placement(), [target.id, 310, 30, true]);
+    assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+    assert.deepEqual(placement(), [target.id, 300, 20, true]);
   });
   console.log("PASS cross-page Paste keeps the mirrored offset from a flipped frame in a section");
 }

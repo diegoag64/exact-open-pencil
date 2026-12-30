@@ -97,8 +97,9 @@ function transformedSectionFrame(graph, id, page) {
 }
 
 export function movableNestedRectangle(graph, node, page) {
+  // A mirror inherited on Paste keeps the rectangle's bounds axis-aligned.
   return node?.type === "RECTANGLE" && node.parentId !== page &&
-    node.visible && !node.locked && !node.isMask && !node.internalOnly && !isTransformed(node) &&
+    node.visible && !node.locked && !node.isMask && !node.internalOnly && !node.rotation && !node.skew &&
     (plainFrameAncestry(graph, node.parentId, page) || transformedSectionFrame(graph, node.parentId, page));
 }
 
