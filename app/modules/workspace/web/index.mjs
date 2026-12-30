@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
@@ -1647,6 +1647,7 @@ class Workspace {
             <label><span></span><textarea rows="3" dir="auto"></textarea></label>
             <button type="button" class="slide-add" hidden></button>
             <button type="button" class="slide-duplicate" hidden></button>
+            <button type="button" class="slide-delete" hidden></button>
             <button type="button" class="slide-skip" hidden></button>
             <div class="slide-moves" hidden>
               <button type="button" class="slide-earlier"></button>
@@ -4804,7 +4805,7 @@ class Workspace {
     this.inspectPropertyControls();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
-      this.slideDuplicate.disabled = this.slideAdd.disabled = this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
+      this.slideDelete.disabled = this.slideDuplicate.disabled = this.slideAdd.disabled = this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       this.slideEarlier.disabled = this.slideLater.disabled = true;
       this.slidePreviousRow.disabled = this.slideNextRow.disabled = this.slideNewRow.disabled = true;
       this.slideRowPosition.disabled = true;
@@ -10086,6 +10087,7 @@ class Workspace {
     this.slideNotesField = this.find(".slide-notes-editor textarea");
     this.slideAdd = this.find(".slide-add");
     this.slideDuplicate = this.find(".slide-duplicate");
+    this.slideDelete = this.find(".slide-delete");
     this.slideSkipButton = this.find(".slide-skip");
     this.slideMoves = this.find(".slide-moves");
     this.slideEarlier = this.find(".slide-earlier");
@@ -10120,6 +10122,7 @@ class Workspace {
       if (typeof target.skipped !== "boolean" || this.presentation || this.busy || button.disabled) return;
       if (field === "add") return this.apply({ kind: "slideAdd", id: target.id });
       if (field === "duplicate") return this.apply({ kind: "slideDuplicate", id: target.id });
+      if (field === "delete") return this.apply({ kind: "slideDelete", id: target.id });
       if (field === "besideId")
         return this.apply({ kind: "slideMoveRow", id: target.id, besideId: target.besideId, side });
       if (field === "beforeId") return this.apply({ kind: "slideNewRow", id: target.id,
@@ -10131,6 +10134,7 @@ class Workspace {
     };
     this.slideAdd.onclick = () => editSlide(this.slideAdd, "add");
     this.slideDuplicate.onclick = () => editSlide(this.slideDuplicate, "duplicate");
+    this.slideDelete.onclick = () => editSlide(this.slideDelete, "delete");
     this.slideSkipButton.onclick = () => editSlide(this.slideSkipButton, "skipped");
     this.slideEarlier.onclick = () => editSlide(this.slideEarlier, "earlierId");
     this.slideLater.onclick = () => editSlide(this.slideLater, "laterId");
@@ -10241,8 +10245,8 @@ class Workspace {
     if (!samePage || previous.id !== slide.id || previous.notes !== notes) field.value = notes;
     const { skipped, earlierId, laterId, previousRowEndId, nextRowEndId, canMoveToNewRow } = slide;
     const skip = this.slideSkipButton;
-    this.slideDuplicate.hidden = this.slideAdd.hidden = this.slideMoves.hidden = skip.hidden = typeof skipped !== "boolean";
-    this.slideDuplicate.disabled = this.slideAdd.disabled = !slide.canInsertRow || !!this.busy;
+    this.slideDelete.hidden = this.slideDuplicate.hidden = this.slideAdd.hidden = this.slideMoves.hidden = skip.hidden = typeof skipped !== "boolean";
+    this.slideDelete.disabled = this.slideDuplicate.disabled = this.slideAdd.disabled = !slide.canInsertRow || !!this.busy;
     skip.disabled = skip.hidden || !!this.busy;
     this.slideEarlier.disabled = !earlierId || !!this.busy;
     this.slideLater.disabled = !laterId || !!this.busy;
@@ -10267,6 +10271,7 @@ class Workspace {
     if (!skip.hidden) {
       this.slideAdd.textContent = slideAddLabels[this.language] ?? slideAddLabels.en;
       this.slideDuplicate.textContent = slideDuplicateLabels[this.language] ?? slideDuplicateLabels.en;
+      this.slideDelete.textContent = slideDeleteLabels[this.language] ?? slideDeleteLabels.en;
       const labels = slideSkipLabels[this.language] ?? slideSkipLabels.en;
       skip.textContent = labels[Number(skipped)];
       [this.slideEarlier.textContent, this.slideLater.textContent] = slideMoveLabels[this.language] ?? slideMoveLabels.en;

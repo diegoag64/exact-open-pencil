@@ -447,6 +447,48 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await checkPresenter([blueNotes, "Copy-only cue", greenNotes, ""], false);
   await save(duplicated + "-resaved", "deck", 1, page);
   console.log("PASS", name, "slide copy, Undo/Redo, clean reopen and independent presenter cues");
+  const deleted = name + "-delete";
+  const deleteSlide = editor.getByRole("button", { name: "Delete slide", exact: true });
+  const survivingOrder = ["Green", "Skipped", "Red"];
+  const deletionOrder = [...survivingOrder, "Blue"];
+  const checkDeleted = async picked => {
+    await expect(picker.locator("option")).toHaveText(survivingOrder);
+    await expect(picker.locator("option:checked")).toHaveText(picked);
+    await expect(editor.getByText(`Row 1 · Slide ${survivingOrder.indexOf(picked) + 1} / 3`, { exact: true })).toBeVisible();
+    await expect(editor.getByRole("textbox")).toHaveValue(picked === "Red" ? "" : greenNotes);
+    await expect(board).toHaveAttribute("aria-busy", "false");
+  };
+  async function captureDeletion(stage) {
+    if (!screenshot) return;
+    await editor.evaluate(element => element.scrollIntoView({ block: "center" }));
+    await page.screenshot({ path: screenshot + ".delete-" + stage + ".png" });
+  }
+  await open("delete-slide", "deck");
+  await expect(picker.locator("option")).toHaveText(deletionOrder);
+  await picker.selectOption({ label: "Blue" });
+  await checkPosition(2, deletionOrder);
+  const deletedId = await picker.inputValue();
+  await captureDeletion("before");
+  if (name === "deck-rows") await deleteSlide.press("Enter");
+  else await deleteSlide.click();
+  await checkDeleted("Red");
+  await save(deleted, "deck", 1, page);
+  await page.getByTestId("undo").click();
+  await checkPosition(2, deletionOrder);
+  await expect(picker).toHaveValue(deletedId);
+  await save(deleted + "-undo", "deck", 2, page);
+  await page.getByTestId("redo").click();
+  await checkDeleted("Red");
+  await captureDeletion("after");
+  await checkPresenter([greenNotes, ""]);
+  await save(deleted + "-redo", "deck", 3, page);
+  await open(deleted + "-redo", "deck");
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await checkDeleted("Green");
+  await checkPresenter([greenNotes, ""]);
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  await save(deleted + "-resaved", "deck", 0, page);
+  console.log("PASS", name, "slide and section deletion, Undo/Redo, presenter and clean reopen");
   await open("new-row", "deck");
   const newRow = editor.getByRole("button", { name: "Move to new row" });
   await checkPosition(1, initial);

@@ -159,6 +159,21 @@ if (process.argv.includes("compare")) {
     expectedCopy.layers[sourceIndex + 3].slide = { ...sourceSlide.slide, notes: "Copy-only cue" };
     assert.deepEqual(await savedDeck(duplicated + "-resaved"), expectedCopy);
     console.log("PASS Core reopens", duplicated, "with independent IDs, builds, motion and edited notes");
+    const deleted = name + "-delete";
+    const restored = await savedDeck("delete-slide");
+    assert.deepEqual(await savedDeck(deleted + "-undo"), restored);
+    const deletedGrid = restored.layers.find(node => node.type === "SLIDE_GRID");
+    const deletedRow = deletedGrid.childIds.at(-1);
+    const removed = new Set([deletedRow]);
+    restored.layers = restored.layers.filter(node => {
+      if (removed.has(node.parentId)) removed.add(node.id);
+      return !removed.has(node.id);
+    });
+    deletedGrid.childIds.pop();
+    restored.order = ["Green", "Red"];
+    for (const suffix of ["", "-redo", "-resaved"])
+      assert.deepEqual(await savedDeck(deleted + suffix), restored);
+    console.log("PASS Core reopens", deleted, "with only the picked slide tree and emptied row removed");
     assert.deepEqual(await savedDeck(name + "-undo"), original);
     const sectioned = await savedDeck(name + "-new");
     assert.deepEqual(await savedDeck(name + "-redo"), sectioned);
@@ -314,6 +329,9 @@ if (process.argv.includes("compare")) {
   orderGraph.insertChildAt(greenId, remaining.id, 0);
   orderGraph.insertChildAt(skippedId, remaining.id, 1);
   await Bun.write(fig("single-slide-row", "deck"), (await figFormat.writeDocument(orderGraph)).data);
+  orderGraph.insertChildAt(remaining.id, single.parentId, 0);
+  await Bun.write(fig("delete-slide", "deck"), (await figFormat.writeDocument(orderGraph)).data);
+  orderGraph.insertChildAt(single.id, remaining.parentId, 0);
   // The lowest row is first in presenter order and disappears when Blue leaves.
   orderGraph.updateNode(single.id, { y: 8050 });
   orderGraph.updateNode(remaining.id, { y: 20, height: 230 });

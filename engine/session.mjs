@@ -299,7 +299,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAdd", "slideDuplicate", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAdd", "slideDuplicate", "slideDelete", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -1256,6 +1256,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return getNodeEditCapability(graph, id).reason ?? null;
       case "slideAdd":
       case "slideDuplicate":
+      case "slideDelete":
         if (!key(id)) return "invalid";
         if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
         if (graph.closest(id, node => node.id !== page && node.locked)) return "locked";
@@ -2102,6 +2103,19 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         pickedSlide = created;
         break;
       }
+      case "slideDelete": {
+        const row = graph.getNode(graph.getNode(id).parentId);
+        const grid = graph.getNode(row.parentId);
+        const order = deckSlideEditorRows(graph, page);
+        const index = order.findIndex(slide => slide.id === id);
+        pickedSlide = (order[index + 1] ?? order[index - 1])?.id;
+        editor.recordEdit({ label: "Delete slide", selection: "keep" }, () => {
+          graph.deleteNode(id);
+          if (!row.childIds.length) graph.deleteNode(row.id);
+          editor.runLayoutForNode(grid.id);
+        });
+        break;
+      }
       case "slideNewRow":
       case "slideMoveRow": {
         const slide = graph.getNode(id);
@@ -2198,6 +2212,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (cursor() !== before) {
       const step = history.peekUndo();
       if (kind === "slideAdd" || kind === "slideDuplicate") slidePicks.set(step, { undo: id, redo: created });
+      if (kind === "slideDelete") slidePicks.set(step, { undo: id, redo: pickedSlide });
       if ((kind === "move" || kind === "batch") && step &&
           (!gesturedMove || step.coalesceKey === moveGesture.key)) {
         moveOwners.set(step, view.token);
@@ -2753,7 +2768,7 @@ function* replaySteps(session, log, graph) {
     ids = new Map(),
     views = new Map();
   function remap(intent, handle) {
-    if (["slideAdd", "slideDuplicate", "slideNotes", "slideSkip", "slideReorder", "slideNewRow", "slideMoveRow"].includes(intent.kind)) {
+    if (["slideAdd", "slideDuplicate", "slideDelete", "slideNotes", "slideSkip", "slideReorder", "slideNewRow", "slideMoveRow"].includes(intent.kind)) {
       const next = { ...intent };
       for (const field of ["id", "beforeId", "besideId", "afterId"]) {
         if (ids.has(next[field])) next[field] = ids.get(next[field]);
