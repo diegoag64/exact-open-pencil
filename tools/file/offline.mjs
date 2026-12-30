@@ -313,6 +313,25 @@ async function check(engine) {
     await x.press("Escape");
     await expect(x).toHaveValue("16");
     console.log("PASS", engine, "uncommitted coordinate blocks reload");
+
+    const share = reopened.getByRole("button", { name: "Share", exact: true });
+    await share.click();
+    const comment = reopened.getByRole("textbox", { name: "Add a comment" });
+    await comment.fill("Unsent");
+    await comment.press("Escape");
+    await expect(comment).toBeHidden();
+    await reload(reopened).click();
+    await expect(reopened.getByText("Send or clear unsent comments before reloading.")).toBeVisible();
+    await share.click();
+    await expect(comment).toHaveValue("Unsent");
+    await comment.fill("");
+    await comment.press("Escape");
+    const updated = reopened.waitForEvent("framenavigated", frame => frame === reopened.mainFrame());
+    await reload(reopened).click();
+    await updated;
+    assert.equal(await upgraded(reopened), true);
+    assert.deepEqual(errors, []);
+    console.log("PASS", engine, "dismissed room comment blocks reload until cleared");
   } finally {
     heldEngine?.release.resolve();
     heldEngine = undefined;

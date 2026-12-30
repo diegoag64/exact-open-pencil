@@ -15,11 +15,15 @@ export function watchUpdates(root, prepareReload) {
   root.append(prompt);
   let labels = updateLabels.en;
   let waiting, taking, activated = false;
-  let blocked = false;
+  let messageIndex = 0;
 
+  function showMessage(index) {
+    messageIndex = index;
+    message.textContent = labels[index];
+  }
   function translate(code) {
     labels = updateLabels[code] ?? updateLabels.en;
-    message.textContent = blocked ? labels[3] : labels[0];
+    showMessage(messageIndex);
     reload.textContent = labels[1];
     dismiss.setAttribute("aria-label", labels[2]);
   }
@@ -40,8 +44,7 @@ export function watchUpdates(root, prepareReload) {
     if (!taking || event.source !== taking || event.data?.type !== "OTHER_EDITORS") return;
     taking = null;
     reload.disabled = false;
-    blocked = true;
-    message.textContent = labels[3];
+    showMessage(3);
   }, { signal });
 
   navigator.serviceWorker.ready.then(registration => {
@@ -51,8 +54,7 @@ export function watchUpdates(root, prepareReload) {
       function changed() {
         if (worker.state === "installed" && registration.active) {
           waiting = worker;
-          blocked = false;
-          message.textContent = labels[0];
+          showMessage(0);
           offer();
         }
         if (worker.state !== "activated" && worker.state !== "redundant") return;
@@ -85,5 +87,5 @@ export function watchUpdates(root, prepareReload) {
       check();
     }, { signal });
   });
-  return { translate, take, destroy: () => lifetime.abort() };
+  return { translate, take, unsentComments: () => showMessage(4), destroy: () => lifetime.abort() };
 }

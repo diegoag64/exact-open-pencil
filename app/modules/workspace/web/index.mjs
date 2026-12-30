@@ -3594,6 +3594,12 @@ class Workspace {
     if (this.closed || this.early || this.busy || this.drag || this.resizing || this.pendingInput() ||
         this.pendingEdits.length || this.pendingClose || this.inspectorBlocksNavigation() ||
         this.find(overlay) || document.querySelector(overlay)) return false;
+    // A dismissed composer keeps its drafts in memory, even on other tabs.
+    // Check them before Save Copy or Discard could close the owning tab.
+    if ([...this.tabs.values()].some(tab => tab.room?.drafts.size)) {
+      this.updates.unsentComments();
+      return false;
+    }
     for (const [id, tab] of this.tabs) {
       if (tab.state?.dirty) {
         if (confirm && !tab.automationRefresh) this.closeTab(id, false, false, true);

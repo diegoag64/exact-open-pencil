@@ -67,7 +67,9 @@ passed. Hostless verify still lacks the newDesign provider.
 extends the static shell that registered no timer. Chromium and WebKit
 checked on the hour and on return, kept the dirty FIG after Cancel and
 a failed save, then reopened the saved rectangle after an offline update.
-Another same-origin window delayed activation. Exact Contract, web,
+Another same-origin window delayed activation. A focused coordinate
+and a dismissed comment draft each blocked a clean FIG reload.
+Exact Contract, web,
 macOS and test passed. Hostless verify still reported the unnamed
 combobox, occluded control and unknown termination on base and head.
 

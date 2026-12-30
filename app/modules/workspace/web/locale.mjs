@@ -1,17 +1,17 @@
 // OpenPencil updates.webUpdateReady and updates.reload, plus local shell actions.
 export const updateLabels = {
-  en: ["A new version of OpenPencil is ready", "Reload", "Dismiss update", "Close other OpenPencil tabs and try again."],
-  ar: ["إصدار جديد من OpenPencil جاهز", "إعادة التحميل", "إخفاء التحديث", "أغلق علامات تبويب OpenPencil الأخرى وحاول مرة أخرى."],
-  de: ["Eine neue Version von OpenPencil ist bereit", "Neu laden", "Update ausblenden", "Schließe die anderen OpenPencil-Tabs und versuche es erneut."],
-  es: ["Hay una nueva versión de OpenPencil lista", "Recargar", "Ocultar actualización", "Cierra las demás pestañas de OpenPencil y vuelve a intentarlo."],
-  fr: ["Une nouvelle version d’OpenPencil est prête", "Recharger", "Masquer la mise à jour", "Fermez les autres onglets OpenPencil et réessayez."],
-  it: ["È pronta una nuova versione di OpenPencil", "Ricarica", "Nascondi aggiornamento", "Chiudi le altre schede di OpenPencil e riprova."],
-  ja: ["OpenPencil の新しいバージョンの準備ができました", "再読み込み", "更新を非表示", "他の OpenPencil タブを閉じて再試行してください。"],
-  ko: ["OpenPencil의 새 버전이 준비되었습니다", "다시 불러오기", "업데이트 알림 닫기", "다른 OpenPencil 탭을 닫고 다시 시도하세요."],
-  pl: ["Nowa wersja OpenPencil jest gotowa", "Odśwież", "Ukryj aktualizację", "Zamknij pozostałe karty OpenPencil i spróbuj ponownie."],
-  "pt-BR": ["Uma nova versão do OpenPencil está pronta", "Recarregar", "Ocultar atualização", "Feche as outras abas do OpenPencil e tente novamente."],
-  ru: ["Новая версия OpenPencil готова", "Перезагрузить", "Скрыть обновление", "Закройте другие вкладки OpenPencil и повторите попытку."],
-  "zh-CN": ["OpenPencil 新版本已就绪", "重新加载", "关闭更新提示", "请关闭其他 OpenPencil 标签页后重试。"],
+  en: ["A new version of OpenPencil is ready", "Reload", "Dismiss update", "Close other OpenPencil tabs and try again.", "Send or clear unsent comments before reloading."],
+  ar: ["إصدار جديد من OpenPencil جاهز", "إعادة التحميل", "إخفاء التحديث", "أغلق علامات تبويب OpenPencil الأخرى وحاول مرة أخرى.", "أرسل التعليقات المعلّقة أو امسحها قبل إعادة التحميل."],
+  de: ["Eine neue Version von OpenPencil ist bereit", "Neu laden", "Update ausblenden", "Schließe die anderen OpenPencil-Tabs und versuche es erneut.", "Sende oder lösche offene Kommentare vor dem Neuladen."],
+  es: ["Hay una nueva versión de OpenPencil lista", "Recargar", "Ocultar actualización", "Cierra las demás pestañas de OpenPencil y vuelve a intentarlo.", "Envía o borra los comentarios pendientes antes de recargar."],
+  fr: ["Une nouvelle version d’OpenPencil est prête", "Recharger", "Masquer la mise à jour", "Fermez les autres onglets OpenPencil et réessayez.", "Envoyez ou effacez les commentaires en attente avant de recharger."],
+  it: ["È pronta una nuova versione di OpenPencil", "Ricarica", "Nascondi aggiornamento", "Chiudi le altre schede di OpenPencil e riprova.", "Invia o cancella i commenti in sospeso prima di ricaricare."],
+  ja: ["OpenPencil の新しいバージョンの準備ができました", "再読み込み", "更新を非表示", "他の OpenPencil タブを閉じて再試行してください。", "再読み込みする前に未送信のコメントを送信または削除してください。"],
+  ko: ["OpenPencil의 새 버전이 준비되었습니다", "다시 불러오기", "업데이트 알림 닫기", "다른 OpenPencil 탭을 닫고 다시 시도하세요.", "새로고침하기 전에 미전송 댓글을 보내거나 삭제하세요."],
+  pl: ["Nowa wersja OpenPencil jest gotowa", "Odśwież", "Ukryj aktualizację", "Zamknij pozostałe karty OpenPencil i spróbuj ponownie.", "Przed odświeżeniem wyślij lub usuń niewysłane komentarze."],
+  "pt-BR": ["Uma nova versão do OpenPencil está pronta", "Recarregar", "Ocultar atualização", "Feche as outras abas do OpenPencil e tente novamente.", "Envie ou apague os comentários pendentes antes de recarregar."],
+  ru: ["Новая версия OpenPencil готова", "Перезагрузить", "Скрыть обновление", "Закройте другие вкладки OpenPencil и повторите попытку.", "Перед перезагрузкой отправьте или удалите неотправленные комментарии."],
+  "zh-CN": ["OpenPencil 新版本已就绪", "重新加载", "关闭更新提示", "请关闭其他 OpenPencil 标签页后重试。", "请先发送或清除未发送的评论，然后再重新加载。"],
 };
 
 export const findLabels = {
