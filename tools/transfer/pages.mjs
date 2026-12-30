@@ -26,6 +26,17 @@ if (!saved) {
       name: "Footer", x: 20, y: 264, width: 360, height: 16, fills: solid(0.2, 0.25, 0.4),
     });
   }
+  const repeat = graph.addPage("Repeat");
+  for (const [name, x, y] of [["Left", 0, 0], ["Right", 460, 20]]) {
+    const frame = graph.createNode("FRAME", repeat.id, {
+      name, x, y, width: 400, height: 300, fills: solid(0.91, 0.95, 1),
+    });
+    const left = name === "Left";
+    graph.createNode("RECTANGLE", frame.id, {
+      name: left ? "Tile" : "Backing", x: 40, y: 100, width: left ? 120 : 180, height: 100,
+      fills: left ? solid(0.12, 0.32, 0.82) : solid(1, 0.48, 0.12),
+    });
+  }
   await Bun.write(input, (await figFormat.writeDocument(graph)).data);
 }
 
@@ -38,6 +49,7 @@ const views = cameras && await Bun.file(cameras).json();
 let size = { width: 800, height: 600 };
 const editor = createEditor({ graph, getViewportSize: () => size });
 const [source, ...destinations] = graph.getPages();
+const repeat = destinations.pop();
 editor.select(source.childIds);
 let { snapshot } = await editor.prepareCopy();
 for (const page of destinations) {
@@ -82,6 +94,41 @@ for (const page of destinations) {
   if (page.name === "Offset") snapshot = (await editor.prepareCopy()).snapshot;
 }
 
+await editor.switchPage(repeat.id);
+size = { width: 1000, height: 500 };
+Object.assign(editor.state, { zoom: 1, panX: 0, panY: 0 });
+const [left, right] = graph.getChildren(repeat.id);
+const [tile] = left.childIds, [backing] = right.childIds;
+editor.select([tile]);
+const copy = await editor.prepareCopy();
+editor.select([right.id]);
+function checkRepeat(...ids) {
+  assert.deepEqual(repeat.childIds, [left.id, right.id]);
+  assert.deepEqual(left.childIds, [tile]);
+  assert.deepEqual(right.childIds, [backing, ...ids]);
+  assert.deepEqual([...editor.state.selectedIds], [ids.at(-1) ?? right.id]);
+  for (const id of ids) {
+    const { parentId, name, x, y } = graph.getNode(id);
+    assert.deepEqual([parentId, name, x, y], [right.id, "Tile", 40, 100]);
+  }
+}
+await editor.pasteSnapshot(copy.snapshot);
+const [first] = editor.state.selectedIds;
+checkRepeat(first);
+await editor.pasteSnapshot(copy.snapshot);
+const [second] = editor.state.selectedIds;
+assert.notEqual(first, second);
+checkRepeat(first, second);
+editor.undo.undo();
+checkRepeat(first);
+editor.undo.undo();
+checkRepeat();
+editor.undo.redo();
+checkRepeat(first);
+editor.undo.redo();
+checkRepeat(first, second);
+console.log("Core Repeat: two Tiles at (40, 100) in Right, two Undos and two Redos");
+
 if (saved) {
   const actual = await read(saved);
   const reader = createEditor({ graph: actual });
@@ -95,6 +142,6 @@ if (saved) {
     return scene.getPages().map(page => [page.id, tree(page)]);
   }
   assert.deepEqual(pages(actual), pages(graph));
-  console.log("Core reopened all six pages with matching order, names and geometry");
+  console.log("Core reopened all seven pages with matching order, names and geometry");
 }
 editor.dispose();

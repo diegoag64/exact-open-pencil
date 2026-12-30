@@ -2,6 +2,7 @@ import { isEqual } from "es-toolkit/predicate";
 import { filename } from "pathe/utils";
 import { getNodeEditCapability } from "@open-pencil/core";
 import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
+import { resolvePasteTarget } from "../node_modules/@open-pencil/core/dist/editor/clipboard/paste/target.js";
 import { clipboardPlacement, createClipboardPlacementActions } from "../node_modules/@open-pencil/core/dist/editor/clipboard/placement.js";
 import { createSVGNodes, loadSVGStyles } from "@open-pencil/core/io/formats/svg";
 // The icons barrel also loads symbol fonts, which this worker does not use.
@@ -31,7 +32,7 @@ import { preflight } from "./archive.mjs";
 import { plainFrame } from "./session.mjs";
 import { checkSize, decodeFigmaHtmlPayload, DEFAULT_MAX_PAYLOAD_BYTES, wrapFigmaClipboardHtml } from "./transfer-format.mjs";
 import { fetchIconSet, visibleImageFillIndex } from "./transfer-media.mjs";
-import { TransferError } from "./transfer.mjs";
+import { placementApplied, TransferError } from "./transfer.mjs";
 
 const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
 const types = new Set(["RECTANGLE", "TEXT", ...containers]);
@@ -254,7 +255,7 @@ async function checkClipboardExpansion(binary, maxBytes, signal) {
 // data (including the legacy JSON format) cannot name a live parent.
 const destinationFrame = Symbol("destinationFrame");
 
-function placeAcrossPages({ graph, rootIds }, viewport, frame, sources = []) {
+function placeFragment({ graph, rootIds }, viewport, frame, sources = []) {
   if (!rootIds.length) return;
   const { x, y, width, height } = viewport ?? { x: 0, y: 0 };
   const visible = [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0;
@@ -330,11 +331,17 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, destinati
   const sourcePageId = typeof source?.page === "string" ? source.page : undefined;
   // Translate the detached fragment once, before allocating IDs and recording Paste.
   let frame;
-  if (sourceDocId === state.doc && sourcePageId && sourcePageId !== state.page) {
-    const selected = state.selection?.length === 1 && destination.getNode(state.selection[0]);
-    if (selected?.parentId === state.page && plainFrame(selected) && getNodeEditCapability(destination, selected.id).editable)
-      frame = selected;
-    placeAcrossPages(fragment, viewport, frame, source.sources);
+  const sameDocument = sourceDocId === state.doc && !!sourcePageId;
+  if (sameDocument) {
+    // Recompute on every Paste. A single selected leaf targets its parent,
+    // while a multi-selection targets the page.
+    const targetId = resolvePasteTarget({
+      graph: destination, state: { currentPageId: state.page, selectedIds: new Set(state.selection) },
+    });
+    const target = destination.getNode(targetId);
+    if (target?.parentId === state.page && plainFrame(target) && getNodeEditCapability(destination, targetId).editable)
+      frame = target;
+    placeFragment(fragment, viewport, frame, source.sources);
   }
   const nodes = [], seen = new Set();
   const pending = rootIds.map(id => [id, sourcePageId]).reverse();
@@ -364,7 +371,8 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, destinati
   const variableResources = graph.variables.size || graph.variableCollections.size ? {
     collections: [...graph.variableCollections.values()], variables: [...graph.variables.values()],
   } : undefined;
-  return { sourcePageId, sourceDocId, nodes, variableResources, [destinationFrame]: frame?.id };
+  return { sourcePageId, sourceDocId, nodes, variableResources,
+    [placementApplied]: sameDocument, [destinationFrame]: frame?.id };
 }
 
 export function editableImageFillIndex(graph, node, page) {
