@@ -529,8 +529,10 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     }, sourceIds, null, false);
     const target = destination.getNode(targetId);
     // Keep the batch on the page if a root would lose its selection
-    // inside a frame (sections, components or ordinary instances).
+    // inside a frame (sections, components or ordinary instances), and
+    // never paste inside a placed icon frame.
     const frame = target?.parentId === state.page && plainFrame(target) &&
+        !readPluginData(target.pluginData, OPEN_PENCIL_PLUGIN_DATA.icon) &&
         getNodeEditCapability(destination, targetId).editable &&
         rootIds.every(id => ["RECTANGLE", "FRAME", "TEXT"].includes(graph.getNode(id).type)) ? target : undefined;
     frameId = placeFragment(fragment, viewport, frame, sources, returningTo === targetId, pasteInPlace);

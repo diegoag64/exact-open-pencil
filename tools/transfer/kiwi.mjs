@@ -1143,6 +1143,15 @@ async function vectorAndIconClipboard() {
       assert.equal(target.getNode(nestedIcon.id).parentId, container.id, "placed icon pastes into selected frame");
       assert.deepEqual(view.snapshot().selection, [nestedIcon.id]);
 
+      // Copying and pasting while a placed icon is selected must keep the copy on the page as a sibling,
+      // never nested inside the original icon frame.
+      assert.equal(view.apply(view.request({ kind: "select", ids: [liveIcon.id] })).reason, undefined);
+      const { inserted: [siblingIcon] } = await paste(iconHtml);
+      assert.equal(target.getNode(siblingIcon.id).parentId, targetPage.id, "pasting while a placed icon is selected stays on page");
+      assert.equal(target.getChildren(liveIcon.id).length, 2, "original placed icon keeps only its vector children");
+      verifyIcon(target, target.getNode(liveIcon.id));
+      verifyIcon(target, target.getNode(siblingIcon.id));
+
       assert.equal(view.apply(view.request({ kind: "select", ids: [container.id] })).reason, undefined);
       const { inserted: [pageCurve] } = await paste(curveHtml);
       assert.equal(target.getNode(pageCurve.id).parentId, targetPage.id, "standalone VECTOR stays on page for selectability");
