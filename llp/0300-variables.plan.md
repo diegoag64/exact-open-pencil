@@ -107,6 +107,8 @@ Step 36 exposes **Add variable** in local collections in the web Design inspecto
 
 Step 37 adds the session command `variableRename` for a live local variable. A changed name records one **Rename variable** edit. The name changes without rewriting IDs, formulas, aliases or layer bindings. See [the comparisons and negative controls](../evidence/0300.md#rename-a-local-variable-in-the-document-session).
 
-Next in implementation item 1, expose variable renaming in the web Design inspector. LLP 0207 is still active.
+Step 38 exposes **Variable name** for the variable opened in the web Design inspector's document variable browser. It sends `variableRename` for the opened ID; library-owned variables are read-only. See [the comparison and host limits](../evidence/0300.md#rename-a-variable-in-the-web-design-inspector).
+
+Next in implementation item 1, compare removing a local variable in the document session with pinned Core. LLP 0207 is still active.
 
 As in Core, every style in a file counts as local, so a library copy is not refused. Style updates check for path text on materialized pages; text-style binding and removal also check previously unopened pages. Styles refuse shader paints and effects, except applying a file's Figma shader: Core takes none into a style from a layer, and applying copies no preset. Applying or detaching a style follows the reference picker: a layer keeps its own variable bindings and does not take the style's, although updating the style then binds its users as the plugin API does. The web workspace sends layer mode, variable binding and literal variable value edits, text style commands need their faces loaded first, and the session delta does not report paint changes. A saved file gives a new style a different ID, so a host must read style IDs again after reopening.

@@ -631,18 +631,18 @@ export const variableAliasLabels = {
 };
 
 export const variableBrowserLabels = {
-  "en": ["Find document variables", "Document variable", "Selected layer variables", "No matching variables"],
-  "ar": ["البحث عن متغيرات المستند", "متغير المستند", "متغيرات الطبقة المحددة", "لا توجد متغيرات مطابقة"],
-  "de": ["Dokumentvariablen suchen", "Dokumentvariable", "Variablen der ausgewählten Ebene", "Keine passenden Variablen"],
-  "es": ["Buscar variables del documento", "Variable del documento", "Variables de la capa seleccionada", "No hay variables coincidentes"],
-  "fr": ["Rechercher des variables du document", "Variable du document", "Variables du calque sélectionné", "Aucune variable correspondante"],
-  "it": ["Cerca variabili del documento", "Variabile del documento", "Variabili del livello selezionato", "Nessuna variabile corrispondente"],
-  "ja": ["ドキュメントの変数を検索", "ドキュメントの変数", "選択したレイヤーの変数", "一致する変数がありません"],
-  "ko": ["문서 변수 찾기", "문서 변수", "선택한 레이어의 변수", "일치하는 변수가 없습니다"],
-  "pl": ["Znajdź zmienne dokumentu", "Zmienna dokumentu", "Zmienne wybranej warstwy", "Brak pasujących zmiennych"],
-  "pt-BR": ["Buscar variáveis do documento", "Variável do documento", "Variáveis da camada selecionada", "Nenhuma variável correspondente"],
-  "ru": ["Поиск переменных документа", "Переменная документа", "Переменные выбранного слоя", "Нет подходящих переменных"],
-  "zh-CN": ["查找文档变量", "文档变量", "所选图层的变量", "没有匹配的变量"],
+  "en": ["Find document variables", "Document variable", "Selected layer variables", "No matching variables", "Variable name"],
+  "ar": ["البحث عن متغيرات المستند", "متغير المستند", "متغيرات الطبقة المحددة", "لا توجد متغيرات مطابقة", "اسم المتغير"],
+  "de": ["Dokumentvariablen suchen", "Dokumentvariable", "Variablen der ausgewählten Ebene", "Keine passenden Variablen", "Variablenname"],
+  "es": ["Buscar variables del documento", "Variable del documento", "Variables de la capa seleccionada", "No hay variables coincidentes", "Nombre de la variable"],
+  "fr": ["Rechercher des variables du document", "Variable du document", "Variables du calque sélectionné", "Aucune variable correspondante", "Nom de la variable"],
+  "it": ["Cerca variabili del documento", "Variabile del documento", "Variabili del livello selezionato", "Nessuna variabile corrispondente", "Nome della variabile"],
+  "ja": ["ドキュメントの変数を検索", "ドキュメントの変数", "選択したレイヤーの変数", "一致する変数がありません", "変数名"],
+  "ko": ["문서 변수 찾기", "문서 변수", "선택한 레이어의 변수", "일치하는 변수가 없습니다", "변수 이름"],
+  "pl": ["Znajdź zmienne dokumentu", "Zmienna dokumentu", "Zmienne wybranej warstwy", "Brak pasujących zmiennych", "Nazwa zmiennej"],
+  "pt-BR": ["Buscar variáveis do documento", "Variável do documento", "Variáveis da camada selecionada", "Nenhuma variável correspondente", "Nome da variável"],
+  "ru": ["Поиск переменных документа", "Переменная документа", "Переменные выбранного слоя", "Нет подходящих переменных", "Имя переменной"],
+  "zh-CN": ["查找文档变量", "文档变量", "所选图层的变量", "没有匹配的变量", "变量名称"],
 };
 
 export const variableFormulaLabels = {

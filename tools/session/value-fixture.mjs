@@ -69,6 +69,16 @@ graph.bindVariable(text.id, "text", "910:8");
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "values.fig"), data);
 
+const renameGraph = (await figFormat.readDocument({ name: "Rename.fig", data })).graph;
+renameGraph.addVariable({ id: "920:7", name: "File-owned", type: "FLOAT", collectionId: "920:1",
+  description: "", hiddenFromPublishing: false, valuesByMode: { "920:2": 12 } });
+await Bun.write(join(work, "rename-variables.fig"), (await figFormat.writeDocument(renameGraph)).data);
+const renamedId = "910:6", renamedName = "Layout/Card width";
+createEditor({ graph: renameGraph }).renameVariable(renamedId, renamedName);
+const renamedVariable = renameGraph.variables.get(renamedId);
+assert.equal(renamedVariable.name, renamedName);
+await Bun.write(join(work, "rename-variables.json"), JSON.stringify(renamedVariable));
+
 // Pin Parent to the old default so Child must still inherit Day after the switch.
 const { graph: defaults } = await figFormat.readDocument({ name: "Values.fig", data });
 defaults.addMode("920:1", "920:7", "Alternate");
