@@ -5808,7 +5808,7 @@ class Workspace {
       return;
     }
     if (this.textSelection && endsText) this.finishLabelInput();
-    // A keyboard shortcut leaves focus in a typed coordinate. Commit it first.
+    // A keyboard shortcut can leave focus in an inspector draft. Commit it first.
     if (["saveCopy", "choose", "activate", "closeTab", "newTab", "newDesign", "newBoard"].includes(name) &&
         this.inspectorInputs.includes(this.host.shadowRoot.activeElement)) this.activeCanvas().focus();
     // Like their keys, these need no reply from the document worker.
@@ -8709,7 +8709,7 @@ class Workspace {
   }
   get inspectorInputs() {
     return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.limitMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
-      this.variableSearch, this.slideNotesPicker, this.slideNotesField,
+      this.variableSearch, this.variableName, this.slideNotesPicker, this.slideNotesField,
       ...this.variableCollectionGroup.querySelectorAll("input"),
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];

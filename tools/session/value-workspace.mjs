@@ -1220,6 +1220,30 @@ try {
   assert.equal(await renameField.count(), 0);
   console.log("Variable name matched pinned Core through keyboard history and Save Copy/reopen; stable ID, unchanged raster and width, guards and drafts checked");
 
+  await openAddFixture("rename-variables.fig");
+  await browseForRename(coreRename.id);
+  await renameField.fill("Saved draft");
+  await tab.evaluate(() => workspace.command("saveCopy"));
+  await settled();
+  assert.equal(await renameField.inputValue(), "Saved draft", "Save Copy commits the focused variable name");
+  await tab.evaluate(async () => {
+    const { keys, getCopy } = await import("/copies.mjs");
+    if (workspace.state.dirty) throw Error("Save Copy did not acknowledge the focused rename");
+    const copy = await getCopy((await keys()).at(-1));
+    await workspace.command("closeTab");
+    await workspace.open(copy);
+  });
+  await browseForRename(coreRename.id);
+  assert.equal(await renameField.inputValue(), "Saved draft", "Saved copy preserves the focused rename");
+  await renameField.fill("Closing draft");
+  await tab.evaluate(() => workspace.command("closeTab"));
+  await settled();
+  assert.equal(await tab.evaluate(() => workspace.pendingClose?.id === workspace.active && workspace.state.dirty),
+    true, "Close Tab warns about the focused rename on an otherwise clean document");
+  assert.equal((await tokenState()).browsedVariable.name, "Closing draft");
+  await tab.evaluate(() => workspace.resolveClose("cancel"));
+  console.log("Save Copy and Close Tab committed the focused variable name");
+
   await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Original.fig")));
   await select("Child");
   const labels = await tab.locator(".variable-values span").allTextContents();
