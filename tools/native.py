@@ -279,7 +279,8 @@ window.exchange = async message => {
                          'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)'))
         storage = module / "ScopedFiles.swift"
         storage.write_text(storage.read_text().replace("URL.applicationSupportDirectory",
-                           'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)'))
+                           'URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS_RECORDS"] '
+                           '?? ProcessInfo.processInfo.environment["WITNESS"]!)'))
         if scoped_files:
             for original, replacement in (
                 ("      do { try FileManager.default.linkItem",
@@ -512,11 +513,13 @@ def launch(product, folder, trial, script, appearance=None, *, timeout=40):
     flags = [] if visible else ["--exact-background"]
     if appearance:
         flags.extend(["--exact-appearance", appearance, "--exact-snapshot-png", folder / (trial + "-host.png")])
+    # Viewport trials share preferences but each starts with the original document.
+    records = folder / trial if "page-visits" in folder.parts else folder
     result = subprocess.run([product / "Contents/MacOS/Pencil", *flags,
                              "--exact-probe", report, "--exact-exit-after-probe", "--exact-script",
                              "resize:1540:960;wait:200;" + opening + script],
                             cwd=folder, capture_output=True, text=True, timeout=timeout,
-                            env={**os.environ, "TRIAL": trial, "WITNESS": str(folder)})
+                            env={**os.environ, "TRIAL": trial, "WITNESS": str(folder), "WITNESS_RECORDS": str(records)})
     print(result.stderr, result.stdout, flush=True)
     result.check_returncode()
     data = json.loads(report.read_text())
@@ -2972,6 +2975,8 @@ def verify_home_actions(product, folder):
          "press:tabbar-new;wait:450;press:tabbar-new;wait:500;"
          "press:settings-open;wait:400;select:settings-language:pl;wait:450;press:app-settings-done;wait:500", "Strona główna"),
         ("tour", "press:tabbar-new;wait:450;press:home-tour;wait:4500;press:tour-next;wait:1800", "2 · Slots"),
+        # Check a new document before the editing cases leave a recoverable draft.
+        ("new", "press:tabbar-new;wait:450;press:home-new-design;wait:2800", "Untitled.fig"),
         ("open", start + ";press:home-open;wait:3200", "gold-preview.fig"),
         ("toolbar", "press:open;wait:3200;press:insert;wait:900;press:close;wait:600", "gold-preview.fig"),
         ("help", "press:open;wait:3200;press:commands;wait:500;type:command-search:raccourcis;"
@@ -2979,7 +2984,6 @@ def verify_home_actions(product, folder):
         ("files", "press:open;wait:3200;press:commands;wait:500", "Enregistrer une copie"),
         ("view", "press:open;wait:3200;press:view-menu;wait:450;key:\uf701:125;wait:400", "Affichage"),
         ("history", "press:open;wait:3200;press:insert;wait:900;press:undo;wait:850;press:redo;wait:900", "Non enregistré"),
-        ("new", "press:tabbar-new;wait:450;press:home-new-design;wait:2800", "Untitled.fig"),
     ]:
         trial = "welcome-actions-" + name
         launch(product, work, trial, script, "light")
@@ -3092,11 +3096,12 @@ def verify_mirror_home(product, folder):
 
 
 def check_settings_panel(work, trial, dark):
-    # The fixed-size background capture has clear left padding even when Reset shifts the fields.
+    # Exact captures the 440-point settings dialog. Sample its clear left padding.
     image = work / (trial + "-host.png")
-    scale = int.from_bytes(image.read_bytes()[16:20], "big") // 1540
+    scale = int.from_bytes(image.read_bytes()[16:20], "big") // 440
+    assert scale > 0
     patch = work / (trial + "-padding.bmp")
-    subprocess.run(["sips", "-c", "1", "1", "--cropOffset", str(480 * scale), str(560 * scale),
+    subprocess.run(["sips", "-c", "1", "1", "--cropOffset", str(80 * scale), str(9 * scale),
                     "-s", "format", "bmp", image, "--out", patch],
                    stdout=subprocess.DEVNULL, check=True)
     data = patch.read_bytes()

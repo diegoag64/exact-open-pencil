@@ -60,7 +60,8 @@ graph.createNode("RECTANGLE", second.id, {
   name: "Detail", width: 80, height: 60, fills: [solid(0, 1, 0)],
 });
 const unsupported = graph.addPage("Unsupported");
-graph.createNode("ELLIPSE", unsupported.id, { width: 40, height: 40 });
+// Exceed the 4096-point leaf limit so navigation must reject this page.
+graph.createNode("RECTANGLE", unsupported.id, { width: 4097, height: 40 });
 await Bun.write(process.env.GEOMETRY + ".pages.fig", (await figFormat.writeDocument(graph)).data);
 
 function leftInk(graph, parent, width = 240) {

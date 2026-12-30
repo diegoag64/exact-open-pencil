@@ -8187,6 +8187,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       } : rows.filter { ($0.frame != true || $0.movableFrame == true || $0.locked == true) && $0.nested != true }
       let eligible = Set(candidates.map(\.id))
       let extend = selected.allSatisfy { eligible.contains($0) }
+      // A selection spanning parents has no shared coordinate space for a move.
+      if nested && !extend && selected.contains(hit.id) {
+        hoverLocation = event.locationInWindow
+        return
+      }
       let shift = extend && event.modifierFlags.contains(.shift)
       if extend && selected.contains(hit.id) {
         moveSelection = selected
@@ -8642,7 +8647,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // changed without a drag event must not change the result.
     guard let box = preview, let row = moveTarget else {
       let ids = removeOnClick
+      let nestedClick = moveTarget?.nested == true
       if start != nil { cancelOperation(nil) }
+      // Command can change the hover depth without another mouse move.
+      if nestedClick { hoverLocation = event.locationInWindow }
       if let ids {
         if busy {
           afterEdit = { [weak self] in self?.apply(["kind": "select", "ids": ids]) }

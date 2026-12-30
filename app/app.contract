@@ -158,6 +158,7 @@ component App:
     themeError = value == "unavailable"
     if value != "unavailable":
       appearance = value
+      setScheme(value == "auto" ? "system" : value)
   // Only a host that can download fonts sends these labels.
   state onlineFontLabels = ""
   state onlineFonts = "off"

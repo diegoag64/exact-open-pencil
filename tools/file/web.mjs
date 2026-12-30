@@ -12,7 +12,7 @@ const { chromium, webkit, expect } = await import(source + "/node_modules/@playw
 const fontRequests = [];
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
-  const file = resolve(dist, "." + (path === "/" ? "/index.html" : path === "/demo/" ? "/demo/index.html" : path));
+  const file = resolve(dist, "." + (path === "/" ? "/index.html" : (path === "/demo" || path === "/demo/") ? "/demo/index.html" : path));
   try {
     if (!file.startsWith(dist + "/")) throw Error("outside site");
     const bytes = await readFile(file);
@@ -847,7 +847,7 @@ async function earlyClicks(browser, engine) {
       // hold a first load instead.
       await tab.addInitScript(() => localStorage.setItem("pencil.welcome.v1", "done"));
       let clicked = false;
-      await tab.route("**/exact-pkg/local/workspace/*.mjs", async route => {
+      await tab.route("**/exact-pkg/local/workspace/*/index.mjs", async route => {
         await byId("home-new-design").click({ clickCount: clicks });
         clicked = true;
         await route.continue();
@@ -880,7 +880,7 @@ async function tourBehindOpen(browser, engine) {
     tab.on("pageerror", error => errors.push(error.message));
     try {
       await tab.route("**/*", localOnly);
-      await tab.route("**/exact-pkg/local/workspace/*.mjs", async route => {
+      await tab.route("**/exact-pkg/local/workspace/*/index.mjs", async route => {
         await byId(early).click();
         await route.continue();
       }, { times: 1 });
@@ -921,7 +921,7 @@ async function earlyTour(browser, engine) {
   tab.on("pageerror", error => errors.push(error.message));
   try {
     await tab.route("**/*", localOnly);
-    await tab.route("**/exact-pkg/local/workspace/*.mjs", async route => {
+    await tab.route("**/exact-pkg/local/workspace/*/index.mjs", async route => {
       await byId("home-tour").click();
       await route.continue();
     }, { times: 1 });
@@ -966,7 +966,7 @@ async function startupRaces(browser, engine) {
     if (engine === "chromium") {
       await tab.goto(origin);
       await byId("welcome-skip").click();
-      await tab.route("**/exact-pkg/local/workspace/*.mjs", async route => {
+      await tab.route("**/exact-pkg/local/workspace/*/index.mjs", async route => {
         await byId("home-new-design").focus();
         await route.continue();
       }, { times: 1 });
@@ -6999,7 +6999,7 @@ async function frameCards(browser, engine) {
     try {
       await tab.route("**/*", localOnly);
       tab.on("pageerror", error => errors.push(error.message));
-      const workspace = tab.waitForResponse(/\/exact-pkg\/local\/workspace\/[a-f0-9]+\.mjs$/);
+      const workspace = tab.waitForResponse(/\/exact-pkg\/local\/workspace\/[a-f0-9]+\/index\.mjs$/);
       await tab.goto(origin);
       await tab.getByTestId("welcome-skip").click();
       const pending = tab.waitForEvent("filechooser");
@@ -7146,11 +7146,11 @@ async function frameCards(browser, engine) {
       await canvas.click({ position: point });
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), ids[1], engine + " second frame " + count);
-      assert(await tab.getByRole("spinbutton").first().isDisabled());
-      await tab.locator(".layers button[data-layer]").last().click();
+      assert(await tab.getByRole("spinbutton").first().isEnabled());
+      await tab.locator(`.layers button[data-layer="${ids.at(-1)}"]`).click();
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), ids.at(-1));
-      assert(await tab.getByRole("spinbutton").last().isDisabled());
+      assert(await tab.getByRole("spinbutton").first().isEnabled());
       await tab.screenshot({ path: capture + "/" + engine + "-cards-" + count + ".png" });
     } finally {
       await tab.close();
@@ -8060,7 +8060,7 @@ async function largeCover(browser, engine, heavy = false, fixture = "tall") {
       assert(pixel[3] === 255 && pixel[section ? 1 : 2] > 140 && pixel[0] < 85,
         engine + " " + (section ? "section" : "frame") + " ink offset " + pixel);
     }
-    await tab.locator(".layers button[data-layer]").last().click();
+    await tab.locator(`.layers button[data-layer="${ids.at(-1)}"]`).click();
     await board.waitFor();
     assert.equal(await board.getAttribute("data-selection"), ids.at(-1));
     assert(await tab.getByRole("spinbutton").first().isDisabled());
@@ -8193,7 +8193,7 @@ async function navigationReversals(browser, engine, leaves = 0, nested = false) 
         await board.waitFor();
         assert.equal(await tab.locator(".inspector #name").innerText(), "Caption");
       } else if (leaves) {
-        await tab.locator(".layers button[data-layer]").last().click();
+        await tab.locator(`.layers button[data-layer="${cards.at(-1)}"]`).click();
         await board.waitFor();
       }
       const selected = await board.getAttribute("data-selection");
@@ -8371,7 +8371,8 @@ async function sizeLabel(browser, engine, ratio = 1) {
             const i = (y * 60*dpr + x) * 4;
             if (data[i+2] - data[i] > 150 && data[i+3] > 200) blue++;
           }
-          if (blue > 15*dpr && y >= 3*dpr) lines.push(y);
+          // Resize handles extend four points below the selection at low zoom.
+          if (blue > 15*dpr && y >= 5*dpr) lines.push(y);
         }
         const text = c.dataset.sizeText;
         delete c.dataset.sizeText;
@@ -9379,7 +9380,7 @@ async function frameGuide(browser, engine) {
       await tab.locator(".layers button[data-layer]").first().click();
       await tab.locator('[data-selection]:not([data-selection=""])[aria-busy="false"]').waitFor();
     };
-    const selectedLayers = () => tab.locator("[data-selection]").getAttribute("data-selection");
+    const selectedLayers = () => tab.locator("[data-revision][data-selection]").getAttribute("data-selection");
     await selectLayer();
     await tab.mouse.move(x + 10, y + 100);
     await tab.mouse.down();
@@ -11132,7 +11133,7 @@ async function clearHit(browser, engine) {
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), expected, engine + " clear hit");
     }
-    const edge = () => canvas.evaluate(c => c.getContext("2d").getImageData(182, 90, 1, 1).data[3]);
+    const edge = () => canvas.evaluate(c => c.getContext("2d").getImageData(182, 72, 1, 1).data[3]);
     assert.equal(await edge(), 0);
     await tab.locator(".layers button[data-layer]").last().click();
     await board.waitFor();
@@ -11319,7 +11320,7 @@ async function nestedFrame(browser, engine, turned = false) {
       await tab.mouse.click(left + x, top + y);
       await board.waitFor();
       assert.equal(await tab.locator("#name").textContent(), label, engine + " nested " + label);
-      assert(await tab.getByRole("spinbutton").first().isDisabled());
+      assert.equal(await tab.getByRole("spinbutton").first().isEnabled(), !["Clear", "Turn", "Inset"].includes(label));
       return selection();
     };
     if (turned) {
@@ -11369,7 +11370,7 @@ async function nestedFrame(browser, engine, turned = false) {
     await board.waitFor();
     assert.equal(await tab.locator("#name").textContent(), "Leaf", engine + " enter inner frame");
     assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "30");
-    assert(await tab.getByRole("spinbutton").first().isDisabled());
+    assert(await tab.getByRole("spinbutton").first().isEnabled());
     const leaf = await selection();
     assert.notEqual(leaf, inset);
     await tab.screenshot({ path: capture + "/" + engine + "-nested-leaf.png" });
@@ -11656,7 +11657,7 @@ async function insideBox(browser, engine) {
     await tab.mouse.up();
     assert.equal(await selection(), [first, second].join(","), engine + " frame scope");
     assert.equal(await tab.locator("#name").textContent(), "First, Second");
-    assert(await tab.getByRole("spinbutton").first().isDisabled());
+    assert(await tab.getByRole("spinbutton").first().isEnabled());
     await start();
     await tab.mouse.move(left + 60, top + 50);
     await tab.keyboard.press("Escape");
@@ -11772,6 +11773,7 @@ async function paintHit(browser, engine) {
       await canvas.click({ position: { x: 32 + x, y: 40 + y } });
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), expected, engine + " " + x + "," + y);
+      if (expected) await tab.keyboard.press("Escape");
     };
     await hit(50, 50, rounded);
     await hit(1, 1, "");
@@ -11908,7 +11910,8 @@ async function lockedHit(browser, engine) {
       const [frame, locked] = (await board.getAttribute("data-children")).split(",");
       assert(frame && locked);
       const { x, y, width, height } = await canvas.boundingBox();
-      const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 160) / 2);
+      const left = x + (kind === "empty" ? 32 : Math.round((width - 300) / 2));
+      const top = y + (kind === "empty" ? 40 : Math.round((height - 160) / 2));
       const point = { x: left + 260, y: top + 30 };
       const pixels = () => canvas.evaluate(c => c.toDataURL());
       const before = await pixels();
@@ -11923,7 +11926,7 @@ async function lockedHit(browser, engine) {
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), "");
       assert(await pixels() === before, engine + " locked position");
-      await tab.locator(".layers button[data-layer]").last().click();
+      await tab.locator(`.layers button[data-layer="${locked}"]`).click();
       await board.waitFor();
       assert.equal(await board.getAttribute("data-selection"), locked);
       await tab.mouse.click(point.x, point.y);
@@ -11955,12 +11958,13 @@ async function mixedPress(browser, engine) {
       const [frame, locked] = (await board.getAttribute("data-children")).split(",");
       assert(frame && locked);
       const { x, y, width, height } = await canvas.boundingBox();
-      const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 160) / 2);
+      const left = x + (kind === "empty" ? 32 : Math.round((width - 300) / 2));
+      const top = y + (kind === "empty" ? 40 : Math.round((height - 160) / 2));
       await byId("insert").click();
       const idle = tab.locator('[data-page][aria-busy="false"]');
       await tab.locator('[data-revision="1"][aria-busy="false"]').waitFor();
       const rect = await idle.getAttribute("data-selection");
-      await tab.locator(".layers button[data-layer]").first().click();
+      await tab.locator(`.layers button[data-layer="${frame}"]`).click();
       await idle.waitFor();
       await tab.keyboard.down("Shift");
       await tab.mouse.click(left + 56, top + 50);
@@ -11972,8 +11976,10 @@ async function mixedPress(browser, engine) {
       await tab.mouse.move(left + 86, top + 50);
       await tab.mouse.up();
       await idle.waitFor();
-      assert.equal(await idle.getAttribute("data-selection"), rect, engine + " mixed " + kind);
+      assert.equal(await idle.getAttribute("data-selection"), kind === "empty" ? [frame, rect].join(",") : rect, engine + " mixed " + kind);
       assert.equal(await idle.getAttribute("data-revision"), "2");
+      await tab.locator(`.layers button[data-layer="${rect}"]`).click();
+      await idle.waitFor();
       assert.equal(await tab.getByRole("spinbutton").first().inputValue(), "46");
     } finally {
       await tab.close();
@@ -12015,7 +12021,7 @@ async function frameChild(browser, engine) {
       assert.equal(await tab.locator("#name").textContent(), "Inner");
       assert.equal(await tab.getByRole("spinbutton").first().inputValue(), turned ? "190" : "150");
       assert.equal(await tab.getByRole("spinbutton").last().inputValue(), turned ? "20" : "60");
-      assert(await tab.getByRole("spinbutton").first().isDisabled());
+      assert.equal(await tab.getByRole("spinbutton").first().isEnabled(), !turned);
       const border = await canvas.evaluate((c, [x, y]) =>
         [...c.getContext("2d").getImageData(x, y, 1, 1).data], [left + (turned ? 190 : 150), top + pointY]);
       // Half coverage of the default selection stroke over solid green.
@@ -12865,7 +12871,8 @@ async function frameBox(browser, engine) {
       const [frame, locked] = (await board.getAttribute("data-children")).split(",");
       assert(frame && locked);
       const { x, y, width, height } = await canvas.boundingBox();
-      const left = x + Math.round((width - 300) / 2), top = y + Math.round((height - 160) / 2);
+      const left = x + (kind === "empty" ? 32 : Math.round((width - 300) / 2));
+      const top = y + (kind === "empty" ? 40 : Math.round((height - 160) / 2));
       for (const full of [false, true]) {
         await tab.mouse.move(left - 12, top - 12);
         await tab.mouse.down();
@@ -12914,7 +12921,8 @@ async function shiftPick(browser, engine) {
       assert.equal(await board.getAttribute("data-revision"), "3");
     };
     await pick(80, [second, id].join(","));
-    assert(await field.isDisabled());
+    assert(await field.isEnabled());
+    assert.equal(await field.getAttribute("placeholder"), "Mixed");
     await tab.keyboard.down("Shift");
     await tab.mouse.move(x + 80, y + 80);
     await tab.mouse.down();
@@ -13234,7 +13242,8 @@ async function selectBox(browser, engine) {
     await box(330, 170, 60, 90, second, true);
     assert(await pixels() === initial, engine + " cancelled box");
     await box(330, 170, 60, 90, both);
-    assert(await field.isDisabled());
+    assert(await field.isEnabled());
+    assert.equal(await field.getAttribute("placeholder"), "Mixed");
     await box(24, 24, 48, 100, "");
     await box(24, 24, 49, 100, id);
     assert.equal(await field.inputValue(), "16");
@@ -20738,7 +20747,7 @@ async function fontNoticeParents(browser, engine) {
       await tab.mouse.click(point.x, point.y);
     };
     await clickMono();
-    await expect("Board");
+    await expect("Card");
     await tab.getByTestId("font-status-select").click();
     await expect("Mono");
     assert(await canvas.evaluate(c => c.matches(":focus")));
@@ -20754,7 +20763,7 @@ async function fontNoticeParents(browser, engine) {
     await tab.keyboard.press("Escape");
     await tab.locator('[data-selection=""][aria-busy="false"]').waitFor();
     await clickMono();
-    await expect("Board");
+    await expect("Card");
     console.log(engine, "font notice selected Mono, Card, Board without changing the document or pointer hits");
   } finally {
     await profile.close();
@@ -21478,16 +21487,17 @@ async function labelPaintQuantization(browser, engine) {
     const box = await area.boundingBox();
     const move = fraction => tab.mouse.move(box.x + box.width * fraction, box.y + box.height * 0.2);
     for (const cancel of [true, false]) {
-      await move(0.525);
+      // 131 of 250 pixels is an exact pointer position in both browsers.
+      await move(0.524);
       await tab.mouse.down();
       await move(0.515);
-      assert.equal(await saturation.inputValue(), "52.5");
+      assert.equal(await saturation.inputValue(), "52.4");
       if (cancel) await tab.keyboard.press("Escape");
       await tab.mouse.up();
       if (cancel) assert.equal(await saturation.inputValue(), "50");
     }
     await ready(13);
-    assert.equal(await saturation.inputValue(), "52.5");
+    assert.equal(await saturation.inputValue(), "52.4");
     await saturation.press("ArrowRight");
     await ready(14);
     assert.equal(await hex.inputValue(), "CC6161");
@@ -29565,10 +29575,10 @@ async function webkitTour() {
     tab.on("pageerror", error => errors.push(error.message));
     await tab.route("**/*", localOnly);
     const [response] = await Promise.all([
-      tab.waitForResponse(r => r.url().endsWith("/exact-modules.mjs")),
+      tab.waitForResponse(r => /\/exact-modules\.[a-f0-9]+\.mjs$/.test(r.url())),
       tab.goto(origin + "/demo/"),
     ]);
-    assert.equal(response.url(), origin + "/exact-modules.mjs");
+    assert.equal(new URL(".", response.url()).href, origin + "/");
     assert.equal(response.status(), 200);
     await checkDemoWelcome(tab, "webkit");
     assert.match(await tab.getByTestId("document").innerText(), /1 · Hello/);

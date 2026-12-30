@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-PIN = "157af20c08833b8efd1b3dde1fe82d6dff16691c"
+PIN = "d877907df39692c7011633d9f3a63171c44d919d"
 MODULE = "app/modules/workspace"
 MAC_PROVIDER = f"{MODULE}/macos/Workspace.swift"
 HOSTS = {"macos": "AppKit", "linux": "GTK", "windows": "Win32/WinUI"}

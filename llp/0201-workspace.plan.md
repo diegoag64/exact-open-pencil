@@ -21,6 +21,26 @@
 
 3. Open two files, split one, focus a field, invoke undo and close the dirty tab. Compare menu availability and focus at each step. Exercise Arabic RTL, long German labels, keyboard-only operation, touch layout and a screen reader. Check back navigation and stale deep links.
 
+## SDK verification
+
+On macOS with Exact `d877907df3`, all six appearance cases pass after
+applying the saved scheme to the session and checking the settings dialog
+at its captured size. Opening a new design before the editing cases keeps
+their recovery draft out of the new-document check. WebKit and Chromium
+pass the saturation drag at 131 of 250 pixels.
+
+Clicking Mono on a top-level board selects Card. The keyboard checks
+still follow the full chain from Mono through Card to Board. On macOS
+the board keeps the pointer location after a nested click so Command
+can change the hover target without another mouse move. A plain click
+on a member of a selection spanning parents keeps the selection intact.
+
+The web and macOS viewport probes check editable positions for movable
+layers, mixed coordinates and read-only positions for rotated children.
+The macOS trials share preferences and isolate document recovery records.
+The web probe also checks that hovering a selected layer preserves its
+highlight. These checks run in the background with disposable documents.
+
 ## Proof
 
 [Canvas letter shortcuts and closed-section Tab](../evidence/0201.md#canvas-letter-shortcuts-and-closed-section-tab) covers typed Latin shortcuts, non-Latin fallback and sibling navigation without opening the section to pointer selection on web.

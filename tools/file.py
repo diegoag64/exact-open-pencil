@@ -15,7 +15,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parent / "parity"))
 from run import ROOT, SOURCE, WORK, LEDGER, check_asset, runtime
 
-PIN = "157af20c08833b8efd1b3dde1fe82d6dff16691c"
+PIN = "d877907df39692c7011633d9f3a63171c44d919d"
 SDK = Path(os.environ.get("EXACT_ROOT", Path.home() / ".exact/sdk" / PIN)).resolve()
 CLI = SDK / "target/release/exact"
 FIXTURE = "tests/fixtures/gold-preview.fig"
@@ -244,9 +244,11 @@ if ("serviceWorker" in navigator) {
     .catch(() => console.warn("Offline workspace unavailable"));
 }
 </script>"""
+    modules, = dist.glob("exact-modules.*.mjs")
+    loader = f'import("/{modules.name}")'
     for entry in dist.rglob("index.html"):
         html = entry.read_text()
-        if html.count("<head>") != 1 or html.count(address) != 1 or html.count('import("/exact-modules.mjs")') != 1:
+        if html.count("<head>") != 1 or html.count(address) != 1 or html.count(loader) != 1:
             raise ValueError("Exact web entry changed. Check static routes and module URLs.")
         head = '<head><base href="/">' + (registration if offline else "")
         entry.write_text(html.replace("<head>", head, 1).replace(address, canonical, 1))
