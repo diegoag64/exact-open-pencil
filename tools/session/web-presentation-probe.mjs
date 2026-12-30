@@ -33,12 +33,14 @@ const mutations = {
   "duplicate-slide": ['kind: "slideDuplicate", id: target.id', 'kind: "slideDuplicate", id: target.earlierId'],
   "delete-slide": ['kind: "slideDelete", id: target.id', 'kind: "slideDelete", id: target.earlierId'],
   "resize-slide": ['kind: "slideResize", id: target.id', 'kind: "slideResize", id: "blue"'],
+  "resize-preset": ['width: preset.width, height: preset.height, fit', 'width: preset.width + 1, height: preset.height, fit'],
   "beside-side": ['this.slideBefore, "besideId", "before"', 'this.slideBefore, "besideId", "after"'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
 const source = readFileSync(workspaceURL, "utf8");
 assert(source.includes('class="slide-resize"'), "missing Resize slide button");
+assert(source.includes('class="slide-size-preset"'), "missing slide size preset select");
 const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer", "easing-data"]);
 const imports = new Map();
 const dependencies = ["./paint-channels.mjs", "./comment-pins.mjs", "./variable-easing.mjs"]
@@ -112,7 +114,7 @@ const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".r
   ".slide-notes-editor label:nth-child(2) span", ".slide-skip", ".slide-moves", ".slide-earlier", ".slide-later",
   ".slide-previous-row", ".slide-next-row", ".slide-new-row", ".slide-row-position",
   ".slide-destination", ".slide-before", ".slide-after", ".slide-add-first", ".slide-add", ".slide-duplicate", ".slide-delete",
-  ".slide-resize-editor", ".slide-width", ".slide-height", ".slide-scale-content input", ".slide-resize",
+  ".slide-resize-editor", ".slide-size-preset", ".slide-width", ".slide-height", ".slide-scale-content input", ".slide-resize",
   ".slide-size label:first-child span", ".slide-size label:nth-child(2) span", ".slide-scale-content span",
   ".room-share", ".room-details"]
   .map(key => [key, element()]));
@@ -1107,3 +1109,74 @@ assert.equal(resize.disabled && width.disabled && height.disabled && scale.disab
 ws.update(deckProjection([]));
 assert.equal(find(".slide-resize-editor").hidden, true, "empty decks have no resize action");
 console.log("PASS resize keeps the picked slide, supports both fit modes and rejects invalid, stale and protected edits");
+const preset = find(".slide-size-preset");
+const presetRows = (width, height, canResize = true) => resizeRows.map(slide =>
+  slide.id === "green" ? { ...slide, width, height, canResize } : slide);
+const presetCases = [
+  ["wide", 1920, 1080, "16:9 · 1920×1080"],
+  ["standard", 1440, 1080, "4:3 · 1440×1080"],
+  ["square", 1080, 1080, "Square · 1080×1080"],
+  ["portrait", 1080, 1920, "Portrait · 1080×1920"],
+];
+for (const [id, w, h] of [...presetCases, ["", 1080, 1081]]) {
+  ws.update(deckProjection(presetRows(w, h)));
+  picker.value = "green";
+  picker.onchange();
+  assert.equal(preset.value, id);
+}
+assert.deepEqual(preset.children.map(({ value, text }) => [value, text]),
+  [["", "Custom"], ...presetCases.map(([id, , , label]) => [id, label])]);
+assert.equal(preset.attrs["aria-label"], "Slide size preset");
+ws.language = "fr";
+ws.syncSlideNotesEditor();
+assert.equal(preset.attrs["aria-label"], "Taille de diapositive prédéfinie");
+assert.deepEqual(preset.children.map(({ text }) => text),
+  ["Personnalisé", "16:9 · 1920×1080", "4:3 · 1440×1080", "Carré · 1080×1080", "Portrait · 1080×1920"]);
+ws.language = "en";
+ws.syncSlideNotesEditor();
+const beforePreset = edits.length;
+await preset.onchange();
+assert.equal(edits.length, beforePreset, "Custom must not resize");
+scale.checked = true;
+preset.value = "square";
+ws.slideNotesCommit = new Promise(resolve => { finishNotes = resolve; });
+const stalePreset = preset.onchange();
+picker.value = "blue";
+picker.onchange();
+finishNotes();
+await stalePreset;
+ws.slideNotesCommit = null;
+assert.equal(edits.length, beforePreset, "a stale pick must not apply a preset");
+picker.value = "green";
+picker.onchange();
+preset.value = "square";
+ws.slideNotesCommit = new Promise(resolve => { finishNotes = resolve; });
+const pendingPreset = preset.onchange();
+ws.syncSlideNotesEditor();
+assert.equal(edits.length, beforePreset, "a preset must wait for the notes commit");
+finishNotes();
+await pendingPreset;
+ws.slideNotesCommit = null;
+assert.deepEqual(edits.at(-1), { kind: "slideResize", id: "green", width: 1080, height: 1080, fit: "scale" });
+assert.equal(preset.value, "square");
+await preset.onchange();
+assert.equal(edits.length, beforePreset + 1, "an already-matching preset must not resize");
+scale.checked = false;
+preset.value = "portrait";
+await preset.onchange();
+assert.deepEqual(edits.at(-1), { kind: "slideResize", id: "green", width: 1080, height: 1920, fit: "constraints" });
+assert.equal(preset.value, "portrait");
+ws.busy = true;
+ws.syncSlideNotesEditor();
+assert.equal(preset.disabled, true);
+preset.value = "standard";
+await preset.onchange();
+ws.busy = false;
+ws.update(deckProjection(presetRows(1080, 1920, false)));
+assert.equal(preset.disabled, true);
+preset.value = "wide";
+await preset.onchange();
+ws.update(deckProjection([]));
+assert.equal(preset.disabled, true);
+assert.equal(edits.length, beforePreset + 2, "disabled presets must not resize");
+console.log("PASS slide size presets match dimensions, resize the picked slide in both fit modes and reject stale or disabled edits");

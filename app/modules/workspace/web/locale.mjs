@@ -1928,6 +1928,21 @@ export const slideResizeLabels = {
   "zh-CN": ["缩放内容", "调整幻灯片大小"],
 };
 
+export const slideSizePresetLabels = {
+  en: ["Slide size preset", "Custom", "Square", "Portrait"],
+  ar: ["حجم الشريحة المحدد مسبقًا", "مخصص", "مربع", "عمودي"],
+  de: ["Foliengrößenvorgabe", "Benutzerdefiniert", "Quadratisch", "Hochformat"],
+  es: ["Tamaño de diapositiva preestablecido", "Personalizado", "Cuadrado", "Vertical"],
+  fr: ["Taille de diapositive prédéfinie", "Personnalisé", "Carré", "Portrait"],
+  it: ["Dimensione predefinita della diapositiva", "Personalizzato", "Quadrato", "Verticale"],
+  ja: ["スライドサイズのプリセット", "カスタム", "正方形", "縦長"],
+  ko: ["슬라이드 크기 프리셋", "사용자 지정", "정사각형", "세로"],
+  pl: ["Ustawienie rozmiaru slajdu", "Niestandardowy", "Kwadratowy", "Pionowy"],
+  "pt-BR": ["Tamanho de slide predefinido", "Personalizado", "Quadrado", "Retrato"],
+  ru: ["Предустановка размера слайда", "Пользовательский", "Квадратный", "Книжный"],
+  "zh-CN": ["幻灯片尺寸预设", "自定义", "正方形", "竖版"],
+};
+
 export const slideDuplicateLabels = {
   en: "Duplicate slide",
   ar: "تكرار الشريحة",

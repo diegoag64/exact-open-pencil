@@ -2,7 +2,7 @@ import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomDeleteReplyLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, renderThreadReplies, threadLabel, trackPinDrag } from "./comment-pins.mjs";
-import { roomClusterLabels, slideAddFirstLabels, slideResizeLabels } from "./locale.mjs";
+import { roomClusterLabels, slideAddFirstLabels, slideResizeLabels, slideSizePresetLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, polygonVertices, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
@@ -32,6 +32,12 @@ const imageCropFields = ["x", "y", "width", "height"];
 const boardTools = ["SHAPE_WITH_TEXT", "STICKY", "CONNECTOR", "SECTION", "TEXT"];
 const drawingTools = new Set([...boardTools, "RECTANGLE", "ELLIPSE", "LINE", "FRAME", "POLYGON", "STAR", "PEN", "PENCIL", "SPEC"]);
 const workspaceFile = /\.(fig|jam|deck)$/i;
+const slideSizePresets = [
+  { id: "wide", width: 1920, height: 1080 },
+  { id: "standard", width: 1440, height: 1080 },
+  { id: "square", width: 1080, height: 1080 },
+  { id: "portrait", width: 1080, height: 1920 },
+];
 const findKinds = ["all", "text", "frame", "component", "instance", "image", "shape", "other"];
 
 // Match the pinned color model. Picking a hue gives neutral colors
@@ -1692,6 +1698,7 @@ class Workspace {
             </div>
           </div>
           <div class="slide-resize-editor" hidden>
+            <select class="slide-size-preset"></select>
             <div class="slide-size">
               <label><span></span><input class="slide-width" type="number" min="1" step="any" dir="ltr"></label>
               <label><span></span><input class="slide-height" type="number" min="1" step="any" dir="ltr"></label>
@@ -4852,6 +4859,7 @@ class Workspace {
     this.libraryApplyButton.disabled = true;
     this.cropImageButton.disabled = true;
     this.inspectPropertyControls();
+    this.slideSizePreset.disabled = true;
     this.slideWidth.disabled = this.slideHeight.disabled = this.slideScaleContent.disabled = this.slideResize.disabled = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
@@ -10301,10 +10309,26 @@ class Workspace {
     this.slideNotesPicker = this.find(".slide-notes-editor select");
     this.slideNotesField = this.find(".slide-notes-editor textarea");
     this.slideResizeEditor = this.find(".slide-resize-editor");
+    this.slideSizePreset = this.find(".slide-size-preset");
     this.slideWidth = this.find(".slide-width");
     this.slideHeight = this.find(".slide-height");
     this.slideScaleContent = this.find(".slide-scale-content input");
     this.slideResize = this.find(".slide-resize");
+    this.slideSizePreset.onchange = async () => {
+      const value = this.slideSizePreset.value;
+      const preset = slideSizePresets.find(({ id }) => id === value);
+      if (!preset) return;
+      const target = this.slideNotesTarget;
+      const fit = this.slideScaleContent.checked ? "scale" : "constraints";
+      if (this.slideNotesCommit) await this.slideNotesCommit;
+      const current = this.slideNotesTarget;
+      if (!target || target.tab !== current?.tab || target.page !== current.page || target.visit !== current.visit ||
+          target.id !== current.id || target.width !== current.width || target.height !== current.height ||
+          value !== this.slideSizePreset.value) return;
+      if (!current.canResize || this.presentation || this.busy || this.slideSizePreset.disabled ||
+          (preset.width === current.width && preset.height === current.height)) return;
+      return this.apply({ kind: "slideResize", id: target.id, width: preset.width, height: preset.height, fit });
+    };
     this.slideWidth.oninput = this.slideHeight.oninput = () => this.syncSlideResizeAction();
     this.slideResize.onclick = async () => {
       const target = this.slideNotesTarget;
@@ -10460,6 +10484,7 @@ class Workspace {
     if (editor.hidden) {
       this.slideNotesTarget = null;
       this.slideResizeEditor.hidden = true;
+      this.slideSizePreset.disabled = true;
       return;
     }
     const { slideLabel, notesLabel } = speakerNotesLabels(this.language ?? "en");
@@ -10530,6 +10555,7 @@ class Workspace {
       id: slide.id, notes, skipped, earlierId, laterId, previousRowEndId, nextRowEndId, beforeId, besideId,
       width, height, canResize };
     this.slideResizeEditor.hidden = typeof canResize !== "boolean";
+    this.slideSizePreset.disabled = !canResize || !!this.busy;
     if (!this.slideResizeEditor.hidden) {
       const [widthLabel, heightLabel] = sizingLabels[this.language] ?? sizingLabels.en;
       const [scaleContent, resize] = slideResizeLabels[this.language] ?? slideResizeLabels.en;
@@ -10537,9 +10563,23 @@ class Workspace {
       this.find(".slide-size label:nth-child(2) span").textContent = heightLabel;
       this.find(".slide-scale-content span").textContent = scaleContent;
       this.slideResize.textContent = resize;
-      if (!samePage || previous.id !== slide.id || previous.width !== width || previous.height !== height) {
+      const sizeChanged = !samePage || previous.id !== slide.id || previous.width !== width || previous.height !== height;
+      if (sizeChanged) {
         this.slideWidth.value = width;
         this.slideHeight.value = height;
+      }
+      const labels = slideSizePresetLabels[this.language] ?? slideSizePresetLabels.en;
+      const labelsChanged = labels !== this.slideSizePresetOptions;
+      if (labelsChanged) {
+        const [label, custom, square, portrait] = labels;
+        const names = ["16:9", "4:3", square, portrait];
+        this.slideSizePreset.setAttribute("aria-label", label);
+        this.slideSizePreset.replaceChildren(new Option(custom, ""), ...slideSizePresets.map(({ id, width, height }, i) =>
+          new Option(`${names[i]} · ${width}×${height}`, id)));
+        this.slideSizePresetOptions = labels;
+      }
+      if (sizeChanged || labelsChanged || !this.slideNotesCommit) {
+        this.slideSizePreset.value = slideSizePresets.find(preset => preset.width === width && preset.height === height)?.id ?? "";
       }
       this.slideWidth.disabled = this.slideHeight.disabled = this.slideScaleContent.disabled = !canResize || !!this.busy;
       this.syncSlideResizeAction();
