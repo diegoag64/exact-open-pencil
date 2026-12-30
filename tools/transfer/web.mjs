@@ -245,13 +245,13 @@ try {
       await canvas.press("Escape");
       await expect(board).toHaveAttribute("data-selection", "");
     };
-    const clickAt = async point => {
+    const clickAt = async (point, button = "left") => {
       const { x, y } = await canvas.evaluate((element, [x, y]) => {
         const box = element.getBoundingClientRect();
         const point = new DOMPoint(x, y).matrixTransform(element.getContext("2d").getTransform());
         return { x: box.x + point.x * box.width / element.width, y: box.y + point.y * box.height / element.height };
       }, point);
-      await page.mouse.click(x, y);
+      await page.mouse.click(x, y, { button });
     };
     const pixels = points => canvas.evaluate((element, points) => {
       const ctx = element.getContext("2d");
@@ -278,6 +278,11 @@ try {
       await clear();
       await clickAt(points[0]);
       await expect(board).toHaveAttribute("data-selection", id);
+      if (boundText) {
+        await clear();
+        await clickAt(points[0], "right");
+        await expect(board).toHaveAttribute("data-selection", id);
+      }
     };
     if (leading) await checkFrameHit();
     await select(sourceVector);

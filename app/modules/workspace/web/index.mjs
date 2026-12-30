@@ -11762,12 +11762,13 @@ class Workspace {
     const preview = pane.canvas === this.activeCanvas() && this.sizeLimitDraft?.preview;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i].id === preview?.id ? preview.row : rows[i];
-      if (!guide && !(includeLocked && row.boundTextContents) &&
+      if (!guide &&
           row.contents && !row.hidden && (includeLocked || !row.locked) &&
           (row.clip ? hits(row) : !row.childrenInside ||
             (x >= row.x - pad && x <= row.x + row.width + pad &&
              y >= row.y - pad && y <= row.y + row.height + pad))) {
-        const item = row.firstOnTop ? row.contents.find(hits) : row.contents.findLast(hits);
+        const contentHit = child => !(includeLocked && row.boundTextContents && child.editableText) && hits(child);
+        const item = row.firstOnTop ? row.contents.find(contentHit) : row.contents.findLast(contentHit);
         if (item) return row.locked ? row : row.layoutMode === "NONE" ? drillContents(item) : item;
       }
       if (row.parts && (includeLocked || !row.locked) && (!row.clip || hits(row))) {
