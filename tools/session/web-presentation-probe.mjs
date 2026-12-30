@@ -41,6 +41,8 @@ const mutations = {
   "filmstrip-drop-side": ['y < top + height / 2 ? "before" : "after"',
     'y < top + height / 2 ? "after" : "before"'],
   "filmstrip-fold": ["item.hidden = isFolded && index > 0", "item.hidden = false"],
+  "stage-clip": ["ctx.rect(x, y, w, h);\n      ctx.clip();", "ctx.rect(x, y, w, h);"],
+  "stage-hit": ["const slide = this.stagedSlide(index);\n    if (slide && !pointInSlideStage(slide, x, y)) return;", "const slide = null;"],
   "beside-side": ['this.slideBefore, "besideId", "before"', 'this.slideBefore, "besideId", "after"'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
@@ -61,6 +63,9 @@ for (const [, names, path, module] of [source, ...dependencies].join("\n").match
 const stubs = new Map();
 for (const [path, names] of imports) {
   const exports = [...names].map(name => name.endsWith("_PRESETS") ? `export const ${name} = [];` :
+    name === "exactTileLevel" ? "export const exactTileLevel = () => 0;" :
+    name === "tileWorldSize" ? "export const tileWorldSize = () => 512;" :
+    name === "hasTransformHandles" ? "export const hasTransformHandles = () => false;" :
     `export const ${name} = () => { throw Error("Unexpected generated helper: ${name}"); };`).join("\n");
   stubs.set(path, "data:text/javascript," + encodeURIComponent(exports));
 }
@@ -119,7 +124,7 @@ globalThis.Option = class {
 const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".restore-panels bdi", ".inspector",
   "#page", ".layers", "toggle", ".presentation-prev", ".presentation-next", ".presentation-slide",
   ".presentation-play", ".presentation-notes", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form",
-  ".slide-filmstrip", ".slide-notes-editor", ".slide-notes-editor select", ".slide-notes-editor textarea",
+  ".slide-filmstrip", ".slide-filmstrip-header", ".slide-stage-toggle", ".slide-notes-editor", ".slide-notes-editor select", ".slide-notes-editor textarea",
   ".slide-notes-editor label:first-child", ".slide-notes-editor label:first-child span",
   ".slide-notes-editor label:nth-child(2) span", ".slide-skip", ".slide-moves", ".slide-earlier", ".slide-later",
   ".slide-previous-row", ".slide-next-row", ".slide-new-row", ".slide-row-position",
@@ -129,6 +134,8 @@ const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".r
   ".room-share", ".room-details"]
   .map(key => [key, element()]));
 const find = key => els.get(key);
+const slideHeaderText = element();
+find(".slide-filmstrip-header").querySelector = () => slideHeaderText;
 for (const key of [".slide-width", ".slide-height"])
   Object.defineProperty(find(key), "valueAsNumber", { get() { return this.value === "" ? NaN : Number(this.value); } });
 find(".slide-scale-content input").checked = true;
@@ -1517,3 +1524,206 @@ ws.update(deckProjection([]));
 assert.equal(preset.disabled, true);
 assert.equal(edits.length, beforePreset + 2, "disabled presets must not resize");
 console.log("PASS slide size presets match dimensions, resize the picked slide in both fit modes and reject stale or disabled edits");
+
+const stageToggle = find(".slide-stage-toggle");
+const stageHeader = find(".slide-filmstrip-header");
+ws.update({ ...deckProjection([]), documentKind: "slides" });
+assert.equal(stageHeader.hidden, false);
+assert.equal(stageToggle.disabled, true, "empty DECK shows an unavailable stage toggle");
+stageToggle.onclick();
+assert.equal(ws.stagedSlide(), undefined);
+ws.update(projection());
+assert.equal(stageHeader.hidden, true, "non-DECKs have no stage toggle");
+
+const stageRows = (greenWidth = 200) => filmstripDeck.deckSlideEditorRows.map((row, i) => {
+  const x = 50 + i * 260, y = 100;
+  const width = i === 1 ? greenWidth : 200, height = 100;
+  return { ...row, width, height, stage: { id: row.id, x, y, width, height,
+    bounds: { x, y, width, height }, frame: true, hasPaint: true, clip: true,
+    contents: [{ id: row.id + "-child", x: x + 10, y: y + 10, width: 20, height: 20 }] } };
+});
+const stageProjection = (deck = stageRows(), rest = {}) => ({
+  ...deckProjection(deck, 30), documentKind: "slides", incarnation: 42, undo: "Existing edit",
+  rows: [{ id: "grid", x: 0, y: 0, width: 1000, height: 500 },
+    { id: "outside", x: 280, y: 120, width: 20, height: 20 }],
+  ...rest,
+});
+const canvas = ws.panes[0].canvas;
+const clips = [];
+let transform, path, paintedClip, gridDraws = 0;
+const context = { canvas, save: noOp, restore: noOp, beginPath: noOp,
+  translate: noOp, transform: noOp,
+  resetTransform: noOp, setTransform(a, b, c, d, e, f) { transform = { a, e, f }; },
+  getTransform: () => transform,
+  rect(...box) { path = box; }, clip() { clips.push(path); },
+  fillRect: noOp, strokeRect: noOp, moveTo: noOp, lineTo: noOp, stroke: noOp, setLineDash: noOp,
+  drawImage(bitmap, ...args) {
+    if (bitmap === gridBitmap) gridDraws++;
+    else if (args.length === 4) paintedClip = clips.at(-1);
+  } };
+const gridBitmap = { width: 1000, height: 500 };
+Object.assign(canvas, { style: {}, dataset: {}, getContext: () => context,
+  previousElementSibling: { ...element(), style: {} },
+  nextElementSibling: { ...element(), style: {} } });
+Object.assign(ws.panes[0], { map: {}, section: { querySelector: () => null }, zoom: { options: [{}] } });
+globalThis.devicePixelRatio = 1;
+ws.hideMinimap = true;
+ws.statuses.place = noOp;
+ws.renderLayers = noOp;
+ws.tabs.get(ws.active).hideRulers = true;
+ws.tabs.get("two").hideRulers = true;
+ws.images.set("grid", { bitmap: gridBitmap, dx: 0, dy: 0 });
+const normalAsk = ws.ask;
+const stageRequests = [];
+const stageSamples = [];
+let holdStage;
+ws.worker = ws.tabs.get(ws.active).worker = worker();
+ws.ask = (worker, message) => {
+  if (message.op === "samplePresentation") {
+    stageSamples.push(message);
+    return Promise.resolve({ ...message, slideId: "blue", slideNumber: 1, slideCount: 2,
+      data: new Uint8Array([1]) });
+  }
+  if (message.op !== "slideStage") return normalAsk(worker, message);
+  stageRequests.push(message);
+  const result = { ...message, data: new Uint8Array([1]) };
+  if (holdStage) return new Promise(resolve => { holdStage = () => resolve(result); });
+  return Promise.resolve(result);
+};
+const productPaint = Object.getPrototypeOf(ws).paint.bind(ws);
+ws.paint = () => { clips.length = 0; productPaint(); };
+const stageEdits = [];
+ws.apply = Object.getPrototypeOf(ws).apply.bind(ws);
+ws.clearNudge = noOp;
+ws.applyOnce = async intent => {
+  stageEdits.push(intent);
+  assert.equal(intent.kind, "select", "stage navigation submits no document edits");
+  ws.update({ ...ws.state, selection: intent.ids });
+};
+const originalStageState = stageProjection();
+ws.update(stageProjection(undefined, { selection: ["outside"] }));
+assert.equal(stageToggle.textContent, "Slide view");
+assert.equal(stageToggle.disabled, false);
+assert.equal(ws.stagedSlide(), undefined, "DECK opens in Grid view");
+picker.value = "blue";
+picker.onchange();
+const gridDrawsBeforeStage = gridDraws;
+stageToggle.onclick();
+const stage = () => ws.stagedSlide()?.id;
+const at = (x, y) => ({ offsetX: ws.panes[0].left + x * ws.panes[0].scale,
+  offsetY: ws.panes[0].top + y * ws.panes[0].scale });
+assert.equal(stage(), "blue");
+assert.equal(stageToggle.textContent, "Grid view");
+assert.equal(ws.panes[0].scale, 2.88, "fit world bounds with viewport insets");
+assert.deepEqual(at(150, 150), { offsetX: 320, offsetY: 240 }, "fit centers the staged slide");
+assert.equal(gridDraws, gridDrawsBeforeStage, "a pending stage must not paint overlapping Grid slides");
+await settle();
+assert.deepEqual(paintedClip, [50, 100, 200, 100], "isolated slide bitmap was drawn through the stage clip");
+assert.equal(ws.canvasHit(0, at(290, 130)), undefined, "off-stage canvas point cannot hit the Grid");
+assert.equal(ws.canvasHit(0, at(70, 120))?.id, "blue-child", "staged child is hittable");
+await settle();
+assert.deepEqual(stageEdits, [{ kind: "select", ids: [] }], "entering clears an off-stage selection");
+ws.update({ ...ws.state, selection: ["blue-child"] });
+await settle();
+assert.deepEqual(ws.state.selection, ["blue-child"], "keep selected descendants of the stage");
+const stageOptions = () => ws.slideFilmstripItems;
+await stageOptions()[1].onclick();
+assert.equal(stage(), "green", "a skipped slide can be staged from the filmstrip");
+await settle();
+assert.deepEqual(ws.state.selection, []);
+filmstripKey(stageOptions()[1], "ArrowDown", stageOptions()[2]);
+assert.equal(stage(), "red");
+filmstripKey(stageOptions()[2], "Home", stageOptions()[0]);
+assert.equal(stage(), "blue");
+filmstripKey(stageOptions()[0], "End", stageOptions()[2]);
+assert.equal(stage(), "red");
+filmstripKey(stageOptions()[2], "ArrowUp", stageOptions()[1]);
+assert.equal(stage(), "green");
+pressFoldKey(stageOptions()[0], "ArrowLeft");
+assert.deepEqual(visibleFilmstrip().map(item => item.dataset.slideId), ["blue", "red"]);
+filmstripKey(stageOptions()[0], "ArrowDown", stageOptions()[2]);
+assert.equal(stage(), "red", "stage navigation skips folded entries");
+picker.value = "green";
+picker.onchange();
+assert.equal(stage(), "green", "the inspector can stage a folded, skipped slide");
+assert.equal(stageOptions()[1].hidden, false, "picking the hidden slide reopens its row");
+picker.value = "blue";
+picker.onchange();
+assert.equal(stage(), "blue");
+assert.equal(ws.state.revision, originalStageState.revision);
+assert.equal(ws.state.dirty, false);
+assert.equal(ws.state.undo, originalStageState.undo);
+assert.equal(ws.state.redo, originalStageState.redo);
+assert.deepEqual(ws.state.presentationSlides.slides.map(slide => slide.id), ["blue", "red"]);
+assert.equal(stageRequests[0].slideId, "blue");
+
+picker.value = "green";
+picker.onchange();
+ws.navigate(0, { x: 100, y: 100, zoom: 1 });
+assert.equal(ws.panes[0].scale, 1);
+ws.update(stageProjection(stageRows(400), { revision: 31, dirty: true }));
+assert.equal(ws.panes[0].scale, 1.44, "resize refits the staged slide and drops its old camera");
+ws.update(stageProjection(stageRows(), { revision: 32, redo: "Resize" }));
+assert.equal(ws.panes[0].scale, 2.88, "Undo refits the restored size");
+ws.update(stageProjection(stageRows(400), { revision: 33, dirty: true }));
+assert.equal(ws.panes[0].scale, 1.44, "Redo refits the new size");
+ws.update(stageProjection(stageRows().filter(row => row.id !== "green"), { revision: 34 }));
+assert.equal(stage(), "blue", "removing the staged slide picks a surviving slide");
+ws.update(stageProjection(stageRows(), { revision: 35, redo: "Delete" }));
+assert.equal(stage(), "blue", "Undo retains a valid stage");
+ws.update(stageProjection([], { revision: 36 }));
+assert.equal(stage(), undefined, "deleting the final slide exits Slide view");
+assert.equal(stageToggle.disabled, true);
+ws.update(stageProjection(stageRows().slice(0, 1), { revision: 37, redo: "Delete" }));
+assert.equal(stage(), undefined, "Undo restoring the last slide keeps the editor in Grid view");
+assert.equal(stageToggle.disabled, false);
+
+ws.update(stageProjection());
+stageToggle.onclick();
+assert.equal(stage(), "blue");
+toggle.onclick();
+assert(ws.presentation, "presenting from the stage does not dismiss the presenter");
+assert.equal(stageHeader.hidden, true);
+assert.equal(ws.presentation.slide.id, "blue");
+assert.equal(stageSamples.length, 1);
+await settle();
+assert(ws.presentation?.bitmap, "presenter paints above the editor stage");
+toggle.onclick();
+assert.equal(stage(), "blue", "presenter exit restores the stage");
+assert.equal(stageToggle.textContent, "Grid view");
+
+const stageTab = ws.active;
+const stageWorker = ws.worker;
+const stageState = ws.state;
+ws.active = "two";
+ws.worker = secondWorker;
+ws.update(stageProjection());
+assert.equal(stage(), undefined, "stage does not leak across tabs");
+picker.value = "red";
+picker.onchange();
+stageToggle.onclick();
+assert.equal(stage(), "red");
+ws.active = stageTab;
+ws.worker = stageWorker;
+ws.update(stageState);
+assert.equal(stage(), "blue", "returning to the tab restores its own stage");
+stageToggle.onclick();
+assert.equal(stage(), undefined);
+assert.equal(ws.panes[0].scale, 0.576, "Grid view fits the deck again");
+assert.equal(ws.canvasHit(0, at(290, 130))?.id, "outside", "Grid hit testing is restored");
+stageToggle.onclick();
+holdStage = true;
+ws.update({ ...ws.state, revision: 38 });
+const finishStage = holdStage;
+assert.equal(typeof finishStage, "function");
+holdStage = false;
+ws.update({ ...ws.state, page: "other", visit: 3 });
+assert.equal(stage(), undefined, "a page change resets stage view");
+assert.equal(stageToggle.textContent, "Slide view");
+await settle();
+const bitmapCount = bitmaps.length;
+finishStage();
+await settle();
+assert.equal(bitmaps.length, bitmapCount, "a late stage reply after switching pages is not decoded");
+assert.equal(ws.slideStageRaster, null);
+console.log("PASS DECK stage fits and clips the picked slide, scopes hit and selection, follows navigation and history, and survives presenter and tab round trips without editing");

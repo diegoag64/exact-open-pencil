@@ -2033,6 +2033,21 @@ export const slideFilmstripLabels = {
   "zh-CN": ["幻灯片", "已跳过", "折叠分区", "展开分区"],
 };
 
+export const slideStageLabels = {
+  en: ["Slide view", "Grid view"],
+  ar: ["عرض الشريحة", "عرض الشبكة"],
+  de: ["Folienansicht", "Rasteransicht"],
+  es: ["Vista de diapositiva", "Vista de cuadrícula"],
+  fr: ["Vue diapositive", "Vue grille"],
+  it: ["Vista diapositiva", "Vista griglia"],
+  ja: ["スライド表示", "グリッド表示"],
+  ko: ["슬라이드 보기", "그리드 보기"],
+  pl: ["Widok slajdu", "Widok siatki"],
+  "pt-BR": ["Visualização de slide", "Visualização em grade"],
+  ru: ["Вид слайда", "Вид сетки"],
+  "zh-CN": ["幻灯片视图", "网格视图"],
+};
+
 export const slideSkipLabels = {
   en: ["Skip slide", "Unskip slide"],
   ar: ["تخطي الشريحة", "إظهار الشريحة في العرض"],

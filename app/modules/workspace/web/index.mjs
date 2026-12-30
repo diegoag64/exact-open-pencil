@@ -2,7 +2,7 @@ import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomDeleteReplyLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, renderThreadReplies, threadLabel, trackPinDrag } from "./comment-pins.mjs";
-import { roomClusterLabels, slideAddFirstLabels, slideFilmstripLabels, slideResizeLabels, slideSizePresetLabels } from "./locale.mjs";
+import { roomClusterLabels, slideAddFirstLabels, slideFilmstripLabels, slideResizeLabels, slideSizePresetLabels, slideStageLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, polygonVertices, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
@@ -527,6 +527,11 @@ function findLayer(rows, id) {
     const child = layerRows(row).find(layer => layer.id === id);
     if (child) return child;
   }
+}
+
+function pointInSlideStage(slide, x, y) {
+  const box = slide.bounds;
+  return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
 }
 
 function nestedMoveParent(rows, hit, ids) {
@@ -1678,6 +1683,7 @@ class Workspace {
             </div>
           </div>
           <button type="button" class="slide-add-first" hidden></button>
+          <div class="slide-filmstrip-header" hidden><span></span><button type="button" class="slide-stage-toggle"></button></div>
           <div class="slide-filmstrip" role="listbox" hidden></div>
           <div class="slide-notes-editor" hidden>
             <label><span aria-live="polite"></span><select></select></label>
@@ -6046,6 +6052,11 @@ class Workspace {
           y: (pane.canvas.clientHeight / 2 - pane.top) / pane.scale,
           zoom: Math.max(minZoom, Math.min(256, args.level)),
         };
+        if (this.stagedSlide(args.index)) {
+          this.navigate(args.index, request.camera);
+          this.activeCanvas().focus();
+          return;
+        }
       }
       const id = this.active;
       return this.apply(null, request).then(() => {
@@ -6502,7 +6513,7 @@ class Workspace {
   }
   sendRequest(worker, message) {
     // Saves and thumbnails do not consume font arrivals for the main canvas.
-    if (!["save", "ack", "snapshot", "slideThumbnail"].includes(message.op))
+    if (!["save", "ack", "snapshot", "slideThumbnail", "slideStage"].includes(message.op))
       Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
@@ -6601,6 +6612,7 @@ class Workspace {
     if (id !== "" && !tab) return;
     const changed = this.active !== id;
     if (changed) {
+      this.releaseSlideStageRaster();
       this.pendingCommentFocus = null;
       this.clearNudge();
       this.clearSizeLimitPreview();
@@ -8159,7 +8171,10 @@ class Workspace {
     delete state.findMark;
     const createdVariable = (intent?.kind === "variableAdd" || intent?.kind === "variableDuplicate") && state.browsedVariable;
     if (createdVariable) tab.variableQuery = "";
-    if (request?.op === "fonts") this.slideFilmstripPreviews = null;
+    if (request?.op === "fonts") {
+      this.slideFilmstripPreviews = null;
+      this.releaseSlideStageRaster();
+    }
     this.update(state);
     if (createdVariable) this.variableValueGroup.scrollIntoView({ block: "nearest" });
     if (state.pickedSlide) this.syncSlideNotesEditor(state.pickedSlide, intent?.kind !== "slideResize");
@@ -8608,8 +8623,10 @@ class Workspace {
   selected() {
     if (this.state?.selection.length !== 1) return;
     const id = this.state.selection[0];
-    const rows = this.state.rows;
-    return findLayer(rows, id);
+    const slide = this.stagedSlide();
+    if (!slide) return findLayer(this.state.rows, id);
+    const item = findLayer([slide], id);
+    if (item) return findLayer(this.state.rows, id) ?? item;
   }
   currentPosition(draft) {
     const state = this.state;
@@ -10397,6 +10414,20 @@ class Workspace {
     this.presentationRange = this.presentationBar.querySelector("input");
     this.presentationNotes = this.presentationBar.querySelector(".presentation-notes");
     this.slideFilmstrip = this.find(".slide-filmstrip");
+    this.slideStageHeader = this.find(".slide-filmstrip-header");
+    this.slideStageToggle = this.find(".slide-stage-toggle");
+    this.slideStageToggle.onclick = () => {
+      if (this.slideStageHeader.hidden || this.slideStageToggle.disabled || this.busy || this.presentation || this.drag) return;
+      const tab = this.tabs.get(this.active);
+      if (tab.slideStage) this.setSlideStage(tab, null);
+      else {
+        const deck = this.state.deckSlideEditorRows;
+        const slide = deck.find(item => item.id === this.slideNotesTarget?.id) ?? deck[0];
+        if (slide) this.setSlideStage(tab, slide);
+      }
+      this.syncSlideNotesEditor();
+      this.paint();
+    };
     this.slideNotesEditor = this.find(".slide-notes-editor");
     this.slideNotesPicker = this.find(".slide-notes-editor select");
     this.slideNotesField = this.find(".slide-notes-editor textarea");
@@ -10853,6 +10884,70 @@ class Workspace {
       this.slideFilmstripDrawing = false;
     }
   }
+  slideStageMatches(stage, index = this.state?.activePane ?? 0) {
+    const state = this.state;
+    return state && index === (state.activePane ?? 0) && stage.pane === index &&
+      stage.page === state.page && stage.visit === state.visit && stage.incarnation === state.incarnation;
+  }
+  stagedSlide(index = this.state?.activePane ?? 0, duringPresentation = false) {
+    const stage = this.tabs.get(this.active)?.slideStage;
+    if ((!this.presentation || duringPresentation) && stage && this.slideStageMatches(stage, index))
+      return this.state.deckSlideEditorRows?.find(row => row.id === stage.id)?.stage;
+  }
+  setSlideStage(tab, slide) {
+    if (tab.slideStage?.id === slide?.id) return false;
+    this.releaseSlideStageRaster();
+    if (slide) {
+      const { page, visit, incarnation, activePane: pane = 0 } = this.state;
+      tab.slideStage = { id: slide.id, page, visit, incarnation, pane };
+    } else {
+      delete tab.slideStage;
+    }
+    if (this.hover?.spacingMark) this.panes[this.hover.index].canvas.style.cursor = "";
+    this.hover = this.hoverPoint = null;
+    return true;
+  }
+  releaseSlideStageRaster() {
+    this.slideStageRaster?.bitmap?.close();
+    this.slideStageRaster = null;
+  }
+  stageRaster(slide, index) {
+    const stage = this.tabs.get(this.active).slideStage;
+    const { revision, page, visit } = this.state;
+    const worker = this.worker;
+    const previous = this.slideStageRaster;
+    if (previous?.stage === stage && previous.revision === revision) return previous.bitmap;
+    this.releaseSlideStageRaster();
+    const raster = this.slideStageRaster = { stage, revision };
+    const current = () => !this.closed && this.slideStageRaster === raster && this.worker === worker &&
+      this.state?.revision === revision && this.stagedSlide(index, true)?.id === slide.id;
+    const request = { op: "slideStage", slideId: slide.id, page, visit, revision, activePane: index };
+    void this.ask(worker, request).then(async result => {
+      if (!current() || !Object.keys(request).every(key => key === "op" || request[key] === result[key])) return;
+      const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
+      if (!current()) return bitmap.close();
+      raster.bitmap = bitmap;
+      this.paint();
+    }).catch(error => {
+      if (current()) this.notice(error.message, true);
+    });
+  }
+  clearOffStageSelection(stage) {
+    const outside = () => {
+      const slide = this.stagedSlide();
+      return slide && this.state.selection.some(id => !findLayer([slide], id));
+    };
+    if (!outside() || this.busy || stage.clearingSelection) return;
+    stage.clearingSelection = true;
+    queueMicrotask(async () => {
+      try {
+        if (!this.closed && !this.busy && this.tabs.get(this.active)?.slideStage === stage && outside())
+          await this.apply({ kind: "select", ids: [] });
+      } finally {
+        stage.clearingSelection = false;
+      }
+    });
+  }
   syncSlideNotesEditor(picked, revealPicked = picked !== undefined) {
     const state = this.state;
     const addFirst = this.slideAddFirst;
@@ -10860,6 +10955,17 @@ class Workspace {
     addFirst.disabled = addFirst.hidden || !!this.busy;
     if (!addFirst.hidden) addFirst.textContent = slideAddFirstLabels[this.language] ?? slideAddFirstLabels.en;
     const deck = state?.deckSlideEditorRows;
+    const tab = this.tabs.get(this.active);
+    if (tab?.slideStage && !this.slideStageMatches(tab.slideStage)) this.setSlideStage(tab, null);
+    const [slideView, gridView] = slideStageLabels[this.language] ?? slideStageLabels.en;
+    this.slideStageHeader.hidden = Boolean(this.presentation) || !(deck?.length || state?.documentKind === "slides");
+    this.slideStageHeader.querySelector("span").textContent = (slideFilmstripLabels[this.language] ?? slideFilmstripLabels.en)[0];
+    this.slideStageToggle.disabled = !deck?.length || !!this.busy;
+    const stage = tab?.slideStage;
+    const stagedPick = stage && (deck?.find(item => item.id === (picked ?? stage.id)) ??
+      deck?.find(item => item.id === stage.id) ?? deck?.[0]);
+    const stageChanged = !this.presentation && stage && this.setSlideStage(tab, stagedPick);
+    this.slideStageToggle.textContent = tab?.slideStage ? gridView : slideView;
     const slides = this.presentation ? [] : deck?.length ? deck :
       state?.presentationSlides?.slides.filter(slide => slide.notesEditable) ?? [];
     const editor = this.slideNotesEditor, picker = this.slideNotesPicker, field = this.slideNotesField;
@@ -10869,6 +10975,7 @@ class Workspace {
       this.slideNotesTarget = null;
       this.slideResizeEditor.hidden = true;
       this.slideSizePreset.disabled = true;
+      if (stageChanged) this.paint();
       return;
     }
     const { slideLabel, notesLabel } = speakerNotesLabels(this.language ?? "en");
@@ -10880,9 +10987,11 @@ class Workspace {
     const selected = slides.find(slide => state.selection.includes(slide.id))?.id;
     const previous = this.slideNotesTarget;
     const samePage = previous?.tab === this.active && previous?.page === state.page && previous?.visit === state.visit;
-    const preferred = picked ?? (samePage && previous.selected === selected ? previous.id : selected);
+    const preferred = stagedPick?.id ?? picked ?? (samePage && previous.selected === selected ? previous.id : selected);
     const slide = slides.find(slide => slide.id === preferred) ?? slides[0];
     this.syncSlideFilmstrip(deck ?? [], slide.id, revealPicked);
+    if (!this.presentation && tab?.slideStage) this.clearOffStageSelection(tab.slideStage);
+    if (stageChanged) this.paint();
     const label = this.find(".slide-notes-editor label:first-child span");
     const [rowLabel, previousRow, nextRow, newRow, placement, atEnd, beforeRow] =
       slideRowLabels[this.language] ?? slideRowLabels.en;
@@ -11335,6 +11444,9 @@ class Workspace {
     canvas.height = Math.round(height * ratio);
     const page = this.state.panePages?.[index] ?? this.state;
     const { framed, pageColor } = page;
+    const slide = this.stagedSlide(index, true);
+    const stage = slide && this.tabs.get(this.active).slideStage;
+    if (!slide && index === (this.state.activePane ?? 0)) this.releaseSlideStageRaster();
     const rows = page.rows.filter(row => !row.hidden);
     const wide = this.state.colorSpace === "display-p3";
     const color = pageColor ? pagePaint(pageColor, this.state.colorSpace) : "";
@@ -11354,9 +11466,15 @@ class Workspace {
     if (this.state.tour) {
       x -= 80; y -= 80; w += 160; h += 160;
     }
-    const fit = Math.min(1, Math.max(1, width - 64) / w, Math.max(1, height - 80) / h);
-    const camera = this.state.paneCameras?.[index];
-    const anchors = this.tabs.get(this.active)?.anchors;
+    if (slide) ({ x, y, width: w, height: h } = slide.bounds);
+    const fit = Math.min(slide ? 256 : 1, Math.max(1, width - 64) / Math.max(1, w), Math.max(1, height - 80) / Math.max(1, h));
+    const geometry = slide && [x, y, w, h, width, height].join(",");
+    if (stage && stage.geometry !== geometry) {
+      stage.geometry = geometry;
+      delete stage.camera;
+    }
+    const camera = stage ? stage.camera : this.state.paneCameras?.[index];
+    const anchors = !stage && this.tabs.get(this.active)?.anchors;
     let anchor = anchors?.[index];
     if (anchor) {
       const { left, top, scale } = anchor;
@@ -11385,7 +11503,7 @@ class Workspace {
     // Keep the usual origin for small edits and shift only enough to reveal distant layers.
     const offset = (size, start, span, margin, center) => {
       if (camera) return size / 2 - center * scale;
-      if (framed) return Math.round((size - span * scale) / 2) - start * scale;
+      if (framed || slide) return Math.round((size - span * scale) / 2) - start * scale;
       return Math.max(margin - start * scale, Math.min(margin, size - margin - (start + span) * scale));
     };
     const left = pane.left = anchor?.left ?? offset(width, x, w, 32, camera?.x);
@@ -11399,8 +11517,9 @@ class Workspace {
     ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio,
       displayLeft * ratio, displayTop * ratio);
     const moving = this.drag?.reorderDraft ? null : this.drag ?? this.pendingMove;
-    const selection = this.drag?.canvas === canvas && this.drag.boxIds
+    const selected = this.drag?.canvas === canvas && this.drag.boxIds
       || this.state.paneSelections?.[index] || this.state.selection;
+    const selection = slide ? selected.filter(id => findLayer([slide], id)) : selected;
     const grid = displayScale * ratio >= 8 && pageColor && !this.state.tour &&
       !this.tabs.get(this.active)?.hidePixelGrid;
     const style = this.styleDraft?.ready ? this.styleDraft : this.styleCommitPreview;
@@ -11424,7 +11543,13 @@ class Workspace {
       }
     }
     const comments = this.tabs.get(this.active)?.room?.comments;
-    if (comments || pane.pinState) this.renderCommentPins(pane, index, comments);
+    if (comments || pane.pinState) this.renderCommentPins(pane, index, slide ? undefined : comments);
+    const guideOverlay = canvas.previousElementSibling;
+    const rulerOverlay = canvas.nextElementSibling;
+    const stageClip = slide && !this.presentation
+      ? `inset(${Math.max(0, displayTop + y * displayScale)}px ${Math.max(0, width - displayLeft - (x + w) * displayScale)}px ${Math.max(0, height - displayTop - (y + h) * displayScale)}px ${Math.max(0, displayLeft + x * displayScale)}px)`
+      : "";
+    guideOverlay.style.clipPath = rulerOverlay.style.clipPath = stageClip;
     if (this.presentation && sample?.activePane === index) {
       ctx.resetTransform();
       if (sample.bitmap) ctx.drawImage(sample.bitmap, 0, 0, canvas.width, canvas.height);
@@ -11440,15 +11565,26 @@ class Workspace {
       canvas.nextElementSibling.style.display = "none";
       return;
     }
+    if (slide) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
+    }
+    const raster = slide && this.stageRaster(slide, index);
     if (sample?.activePane === index && sample.bitmap) {
       ctx.resetTransform();
       ctx.drawImage(sample.bitmap, 0, 0, canvas.width, canvas.height);
       ctx.setTransform(displayScale * ratio, 0, 0, displayScale * ratio, left * ratio, top * ratio);
+    } else if (slide) {
+      if (raster) ctx.drawImage(raster, x, y, w, h);
+      const placed = [slide];
+      outlines = drawScene(ctx, placed, placed, new Map(), moving, selection, color, wide, draft);
     } else if (!paintTiles(pane, ctx, page.rows, rows, this.images, moving, selection, wide, color)) {
       paintBackdrop(ctx, rows, canvas.style.backgroundColor);
       outlines = drawScene(ctx, page.rows, rows, this.images, moving, selection, color, wide, draft);
     }
-    pane.map.hidden = this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
+    pane.map.hidden = Boolean(slide) || this.hideMinimap || !rows.length || this.state.tour || this.compact.matches ||
       Boolean(this.tabs.get(this.active)?.collapsed);
     if (pane.map.hidden) resetMinimap(pane);
     else {
@@ -11456,7 +11592,7 @@ class Workspace {
         { panX: preview?.left ?? left, panY: preview?.top ?? top, zoom: displayScale },
         width, height, color, wide, page.page, () => this.paintPane(pane, index));
     }
-    this.statuses.place(pane, this.state.tour || sample ? [] : page.statusLabels ?? [],
+    this.statuses.place(pane, this.state.tour || sample || slide ? [] : page.statusLabels ?? [],
       preview?.left ?? left, preview?.top ?? top, displayScale);
     const guidesHidden = this.state.tour || this.tabs.get(this.active)?.hideGuides;
     if (guidesHidden || index !== (this.state.activePane ?? 0)) delete canvas.dataset.guideAxis;
@@ -11491,8 +11627,9 @@ class Workspace {
       }
       ctx.restore();
     }
-    if (this.textSelection?.canvas === canvas) {
-      const row = this.selected();
+    const textRow = this.textSelection?.canvas === canvas && this.selected();
+    if (textRow) {
+      const row = textRow;
       ctx.save();
       ctx.translate(row.x, row.y);
       const range = draft?.label === this.textSelection ? draft : this.textSelection;
@@ -11659,8 +11796,10 @@ class Workspace {
       }
       ctx.restore();
     }
+    if (slide) ctx.restore();
   }
   hoverLayer(index, event, spacing) {
+    if (this.stagedSlide(index)) spacing = undefined;
     const row = !spacing?.mark && this.canvasHit(index, event);
     const selected = this.state.paneSelections?.[index] ?? this.state.selection;
     const show = row && (!row.frame || row.movableFrame || row.ownsGaps || (row.nested && row.contents) ||
@@ -11690,6 +11829,8 @@ class Workspace {
     const pane = this.panes[index];
     const x = (e.offsetX - pane.left) / pane.scale;
     const y = (e.offsetY - pane.top) / pane.scale;
+    const slide = this.stagedSlide(index);
+    if (slide && !pointInSlideStage(slide, x, y)) return;
     const pad = guide ? 0 : LAYER_HIT_PAD / pane.scale;
     const hits = r => {
       if (r.hidden || (!includeLocked && r.locked)) return false;
@@ -11758,7 +11899,7 @@ class Workspace {
       }
       return current;
     };
-    const rows = (this.state.panePages?.[index] ?? this.state).rows;
+    const rows = slide ? [slide] : (this.state.panePages?.[index] ?? this.state).rows;
     const preview = pane.canvas === this.activeCanvas() && this.sizeLimitDraft?.preview;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i].id === preview?.id ? preview.row : rows[i];
@@ -12021,6 +12162,11 @@ class Workspace {
   }
   navigate(index, camera, pan) {
     const pane = this.panes[index];
+    if (this.stagedSlide(index)) {
+      this.tabs.get(this.active).slideStage.camera = camera;
+      this.paintPane(pane, index);
+      return;
+    }
     if (pane.requestedCamera) {
       pane.requestedCamera = camera;
       return;
@@ -12447,7 +12593,7 @@ class Workspace {
       const tab = this.tabs.get(this.active);
       // Leave ordinary selection and pane activation available wherever
       // this canvas cannot determine the guide owner.
-      if (e.pointerType !== "mouse" || tab?.hideGuides || index !== (this.state.activePane ?? 0) ||
+      if (e.pointerType !== "mouse" || this.stagedSlide(index) || tab?.hideGuides || index !== (this.state.activePane ?? 0) ||
           (this.state.framed && (!this.state.rows[0]?.parts || this.state.rows[0]?.section))) return;
       if (!tab?.hideRulers && (e.offsetX < 20) !== (e.offsetY < 20))
         return { axis: e.offsetX < 20 ? "x" : "y" };
@@ -13491,20 +13637,28 @@ class Workspace {
         return this.paintPane(pane, index);
       }
       if (this.drag.boxIds) {
-        const { startX, startY, pressView: { left, top, scale } } = this.drag;
-        const cx = (e.offsetX - left) / scale, cy = (e.offsetY - top) / scale;
+        const { startX, startY, pressView } = this.drag;
+        const cx = (e.offsetX - pressView.left) / pressView.scale, cy = (e.offsetY - pressView.top) / pressView.scale;
         const x = Math.min(startX, cx), y = Math.min(startY, cy);
         const width = Math.abs(cx - startX), height = Math.abs(cy - startY);
         this.drag.marquee = { x, y, width, height };
         const page = this.state.panePages?.[index] ?? this.state;
         const edit = this.drag.edit;
-        this.drag.boxIds = (this.drag.scope ?? page.rows).filter(item => {
+        const slide = this.stagedSlide(index);
+        const clip = slide?.bounds;
+        const left = clip ? Math.max(x, clip.x) : x;
+        const top = clip ? Math.max(y, clip.y) : y;
+        const right = clip ? Math.min(x + width, clip.x + clip.width) : x + width;
+        const bottom = clip ? Math.min(y + height, clip.y + clip.height) : y + height;
+        const candidates = this.drag.scope ?? (slide ? slide.contents ?? [] : page.rows);
+        this.drag.boxIds = candidates.filter(item => {
+          if (left >= right || top >= bottom || (slide && !findLayer([slide], item.id))) return false;
           if (item.hidden || item.locked) return false;
           const box = item.bounds ?? item;
           const row = edit ? { ...box, [edit.axis]: box[edit.axis] + positionOffset(item, edit, edit.axis) } : box;
           if (!this.drag.scope && item.frame && !item.emptyFrame)
-            return row.x >= x && row.y >= y && row.x + row.width <= x + width && row.y + row.height <= y + height;
-          return row.x < x + width && row.x + row.width > x && row.y < y + height && row.y + row.height > y;
+            return row.x >= left && row.y >= top && row.x + row.width <= right && row.y + row.height <= bottom;
+          return row.x < right && row.x + row.width > left && row.y < bottom && row.y + row.height > top;
         }).map(row => row.id);
         return this.paintPane(pane, index);
       }
@@ -14467,6 +14621,7 @@ class Workspace {
     this.keptFonts?.close();
     this.cancelMove();
     this.closed = true;
+    this.releaseSlideStageRaster();
     this.syncSlideFilmstrip([]);
     this.closePhotoPicker();
     this.clearNudge();
