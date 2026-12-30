@@ -169,7 +169,87 @@ try {
   else if (mode === "--insert-photo") await verifyPhoto();
   else if (mode === "--pages") await verifyPages();
   else if (mode === "--boolean") await verifyBoolean();
+  else if (mode === "--strokes") await verifyStrokes();
   else await verifyTransfer();
+
+  async function verifyStrokes() {
+    const input = resolve(".parity/strokes.fig");
+    const image = await png("#1ba67c", "#e9a834");
+    execFileSync(process.env.BUN || "bun", ["-e", `
+      import { figFormat } from "@open-pencil/core/io";
+      import { SceneGraph } from "@open-pencil/scene-graph";
+      import { computeImageHash } from "@open-pencil/scene-graph/images";
+      const graph = new SceneGraph();
+      const [page] = graph.getPages();
+      const black = { r: 0, g: 0, b: 0, a: 1 };
+      const white = { r: 1, g: 1, b: 1, a: 1 };
+      const geometry = { color: black, visible: true, opacity: 1, weight: 18, align: "INSIDE" };
+      graph.createNode("FRAME", page.id, {
+        name: "Host", x: 360, y: 0, width: 400, height: 230,
+        fills: [{ type: "SOLID", color: white, visible: true, opacity: 1 }],
+      });
+      const frame = graph.createNode("FRAME", page.id, {
+        name: "Painted strokes", x: 0, y: 25, width: 330, height: 165, fills: [], clipsContent: true,
+      });
+      graph.createNode("RECTANGLE", frame.id, {
+        name: "Gradient stroke", x: 10, y: 20, width: 144, height: 120, fills: [],
+        strokes: [{ ...geometry, type: "GRADIENT_LINEAR",
+          gradientStops: [{ position: 0, color: { ...black, r: 1 } }, { position: 1, color: { ...black, b: 1 } }],
+          gradientTransform: { m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0 },
+        }],
+      });
+      const bytes = Uint8Array.from(Buffer.from(process.argv[2], "base64"));
+      const imageHash = computeImageHash(bytes);
+      graph.images.set(imageHash, bytes);
+      graph.createNode("RECTANGLE", frame.id, {
+        name: "Image stroke", x: 174, y: 20, width: 144, height: 120, fills: [],
+        strokes: [{ ...geometry, type: "IMAGE", imageHash, imageScaleMode: "CROP",
+          imageTransform: { m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0 },
+        }],
+      });
+      await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+    `, input, image], { cwd: source, stdio: "inherit" });
+    await drop([{ name: "Strokes.fig", bytes: await readFile(input, "base64") }]);
+    await page.locator("#workspace-tabs").getByRole("button", { name: /^Strokes\.fig/ }).waitFor();
+    const initial = await snapshot(0);
+    const [host, original] = initial.children.split(",");
+    const layer = id => page.locator(`button[data-layer="${id}"]`);
+    await layer(original).click();
+    await expect(board).toHaveAttribute("data-selection", original);
+    await canvas.press(mod + "+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Painted strokes");
+    await layer(host).click();
+    await expect(board).toHaveAttribute("data-selection", host);
+    await canvas.press(mod + "+v");
+    const pasted = await snapshot(1);
+    assert.ok(pasted.selection && pasted.selection !== original);
+    assert.equal(pasted.children, initial.children);
+    assert.equal(pasted.undo, "Paste");
+    await expect(layer(pasted.selection)).toHaveAttribute("data-parent", host);
+    await canvas.press(mod + "+z");
+    assert.equal((await snapshot(2)).selection, host);
+    assert.equal(await layer(pasted.selection).count(), 0);
+    await canvas.press(mod + "+Shift+z");
+    assert.equal((await snapshot(3)).selection, pasted.selection);
+    const [x, y] = await Promise.all(["X", "Y"].map(name => page.getByLabel(name, { exact: true }).inputValue()));
+    await expect.poll(() => canvas.evaluate((element, [x, y]) => {
+      const ctx = element.getContext("2d");
+      const pixels = [[26, 29], [138, 29], [198, 29], [292, 29], [224, 70]].map(([dx, dy]) => {
+        const point = new DOMPoint(x + dx, y + dy).matrixTransform(ctx.getTransform());
+        return [...ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data];
+      });
+      return pixels.map(([r, g, b, a], i) => a === 255 && [
+        r > 180 && g < 80 && b < 80,
+        r < 80 && g < 80 && b > 180,
+        r < 70 && g > 140 && b > 80 && b < 160,
+        r > 200 && g > 140 && b < 90,
+        r === 255 && g === 255 && b === 255,
+      ][i]);
+    }, [360 + Number(x), Number(y)])).toEqual([true, true, true, true, true]);
+    await page.screenshot({ path: proof, animations: "disabled" });
+    assert.deepEqual(errors, []);
+    console.log("PASS shipped Chromium gradient and image stroke Copy/Paste, Undo/Redo and sampled stroke pixels");
+  }
 
   async function verifyBoolean() {
     const input = resolve(".parity/boolean.fig");
