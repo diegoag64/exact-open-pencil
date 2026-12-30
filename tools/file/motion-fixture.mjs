@@ -29,10 +29,10 @@ if (process.argv.includes("compare")) {
     const [page] = graph.getPages();
     return { kind: graph.documentKind, order: presentedSlides(graph, page.id).map(id => graph.getNode(id).name),
       layers: graph.flattenTree(page.id).map(({ node: { id, parentId, childIds, type, name, x, y, width, height,
-        visible, opacity, fills, slide, timeline, animation, keyframeTracks,
+        visible, opacity, fills, clipsContent, slide, timeline, animation, keyframeTracks,
         layoutMode, layoutWrap, layoutAlignSelf, itemSpacing, counterAxisSpacing } }) =>
         ({ id, parentId, childIds, type, name, x, y, width, height, visible, opacity,
-          fills, slide, timeline, animation, keyframeTracks,
+          fills, clipsContent, slide, timeline, animation, keyframeTracks,
           layoutMode, layoutWrap, layoutAlignSelf, itemSpacing, counterAxisSpacing })) };
   }
   assert.deepEqual(await savedDeck("deck-before"), await savedDeck("deck"));
@@ -119,6 +119,24 @@ if (process.argv.includes("compare")) {
     }
 
     const original = await savedDeck("new-row");
+    const blank = name + "-blank";
+    assert.deepEqual(await savedDeck(blank + "-undo"), original);
+    const added = await savedDeck(blank);
+    assert.deepEqual(await savedDeck(blank + "-redo"), added);
+    assert.deepEqual(await savedDeck(blank + "-resaved"), added);
+    const expected = structuredClone(original);
+    const newSlide = added.layers.find(node => node.name === "2");
+    assert.ok(newSlide && !expected.layers.some(node => node.id === newSlide.id));
+    const anchor = expected.layers.find(node => node.name === "Skipped");
+    const parent = expected.layers.find(node => node.id === anchor.parentId);
+    parent.childIds.splice(2, 0, newSlide.id);
+    expected.layers.splice(expected.layers.indexOf(anchor) + 1, 0, {
+      ...anchor, id: newSlide.id, name: "2", x: 720, slide: defaultSlideSettings(),
+      fills: [{ ...anchor.fills[0], color: { r: 1, g: 1, b: 1, a: 1 } }],
+    });
+    expected.order = ["Blue", "2", "Green", "Red"];
+    assert.deepEqual(added, expected);
+    console.log("PASS Core reopens", blank, "with one new white slide, blank settings and stable identity");
     assert.deepEqual(await savedDeck(name + "-undo"), original);
     const sectioned = await savedDeck(name + "-new");
     assert.deepEqual(await savedDeck(name + "-redo"), sectioned);

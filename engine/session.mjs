@@ -34,7 +34,7 @@ import { motionTimeline } from "@open-pencil/scene-graph/motion";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
-import { createSlideRow, defaultSlideSettings } from "@open-pencil/scene-graph/slides";
+import { createSlide, createSlideRow, defaultSlideSettings, slideNumbers } from "@open-pencil/scene-graph/slides";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
@@ -298,7 +298,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAdd", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -710,7 +710,8 @@ function boundTextTarget(graph, node, page) {
 function avoidSlideOverlap(graph, slide, destination) {
   if (destination.layoutMode !== "NONE") return;
   const moving = rectToVisualBounds(getNodeWorldBounds(slide));
-  const occupied = graph.getChildren(destination.id).filter(node => node.type === "SLIDE").map(getNodeWorldBounds);
+  const occupied = graph.getChildren(destination.id)
+    .filter(node => node.type === "SLIDE" && node.id !== slide.id).map(getNodeWorldBounds);
   if (!occupied.some(box => intersectVisualBounds(moving, rectToVisualBounds(box)))) return;
   const bounds = computeBounds(occupied);
   graph.updateNode(slide.id, { x: slide.x + (bounds.x + bounds.width - moving.minX) });
@@ -783,6 +784,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   // A move-only attachment can reverse its own moves, never a step that
   // predates its grant or contains another writer's unrestricted changes.
   const moveOwners = new WeakMap();
+  // A nested slide is picked in the DECK inspector, independently of canvas selection.
+  const slidePicks = new WeakMap();
   const trackedUndoSteps = new WeakMap();
   const stopTrackingUndo = editor.onEditorEvent("history:changed", (change, step) => {
     const tracked = trackedUndoSteps.get(step);
@@ -1211,6 +1214,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "slideSkip":
         if (!key(id) || typeof intent.skipped !== "boolean") return "invalid";
         if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
+        return getNodeEditCapability(graph, id).reason ?? null;
+      case "slideAdd":
+        if (!key(id)) return "invalid";
+        if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
+        if (graph.closest(id, node => node.id !== page && node.locked)) return "locked";
         return getNodeEditCapability(graph, id).reason ?? null;
       case "slideNewRow": {
         const { beforeId } = intent;
@@ -1803,6 +1811,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const oldest = history.stacks.undo[0];
     const previous = kind === "select" ? null : rows(page);
     let created;
+    let pickedSlide;
     let replaced;
     let imported;
     if (kind !== "opacity" && kind !== "select") picker = null;
@@ -2022,6 +2031,25 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             intent.skipped ? "Skip slide" : "Unskip slide");
         break;
       }
+      case "slideAdd": {
+        const anchor = graph.getNode(id);
+        const row = graph.getNode(anchor.parentId);
+        editor.recordEdit({ label: "New slide", selection: "keep" }, () => {
+          const slide = createSlide(graph, row.id);
+          created = slide.id;
+          graph.insertChildAt(created, row.id, row.childIds.indexOf(id) + 1);
+          // Number only the new slide. The other names belong to the imported file.
+          graph.updateNode(created, { name: String(slideNumbers(graph, page).get(created)),
+            width: anchor.width, height: anchor.height });
+          if (row.layoutMode === "NONE") {
+            graph.updateNode(created, { x: anchor.x + anchor.width, y: anchor.y });
+            avoidSlideOverlap(graph, slide, row);
+          }
+          editor.runLayoutForNode(row.parentId);
+        });
+        pickedSlide = created;
+        break;
+      }
       case "slideNewRow":
       case "slideMoveRow": {
         const slide = graph.getNode(id);
@@ -2105,6 +2133,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       case "undo":
       case "redo":
+        pickedSlide = slidePicks.get(kind === "undo" ? history.peekUndo() : history.peekRedo())?.[kind];
         replayHistory(kind);
         break;
       default:
@@ -2116,6 +2145,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     view.selection = [...editor.state.selectedIds].filter(id => selectable(page, id));
     if (cursor() !== before) {
       const step = history.peekUndo();
+      if (kind === "slideAdd") slidePicks.set(step, { undo: id, redo: created });
       if ((kind === "move" || kind === "batch") && step &&
           (!gesturedMove || step.coalesceKey === moveGesture.key)) {
         moveOwners.set(step, view.token);
@@ -2136,6 +2166,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         ...(imported && { imported: importedTokenIds(graph, imported) }) });
     }
     return { ...metadata(view), ...creation, ...imported,
+      ...(pickedSlide && deckSlideTarget(graph, page, pickedSlide) && { pickedSlide }),
       ...(replaced !== undefined && { replaced }), ...(listEdit && { caret: listEdit.caret }) };
   }
 
@@ -2667,8 +2698,13 @@ function* replaySteps(session, log, graph) {
     ids = new Map(),
     views = new Map();
   function remap(intent, handle) {
-    if (intent.kind === "slideNewRow" && ids.has(intent.beforeId))
-      return { ...intent, beforeId: ids.get(intent.beforeId) };
+    if (["slideAdd", "slideNotes", "slideSkip", "slideReorder", "slideNewRow", "slideMoveRow"].includes(intent.kind)) {
+      const next = { ...intent };
+      for (const field of ["id", "beforeId", "besideId", "afterId"]) {
+        if (ids.has(next[field])) next[field] = ids.get(next[field]);
+      }
+      return next;
+    }
     if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
     if (boardEdits.has(intent.kind)) return remapBoard(intent, ids);
     if (asyncSpecEdits.has(intent.kind)) return remapSpec(intent, ids);

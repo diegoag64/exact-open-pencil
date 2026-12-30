@@ -3273,7 +3273,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
       !boardEdits.has(intent.kind) && !statusEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
       !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
-      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "slideNotes", "slideSkip", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "slideNotes", "slideSkip", "slideAdd", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
@@ -3288,7 +3288,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     intent = selectionTranslation(graph, current, intent, canNudge, movableLayer);
   }
   await checkNestedPlacement(current, intent);
-  if (intent.kind === "slideMoveRow" || intent.kind === "slideNewRow") {
+  if (["slideAdd", "slideMoveRow", "slideNewRow"].includes(intent.kind)) {
     // Preserve an existing grid image. Oversized imports can already be
     // presenter-only, so keep their slide editing available.
     const grid = graph.closest(intent.id, node => node.type === "SLIDE_GRID");
@@ -3399,6 +3399,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     if (!redraw.has(page)) redraw.set(page, new Set());
     if (textEffect && "text" in changes) redraw.get(page).add(id);
   });
+  let pickedSlide;
   try {
     const result = ["formatText", "replaceText", "editText"].includes(intent.kind)
       ? await withHeadlessExport(async renderer => view.applyText(request,
@@ -3412,12 +3413,15 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
           : asyncSpecEdits.has(intent.kind) ? await view.applySpec(request)
             : laysVariables ? await applyVariableOrStyleEdit(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);
+    pickedSlide = result.pickedSlide;
   } finally {
     if (release) release();
   }
   for (const [page, changedTextIds] of redraw)
     await refreshShaders(page, rasterizer, { changedTextIds: [...changedTextIds] });
-  return projection();
+  const state = await projection();
+  if (pickedSlide) state.pickedSlide = pickedSlide;
+  return state;
 }
 
 async function refreshShaders(page, rasterizer, options) {
